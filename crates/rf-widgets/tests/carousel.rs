@@ -641,8 +641,8 @@ fn the_lit_dot_sits_on_the_dots() {
     assert_eq!(progress, 3.0);
     assert_eq!((middle(&shape[0].0), shape[0].0.width), (middle(&dot3), 12.0));
     // the parts for tools
-    let parts = t.ui.parts(c).unwrap();
-    let ind = renderfi::Part::find(&parts, "indicator:0").expect("an indicator part");
+    let parts = t.ui.regions(c).unwrap();
+    let ind = renderfi::Region::find(&parts, "indicator:0").expect("an indicator part");
     assert_eq!(ind.prop("progress").unwrap().value, Value::Float(3.0));
     assert_eq!(ind.prop("indicator").unwrap().value, Value::from("worm"));
     assert_eq!(ind.children.len(), 3);
@@ -832,8 +832,8 @@ fn demo_lit(t: &mut Test, c: NodeId) -> (f32, bool) {
 fn the_cover_flow_demo_morphs_its_lit_dot_while_it_moves() {
     let (mut t, c) = coverflow_demo();
     // the demo uses the worm
-    let parts = t.ui.parts(c).unwrap();
-    let ind = renderfi::Part::find(&parts, "indicator:0").unwrap();
+    let parts = t.ui.regions(c).unwrap();
+    let ind = renderfi::Region::find(&parts, "indicator:0").unwrap();
     assert_eq!(ind.prop("indicator").unwrap().value, Value::from("worm"));
     assert_eq!(demo_lit(&mut t, c).0, 3.0);
 

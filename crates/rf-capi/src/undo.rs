@@ -101,9 +101,9 @@ pub(crate) struct Undo {
 /// The stack of a context, for an owner-thread call that is not inside a
 /// callback of the stack. Err: the result to return.
 unsafe fn undo<'a>(context: RfContext) -> Result<(&'a CContext, &'a mut Undo), RfResult> {
-    let c = unsafe { ctx_ref(context) }.ok_or(RF_ERROR_INVALID_HANDLE)?;
+    let c = unsafe { ctx_ref(context) }.ok_or_else(crate::bad_context)?;
     if !c.is_owner() {
-        return Err(RF_ERROR_WRONG_THREAD);
+        return Err(crate::wrong_thread());
     }
     let u = unsafe { &mut *c.undo.get() };
     if u.running.get() {
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn rfUndoSeal(context: RfContext) -> RfResult {
 pub unsafe extern "C" fn rfUndoBeginGroup(context: RfContext, label: *const c_char, labelLength: usize) -> RfResult {
     guard(|| match unsafe { undo(context) } {
         Ok((_, u)) => {
-            let Some(label) = (unsafe { str_arg(label, labelLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+            let Some(label) = (unsafe { str_arg(label, labelLength) }) else { return crate::bad_text("label") };
             u.stack.begin(label);
             RF_SUCCESS
         }
@@ -246,7 +246,7 @@ pub unsafe extern "C" fn rfUndoClear(context: RfContext) -> RfResult {
 pub unsafe extern "C" fn rfUndoGetState(context: RfContext, pState: *mut RfUndoState) -> RfResult {
     guard(|| match unsafe { undo(context) } {
         Ok((_, u)) => {
-            let Some(out) = (unsafe { pState.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+            let Some(out) = (unsafe { pState.as_mut() }) else { return crate::null_arg("pState") };
             let s = &u.stack;
             let (can_undo, can_redo) = (s.undo_label().is_some(), s.redo_label().is_some());
             u.labels = (s.undo_label().unwrap_or("").to_string(), s.redo_label().unwrap_or("").to_string());

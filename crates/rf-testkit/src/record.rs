@@ -51,7 +51,7 @@ impl Recorder {
     /// A recorder that writes to the file named by `RF_RECORD` when it is
     /// dropped, or `None` when the variable is not set.
     pub fn from_env() -> Option<Recorder> {
-        let path = std::env::var_os("RF_RECORD")?;
+        let path = rf_util::env::text("RF_RECORD")?;
         Some(Recorder { lines: Vec::new(), last: None, path: Some(path.into()) })
     }
 

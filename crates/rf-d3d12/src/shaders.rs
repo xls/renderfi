@@ -171,7 +171,7 @@ mod cache {
     /// Where the bytecode of `shader` is kept, or `None` when the cache is
     /// off or this user has no local app data folder.
     pub fn path(shader: &Shader) -> Option<PathBuf> {
-        if std::env::var("RF_D3D12_SHADER_CACHE").is_ok_and(|v| v == "0") {
+        if rf_util::env::flag("RF_D3D12_SHADER_CACHE") == Some(false) {
             return None;
         }
         let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty())?;

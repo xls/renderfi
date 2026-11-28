@@ -2076,10 +2076,10 @@ impl NativeWidget for DataGrid {
     /// cells in view. Rows and cells say where they are in the whole grid,
     /// so screen readers count the rows and columns not in view too.
     fn inspect(&self, cx: &WidgetCx, b: &mut renderfi::InspectBuilder) {
-        self.parts(cx, b);
+        self.regions(cx, b);
     }
 
-    fn set_part(&mut self, cx: &mut WidgetCx, part: &renderfi::PartPath, name: &str, value: &renderfi::Value) -> Result<(), String> {
+    fn set_region(&mut self, cx: &mut WidgetCx, part: &renderfi::RegionPath, name: &str, value: &renderfi::Value) -> Result<(), String> {
         self.size = cx.size();
         self.follow_skin(cx);
         self.set_part_value(cx, part, name, value)

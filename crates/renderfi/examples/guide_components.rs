@@ -136,7 +136,7 @@ pub fn stepper_type(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), Error> {
 
 fn stepper() {
     let mut ui = base_ui();
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let mut widgets = Widgets::new(&mut ui).unwrap();
     stepper_type(&mut ui, &mut widgets).unwrap();
     let root = ui.load_markup(r#"<box><stepper id="s" value="2" on-change="copies"/></box>"#).unwrap();

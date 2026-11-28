@@ -88,23 +88,22 @@ impl Default for Settings {
 
 impl Settings {
     /// The defaults changed by environment variables:
-    /// `RF_TERM_WORD_CHARS`, `RF_TERM_OPEN_LINKS=0`,
-    /// `RF_TERM_CLIPBOARD_READ=1`, `RF_TERM_CLIPBOARD_WRITE=0`.
+    /// `VTERM_WORD_CHARS`, `VTERM_OPEN_LINKS=0`,
+    /// `VTERM_CLIPBOARD_READ=1`, `VTERM_CLIPBOARD_WRITE=0`.
     pub fn from_env() -> Settings {
         let mut s = Settings::default();
         let var = |name: &str| std::env::var(name).ok();
-        if let Some(v) = var("RF_TERM_WORD_CHARS") {
+        if let Some(v) = var("VTERM_WORD_CHARS") {
             s.word_chars = v;
         }
-        let on = |v: String| !matches!(v.trim(), "0" | "no" | "false" | "off" | "");
-        if let Some(v) = var("RF_TERM_OPEN_LINKS") {
-            s.open_links = on(v);
+        if let Some(on) = rf_util::env::flag("VTERM_OPEN_LINKS") {
+            s.open_links = on;
         }
-        if let Some(v) = var("RF_TERM_CLIPBOARD_READ") {
-            s.clipboard.read = on(v);
+        if let Some(on) = rf_util::env::flag("VTERM_CLIPBOARD_READ") {
+            s.clipboard.read = on;
         }
-        if let Some(v) = var("RF_TERM_CLIPBOARD_WRITE") {
-            s.clipboard.write = on(v);
+        if let Some(on) = rf_util::env::flag("VTERM_CLIPBOARD_WRITE") {
+            s.clipboard.write = on;
         }
         s
     }

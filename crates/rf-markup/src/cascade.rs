@@ -34,10 +34,9 @@ pub(crate) struct Entry {
     ancestors: [u32; 4],
 }
 
+/// Entry numbers by the last compound of their selector.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Index {
-    rules: Vec<IndexedRule>,
-    entries: Vec<Entry>,
+struct Buckets {
     by_id: FxMap<String, Vec<u32>>,
     by_class: FxMap<String, Vec<u32>>,
     by_tag: FxMap<String, Vec<u32>>,
@@ -45,6 +44,26 @@ pub(crate) struct Index {
     /// `::part(name)` rules: they style a node inside a component, so the
     /// buckets above (by the compound of the component) do not find them.
     parts: Vec<u32>,
+}
+
+impl Buckets {
+    fn is_empty(&self) -> bool {
+        self.by_id.is_empty() && self.by_class.is_empty() && self.by_tag.is_empty() && self.universal.is_empty() && self.parts.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Index {
+    rules: Vec<IndexedRule>,
+    entries: Vec<Entry>,
+    /// The entries whose match depends only on what [`crate::StableInputs`]
+    /// lists, for the element and its ancestors.
+    stable: Buckets,
+    /// The others: they look at siblings, at children, at sizes or at
+    /// text (see `volatile`).
+    volatile: Buckets,
+    /// What the stable entries read of an element.
+    pub(crate) inputs: crate::StableInputs,
     /// What a change of a class, id, attribute or state can restyle.
     pub(crate) sets: Sets,
     /// Every state bit some selector uses.
@@ -336,22 +355,27 @@ impl Index {
             for sel in &rule.selectors {
                 let Some(last) = sel.parts.last() else { continue };
                 let e = ix.entries.len() as u32;
+                let volatile = container.is_some() || volatile(sel);
+                if !volatile {
+                    ix.inputs.note(sel);
+                }
+                let b = if volatile { &mut ix.volatile } else { &mut ix.stable };
                 let bucket = if let Some(g) = last.generated {
                     // found by the tag of the generated node
                     if g.makes_node() {
                         ix.generated[g as usize].push(e);
                     }
-                    ix.by_tag.entry(g.tag().to_string()).or_default()
+                    b.by_tag.entry(g.tag().to_string()).or_default()
                 } else if last.part.is_some() {
-                    &mut ix.parts
+                    &mut b.parts
                 } else if let Some(id) = &last.id {
-                    ix.by_id.entry(id.clone()).or_default()
+                    b.by_id.entry(id.clone()).or_default()
                 } else if let Some(class) = last.classes.first() {
-                    ix.by_class.entry(class.clone()).or_default()
+                    b.by_class.entry(class.clone()).or_default()
                 } else if let Some(tag) = &last.tag {
-                    ix.by_tag.entry(tag.clone()).or_default()
+                    b.by_tag.entry(tag.clone()).or_default()
                 } else {
-                    &mut ix.universal
+                    &mut b.universal
                 };
                 bucket.push(e);
                 ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel) });
@@ -518,22 +542,51 @@ impl Index {
     /// [`Index::matching`] into `matched` (cleared first).
     pub(crate) fn matching_into<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, matched: &mut Vec<(u64, u32)>) {
         matched.clear();
+        self.collect_buckets(&self.stable, el, viewport, filter, matched);
+        self.collect_buckets(&self.volatile, el, viewport, filter, matched);
+        matched.sort_unstable();
+        matched.dedup(); // a class listed twice finds its rules twice
+    }
+
+    /// [`Index::matching_into`] for the stable entries only.
+    pub(crate) fn matching_stable_into<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, matched: &mut Vec<(u64, u32)>) {
+        matched.clear();
+        self.collect_buckets(&self.stable, el, viewport, filter, matched);
+        matched.sort_unstable();
+        matched.dedup();
+    }
+
+    /// Add the volatile entries that match `el` to `matched` (sorted, as
+    /// from [`Index::matching_stable_into`]); it stays sorted.
+    pub(crate) fn add_volatile<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, matched: &mut Vec<(u64, u32)>) {
+        if self.volatile.is_empty() {
+            return;
+        }
+        let n = matched.len();
+        self.collect_buckets(&self.volatile, el, viewport, filter, matched);
+        if matched.len() > n {
+            matched.sort_unstable();
+            matched.dedup();
+        }
+    }
+
+    fn collect_buckets<E: Element>(&self, b: &Buckets, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, matched: &mut Vec<(u64, u32)>) {
         if let Some(id) = el.id()
-            && let Some(list) = self.by_id.get(id)
+            && let Some(list) = b.by_id.get(id)
         {
             self.collect(el, viewport, filter, list, matched);
         }
-        if !self.by_class.is_empty() {
+        if !b.by_class.is_empty() {
             match el.attr("class") {
                 Some(classes) => {
                     for class in classes.split_ascii_whitespace() {
-                        if let Some(list) = self.by_class.get(class) {
+                        if let Some(list) = b.by_class.get(class) {
                             self.collect(el, viewport, filter, list, matched);
                         }
                     }
                 }
                 None => {
-                    for (class, list) in &self.by_class {
+                    for (class, list) in &b.by_class {
                         if el.has_class(class) {
                             self.collect(el, viewport, filter, list, matched);
                         }
@@ -541,16 +594,32 @@ impl Index {
                 }
             }
         }
-        if let Some(list) = self.by_tag.get(el.tag()) {
+        if let Some(list) = b.by_tag.get(el.tag()) {
             self.collect(el, viewport, filter, list, matched);
         }
-        self.collect(el, viewport, filter, &self.universal, matched);
-        if !self.parts.is_empty() && el.attr("part").is_some() {
-            self.collect(el, viewport, filter, &self.parts, matched);
+        self.collect(el, viewport, filter, &b.universal, matched);
+        if !b.parts.is_empty() && el.attr("part").is_some() {
+            self.collect(el, viewport, filter, &b.parts, matched);
         }
-        matched.sort_unstable();
-        matched.dedup(); // a class listed twice finds its rules twice
     }
+}
+
+/// True when what `sel` matches can depend on more than the element's and
+/// its ancestors' own names, attributes and states (see
+/// [`crate::StableInputs`]): siblings (`+`, `~`, `:nth-*`, `*-of-type`),
+/// children (`:has()`), the text of a field (`:placeholder-shown`), a link
+/// (`:any-link`), or the component around a part (`::part()`).
+fn volatile(sel: &Selector) -> bool {
+    if sel.parts.last().is_some_and(|c| c.part.is_some()) {
+        return true;
+    }
+    let sibling = |c: &Combinator| matches!(c, Combinator::NextSibling | Combinator::SubsequentSibling);
+    sel.combinators.iter().any(sibling)
+        || sel.parts.iter().flat_map(|c| &c.pseudo).any(|p| match p {
+            PseudoClass::Nth(_) | PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::OnlyOfType | PseudoClass::Has(_) | PseudoClass::PlaceholderShown | PseudoClass::AnyLink => true,
+            PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().any(volatile),
+            _ => false,
+        })
 }
 
 /// Winning values so far, each list kept sorted by name.

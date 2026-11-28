@@ -111,10 +111,9 @@ fn seeds() -> Vec<(String, Vec<u8>)> {
 #[test]
 fn mutated_files_never_panic() {
     let reg = Registry::standard();
-    // RF_FUZZ_ITERS and RF_FUZZ_SEED run a longer or different fuzz locally.
-    let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<u64>().ok());
-    let iters = env("RF_FUZZ_ITERS").unwrap_or(400);
-    let mut rng = Rng(env("RF_FUZZ_SEED").unwrap_or(0x5EED_1234_ABCD_0001) | 1);
+    // RF_CASES and RF_SEED run a longer or different fuzz locally.
+    let iters = rf_util::env::number("RF_CASES").unwrap_or(400);
+    let mut rng = Rng(rf_util::env::number("RF_SEED").unwrap_or(0x5EED_1234_ABCD_0001) | 1);
     let opts = DecodeOptions::default();
     let mut decoded = 0;
     let mut runs = 0;

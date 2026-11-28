@@ -291,7 +291,7 @@ public:
     /// A tool changes an editable property of a part (`path` is
     /// `row:12/cell:3`). Return a negative code (and `widget.setPartError`)
     /// when it cannot be done.
-    virtual RfResult setPart(Widget, std::string_view /*path*/, std::string_view /*name*/, const RfValue&) { return RF_ERROR_INVALID_ARGUMENT; }
+    virtual RfResult setRegion(Widget, std::string_view /*path*/, std::string_view /*name*/, const RfValue&) { return RF_ERROR_INVALID_ARGUMENT; }
 };
 
 /// Register `T` (a `NativeWidget` with a constructor taking `rf::Widget`) as
@@ -328,12 +328,12 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
     if (!std::is_same<decltype(&T::inspect), decltype(&NativeWidget::inspect)>::value) {
         tools.inspect = [](void* p, RfWidget h, RfInspectBuilder b) { try { static_cast<NativeWidget*>(p)->inspect(Widget(h), InspectBuilder(b)); } catch (...) {} };
     }
-    if (!std::is_same<decltype(&T::setPart), decltype(&NativeWidget::setPart)>::value) {
-        tools.setPart = [](void* p, RfWidget h, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* v) -> RfResult {
-            try { return static_cast<NativeWidget*>(p)->setPart(Widget(h), std::string_view(path, pathLength), std::string_view(name, nameLength), *v); } catch (...) { return RF_ERROR_INTERNAL; }
+    if (!std::is_same<decltype(&T::setRegion), decltype(&NativeWidget::setRegion)>::value) {
+        tools.setRegion = [](void* p, RfWidget h, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* v) -> RfResult {
+            try { return static_cast<NativeWidget*>(p)->setRegion(Widget(h), std::string_view(path, pathLength), std::string_view(name, nameLength), *v); } catch (...) { return RF_ERROR_INTERNAL; }
         };
     }
-    if (tools.inspect || tools.setPart) {
+    if (tools.inspect || tools.setRegion) {
         w.pNext = &tools;
     }
     RfTypeCreateInfo ci{};

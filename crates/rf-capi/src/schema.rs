@@ -135,7 +135,7 @@ pub unsafe extern "C" fn rfSetPropertySchema(context: RfContext, name: *const c_
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(name) = (unsafe { str_arg(name, nameLength) }).filter(|n| !n.is_empty()) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(name) = (unsafe { str_arg(name, nameLength) }).filter(|n| !n.is_empty()) else { return crate::bad_text("name") };
         let fields = if fieldCount == 0 || pFields.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(pFields, fieldCount as usize) } };
         match schema_from_c(fields) {
             Ok(schema) => {

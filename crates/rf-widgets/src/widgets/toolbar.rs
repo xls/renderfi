@@ -61,7 +61,7 @@ pub fn checked(ui: &Ui, toolbar: NodeId, group: &str) -> Option<NodeId> {
 pub fn set_checked(ui: &mut Ui, button: NodeId) -> Result<(), Error> {
     let g = ui.context().intern("group");
     let group = string(ui, button, g);
-    let Some(bar) = parent(ui, button) else { return Err(Error::InvalidHandle) };
+    let Some(bar) = parent(ui, button) else { return Err(Error::NO_NODE) };
     for c in children(ui, bar).to_vec() {
         if c == button || (!group.is_empty() && string(ui, c, g) == group) {
             ui.set(c, atoms::CHECKED, c == button)?;
@@ -217,7 +217,7 @@ impl Widgets {
         let hidden = self.pack.fits.get(&bar).map(|f| f.hidden.clone()).unwrap_or_default();
         // in the order of the toolbar
         let sources: Vec<NodeId> = children(ui, bar).iter().copied().filter(|&c| hidden.contains(&c) && in_menu(ui, &self.n, c)).collect();
-        let r = screen_rect(ui, more).ok_or(Error::InvalidHandle)?;
+        let r = screen_rect(ui, more).ok_or(Error::InvalidHandle { node: more })?;
         let anchor = if vertical(ui, &self.n, bar) { Anchor::Side(r) } else { Anchor::Below(r) };
         self.open_list(ui, more, anchor, ListSpec { sources: &sources, class: "toolbar-popup", role: "menu", item_role: "menuitem", current: None, keep_focus: false })?;
         if let Some(p) = self.popup_node() {

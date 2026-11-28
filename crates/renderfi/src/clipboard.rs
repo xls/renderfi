@@ -330,10 +330,12 @@ impl Ui {
     /// or a native widget (the code editor pastes one line per caret when
     /// the counts match). The host calls this with the answer to a
     /// [`ClipboardRequest::Paste`]. Returns the `on-change` actions. The
-    /// UI's hook ([`Ui::set_hook`]) sees the text first and can keep it.
+    /// UI's hooks ([`Ui::add_hook`]) see the text first and can take it.
     pub fn paste(&mut self, text: Option<&str>, html: Option<&str>) -> Vec<Action> {
-        if self.has_hook() && self.hook_paste(text, html) {
-            return Vec::new();
+        if self.has_hooks()
+            && let Some(actions) = self.hook_paste(text, html)
+        {
+            return actions;
         }
         if self.input.edit.is_some() {
             let mut out = self.paste_field(text, html);

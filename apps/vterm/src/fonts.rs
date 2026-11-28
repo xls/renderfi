@@ -8,9 +8,9 @@
 //! one. For the generic name `monospace` the family the desktop prefers is
 //! asked from `fc-match` when that program is there.
 //!
-//! The family comes from `RF_TERM_FONT`, else the CSS variable
+//! The family comes from `VTERM_FONT`, else the CSS variable
 //! `--term-font-family` (default `monospace`); the size in points from
-//! `RF_TERM_FONT_SIZE`, else `--term-font-size` (default 9). Points become
+//! `VTERM_FONT_SIZE`, else `--term-font-size` (default 9). Points become
 //! pixels as in ghostty: px = pt * 96 / 72, times the screen scale.
 
 use renderfi::{FontId, Ui};

@@ -11,3 +11,4 @@ renderfi = { path = "../../crates/renderfi" }
 rf-app = { path = "../../crates/rf-app" }
 rf-platform = { path = "../../crates/rf-platform" }
 rf-trace = { path = "../../crates/rf-trace" }
+rf-util = { path = "../../crates/rf-util" }

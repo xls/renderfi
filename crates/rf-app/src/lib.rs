@@ -290,33 +290,44 @@ pub struct AppWindow<U: WindowUi = Ui> {
     last_cursor: pf::CursorIcon,
 }
 
-/// How a window draws. `AppOptions::default()` reads the environment, so
+/// How a window draws. [`AppOptions::from_env`] reads the environment, so
 /// a user can try the other way without a new build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppOptions {
     /// Draw on a render thread: the UI thread makes the display list and
     /// hands it over; recording, the GPU work and the present (or the CPU
     /// rasterizer) run on the other thread. See [`render_thread`] for the
-    /// rules. Off by default; `RF_RENDER_THREAD=1` turns it on and `0` off.
+    /// rules. Off by default. [`AppOptions::from_env`] takes it from
+    /// `RF_RENDER_THREAD`.
     pub render_thread: bool,
-    /// How frames go to the display. `None`: `RF_PRESENT_MODE`
-    /// (`low-latency`, `vsync` or `immediate`), else low latency.
+    /// How frames go to the display. `None`: low latency.
+    /// [`AppOptions::from_env`] takes it from `RF_PRESENT_MODE`
+    /// (`low-latency`, `vsync` or `immediate`).
     pub present_mode: Option<PresentMode>,
 }
 
 impl Default for AppOptions {
+    /// No render thread and the default present mode. This reads no
+    /// environment variable: see [`AppOptions::from_env`].
     fn default() -> AppOptions {
-        let on = |name: &str| std::env::var(name).ok().map(|v| !v.is_empty() && v != "0");
-        AppOptions { render_thread: on("RF_RENDER_THREAD").unwrap_or(false), present_mode: None }
+        AppOptions { render_thread: false, present_mode: None }
     }
 }
 
 impl AppOptions {
-    /// The present mode to use: the one set, else `RF_PRESENT_MODE`, else
-    /// low latency (the frame clock paces the frames, so the newest frame
-    /// can always go out at once).
+    /// The options the environment asks for: `RF_RENDER_THREAD` and
+    /// `RF_PRESENT_MODE`, else the defaults. [`AppWindow::open`] uses
+    /// it, so the variables work in every app that does not set options
+    /// of its own.
+    pub fn from_env() -> AppOptions {
+        AppOptions { render_thread: rf_util::env::on("RF_RENDER_THREAD"), present_mode: rf_util::env::parsed("RF_PRESENT_MODE", PresentMode::parse) }
+    }
+
+    /// The present mode to use: the one set, else low latency (the frame
+    /// clock paces the frames, so the newest frame can always go out at
+    /// once).
     pub fn present_mode(&self) -> PresentMode {
-        self.present_mode.or_else(|| std::env::var("RF_PRESENT_MODE").ok().and_then(|v| PresentMode::parse(&v))).unwrap_or(PresentMode::LowLatency)
+        self.present_mode.unwrap_or(PresentMode::LowLatency)
     }
 }
 
@@ -324,7 +335,7 @@ impl<U: WindowUi> AppWindow<U> {
     /// Opens a window that shows `ui`. `share`: a renderer of another
     /// window, to use the same GPU device (`None` for the first window).
     pub fn open(platform: &mut pf::Platform, desc: &pf::WindowDesc, ui: U, share: Option<&Renderer>) -> Result<AppWindow<U>, pf::Error> {
-        AppWindow::open_with(platform, desc, ui, share, &AppOptions::default())
+        AppWindow::open_with(platform, desc, ui, share, &AppOptions::from_env())
     }
 
     /// [`AppWindow::open`] with the way the window draws ([`AppOptions`]:
@@ -343,7 +354,7 @@ impl<U: WindowUi> AppWindow<U> {
     /// it picked (the CPU one, when the app asks for it). The renderer
     /// gets the default [`AppOptions`] (the environment's).
     pub fn with_renderer(platform: &pf::Platform, window: pf::Window, renderer: Renderer, desc: &pf::WindowDesc, ui: U) -> AppWindow<U> {
-        let renderer = renderer.with_options(platform, ui.ui().render_threads(), &AppOptions::default());
+        let renderer = renderer.with_options(platform, ui.ui().render_threads(), &AppOptions::from_env());
         AppWindow::assemble(platform, window, renderer, desc, ui)
     }
 
@@ -894,13 +905,13 @@ impl Renderer {
     /// goes to stderr and the next one is tried.
     pub fn new(window: &pf::Window) -> Renderer {
         let _start = rf_trace::startup::span("renderer");
-        let forced = std::env::var("RF_RENDERER").ok().and_then(|v| RendererKind::parse(&v));
+        let forced = rf_util::env::parsed("RF_RENDERER", RendererKind::parse);
         let mut renderer = RendererKind::order(&window.raw_handle(), forced).iter().find_map(|kind| Renderer::try_new(*kind, window)).unwrap_or_else(|| {
             // only without the CPU renderer: it always starts
             note!("{NO_CPU_RENDERER}");
             Renderer::cpu()
         });
-        renderer.set_present_mode(AppOptions { render_thread: false, present_mode: None }.present_mode());
+        renderer.set_present_mode(AppOptions::from_env().present_mode());
         renderer
     }
 
@@ -943,7 +954,7 @@ impl Renderer {
             Renderer::Threaded { thread, .. } if thread.is_gpu => Renderer::try_new(GPU_KIND, window).unwrap_or(Renderer::cpu()),
             Renderer::Threaded { .. } => Renderer::cpu(),
         };
-        renderer.set_present_mode(AppOptions { render_thread: false, present_mode: None }.present_mode());
+        renderer.set_present_mode(AppOptions::from_env().present_mode());
         renderer
     }
 
@@ -1558,7 +1569,7 @@ pub fn wake_on_assets(ui: &mut Ui, platform: &pf::Platform) {
 /// `RF_AUTOCLOSE_MS`: close the app after this long (for checking a
 /// window without a person). `None` when unset.
 pub fn auto_close() -> Option<std::time::Duration> {
-    std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(std::time::Duration::from_millis)
+    rf_util::env::number::<u64>("RF_AUTOCLOSE_MS").map(std::time::Duration::from_millis)
 }
 
 /// The screen reader bridge of an app (see `rf_access`): one for all its
@@ -1591,7 +1602,7 @@ pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
     ui.set_reduced_motion(look.reduced_motion);
     ui.set_jump_to_click(look.scroll_jump);
     // `RF_SMOOTH_WHEEL=0`: wheel notches jump instead of gliding
-    if std::env::var("RF_SMOOTH_WHEEL").is_ok_and(|v| v == "0") {
+    if rf_util::env::flag("RF_SMOOTH_WHEEL") == Some(false) {
         ui.set_scroll_config(renderfi::ScrollConfig { smooth_wheel: false, ..ui.scroll_config() });
     }
     ui.set_system_color_scheme(if look.dark { renderfi::ColorScheme::Dark } else { renderfi::ColorScheme::Light });
@@ -1913,7 +1924,7 @@ mod tests {
     fn each_window_draws_lcd_text_for_its_own_screen() {
         use rf_render::Smoothing;
         // (RF_SUBPIXEL would force one layout for every window)
-        if std::env::var("RF_SUBPIXEL").is_ok() {
+        if rf_util::env::is_set("RF_SUBPIXEL") {
             return;
         }
         let mut platform = pf::Platform::headless();

@@ -93,16 +93,14 @@ fn obj(pairs: &[(&str, Json)]) -> Json {
     Json::obj(pairs.iter().cloned())
 }
 
-/// The environment is the process's: the protocol is asked for here, in a
-/// folder of this test. (One test in this file, so nothing else reads it.)
+/// The protocol is asked for here, in a folder of this test, as the
+/// environment variables would (`rf_util::env::set` is for this process
+/// only and changes no real variable).
 fn ask_for_the_protocol() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("rf-tool-host-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    // SAFETY: no other thread of this test binary runs yet.
-    unsafe {
-        std::env::set_var("RF_INSPECT", "1");
-        std::env::set_var("RF_INSPECT_DIR", &dir);
-    }
+    rf_util::env::set("RF_INSPECT", Some("1"));
+    rf_util::env::set("RF_INSPECT_DIR", dir.to_str());
     dir
 }
 

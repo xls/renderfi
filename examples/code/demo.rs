@@ -164,7 +164,7 @@ impl AssetSource for FileUrls {
 
 /// The markup, the theme and an empty demo.
 fn build(ui: &mut Ui, prefix: &str) -> Demo {
-    rf_widgets::register(ui).expect("widget types");
+    rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled()).expect("widget types");
     let markup = match ui.read_asset("code.rfml") {
         Some(bytes) => String::from_utf8(bytes).expect("code.rfml is UTF-8"),
         None => include_str!("code.rfml").to_string(),

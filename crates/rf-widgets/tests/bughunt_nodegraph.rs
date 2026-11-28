@@ -12,7 +12,7 @@ const NONE: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, logo:
 
 fn setup() -> (Ui, NodeId) {
     let mut ui = Ui::with_threads(1);
-    nodegraph::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let root = ui.load_markup(PAGE).unwrap();
     ui.set_root(root).unwrap();
     frame(&mut ui);

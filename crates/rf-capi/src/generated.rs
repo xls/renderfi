@@ -514,6 +514,19 @@ pub const RF_POINTER_KIND_PEN: RfPointerKind = 1;
 /// A finger on a touch screen.
 pub const RF_POINTER_KIND_TOUCH: RfPointerKind = 2;
 
+/// A pointer button, with the numbers of the web's MouseEvent.button. A number of 5 and up is one more button of the device.
+pub type RfPointerButton = i32;
+/// The main button: the left one of a right-handed mouse, a touch, a pen tip.
+pub const RF_POINTER_BUTTON_PRIMARY: RfPointerButton = 0;
+/// The wheel button.
+pub const RF_POINTER_BUTTON_MIDDLE: RfPointerButton = 1;
+/// The button of context menus: the right one of a right-handed mouse.
+pub const RF_POINTER_BUTTON_SECONDARY: RfPointerButton = 2;
+/// The back button on the side of a mouse.
+pub const RF_POINTER_BUTTON_BACK: RfPointerButton = 3;
+/// The forward button on the side of a mouse.
+pub const RF_POINTER_BUTTON_FORWARD: RfPointerButton = 4;
+
 /// One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -525,8 +538,8 @@ pub struct RfInputEvent {
     pub y: f32,
     pub dx: f32,
     pub dy: f32,
-    /// 0 = primary, 1 = secondary, 2 = middle.
-    pub button: u32,
+    /// The button that went down or up.
+    pub button: RfPointerButton,
     pub key: RfKey,
     /// Unicode code point for RF_KEY_CHARACTER.
     pub character: u32,
@@ -587,8 +600,8 @@ pub struct RfAction {
     /// Offset from where the drag started (drag events), else 0.
     pub dx: f32,
     pub dy: f32,
-    /// Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle.
-    pub button: u32,
+    /// The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus).
+    pub button: RfPointerButton,
     /// RF_ACTION_KEY: the key.
     pub key: RfKey,
     /// RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point.
@@ -718,9 +731,9 @@ pub struct RfWidgetEvent {
     pub y: f32,
     pub dx: f32,
     pub dy: f32,
-    /// 0 = primary, 1 = secondary, 2 = middle.
-    pub button: u32,
-    /// Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle.
+    /// The button that went down or up.
+    pub button: RfPointerButton,
+    /// Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle.
     pub buttons: u32,
     pub key: RfKey,
     /// Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION.
@@ -860,8 +873,8 @@ pub struct RfNativeWidgetInfo {
 /// Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here.
 pub type RfWidgetInspectFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfInspectBuilder)>;
 
-/// A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetPartError.
-pub type RfWidgetSetPartFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const c_char, usize, *const c_char, usize, *const RfValue) -> RfResult>;
+/// A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError.
+pub type RfWidgetSetRegionFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const c_char, usize, *const c_char, usize, *const RfValue) -> RfResult>;
 
 /// Chain it to RfNativeWidgetInfo.pNext to describe the parts inside the widget to tools. Without it (or with a NULL inspect) the parts are the nodes of the access callback.
 #[repr(C)]
@@ -872,15 +885,15 @@ pub struct RfNativeWidgetInspectInfo {
     /// NULL: the parts are the accessibility nodes.
     pub inspect: RfWidgetInspectFn,
     /// NULL: no property can be changed (except values of accessibility nodes).
-    pub setPart: RfWidgetSetPartFn,
+    pub setRegion: RfWidgetSetRegionFn,
 }
 
 /// The states of a part (rfInspectSetState).
-pub type RfPartStateFlags = u32;
-pub const RF_PART_STATE_SELECTED_BIT: RfPartStateFlags = 1;
-pub const RF_PART_STATE_HOVER_BIT: RfPartStateFlags = 2;
-pub const RF_PART_STATE_FOCUSED_BIT: RfPartStateFlags = 4;
-pub const RF_PART_STATE_DISABLED_BIT: RfPartStateFlags = 8;
+pub type RfRegionStateFlags = u32;
+pub const RF_REGION_STATE_SELECTED_BIT: RfRegionStateFlags = 1;
+pub const RF_REGION_STATE_HOVER_BIT: RfRegionStateFlags = 2;
+pub const RF_REGION_STATE_FOCUSED_BIT: RfRegionStateFlags = 4;
+pub const RF_REGION_STATE_DISABLED_BIT: RfRegionStateFlags = 8;
 
 /// One row of a data list: a key unique in the list, and its fields.
 #[repr(C)]
@@ -1595,11 +1608,11 @@ pub const RF_SKIN_SLATE: RfSkin = 3;
 /// The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default.
 pub const RF_SKIN_PLATFORM: RfSkin = 4;
 
-/// The dark or the light side of a skin.
-pub type RfColorScheme = i32;
+/// The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)
+pub type RfSkinScheme = i32;
 /// The dark side (what a skin shows without a class).
-pub const RF_COLOR_SCHEME_DARK: RfColorScheme = 0;
-pub const RF_COLOR_SCHEME_LIGHT: RfColorScheme = 1;
+pub const RF_SKIN_SCHEME_DARK: RfSkinScheme = 0;
+pub const RF_SKIN_SCHEME_LIGHT: RfSkinScheme = 1;
 
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
 pub type RfTreeEventType = i32;
@@ -2243,12 +2256,12 @@ pub type PFN_rfAccessEnd = unsafe extern "C" fn(RfAccessBuilder) -> RfResult;
 pub type PFN_rfInspectBegin = unsafe extern "C" fn(RfInspectBuilder, *const c_char, usize, *const c_char, usize, *const RfRect) -> RfResult;
 pub type PFN_rfInspectEnd = unsafe extern "C" fn(RfInspectBuilder) -> RfResult;
 pub type PFN_rfInspectSetLabel = unsafe extern "C" fn(RfInspectBuilder, *const c_char, usize) -> RfResult;
-pub type PFN_rfInspectSetState = unsafe extern "C" fn(RfInspectBuilder, RfPartStateFlags) -> RfResult;
+pub type PFN_rfInspectSetState = unsafe extern "C" fn(RfInspectBuilder, RfRegionStateFlags) -> RfResult;
 pub type PFN_rfInspectAddProperty = unsafe extern "C" fn(RfInspectBuilder, *const c_char, usize, *const RfValue, RfBool32) -> RfResult;
 pub type PFN_rfInspectAddChoice = unsafe extern "C" fn(RfInspectBuilder, *const c_char, usize, *const c_char, usize, *const c_char, usize, RfBool32) -> RfResult;
 pub type PFN_rfInspectAddVariable = unsafe extern "C" fn(RfInspectBuilder, *const c_char, usize) -> RfResult;
 pub type PFN_rfInspectSetAccessId = unsafe extern "C" fn(RfInspectBuilder, u64) -> RfResult;
-pub type PFN_rfWidgetSetPartError = unsafe extern "C" fn(RfWidget, *const c_char, usize) -> RfResult;
+pub type PFN_rfWidgetSetRegionError = unsafe extern "C" fn(RfWidget, *const c_char, usize) -> RfResult;
 pub type PFN_rfFindType = unsafe extern "C" fn(RfContext, RfAtom, *mut RfTypeId) -> RfResult;
 pub type PFN_rfGetTypeInfo = unsafe extern "C" fn(RfContext, RfTypeId, *mut RfTypeInfo) -> RfResult;
 pub type PFN_rfGetPropertyInfo = unsafe extern "C" fn(RfContext, RfTypeId, u32, *mut RfPropertyInfo) -> RfResult;
@@ -2305,8 +2318,8 @@ pub type PFN_rfAcceptDrop = unsafe extern "C" fn(RfContext, *mut *const c_char, 
 pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfResult;
 pub type PFN_rfDumpTree = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfDumpAccessibility = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
-pub type PFN_rfDumpParts = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
-pub type PFN_rfSetPartProperty = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize, *const c_char, usize, *const RfValue) -> RfResult;
+pub type PFN_rfDumpRegions = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfSetRegionProperty = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize, *const c_char, usize, *const RfValue) -> RfResult;
 pub type PFN_rfSetDebugOverlay = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfGetMode = unsafe extern "C" fn(RfContext, *mut RfMode) -> RfResult;
 pub type PFN_rfSetMode = unsafe extern "C" fn(RfContext, RfMode) -> RfResult;
@@ -2354,7 +2367,7 @@ pub type PFN_rfDestroyApp = unsafe extern "C" fn(RfApp);
 pub type PFN_rfEnableWidgets = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfSetSkin = unsafe extern "C" fn(RfContext, RfSkin) -> RfResult;
 pub type PFN_rfSetSkinCss = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
-pub type PFN_rfSetColorScheme = unsafe extern "C" fn(RfContext, RfColorScheme) -> RfResult;
+pub type PFN_rfSetSkinScheme = unsafe extern "C" fn(RfContext, RfSkinScheme) -> RfResult;
 pub type PFN_rfDataGridSetColumnTemplate = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfTreeClear = unsafe extern "C" fn(RfContext, RfNode, u32) -> RfResult;
 pub type PFN_rfTreeAddItem = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *mut u32) -> RfResult;
@@ -2530,7 +2543,7 @@ pub unsafe extern "C" fn rfSetSkinCss(_: RfContext, _: *const c_char, _: usize) 
 /// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetColorScheme(_: RfContext, _: RfColorScheme) -> RfResult {
+pub unsafe extern "C" fn rfSetSkinScheme(_: RfContext, _: RfSkinScheme) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -2922,7 +2935,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfInspectAddChoice = rfInspectAddChoice;
         const _: $crate::generated::PFN_rfInspectAddVariable = rfInspectAddVariable;
         const _: $crate::generated::PFN_rfInspectSetAccessId = rfInspectSetAccessId;
-        const _: $crate::generated::PFN_rfWidgetSetPartError = rfWidgetSetPartError;
+        const _: $crate::generated::PFN_rfWidgetSetRegionError = rfWidgetSetRegionError;
         const _: $crate::generated::PFN_rfFindType = rfFindType;
         const _: $crate::generated::PFN_rfGetTypeInfo = rfGetTypeInfo;
         const _: $crate::generated::PFN_rfGetPropertyInfo = rfGetPropertyInfo;
@@ -2979,8 +2992,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfGetImeArea = rfGetImeArea;
         const _: $crate::generated::PFN_rfDumpTree = rfDumpTree;
         const _: $crate::generated::PFN_rfDumpAccessibility = rfDumpAccessibility;
-        const _: $crate::generated::PFN_rfDumpParts = rfDumpParts;
-        const _: $crate::generated::PFN_rfSetPartProperty = rfSetPartProperty;
+        const _: $crate::generated::PFN_rfDumpRegions = rfDumpRegions;
+        const _: $crate::generated::PFN_rfSetRegionProperty = rfSetRegionProperty;
         const _: $crate::generated::PFN_rfSetDebugOverlay = rfSetDebugOverlay;
         const _: $crate::generated::PFN_rfGetMode = rfGetMode;
         const _: $crate::generated::PFN_rfSetMode = rfSetMode;
@@ -3028,7 +3041,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfEnableWidgets = rfEnableWidgets;
         const _: $crate::generated::PFN_rfSetSkin = rfSetSkin;
         const _: $crate::generated::PFN_rfSetSkinCss = rfSetSkinCss;
-        const _: $crate::generated::PFN_rfSetColorScheme = rfSetColorScheme;
+        const _: $crate::generated::PFN_rfSetSkinScheme = rfSetSkinScheme;
         const _: $crate::generated::PFN_rfDataGridSetColumnTemplate = rfDataGridSetColumnTemplate;
         const _: $crate::generated::PFN_rfTreeClear = rfTreeClear;
         const _: $crate::generated::PFN_rfTreeAddItem = rfTreeAddItem;
@@ -3197,7 +3210,7 @@ macro_rules! rf_proc_table {
             ("rfDockSaveLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockSaveLayout, unsafe extern "C" fn()>(rfDockSaveLayout) })),
             ("rfDockToggleMaximize", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockToggleMaximize, unsafe extern "C" fn()>(rfDockToggleMaximize) })),
             ("rfDumpAccessibility", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpAccessibility, unsafe extern "C" fn()>(rfDumpAccessibility) })),
-            ("rfDumpParts", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpParts, unsafe extern "C" fn()>(rfDumpParts) })),
+            ("rfDumpRegions", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpRegions, unsafe extern "C" fn()>(rfDumpRegions) })),
             ("rfDumpTree", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpTree, unsafe extern "C" fn()>(rfDumpTree) })),
             ("rfEnableWidgets", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnableWidgets, unsafe extern "C" fn()>(rfEnableWidgets) })),
             ("rfEndOwnerReload", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEndOwnerReload, unsafe extern "C" fn()>(rfEndOwnerReload) })),
@@ -3300,7 +3313,6 @@ macro_rules! rf_proc_table {
             ("rfSetAssetDirectory", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetDirectory, unsafe extern "C" fn()>(rfSetAssetDirectory) })),
             ("rfSetClipboardKeys", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardKeys, unsafe extern "C" fn()>(rfSetClipboardKeys) })),
             ("rfSetClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardText, unsafe extern "C" fn()>(rfSetClipboardText) })),
-            ("rfSetColorScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetColorScheme, unsafe extern "C" fn()>(rfSetColorScheme) })),
             ("rfSetCurrentOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCurrentOwner, unsafe extern "C" fn()>(rfSetCurrentOwner) })),
             ("rfSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetData, unsafe extern "C" fn()>(rfSetData) })),
             ("rfSetDebugOverlay", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDebugOverlay, unsafe extern "C" fn()>(rfSetDebugOverlay) })),
@@ -3313,14 +3325,15 @@ macro_rules! rf_proc_table {
             ("rfSetNodeUserData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetNodeUserData, unsafe extern "C" fn()>(rfSetNodeUserData) })),
             ("rfSetNodesDestroyedCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetNodesDestroyedCallback, unsafe extern "C" fn()>(rfSetNodesDestroyedCallback) })),
             ("rfSetOwnerBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetOwnerBudget, unsafe extern "C" fn()>(rfSetOwnerBudget) })),
-            ("rfSetPartProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPartProperty, unsafe extern "C" fn()>(rfSetPartProperty) })),
             ("rfSetPreferredColorScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPreferredColorScheme, unsafe extern "C" fn()>(rfSetPreferredColorScheme) })),
             ("rfSetProperties", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperties, unsafe extern "C" fn()>(rfSetProperties) })),
             ("rfSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperty, unsafe extern "C" fn()>(rfSetProperty) })),
             ("rfSetPropertySchema", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPropertySchema, unsafe extern "C" fn()>(rfSetPropertySchema) })),
+            ("rfSetRegionProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetRegionProperty, unsafe extern "C" fn()>(rfSetRegionProperty) })),
             ("rfSetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetRoot, unsafe extern "C" fn()>(rfSetRoot) })),
             ("rfSetSkin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkin, unsafe extern "C" fn()>(rfSetSkin) })),
             ("rfSetSkinCss", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinCss, unsafe extern "C" fn()>(rfSetSkinCss) })),
+            ("rfSetSkinScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinScheme, unsafe extern "C" fn()>(rfSetSkinScheme) })),
             ("rfSetStyle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStyle, unsafe extern "C" fn()>(rfSetStyle) })),
             ("rfSetStylesheet", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheet, unsafe extern "C" fn()>(rfSetStylesheet) })),
             ("rfSetStylesheetFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheetFile, unsafe extern "C" fn()>(rfSetStylesheetFile) })),
@@ -3389,8 +3402,8 @@ macro_rules! rf_proc_table {
             ("rfWidgetRequestTickAt", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetRequestTickAt, unsafe extern "C" fn()>(rfWidgetRequestTickAt) })),
             ("rfWidgetSetChildSpace", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetChildSpace, unsafe extern "C" fn()>(rfWidgetSetChildSpace) })),
             ("rfWidgetSetImeArea", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetImeArea, unsafe extern "C" fn()>(rfWidgetSetImeArea) })),
-            ("rfWidgetSetPartError", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetPartError, unsafe extern "C" fn()>(rfWidgetSetPartError) })),
             ("rfWidgetSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetProperty, unsafe extern "C" fn()>(rfWidgetSetProperty) })),
+            ("rfWidgetSetRegionError", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetRegionError, unsafe extern "C" fn()>(rfWidgetSetRegionError) })),
         ];
     };
 }
@@ -3458,7 +3471,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfInspectAddChoice", "owner"),
     ("rfInspectAddVariable", "owner"),
     ("rfInspectSetAccessId", "owner"),
-    ("rfWidgetSetPartError", "owner"),
+    ("rfWidgetSetRegionError", "owner"),
     ("rfFindType", "free"),
     ("rfGetTypeInfo", "free"),
     ("rfGetPropertyInfo", "free"),
@@ -3515,8 +3528,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfGetImeArea", "owner"),
     ("rfDumpTree", "owner"),
     ("rfDumpAccessibility", "owner"),
-    ("rfDumpParts", "owner"),
-    ("rfSetPartProperty", "owner"),
+    ("rfDumpRegions", "owner"),
+    ("rfSetRegionProperty", "owner"),
     ("rfSetDebugOverlay", "owner"),
     ("rfGetMode", "owner"),
     ("rfSetMode", "owner"),
@@ -3564,7 +3577,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfEnableWidgets", "owner"),
     ("rfSetSkin", "owner"),
     ("rfSetSkinCss", "owner"),
-    ("rfSetColorScheme", "owner"),
+    ("rfSetSkinScheme", "owner"),
     ("rfDataGridSetColumnTemplate", "owner"),
     ("rfTreeClear", "owner"),
     ("rfTreeAddItem", "owner"),
@@ -3853,7 +3866,7 @@ const _: () = {
     assert!(offset_of!(RfNativeWidgetInspectInfo, sType) == 0);
     assert!(offset_of!(RfNativeWidgetInspectInfo, pNext) == 8);
     assert!(offset_of!(RfNativeWidgetInspectInfo, inspect) == 16);
-    assert!(offset_of!(RfNativeWidgetInspectInfo, setPart) == 24);
+    assert!(offset_of!(RfNativeWidgetInspectInfo, setRegion) == 24);
     assert!(size_of::<RfRow>() == 32 && align_of::<RfRow>() == 8);
     assert!(offset_of!(RfRow, key) == 0);
     assert!(offset_of!(RfRow, keyLength) == 8);

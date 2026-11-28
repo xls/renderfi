@@ -44,11 +44,11 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | your own types | `rfRegisterType` (a widget type for markup, with new properties and defaults) |
 | frames | `rfUpdate`, `rfGetLayout`, `rfRenderToImage` |
 | input | `rfInput`, `rfNextAction`, `rfFocus`, `rfGetImeArea`, `rfAcceptDrop` |
-| debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfDumpParts`, `rfSetPartProperty`, `rfSetDebugOverlay`, `rfGetLastError` |
+| debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfDumpRegions`, `rfSetRegionProperty`, `rfSetDebugOverlay`, `rfGetLastError` |
 | threads | `rfBeginTransaction`, `rfCommitTransaction` |
 | apps and windows ([below](#a-windowed-app-from-c-c-python-and-swift)) | `rfCreateApp`, `rfDestroyApp`, `rfCreateWindow`, `rfDestroyWindow`, `rfGetWindowState`, `rfSetWindowTitle`, `rfSetWindowSize`, `rfSetWindowMinSize`, `rfSetWindowPosition`, `rfSetWindowVisible`, `rfFocusWindow`, `rfSetWindowFullscreen`, `rfSetWindowMaterial` |
 | the run loop | `rfRun` (a callback per turn), `rfPollEvents` and `rfRenderWindow` (for hosts with their own loop), `rfWakeApp`, `rfQuit`, `rfNextAppEvent` |
-| widgets | `rfEnableWidgets`: rf-widgets (button, select, slider, menus, tree-view, property-grid, dock, dialogs, code-editor...) in a context, with the look Rust apps get (the default skin: theme colors, the dock's tabs and drag preview). `rfSetSkin` (default, harbor, mono, slate, platform), `rfSetSkinCss`, `rfSetColorScheme` (dark, light) |
+| widgets | `rfEnableWidgets`: rf-widgets (button, select, slider, menus, tree-view, property-grid, dock, dialogs, code-editor...) in a context, with the look Rust apps get (the default skin: theme colors, the dock's tabs and drag preview). `rfSetSkin` (default, harbor, mono, slate, platform), `rfSetSkinCss`, `rfSetSkinScheme` (dark, light) |
 | tree-view | `rfTreeClear`, `rfTreeAddItem`, `rfTreeRemoveItem`, `rfTreeSetItem` (label, icon, kind, expanded, lazy, selected, active, data, toggleN, or a field for `{item.x}`), `rfTreeGetEvent` (`RfTreeEvent`: what the last tree action was about), `rfTreeGetSelection`, `rfTreeGetMovedItems`, `rfTreeApplyMove` |
 | services | `rfSetClipboardText`, `rfRequestClipboardText`, `rfSetClipboardKeys`, `rfShowFileDialog`, `rfOpenUrl` |
 | docking | `rfDockAttach` (a `<dock>` from markup becomes live), `rfDockSaveLayout`, `rfDockRestoreLayout`, `rfDockMovePanel` (also adds a new panel), `rfDockRemovePanel`, `rfDockActivatePanel`, `rfDockToggleMaximize` |
@@ -162,7 +162,7 @@ Actions come out of `rfNextAction` one by one (`RF_EMPTY` when done) as `RfActio
 | the `userData` and the functions of an `RfNativeWidgetInfo` | the type is registered again, or the context is destroyed. After a new registration (hot reload) every later callback, also `destroy` of instances that exist already, uses the new table: the old code can be unloaded |
 | the `userData` of an undo step (`rfUndoPush`) | its `freeData` callback runs (once, when the step is dropped) |
 | the MIME type from `rfAcceptDrop` | the next `rfAcceptDrop` call |
-| text from `rfDumpTree`, `rfDumpAccessibility` and `rfDumpParts` | the next dump call |
+| text from `rfDumpTree`, `rfDumpAccessibility` and `rfDumpRegions` | the next dump call |
 | text from `rfGetLastError` | the next failing call |
 | text from `rfGetText` and `rfGetTextContent` | the next call of either |
 | `rfGetComputedValue` string data | the next `rfGetComputedValue` call |
@@ -259,7 +259,7 @@ static int click(RfContext ctx, RfNode node, const char* expect, int* found) {
     e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT; /* every struct with an sType must have it set */
     e.x = r.x + r.width / 2; e.y = r.y + r.height / 2;
     e.type = RF_INPUT_POINTER_MOVE; CHECK(rfInput(ctx, &e));
-    e.type = RF_INPUT_POINTER_DOWN; e.button = 0; CHECK(rfInput(ctx, &e));
+    e.type = RF_INPUT_POINTER_DOWN; e.button = RF_POINTER_BUTTON_PRIMARY; CHECK(rfInput(ctx, &e));
     e.type = RF_INPUT_POINTER_UP; CHECK(rfInput(ctx, &e));
 
     /* the UI never calls your code: it queues actions, and you read them */
@@ -686,7 +686,7 @@ static int click(rf::Context& ui, RfNode node, std::string_view expect) {
     RfRect r = ui.getLayout(node);  // out parameters became return values
     float x = r.x + r.width / 2, y = r.y + r.height / 2;
     ui.input({.type = RF_INPUT_POINTER_MOVE, .x = x, .y = y});
-    ui.input({.type = RF_INPUT_POINTER_DOWN, .x = x, .y = y, .button = 0});
+    ui.input({.type = RF_INPUT_POINTER_DOWN, .x = x, .y = y, .button = RF_POINTER_BUTTON_PRIMARY});
     ui.input({.type = RF_INPUT_POINTER_UP, .x = x, .y = y});
 
     int found = 0;

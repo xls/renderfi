@@ -58,7 +58,7 @@ pub unsafe extern "C" fn rfCreateMesh(context: RfContext, name: *const c_char, n
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(name) = (unsafe { str_arg(name, nameLength) }).filter(|n| !n.is_empty()) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(name) = (unsafe { str_arg(name, nameLength) }).filter(|n| !n.is_empty()) else { return crate::bad_text("name") };
         if (pVertices.is_null() && vertexCount > 0) || (pIndices.is_null() && indexCount > 0) {
             return RF_ERROR_INVALID_ARGUMENT;
         }
@@ -88,7 +88,7 @@ pub unsafe extern "C" fn rfDestroyMesh(context: RfContext, name: *const c_char, 
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return crate::bad_text("name") };
         if scenes(c).meshes.remove(name).is_some() { RF_SUCCESS } else { RF_EMPTY }
     })
 }
@@ -240,7 +240,7 @@ pub unsafe extern "C" fn rfSetTargetRenderer(context: RfContext, name: *const c_
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return crate::bad_text("name") };
         if ui.target_size(name).is_none() {
             return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfSetTargetRenderer: no render target named '{name}' (rfCreateTarget makes one)"));
         }
@@ -263,7 +263,7 @@ pub unsafe extern "C" fn rfMarkTargetDirty(context: RfContext, name: *const c_ch
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return crate::bad_text("name") };
         crate::app::with_targets(c, |t| t.mark_target_dirty(name));
         RF_SUCCESS
     })
