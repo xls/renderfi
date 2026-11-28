@@ -26,6 +26,7 @@ box #root [0 0 1100x800]
       text .name [749 66 322x17] text="Masks"
       box .stage .stripes [749 91 322x215] gap=10
         box .fade [781.2 91 257.6x102.5]
+          text [795.2 132.25 229.6x20] text="The text fades out too"
         box .spot [855 203.5 110x102.5]
   box .row [16 331 1068x266]
     box .cell [16 331 307.0588x266]

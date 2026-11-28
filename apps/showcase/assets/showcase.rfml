@@ -4,30 +4,33 @@
      own sheet ("demo") and their own markup (assets/demos). -->
 <box id="root">
   <style>
+    /* The rules of the showcase's own parts start at an id: a class alone
+       (.list, .bar, .title ...) would also style the nodes of a demo on
+       the stage that has a class of the same name. */
     #root { flex-direction: column; background-color: var(--bg); color: var(--fg) }
-    .bar { flex-direction: row; align-items: center; gap: 10; padding: 6 10; flex-shrink: 0;
+    #bar { flex-direction: row; align-items: center; gap: 10; padding: 6 10; flex-shrink: 0;
            background-color: var(--header); border-width: 0 }
-    .title { font-weight: bold }
-    .grow { flex-grow: 1; min-width: 0 }
-    .muted { color: var(--muted) }
-    .small { font-size: 11 }
-    .perf { font-family: mono; font-size: 11; color: var(--muted); font-variant-numeric: tabular-nums }
-    .body { flex-direction: row; flex-grow: 1; min-height: 0 }
+    #bar .title, #tools .title { font-weight: bold }
+    #bar .grow, #status .grow { flex-grow: 1; min-width: 0 }
+    #bar .muted, #side .muted, #tools .muted { color: var(--muted) }
+    #bar .small, #side .small, #tools .small { font-size: 11 }
+    #perf { font-family: mono; font-size: 11; color: var(--muted); font-variant-numeric: tabular-nums }
+    #body { flex-direction: row; flex-grow: 1; min-height: 0 }
 
     /* the list of demos */
-    .side { flex-direction: column; width: 220; flex-shrink: 0; padding: 8; gap: 6;
+    #side { flex-direction: column; width: 220; flex-shrink: 0; padding: 8; gap: 6;
             border-width: 0; background-color: var(--panel) }
-    .side search-field { flex-shrink: 0 }
-    .list { flex-direction: column; flex-grow: 1; min-height: 0; overflow: auto }
-    .list > repeat { flex-direction: column; gap: 1 }
+    #side search-field { flex-shrink: 0 }
+    #list { flex-direction: column; flex-grow: 1; min-height: 0; overflow: auto }
+    #list > repeat { flex-direction: column; gap: 1 }
 
     /* the demo: a tool bar, the stage, the code */
-    .main { flex-direction: column; flex-grow: 1; min-width: 0 }
-    .tools { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8; padding: 6 10;
+    #main { flex-direction: column; flex-grow: 1; min-width: 0 }
+    #tools { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8; padding: 6 10;
              flex-shrink: 0; border-width: 0; background-color: var(--panel) }
-    .tools .heading { flex-direction: column; flex-grow: 1; min-width: 160 }
-    .tools .speed { width: 120 }
-    .tools .value { width: 38; font-family: mono; font-size: 11 }
+    #tools .heading { flex-direction: column; flex-grow: 1; min-width: 160 }
+    #speed { width: 120 }
+    #tools .value { width: 38; font-family: mono; font-size: 11 }
     #stage { flex-direction: column; flex-grow: 1; min-height: 120; overflow: auto; background-color: var(--bg) }
     .copies { flex-direction: column; flex-grow: 1; flex-shrink: 0 }
     /* stress: many small copies of the demo, each scaled down */
@@ -38,13 +41,13 @@
                                         transform: scale(0.25); transform-origin: top left }
     .copy { flex-direction: column; flex-grow: 1; flex-shrink: 0 }
     .copy-in { flex-direction: column; flex-grow: 1 }
-    .code { flex-direction: column; height: 300; flex-shrink: 0; min-height: 80 }
-    .code tabs { flex-grow: 1; min-height: 0 }
-    .code code-editor { flex-grow: 1; min-height: 0; font-size: 13 }
-    .handle { height: 5; flex-shrink: 0; background-color: var(--line); cursor: ns-resize }
-    .status { flex-direction: row; gap: 8; padding: 3 10; flex-shrink: 0; font-size: 11; min-height: 20;
+    #code { flex-direction: column; height: 300; flex-shrink: 0; min-height: 80 }
+    #code tabs { flex-grow: 1; min-height: 0 }
+    #code code-editor { flex-grow: 1; min-height: 0; font-size: 13 }
+    #code-handle { height: 5; flex-shrink: 0; background-color: var(--line); cursor: ns-resize }
+    #status { flex-direction: row; gap: 8; padding: 3 10; flex-shrink: 0; font-size: 11; min-height: 20;
               color: var(--muted); background-color: var(--panel) }
-    .status.bad { color: var(--warn) }
+    #status.bad { color: var(--warn) }
 
     /* what every demo starts from: the demos' own sheet adds the rest */
     .demo { flex-direction: column; gap: 14; padding: 18; flex-grow: 1; color: var(--fg) }
@@ -54,16 +57,16 @@
     .demo .hint { color: var(--muted); font-size: 12 }
     /* the Widgets and Skinning demos: cards, and a row of states (normal, disabled, invalid ...) */
     .demo .widget-card { flex-direction: column; gap: 8; padding: 12; border-radius: 8; border-width: 1;
-                  border-color: var(--line); background-color: var(--panel) }
+                         border-color: var(--line); background-color: var(--panel) }
     .demo .widget-states { flex-direction: row; flex-wrap: wrap; gap: 18; align-items: flex-start }
     .demo .widget-state { flex-direction: column; gap: 8; min-width: 130 }
   </style>
 
-  <box class="bar">
+  <box id="bar">
     <text class="title">renderfi Showcase</text>
     <text class="muted small">CSS animations, effects, every widget and skinning. Edit the CSS below: it applies as you type.</text>
     <box class="grow"/>
-    <text id="perf" class="perf" text={perf.line}>-</text>
+    <text id="perf" text={perf.line}>-</text>
     <segmented id="skin" value="default" on-change="app.skin">
       <segment value="default"><text>Default</text></segment>
       <segment value="harbor"><text>Harbor</text></segment>
@@ -74,10 +77,10 @@
     <toggle id="dark" checked on-change="app.scheme">Dark</toggle>
   </box>
 
-  <box class="body">
-    <box class="side">
+  <box id="body">
+    <box id="side">
       <search-field id="filter" placeholder="Filter demos" on-change="app.filter"/>
-      <box id="list" class="list" role="list" label="Demos">
+      <box id="list" role="list" label="Demos">
         <repeat each={demos}>
           <demo-link class={item.class} on-click={item.open} label={item.label} tag={item.tag}/>
         </repeat>
@@ -85,8 +88,8 @@
       <text class="muted small" text={side.count}/>
     </box>
 
-    <box class="main">
-      <box class="tools">
+    <box id="main">
+      <box id="tools">
         <box class="heading">
           <text id="demo-title" class="title" text={demo.title}/>
           <text class="muted small" text={demo.about}/>
@@ -94,7 +97,7 @@
         <button id="replay" on-click="app.replay" tooltip="Build the demo again: one-shot animations run again"><text>Replay</text></button>
         <button id="reset" on-click="app.reset" tooltip="Back to the demo's own CSS and markup"><text>Reset</text></button>
         <text class="muted small">Speed</text>
-        <slider id="speed" class="speed" min="0.1" max="2" step="0.1" value="1" on-change="app.speed"/>
+        <slider id="speed" min="0.1" max="2" step="0.1" value="1" on-change="app.speed"/>
         <text class="value" text={speed.text}>1.0x</text>
         <text class="muted small">Stress</text>
         <segmented id="stress" value="1" on-change="app.stress">
@@ -111,8 +114,8 @@
         <gate-card id="gate" display="none"/>
       </box>
 
-      <splitter resizes="code" axis="vertical" invert class="handle"/>
-      <box id="code" class="code">
+      <splitter id="code-handle" resizes="code" axis="vertical" invert/>
+      <box id="code">
         <tabs id="code-tabs" active="0">
           <tab title="CSS">
             <code-editor id="css-editor" language="css" on-change="edit.css"/>
@@ -121,7 +124,7 @@
             <code-editor id="markup-editor" language="rfml" on-change="edit.markup"/>
           </tab>
         </tabs>
-        <box id="status" class="status" role="status">
+        <box id="status" role="status">
           <text class="grow" text={status.text}/>
         </box>
       </box>

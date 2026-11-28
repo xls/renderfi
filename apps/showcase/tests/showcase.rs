@@ -669,3 +669,45 @@ fn widget_pictures() {
         }
     }
 }
+
+/// The brightest green channel of `s` in the box x0..x1, y0..y1 (screen pixels).
+fn brightest(s: &renderfi::Surface, x0: f32, x1: f32, y0: f32, y1: f32) -> u32 {
+    let (x0, x1, y0, y1) = (x0.max(0.0) as u32, x1 as u32, y0.max(0.0) as u32, y1 as u32);
+    (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| (s.pixel(x, y) >> 8) & 0xFF).max().unwrap_or(0)
+}
+
+/// The mask demo: the list keeps its own size (the showcase's own rules
+/// do not reach into the stage), so its last lines fade out with the
+/// mask; and the title is as wide as its text, so the shine sweeps over
+/// the text. The demo once did neither: the showcase's `.list` rule made
+/// the list grow (its lines all sat in the opaque part of the mask), and
+/// the title was as wide as the stage (the shine was mostly past the text).
+#[test]
+fn the_mask_demo_fades_the_list_and_sweeps_the_shine() {
+    let mut t = open_app();
+    open_demo(&mut t, "effects/mask");
+    let list = t.rect(&css(".copy .list"));
+    assert_eq!((list.width, list.height), (300.0, 180.0), "the list has the size of the demo's CSS");
+    let lines = t.ui.select(".copy .line").unwrap();
+    let (first, last) = (t.ui.screen_rect(lines[0]).unwrap(), t.ui.screen_rect(lines[5]).unwrap());
+    let start = t.now();
+    let mut shines = Vec::new();
+    // the mask is twice as wide as the title, and its middle moves by two
+    // widths in 2 s: at these times it is at a quarter, a half and three
+    // quarters of the title
+    for at in [0.25, 0.5, 0.75] {
+        let now = t.now();
+        t.advance(start + at - now);
+        let shot = t.screenshot();
+        let top = brightest(&shot, first.x, first.x + first.width, first.y, first.y + first.height);
+        let bottom = brightest(&shot, last.x, last.x + last.width, last.y, last.y + last.height);
+        assert!(bottom * 2 < top, "the last line fades out: {bottom} of {top}");
+        let title = t.rect(&css(".copy .shine"));
+        let step = title.width / 8.0;
+        let columns: Vec<u32> = (0..8).map(|i| brightest(&shot, title.x + step * i as f32, title.x + step * (i + 1) as f32, title.y, title.y + title.height)).collect();
+        let best = columns.iter().enumerate().max_by_key(|(_, v)| **v).unwrap().0;
+        assert!(best.abs_diff((at * 8.0) as usize) <= 1, "at {at} s the shine is at column {best}: {columns:?}");
+        shines.push(best);
+    }
+    assert!(shines.windows(2).all(|w| w[0] < w[1]), "the shine moves to the right: {shines:?}");
+}
