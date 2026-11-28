@@ -1,0 +1,15 @@
+<box class="demo w-ruler">
+  <text class="hint">Press or drag on a ruler to scrub; with the focus, Left and Right move one frame. The labels space out by the width.</text>
+  <box class="card">
+    <text class="label">format="timecode" (minutes, seconds, frames)</text>
+    <time-ruler class="try" start="1" end="120" fps="24" value="48" format="timecode"/>
+  </box>
+  <box class="card">
+    <text class="label">format="frames", from 0 to 250</text>
+    <time-ruler start="0" end="250" min="0" max="250" fps="24" value="100"/>
+  </box>
+  <box class="card">
+    <text class="label">format="time" (a frame is 1/fps seconds), wider labels</text>
+    <time-ruler start="0" end="2000" fps="1000" value="640" format="time" label-room="90"/>
+  </box>
+</box>

@@ -1,0 +1,39 @@
+<box class="demo w-toolbar">
+  <text class="hint">Buttons with the same group are exclusive. Make the window narrow: what does not fit goes into the overflow menu (the dots).</text>
+  <box class="card">
+    <text class="label">toolbar, toolbar-separator, button groups and a toggle</text>
+    <toolbar class="wide" label="Edit">
+      <button on-click="toast:info" tooltip="New file"><text>New</text></button>
+      <button class="try" on-click="toast:success" tooltip="Save"><text>Save</text></button>
+      <button disabled><text>Export</text></button>
+      <toolbar-separator/>
+      <button group="mode" checked><text>Object</text></button>
+      <button group="mode"><text>Edit</text></button>
+      <button group="mode"><text>Sculpt</text></button>
+      <toolbar-separator/>
+      <toggle>Snap</toggle>
+    </toolbar>
+  </box>
+  <box class="row top">
+    <box class="card">
+      <text class="label">Too narrow: an overflow menu</text>
+      <toolbar class="narrow" label="Format">
+        <button><text>Bold</text></button>
+        <button><text>Italic</text></button>
+        <button><text>Underline</text></button>
+        <button><text>Strike</text></button>
+        <button><text>Code</text></button>
+      </toolbar>
+    </box>
+    <box class="card">
+      <text class="label">orientation="vertical"</text>
+      <toolbar class="tall" orientation="vertical" label="Tools">
+        <button group="tool" checked tooltip="Search"><svg src="rf-search"/></button>
+        <button group="tool" tooltip="Files"><svg src="rf-folder"/></button>
+        <button group="tool" tooltip="Pictures"><svg src="rf-image"/></button>
+        <toolbar-separator/>
+        <button tooltip="More"><svg src="rf-more"/></button>
+      </toolbar>
+    </box>
+  </box>
+</box>

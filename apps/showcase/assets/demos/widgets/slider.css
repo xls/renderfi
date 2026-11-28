@@ -1,0 +1,9 @@
+/* slider: slider-track, slider-fill, slider-rail and slider-thumb. The
+   thumb moves inside the rail: give the rail the thumb's width as right. */
+.w-slider .state slider { width: 160 }
+.w-slider slider.big { width: 320; height: 24 }
+.w-slider slider.big slider-track { height: 8; border-radius: 4 }
+.w-slider slider.big slider-fill { border-radius: 4; background-color: #2eb67d }
+.w-slider slider.big slider-thumb { width: 24; border-radius: 12; background-color: #ffffff;
+                                     box-shadow: 0 1px 3px #00000066 }
+.w-slider slider.big slider-rail { right: 24 }

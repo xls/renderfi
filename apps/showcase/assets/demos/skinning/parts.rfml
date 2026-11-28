@@ -1,0 +1,13 @@
+<box class="demo s-parts">
+  <text class="hint">widget::part(name) reaches a part a widget made: slider::part(thumb), checkbox::part(box). It wins over the skin's rules for that part, whatever their weight.</text>
+  <box class="states">
+    <box class="state"><text class="label">slider::part(thumb), part(fill)</text><slider class="try" value="0.55"/></box>
+    <box class="state"><text class="label">checkbox:checked::part(box)</text><checkbox checked>Checked</checkbox></box>
+    <box class="state"><text class="label">toggle::part(track), part(knob)</text><toggle checked>On</toggle></box>
+    <box class="state"><text class="label">select::part(arrow)</text><select value="a"><option value="a">Solid</option><option value="b">Wire</option></select></box>
+    <box class="state"><text class="label">number-field::part(arrow)</text><number-field value="4" precision="0"/></box>
+    <box class="state"><text class="label">progress::part(fill)</text><progress value="0.7"/></box>
+    <box class="state"><text class="label">tabs::part(indicator)</text>
+      <tabs class="pages" active="0"><tab title="One"><text>1</text></tab><tab title="Two"><text>2</text></tab></tabs></box>
+  </box>
+</box>

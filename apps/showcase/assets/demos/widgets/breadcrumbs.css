@@ -1,0 +1,3 @@
+/* breadcrumbs: crumb (.current), crumb-separator and crumb-more. */
+.w-crumbs breadcrumbs.wide { width: 420 }
+.w-crumbs breadcrumbs.narrow { width: 220 }

@@ -1,0 +1,29 @@
+<box class="demo w-accordion">
+  <text class="hint">Click a header: its body slides open. With multiple, more than one can be open.</text>
+  <box class="row top">
+    <box class="card">
+      <text class="label">One open at a time</text>
+      <accordion class="panel">
+        <accordion-section class="try" title="Transform" open>
+          <number-field text="X" value="1.25" precision="2" unit=" m"/>
+          <number-field text="Y" value="0" precision="2" unit=" m"/>
+        </accordion-section>
+        <accordion-section title="Material">
+          <slider value="0.35"/>
+          <color-picker value="#b87333"/>
+        </accordion-section>
+        <accordion-section title="Render">
+          <checkbox checked>Cast shadows</checkbox>
+        </accordion-section>
+      </accordion>
+    </box>
+    <box class="card">
+      <text class="label">multiple</text>
+      <accordion class="panel" multiple>
+        <accordion-section title="Files" open><text>main.rs, lib.rs</text></accordion-section>
+        <accordion-section title="Outline" open><text>fn main</text></accordion-section>
+        <accordion-section title="Timeline"><text>3 changes</text></accordion-section>
+      </accordion>
+    </box>
+  </box>
+</box>

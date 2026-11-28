@@ -52,11 +52,16 @@
     .demo .col { flex-direction: column; gap: 8 }
     .demo .label { color: var(--muted); font-size: 11 }
     .demo .hint { color: var(--muted); font-size: 12 }
+    /* the Widgets and Skinning demos: cards, and a row of states (normal, disabled, invalid ...) */
+    .demo .card { flex-direction: column; gap: 8; padding: 12; border-radius: 8; border-width: 1;
+                  border-color: var(--line); background-color: var(--panel) }
+    .demo .states { flex-direction: row; flex-wrap: wrap; gap: 18; align-items: flex-start }
+    .demo .state { flex-direction: column; gap: 8; min-width: 130 }
   </style>
 
   <box class="bar">
     <text class="title">renderfi Showcase</text>
-    <text class="muted small">CSS animations, transitions and effects. Edit the CSS below: it applies as you type.</text>
+    <text class="muted small">CSS animations, effects, every widget and skinning. Edit the CSS below: it applies as you type.</text>
     <box class="grow"/>
     <text id="perf" class="perf" text={perf.line}>-</text>
     <segmented id="skin" value="default" on-change="app.skin">
@@ -64,6 +69,7 @@
       <segment value="harbor"><text>Harbor</text></segment>
       <segment value="mono"><text>Mono</text></segment>
       <segment value="slate"><text>Slate</text></segment>
+      <segment value="platform" tooltip="The skin made for this system: Harbor on macOS, Slate on Windows, else Default"><text>Platform</text></segment>
     </segmented>
     <toggle id="dark" checked on-change="app.scheme">Dark</toggle>
   </box>

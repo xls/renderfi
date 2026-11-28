@@ -522,6 +522,8 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-bundle",
+ "rf-charts",
+ "rf-markdown",
  "rf-platform",
  "rf-testkit",
  "rf-widgets",

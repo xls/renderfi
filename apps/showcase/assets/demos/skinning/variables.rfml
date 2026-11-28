@@ -1,0 +1,42 @@
+<box class="demo s-vars">
+  <text class="hint">Change a colour in the CSS tab, for example --accent. The rule is on :root, so the whole app follows: the list at the left, the switches at the top, the editors and every widget here.</text>
+  <box class="row top">
+    <box class="card">
+      <text class="label">Buttons and choices</text>
+      <box class="row">
+        <button class="primary try"><text>Primary</text></button>
+        <button><text>Plain</text></button>
+      </box>
+      <checkbox checked>Checked</checkbox>
+      <toggle checked>On</toggle>
+      <radio-group value="b" class="across">
+        <radio value="a">One</radio>
+        <radio value="b">Two</radio>
+      </radio-group>
+      <segmented value="grid">
+        <segment value="list"><text>List</text></segment>
+        <segment value="grid"><text>Grid</text></segment>
+      </segmented>
+    </box>
+    <box class="card">
+      <text class="label">Values</text>
+      <slider value="0.6"/>
+      <progress value="0.45"/>
+      <number-field text="X" value="1.25" precision="2" unit=" m"/>
+      <select value="b"><option value="a">Wireframe</option><option value="b">Solid</option></select>
+      <input text="A text field"/>
+    </box>
+    <box class="card">
+      <text class="label">Pages</text>
+      <tabs class="pages" active="1">
+        <tab title="Scene"><text class="page">Objects.</text></tab>
+        <tab title="Render"><text class="page">Samples.</text></tab>
+      </tabs>
+      <breadcrumbs>
+        <crumb>Home</crumb>
+        <crumb>Projects</crumb>
+        <crumb>renderfi</crumb>
+      </breadcrumbs>
+    </box>
+  </box>
+</box>

@@ -1,0 +1,7 @@
+/* toolbar: your buttons, toolbar-separator and toolbar-overflow (the
+   menu for what does not fit). .vertical when orientation="vertical". */
+.w-toolbar .top { align-items: flex-start }
+.w-toolbar toolbar.wide { width: 560 }
+.w-toolbar toolbar.narrow { width: 190 }
+.w-toolbar toolbar.tall { width: 40; height: 170 }
+.w-toolbar toolbar svg { width: 16; height: 16 }

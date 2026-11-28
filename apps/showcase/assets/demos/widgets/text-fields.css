@@ -1,0 +1,6 @@
+/* input and textarea are core nodes; the skin styles them.
+   password-field (password-input, password-toggle) and search-field
+   (search-icon, search-input, search-clear) are widgets made of them.
+   A wrong value matches :user-invalid. */
+.w-fields .state input, .w-fields .state password-field, .w-fields .state search-field { width: 170 }
+.w-fields .notes { width: 260; height: 90 }

@@ -1,10 +1,11 @@
 # The showcase app
 
-`apps/showcase` shows every CSS animation, transition and visual effect that renderfi supports. Each demo runs live on a stage, and its CSS and markup are in code editors below the stage. When you edit them, the stage changes as you type.
+`apps/showcase` shows every CSS animation, transition and visual effect that renderfi supports, every widget of rf-widgets, and how to skin them. Each demo runs live on a stage, and its CSS and markup are in code editors below the stage. When you edit them, the stage changes as you type.
 
 ```sh
 cargo run --release -p showcase
 RF_DEMO=keyframes/spinner cargo run --release -p showcase   # open one demo at the start
+RF_SKIN=harbor RF_SCHEME=light cargo run --release -p showcase  # start with a skin and its light side
 ```
 
 ## What is in it
@@ -22,6 +23,8 @@ The list at the left has the demos in groups:
 | Modern CSS | `:has()`, `::before` and `::after`, container queries with a drag handle, `clamp()`, `aspect-ratio` |
 | Components | a card component with props, scoped style and `::part()` |
 | Effects | glass (`backdrop-filter`), filters, blend modes, masks, `clip-path`, a 3D card flip, a cube, cover flow, a morph, gradients, shadows, borders and outline, text shadows, font weights |
+| Widgets | one demo per widget family of rf-widgets, with its states (normal, disabled, invalid, mixed) side by side: buttons, checkbox and toggle, radio and segmented, slider, number field, text fields (`input`, `password-field`, `search-field`, `textarea`), rich text, select and combo-box, date, time and colour pickers, progress and spinner, tabs, accordion, breadcrumbs, menus and context menus, toolbar, tooltips, toasts, dialogs, tree view, data grid, property grid, docking, code editor, node graph, time ruler, carousel, splitter and scroll area, and (not in the web build) charts and Markdown |
+| Skinning | theme variables on `:root` (edit `--accent` and the whole app follows), a skin written from nothing in plain CSS, `::part()` rules, new icons with the `icon` property, overrides for one widget or one panel, the dark and the light side next to each other |
 
 Some demos use CSS that is still being merged (the effects work, `linear()` easing). The app tries each such demo when it starts, in a UI of its own. When this build gives an error or a warning for the demo's CSS or markup, the demo shows a card that names the missing work, with the problems, in place of a broken picture. The list marks it "soon". When the work lands, the same demo lights up with no change to the app. You can still read and edit its CSS: when an edit makes it work, the stage shows it.
 
@@ -35,7 +38,7 @@ Some demos use CSS that is still being merged (the effects work, `linear()` easi
 | Stress | shows the demo 50, 200 or 500 times, each copy scaled down, to see that the frame rate holds |
 | Reduced motion | what a user who asks the system for less motion sees: it calls `ui.set_reduced_motion`, so scrolls jump and the demos' `@media (prefers-reduced-motion: reduce)` rules hold. Large motion fades or stops; the spinners keep turning, slower |
 | Profiler | the profiler (also Ctrl+Shift+P): the time of each frame, per part |
-| skin, Dark | the skin of the widgets and its dark or light side, as in the skins gallery |
+| skin, Dark | the skin (Default, Harbor, Mono, Slate, or Platform: the skin made for this system) and its dark or light side. It restyles the whole app: the list, the bar, the editors and the demo |
 
 The line at the top right shows the frame rate, the time of the last frame, the number of copies and the number of nodes on the stage. `RF_SHOW_FPS=1` adds the frame rate overlay of rf-app. In a debug build (or with `RF_MODE=debug`), Ctrl+Shift+C picks an element for the inspector and Ctrl+Shift+E starts the layout editor.
 
@@ -49,6 +52,10 @@ The CSS tab is the demo's stylesheet. An edit applies 0.3 seconds after the last
 - A property or value this build does not know is a warning (`ui.take_warnings()`): the status line shows it. Each warning is reported once per run.
 
 The Markup tab is the demo's markup. An edit builds the stage again: errors show in the editor and the status line, and the old stage stays until the markup is right.
+
+### Skins
+
+The skin switch calls `skin::set`, which replaces one stylesheet; the Dark switch moves the class `dark` or `light` on the root. Nothing is built again: the demo on the stage keeps its nodes and its state, and the editors keep their text. The next frame styles the app again. On a desktop Ryzen this takes about SKIN_TIME (the test `a_skin_switch_restyles_without_building_again` prints the times).
 
 ## How a demo works
 
@@ -67,15 +74,21 @@ A demo is two files in `apps/showcase/assets/demos/<group>/`: `name.css` and `na
 
 Give the keyframes a name with the same start too: `@keyframes` names are the same for the whole UI.
 
-The app's sheet gives `.demo` a column layout with padding and gaps, and the classes `row`, `col`, `label` and `hint`. The skin's variables (`--fg`, `--muted`, `--panel`, `--line`, `--accent`, `--accent-fg`) follow the skin and its dark or light side.
+The app's sheet gives `.demo` a column layout with padding and gaps, and the classes `row`, `col`, `label` and `hint`; for the widget demos also `card` (a panel), `states` (a row that wraps) and `state` (a label above a widget). The skin's variables (`--fg`, `--muted`, `--panel`, `--line`, `--accent`, `--accent-fg`) follow the skin and its dark or light side.
 
-A demo has no code. Its markup sends three actions that the app answers:
+A demo has no code. Its markup sends actions that the app answers:
 
 | action | what the app does |
 |---|---|
 | `on-click="toggle"` | toggles the class `on` on the node |
 | `on-click="pick"` | puts the class `on` on the node and takes it from its siblings |
 | `on-click="scroll:.row-30"` | glides the first node that matches the selector, in the same copy of the demo, into view |
+| `on-click="open:layout/tree"` | opens another demo |
+| `on-click="toast:info"` | shows a toast: `info`, `success`, `warning` or `error` |
+| `on-click="dialog:.save"` | opens the `dialog` that matches the selector, in the same copy of the demo |
+| `on-click="menu:.edit-menu"` | opens the `context-menu` that matches, under the node |
+
+A few widgets show app data, so the app fills them when it builds the stage (`apps/showcase/src/widget_demo.rs` and `tree_demo.rs`): every `tree-view` gets a small file system, every `data-grid` a table of orders, a `property-grid` the values of a lamp (its markup names the schema `lamp`), and every `dock` is taken over by a `Dock`.
 
 The CSS does the rest. Rules such as `.switch.on + .body`, `.demo:has(.switch.on) .card` or `.head.on + .body { height: auto }` follow the class, and transitions make the change move:
 
@@ -91,7 +104,7 @@ The CSS does the rest. Rules such as `.switch.on + .body`, `.demo:has(.switch.on
 .t-color:has(.switch.on) .swatch { background-color: #e5534b }
 ```
 
-Mark the main control (or the element to hover) with the class `try`: the tests click it before they look at the picture. Do not rely on `id`s in a demo, because the stress switch makes many copies of it. A `splitter` that names an `id` still works on the first copy.
+Mark the main control (or the element to hover) with the class `try`: the tests click it before they look at the picture. In a widget demo it is the widget whose popup the tests open. Do not rely on `id`s in a demo, because the stress switch makes many copies of it. A `splitter` that names an `id` still works on the first copy.
 
 The reduced motion switch calls `ui.set_reduced_motion`, as the system setting does. renderfi does not stop CSS animations and transitions by itself, like a browser. Each demo says in its own CSS what it does with less motion, in an `@media (prefers-reduced-motion: reduce)` block (see [@media](css.md#media)). Stop large motion (slides, bounces, a marquee, parallax, a shake) or turn it into a fade. Let a spinner go on, perhaps slower. The accordion, for example, opens at once and fades its body in:
 
@@ -107,8 +120,10 @@ A rule in the block must weigh as much as the rule it changes (or more), because
 ## Adding a demo
 
 1. Write `apps/showcase/assets/demos/<group>/<name>.css` and `<name>.rfml`. The group is one of the folders in `GROUPS` in `apps/showcase/src/demos.rs`, or a new one you add there.
-2. Add a line to `DEMOS` in the same file: `live("<group>/<name>", "Title", "one line about it")`. For a demo that uses CSS that is still being merged, write `waits(..., "the work it needs")` instead: it shows the card until this build has that CSS.
-3. Run `cargo test --release -p showcase`. The test `every_demo_runs_without_warnings_and_moves` opens every demo, clicks its `.try` element, steps the clock and fails when the demo gives a CSS warning or its picture does not change over time. A demo that is not `waits` must work on this build.
+2. Add a line to `DEMOS` in the same file: `live("<group>/<name>", "Title", "one line about it")`. For a demo that uses CSS that is still being merged, write `waits(..., "the work it needs")` instead: it shows the card until this build has that CSS. A demo of widgets at rest, whose picture does not change by itself, is `still(...)`.
+3. Run `cargo test --release -p showcase`. The test `every_demo_runs_without_warnings_and_moves` opens every demo, clicks its `.try` element, steps the clock and fails when the demo gives a CSS warning or its picture does not change over time (a `still` demo only must give no warning). A demo that is not `waits` must work on this build.
+
+A new widget type in rf-widgets needs a demo: the test `every_widget_type_has_a_demo` fails when a type that apps use (its doc does not say "Made by") is in the markup or the CSS of no Widgets or Skinning demo.
 
 The files are in the binary (`build.rs` embeds `assets/` with rf-bundle). While you work on a demo, `RF_ASSETS_DIR=apps/showcase/assets` reads them from the folder instead, and Reset loads your new version.
 
@@ -122,6 +137,10 @@ The files are in the binary (`build.rs` embeds `assets/` with rf-bundle). While 
 - a broken markup edit shows its problem;
 - the stress switch makes 200 copies and back;
 - with reduced motion the easings demo stands still but the spinners still turn, and the switch makes the easings move again;
-- the filter of the list.
+- the filter of the list;
+- every widget type of rf-widgets is in a demo;
+- every skin (and Platform), dark and light, opens every Widgets and Skinning demo without a warning;
+- a skin switch restyles the app without building the stage again, and prints how long it takes;
+- golden frames of the buttons, checkbox, select and retro skin demos in each skin.
 
 Run them with `cargo test --release -p showcase`. After a change that is meant to change the golden frames, run them with `RF_BLESS=1` once to store the new ones.

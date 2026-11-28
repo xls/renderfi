@@ -1,0 +1,16 @@
+/* The part's name is its type name without the widget's word
+   (slider-thumb is slider::part(thumb)), or its class (.select-arrow is
+   select::part(arrow)). A state before ::part is a state of the widget. */
+.s-parts slider { width: 160 }
+.s-parts tabs.pages { width: 160; height: 60 }
+
+.s-parts slider::part(thumb) { border-radius: 3; background-color: #f2a600 }
+.s-parts slider::part(fill) { background-color: #f2a600 }
+.s-parts checkbox:checked::part(box) { background-color: #2eb67d; border-color: #2eb67d; border-radius: 9 }
+.s-parts toggle::part(track) { background-color: #8890a060 }
+.s-parts toggle:checked::part(track) { background-color: #9b7bef }
+.s-parts toggle::part(knob) { background-color: #ffffff }
+.s-parts select::part(arrow) { color: #e0347c }
+.s-parts number-field::part(arrow) { color: #3a95ff }
+.s-parts progress::part(fill) { background-color: #e5534b }
+.s-parts tabs::part(indicator) { height: 3; background-color: #2eb67d }

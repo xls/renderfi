@@ -16,14 +16,27 @@ pub struct Demo {
     /// whether this build has it: a demo whose CSS or markup gives an
     /// error or a warning shows a card that names this work instead.
     pub needs: Option<&'static str>,
+    /// The demo shows widgets at rest: its picture does not change by
+    /// itself over time (the Widgets and Skinning demos).
+    pub still: bool,
 }
 
 const fn live(id: &'static str, title: &'static str, about: &'static str) -> Demo {
-    Demo { id, title, about, needs: None }
+    Demo { id, title, about, needs: None, still: false }
 }
 
 const fn waits(id: &'static str, title: &'static str, about: &'static str, needs: &'static str) -> Demo {
-    Demo { id, title, about, needs: Some(needs) }
+    Demo { id, title, about, needs: Some(needs), still: false }
+}
+
+/// A demo of widgets at rest (see [`Demo::still`]).
+const fn still(id: &'static str, title: &'static str, about: &'static str) -> Demo {
+    Demo { id, title, about, needs: None, still: true }
+}
+
+/// A demo of widgets at rest that needs a crate the web build leaves out.
+const fn still_waits(id: &'static str, title: &'static str, about: &'static str, needs: &'static str) -> Demo {
+    Demo { id, title, about, needs: Some(needs), still: true }
 }
 
 const EFFECTS: &str = "the effects work";
@@ -39,6 +52,8 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("modern", "Modern CSS"),
     ("components", "Components"),
     ("effects", "Effects"),
+    ("widgets", "Widgets"),
+    ("skinning", "Skinning"),
 ];
 
 /// Every demo, by group (the list shows them in this order).
@@ -96,6 +111,41 @@ pub const DEMOS: &[Demo] = &[
     waits("effects/borders", "Borders and outline", "per side, dashed, outline-offset", EFFECTS),
     waits("effects/text-shadow", "Text shadow", "soft, neon, hard", EFFECTS),
     waits("effects/weights", "Font weights", "100 to 900 and a variable axis", EFFECTS),
+    still("widgets/buttons", "Buttons", "button: plain, primary, with an icon, a toggle group, disabled"),
+    still("widgets/checkbox", "Checkbox and toggle", "checkbox and toggle: on, off, mixed, disabled, invalid"),
+    still("widgets/radio", "Radio and segmented", "radio-group, radio, segmented and segment: one choice of a few"),
+    still("widgets/slider", "Slider", "slider: a value between min and max, with steps"),
+    still("widgets/number", "Number field", "number-field: drag, type or step a number, with a unit"),
+    still("widgets/text-fields", "Text fields", "input, password-field, search-field and textarea"),
+    still("widgets/rich-text", "Rich text", "text with span, b, i and code, and widgets in the line"),
+    still("widgets/select", "Select and combo-box", "select, option and combo-box: a list that opens"),
+    still("widgets/pickers", "Date, time and colour", "date-picker, time-picker and color-picker"),
+    still("widgets/progress", "Progress and spinner", "progress (a value, or indeterminate) and spinner"),
+    still("widgets/tabs", "Tabs", "tabs and tab: pages with a strip, closable and scrolling"),
+    still("widgets/accordion", "Accordion", "accordion and accordion-section: parts that slide open"),
+    still("widgets/breadcrumbs", "Breadcrumbs", "breadcrumbs and crumb: the path to here, with a menu for the rest"),
+    still("widgets/menus", "Menus", "menu-bar, menu, menu-item, menu-separator and context-menu"),
+    still("widgets/toolbar", "Toolbar", "toolbar, toolbar-separator, button groups, and the overflow menu"),
+    still("widgets/tooltip", "Tooltips", "the tooltip attribute on any widget, and --tooltip-delay"),
+    still("widgets/toast", "Toasts", "short messages at the corner: info, success, warning, error"),
+    still("widgets/dialog", "Dialogs", "dialog, dialog-message, dialog-buttons and dialog-button"),
+    still("widgets/tree-view", "Tree view", "tree-view with columns; the Layout motion group has the big demo"),
+    still("widgets/data-grid", "Data grid", "data-grid: a table for a lot of data, filled from code"),
+    still("widgets/property-grid", "Property grid", "property-grid: an inspector made from a schema"),
+    still("widgets/dock", "Docking", "dock, dock-split, dock-area and dock-panel: drag the tabs around"),
+    still("widgets/code-editor", "Code editor", "code-editor: colours, folding, many carets, find"),
+    still("widgets/node-graph", "Node graph", "node-graph: nodes and wires from one attribute"),
+    still("widgets/time-ruler", "Time ruler", "time-ruler: the header of a timeline, to scrub"),
+    still("widgets/carousel", "Carousel", "carousel: slides with swipe, keys, arrows and dots"),
+    still("widgets/splitter", "Splitter and scroll area", "splitter and overflow: auto, with the scroll bar variables"),
+    still_waits("widgets/charts", "Charts", "chart: line, area, bar, pie, donut and sparkline", "rf-charts (the web build leaves it out)"),
+    still_waits("widgets/markdown", "Markdown", "markdown: a document as nodes", "rf-markdown (the web build leaves it out)"),
+    still("skinning/variables", "Theme variables", "edit --accent and the other variables: the whole app follows"),
+    still("skinning/custom", "A skin from scratch", "a retro look for every widget, in plain CSS"),
+    still("skinning/parts", "Styling parts", "widget::part(name): the thumb, the box, the arrow"),
+    still("skinning/icons", "Icons", "the icon property: new pictures for marks and arrows"),
+    still("skinning/overrides", "One widget, one look", "classes, variables on a panel, and style on one node"),
+    still("skinning/schemes", "Dark and light", "the dark and the light side of the skin, side by side"),
 ];
 
 impl Demo {

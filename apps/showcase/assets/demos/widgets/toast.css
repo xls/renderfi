@@ -1,0 +1,8 @@
+/* Toasts lie in a toast-stack at a corner of the window. A toast has the
+   class info, success, warning or error, an icon (.toast-icon), a
+   toast-text, maybe a toast-action, and a toast-close. Its closing
+   animation is the rule of toast.closing, as long as --toast-close-time. */
+.w-toast .code { font-family: mono; font-size: 12; white-space: pre }
+toast { border-radius: 8 }
+toast-action { font-weight: bold }
+toast-stack { gap: 8 }

@@ -1,0 +1,49 @@
+<box class="demo w-select">
+  <text class="hint">Click to open the list; the arrow keys and Enter choose. A combo-box also takes typed text.</text>
+  <box class="card">
+    <text class="label">select and option</text>
+    <box class="states">
+      <box class="state">
+        <text class="label">Normal</text>
+        <select class="try" value="solid">
+          <option value="wire">Wireframe</option>
+          <option value="solid">Solid</option>
+          <option value="rendered">Rendered</option>
+        </select>
+      </box>
+      <box class="state">
+        <text class="label">Nothing chosen</text>
+        <select placeholder="Choose a plan">
+          <option value="free">Free</option>
+          <option value="pro">Pro</option>
+        </select>
+      </box>
+      <box class="state">
+        <text class="label">Disabled</text>
+        <select value="a" disabled><option value="a">Automatic</option></select>
+      </box>
+      <box class="state">
+        <text class="label">Invalid (required)</text>
+        <select placeholder="Country" required validity="user-invalid">
+          <option value="de">Germany</option>
+          <option value="gr">Greece</option>
+        </select>
+      </box>
+    </box>
+  </box>
+  <box class="card">
+    <text class="label">combo-box: type or choose</text>
+    <box class="states">
+      <box class="state">
+        <text class="label">Normal</text>
+        <combo-box value="Noto Sans">
+          <option>Noto Sans</option><option>Noto Serif</option><option>Fira Code</option>
+        </combo-box>
+      </box>
+      <box class="state">
+        <text class="label">Disabled</text>
+        <combo-box value="Fira Code" disabled><option>Fira Code</option></combo-box>
+      </box>
+    </box>
+  </box>
+</box>

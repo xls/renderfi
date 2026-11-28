@@ -1,0 +1,6 @@
+/* markdown (rf-markdown) makes md-* nodes: md-heading (.h1 to .h6), md-p,
+   md-span (.b, .i, .code, .link), md-code, md-quote, md-list, md-item,
+   md-task, md-table, md-cell. They are normal nodes: style them here. */
+.w-markdown .page { max-width: 620 }
+.w-markdown md-heading.h1 { color: var(--accent) }
+.w-markdown md-quote-bar { background-color: var(--accent) }

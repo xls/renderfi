@@ -1,0 +1,194 @@
+//! The code behind the Widgets demos (`assets/demos/widgets`). A few
+//! widgets show app data, so code fills them: a `data-grid` gets a table,
+//! a `property-grid` with `schema="lamp"` gets the lamp's values, a `dock`
+//! is taken over by a [`Dock`]. And the demos' markup sends a few actions
+//! that need code:
+//!
+//! | action | what it does |
+//! |---|---|
+//! | `toast:info`, `toast:success`, `toast:warning`, `toast:error` | shows a toast of that kind |
+//! | `dialog:SELECTOR` | opens the dialog that matches, in the same copy of the demo |
+//! | `menu:SELECTOR` | opens the context menu that matches, under the node that sent it |
+//!
+//! Everything else is markup and CSS.
+
+use crate::{in_copy, of_type};
+use renderfi::{Action, Ui};
+use rf_widgets::Widgets;
+use rf_widgets::datagrid::{self, Aggregate, CellValue, Column, VecSource};
+use rf_widgets::dock::Dock;
+use rf_widgets::property_grid::{Category, Field, PropertySchema};
+use rf_widgets::toast::ToastKind;
+
+/// How long a toast stays (seconds).
+const TOAST_TIME: f64 = 4.0;
+
+/// The state of the widgets on the stage that need code.
+pub struct WidgetDemo {
+    docks: Vec<Dock>,
+    /// The Markdown viewer's controller (the web build has no Markdown).
+    #[cfg(not(target_arch = "wasm32"))]
+    markdown: rf_markdown::Markdown,
+}
+
+/// Register every node type the demos use: the widgets, the dock, the
+/// node graph, and (not in the web build) charts and Markdown.
+pub fn register(ui: &mut Ui) -> Result<WidgetDemo, String> {
+    fn err(what: &'static str) -> impl Fn(renderfi::Error) -> String {
+        move |e| format!("{what}: {e}")
+    }
+    rf_widgets::register(ui).map_err(err("widgets"))?;
+    rf_widgets::dock::register(ui).map_err(err("dock"))?;
+    rf_widgets::nodegraph::register(ui).map_err(err("node graph"))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    rf_charts::register(ui).map_err(err("charts"))?;
+    Ok(WidgetDemo {
+        docks: Vec::new(),
+        #[cfg(not(target_arch = "wasm32"))]
+        markdown: rf_markdown::Markdown::register(ui).map_err(err("markdown"))?,
+    })
+}
+
+/// The sheets that come after the skin: the Markdown viewer's look. And
+/// the schema the property-grid demo names.
+pub fn after_skin(ui: &mut Ui) {
+    #[cfg(not(target_arch = "wasm32"))]
+    ui.set_stylesheet("markdown", rf_markdown::STYLE).expect("the Markdown style parses");
+    ui.set_schema("lamp", lamp());
+}
+
+impl WidgetDemo {
+    /// Fill the widgets below `root` (one build of the stage).
+    pub fn fill(&mut self, ui: &mut Ui, widgets: &mut Widgets, root: renderfi::NodeId) {
+        for grid in of_type(ui, root, "data-grid") {
+            datagrid::set_source(ui, grid, Box::new(orders()));
+        }
+        for grid in of_type(ui, root, "property-grid") {
+            // the schema is the one the markup names; the values are the app's
+            let _ = widgets.set_property_schema(ui, grid, lamp());
+            if let Some(g) = widgets.property_grid_mut(grid) {
+                g.set_value("name", "Desk lamp");
+                g.set_value("kind", "spot");
+                g.set_value("color", 0xFFFF_D28Au32);
+                g.set_value("power", 650.0);
+                g.set_value("shadows", true);
+                g.set_value("samples", 64);
+            }
+        }
+        for dock in of_type(ui, root, "dock") {
+            if let Ok(d) = Dock::attach(ui, dock) {
+                self.docks.push(d);
+            }
+        }
+    }
+
+    /// The stage is about to be built again: let go of its docks and close
+    /// what lies over it (an open dialog moved to the root, a popup).
+    pub fn clear(&mut self, ui: &mut Ui, widgets: &mut Widgets) {
+        self.docks.clear();
+        widgets.close_popup(ui);
+        for d in widgets.open_dialogs() {
+            let _ = ui.set(d, "open", false);
+        }
+    }
+
+    /// An action of the widgets on the stage. True when it was one.
+    pub fn handle(&mut self, ui: &mut Ui, widgets: &mut Widgets, a: &Action) -> bool {
+        if self.docks.iter_mut().any(|d| d.handle(ui, a)) {
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        match self.markdown.handle(ui, a) {
+            (Some(link), _) => {
+                let url = link.payload.as_str().unwrap_or("").to_string();
+                let _ = widgets.toast(ui, &format!("Link: {url}"), ToastKind::Info, TOAST_TIME);
+                return true;
+            }
+            (None, true) => return true,
+            (None, false) => {}
+        }
+        let name = &*a.name;
+        if let Some(kind) = name.strip_prefix("toast:") {
+            let (kind, text) = match kind {
+                "success" => (ToastKind::Success, "Saved scene.blend"),
+                "warning" => (ToastKind::Warning, "The disk is almost full"),
+                "error" => (ToastKind::Error, "Render failed: no camera"),
+                _ => (ToastKind::Info, "12 objects deleted"),
+            };
+            if let Ok(t) = widgets.toast(ui, text, kind, TOAST_TIME)
+                && kind == ToastKind::Info
+            {
+                let _ = widgets.toast_action(ui, t, "Undo", "toast:success");
+            }
+            return true;
+        }
+        if let Some(selector) = name.strip_prefix("dialog:") {
+            if let Some(dialog) = in_copy(ui, a.node, selector) {
+                let _ = ui.set(dialog, "open", true);
+            }
+            return true;
+        }
+        if let Some(selector) = name.strip_prefix("menu:") {
+            if let (Some(menu), Some(r)) = (in_copy(ui, a.node, selector), ui.screen_rect(a.node)) {
+                let _ = widgets.open_context_menu(ui, menu, r.x, r.y + r.height);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// After each update: new Markdown blocks, the docks' animations.
+    /// True: something changed.
+    pub fn frame(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = false;
+        for d in &mut self.docks {
+            changed |= d.frame(ui);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            changed |= self.markdown.frame(ui);
+        }
+        changed
+    }
+}
+
+/// The property grid's schema: a lamp.
+fn lamp() -> PropertySchema {
+    PropertySchema::new()
+        .category(
+            Category::new("light", "Light")
+                .field(Field::text("name", "Name"))
+                .field(Field::choice("kind", "Type", &[("point", "Point"), ("spot", "Spot"), ("sun", "Sun")]))
+                .field(Field::color("color", "Color"))
+                .field(Field::number("power", "Power").range(0.0, 2000.0).step(10.0).precision(0).unit(" W"))
+                .field(Field::number("spread", "Spread").range(0.0, 180.0).precision(0).unit("°").slider())
+                .field(Field::bool("shadows", "Shadows"))
+                .field(Field::vec3("position", "Position").labels(&["X", "Y", "Z"]).read_only()),
+        )
+        .category(Category::new("render", "Render").field(Field::int("samples", "Samples")).collapsed())
+}
+
+/// The data grid's table: orders.
+fn orders() -> VecSource {
+    let mut source = VecSource::new(vec![
+        Column::text("Customer").width(130.0),
+        Column::choice("State", &["new", "paid", "sent"]).width(64.0),
+        Column::number("Total", 2).width(90.0).prefix("$").thousands().aggregate(Aggregate::Sum),
+        Column::bool("Gift").width(44.0),
+        Column::color("Wrap").width(60.0),
+    ]);
+    let rows: [(&str, &str, f64, bool, u32); 10] = [
+        ("Ada Lovelace", "paid", 1299.5, false, 0xFFE0_5A47),
+        ("Grace Hopper", "new", 49.0, true, 0xFF3A_95FF),
+        ("Alan Turing", "sent", 20480.0, false, 0xFF2E_B67D),
+        ("Edsger Dijkstra", "paid", 310.25, false, 0xFFF2_A600),
+        ("Barbara Liskov", "new", 742.8, true, 0xFF9B_7BEF),
+        ("Donald Knuth", "sent", 88.0, false, 0xFFE0_5A47),
+        ("Margaret Hamilton", "paid", 1969.0, true, 0xFF3A_95FF),
+        ("John Backus", "new", 512.0, false, 0xFF2E_B67D),
+        ("Frances Allen", "sent", 64.5, true, 0xFFF2_A600),
+        ("Ken Thompson", "paid", 1024.0, false, 0xFF9B_7BEF),
+    ];
+    source.extend(rows.map(|(name, state, total, gift, wrap)| vec![name.into(), state.into(), total.into(), CellValue::Bool(gift), CellValue::Color(wrap)]));
+    source
+}

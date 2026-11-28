@@ -1,0 +1,21 @@
+<box class="demo w-carousel">
+  <text class="hint">Swipe with the mouse, use the arrows and dots, or Left and Right with the focus. Every child is a slide.</text>
+  <box class="row top">
+    <box class="col">
+      <text class="label">effect="slide", loop</text>
+      <carousel class="slides try" loop="true">
+        <box class="slide one"><text>One</text></box>
+        <box class="slide two"><text>Two</text></box>
+        <box class="slide three"><button on-click="toast:success"><text>Any node is a slide</text></button></box>
+      </carousel>
+    </box>
+    <box class="col">
+      <text class="label">effect="fade"</text>
+      <carousel class="slides" effect="fade">
+        <box class="slide two"><text>Fade</text></box>
+        <box class="slide three"><text>in</text></box>
+        <box class="slide one"><text>and out</text></box>
+      </carousel>
+    </box>
+  </box>
+</box>

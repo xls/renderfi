@@ -1,0 +1,10 @@
+/* carousel: its arrows are carousel-arrow (.prev, .next), its dots
+   carousel-dot in a carousel-dots row; the dot of the current slide has
+   the class selected. --carousel-effect can choose the effect too. */
+.w-carousel .top { align-items: flex-start }
+.w-carousel carousel.slides { width: 300; height: 170; border-radius: 8 }
+.w-carousel .slide { justify-content: center; align-items: center; border-radius: 8; color: #ffffff; font-size: 22 }
+.w-carousel .one { background-color: #c0392b }
+.w-carousel .two { background-color: #2980b9 }
+.w-carousel .three { background-color: #27ae60 }
+.w-carousel carousel-dot.selected { background-color: #ffcc00 }

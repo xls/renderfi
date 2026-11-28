@@ -1,0 +1,17 @@
+/* The theme variables. Every skin and the default look read them, with
+   fallbacks. Set on :root, they reach the whole app; set on one box, only
+   what is inside it. Change a value: it applies as you type. */
+:root {
+  --accent: #e0347c;        /* chosen things, focus rings, the fill of a slider */
+  --accent-fg: #ffffff;     /* text on the accent */
+  --selection: #e0347c55;   /* chosen rows */
+  --tab-indicator: #e0347c; /* the line under the active tab */
+}
+/* other variables to try: --bg, --fg, --muted, --panel, --header, --line,
+   --field, --button, --button-hover, --popup, --tooltip, --danger */
+
+.s-vars .top { align-items: flex-start }
+.s-vars .card { width: 220 }
+.s-vars radio-group.across { flex-direction: row; gap: 14 }
+.s-vars tabs.pages { height: 80 }
+.s-vars .page { padding: 8 }

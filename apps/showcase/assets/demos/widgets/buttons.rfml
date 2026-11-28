@@ -1,0 +1,41 @@
+<box class="demo w-buttons">
+  <text class="hint">Hover and press them. Tab moves the focus ring. The skin switch at the top right restyles them all.</text>
+  <box class="states">
+    <box class="state">
+      <text class="label">Normal</text>
+      <button on-click="toast:success" tooltip="A plain button"><text>Save</text></button>
+    </box>
+    <box class="state">
+      <text class="label">Primary (class="primary")</text>
+      <button class="primary try" on-click="toast:success"><text>Publish</text></button>
+    </box>
+    <box class="state">
+      <text class="label">Disabled</text>
+      <button disabled><text>Export</text></button>
+    </box>
+    <box class="state">
+      <text class="label">With an icon</text>
+      <button on-click="toast:info"><svg src="rf-search"/><text>Find</text></button>
+    </box>
+    <box class="state">
+      <text class="label">Icon only</text>
+      <button class="icon" on-click="toast:info" tooltip="Settings" label="Settings"><svg src="rf-more"/></button>
+    </box>
+  </box>
+  <box class="card">
+    <text class="label">A group: buttons with the same group in a toolbar are exclusive (:checked)</text>
+    <toolbar label="Align">
+      <button group="align" checked><text>Left</text></button>
+      <button group="align"><text>Center</text></button>
+      <button group="align"><text>Right</text></button>
+    </toolbar>
+  </box>
+  <box class="card">
+    <text class="label">Your own variant: a class and a few rules (see the CSS tab)</text>
+    <box class="row">
+      <button class="danger" on-click="toast:error"><text>Delete</text></button>
+      <button class="pill" on-click="toast:info"><text>Follow</text></button>
+      <button class="link" on-click="toast:info"><text>Learn more</text></button>
+    </box>
+  </box>
+</box>

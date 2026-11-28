@@ -1,0 +1,25 @@
+<box class="demo w-tree">
+  <text class="hint">The app gives a tree-view its items (a TreeModel); the markup says how a row looks. Click a twirl, use the arrow keys, type to find.</text>
+  <box class="row top">
+    <box class="card">
+      <text class="label">Plain: one label per row</text>
+      <tree-view class="plain try" row-height="22" indent="14"/>
+    </box>
+    <box class="card">
+      <text class="label">tree-columns, tree-column and a tree-template of tree-cells</text>
+      <tree-view class="cols" row-height="24" indent="14" guides="true" on-load="tree.load" on-sort="tree.sort">
+        <tree-columns>
+          <tree-column sort="label">Name</tree-column>
+          <tree-column width="80">Size</tree-column>
+        </tree-columns>
+        <tree-template>
+          <tree-cell><tree-indent/><tree-twirl/><tree-icon/><tree-label/></tree-cell>
+          <tree-cell><text class="size" text={item.size}/></tree-cell>
+        </tree-template>
+      </tree-view>
+    </box>
+  </box>
+  <box class="row">
+    <button on-click="open:layout/tree"><text>The big tree demo: lazy folders, drag and drop</text></button>
+  </box>
+</box>
