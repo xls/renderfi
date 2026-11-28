@@ -13,8 +13,10 @@
 //! - `preserve-3d`: the children stay in the node's 3D space. Their
 //!   matrices multiply the node's 4x4 without flattening it, and the
 //!   children are painted from back to front, sorted by the depth of the
-//!   middle of each box ([`FrameState::depth_order`]). Planes that cross
-//!   are not split.
+//!   middle of each box ([`FrameState::depth_order`]). Children whose
+//!   planes cross are drawn in parts, so each one is in front where it is
+//!   nearer to the eye (`rf_render::bsp`). The pointer goes to the child
+//!   that is nearest to the eye under it.
 //! - A `preserve-3d` node is flat all the same when it clips
 //!   (`overflow`), fades (`opacity`), or has an effect (`filter`,
 //!   `mix-blend-mode`, `mask-image`, `clip-path`, `will-change`), as in CSS
@@ -23,9 +25,58 @@
 use crate::frame::{FrameState, NodeLayout, Placement};
 use rf_core::transform3d as m3;
 use rf_core::{Context, NodeId};
+use rf_render::bsp::{self, Quad};
 use rf_render::effect::{self as fx, Homography};
 use rf_render::{Matrix3d, Transform};
 use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The paint order of the children of one 3D space
+/// ([`FrameState::depth_order`]). The numbers are indices into the list
+/// of children that was sorted.
+pub(crate) struct SpaceOrder {
+    /// Each child once, from back to front.
+    pub order: Vec<u32>,
+    /// Some children are drawn in parts: every part from back to front,
+    /// with the lines that cut it out of its child (`Cmd::PushTransform3d`,
+    /// in the coordinates of the parent). `None` nearly always.
+    pub parts: Option<Vec<(u32, Option<Box<fx::Cut>>)>>,
+    /// Some children cross.
+    pub crossing: bool,
+}
+
+/// The order of one 3D space as it is kept: the node, the planes of its
+/// children and their order.
+pub(crate) type KeptOrder = (NodeId, Vec<Quad>, Arc<SpaceOrder>);
+
+/// The children of a node in paint order, when that is not the tree's.
+pub(crate) struct ChildOrder {
+    /// Each child once, from back to front.
+    pub order: Vec<NodeId>,
+    /// This many children, the first ones of `order`, share a 3D space:
+    /// `space` has their order.
+    pub sorted: usize,
+    pub space: Option<Arc<SpaceOrder>>,
+    /// The space is the one of a widget that placed the children
+    /// (placing.rs): its coordinates are the widget's own.
+    pub placed: bool,
+}
+
+impl ChildOrder {
+    /// The children are drawn in parts: the parts from back to front, the
+    /// child of each as an index into `order`.
+    pub(crate) fn parts(&self) -> Option<impl Iterator<Item = (usize, Option<&fx::Cut>)>> {
+        let space = self.space.as_deref()?;
+        let parts = space.parts.as_ref()?;
+        // (`order` starts with the sorted children in the order of `space.order`)
+        Some(parts.iter().map(|(child, cut)| (space.order.iter().position(|c| c == child).unwrap_or(0), cut.as_deref())))
+    }
+
+    /// Some of the children that share the 3D space cross.
+    pub(crate) fn crossing(&self) -> bool {
+        self.space.as_deref().is_some_and(|s| s.crossing)
+    }
+}
 
 /// The 3D space a `preserve-3d` node gives its children.
 #[derive(Clone, Copy)]
@@ -93,34 +144,73 @@ impl FrameState {
         Some(Placement::Space { matrix, flatten: !shared, backface_hidden: t.backface_hidden })
     }
 
-    /// The children of a `preserve-3d` node in paint order: from back to
-    /// front by the depth of the middle of each box. `space` is the node's
-    /// matrix in its 3D space and `off` the offset of the children.
-    /// Children at the same depth keep their order.
+    /// The plane of the child `c` of a node with a 3D space: its matrix
+    /// in the space and its box. `space` is the node's matrix in the space
+    /// and `off` the offset of the children.
+    fn child_plane(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, c: NodeId, space: &Matrix3d, off: (f32, f32)) -> Quad {
+        let Some(l) = self.layout(c) else { return Quad { matrix: *space, rect: [0.0; 4] } };
+        let matrix = match self.placement(ctx, scroll, c, l, off) {
+            Some(Placement::Space { matrix, flatten: false, .. }) => m3::mul(space, &matrix),
+            // a flat picture in the node's plane
+            _ => *space,
+        };
+        // a child that is not drawn (its widget placed it with opacity 0)
+        // has no box here: it crosses nothing
+        if l.placing().is_some_and(|p| p.opacity <= 0.0) {
+            return Quad { matrix, rect: [0.0; 4] };
+        }
+        Quad { matrix, rect: [l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height] }
+    }
+
+    /// The paint order of `children`, nodes that share the 3D space of
+    /// their parent `id`: from back to front by the depth of the middle of
+    /// each box. Children at the same depth keep their order. Children
+    /// that cross are drawn in parts (`rf_render::bsp`). `space` is the
+    /// parent's matrix in the 3D space and `off` the offset of the
+    /// children.
+    ///
+    /// The result is kept for the node while the planes stay the same: a
+    /// new display list or a hit test then costs one comparison per child.
     #[cold]
-    pub(crate) fn depth_order(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, space: &Matrix3d, off: (f32, f32)) -> Vec<NodeId> {
-        let Some(n) = ctx.node(id) else { return Vec::new() };
-        let mut order: Vec<(f32, NodeId)> = n
-            .children
-            .iter()
-            .map(|&c| {
-                let depth = self.layout(c).map_or(0.0, |l| {
-                    let own = match self.placement(ctx, scroll, c, l, off) {
-                        Some(Placement::Space { matrix, flatten: false, .. }) => m3::mul(space, &matrix),
-                        // a flat picture in the node's plane
-                        _ => *space,
-                    };
-                    let (x, y) = (l.rect.x - off.0 + l.rect.width / 2.0, l.rect.y - off.1 + l.rect.height / 2.0);
-                    let z = own[2] * x + own[6] * y + own[14];
-                    let w = own[3] * x + own[7] * y + own[15];
-                    if w > 1e-6 { z / w } else { f32::MAX }
-                });
-                (depth, c)
-            })
-            .collect();
-        // (stable: equal depths stay in tree order)
-        order.sort_by(|a, b| a.0.total_cmp(&b.0));
-        order.into_iter().map(|(_, c)| c).collect()
+    pub(crate) fn depth_order(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, children: &[NodeId], space: &Matrix3d, off: (f32, f32)) -> Arc<SpaceOrder> {
+        let quads: Vec<Quad> = children.iter().map(|&c| self.child_plane(ctx, scroll, c, space, off)).collect();
+        let mut kept = self.space_orders.borrow_mut();
+        if let Some(at) = kept.iter().position(|k| k.0 == id) {
+            if kept[at].1 == quads {
+                return kept[at].2.clone();
+            }
+            kept.remove(at);
+        }
+        let found = bsp::paint_order(&quads, fx::MAX_CUT);
+        // each child once, where its first part is
+        let mut order: Vec<u32> = Vec::with_capacity(quads.len());
+        for p in &found.parts {
+            if p.cut.is_none() || !order.contains(&p.plane) {
+                order.push(p.plane);
+            }
+        }
+        // The lines are in the coordinates of the space on screen. A part
+        // is drawn inside the parent's own transform: its coordinates.
+        let h = fx::homography(space);
+        let parts = (found.parts.len() > quads.len()).then(|| {
+            let local = |cut: Box<fx::Cut>| Box::new(cut.map(|l| if l == fx::NO_CUT { l } else { fx::pull_line(&h, &l) }));
+            found.parts.into_iter().map(|p| (p.plane, p.cut.map(local))).collect()
+        });
+        let order = Arc::new(SpaceOrder { order, parts, crossing: found.crossing });
+        // (a few spaces at most are on screen)
+        if kept.len() >= 32 {
+            kept.remove(0);
+        }
+        kept.push((id, quads, order.clone()));
+        order
+    }
+
+    /// How near to the eye the plane of the child `c` is under the point
+    /// (x, y) of the 3D space (`child_plane`): more is nearer. `f32::MIN`
+    /// when the plane is not under the point.
+    pub(crate) fn depth_under(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, c: NodeId, space: &Matrix3d, off: (f32, f32), (x, y): (f32, f32)) -> f32 {
+        let plane = self.child_plane(ctx, scroll, c, space, off);
+        bsp::depth_under(&plane.matrix, x, y).map_or(f32::MIN, |(depth, _)| depth)
     }
 
     /// Layout coordinates of `node` to the window, as a 3x3 matrix of the

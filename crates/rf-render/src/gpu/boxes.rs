@@ -77,8 +77,8 @@ pub const SHADOW_OUTSIDE: u16 = 2;
 /// the larger shader.
 const BOXES_TAKE_PLAIN: bool = false;
 
-const ZERO: Clip =
-    Clip { bounds: [0.0; 4], round: [0.0; 4], local: [0.0; 4], transform: [0.0; 4], offset: [0.0; 2], radius: 0.0, transformed: 0.0, round_space: [0.0; 4], round_offset: [0.0; 2], perspective: [0.0; 2] };
+pub(super) const ZERO: Clip =
+    Clip { bounds: [0.0; 4], round: [0.0; 4], local: [0.0; 4], transform: [0.0; 4], offset: [0.0; 2], radius: 0.0, transformed: 0.0, round_space: [0.0; 4], round_offset: [0.0; 2], perspective: [0.0; 2], cut: [0.0; 4] };
 
 /// An entry with `rest` set from four numbers.
 pub(super) fn with_rest(mut entry: Clip, rest: [f32; 4]) -> Clip {

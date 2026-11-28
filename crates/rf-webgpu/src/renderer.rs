@@ -16,7 +16,7 @@ pub type WebGpuRenderer = GpuRenderer<WebGpuDevice>;
 /// Format of render targets: the bytes are B G R A like `Surface` pixels.
 pub(crate) const TARGET_FORMAT: &str = "bgra8unorm";
 
-const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 112, "the layouts in shaders/wgsl/ui.vert.wgsl");
+const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 128, "the layouts in shaders/wgsl/ui.vert.wgsl");
 
 /// The vertex buffer layout of [`Instance`] (see `shaders/wgsl/ui.vert.wgsl`).
 const INSTANCE_LAYOUT: &str = r#"{"arrayStride":48,"stepMode":"instance","attributes":[
