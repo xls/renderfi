@@ -13,7 +13,7 @@ It is a [native widget](native-widgets.md) in `rf-widgets` (`rf_widgets::code`).
 </box>
 ```
 
-`rf_widgets::register` adds the type. Size the editor with CSS. Its font is `mono` unless CSS says otherwise.
+`Widgets::install` adds the type. Size the editor with CSS. Its font is `mono` unless CSS says otherwise.
 
 | attribute | default | meaning |
 |---|---|---|

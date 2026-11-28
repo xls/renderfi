@@ -810,7 +810,7 @@ static bool click(Host& h, const char* id) {
     e.type = RF_INPUT_POINTER_MOVE;
     rfInput(h.ui, &e);
     e.type = RF_INPUT_POINTER_DOWN;
-    e.button = 0;
+    e.button = RF_POINTER_BUTTON_PRIMARY;
     rfInput(h.ui, &e);
     e.type = RF_INPUT_POINTER_UP;
     rfInput(h.ui, &e);

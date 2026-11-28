@@ -37,8 +37,7 @@ const LINE_START: u32 = 5;
 /// A UI with the widgets, laid out.
 fn widgets_ui(markup: &str) -> (Ui, Widgets) {
     let mut ui = Ui::with_threads(1);
-    rf_widgets::register(&mut ui).unwrap();
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     let root = ui.load_markup(markup).unwrap();
     ui.set_root(root).unwrap();
     ui.update(W, H);

@@ -81,7 +81,7 @@ pub(crate) use trace;
 #[allow(dead_code)]
 pub(crate) fn log_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("RF_PLATFORM_LOG").is_some_and(|v| !v.is_empty() && v != "0"))
+    *ON.get_or_init(|| rf_util::env::on("RF_PLATFORM_LOG"))
 }
 
 /// `RF_FRAME_CLOCK=timer`: frame events come from a timer at the refresh
@@ -90,7 +90,7 @@ pub(crate) fn log_enabled() -> bool {
 #[allow(dead_code)]
 pub(crate) fn timer_clock_forced() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("RF_FRAME_CLOCK").is_ok_and(|v| v.eq_ignore_ascii_case("timer")))
+    *ON.get_or_init(|| rf_util::env::choice("RF_FRAME_CLOCK") == Some("timer"))
 }
 
 /// `RF_MAX_FPS=n`: the frame clock asks the display for at most `n`
@@ -99,7 +99,7 @@ pub(crate) fn timer_clock_forced() -> bool {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn max_fps() -> Option<u32> {
     static FPS: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    *FPS.get_or_init(|| std::env::var("RF_MAX_FPS").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (1..=1000).contains(n)))
+    *FPS.get_or_init(|| rf_util::env::number::<u32>("RF_MAX_FPS").filter(|n| (1..=1000).contains(n)))
 }
 
 /// Adds `event` to the events of this turn. Pointer motion is merged: a
@@ -344,7 +344,7 @@ pub trait TickImpl: Send + Sync {
 /// Picks the backend for `Platform::new`. This is the one place where
 /// backend selection happens.
 pub fn select() -> Result<Box<dyn BackendImpl>, Error> {
-    let forced = std::env::var("RF_PLATFORM").unwrap_or_default();
+    let forced = rf_util::env::text("RF_PLATFORM").unwrap_or_default().to_ascii_lowercase();
     match forced.as_str() {
         "" | "auto" => native(None),
         "headless" => Ok(Box::new(headless::HeadlessBackend::new())),

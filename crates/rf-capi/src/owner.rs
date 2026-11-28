@@ -334,9 +334,9 @@ pub unsafe extern "C" fn rfDestroyOwner(context: RfContext, owner: RfOwner) -> R
 pub unsafe extern "C" fn rfSetCurrentOwner(context: RfContext, owner: RfOwner, pPrevious: *mut RfOwner) -> RfResult {
     guard(|| {
         // allowed inside callbacks: no Ui is touched
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if !c.is_owner() {
-            return RF_ERROR_WRONG_THREAD;
+            return crate::wrong_thread();
         }
         let p = plugins(c);
         if owner != 0 && p.owner_mut(owner).is_none() {
@@ -401,11 +401,11 @@ pub unsafe extern "C" fn rfSetOwnerBudget(context: RfContext, owner: RfOwner, mi
 pub unsafe extern "C" fn rfReportDiagnostic(context: RfContext, pDiagnostic: *const RfDiagnostic) -> RfResult {
     guard(|| {
         // allowed inside callbacks: no Ui is touched
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if !c.is_owner() {
-            return RF_ERROR_WRONG_THREAD;
+            return crate::wrong_thread();
         }
-        let Some(d) = (unsafe { pDiagnostic.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(d) = (unsafe { pDiagnostic.as_ref() }) else { return crate::null_arg("pDiagnostic") };
         if d.sType != RF_STRUCTURE_TYPE_DIAGNOSTIC {
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfReportDiagnostic: sType must be RF_STRUCTURE_TYPE_DIAGNOSTIC");
         }
@@ -425,7 +425,7 @@ pub unsafe extern "C" fn rfNextDiagnostic(context: RfContext, pDiagnostic: *mut 
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(out) = (unsafe { pDiagnostic.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(out) = (unsafe { pDiagnostic.as_mut() }) else { return crate::null_arg("pDiagnostic") };
         let p = plugins(c);
         let Some(d) = p.diagnostics.pop_front() else { return RF_EMPTY };
         *out = RfDiagnostic {
@@ -450,7 +450,7 @@ pub unsafe extern "C" fn rfSetTimer(context: RfContext, name: *const c_char, nam
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(name) = (unsafe { str_arg(name, nameLength) }).filter(|n| !n.is_empty()) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(name) = (unsafe { str_arg(name, nameLength) }).filter(|n| !n.is_empty()) else { return crate::bad_text("name") };
         let interval = intervalMs as f64 / 1000.0;
         let timer = Timer { name: name.into(), due: ui.now() + interval, interval, repeat: repeat != 0 };
         let timers = &mut plugins(c).timers;
@@ -470,7 +470,7 @@ pub unsafe extern "C" fn rfCancelTimer(context: RfContext, name: *const c_char, 
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return crate::bad_text("name") };
         let timers = &mut plugins(c).timers;
         let before = timers.len();
         timers.retain(|t| *t.name != *name);

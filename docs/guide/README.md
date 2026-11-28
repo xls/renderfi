@@ -218,6 +218,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [inspecting.md](inspecting.md) | look into a running app: the inspector (pick, styles, live edits), the inspection protocol, and `rf-inspect` for scripts and AI agents |
 | [editing-layouts.md](editing-layouts.md) | the layout editor: select, move, resize and insert elements in the running app, with write-back into the `.rfml` and `.css` files, a diff, undo, and save as component |
 | [slim-builds.md](slim-builds.md) | a smaller program: the Cargo features of each crate, presets for a slim app and a game, a size table, the game HUD example |
+| [environment.md](environment.md) | every `RF_*` environment variable: its values, its default and the API it mirrors |
 | [troubleshooting.md](troubleshooting.md) | warnings and errors, and what causes them |
 
 More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and `docs/api.json` (the API as data), `examples/modeler` and `apps/modeler` (a real app: markup, CSS, themes, languages, a full loop), `apps/vterm` and `crates/rf-term` (a terminal emulator).

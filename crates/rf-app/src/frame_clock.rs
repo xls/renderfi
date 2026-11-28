@@ -163,7 +163,7 @@ impl FrameClock {
     /// [`FrameClock::unpaced`].
     pub fn new() -> FrameClock {
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let off = *OFF.get_or_init(|| std::env::var("RF_FRAME_CLOCK").is_ok_and(|v| v.eq_ignore_ascii_case("off")));
+        let off = *OFF.get_or_init(|| rf_util::env::choice("RF_FRAME_CLOCK") == Some("off"));
         FrameClock { off, ..FrameClock::default() }
     }
 

@@ -191,8 +191,7 @@ impl renderfi::NativeWidget for EmptyView {
 
 fn app_files() {
     let mut ui = Ui::new();
-    rf_widgets::dock::register(&mut ui).unwrap();
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     rf_timeline::register(&mut ui).unwrap(); // the modeler's timeline panel
     // the modeler's 3D views are a widget type of that app: here an empty stand-in
     let props = vec![renderfi::native::prop("view", renderfi::Kind::String, "persp"), renderfi::native::prop("shading", renderfi::Kind::String, "solid")];

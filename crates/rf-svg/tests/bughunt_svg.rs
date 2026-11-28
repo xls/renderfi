@@ -341,7 +341,6 @@ fn hunt(iters: u64, seed: u64) -> BTreeMap<String, Found> {
 /// The CSS of the UI itself has a limit for this (`MAX_VALUE_LEN` in
 /// rf-markup/src/cascade.rs); the SVG code has none.
 #[test]
-#[ignore = "bug: var() in an SVG multiplies text without a limit"]
 fn var_cannot_multiply_text_without_end() {
     let (levels, refs) = (10, 4);
     let mut style = String::from("--v0:xxxxxxxxxxxxxxxx;");

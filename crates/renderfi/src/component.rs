@@ -766,7 +766,12 @@ impl Ui {
         let doc = if s.doc.is_empty() { format!("The {} component (markup).", s.name) } else { s.doc.clone() };
         let events = s.actions.iter().map(|a| rf_core::EventDesc { name: a.clone(), handler: format!("on-{a}"), payload: None, doc: format!("Sent by the {} component.", s.name) }).collect();
         let ty = self.ctx.add_type_with_events(&s.name, &s.base, &doc, &refs, descs, events).map_err(|e| match e {
-            Error::UnknownProperty => format!("<component name=\"{}\">: an attribute is not a property of {} (attributes other than name, base, doc, props and actions are defaults of the base type's properties)", s.name, s.base),
+            Error::UnknownProperty { name, nearest, .. } => format!(
+                "<component name=\"{}\">: the attribute '{name}' is not a property of {}{} (attributes other than name, base, doc, props and actions are defaults of the base type's properties)",
+                s.name,
+                s.base,
+                nearest.map(|n| format!("; did you mean '{n}'?")).unwrap_or_default()
+            ),
             e => format!("<component name=\"{}\">: {e}", s.name),
         })?;
         self.ctx.set_component_type(ty, true);
@@ -890,7 +895,7 @@ impl Ui {
         let Some(attrs) = self.components.stash.remove(&node) else { return };
         for a in attrs {
             if let Err(e) = self.apply_attr(node, &a) {
-                let msg = self.explain_attr_error(node, &a.name, &e);
+                let msg = self.explain_attr_error(&a.name, &e);
                 self.assets_warn(format!("{}: {msg}", a.pos));
             }
         }
@@ -1219,6 +1224,17 @@ impl Ui {
         actions.retain_mut(|a| {
             while let Some(name) = a.name.strip_prefix('@') {
                 let Some(host) = self.component_host(a.node) else { return true };
+                // a node of a sandboxed document: only a component inside
+                // the same document takes its `@name`. The container (the
+                // style host of the document's nodes) can be a component
+                // of the app; its actions are not the document's to send.
+                // The name stays as it is, and the document's filter drops it.
+                if self.sandbox.active()
+                    && let Some(doc) = self.document_of(a.node)
+                    && self.document_of(host) != Some(doc)
+                {
+                    return true;
+                }
                 let Some(inst) = self.components.instances.get(&host) else { return false };
                 let Some(&(_, prop)) = inst.def.actions.iter().find(|(n, _)| &**n == name) else {
                     return false;

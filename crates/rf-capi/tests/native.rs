@@ -368,7 +368,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
     }
 }
 
-// ---- parts for tools: the inspect and setPart callbacks ----------------------
+// ---- parts for tools: the inspect and setRegion callbacks ----------------------
 
 /// A list of three levels (rows of 20 px), for the parts test.
 struct Levels {
@@ -405,7 +405,7 @@ unsafe extern "C" fn levels_inspect(instance: *mut c_void, widget: RfWidget, b: 
             let label = format!("Row {i} = {v:.2}");
             assert_eq!(rfInspectSetLabel(b, label.as_ptr() as *const c_char, label.len()), RF_SUCCESS);
             if i == 1 {
-                assert_eq!(rfInspectSetState(b, RF_PART_STATE_SELECTED_BIT | RF_PART_STATE_FOCUSED_BIT), RF_SUCCESS);
+                assert_eq!(rfInspectSetState(b, RF_REGION_STATE_SELECTED_BIT | RF_REGION_STATE_FOCUSED_BIT), RF_SUCCESS);
             }
             let (name, nn) = s("value");
             assert_eq!(rfInspectAddProperty(b, name, nn, &float_value(*v), 1), RF_SUCCESS);
@@ -428,7 +428,7 @@ unsafe extern "C" fn levels_inspect(instance: *mut c_void, widget: RfWidget, b: 
     }
 }
 
-unsafe extern "C" fn levels_set_part(instance: *mut c_void, widget: RfWidget, path: *const c_char, pathLength: usize, name: *const c_char, nameLength: usize, pValue: *const RfValue) -> RfResult {
+unsafe extern "C" fn levels_set_region(instance: *mut c_void, widget: RfWidget, path: *const c_char, pathLength: usize, name: *const c_char, nameLength: usize, pValue: *const RfValue) -> RfResult {
     let l = unsafe { levels(instance) };
     let text = |p: *const c_char, n: usize| unsafe { std::str::from_utf8(std::slice::from_raw_parts(p as *const u8, n)).unwrap().to_string() };
     let (path, name, v) = (text(path, pathLength), text(name, nameLength), unsafe { &*pValue });
@@ -438,7 +438,7 @@ unsafe extern "C" fn levels_set_part(instance: *mut c_void, widget: RfWidget, pa
     unsafe {
         if row == 2 {
             let (m, mn) = s("row 2 is locked");
-            assert_eq!(rfWidgetSetPartError(widget, m, mn), RF_SUCCESS);
+            assert_eq!(rfWidgetSetRegionError(widget, m, mn), RF_SUCCESS);
             return RF_ERROR_INVALID_ARGUMENT;
         }
         if name == "value" {
@@ -452,7 +452,7 @@ unsafe extern "C" fn levels_set_part(instance: *mut c_void, widget: RfWidget, pa
 
 unsafe fn dump_parts(ctx: RfContext, node: RfNode) -> (RfResult, String) {
     let (mut text, mut len) = (std::ptr::null(), 0usize);
-    let r = unsafe { rfDumpParts(ctx, node, &mut text, &mut len) };
+    let r = unsafe { rfDumpRegions(ctx, node, &mut text, &mut len) };
     (r, if len == 0 { String::new() } else { unsafe { std::str::from_utf8(std::slice::from_raw_parts(text as *const u8, len)).unwrap().to_string() } })
 }
 
@@ -506,7 +506,7 @@ fn a_c_widget_describes_its_parts_and_takes_changes() {
 
         // a widget with the callbacks for tools chained to its table
         let mut state = Box::new(Levels { values: [0.25, 0.5, 1.0], lines: Vec::new() });
-        let tools = RfNativeWidgetInspectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO, pNext: std::ptr::null(), inspect: Some(levels_inspect), setPart: Some(levels_set_part) };
+        let tools = RfNativeWidgetInspectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO, pNext: std::ptr::null(), inspect: Some(levels_inspect), setRegion: Some(levels_set_region) };
         let table = RfNativeWidgetInfo {
             sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO,
             pNext: &tools as *const RfNativeWidgetInspectInfo as *const c_void,
@@ -561,25 +561,25 @@ fn a_c_widget_describes_its_parts_and_takes_changes() {
         state.lines.clear();
         let (p, pn) = s("row:1");
         let (name, nn) = s("value");
-        assert_eq!(rfSetPartProperty(ctx, l, p, pn, name, nn, &string_value("0.75")), RF_SUCCESS);
+        assert_eq!(rfSetRegionProperty(ctx, l, p, pn, name, nn, &string_value("0.75")), RF_SUCCESS);
         assert_eq!(state.lines.last().unwrap(), "set row:1 value 0.75");
         assert_eq!(state.values[1], 0.75);
         assert!(dump_parts(ctx, l).1.contains("row#1 \"Row 1 = 0.75\""));
         // a choice arrives as text
         let (mode, mn) = s("mode");
-        assert_eq!(rfSetPartProperty(ctx, l, p, pn, mode, mn, &string_value("log")), RF_SUCCESS);
+        assert_eq!(rfSetRegionProperty(ctx, l, p, pn, mode, mn, &string_value("log")), RF_SUCCESS);
         assert_eq!(state.lines.last().unwrap(), "set row:1 mode log");
         // the widget refuses, and says why
         let (p2, p2n) = s("row:2");
-        assert_eq!(rfSetPartProperty(ctx, l, p2, p2n, name, nn, &float_value(0.1)), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfSetRegionProperty(ctx, l, p2, p2n, name, nn, &float_value(0.1)), RF_ERROR_INVALID_ARGUMENT);
         assert_eq!(last_error(ctx), "row 2 is locked");
         assert_eq!(state.values[2], 1.0);
         // read-only properties and unknown parts do not reach the widget
         state.lines.clear();
         let (h, hn) = s("height");
-        assert_eq!(rfSetPartProperty(ctx, l, p, pn, h, hn, &float_value(30.0)), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfSetRegionProperty(ctx, l, p, pn, h, hn, &float_value(30.0)), RF_ERROR_INVALID_ARGUMENT);
         let (p9, p9n) = s("row:9");
-        assert_eq!(rfSetPartProperty(ctx, l, p9, p9n, name, nn, &float_value(0.3)), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfSetRegionProperty(ctx, l, p9, p9n, name, nn, &float_value(0.3)), RF_ERROR_INVALID_ARGUMENT);
         assert!(!state.lines.iter().any(|x| x.starts_with("set")), "{:?}", state.lines);
 
         // the old widget: its parts are its accessibility nodes
@@ -588,7 +588,7 @@ fn a_c_widget_describes_its_parts_and_takes_changes() {
         assert_eq!(r, RF_SUCCESS);
         assert_eq!(text, "meter#7 \"Level\" [10 70 200x30]\n");
         let (m7, m7n) = s("meter:7");
-        assert_eq!(rfSetPartProperty(ctx, o, m7, m7n, name, nn, &float_value(0.3)), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfSetRegionProperty(ctx, o, m7, m7n, name, nn, &float_value(0.3)), RF_ERROR_INVALID_ARGUMENT);
         // a node without parts
         assert_eq!(dump_parts(ctx, node_by_id(ctx, "plain")).0, RF_EMPTY);
         rfDestroyContext(ctx);

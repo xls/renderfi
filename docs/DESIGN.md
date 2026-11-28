@@ -3327,11 +3327,18 @@ every hook starts with a test that is false while no document is loaded
   source (`AssetSource::request_checked`): rf-http asks it about every
   redirect and about the address of every connection, which also catches
   a public name that points to a private address. A bundle document gets
-  a URL scheme of its own (`rfdoc<n>://`), so "its own origin" is the
-  bundle and nothing else.
+  a URL scheme of its own (`rfdoc<random number>://`), so "its own
+  origin" is the bundle and nothing else, and `sandbox::allows` lets only
+  the document that owns the bundle read it. The same function holds the
+  rules for documents without an origin policy (no base: no files; a
+  local document: its folder; a remote one: its origin).
 - **Actions** are filtered where they leave the Ui (`input`,
-  `take_actions`, `activate`): one pass that does nothing while no
-  document is loaded.
+  `take_actions`, `activate`, `paste`, `insert_text`, `edit_command`):
+  one pass that does nothing while no document is loaded. An action that
+  waits in the queue is checked when it is queued too
+  (`queue_action_of`), with the document its markup belongs to: its node
+  can be the container, or gone by the time the app takes it. Widget
+  libraries call `Ui::filter_document_actions`.
 - **Signed bundles** (`rf-bundle`): Ed25519 over the archive in a
   trailer; Ed25519 and SHA-512 are written there (RFC 8032 vectors).
 

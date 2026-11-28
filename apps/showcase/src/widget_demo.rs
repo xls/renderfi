@@ -37,9 +37,7 @@ pub fn register(ui: &mut Ui) -> Result<WidgetDemo, String> {
     fn err(what: &'static str) -> impl Fn(renderfi::Error) -> String {
         move |e| format!("{what}: {e}")
     }
-    rf_widgets::register(ui).map_err(err("widgets"))?;
-    rf_widgets::dock::register(ui).map_err(err("dock"))?;
-    rf_widgets::nodegraph::register(ui).map_err(err("node graph"))?;
+    rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled()).map_err(err("widgets"))?;
     #[cfg(not(target_arch = "wasm32"))]
     rf_charts::register(ui).map_err(err("charts"))?;
     Ok(WidgetDemo {

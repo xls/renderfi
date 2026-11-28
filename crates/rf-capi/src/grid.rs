@@ -201,7 +201,7 @@ pub unsafe extern "C" fn rfDataGridGetCell(context: RfContext, grid: RfNode, row
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(out) = (unsafe { pValue.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(out) = (unsafe { pValue.as_mut() }) else { return crate::null_arg("pValue") };
         let (row, col) = (row as usize, column as usize);
         let cell = datagrid::source::<VecSource, _>(ui, NodeId(grid), |s| (row < s.rows().len() && col < s.columns().len()).then(|| s.rows()[s.row_index(row)][col].clone())).flatten();
         let Some(cell) = cell else { return fail(RF_ERROR_INVALID_ARGUMENT, "rfDataGridGetCell: no such cell (or the grid's data is not from rfDataGridSetData)") };
@@ -219,7 +219,7 @@ pub unsafe extern "C" fn rfDataGridGetDataRow(context: RfContext, grid: RfNode, 
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(out) = (unsafe { pDataRow.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(out) = (unsafe { pDataRow.as_mut() }) else { return crate::null_arg("pDataRow") };
         match data_row(ui, grid, row as usize) {
             NONE => fail(RF_ERROR_INVALID_ARGUMENT, "rfDataGridGetDataRow: no such row"),
             r => {
@@ -331,7 +331,7 @@ pub unsafe extern "C" fn rfDataGridNextEvent(context: RfContext, grid: RfNode, p
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(out) = (unsafe { pEvent.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(out) = (unsafe { pEvent.as_mut() }) else { return crate::null_arg("pEvent") };
         let g = grids(c);
         let queue = g.events.entry(grid).or_default();
         queue.extend(datagrid::take_events(ui, NodeId(grid)));
@@ -376,7 +376,7 @@ pub unsafe extern "C" fn rfDataGridPaste(context: RfContext, grid: RfNode, text:
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(text) = (unsafe { str_arg(text, textLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(text) = (unsafe { str_arg(text, textLength) }) else { return crate::bad_text("text") };
         datagrid::paste(ui, NodeId(grid), text);
         RF_SUCCESS
     })

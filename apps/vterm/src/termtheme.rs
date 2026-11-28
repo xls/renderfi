@@ -1,7 +1,7 @@
 //! Use the colors of the user's own terminal, so vterm looks the same next
 //! to it.
 //!
-//! `RF_TERM_THEME` picks the source: `ghostty` (also the default when its
+//! `VTERM_THEME` picks the source: `ghostty` (also the default when its
 //! config exists), or `none`. The ghostty config (`$XDG_CONFIG_HOME/ghostty/
 //! config`, following `config-file` includes, `?` = optional) gives
 //! `background`, `foreground`, `cursor-color`, `cursor-text`,
@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 
 /// CSS with the user's terminal colors, or None (no source, or none found).
 pub fn import_css() -> Option<String> {
-    match std::env::var("RF_TERM_THEME").as_deref().map(str::trim) {
+    match std::env::var("VTERM_THEME").as_deref().map(str::trim) {
         Ok("none") => None,
         Ok("ghostty") | Ok("") | Err(_) => ghostty_config().and_then(|p| ghostty_css(&p)),
         Ok(other) => {
-            eprintln!("RF_TERM_THEME: unknown source '{other}' (use ghostty or none)");
+            eprintln!("VTERM_THEME: unknown source '{other}' (use ghostty or none)");
             None
         }
     }

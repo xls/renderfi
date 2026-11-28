@@ -11,7 +11,7 @@ use super::super::GridEvent;
 use super::super::source::{CellValue, ColumnKind, SortOrder, from_prop, to_prop};
 use super::{DataGrid, RowRef};
 use renderfi::native::{Rect, WidgetCx};
-use renderfi::{InspectBuilder, PartPath, Value};
+use renderfi::{InspectBuilder, RegionPath, Value};
 
 const HEADER_VARS: &[&str] = &["--grid-header-bg", "--grid-header-fg", "--grid-header-height", "--grid-header-font-weight", "--grid-line", "--grid-accent", "--grid-icon-sort-asc", "--grid-icon-sort-desc", "--icon-size"];
 const ROW_VARS: &[&str] = &["--grid-row-height", "--grid-bg", "--grid-stripe", "--grid-cell-line"];
@@ -41,7 +41,7 @@ impl DataGrid {
     }
 
     /// Describe the parts (see the module docs).
-    pub(super) fn parts(&self, cx: &WidgetCx, b: &mut InspectBuilder) {
+    pub(super) fn regions(&self, cx: &WidgetCx, b: &mut InspectBuilder) {
         let w = self.size.width;
         let body = Rect::new(0.0, self.header_h, w, self.body_h());
         let blocks = self.blocks();
@@ -187,7 +187,7 @@ impl DataGrid {
 
     /// A tool changes a property, as the user would: the same events and
     /// actions follow.
-    pub(super) fn set_part_value(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+    pub(super) fn set_part_value(&mut self, cx: &mut WidgetCx, part: &RegionPath, name: &str, value: &Value) -> Result<(), String> {
         let number = || match value {
             Value::Float(f) => Ok(*f),
             Value::Int(i) => Ok(*i as f64),

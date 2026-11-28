@@ -1302,7 +1302,7 @@ impl X11Backend {
             let atom = |name: &CStr| (x.XInternAtom)(display, name.as_ptr(), 0);
             let resources = (x.XResourceManagerString)(display);
             let resources = (!resources.is_null()).then(|| CStr::from_ptr(resources).to_string_lossy().into_owned());
-            let scale = pick_scale(std::env::var("RF_SCALE").ok().as_deref(), resources.as_deref());
+            let scale = pick_scale(rf_util::env::text("RF_SCALE").as_deref(), resources.as_deref());
             let subpixel = resources.as_deref().map(parse_xft_rgba).unwrap_or_default();
             // With this, a held key sends presses only (no fake releases).
             let mut supported: c_int = 0;

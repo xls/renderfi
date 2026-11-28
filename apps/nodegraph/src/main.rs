@@ -6,7 +6,7 @@
 //!
 //! Drag nodes by their body, drag from port to port to connect, middle drag
 //! to pan, wheel to zoom, Delete removes the selected node, F shows all.
-//! Esc quits. `RF_RENDERER=cpu` forces the CPU renderer; `RF_NODES=2000`
+//! Esc quits. `RF_RENDERER=cpu` forces the CPU renderer; `NODEGRAPH_NODES=2000`
 //! starts with a large generated graph; `RF_AUTOCLOSE_MS` closes the window
 //! after that time (for checks). The window glue (renderer, event mapping)
 //! is rf-app, shared with the other apps.
@@ -43,7 +43,7 @@ fn main() {
     // examples/nodegraph is in the binary (build.rs); RF_ASSETS_DIR reads it from disk
     rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
     let graph = demo::load(&mut ui);
-    if let Some(n) = std::env::var("RF_NODES").ok().and_then(|v| v.parse().ok()) {
+    if let Some(n) = rf_util::env::number("NODEGRAPH_NODES") {
         rf_widgets::nodegraph::set_graph(&mut ui, graph, rf_widgets::nodegraph::sample(n));
     }
 
@@ -117,7 +117,7 @@ fn main() {
         clock.end(&mut window, &mut renderer, &ui, true);
         force |= renderer.take_skipped();
         frames += 1;
-        if std::env::var("RF_VERBOSE").is_ok() {
+        if rf_util::env::on("RF_VERBOSE") {
             let (st, n) = (ui.stats(), ui.native_stats(graph).unwrap_or_default());
             println!("frame {pw}x{ph} @{scale}: {} widget commands, {} paints, display list {} us, frame total {} us", n.commands, n.paints, st.display_list_micros, t.elapsed().as_micros());
         }

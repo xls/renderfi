@@ -26,6 +26,11 @@ const MAX_COMMANDS: usize = 2_000_000;
 const MAX_TILES: usize = 2_000;
 /// How deep SVG pictures can be inside `<image>` elements.
 const MAX_IMAGE_NESTING: usize = 2;
+/// Most bytes of SVG text inside `<image>` elements that one picture
+/// parses, in all and at every depth. `<use>` shows an `<image>` again and
+/// each copy is parsed again, so without this a short text asks for hours
+/// of parsing.
+const MAX_NESTED_BYTES: usize = 8 << 20;
 
 pub(crate) struct ViewBox {
     pub x: f64,
@@ -153,13 +158,21 @@ pub(crate) struct Builder<'a> {
     active: Vec<*const Element>,
     /// How deep this picture is inside `<image>` elements of other SVGs.
     image_nesting: usize,
+    /// Bytes of nested SVG text that may still be parsed (`MAX_NESTED_BYTES`).
+    nested_bytes: usize,
+    /// The file of each `<image>` element with pixels, decoded from its
+    /// data URL once: the copies that `<use>` makes share the bytes.
+    image_files: HashMap<*const Element, std::sync::Arc<[u8]>>,
 }
 
 pub(crate) fn build(root: &Element, src: &str) -> Result<Svg, Error> {
-    build_nested(root, src, 0)
+    let mut nested_bytes = MAX_NESTED_BYTES;
+    build_nested(root, src, 0, &mut nested_bytes)
 }
 
-fn build_nested(root: &Element, src: &str, image_nesting: usize) -> Result<Svg, Error> {
+/// `nested_bytes`: what is left of `MAX_NESTED_BYTES` for the whole
+/// picture; the pictures inside take from the same count.
+fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &mut usize) -> Result<Svg, Error> {
     if root.name != "svg" {
         return Err(crate::error_at(src, root.pos, format!("root element is <{}>, expected <svg>", root.name)));
     }
@@ -177,7 +190,7 @@ fn build_nested(root: &Element, src: &str, image_nesting: usize) -> Result<Svg, 
     let mut ids = HashMap::new();
     collect_ids(root, &mut ids);
     let (vw, vh) = vb.as_ref().map_or((width, height), |v| (v.w, v.h));
-    let mut b = Builder { ids, vw, vh, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting };
+    let mut b = Builder { ids, vw, vh, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting, nested_bytes: *nested_bytes, image_files: HashMap::new() };
     let mut ctm = match &vb {
         Some(v) => viewbox_matrix(v, root.attr("preserveAspectRatio"), width, height),
         None => IDENTITY,
@@ -197,6 +210,7 @@ fn build_nested(root: &Element, src: &str, image_nesting: usize) -> Result<Svg, 
         // cuts with its own `overflow`.
         b.effects(&p, ctm, inner, &mut nodes, 0);
     }
+    *nested_bytes = b.nested_bytes;
     Ok(Svg { width: width as f32, height: height as f32, nodes })
 }
 
@@ -486,7 +500,7 @@ fn length_list(s: Option<&str>, base: f64) -> Vec<f64> {
 impl<'a> Builder<'a> {
     #[cfg(test)]
     pub(crate) fn for_tests(ids: HashMap<String, &'a Element>) -> Builder<'a> {
-        Builder { ids, vw: 100.0, vh: 100.0, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting: 0 }
+        Builder { ids, vw: 100.0, vh: 100.0, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting: 0, nested_bytes: MAX_NESTED_BYTES, image_files: HashMap::new() }
     }
 
     pub(crate) fn diag(&self) -> f64 {
@@ -1221,20 +1235,31 @@ impl<'a> Builder<'a> {
         if !st.visible {
             return;
         }
-        let Some((mime, data)) = el.attr("href").or_else(|| el.attr("xlink:href")).and_then(data_url) else { return };
+        let href = el.attr("href").or_else(|| el.attr("xlink:href"));
+        // a copy of an image with pixels (`<use>`): the file is known
+        let key = el as *const Element;
+        let known = self.image_files.get(&key).cloned();
+        let (mime, data) = match &known {
+            Some(_) => (String::new(), Vec::new()),
+            None => match href.and_then(data_url) {
+                Some(found) => found,
+                None => return,
+            },
+        };
         let (x, y) = (self.lx(el, "x").unwrap_or(0.0), self.ly(el, "y").unwrap_or(0.0));
         let w = self.lx(el, "width").filter(|v| *v > 0.0);
         let h = self.ly(el, "height").filter(|v| *v > 0.0);
         let par = get(p, "preserveAspectRatio");
         if mime == "image/svg+xml" {
             // an SVG inside: its shapes join this picture
-            if self.image_nesting >= MAX_IMAGE_NESTING {
+            if self.image_nesting >= MAX_IMAGE_NESTING || data.len() > self.nested_bytes {
                 return;
             }
+            self.nested_bytes -= data.len();
             let Ok(text) = String::from_utf8(data) else { return };
             let Ok(mut root) = crate::xml::parse(&text) else { return };
             crate::css::apply_style_sheets(&mut root);
-            let Ok(svg) = build_nested(&root, &text, self.image_nesting + 1) else { return };
+            let Ok(svg) = build_nested(&root, &text, self.image_nesting + 1, &mut self.nested_bytes) else { return };
             let (iw, ih) = (svg.width as f64, svg.height as f64);
             let (w, h) = (w.unwrap_or(iw), h.unwrap_or(ih));
             let vb = ViewBox { x: 0.0, y: 0.0, w: iw, h: ih };
@@ -1249,6 +1274,14 @@ impl<'a> Builder<'a> {
         }
         let (align, slice) = parse_par(par);
         self.items += 1;
+        let data = match known {
+            Some(d) => d,
+            None => {
+                let d: std::sync::Arc<[u8]> = data.into();
+                self.image_files.insert(key, d.clone());
+                d
+            }
+        };
         out.push(Node::Image(Box::new(Image {
             data,
             rect: [x as f32, y as f32, w.unwrap_or(0.0) as f32, h.unwrap_or(0.0) as f32],

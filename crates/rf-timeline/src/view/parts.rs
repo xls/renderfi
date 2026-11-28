@@ -1,6 +1,6 @@
 //! The timeline's parts for tools (the inspector, `rf-inspect`, tests).
 //!
-//! The timeline is a *part host* (see `renderfi::parts`): it is made of
+//! The timeline is a *part host* (see `renderfi::regions`): it is made of
 //! nodes, but a node says nothing about the keyframe it shows. When a tool
 //! asks, [`TimelineView::frame`] describes what is in view with the model
 //! at hand: the ruler, the playhead, the work area, the markers, each
@@ -15,7 +15,7 @@
 use super::{Event, TimelineView};
 use crate::edit::Target;
 use crate::model::{BlendMode, Interp, Timeline, Track, TrackKind};
-use renderfi::{Error, InspectBuilder, NodeId, PartEdit, Ui, Value};
+use renderfi::{Error, InspectBuilder, NodeId, RegionEdit, Ui, Value};
 use rf_widgets::Widgets;
 use rf_widgets::tree::{find_class, screen_rect};
 
@@ -124,14 +124,14 @@ impl TimelineView {
     /// two cheap tests while no tool asks.
     pub(super) fn parts_frame(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline) -> bool {
         let root = self.n.root;
-        let edits = ui.take_part_edits(root);
+        let edits = ui.take_region_edits(root);
         let mut changed = false;
         for e in edits {
             // (a change that cannot be made is dropped: the tool sees the parts as they are)
             changed |= self.part_edit(ui, widgets, model, &e).is_ok();
         }
-        if ui.parts_wanted(root) {
-            ui.put_parts(root, |ui, b| self.describe(ui, model, b));
+        if ui.regions_wanted(root) {
+            ui.put_regions(root, |ui, b| self.describe(ui, model, b));
         }
         changed
     }
@@ -264,7 +264,7 @@ impl TimelineView {
     ///
     /// A layer's switch changes as `layer:N` with the switch's name, or as
     /// its own part `layer:N/switch:NAME` with `on`.
-    fn part_edit(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, e: &PartEdit) -> Result<(), Error> {
+    fn part_edit(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, e: &RegionEdit) -> Result<(), Error> {
         let num = || e.value.as_f32().map(f64::from).ok_or(Error::InvalidArgument("a number is needed"));
         match (e.path.kind(), e.name.as_str()) {
             ("playhead", "frame") => return self.move_playhead(ui, widgets, model, num()?),

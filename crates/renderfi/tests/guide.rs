@@ -213,7 +213,7 @@ fn guide_dir() -> PathBuf {
 }
 
 fn sync_mode() -> bool {
-    std::env::var("RF_GUIDE_SYNC").is_ok()
+    rf_util::env::on("RF_GUIDE_SYNC")
 }
 
 /// The guide files, sorted: (file name, text).
@@ -266,17 +266,14 @@ fn blocks(text: &str) -> Vec<Block> {
 /// A UI like an app's: the widget and dock types, the default widget look.
 fn app_ui() -> Ui {
     let mut ui = Ui::new();
-    rf_widgets::dock::register(&mut ui).unwrap();
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     rf_timeline::register(&mut ui).unwrap();
     rf_app_kit::register(&mut ui).unwrap();
-    rf_widgets::nodegraph::register(&mut ui).unwrap();
     rf_charts::register(&mut ui).unwrap();
     rf_markdown::Markdown::register(&mut ui).unwrap();
     rf_math::register(&mut ui).unwrap();
     guide_native::register(&mut ui);
     ui.register_script_host(&["text/angelscript"], std::sync::Arc::new(QuietScripts)).unwrap();
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
     ui
 }
@@ -429,19 +426,19 @@ fn css_problems(css: &str, known: &mut HashMap<String, String>) -> Vec<String> {
             continue;
         }
         // the node types a property may belong to: take the first one that has it
-        let mut result = Err(renderfi::Error::UnknownProperty);
+        let mut result = Err(renderfi::Error::unknown_property("", name, []));
         for ty in types {
             let probe = ui.add(Some(root), ty, "").unwrap();
             // (inherit and the like are for rules: here the property must exist)
             let wide = ["inherit", "initial", "unset", "revert", "revert-layer"].contains(&value.as_str());
             result = if wide { ui.get(probe, name).map(drop) } else { ui.set_declaration(probe, name, value.as_str()) };
-            if !matches!(result, Err(renderfi::Error::UnknownProperty)) {
+            if !matches!(result, Err(renderfi::Error::UnknownProperty { .. })) {
                 break;
             }
         }
         match result {
             Ok(()) => {}
-            Err(renderfi::Error::UnknownProperty) => out.push(format!("CSS: unknown property '{name}'")),
+            Err(renderfi::Error::UnknownProperty { .. }) => out.push(format!("CSS: unknown property '{name}'")),
             Err(e) => out.push(format!("CSS: {name}: {value}: {e}")),
         }
     }
@@ -625,8 +622,7 @@ fn every_type_and_property_is_documented() {
     let widget_docs = all(&["widgets.md", "app-kit.md"]);
 
     let mut ui = Ui::new();
-    rf_widgets::dock::register(&mut ui).unwrap();
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     rf_timeline::register(&mut ui).unwrap();
     rf_app_kit::register(&mut ui).unwrap();
     rf_charts::register(&mut ui).unwrap();

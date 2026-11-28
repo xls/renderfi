@@ -263,7 +263,7 @@ impl App {
                 let (name, color) = COLORS[self.brush];
                 self.add_card(name, color);
             }
-            ("canvas.press", "press") if a.button == 1 => self.open_menu(platform, a.x, a.y, true),
+            ("canvas.press", "press") if a.button == renderfi::PointerButton::Secondary => self.open_menu(platform, a.x, a.y, true),
             ("canvas.drop", "drop") => self.dropped(a.payload.as_str().unwrap_or_default()),
             _ => {}
         }

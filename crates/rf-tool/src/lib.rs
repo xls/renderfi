@@ -38,8 +38,8 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// From the value of an environment variable such as `RF_PROFILE` or
-    /// `RF_INSPECTOR`: `window` is [`Mode::Window`], `panel` is
+    /// From the value of an environment variable such as `RF_PROFILE`:
+    /// `window` is [`Mode::Window`], `panel` is
     /// [`Mode::Panel`], anything else [`Mode::Overlay`].
     pub fn from_env_value(value: &str) -> Mode {
         match value {

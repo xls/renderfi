@@ -124,9 +124,7 @@ impl TestApp<Widgets> {
     /// rendering on the calling thread.
     pub fn widgets_ui() -> Ui {
         let mut ui = Ui::with_threads(1);
-        rf_widgets::dock::register(&mut ui).expect("dock types");
-        rf_widgets::register(&mut ui).expect("widget types");
-        ui.set_stylesheet("widgets", rf_widgets::STYLE).expect("widget style");
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).expect("widget types");
         ui
     }
 

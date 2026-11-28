@@ -432,10 +432,10 @@ impl Context {
             Value::Bool(false) => Value::Null,
             Value::Int(i) => Value::from(i.to_string()),
             Value::Float(f) => Value::from(f.to_string()),
-            _ => return Err(Error::TypeMismatch { expected: "string", got: "other" }),
+            other => return Err(Error::mismatch("string", other.kind_name()).for_property(&self.atom_text(prop))),
         };
         let selectors = self.selector_props.contains(&prop);
-        let n = self.tree.get_mut(node).ok_or(Error::InvalidHandle)?;
+        let n = self.tree.get_mut(node).ok_or(Error::InvalidHandle { node })?;
         let old = n.get_set(prop).cloned().unwrap_or(Value::Null);
         if n.store(prop, v) {
             self.tree.mark(node, dirty::PAINT);
@@ -478,7 +478,7 @@ impl Context {
 
     pub fn create(&mut self, ty: impl IntoAtom) -> Result<NodeId, Error> {
         let ty = ty.into_atom(&self.shared.interner);
-        let tid = self.registry.find(ty).ok_or(Error::UnknownType)?;
+        let tid = self.registry.find(ty).ok_or_else(|| self.unknown_type(ty))?;
         let id = self.shared.alloc.lock().unwrap().reserve();
         self.tree.insert(id, tid)?;
         Ok(id)
@@ -490,7 +490,7 @@ impl Context {
     /// component node whose template it belongs to (null: none). This is
     /// how component templates are copied fast.
     pub fn create_prepared(&mut self, ty: TypeId, props: Vec<(Atom, Value)>, host: NodeId) -> Result<NodeId, Error> {
-        self.registry.get(ty).ok_or(Error::UnknownType)?;
+        self.registry.get(ty).ok_or_else(|| self.registry.unknown_type_id(ty))?;
         let id = self.shared.alloc.lock().unwrap().reserve();
         self.tree.insert_with(id, ty, props, host)?;
         Ok(id)
@@ -498,7 +498,7 @@ impl Context {
 
     /// Say which component's inside `node` belongs to (see `Node::host`).
     pub fn set_host(&mut self, node: NodeId, host: NodeId) -> Result<(), Error> {
-        let n = self.tree.get_mut(node).ok_or(Error::InvalidHandle)?;
+        let n = self.tree.get_mut(node).ok_or(Error::InvalidHandle { node })?;
         if n.host != host {
             n.host = host;
             self.tree.mark(node, dirty::PAINT | dirty::SUBTREE | dirty::SELECTORS);
@@ -580,11 +580,11 @@ impl Context {
         events: Vec<crate::types::EventDesc>,
     ) -> Result<TypeId, Error> {
         let base_atom = self.intern(base);
-        let base_ty = self.registry.find(base_atom).ok_or(Error::UnknownType)?;
-        let info = self.registry.get(base_ty).ok_or(Error::UnknownType)?.clone();
+        let base_ty = self.registry.find(base_atom).ok_or_else(|| self.unknown_type(base_atom))?;
+        let info = self.registry.get(base_ty).ok_or_else(|| self.registry.unknown_type_id(base_ty))?.clone();
         props.reserve(defaults.len());
         for (prop, value) in defaults {
-            let p = info.property(self.intern(prop)).ok_or(Error::UnknownProperty)?;
+            let p = info.property(self.intern(prop)).ok_or_else(|| self.unknown_property(base_ty, self.intern(prop)))?;
             props.push(crate::types::PropDesc {
                 name: prop.to_string(),
                 kind: p.kind.clone(),
@@ -613,7 +613,7 @@ impl Context {
 
     pub fn set_root(&mut self, id: NodeId) -> Result<(), Error> {
         if !self.tree.contains(id) {
-            return Err(Error::InvalidHandle);
+            return Err(Error::InvalidHandle { node: id });
         }
         self.root = Some(id);
         self.root_changes += 1;
@@ -632,18 +632,21 @@ impl Context {
     /// [`Context::set`] after the conversions: one copy of the code for
     /// all the types `set` is called with.
     fn set_atom(&mut self, node: NodeId, prop: Atom, value: Value) -> Result<(), Error> {
-        let ty = self.tree.get(node).ok_or(Error::InvalidHandle)?.ty;
-        let tinfo = self.registry.get(ty).ok_or(Error::UnknownType)?;
+        let ty = self.tree.get(node).ok_or(Error::InvalidHandle { node })?.ty;
+        let tinfo = self.registry.get(ty).ok_or_else(|| self.registry.unknown_type_id(ty))?;
         let Some(pinfo) = tinfo.property(prop) else {
             // (only names no type declares: the normal path is not slower)
-            return if self.is_free_attribute(prop) { self.set_free(node, prop, value) } else { Err(Error::UnknownProperty) };
+            return if self.is_free_attribute(prop) { self.set_free(node, prop, value) } else { Err(self.unknown_property(ty, prop)) };
         };
         if pinfo.flags & flags::READ_ONLY != 0 {
-            return Err(Error::ReadOnly);
+            return Err(Error::ReadOnly { property: (&*self.atom_text(prop)).into() });
         }
         let v = {
             let mut interner = self.shared.interner.write().unwrap();
-            coerce_prop(prop, &value, &pinfo.kind, &mut interner)?
+            match coerce_prop(prop, &value, &pinfo.kind, &mut interner) {
+                Ok(v) => v,
+                Err(e) => return Err(e.for_property(interner.name(prop).map_or("", |n| &**n))),
+            }
         };
         let (pflags, declared_by) = (pinfo.flags, pinfo.declared_by);
         let v = if prop == atoms::CLASS { self.shared_class_list(v) } else { v };
@@ -701,11 +704,33 @@ impl Context {
     /// Convert `value` to the kind of `prop` on `node`'s type, without setting it.
     /// Used by the CSS cascade.
     pub fn convert(&self, node: NodeId, prop: Atom, value: &Value) -> Result<Value, Error> {
-        let ty = self.tree.get(node).ok_or(Error::InvalidHandle)?.ty;
-        let tinfo = self.registry.get(ty).ok_or(Error::UnknownType)?;
-        let pinfo = tinfo.property(prop).ok_or(Error::UnknownProperty)?;
+        let ty = self.tree.get(node).ok_or(Error::InvalidHandle { node })?.ty;
+        let tinfo = self.registry.get(ty).ok_or_else(|| self.registry.unknown_type_id(ty))?;
+        let pinfo = tinfo.property(prop).ok_or_else(|| self.unknown_property(ty, prop))?;
         let mut interner = self.shared.interner.write().unwrap();
+        // (no property name in a mismatch: the callers put it in front)
         coerce_prop(prop, value, &pinfo.kind, &mut interner)
+    }
+
+    /// Does the type of `node` have the property `prop`? A cheap check
+    /// for code that tries a property on many nodes: it makes no error.
+    pub fn has_property(&self, node: NodeId, prop: Atom) -> bool {
+        self.tree.get(node).and_then(|n| self.registry.get(n.ty)).is_some_and(|t| t.property(prop).is_some())
+    }
+
+    /// The text of an atom, empty if there is none.
+    fn atom_text(&self, a: Atom) -> Arc<str> {
+        self.atom_name(a).unwrap_or_else(|| Arc::from(""))
+    }
+
+    #[cold]
+    fn unknown_type(&self, name: Atom) -> Error {
+        self.registry.unknown_type(&self.atom_text(name), &self.shared.interner.read().unwrap())
+    }
+
+    #[cold]
+    fn unknown_property(&self, ty: TypeId, prop: Atom) -> Error {
+        self.registry.unknown_property(ty, prop, &self.shared.interner.read().unwrap())
     }
 
     /// How many atoms there are (atoms are never taken away).
@@ -733,11 +758,11 @@ impl Context {
     /// (Inheritance is resolved by style computation, not here.)
     pub fn get(&self, node: NodeId, prop: impl IntoAtom) -> Result<Value, Error> {
         let prop = prop.into_atom(&self.shared.interner);
-        let n = self.tree.get(node).ok_or(Error::InvalidHandle)?;
-        let tinfo = self.registry.get(n.ty).ok_or(Error::UnknownType)?;
+        let n = self.tree.get(node).ok_or(Error::InvalidHandle { node })?;
+        let tinfo = self.registry.get(n.ty).ok_or_else(|| self.registry.unknown_type_id(n.ty))?;
         let Some(pinfo) = tinfo.property(prop) else {
             // a free attribute that is not set: null
-            return if self.is_free_attribute(prop) { Ok(n.get_set(prop).cloned().unwrap_or(Value::Null)) } else { Err(Error::UnknownProperty) };
+            return if self.is_free_attribute(prop) { Ok(n.get_set(prop).cloned().unwrap_or(Value::Null)) } else { Err(self.unknown_property(n.ty, prop)) };
         };
         Ok(n.get_set(prop).cloned().unwrap_or_else(|| pinfo.default.clone()))
     }
@@ -824,7 +849,7 @@ impl Context {
                 None => {
                     // the reserved id will never materialize: free it
                     self.shared.alloc.lock().unwrap().release(*id);
-                    Err(Error::UnknownType)
+                    Err(self.unknown_type(*ty))
                 }
             },
             Op::Destroy(id) => self.destroy(*id),
@@ -885,9 +910,9 @@ impl Remote {
     /// and takes the value (any thread, on the registry snapshot).
     pub fn check_value(&self, ty: TypeId, prop: Atom, value: &Value) -> Result<(), Error> {
         let registry = self.registry();
-        let pinfo = registry.get(ty).ok_or(Error::UnknownType)?.property(prop).ok_or(Error::UnknownProperty)?;
+        let pinfo = registry.get(ty).ok_or_else(|| registry.unknown_type_id(ty))?.property(prop).ok_or_else(|| registry.unknown_property(ty, prop, &self.shared.interner.read().unwrap()))?;
         if pinfo.flags & flags::READ_ONLY != 0 {
-            return Err(Error::ReadOnly);
+            return Err(Error::ReadOnly { property: self.atom_name(prop).as_deref().unwrap_or("").into() });
         }
         let mut interner = self.shared.interner.write().unwrap();
         coerce_prop(prop, value, &pinfo.kind, &mut interner).map(drop)

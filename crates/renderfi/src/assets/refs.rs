@@ -139,6 +139,21 @@ impl Expander<'_> {
         let mut out = attrs.to_vec();
         for a in out.iter_mut().filter(|a| names.contains(&a.name.as_str())) {
             if let AttrValue::String(v) = &mut a.value
+                && v.trim_start().starts_with('<')
+                && self.doc.is_some()
+            {
+                // SVG text as the value, in a sandboxed document: parsed
+                // now under the document's limits, and kept under a name
+                match self.ui.document_svg(v) {
+                    Ok(name) => *v = name,
+                    Err(e) => {
+                        self.ui.assets_warn(at(file, a.pos, format!("svg: {e}")));
+                        v.clear();
+                    }
+                }
+                continue;
+            }
+            if let AttrValue::String(v) = &mut a.value
                 && !v.trim_start().starts_with('<')
                 && !v.is_empty()
             {
@@ -284,12 +299,15 @@ impl Ui {
     /// After building markup: send the actions of local includes, and
     /// start loading the include nodes that wait for a file.
     pub(crate) fn finish_includes(&mut self, root: NodeId, notes: Vec<IncludeNote>) {
+        // (markup of a sandboxed document: its policy decides, also when
+        // `root` is the container, which is a node of the app)
+        let doc = self.document_being_built().or_else(|| self.document_for(root));
         for n in notes {
             let (event, payload) = match &n.error {
                 None => ("load", n.path.clone()),
                 Some(e) => ("error", format!("{}: {e}", n.path)),
             };
-            self.queue_action(crate::Action { name: n.name.into(), event, node: root, target: root, payload: Value::String(payload.into()), ..Default::default() });
+            self.queue_action_of(doc, crate::Action { name: n.name.into(), event, node: root, target: root, payload: Value::String(payload.into()), ..Default::default() });
         }
         let chain = self.assets.chain.clone();
         for node in std::mem::take(&mut self.assets.new_includes) {
@@ -587,7 +605,7 @@ impl Ui {
                 Some(e) => format!("{path}: {e}"),
             };
             let event = if error.is_none() { "load" } else { "error" };
-            self.queue_action(crate::Action { name: name.as_str().into(), event, node: owner, target: owner, payload: Value::String(payload.into()), ..Default::default() });
+            self.queue_action_of(src.doc.map(|d| d.0), crate::Action { name: name.as_str().into(), event, node: owner, target: owner, payload: Value::String(payload.into()), ..Default::default() });
         }
     }
 

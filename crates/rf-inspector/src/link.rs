@@ -45,7 +45,7 @@ pub(crate) fn path_in(ui: &Ui, node: NodeId) -> Option<Vec<Ancestor>> {
     let mut out = Vec::new();
     let mut cur = Some(node);
     while let Some(n) = cur {
-        out.push((n, ui.part_holding(n).map(|(owner, path)| format!("{}/{path}", owner.0))));
+        out.push((n, ui.region_holding(n).map(|(owner, path)| format!("{}/{path}", owner.0))));
         cur = ctx.node(n).and_then(|x| x.parent);
     }
     Some(out)

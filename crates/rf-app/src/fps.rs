@@ -28,7 +28,7 @@ use std::time::Duration;
 /// True when `RF_SHOW_FPS` asks for the overlay.
 pub fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("RF_SHOW_FPS").is_some_and(|v| !v.is_empty() && v != "0"))
+    *ON.get_or_init(|| rf_util::env::on("RF_SHOW_FPS"))
 }
 
 /// The overlay of one window.

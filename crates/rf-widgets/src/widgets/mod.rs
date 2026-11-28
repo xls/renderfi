@@ -8,17 +8,15 @@
 //!
 //! ```no_run
 //! use renderfi::{Input, Ui};
-//! use rf_widgets::Widgets;
+//! use rf_widgets::{Widgets, WidgetsInfo};
 //! let mut ui = Ui::new();
-//! rf_widgets::register(&mut ui).unwrap();
-//! ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap(); // the default look
+//! let mut widgets = Widgets::install(&mut ui, &WidgetsInfo::default()).unwrap(); // the types, the default look
 //! let root = ui.load_markup(r#"<box>
 //!     <slider id="volume" max="100" step="5" value="50" on-change="volume"/>
 //!     <select value="b" on-change="pick"><option value="a">A</option><option value="b">B</option></select>
 //!   </box>"#).unwrap();
 //! ui.set_root(root).unwrap();
 //! ui.update(800.0, 600.0);
-//! let mut widgets = Widgets::new(&mut ui).unwrap();
 //! // in the event loop:
 //! # let event = Input::PointerLeave;
 //! for action in widgets.input(&mut ui, event) {
@@ -123,7 +121,9 @@ pub use composite::{Composite, CompositeCx};
 pub use list::ListSpec;
 
 use crate::tree::{add_type, ancestors, inside, is, prop, root_rect, type_id};
-use renderfi::{Action, Atom, Error, Input, Key, Kind, NodeId, Rect, TypeId, Ui, Value, atoms};
+use renderfi::{Action, Atom, Error, Input, Key, Kind, NodeId, Rect, TypeId, Ui, UiHook, Value, atoms};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// Action names the widgets put on their nodes. All start with [`ACTION_PREFIX`].
 pub(crate) mod action {
@@ -181,8 +181,109 @@ pub(crate) mod action {
 /// Every action with this prefix belongs to [`Widgets::handle`].
 pub const ACTION_PREFIX: &str = "widget:";
 
-/// The default look. Load it before the app's own stylesheets:
-/// `ui.set_stylesheet("widgets", rf_widgets::STYLE)`.
+/// What a [`Widgets`] shares with its watch in the UI.
+#[derive(Default)]
+struct Link {
+    /// [`Widgets::input`] is at work: the events are its own.
+    inside: AtomicBool,
+    /// `missed` has actions.
+    waiting: AtomicBool,
+    /// The widgets' own actions that a direct `Ui::input` made.
+    missed: Mutex<Vec<Action>>,
+}
+
+impl Link {
+    fn keep(&self, actions: &[Action]) {
+        let mut missed = self.missed.lock().unwrap_or_else(|e| e.into_inner());
+        missed.extend(actions.iter().filter(|a| a.name.starts_with(ACTION_PREFIX)).cloned());
+        self.waiting.store(!missed.is_empty(), Ordering::Relaxed);
+    }
+
+    fn forget(&self, a: &Action) {
+        let mut missed = self.missed.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = missed.iter().position(|m| m == a) {
+            missed.remove(i);
+        }
+        self.waiting.store(!missed.is_empty(), Ordering::Relaxed);
+    }
+
+    fn take(&self) -> Vec<Action> {
+        self.waiting.store(false, Ordering::Relaxed);
+        std::mem::take(&mut *self.missed.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+/// The watch of an app's [`Widgets`] in the UI (a [`UiHook`]). The app
+/// should give its input to [`Widgets::input`]. When it calls
+/// `Ui::input` itself, the watch keeps the widgets' own actions, and
+/// the widgets take them at the next [`Widgets::handle`] or
+/// [`Widgets::frame`]. So a call to `Ui::input` cannot leave the widgets
+/// without their actions. While `Widgets::input` runs, the watch costs
+/// one atomic read per event.
+struct Watch(Arc<Link>);
+
+impl UiHook for Watch {
+    fn input(&mut self, ui: &mut Ui, input: &Input) -> Option<Vec<Action>> {
+        // (`Widgets::input` is at work, or the `Widgets` is gone)
+        if self.0.inside.load(Ordering::Relaxed) || Arc::strong_count(&self.0) == 1 {
+            return None;
+        }
+        let actions = ui.input(input.clone());
+        self.0.keep(&actions);
+        Some(actions)
+    }
+}
+
+/// [`Widgets`] that live in the UI ([`Widgets::attach`]).
+struct Attached(Widgets);
+
+impl UiHook for Attached {
+    fn input(&mut self, ui: &mut Ui, input: &Input) -> Option<Vec<Action>> {
+        Some(self.0.input(ui, input.clone()))
+    }
+
+    fn updated(&mut self, ui: &mut Ui) {
+        if self.0.frame(ui) {
+            ui.request_redraw();
+        }
+        for action in self.0.take_actions() {
+            ui.push_action(action);
+        }
+    }
+}
+
+impl Widgets {
+    /// Move the widgets into the UI (as a [`UiHook`]). From then on the
+    /// app calls only `Ui::input` and `Ui::update`:
+    ///
+    /// - `Ui::input` is [`Widgets::input`]: it runs the widgets and
+    ///   returns the actions for the app.
+    /// - `Ui::update` ends with [`Widgets::frame`]. When the widgets need
+    ///   one more frame, the UI asks for a redraw. Actions that time made
+    ///   (a search field's late change) come from `Ui::take_actions`.
+    ///
+    /// Reach the widgets with [`Widgets::with`], and take them back with
+    /// [`Widgets::detach`]. Hooks that the host put in front (rf-app's
+    /// developer tools) still see the input first.
+    pub fn attach(self, ui: &mut Ui) {
+        ui.add_hook(Box::new(Attached(self)));
+    }
+
+    /// Run `f` with the widgets that live in the UI ([`Widgets::attach`])
+    /// and the UI. `None` when the UI has no widgets in it.
+    pub fn with<R>(ui: &mut Ui, f: impl FnOnce(&mut Widgets, &mut Ui) -> R) -> Option<R> {
+        ui.with_hook(|attached: &mut Attached, ui| f(&mut attached.0, ui))
+    }
+
+    /// Take the widgets out of the UI again ([`Widgets::attach`]).
+    pub fn detach(ui: &mut Ui) -> Option<Widgets> {
+        let hook: Box<dyn std::any::Any> = ui.take_hook::<Attached>()?;
+        hook.downcast::<Attached>().ok().map(|attached| attached.0)
+    }
+}
+
+/// The default look. [`crate::install`] loads it as the stylesheet
+/// `widgets`, before the app's own stylesheets.
 pub const STYLE: &str = include_str!("widgets.css");
 
 /// Seconds the pointer must rest on a node before its tooltip shows.
@@ -596,6 +697,8 @@ pub(crate) struct Popup {
 /// All widgets of one UI: the open popup, a running drag, the field being
 /// typed in, the tooltip, and the actions to give to the app.
 pub struct Widgets {
+    /// Shared with the watch in the UI (see [`Watch`]).
+    link: Arc<Link>,
     pub(crate) n: Names,
     pub(crate) popup: Option<Popup>,
     pub(crate) drag: Option<number::Drag>,
@@ -686,10 +789,38 @@ impl Known {
 }
 
 impl Widgets {
-    /// Look up the widget types (call [`register`] first) and build the
-    /// parts of every widget already in the tree.
+    /// The one call that an app needs: put the widgets into `ui`
+    /// ([`crate::install`]: the node types and the default look) and make
+    /// the `Widgets` that runs them. Call it before or after the markup
+    /// is loaded: the widgets that are in the tree get their parts now,
+    /// and the ones that come later get them at the next update.
+    ///
+    /// ```
+    /// use rf_widgets::{Widgets, WidgetsInfo};
+    /// let mut ui = renderfi::Ui::new();
+    /// let mut widgets = Widgets::install(&mut ui, &WidgetsInfo::default()).unwrap();
+    /// let root = ui.load_markup(r#"<box><slider id="volume" max="100" value="50"/></box>"#).unwrap();
+    /// ui.set_root(root).unwrap();
+    /// ui.update(400.0, 100.0);
+    /// widgets.frame(&mut ui);
+    /// ```
+    ///
+    /// Then give the input to [`Widgets::input`] and call
+    /// [`Widgets::frame`] after each update. Or move the widgets into the
+    /// UI with [`Widgets::attach`]: then `Ui::input` and `Ui::update` do
+    /// both.
+    pub fn install(ui: &mut Ui, info: &crate::WidgetsInfo) -> Result<Widgets, Error> {
+        crate::install(ui, info)?;
+        Widgets::new(ui)
+    }
+
+    /// The widgets object for a UI that has the widget types already
+    /// ([`crate::install`]). [`Widgets::install`] does both in one call.
     pub fn new(ui: &mut Ui) -> Result<Widgets, Error> {
+        let link = Arc::new(Link::default());
+        ui.add_hook(Box::new(Watch(link.clone())));
         let mut w = Widgets {
+            link,
             n: Names::new(ui)?,
             popup: None,
             drag: None,
@@ -751,7 +882,33 @@ impl Widgets {
     /// the actions for the app: the ones no widget took, and the widgets'
     /// own (value changes, chosen menu items).
     pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        let mut out = self.input_unfiltered(ui, event);
+        // the actions the widgets made for nodes of a sandboxed document
+        // (a checkbox's `on-change`) go through the document's allowlist,
+        // like the actions the core makes
+        ui.filter_document_actions(&mut out);
+        self.clean_out(ui);
+        out
+    }
+
+    /// Drop from the waiting actions what a sandboxed document may not
+    /// send (nothing to do, and no cost, while no document is loaded).
+    fn clean_out(&mut self, ui: &mut Ui) {
+        if !self.out.is_empty() {
+            ui.filter_document_actions(&mut self.out);
+        }
+    }
+
+    fn input_unfiltered(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
         rf_trace::zone!("widgets.input");
+        // (the watch in the UI lets the events of this call pass)
+        let outer = self.link.inside.swap(true, Ordering::Relaxed);
+        let out = self.input_inside(ui, event);
+        self.link.inside.store(outer, Ordering::Relaxed);
+        out
+    }
+
+    fn input_inside(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
         // data-grid: Escape and Tab in a cell editor
         if let Some(out) = self.grid_pre_input(ui, &event) {
             return out;
@@ -820,7 +977,7 @@ impl Widgets {
         };
         let actions = ui.input(event);
         self.pack_seen(ui, &actions);
-        let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle(ui, a)).collect();
+        let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle_inside(ui, a)).collect();
         if let Some(before) = tab_from {
             self.tree_tab_landed(ui, before);
             self.data_grid_tab_landed(ui, before, !tab_back);
@@ -912,14 +1069,29 @@ impl Widgets {
     /// comes back with the actions the widgets made (a checkbox's
     /// `on-change`).
     pub fn handle_all(&mut self, ui: &mut Ui, actions: Vec<Action>) -> Vec<Action> {
-        let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle(ui, a)).collect();
+        // the app gives them by hand: they are not ones the watch must keep
+        if self.link.waiting.load(Ordering::Relaxed) {
+            for a in &actions {
+                self.link.forget(a);
+            }
+        }
+        let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle_inside(ui, a)).collect();
         rest.append(&mut self.out);
+        ui.filter_document_actions(&mut rest); // (see `input`)
         rest
     }
 
     /// Handle an action from `Ui::input`. Returns true if it was a widget
     /// action; the app should then ignore it.
     pub fn handle(&mut self, ui: &mut Ui, a: &Action) -> bool {
+        // the app gives it by hand: it is not one the watch must keep
+        if self.link.waiting.load(Ordering::Relaxed) {
+            self.link.forget(a);
+        }
+        self.handle_inside(ui, a)
+    }
+
+    fn handle_inside(&mut self, ui: &mut Ui, a: &Action) -> bool {
         if !a.name.starts_with(ACTION_PREFIX) {
             return false;
         }
@@ -947,15 +1119,15 @@ impl Widgets {
             (action::MENU, "enter") => self.menu_hover(ui, a.node),
             (action::COLOR, "click") => self.open_color(ui, a.node),
             (action::CHECK, "click") => self.toggle_check(ui, a.node),
-            (action::SLIDER, "press") if a.button == 0 => self.slide(ui, a),
+            (action::SLIDER, "press") if a.button == renderfi::PointerButton::Primary => self.slide(ui, a),
             (action::SLIDER, "drag-start" | "drag" | "drag-end") => self.slide(ui, a),
-            (action::RULER, "press") if a.button == 0 => self.scrub(ui, a),
+            (action::RULER, "press") if a.button == renderfi::PointerButton::Primary => self.scrub(ui, a),
             (action::RULER, "drag-start" | "drag" | "drag-end") => self.scrub(ui, a),
             (action::NUMBER, "click") => self.start_edit(ui, a.node),
             (action::NUMBER, _) => self.number_drag(ui, a),
             (action::NUMBER_STEP, "click") => self.number_arrow(ui, a.node),
             (action::NUMBER_SUBMIT, "submit") => self.commit_edit(ui),
-            (action::COLOR_SV | action::COLOR_HUE, "press") if a.button == 0 => self.color_pick(ui, a),
+            (action::COLOR_SV | action::COLOR_HUE, "press") if a.button == renderfi::PointerButton::Primary => self.color_pick(ui, a),
             (action::COLOR_SV | action::COLOR_HUE, "drag-start" | "drag" | "drag-end") => self.color_pick(ui, a),
             (action::COLOR_HEX, "change" | "submit") => self.color_hex(ui, a),
             (action::TREE, _) => self.tree_pointer(ui, a),
@@ -985,6 +1157,7 @@ impl Widgets {
             _ => self.composite_action(ui, a),
         };
         debug_assert!(r.is_ok(), "widget action {}/{}: {r:?}", a.name, a.event);
+        self.clean_out(ui); // (see `input`)
         true
     }
 
@@ -1100,6 +1273,19 @@ impl Widgets {
     /// layout of the size before put them (after a resize, a frame with
     /// such parts in the wrong place looks like a ghost).
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
+        // widget actions of a `Ui::input` that the app did not give to
+        // `handle`: the widgets take them now, so no widget is left behind
+        if self.link.waiting.load(Ordering::Relaxed) {
+            for a in self.link.take() {
+                self.handle_inside(ui, &a);
+            }
+        }
+        let changed = self.frame_inside(ui);
+        self.clean_out(ui); // (see `input`)
+        changed
+    }
+
+    fn frame_inside(&mut self, ui: &mut Ui) -> bool {
         rf_trace::zone!("widgets.frame");
         let start = ui.context().paint_version();
         let mut changed = false;
@@ -1336,11 +1522,14 @@ impl Widgets {
     /// Fill it, then call [`Widgets::show_popup`].
     pub(crate) fn new_popup(&mut self, ui: &mut Ui, owner: NodeId, class: &str, role: &str, anchor: Anchor) -> Result<NodeId, Error> {
         self.close_popup(ui);
-        let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
+        let (root, _) = root_rect(ui).ok_or(Error::NO_NODE)?;
         // inside an open modal dialog, the popup goes into it (outside is inert)
         // a widget of a sandboxed document keeps its popup inside the
         // document's container, unless the policy lets popups out
         let node = ui.add(Some(ui.document_popup_scope(owner).or(ui.modal_scope()).unwrap_or(root)), "popup", "")?;
+        // a popup that the policy lets out of the container is still the
+        // document's: its actions go through the document's allowlist
+        ui.adopt_into_document(node, owner);
         ui.set(node, atoms::CLASS, class)?;
         ui.set(node, atoms::ROLE, role)?;
         // a first guess; `place_popup` fixes it once the size is known

@@ -46,9 +46,39 @@ pub(crate) struct Style {
     pub vars: Vec<(String, String)>,
 }
 
-/// Most `var()` lookups inside one value (a chain of variables that name
-/// each other).
+/// How deep `var()` lookups nest inside one value (a chain of variables
+/// that name each other).
 const MAX_VAR_DEPTH: usize = 16;
+/// Most `var()` lookups for one value in all. Without it, a property
+/// that names another one 8 times, 15 levels deep, asks for 8^15 lookups.
+const MAX_VAR_LOOKUPS: usize = 1024;
+/// The longest text one value may become through `var()`, with all the
+/// text made on the way (the limit of the UI's own CSS, rf-markup).
+const MAX_VALUE_LEN: usize = 64 * 1024;
+
+/// What is left of the limits while one value is substituted.
+struct VarBudget {
+    lookups: usize,
+    bytes: usize,
+}
+
+impl VarBudget {
+    /// One more lookup; false when there are none left.
+    fn lookup(&mut self) -> bool {
+        self.lookups = self.lookups.saturating_sub(1);
+        self.lookups > 0
+    }
+
+    /// `n` more bytes of text; false when over the limit.
+    fn take(&mut self, n: usize) -> bool {
+        if n > self.bytes {
+            self.bytes = 0;
+            return false;
+        }
+        self.bytes -= n;
+        true
+    }
+}
 
 impl Style {
     pub fn initial() -> Style {
@@ -120,7 +150,17 @@ impl Style {
     /// Replace `var()` in `v` with the custom properties set inside the
     /// SVG. A value that is one `var()` of a property the SVG does not set
     /// becomes `Host`: the UI may know it.
+    ///
+    /// The work has a limit: a property that names another one several
+    /// times makes the text longer at every level, so the count of
+    /// lookups and the length of the result are bounded
+    /// (`MAX_VAR_LOOKUPS`, `MAX_VALUE_LEN`). A value over a limit is
+    /// not valid, like one that names a property without a value.
     pub fn substitute(&self, v: &str, depth: usize) -> Subst {
+        self.substitute_within(v, depth, &mut VarBudget { lookups: MAX_VAR_LOOKUPS, bytes: MAX_VALUE_LEN })
+    }
+
+    fn substitute_within(&self, v: &str, depth: usize, budget: &mut VarBudget) -> Subst {
         if depth > MAX_VAR_DEPTH {
             return Subst::Invalid;
         }
@@ -129,10 +169,13 @@ impl Style {
             && rest.trim().is_empty()
             && t.starts_with("var(")
         {
+            if !budget.lookup() {
+                return Subst::Invalid;
+            }
             return match self.vars.iter().rev().find(|(n, _)| *n == name) {
-                Some((_, val)) => self.substitute(val, depth + 1),
+                Some((_, val)) => self.substitute_within(val, depth + 1, budget),
                 None => match fallback {
-                    Some(f) => match self.substitute(f, depth + 1) {
+                    Some(f) => match self.substitute_within(f, depth + 1, budget) {
                         Subst::Text(f) => Subst::Host(name.to_string(), Some(f)),
                         _ => Subst::Host(name.to_string(), None),
                     },
@@ -144,6 +187,9 @@ impl Style {
         let mut out = String::new();
         let mut rest = t;
         while let Some(i) = rest.find("var(") {
+            if !budget.take(i) || !budget.lookup() {
+                return Subst::Invalid;
+            }
             out.push_str(&rest[..i]);
             let Some((name, fallback, after)) = split_var(&rest[i..]) else { return Subst::Invalid };
             let val = match self.vars.iter().rev().find(|(n, _)| *n == name) {
@@ -153,11 +199,15 @@ impl Style {
                     None => return Subst::Invalid,
                 },
             };
-            match self.substitute(val, depth + 1) {
+            match self.substitute_within(val, depth + 1, budget) {
+                // (the bytes of `s` are counted where they were made)
                 Subst::Text(s) => out.push_str(&s),
                 _ => return Subst::Invalid,
             }
             rest = after;
+        }
+        if !budget.take(rest.len()) {
+            return Subst::Invalid;
         }
         out.push_str(rest);
         Subst::Text(out)
