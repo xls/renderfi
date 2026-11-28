@@ -16,4 +16,6 @@ renderfi = { path = "../renderfi" }
 rf-layout = { path = "../rf-layout" }
 
 [dev-dependencies]
+# Random Unicode text for the fuzz tests.
+rf-util = { path = "../rf-util" }
 rf-testkit = { path = "../rf-testkit" }

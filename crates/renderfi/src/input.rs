@@ -902,7 +902,7 @@ impl Ui {
     fn split_drag(&mut self, x: f32, y: f32) {
         let Some(d) = self.input.split else { return };
         let delta = if d.vertical { y } else { x } - d.start_pointer;
-        let size = (d.start_size + if d.invert { -delta } else { delta }).clamp(d.min, d.max.max(d.min)).round();
+        let size = (d.start_size + if d.invert { -delta } else { delta }).min(d.max).max(d.min).round();
         let _ = self.ctx.set(d.target, if d.vertical { atoms::HEIGHT } else { atoms::WIDTH }, size);
     }
 

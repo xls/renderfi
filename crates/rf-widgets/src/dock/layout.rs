@@ -66,7 +66,7 @@ impl Dock {
     /// error nothing changes.
     pub fn restore(&mut self, ui: &mut Ui, layout: &str) -> Result<(), String> {
         let mut rest = layout;
-        let (_, spec) = parse_item(&mut rest)?;
+        let (_, spec) = parse_item(&mut rest, 0)?;
         if !rest.trim().is_empty() {
             return Err(format!("dock layout: unexpected '{}'", rest.trim()));
         }
@@ -146,8 +146,14 @@ impl Dock {
     }
 }
 
+/// How deep splits can be inside each other in a layout text. The parser
+/// and the builder call themselves once per level, and so does every walk
+/// of the nodes, so a damaged settings file must not choose the depth.
+pub const MAX_SPLIT_DEPTH: usize = 64;
+
 /// Parse one split or area with its optional size from the front of `s`.
-fn parse_item(s: &mut &str) -> Result<(Flex, Spec), String> {
+/// `depth`: how many splits are around it.
+fn parse_item(s: &mut &str, depth: usize) -> Result<(Flex, Spec), String> {
     let bad = |what: &str, at: &str| format!("dock layout: expected {what} at '{}'", at.chars().take(16).collect::<String>());
     *s = s.trim_start();
     // size: "320:" or "*2:"
@@ -164,6 +170,9 @@ fn parse_item(s: &mut &str) -> Result<(Flex, Spec), String> {
     }
     let split = [("row(", false), ("col(", true)].into_iter().find_map(|(word, column)| Some((s.strip_prefix(word)?, column)));
     if let Some((rest, column)) = split {
+        if depth >= MAX_SPLIT_DEPTH {
+            return Err(format!("dock layout: splits are nested more than {MAX_SPLIT_DEPTH} deep"));
+        }
         *s = rest;
         let mut items = Vec::new();
         loop {
@@ -175,7 +184,7 @@ fn parse_item(s: &mut &str) -> Result<(Flex, Spec), String> {
             if s.is_empty() {
                 return Err(bad("')'", s));
             }
-            items.push(parse_item(s)?);
+            items.push(parse_item(s, depth + 1)?);
         }
     }
     let inner = s.strip_prefix('[').ok_or_else(|| bad("row(, col( or [", s))?;

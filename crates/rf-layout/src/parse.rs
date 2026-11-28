@@ -159,6 +159,10 @@ fn track_list(s: &str, out: &mut TrackList, top: bool) -> Result<(), String> {
             out.tracks.push(track(tok)?);
             continue;
         };
+        // (as in CSS: no repeat inside a repeat, so the depth is 2 at most)
+        if !top {
+            return Err(format!("`{tok}`: a repeat cannot hold a repeat"));
+        }
         let (n, list) = args.split_once(',').ok_or_else(|| format!("missing `,` in `{tok}`"))?;
         let n = n.trim();
         let mut one = TrackList::default();

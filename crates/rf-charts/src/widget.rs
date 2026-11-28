@@ -149,7 +149,8 @@ impl Geo {
     /// Where the label of the x tick at pixel `x` starts: centered on the
     /// tick, kept inside the widget. `w`: the label's width.
     fn x_label_x(&self, x: f32, w: f32) -> f32 {
-        (x - w * 0.5).clamp(0.0, self.plot.x + self.plot.width + PAD * 1.5 - w)
+        // (min then max, not clamp: a label wider than the widget starts at 0)
+        (x - w * 0.5).min(self.plot.x + self.plot.width + PAD * 1.5 - w).max(0.0)
     }
     /// Where the label of the y tick at value `v` starts (left of the plot).
     fn y_label_at(&self, v: f64, w: f32, h: f32) -> (f32, f32) {
@@ -748,7 +749,7 @@ impl Chart {
             verbs.push(PathVerb::MoveTo(x(idx[0]), y(idx[0])));
             verbs.extend(idx[1..].iter().map(|&i| PathVerb::LineTo(x(i), y(i))));
             let fill = area.then(|| {
-                let base = g.py(0.0f64.clamp(g.y.0, g.y.1));
+                let base = g.py(0.0f64.max(g.y.0).min(g.y.1));
                 let mut v = verbs.clone();
                 v.push(PathVerb::LineTo(x(*idx.last().unwrap()), base));
                 v.push(PathVerb::LineTo(x(idx[0]), base));
@@ -843,7 +844,7 @@ impl Chart {
             let k = shown.iter().position(|&i| i == series)?;
             let inner = g.band * 0.8;
             let w = (inner / shown.len() as f32).max(1.0);
-            let (y0, y1) = (g.py(0.0f64.clamp(g.y.0, g.y.1)), g.py(v));
+            let (y0, y1) = (g.py(0.0f64.max(g.y.0).min(g.y.1)), g.py(v));
             Some((Rect::new(band_x + (g.band - inner) * 0.5 + k as f32 * w, y0.min(y1), (w - 2.0).max(1.0), (y0 - y1).abs()), v))
         }
     }

@@ -557,7 +557,7 @@ impl Builder {
         if index + 2 > u16::MAX as usize {
             return None;
         }
-        let zero = Clip { bounds: [0.0; 4], round: [0.0; 4], local: [0.0; 4], transform: [0.0; 4], offset: [0.0; 2], radius: 0.0, transformed: 0.0, round_space: [0.0; 4], round_offset: [0.0; 2], perspective: [0.0; 2] };
+        let zero = Clip { bounds: [0.0; 4], round: [0.0; 4], local: [0.0; 4], transform: [0.0; 4], offset: [0.0; 2], radius: 0.0, transformed: 0.0, round_space: [0.0; 4], round_offset: [0.0; 2], perspective: [0.0; 2], cut: [0.0; 4] };
         self.clips.push(Clip { bounds: color, round: color_texels, local: second, transform: second_texels, ..zero });
         if let Some(ColorMatrix(m)) = matrix {
             let row = |r: usize| [m[r * 5], m[r * 5 + 1], m[r * 5 + 2], m[r * 5 + 3]];
@@ -999,5 +999,6 @@ fn plain_clip(bounds: [f32; 4]) -> Clip {
         round_space: [1.0, 0.0, 0.0, 1.0],
         round_offset: [0.0; 2],
         perspective: [0.0; 2],
+        cut: [0.0; 4],
     }
 }
