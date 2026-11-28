@@ -1,11 +1,13 @@
 //! The HUD's own native widget: a radial cooldown dial.
 //!
-//! `<cooldown-dial progress="0.4" seconds="3.1"/>`: a dark disc with a thin
+//! `<cooldown-dial progress="0.4" seconds="3.1" active="0.5"/>`: a dark disc with a thin
 //! track around it. While the ability recharges, a sweep fills the track
 //! clockwise from the top and the seconds left show in the middle. When it
 //! is ready the sweep closes into a full, bright ring, the disc lights up
-//! and a diamond shows in the middle. The game sets `progress` (0 = just
-//! used, 1 = ready) and `seconds`; the engine paints the dial again only
+//! and a diamond shows in the middle. While the ability works (overdrive
+//! lasts some seconds) a second, inner band shows how much of it is left.
+//! The game sets `progress` (0 = just used, 1 = ready), `seconds` and
+//! `active` (1 = just started, 0 = over); the engine paints the dial again only
 //! when a value changed. The colours come from CSS variables, so the
 //! stylesheet themes it like any element.
 
@@ -20,7 +22,7 @@ pub struct CooldownDial;
 
 /// Register the `cooldown-dial` element.
 pub fn register(ui: &mut Ui) -> Result<(), Error> {
-    let props = vec![prop("progress", Kind::Float, 1.0), prop("seconds", Kind::Float, 0.0)];
+    let props = vec![prop("progress", Kind::Float, 1.0), prop("seconds", Kind::Float, 0.0), prop("active", Kind::Float, 0.0)];
     ui.register_native("cooldown-dial", "box", props, &[], |_| Box::new(CooldownDial))?;
     Ok(())
 }
@@ -72,6 +74,10 @@ impl NativeWidget for CooldownDial {
         } else if progress > 0.0 {
             // the sweep is a little dimmer than the ready ring
             p.fill(band(x, y, r - width, r, progress), (fill & 0x00FF_FFFF) | 0xC000_0000);
+        }
+        let active = cx.prop_f32("active").clamp(0.0, 1.0);
+        if active > 0.0 {
+            p.fill(band(x, y, r - width * 2.6, r - width * 1.5, active), cx.color_var("--dial-active", 0xFFFFC54D));
         }
         // in the middle: a diamond when ready, else the seconds left in
         // the node's own text style

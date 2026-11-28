@@ -21,6 +21,7 @@
   --dial-ready: #5ce1e6;
   --dial-disc: #070c12d8;
   --dial-text: #eef3f7;
+  --dial-active: #ffc54d;
 
   /* 16 px at 1280 x 720, 24 px at 1920 x 1080 */
   font-size: clamp(11px, min(1.25vw, 2.22vh), 30px);
@@ -73,7 +74,7 @@
 .hints .kbd { padding: 0 0.35rem; border-width: 1; border-color: #ffffff38; border-radius: 2; font-weight: bold; color: var(--fg) }
 .hints .kbd.next { margin-left: 0.8rem }
 
-/* ---- objectives, top left ---- */
+/* ---- wave, score and combo, top left ---- */
 
 .objectives { left: var(--safe); top: var(--safe); width: 18.5rem; flex-direction: column; gap: 0.45rem }
 .eyebrow { color: var(--accent); margin-bottom: 0.15rem }
@@ -86,7 +87,14 @@
 .goal.done .check { background-color: var(--accent); border-color: var(--accent) }
 .goal.done .goal-name { color: var(--dim); text-decoration: line-through }
 .goal.done .goal-meta { color: var(--dim) }
-.goal.progress .check { border-color: var(--accent) }
+.goal.main .score { font-size: 1.25rem; color: var(--fg) }
+/* the combo: a multiplier and a bar that runs out */
+.combo { flex-direction: row; align-items: center; gap: 0.55rem; opacity: 0.35; transition: opacity 200ms ease-out }
+.combo.on { opacity: 1 }
+.combo-text { width: 2.2rem; font-size: 0.95rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--dim) }
+.combo.on .combo-text { color: var(--crit) }
+.combo-bar { flex-grow: 1; height: 0.22rem; background-color: #ffffff12 }
+.combo-fill { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background-color: var(--crit) }
 
 /* ---- compass, top middle ---- */
 
@@ -129,16 +137,18 @@
 
 .right-column { position: absolute; right: var(--safe); top: var(--safe); flex-direction: column; align-items: flex-end; gap: 0.9rem }
 .minimap { position: relative; padding: 0.4rem; flex-direction: column; gap: 0.4rem }
-.map { width: 11.5rem; height: 11.5rem; overflow: hidden; border-radius: 2; background-color: #08141c; background-gradient-to: #050b10 }
+.map { width: 11.5rem; height: 7.84rem; overflow: hidden; border-radius: 2; background-color: #08141c; background-gradient-to: #050b10 }
 .map-line { position: absolute; background-color: #a8e6ff12 }
 .map-line.h1, .map-line.h2, .map-line.h3 { left: 0; right: 0; height: 1 }
 .map-line.v1, .map-line.v2, .map-line.v3 { top: 0; bottom: 0; width: 1 }
 .map-line.h1 { top: 25% } .map-line.h2 { top: 50% } .map-line.h3 { top: 75% }
 .map-line.v1 { left: 25% } .map-line.v2 { left: 50% } .map-line.v3 { left: 75% }
-.map-ring { position: absolute; left: 20%; top: 20%; width: 60%; height: 60%; border-radius: 4rem; border-width: 1; border-color: #a8e6ff22 }
-.map-goal { position: absolute; left: 72%; top: 18%; width: 0.6rem; height: 0.6rem; border-width: 2; border-color: var(--accent); transform: rotate(45deg); box-shadow: 0 0 0.5rem #5ce1e6a0 }
-.map-enemy { position: absolute; width: 0.42rem; height: 0.42rem; border-radius: 0.21rem; background-color: var(--warn); box-shadow: 0 0 0.4rem #ff5a52c0 }
-.map-enemy.e1 { left: 30%; top: 28% } .map-enemy.e2 { left: 64%; top: 62% } .map-enemy.e3 { left: 22%; top: 70% }
+.map-dots { position: absolute; left: 0; top: 0; width: 100%; height: 100% }
+/* one dot for each enemy; the game moves them and hides the rest */
+.map-enemy { position: absolute; width: 0; height: 0 }
+.map-enemy::before { content: ""; position: absolute; left: -0.18rem; top: -0.18rem; width: 0.36rem; height: 0.36rem; border-radius: 0.18rem; background-color: var(--warn) }
+.map-enemy.big::before { left: -0.3rem; top: -0.3rem; width: 0.6rem; height: 0.6rem; border-radius: 0.3rem }
+.map-enemy.off { display: none }
 .map-player { position: absolute; left: 50%; top: 50%; width: 0; height: 0 }
 .map-arrow { position: absolute; left: -0.3rem; top: -0.3rem; width: 0.6rem; height: 0.6rem; border-radius: 0.3rem; background-color: var(--fg); box-shadow: 0 0 0 0.25rem #5ce1e650 }
 .map-footer { flex-direction: row; justify-content: space-between; align-items: baseline; padding: 0 0.15rem }
@@ -162,6 +172,8 @@
 .feed-how { padding: 0 0.3rem; border-width: 1; border-color: #ffffff22; border-radius: 2; font-size: 0.56rem; font-weight: bold; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim) }
 .feed-entry.crit .feed-how { border-color: #ffc54d66 }
 .feed-entry.crit .feed-how { color: var(--crit) }
+.feed-entry.loot::before { background-color: var(--crit) }
+.feed-entry.loot .feed-whom { color: var(--crit) }
 .feed-whom { color: var(--fg) }
 .feed-score { font-weight: bold; font-variant-numeric: tabular-nums; color: var(--accent) }
 @keyframes feed-in {
@@ -173,7 +185,22 @@
   to { transform: translateX(30%); opacity: 0 }
 }
 
-/* ---- crosshair and damage numbers, the middle ---- */
+/* ---- the wave banner and the key help, under the compass ---- */
+
+.banner-layer { position: absolute; left: 0; right: 0; top: 24%; align-items: center; pointer-events: none }
+.banner { position: absolute; flex-direction: column; align-items: center; animation: banner 2.2s cubic-bezier(0.2, 0.8, 0.2, 1) forwards }
+.banner-eyebrow { font-size: 0.7rem; font-weight: bold; letter-spacing: 0.3em; text-transform: uppercase; color: var(--accent) }
+.banner-title { font-size: 3rem; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase; color: var(--fg) }
+@keyframes banner {
+  0% { transform: scale(1.4); opacity: 0 }
+  12% { transform: scale(1); opacity: 1 }
+  75% { transform: scale(1); opacity: 1 }
+  100% { transform: translateY(-20px); opacity: 0 }
+}
+.help { position: absolute; left: 0; right: 0; top: calc(var(--safe) + 4rem); pointer-events: none; transition: opacity 600ms ease-out }
+.help.gone { opacity: 0 }
+
+/* ---- crosshair and damage numbers ---- */
 
 .crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none }
 /* no crosshair under an open menu */
@@ -188,7 +215,6 @@
 .crosshair.firing .down { transform: translateY(5px) }
 .crosshair.firing .left { transform: translateX(-5px) }
 .crosshair.firing .right { transform: translateX(5px) }
-.pip { position: absolute; left: -2px; top: -2px; width: 4; height: 4; border-radius: 2; background-color: var(--accent); box-shadow: 0 0 0 1px #00000070 }
 .hitmark { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 260ms ease-out }
 .hit-bar { position: absolute; left: -0.9rem; top: -1px; width: 1.8rem; height: 2; background-color: #ffffff }
 .hit-bar.a { transform: rotate(45deg) } .hit-bar.b { transform: rotate(-45deg) }
@@ -263,6 +289,15 @@
 
 .abilities { position: absolute; left: 0; right: 0; bottom: var(--safe); flex-direction: row; justify-content: center; gap: 1.6rem; pointer-events: none }
 .ability { flex-direction: column; align-items: center; width: 4.4rem }
+/* charging: the key is dim; a key pressed too early shakes red */
+.ability .key { color: var(--dim); border-color: #ffffff20 }
+.ability.denied { animation: denied 300ms ease-out }
+.ability.denied .key { border-color: var(--warn); color: var(--warn) }
+@keyframes denied {
+  0% { transform: translateX(0px) } 25% { transform: translateX(-5px) } 50% { transform: translateX(5px) } 75% { transform: translateX(-3px) } 100% { transform: translateX(0px) }
+}
+.ability.active .key { border-color: var(--crit); color: var(--crit) }
+.ability.active .ability-name { color: var(--crit) }
 cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: bold }
 .ring-flash { position: absolute; left: 0.5rem; top: 0; width: 3.4rem; height: 3.4rem; border-radius: 1.7rem; border-width: 2; border-color: var(--accent); opacity: 0 }
 .ability.ready .ring-flash { animation: ready-flash 650ms cubic-bezier(0.2, 0.8, 0.3, 1) }
@@ -293,12 +328,20 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .pips { flex-direction: row; gap: 0.12rem; margin-top: 0.15rem }
 .pip-ammo { width: 0.2rem; height: 0.65rem; background-color: #eef3f7d0 }
 .pip-ammo.spent { background-color: #ffffff18 }
+.pip-ammo.gone { display: none }
 .ammo.low .big { color: var(--warn) }
 .ammo.low .pip-ammo { background-color: var(--warn) }
 .ammo.low .pip-ammo.spent { background-color: #ffffff18 }
-.reload { display: none; font-size: 0.66rem; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase; color: var(--warn) }
-.ammo.reloading .reload { display: flex; animation: blink 0.6s ease-in-out infinite }
+.pip-ammo.gone { display: none }
+.reload { display: none; flex-direction: column; align-items: flex-end; gap: 0.2rem; width: 100% }
+.reload-text, .empty-text { font-size: 0.66rem; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase; color: var(--warn) }
+.reload-bar { width: 100%; height: 0.22rem; background-color: #ffffff18 }
+.reload-fill { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background-color: var(--warn) }
+.ammo.reloading .reload { display: flex }
+.ammo.reloading .reload-text { animation: blink 0.6s ease-in-out infinite }
 .ammo.reloading .pips { display: none }
+.empty-text { display: none }
+.ammo.empty .empty-text { display: flex; animation: blink 0.6s ease-in-out infinite }
 @keyframes blink { 0% { opacity: 1 } 50% { opacity: 0.3 } 100% { opacity: 1 } }
 
 /* ---- overlays: the pause menu and the inventory ---- */
@@ -353,6 +396,7 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .slot-count { position: absolute; right: 0.3rem; bottom: 0.2rem; font-size: 0.6rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--dim) }
 .slot.item-slot::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2; background-color: var(--rarity) }
 .slot:hover { border-color: #ffffff50 }
+.slot.equipped::before { content: "E"; position: absolute; left: 0.3rem; top: 0.15rem; font-size: 0.55rem; font-weight: bold; color: var(--accent) }
 .slot.selected { border-width: 2; border-color: var(--accent); box-shadow: 0 0 0.9rem #5ce1e650; transform: scale(1.04) }
 .common { --rarity: #a9b4be }
 .uncommon { --rarity: #5fd16a }
@@ -384,6 +428,15 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .tooltip.empty { display: none }
 .tip-name { font-size: 0.95rem; font-weight: bold; color: var(--rarity) }
 .tip-text { margin-top: 0.3rem; font-size: 0.74rem; line-height: 1.4; color: #c4d0da }
+.tip-use { margin-top: 0.3rem; font-size: 0.66rem; font-weight: bold; color: var(--accent) }
+
+/* the game over screen: the results in a row */
+.results { flex-direction: row; gap: 0.6rem; margin-bottom: 0.4rem }
+.result { flex-grow: 1; flex-basis: 0; flex-direction: column; gap: 0.2rem; padding: 0.6rem 0.8rem; border-radius: var(--corner); background-color: #0b1219e0 }
+.result-value { font-size: 1.5rem; font-weight: bold; font-variant-numeric: tabular-nums }
+.new-best { display: none; margin-bottom: 0.6rem; font-size: 0.8rem; font-weight: bold; letter-spacing: 0.18em; text-transform: uppercase; color: var(--crit) }
+.over.new .new-best { display: flex }
+.over .menu-title { color: var(--warn) }
 
 /* less motion when the user asked for it: no animations or transitions */
 #hud.calm * { transition: none; animation: none }

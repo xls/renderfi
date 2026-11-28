@@ -395,7 +395,11 @@ frame, so the loop does not spin. Many pointer moves between two turns come
 as one `PointerMoved` (the newest position; `PointerDelta` values add up),
 so a key behind them is handled in the same turn. A held key repeats
 (`Event::Key { repeat: true }`): a key that opens or closes a menu
-should ignore repeats, as the game HUD does.
+should ignore repeats, as the game HUD does. A key that is held to move
+(W A S D in the game HUD) needs the key up event too (`pressed: false`),
+and the app should let go of all keys when the window loses the keyboard
+(`Event::Focused { focused: false }`): else the player keeps walking
+after a switch to another window. The game HUD pauses then.
 
 ## Input mapping
 

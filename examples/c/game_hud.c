@@ -16,10 +16,13 @@
  * out/game_hud_c --image out/game_hud_c.png saves one picture (any format
  * rfRenderToImage knows: .png, .jpg, .bmp) and ends.
  *
- * Keys: Escape pauses (Up, Down and Enter work the menu), Q E R use the
- * abilities, Space fires. To stay short, the C version drives the shield,
- * health, ammo, dials, compass and pause menu; the kill feed, damage
- * numbers and inventory are in the Rust version. */
+ * This is the HUD over a scripted demo, not the game: the game itself
+ * (moving, aiming, enemies, waves, pickups, the inventory, game over) is
+ * only in the Rust version (examples/game_hud/src/game.rs).
+ *
+ * Keys: Escape pauses (Up, Down and Enter work the menu), Q E and Space
+ * use the abilities, F fires. To stay short, the C version drives the
+ * shield, health, ammo, dials, compass and pause menu. */
 #include <renderfi/renderfi.h>
 #include <math.h>
 #include <stdio.h>
@@ -34,7 +37,7 @@
 #define ACCENT 0xFF5CE1E6u
 
 static const double COOLDOWNS[3] = { 2.0, 5.0, 12.0 };
-static const char* MENU[4] = { "resume", "inventory", "restart", "quit" };
+static const char* MENU[3] = { "resume", "restart", "quit" };
 
 typedef struct {
     double time, health, shield, since_damage, reload, since_used[3], heading;
@@ -244,17 +247,17 @@ static void draw_scene(RfContext ctx, float w, float h, double time) {
 static int key(Game* g, RfKey k, uint32_t ch) {
     if (g->paused) {
         if (k == RF_KEY_ESCAPE) g->paused = 0;
-        if (k == RF_KEY_UP) g->menu = (g->menu + 3) % 4;
-        if (k == RF_KEY_DOWN || k == RF_KEY_TAB) g->menu = (g->menu + 1) % 4;
+        if (k == RF_KEY_UP) g->menu = (g->menu + 2) % 3;
+        if (k == RF_KEY_DOWN || k == RF_KEY_TAB) g->menu = (g->menu + 1) % 3;
         if (k == RF_KEY_ENTER) {
-            if (g->menu == 3) return 0;
-            if (g->menu == 2) new_game(g); else g->paused = 0;
+            if (g->menu == 2) return 0;
+            if (g->menu == 1) new_game(g); else g->paused = 0;
         }
         return 1;
     }
     if (k == RF_KEY_ESCAPE) { g->paused = 1; g->menu = 0; }
-    if (k == RF_KEY_CHARACTER && ch == ' ') fire(g);
-    const char* keys = "qer";
+    if (k == RF_KEY_CHARACTER && ch == 'f') fire(g);
+    const char* keys = "qe ";
     for (int i = 0; i < 3; i++)
         if (k == RF_KEY_CHARACTER && ch == (uint32_t)keys[i] && g->since_used[i] >= COOLDOWNS[i]) g->since_used[i] = 0;
     return 1;
@@ -263,7 +266,7 @@ static int key(Game* g, RfKey k, uint32_t ch) {
 /* The nodes the game writes to. */
 typedef struct {
     RfNode health_fill, health_chip, health_text, shield_fill, shield_chip, vitals, vignette;
-    RfNode ammo, clip, reserve, pips[30], compass, heading, pause, dials[3], abilities[3], menu[4];
+    RfNode ammo, clip, reserve, pips[30], compass, heading, pause, dials[3], abilities[3], menu[3];
 } Hud;
 
 /* Fill in the parts that repeat (bar ticks, ammo pips, compass marks) and
@@ -285,13 +288,13 @@ static void build_hud(RfContext ctx, Hud* hud) {
     hud->shield_fill = node(ctx, "shield-fill"); hud->shield_chip = node(ctx, "shield-chip"); hud->vitals = node(ctx, "vitals");
     hud->vignette = node(ctx, "vignette"); hud->ammo = node(ctx, "ammo"); hud->clip = node(ctx, "ammo-clip"); hud->reserve = node(ctx, "ammo-reserve");
     hud->compass = node(ctx, "compass-marks"); hud->heading = node(ctx, "compass-heading"); hud->pause = node(ctx, "pause");
-    const char* keys = "qer";
+    const char* keys[3] = { "q", "e", "space" };
     for (int i = 0; i < 3; i++) {
         char id[32];
-        snprintf(id, sizeof id, "dial-%c", keys[i]); hud->dials[i] = node(ctx, id);
-        snprintf(id, sizeof id, "ability-%c", keys[i]); hud->abilities[i] = node(ctx, id);
+        snprintf(id, sizeof id, "dial-%s", keys[i]); hud->dials[i] = node(ctx, id);
+        snprintf(id, sizeof id, "ability-%s", keys[i]); hud->abilities[i] = node(ctx, id);
     }
-    for (int i = 0; i < 4; i++) { char id[32]; snprintf(id, sizeof id, "menu-%s", MENU[i]); hud->menu[i] = node(ctx, id); }
+    for (int i = 0; i < 3; i++) { char id[32]; snprintf(id, sizeof id, "menu-%s", MENU[i]); hud->menu[i] = node(ctx, id); }
 }
 
 /* Copy the game's state into the HUD. Setting a property to the value it
@@ -324,7 +327,7 @@ static void update_hud(RfContext ctx, const Hud* hud, const Game* g) {
     snprintf(text, sizeof text, "%03d", (int)g->heading % 360);
     set_str(ctx, hud->heading, "text", text);
     set_str(ctx, hud->pause, "class", g->paused ? "overlay pause" : "overlay pause hidden");
-    for (int i = 0; i < 4; i++) set_str(ctx, hud->menu[i], "class", i == g->menu ? "item focused" : "item");
+    for (int i = 0; i < 3; i++) set_str(ctx, hud->menu[i], "class", i == g->menu ? "item focused" : "item");
 }
 
 int main(int argc, char** argv) {
@@ -420,7 +423,7 @@ int main(int argc, char** argv) {
         RfAction act;
         while (rfNextAction(ctx, &act) == RF_SUCCESS) {
             if (act.event == RF_ACTION_KEY) { if (!key(&g, act.key, act.character)) quit = 1; continue; }
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < 3; i++) {
                 if (act.node != hud.menu[i]) continue;
                 if (act.event == RF_ACTION_ENTER) g.menu = i;
                 if (act.event == RF_ACTION_CLICK) { g.menu = i; if (!key(&g, RF_KEY_ENTER, 0)) quit = 1; }

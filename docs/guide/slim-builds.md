@@ -221,28 +221,72 @@ its real size.
 
 ## The game HUD example
 
-`examples/game_hud` is a HUD on core renderfi alone, in a clean tactical
-look: dark see-through panels with thin outlines, one accent colour and one
-warning colour. It has shield and health bars with segments and a damage
-"chip", ammo with magazine pips, an objective tracker, a compass strip, a
-minimap, a kill feed that slides in and out, damage numbers that pop and
-rise, a crosshair with a hit marker, red screen edges at low health, a
-pause menu that works with the keyboard and an inventory grid with rarity
-colours and a tooltip. All of it is markup and CSS (`hud.rfml`, `hud.css`)
-sized in `rem`, with a root font size that follows the window, plus one
-native widget of its own (a radial cooldown dial). When the system asks
-for less motion, the HUD turns its animations off. It runs in the game's
-own loop with a fixed tick, draws the game's scene first (a night sky over
-a moving grid floor, through a render target) and the HUD on top, and
-copies the game state into the HUD each frame. The C version
-(`examples/c/game_hud.c`, `rfPollEvents`, `rfRenderWindow`) loads the same
-markup and stylesheet and paints the same dial from C. The top of
+`examples/game_hud` is a small game on core renderfi alone: a top-down
+arena shooter with a HUD over it. It uses no rf-widgets and no developer
+tools, only renderfi, rf-app and rf-platform.
+
+How to play:
+
+| key | what it does |
+|---|---|
+| W A S D or the arrows | move |
+| mouse | aim (the crosshair follows the pointer) |
+| left button | fire; hold it for auto-fire |
+| R | reload (the bar in the ammo panel shows the progress) |
+| Q | overdrive: for 5 seconds you move faster and fire faster and harder; cooldown 15 s |
+| E | pulse: hurts the enemies near you and pushes them back; cooldown 8 s |
+| Space | dash: a quick dodge, nothing hits you while you dash; cooldown 2.5 s |
+| 1, 2, 3 | take a weapon in hand (when you have it) |
+| Tab or I | inventory: the arrows select, Enter or a click uses an item or takes a weapon in hand |
+| Escape | pause: Resume, Restart, Quit (the arrows and Enter, or the mouse) |
+
+Enemies come in waves from the edges of the arena and chase you: drones
+(fast and weak), raiders, spitters (they keep away and fire) and brutes
+(big and strong, one in each third wave). Enemies that touch you or hit
+you take the shield first, then health. The shield charges again after a
+short pause in damage; health only comes back with a medkit. Killed
+enemies drop pickups: ammo goes to the reserve, medkits, shield cells,
+charge cells (all abilities ready at once) and weapons go to the
+inventory. A brute carries the next weapon: the scattergun, then the rail
+rifle. Kills close together raise a combo that multiplies the score. At
+no health the game is over; the game over screen shows the score, the
+wave and the best score of this run of the program.
+
+The HUD shows the real state of the game: shield and health bars with
+segments and a damage "chip", ammo with magazine pips and a reload bar,
+the wave, the score, the combo and its timer, the enemies left and the
+best score, a compass that follows the aim, a minimap with every enemy, a
+kill feed that slides in and out (kills and pickups), damage numbers at
+the enemies that pop and rise, a crosshair with a hit marker, a banner at
+the start of each wave, red screen edges at low health, three cooldown
+dials (a key on cooldown is dim and shakes when pressed too early), a
+pause menu, a game over screen and an inventory grid with rarity colours
+and a tooltip. All of it is markup and CSS (`hud.rfml`, `hud.css`) sized
+in `rem`, with a root font size that follows the window, plus one native
+widget of its own (the radial cooldown dial; during overdrive it also
+shows the time left). When the system asks for less motion, the HUD turns
+its animations off.
+
+The game runs in its own loop with a fixed tick of 1/60 s. Each frame it
+draws the arena as one display list into a render target (rounded
+rectangles only, so the GPU draws boxes and fills no paths), copies the
+game state into the HUD (only the values that changed) and draws the
+frame: the scene under the HUD. When the program ends it prints how long
+its frames took on the CPU. `--shots DIR` plays five scripted scenes with
+a fixed seed and clock (a fight, overdrive, the inventory, the pause menu,
+game over) and saves pictures, with no window. The tests play the game
+headless with a fixed seed: they move, shoot and kill, take damage, use
+the abilities, pick up items, use the menus and restart.
+
+The C version (`examples/c/game_hud.c`, `rfPollEvents`, `rfRenderWindow`)
+loads the same markup and stylesheet and paints the same dial from C. It
+is still the HUD over a scripted demo, not the game. The top of
 `examples/game_hud/src/main.rs` says where bringing your own GPU device
 (architecture review item 9) would make it better.
 
 ```sh
 cargo run --release -p game-hud
-cargo run --release -p game-hud -- --shots out/game_hud   # PNGs of four scenes, no window
+cargo run --release -p game-hud -- --shots out/game_hud   # PNGs of five scenes, no window
 scripts/build_c_example.sh game_hud
 ```
 

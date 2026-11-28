@@ -1,7 +1,7 @@
 <!-- The game HUD: plain elements styled by hud.css. The game fills in the
-     numbers (main.rs) and adds the rows that repeat (ticks, ammo pips,
-     compass marks, inventory slots) into the boxes marked "filled by the
-     game". Nothing here knows about the game. -->
+     numbers (hud.rs) and adds the rows that repeat (ticks, ammo pips,
+     compass marks, map dots, inventory slots) into the boxes marked
+     "filled by the game". Nothing here knows about the game. -->
 <box id="hud">
   <!-- the game's own picture: a render target the game draws first -->
   <image id="scene" src="scene" fit="fill"/>
@@ -11,55 +11,66 @@
     <box class="edge top"/><box class="edge bottom"/><box class="edge left"/><box class="edge right"/>
   </box>
 
-  <!-- top left: the objective tracker -->
+  <!-- top left: the wave, the score and the combo -->
   <box class="panel objectives">
-    <text class="eyebrow">Operation Nightfall</text>
+    <text id="wave-title" class="eyebrow">Get ready</text>
     <box class="goal main">
-      <text class="goal-name">Reach the relay tower</text>
-      <text id="goal-distance" class="goal-meta">420 m</text>
+      <text class="goal-name">Score</text>
+      <text id="score" class="goal-meta score">0</text>
     </box>
-    <box id="goal-jammers" class="goal">
-      <box class="check"/>
-      <text class="goal-name">Disable the jammers</text>
-      <text id="goal-jammers-count" class="goal-meta">0 / 3</text>
+    <box id="combo" class="combo">
+      <text id="combo-text" class="combo-text">x1</text>
+      <box class="combo-bar"><box id="combo-fill" class="combo-fill"/></box>
     </box>
-    <box class="goal done">
+    <box class="goal">
       <box class="check"/>
-      <text class="goal-name">Recover the data core</text>
+      <text class="goal-name">Enemies left</text>
+      <text id="enemies-left" class="goal-meta">0</text>
+    </box>
+    <box class="goal">
+      <box class="check"/>
+      <text class="goal-name">Best</text>
+      <text id="best" class="goal-meta">0</text>
     </box>
   </box>
 
-  <!-- top middle: the compass strip; the game moves the marks -->
+  <!-- top middle: the compass strip (the way the player aims); the game
+       moves the marks -->
   <box class="compass">
     <box id="compass-marks" class="compass-marks"/> <!-- filled by the game -->
     <box class="compass-needle"/>
   </box>
   <text id="compass-heading" class="compass-heading">000</text>
+  <box id="banner-layer" class="banner-layer"/> <!-- filled by the game -->
+  <box id="help" class="help hints">
+    <text class="kbd">WASD</text><text>Move</text>
+    <text class="kbd next">Mouse</text><text>Aim and fire</text>
+    <text class="kbd next">R</text><text>Reload</text>
+    <text class="kbd next">Tab</text><text>Inventory</text>
+    <text class="kbd next">Esc</text><text>Pause</text>
+  </box>
 
   <!-- top right: the minimap, then the kill feed below it -->
   <box class="right-column">
     <box class="panel minimap">
-      <box class="map">
+      <box id="map" class="map">
         <box class="map-line h1"/><box class="map-line h2"/><box class="map-line h3"/>
         <box class="map-line v1"/><box class="map-line v2"/><box class="map-line v3"/>
-        <box class="map-ring"/>
-        <box class="map-goal"/>
-        <box class="map-enemy e1"/><box class="map-enemy e2"/><box class="map-enemy e3"/>
+        <box id="map-dots" class="map-dots"/> <!-- filled by the game -->
         <box id="map-player" class="map-player"><box class="map-arrow"/></box>
       </box>
       <box class="map-footer">
-        <text class="map-zone">Sector 7</text>
+        <text class="map-zone">Arena</text>
         <text id="map-coords" class="map-coords">X 000  Y 000</text>
       </box>
     </box>
     <box id="feed" class="feed"/> <!-- filled by the game -->
   </box>
 
-  <!-- the middle of the screen -->
+  <!-- over the game: damage numbers and the crosshair at the pointer -->
   <box id="damage-layer"/>
   <box id="crosshair" class="crosshair">
     <box class="hair up"/><box class="hair down"/><box class="hair left"/><box class="hair right"/>
-    <box class="pip"/>
     <box class="hitmark"><box class="hit-bar a"/><box class="hit-bar b"/></box>
   </box>
 
@@ -85,56 +96,77 @@
   <box class="abilities">
     <box id="ability-q" class="ability">
       <box class="ring-flash"/><cooldown-dial id="dial-q"/>
-      <text class="key">Q</text><text class="ability-name">Dash</text>
+      <text class="key">Q</text><text class="ability-name">Overdrive</text>
     </box>
     <box id="ability-e" class="ability">
       <box class="ring-flash"/><cooldown-dial id="dial-e"/>
       <text class="key">E</text><text class="ability-name">Pulse</text>
     </box>
-    <box id="ability-r" class="ability">
-      <box class="ring-flash"/><cooldown-dial id="dial-r"/>
-      <text class="key">R</text><text class="ability-name">Overdrive</text>
+    <box id="ability-space" class="ability">
+      <box class="ring-flash"/><cooldown-dial id="dial-space"/>
+      <text class="key">Space</text><text class="ability-name">Dash</text>
     </box>
   </box>
 
   <!-- bottom right: the weapon and its ammo -->
   <box id="ammo" class="panel ammo">
-    <text class="weapon">VX-9 Carbine</text>
+    <text id="weapon-name" class="weapon">VX-9 Carbine</text>
     <box class="ammo-count">
       <text id="ammo-clip" class="big">30</text>
       <text id="ammo-reserve" class="reserve">120</text>
     </box>
     <box id="ammo-pips" class="pips"/> <!-- filled by the game -->
-    <text class="reload">Reloading</text>
+    <box class="reload">
+      <text class="reload-text">Reloading</text>
+      <box class="reload-bar"><box id="reload-fill" class="reload-fill"/></box>
+    </box>
+    <text class="empty-text">No ammo</text>
   </box>
 
-  <!-- the inventory: Tab opens it -->
+  <!-- the inventory: Tab or I opens it -->
   <box id="inventory" class="overlay inventory-overlay hidden">
     <box class="panel inventory">
       <box class="sheet-head">
         <text class="sheet-title">Inventory</text>
-        <text id="inv-weight" class="sheet-meta">14.2 / 30 kg</text>
+        <text id="inv-meta" class="sheet-meta">VX-9 Carbine</text>
       </box>
       <box id="slots" class="slots"/> <!-- filled by the game -->
-      <box class="hints"><text class="kbd">Arrows</text><text>Select</text><text class="kbd next">Tab</text><text>Close</text></box>
+      <box class="hints"><text class="kbd">Arrows</text><text>Select</text><text class="kbd next">Enter</text><text>Use</text><text class="kbd next">Tab</text><text>Close</text></box>
     </box>
     <box id="tooltip" class="tooltip">
       <text id="tip-name" class="tip-name">Medkit</text>
       <text id="tip-rarity" class="tip-rarity">Common</text>
       <text id="tip-text" class="tip-text">Restores health.</text>
+      <text id="tip-use" class="tip-use">Enter or click: use</text>
     </box>
   </box>
 
   <!-- the pause menu: Escape opens it -->
   <box id="pause" class="overlay pause hidden">
     <box class="menu">
-      <text class="menu-eyebrow">Operation Nightfall</text>
+      <text class="menu-eyebrow">Arena</text>
       <text class="menu-title">Paused</text>
       <box id="menu-resume" class="item" on-click="resume" on-hover="menu"><text>Resume</text></box>
-      <box id="menu-inventory" class="item" on-click="inventory" on-hover="menu"><text>Inventory</text></box>
-      <box id="menu-restart" class="item" on-click="restart" on-hover="menu"><text>Restart mission</text></box>
+      <box id="menu-restart" class="item" on-click="restart" on-hover="menu"><text>Restart</text></box>
       <box id="menu-quit" class="item" on-click="quit" on-hover="menu"><text>Quit</text></box>
       <box class="hints"><text class="kbd">Up</text><text class="kbd">Down</text><text>Select</text><text class="kbd next">Enter</text><text>Confirm</text><text class="kbd next">Esc</text><text>Resume</text></box>
+    </box>
+  </box>
+
+  <!-- the game over screen -->
+  <box id="over" class="overlay over hidden">
+    <box class="menu">
+      <text class="menu-eyebrow">Arena</text>
+      <text class="menu-title">Game over</text>
+      <box class="results">
+        <box class="result"><text class="label">Score</text><text id="over-score" class="result-value">0</text></box>
+        <box class="result"><text class="label">Wave</text><text id="over-wave" class="result-value">0</text></box>
+        <box class="result"><text class="label">Best</text><text id="over-best" class="result-value">0</text></box>
+      </box>
+      <text id="over-new" class="new-best">New best score</text>
+      <box id="over-restart" class="item" on-click="restart" on-hover="menu"><text>Restart</text></box>
+      <box id="over-quit" class="item" on-click="quit" on-hover="menu"><text>Quit</text></box>
+      <box class="hints"><text class="kbd">Up</text><text class="kbd">Down</text><text>Select</text><text class="kbd next">Enter</text><text>Confirm</text></box>
     </box>
   </box>
 </box>

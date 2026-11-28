@@ -390,6 +390,7 @@ in this order and note what fails:
    copy and paste (Ctrl+C, Ctrl+V), scroll with a wheel and a touchpad.
 3. Resize the window, zoom the page (the scale changes), move it to a
    screen with another scale.
-4. The game HUD: keys (Escape, Tab, Q E R), the pointer in the menus.
+4. The game HUD: play it (W A S D, aim and fire with the mouse, Q E Space,
+   R, Escape, Tab), the pointer in the menus.
 5. Firefox and Safari; a phone (touch, the on-screen keyboard).
 6. A browser without WebGPU: the message shows.
