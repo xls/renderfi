@@ -40,6 +40,7 @@ mod sandbox;
 mod select;
 mod frame;
 mod kept;
+mod match_memo;
 mod generated;
 mod html;
 mod hook;
@@ -962,6 +963,7 @@ impl Ui {
         if self.html.is_some() {
             self.html_tables(); // the places of table cells (html.rs)
         }
+        self.place_generated(); // ::before first, ::after last, also around new children (generated.rs)
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
@@ -1306,6 +1308,8 @@ mod web_tests;
 mod inspect_tests;
 #[cfg(test)]
 mod invalidation_tests;
+#[cfg(test)]
+mod match_memo_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]
