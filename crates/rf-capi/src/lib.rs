@@ -43,7 +43,7 @@ use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, No
 use renderfi::{ScrollAlign, ScrollBehavior, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 use std::collections::VecDeque;
 use renderfi::LengthUnit;
-use std::cell::{RefCell, UnsafeCell};
+use std::cell::{Cell, RefCell, UnsafeCell};
 use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -209,27 +209,111 @@ impl CContext {
 thread_local! {
     /// Message of the last failed call on this thread (rfGetLastError).
     static LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
+    /// The call that runs now stored a message (see [`guard`]).
+    static ERROR_SET: Cell<bool> = const { Cell::new(false) };
     /// Open transactions of this thread, per context.
     static TX: RefCell<Vec<(usize, renderfi::Transaction)>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The result code of a core error. Its text goes to rfGetLastError: it
+/// names the node, the type or the property that was wrong.
 fn err(e: &Error) -> RfResult {
+    fail(error_code(e), e.to_string())
+}
+
+fn error_code(e: &Error) -> RfResult {
     match e {
         Error::InvalidArgument(_) => RF_ERROR_INVALID_ARGUMENT,
-        Error::InvalidHandle => RF_ERROR_INVALID_HANDLE,
+        Error::InvalidHandle { .. } => RF_ERROR_INVALID_HANDLE,
         Error::WrongThread => RF_ERROR_WRONG_THREAD,
-        Error::UnknownType => RF_ERROR_UNKNOWN_TYPE,
-        Error::UnknownProperty => RF_ERROR_UNKNOWN_PROPERTY,
+        Error::UnknownType { .. } => RF_ERROR_UNKNOWN_TYPE,
+        Error::UnknownProperty { .. } => RF_ERROR_UNKNOWN_PROPERTY,
         Error::TypeMismatch { .. } => RF_ERROR_TYPE_MISMATCH,
-        Error::ReadOnly => RF_ERROR_READ_ONLY,
-        Error::Cycle => RF_ERROR_CYCLE,
+        Error::ReadOnly { .. } => RF_ERROR_READ_ONLY,
+        Error::Cycle { .. } => RF_ERROR_CYCLE,
     }
 }
 
 /// Remember `msg` for rfGetLastError and return `code`.
+///
+/// The rule for the text: say what was wrong, name the value, say what
+/// is allowed or what to do. A person or an agent that reads only this
+/// text must be able to fix the call.
 fn fail(code: RfResult, msg: impl Into<String>) -> RfResult {
     LAST_ERROR.with(|e| *e.borrow_mut() = msg.into());
+    ERROR_SET.with(|s| s.set(true));
     code
+}
+
+/// A pointer argument is NULL (`what` names it: "pInfo", "pText or pLength").
+fn null_arg(what: &str) -> RfResult {
+    fail(RF_ERROR_INVALID_ARGUMENT, format!("{what} is NULL: pass a valid pointer"))
+}
+
+/// A text argument cannot be read.
+fn bad_text(what: &str) -> RfResult {
+    fail(RF_ERROR_INVALID_ARGUMENT, format!("{what} is not valid text: it is NULL with a length above 0, or it is not UTF-8"))
+}
+
+/// An `RfValue` argument cannot be read.
+fn bad_value(what: &str) -> RfResult {
+    fail(RF_ERROR_INVALID_ARGUMENT, format!("{what} is not a valid RfValue: it is NULL, its type is not an RfValueType, or its string is not UTF-8"))
+}
+
+/// The context handle is not a live context.
+fn bad_context() -> RfResult {
+    fail(RF_ERROR_INVALID_HANDLE, "the context handle is not valid: it is NULL, it was destroyed, or it is not from rfCreateContext")
+}
+
+/// A node handle is not a live node of the context.
+fn no_node(node: RfNode) -> RfResult {
+    err(&Error::InvalidHandle { node: NodeId(node) })
+}
+
+/// An owner-thread function was called from another thread.
+fn wrong_thread() -> RfResult {
+    fail(RF_ERROR_WRONG_THREAD, "this function must run on the thread that made the context (its owner thread); from other threads use the functions marked thread=any, which queue the change")
+}
+
+/// The UI is in use by a native widget callback.
+fn busy() -> RfResult {
+    fail(RF_ERROR_BUSY, describe(RF_ERROR_BUSY))
+}
+
+/// No type has this id.
+fn no_type(ty: RfTypeId) -> RfResult {
+    fail(RF_ERROR_UNKNOWN_TYPE, format!("no type has the id {ty}: use an id from rfFindType, rfGetNodeType or rfEnumerateTypes"))
+}
+
+/// No type has this name: the text names it, the closest registered
+/// name, and the functions that add types.
+#[cold]
+fn unknown_type_name(c: &CContext, name: &str) -> RfResult {
+    let registry = c.remote.registry();
+    let known: Vec<Arc<str>> = registry.ids().filter_map(|t| registry.get(t).and_then(|i| c.remote.atom_name(i.name))).collect();
+    let e = Error::unknown_type(name, known.iter().map(|n| &**n));
+    fail(RF_ERROR_UNKNOWN_TYPE, format!("{e} (rfRegisterType, rfEnableWidgets and rfLoadComponents add types; rfEnumerateTypes lists them)"))
+}
+
+/// What a result code means, for a failure that stored no text of its own.
+fn describe(code: RfResult) -> &'static str {
+    match code {
+        RF_ERROR_INVALID_ARGUMENT => "an argument is not valid: a pointer is NULL, a text is not UTF-8, or a value is out of range; see the function's text in renderfi.h",
+        RF_ERROR_INVALID_HANDLE => "a handle is not valid: the context, node, window or object is NULL, was destroyed, or belongs to another context",
+        RF_ERROR_WRONG_THREAD => "this function must run on the thread that made the context (its owner thread)",
+        RF_ERROR_UNKNOWN_TYPE => "no type with that name or id is registered: check the name, or register the type first (rfRegisterType, rfEnableWidgets, rfLoadComponents)",
+        RF_ERROR_UNKNOWN_PROPERTY => "the node's type has no property with that name: rfGetPropertyInfo lists the properties of a type",
+        RF_ERROR_TYPE_MISMATCH => "the value does not fit the property's type: rfGetPropertyInfo gives the type of a property",
+        RF_ERROR_INCOMPATIBLE_VERSION => "the library does not support the API version that was asked for: build against the header of this library (rfGetApiVersion)",
+        RF_ERROR_IO => "a file could not be read or written: check the path and the access rights",
+        RF_ERROR_CYCLE => "the operation would make a node its own ancestor: detach the node first, or pick another parent",
+        RF_ERROR_READ_ONLY => "the property is set by the library and cannot be changed by the app",
+        RF_ERROR_INTERNAL => "an internal error of the library (a bug): the call was stopped and the context may be in an unknown state",
+        RF_ERROR_PARSE => "the text could not be parsed",
+        RF_ERROR_BUSY => "called from inside a native widget callback: use the rfWidget functions there, or make the change after the callback returns",
+        RF_ERROR_FEATURE_NOT_PRESENT => "the library was built without the feature this function needs: rfGetFeatures says what is in",
+        _ => "the call failed",
+    }
 }
 
 fn fail_diags(d: &[renderfi::Diagnostic]) -> RfResult {
@@ -239,9 +323,9 @@ fn fail_diags(d: &[renderfi::Diagnostic]) -> RfResult {
 
 /// The UI, for owner-thread functions. Err is the result code to return.
 unsafe fn owner_ui<'a>(context: RfContext) -> Result<(&'a CContext, &'a mut Ui), RfResult> {
-    let c = unsafe { ctx_ref(context) }.ok_or(RF_ERROR_INVALID_HANDLE)?;
+    let c = unsafe { ctx_ref(context) }.ok_or_else(bad_context)?;
     if !c.is_owner() {
-        return Err(RF_ERROR_WRONG_THREAD);
+        return Err(wrong_thread());
     }
     if c.is_busy() {
         return Err(fail(RF_ERROR_BUSY, "called from inside a native widget callback: use the rfWidget functions"));
@@ -249,8 +333,31 @@ unsafe fn owner_ui<'a>(context: RfContext) -> Result<(&'a CContext, &'a mut Ui),
     Ok((c, unsafe { c.ui() }))
 }
 
+/// Run the body of an API function. This is the one place that keeps
+/// the two rules of rfGetLastError, for every function that uses it:
+///
+/// - A call that fails always leaves a text. When the body stored none
+///   (a bare `return RF_ERROR_...`), the text says what the code means.
+///   So the text is never the one of an earlier call.
+/// - A call that succeeds does not touch the text.
+///
+/// A panic in the body is caught: the call returns RF_ERROR_INTERNAL and
+/// the text has the panic's message.
 fn guard(f: impl FnOnce() -> RfResult) -> RfResult {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or(RF_ERROR_INTERNAL)
+    let outer = ERROR_SET.with(|s| s.replace(false));
+    let result = match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(panic) => {
+            let why = panic.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| panic.downcast_ref::<String>().cloned()).unwrap_or_default();
+            fail(RF_ERROR_INTERNAL, format!("{}: {why}", describe(RF_ERROR_INTERNAL)))
+        }
+    };
+    if result < 0 && !ERROR_SET.with(Cell::get) {
+        fail(result, describe(result));
+    }
+    // (an outer call that failed before this one keeps its mark)
+    ERROR_SET.with(|s| s.set(outer || result < 0));
+    result
 }
 
 unsafe fn ctx_ref<'a>(c: RfContext) -> Option<&'a CContext> {
@@ -509,7 +616,7 @@ fn version_text(v: u32) -> String {
 pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo, pContext: *mut RfContext) -> RfResult {
     guard(|| {
         if pCreateInfo.is_null() || pContext.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pCreateInfo or pContext");
         }
         let info = unsafe { &*pCreateInfo };
         if info.sType != RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO {
@@ -556,12 +663,12 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDestroyContext(context: RfContext) {
     let _ = guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if !c.is_owner() {
-            return RF_ERROR_WRONG_THREAD;
+            return crate::wrong_thread();
         }
         if c.is_busy() {
-            return RF_ERROR_BUSY; // inside a native widget callback
+            return busy(); // inside a native widget callback
         }
         app::context_destroyed(c); // its window closes
         lifecycle::deliver_all(c, unsafe { c.ui() }); // hosts drop what they keep for the nodes
@@ -579,14 +686,16 @@ static SCHEMA: &str = include_str!("../../../docs/api.json");
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetSchemaJson(_context: RfContext, pJson: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    if pJson.is_null() || pLength.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
-    }
-    unsafe {
-        *pJson = SCHEMA.as_ptr() as *const c_char;
-        *pLength = SCHEMA.len();
-    }
-    RF_SUCCESS
+    guard(|| {
+        if pJson.is_null() || pLength.is_null() {
+            return crate::null_arg("pJson or pLength");
+        }
+        unsafe {
+            *pJson = SCHEMA.as_ptr() as *const c_char;
+            *pLength = SCHEMA.len();
+        }
+        RF_SUCCESS
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -602,9 +711,9 @@ pub unsafe extern "C" fn rfIntern(context: RfContext, name: *const c_char, nameL
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetAtomName(context: RfContext, atom: RfAtom, pName: *mut *const c_char, pLength: *mut usize) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if pName.is_null() || pLength.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pName or pLength");
         }
         match c.remote.atom_name(Atom(atom)) {
             // Interned strings are never freed, so the pointer outlives this Arc clone.
@@ -621,7 +730,7 @@ pub unsafe extern "C" fn rfGetAtomName(context: RfContext, atom: RfAtom, pName: 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfEnumerateTypes(context: RfContext, pCount: *mut u32, pTypes: *mut RfTypeId) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         let total = c.remote.registry().len() as u32;
         unsafe { native::write_array(1..total + 1, pCount, pTypes) }
     })
@@ -635,7 +744,7 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(ci) = (unsafe { pCreateInfo.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(ci) = (unsafe { pCreateInfo.as_ref() }) else { return crate::null_arg("pCreateInfo") };
         if ci.sType != RF_STRUCTURE_TYPE_TYPE_CREATE_INFO {
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: sType must be RF_STRUCTURE_TYPE_TYPE_CREATE_INFO");
         }
@@ -712,16 +821,16 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFindType(context: RfContext, name: RfAtom, pType: *mut RfTypeId) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if pType.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pType");
         }
         match c.remote.find_type(Atom(name)) {
             Some(t) => {
                 unsafe { *pType = t.0 };
                 RF_SUCCESS
             }
-            None => RF_ERROR_UNKNOWN_TYPE,
+            None => unknown_type_name(c, &c.remote.atom_name(Atom(name)).unwrap_or_default()),
         }
     })
 }
@@ -729,11 +838,11 @@ pub unsafe extern "C" fn rfFindType(context: RfContext, name: RfAtom, pType: *mu
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetTypeInfo(context: RfContext, r#type: RfTypeId, pInfo: *mut RfTypeInfo) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if pInfo.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pInfo");
         }
-        let Some(tc) = c.type_c(r#type) else { return RF_ERROR_UNKNOWN_TYPE };
+        let Some(tc) = c.type_c(r#type) else { return no_type(r#type) };
         let t = &tc.info;
         unsafe {
             *pInfo = RfTypeInfo {
@@ -753,11 +862,11 @@ pub unsafe extern "C" fn rfGetTypeInfo(context: RfContext, r#type: RfTypeId, pIn
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetPropertyInfo(context: RfContext, r#type: RfTypeId, index: u32, pInfo: *mut RfPropertyInfo) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if pInfo.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pInfo");
         }
-        let Some(tc) = c.type_c(r#type) else { return RF_ERROR_UNKNOWN_TYPE };
+        let Some(tc) = c.type_c(r#type) else { return no_type(r#type) };
         let Some(p) = tc.info.props.get(index as usize) else { return RF_ERROR_INVALID_ARGUMENT };
         let pc = &tc.props[index as usize];
         unsafe {
@@ -781,9 +890,9 @@ pub unsafe extern "C" fn rfGetPropertyInfo(context: RfContext, r#type: RfTypeId,
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetEventInfo(context: RfContext, r#type: RfTypeId, index: u32, pInfo: *mut RfEventInfo) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
-        let Some(out) = (unsafe { pInfo.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
-        let Some(tc) = c.type_c(r#type) else { return RF_ERROR_UNKNOWN_TYPE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
+        let Some(out) = (unsafe { pInfo.as_mut() }) else { return crate::null_arg("pInfo") };
+        let Some(tc) = c.type_c(r#type) else { return no_type(r#type) };
         let Some(e) = tc.info.events.get(index as usize) else { return RF_ERROR_INVALID_ARGUMENT };
         let name = c.remote.atom_name(e.name).unwrap_or_default();
         *out = RfEventInfo {
@@ -830,7 +939,7 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfBeginTransaction(context: RfContext) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         let key = c as *const CContext as usize;
         TX.with(|t| {
             let mut t = t.borrow_mut();
@@ -846,7 +955,7 @@ pub unsafe extern "C" fn rfBeginTransaction(context: RfContext) -> RfResult {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCommitTransaction(context: RfContext) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         let key = c as *const CContext as usize;
         let tx = TX.with(|t| {
             let mut t = t.borrow_mut();
@@ -909,11 +1018,11 @@ pub unsafe extern "C" fn rfSetRoot(context: RfContext, node: RfNode) -> RfResult
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetProperty(context: RfContext, node: RfNode, property: RfAtom, pValue: *const RfValue) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if pValue.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pValue");
         }
-        let Some(value) = value_from_c(unsafe { &*pValue }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(value) = value_from_c(unsafe { &*pValue }) else { return crate::bad_value("pValue") };
         submit(c, Op::Set { node: NodeId(node), prop: Atom(property), value })
     })
 }
@@ -921,22 +1030,27 @@ pub unsafe extern "C" fn rfSetProperty(context: RfContext, node: RfNode, propert
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetProperty(context: RfContext, node: RfNode, property: RfAtom, pValue: *mut RfValue) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if !c.is_owner() {
-            return RF_ERROR_WRONG_THREAD;
+            return crate::wrong_thread();
         }
         if c.is_busy() {
-            return RF_ERROR_BUSY; // inside a native widget callback
+            return busy(); // inside a native widget callback
         }
         if pValue.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pValue");
         }
         let ui = unsafe { c.ui() };
         let ctx = ui.context();
         let id = NodeId(node);
-        let Some(n) = ctx.node(id) else { return RF_ERROR_INVALID_HANDLE };
-        let Some(t) = ctx.registry().get(n.ty) else { return RF_ERROR_UNKNOWN_TYPE };
-        let Some(p) = t.property(Atom(property)) else { return RF_ERROR_UNKNOWN_PROPERTY };
+        let found = ctx.node(id).and_then(|n| Some((n, ctx.registry().get(n.ty)?.property(Atom(property))?)));
+        let Some((n, p)) = found else {
+            // (the core's own read makes the error that names the node or the property)
+            return match ctx.get(id, Atom(property)) {
+                Err(e) => err(&e),
+                Ok(_) => fail(RF_ERROR_UNKNOWN_PROPERTY, "the property is a free attribute (data-*, aria-*): it is kept as text and no type declares it, and rfGetProperty reads only declared properties"),
+            };
+        };
         // borrow from the node (or the registry default) so string pointers stay valid
         let v = n.get_set(Atom(property)).unwrap_or(&p.default);
         unsafe { *pValue = value_to_c(v) };
@@ -947,12 +1061,12 @@ pub unsafe extern "C" fn rfGetProperty(context: RfContext, node: RfNode, propert
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfUpdate(context: RfContext, width: f32, height: f32) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if !c.is_owner() {
-            return RF_ERROR_WRONG_THREAD;
+            return crate::wrong_thread();
         }
         if c.is_busy() {
-            return RF_ERROR_BUSY; // inside a native widget callback
+            return busy(); // inside a native widget callback
         }
         if !(width.is_finite() && height.is_finite() && width >= 0.0 && height >= 0.0) {
             return RF_ERROR_INVALID_ARGUMENT;
@@ -968,15 +1082,15 @@ pub unsafe extern "C" fn rfUpdate(context: RfContext, width: f32, height: f32) -
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetLayout(context: RfContext, node: RfNode, pRect: *mut RfRect) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if !c.is_owner() {
-            return RF_ERROR_WRONG_THREAD;
+            return crate::wrong_thread();
         }
         if c.is_busy() {
-            return RF_ERROR_BUSY; // inside a native widget callback
+            return busy(); // inside a native widget callback
         }
         if pRect.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pRect");
         }
         match unsafe { c.ui() }.layout(NodeId(node)) {
             Some(l) => {
@@ -1061,7 +1175,7 @@ pub unsafe extern "C" fn rfRenderToImage(context: RfContext, pInfo: *const RfRen
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetLastError(_context: RfContext, pMessage: *mut *const c_char, pLength: *mut usize) -> RfResult {
     if pMessage.is_null() || pLength.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
+        return crate::null_arg("pMessage or pLength");
     }
     LAST_ERROR.with(|e| {
         let e = e.borrow();
@@ -1102,7 +1216,7 @@ pub unsafe extern "C" fn rfSetAssetBundle(context: RfContext, pBytes: *const u8,
             Err(r) => return r,
         };
         if pBytes.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pBytes");
         }
         let bytes = unsafe { std::slice::from_raw_parts(pBytes, byteCount) }.to_vec();
         match renderfi::BundleAssets::from_rfb(bytes) {
@@ -1123,7 +1237,7 @@ pub unsafe extern "C" fn rfSetAssetBundleSigned(context: RfContext, pBytes: *con
             Err(r) => return r,
         };
         if pBytes.is_null() || pPublicKey.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pBytes or pPublicKey");
         }
         let bytes = unsafe { std::slice::from_raw_parts(pBytes, byteCount) }.to_vec();
         let key: [u8; 32] = unsafe { std::slice::from_raw_parts(pPublicKey, 32) }.try_into().expect("32 bytes");
@@ -1216,7 +1330,7 @@ pub unsafe extern "C" fn rfLoadDocument(context: RfContext, container: RfNode, p
             Err(r) => return r,
         };
         if pInfo.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pInfo");
         }
         let info = unsafe { &*pInfo };
         if info.sType != RF_STRUCTURE_TYPE_DOCUMENT_INFO {
@@ -1280,7 +1394,7 @@ pub unsafe extern "C" fn rfGetDocument(context: RfContext, node: RfNode, pContai
             Err(r) => return r,
         };
         if pContainer.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pContainer");
         }
         let found = ui.document_of(NodeId(node));
         unsafe { *pContainer = found.map_or(0, |n| n.0) };
@@ -1397,7 +1511,7 @@ pub unsafe extern "C" fn rfAssetsPending(context: RfContext, pCount: *mut u32) -
             Err(r) => return r,
         };
         if pCount.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pCount");
         }
         unsafe { *pCount = ui.assets_pending() as u32 };
         RF_SUCCESS
@@ -1505,7 +1619,7 @@ pub unsafe extern "C" fn rfSetImage(
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(n) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(n) = (unsafe { str_arg(name, nameLength) }) else { return crate::bad_text("name") };
         if pixelCount != width as usize * height as usize || (pPixels.is_null() && pixelCount > 0) {
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetImage: pixelCount must be width * height");
         }
@@ -1601,7 +1715,7 @@ pub unsafe extern "C" fn rfLoadImage(context: RfContext, name: *const c_char, na
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(n) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(n) = (unsafe { str_arg(name, nameLength) }) else { return crate::bad_text("name") };
         if pBytes.is_null() && byteCount > 0 {
             return RF_ERROR_INVALID_ARGUMENT;
         }
@@ -1623,7 +1737,7 @@ pub unsafe extern "C" fn rfSetDrawing(context: RfContext, name: *const c_char, n
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(n) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(n) = (unsafe { str_arg(name, nameLength) }) else { return crate::bad_text("name") };
         let Some(drawing) = (unsafe { drawing_from_c(pCommands, commandCount) }) else { return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetDrawing: bad commands") };
         ui.set_drawing(n, &drawing);
         owner::track_in(context, || owner::Reg::Drawing(n.to_string()));
@@ -1664,7 +1778,7 @@ pub unsafe extern "C" fn rfSetData(context: RfContext, path: *const c_char, path
             Err(r) => return r,
         };
         let (Some(p), false) = (unsafe { str_arg(path, pathLength) }, pValue.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
-        let Some(v) = value_from_c(unsafe { &*pValue }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(v) = value_from_c(unsafe { &*pValue }) else { return crate::bad_value("pValue") };
         match ui.set_data(p, v).first() {
             None => RF_SUCCESS,
             Some((_, e)) => fail(err(e), format!("a property bound to '{p}' rejected the value: {e}")),
@@ -1679,7 +1793,7 @@ pub unsafe extern "C" fn rfSetList(context: RfContext, path: *const c_char, path
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(p) = (unsafe { str_arg(path, pathLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(p) = (unsafe { str_arg(path, pathLength) }) else { return crate::bad_text("path") };
         if pRows.is_null() && rowCount > 0 {
             return RF_ERROR_INVALID_ARGUMENT;
         }
@@ -1712,7 +1826,7 @@ pub unsafe extern "C" fn rfBind(context: RfContext, node: RfNode, property: RfAt
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(p) = (unsafe { str_arg(path, pathLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(p) = (unsafe { str_arg(path, pathLength) }) else { return crate::bad_text("path") };
         let Some(prop) = c.remote.atom_name(Atom(property)) else { return RF_ERROR_UNKNOWN_PROPERTY };
         match ui.bind(NodeId(node), &prop, p) {
             Ok(()) => RF_SUCCESS,
@@ -1728,12 +1842,7 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
         alt: e.modifiers & RF_MODIFIER_ALT_BIT != 0,
         logo: e.modifiers & RF_MODIFIER_LOGO_BIT != 0,
     };
-    let button = match e.button {
-        0 => PointerButton::Primary,
-        1 => PointerButton::Secondary,
-        2 => PointerButton::Middle,
-        n => PointerButton::Other(n as u16),
-    };
+    let button = PointerButton::from_index(e.button.max(0) as u32);
     let key = || -> Option<Key> {
         Some(match e.key {
             RF_KEY_CHARACTER => Key::Char(char::from_u32(e.character)?),
@@ -1798,7 +1907,7 @@ pub unsafe extern "C" fn rfInput(context: RfContext, pEvent: *const RfInputEvent
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(e) = (unsafe { pEvent.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(e) = (unsafe { pEvent.as_ref() }) else { return crate::null_arg("pEvent") };
         if e.sType != RF_STRUCTURE_TYPE_INPUT_EVENT {
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfInput: RfInputEvent.sType must be RF_STRUCTURE_TYPE_INPUT_EVENT");
         }
@@ -1817,7 +1926,7 @@ pub unsafe extern "C" fn rfAcceptDrop(context: RfContext, pMime: *mut *const c_c
             Err(r) => return r,
         };
         if pMime.is_null() || pMimeLength.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pMime or pMimeLength");
         }
         let Some(mime) = ui.drop_accept() else { return RF_EMPTY };
         let kept = unsafe { &mut *c.drop_accept.get() };
@@ -1838,7 +1947,7 @@ pub unsafe extern "C" fn rfGetImeArea(context: RfContext, pRect: *mut RfRect) ->
             Err(r) => return r,
         };
         if pRect.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pRect");
         }
         match ui.ime_area() {
             Some(r) => {
@@ -1858,7 +1967,7 @@ unsafe fn dump(context: RfContext, pText: *mut *const c_char, pLength: *mut usiz
             Err(r) => return r,
         };
         if pText.is_null() || pLength.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pText or pLength");
         }
         let text = unsafe { &mut *c.dump.get() };
         *text = f(ui);
@@ -1882,13 +1991,13 @@ pub unsafe extern "C" fn rfDumpAccessibility(context: RfContext, pText: *mut *co
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfDumpParts(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
+pub unsafe extern "C" fn rfDumpRegions(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
     let mut found = false;
     let r = unsafe {
-        dump(context, pText, pLength, |ui| match ui.parts(NodeId(node)) {
+        dump(context, pText, pLength, |ui| match ui.regions(NodeId(node)) {
             Some(parts) => {
                 found = true;
-                renderfi::parts::parts_text(&parts)
+                renderfi::regions::regions_text(&parts)
             }
             None => String::new(),
         })
@@ -1897,17 +2006,17 @@ pub unsafe extern "C" fn rfDumpParts(context: RfContext, node: RfNode, pText: *m
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetPartProperty(context: RfContext, node: RfNode, path: *const c_char, pathLength: usize, name: *const c_char, nameLength: usize, pValue: *const RfValue) -> RfResult {
+pub unsafe extern "C" fn rfSetRegionProperty(context: RfContext, node: RfNode, path: *const c_char, pathLength: usize, name: *const c_char, nameLength: usize, pValue: *const RfValue) -> RfResult {
     guard(|| {
         let ui = match unsafe { owner_ui(context) } {
             Ok((_, ui)) => ui,
             Err(r) => return r,
         };
         let (Some(path), Some(name)) = (unsafe { str_arg(path, pathLength) }, unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-        let Some(value) = unsafe { pValue.as_ref() }.and_then(value_from_c) else { return RF_ERROR_INVALID_ARGUMENT };
-        match ui.set_part_property(NodeId(node), path, name, value) {
-            Ok(renderfi::PartSet::Done) => RF_SUCCESS,
-            Ok(renderfi::PartSet::Queued) => RF_QUEUED,
+        let Some(value) = unsafe { pValue.as_ref() }.and_then(value_from_c) else { return crate::bad_value("pValue") };
+        match ui.set_region_property(NodeId(node), path, name, value) {
+            Ok(renderfi::RegionSet::Done) => RF_SUCCESS,
+            Ok(renderfi::RegionSet::Queued) => RF_QUEUED,
             Err(e) => fail(RF_ERROR_INVALID_ARGUMENT, e),
         }
     })
@@ -1959,7 +2068,7 @@ pub unsafe extern "C" fn rfSetPreferredColorScheme(context: RfContext, scheme: R
         };
         match unsafe { owner_ui(context) } {
             Ok((_, ui)) => {
-                ui.set_color_scheme(choice);
+                ui.set_preferred_color_scheme(choice);
                 RF_SUCCESS
             }
             Err(r) => r,
@@ -2066,7 +2175,7 @@ pub unsafe extern "C" fn rfScrollTo(context: RfContext, node: RfNode, pInfo: *co
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(info) = (unsafe { pInfo.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return crate::null_arg("pInfo") };
         if info.sType != RF_STRUCTURE_TYPE_SCROLL_TO_INFO {
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfScrollTo: RfScrollToInfo.sType must be RF_STRUCTURE_TYPE_SCROLL_TO_INFO");
         }
@@ -2113,7 +2222,7 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
             Err(r) => return r,
         };
         if pAction.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pAction");
         }
         let q = unsafe { &mut *c.actions.get() };
         let Some(a) = q.0.pop_front() else { return RF_EMPTY };
@@ -2130,7 +2239,7 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
                 y: a.y,
                 dx: a.dx,
                 dy: a.dy,
-                button: a.button,
+                button: a.button.index() as RfPointerButton,
                 key: a.key.as_ref().map_or(RF_KEY_UNKNOWN, key_to_c),
                 character: match a.key {
                     Some(Key::Char(c)) => c as u32,
@@ -2200,7 +2309,7 @@ pub unsafe extern "C" fn rfTraceFrameMark() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceSave(path: *const c_char, pathLength: usize) -> RfResult {
     guard(|| {
-        let Some(path) = (unsafe { str_arg(path, pathLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(path) = (unsafe { str_arg(path, pathLength) }) else { return crate::bad_text("path") };
         let saved = with_trace(|c| {
             c.collect();
             if path.ends_with(".json") { c.capture().export_chrome_json(path) } else { c.capture().save(path) }
@@ -2266,25 +2375,29 @@ fn features() -> RfFeatureFlags {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetFeatures(pFeatures: *mut RfFeatureFlags) -> RfResult {
-    match unsafe { pFeatures.as_mut() } {
-        Some(f) => {
-            *f = features();
-            RF_SUCCESS
+    guard(|| {
+        match unsafe { pFeatures.as_mut() } {
+            Some(f) => {
+                *f = features();
+                RF_SUCCESS
+            }
+            None => RF_ERROR_INVALID_ARGUMENT,
         }
-        None => RF_ERROR_INVALID_ARGUMENT,
-    }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *mut RfExtensionProperties) -> RfResult {
-    // no extensions yet: the count is always 0
-    match unsafe { pCount.as_mut() } {
-        Some(n) => {
-            *n = 0;
-            RF_SUCCESS
+    guard(|| {
+        // no extensions yet: the count is always 0
+        match unsafe { pCount.as_mut() } {
+            Some(n) => {
+                *n = 0;
+                RF_SUCCESS
+            }
+            None => RF_ERROR_INVALID_ARGUMENT,
         }
-        None => RF_ERROR_INVALID_ARGUMENT,
-    }
+    })
 }
 
 // The compiler rejects the build if any function differs from the spec.

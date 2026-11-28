@@ -61,9 +61,9 @@ See [security.md](../security.md).
 |---|---|
 | the tools with no code | `RF_TOOLS=1 ./app` (or `RF_MODE=debug`) |
 | the protocol in a release build | `RF_INSPECT=1 ./app`, and `Protocol::LocalOnlyInRelease` in the app |
-| never, also in a debug build | `RF_INSPECT=0` (the protocol), `RF_INSPECTOR=0` (the panel), `RF_TOOLS=0` (no tools by themselves) |
-| the panel open at the start | `RF_INSPECTOR=open` (over the window), `RF_INSPECTOR=window` (its own window) |
-| TCP instead of a Unix socket | `RF_INSPECT=tcp` |
+| never, also in a debug build | `RF_INSPECT=0` (the protocol and the panel), `RF_INSPECT=no-panel` (the protocol without the panel), `RF_TOOLS=0` (no tools by themselves) |
+| the panel open at the start | `RF_INSPECT=open` (over the window), `RF_INSPECT=window` (its own window) |
+| TCP instead of a Unix socket | `RF_INSPECT=tcp` (the value is a list: `RF_INSPECT=window,tcp`) |
 
 ### Add-ins of your own
 
@@ -233,6 +233,8 @@ From Rust, `rf_inspector::RemoteInspector::connect(&endpoint)` gives the same as
 ## Parts of native widgets
 
 A native widget draws its insides itself: a data grid draws its rows, a code editor its lines, the timeline its keys. To the node tree it is one node. So each such widget also describes its insides as **parts** for tools. A part has a kind (`row`, `cell`, `key`, `port`), an id, a label, a rectangle, states (selected, hover, focused, disabled), properties and the CSS variables that style it.
+
+In code these are **regions**: `ui.regions(node)`, `Region`, `NativeWidget::set_region`, and in C `rfDumpRegions` and `rfSetRegionProperty`. The word "part" in code is only the `::part()` node of a component, as on the web. The inspector, `rf-inspect` and the protocol still show regions under the word "parts".
 
 Parts cost nothing while no tool looks: the widget makes them only when a tool asks, never in a frame.
 

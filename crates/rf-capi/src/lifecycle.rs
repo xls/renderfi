@@ -62,9 +62,9 @@ pub(crate) fn deliver_all(c: &CContext, ui: &mut Ui) {
 
 /// The context of an owner-thread life-cycle call. Allowed inside engine callbacks.
 unsafe fn owner(context: RfContext) -> Result<&'static CContext, RfResult> {
-    let c = unsafe { ctx_ref(context) }.ok_or(RF_ERROR_INVALID_HANDLE)?;
+    let c = unsafe { ctx_ref(context) }.ok_or_else(crate::bad_context)?;
     if !c.is_owner() {
-        return Err(RF_ERROR_WRONG_THREAD);
+        return Err(crate::wrong_thread());
     }
     Ok(c)
 }
@@ -118,7 +118,7 @@ pub unsafe extern "C" fn rfGetNodeUserData(context: RfContext, node: RfNode, ppU
             Ok(c) => c,
             Err(r) => return r,
         };
-        let Some(out) = (unsafe { ppUserData.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(out) = (unsafe { ppUserData.as_mut() }) else { return crate::null_arg("ppUserData") };
         if !c.remote.is_live(NodeId(node)) {
             *out = std::ptr::null_mut();
             return RF_ERROR_INVALID_HANDLE;

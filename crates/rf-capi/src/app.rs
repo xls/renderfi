@@ -345,19 +345,13 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
             return RF_SUCCESS;
         }
         let enable = |ui: &mut Ui| -> Result<rf_widgets::Widgets, renderfi::Error> {
-            rf_widgets::register(ui)?;
-            // docking (rfDockAttach) and the node editor: their types too
-            rf_widgets::dock::register(ui)?;
-            rf_widgets::nodegraph::register(ui)?;
+            // every widget group: docking (rfDockAttach), the node editor and
+            // the code editor too (unless rfCodeEditorRegister made it already)
+            let widgets = rf_widgets::Widgets::install(ui, &rf_widgets::WidgetsInfo::default())?;
             // the look Rust apps get: the default look and the default skin
             // (theme colors, the dock's tabs, handles and drag preview)
             rf_widgets::skin::set(ui, rf_widgets::skin::Skin::Default).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;
-            // the code editor too, unless rfCodeEditorRegister made it already
-            #[cfg(feature = "code-editor")]
-            if c.remote.find_type(c.remote.intern("code-editor")).is_none() {
-                rf_widgets::code::register(ui)?;
-            }
-            rf_widgets::Widgets::new(ui)
+            Ok(widgets)
         };
         match enable(ui) {
             Ok(w) => {
@@ -454,24 +448,24 @@ pub unsafe extern "C" fn rfSetSkinCss(context: RfContext, css: *const c_char, cs
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(css) = (unsafe { crate::str_arg(css, cssLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(css) = (unsafe { crate::str_arg(css, cssLength) }) else { return crate::bad_text("css") };
         skin_result("rfSetSkinCss", rf_widgets::skin::set_css(ui, css))
     })
 }
 
 #[cfg(feature = "widgets")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetColorScheme(context: RfContext, scheme: RfColorScheme) -> RfResult {
+pub unsafe extern "C" fn rfSetSkinScheme(context: RfContext, scheme: RfSkinScheme) -> RfResult {
     use rf_widgets::skin::Scheme;
     guard(|| {
-        let ui = match unsafe { widgets_ui(context, "rfSetColorScheme") } {
+        let ui = match unsafe { widgets_ui(context, "rfSetSkinScheme") } {
             Ok(v) => v,
             Err(r) => return r,
         };
         let scheme = match scheme {
-            RF_COLOR_SCHEME_DARK => Scheme::Dark,
-            RF_COLOR_SCHEME_LIGHT => Scheme::Light,
-            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetColorScheme: unknown scheme"),
+            RF_SKIN_SCHEME_DARK => Scheme::Dark,
+            RF_SKIN_SCHEME_LIGHT => Scheme::Light,
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkinScheme: scheme must be RF_SKIN_SCHEME_DARK or RF_SKIN_SCHEME_LIGHT"),
         };
         if ui.context().root().is_none() {
             return RF_EMPTY;
@@ -499,7 +493,7 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             return fail(RF_ERROR_WRONG_THREAD, "rfCreateWindow: the context must be owned by the app's thread");
         }
         if c.is_busy() {
-            return RF_ERROR_BUSY;
+            return crate::busy();
         }
         if !c.window.get().is_null() {
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfCreateWindow: a window shows this context already (one window per context)");
@@ -610,7 +604,7 @@ pub unsafe extern "C" fn rfDestroyWindow(window: RfWindow) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindowState) -> RfResult {
-    let Some(out) = (unsafe { pState.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pState.as_mut() }) else { return crate::null_arg("pState") };
     with_window(window, |aw, _| {
         let (width, height, scale) = aw.window.size();
         let pos = aw.window.position();
@@ -636,7 +630,7 @@ pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindo
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetWindowTitle(window: RfWindow, title: *const c_char, titleLength: usize) -> RfResult {
-    let Some(title) = text_of(title, titleLength) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(title) = text_of(title, titleLength) else { return crate::bad_text("title") };
     with_window(window, |aw, _| {
         aw.window.set_title(&title);
         aw.title = title; // what screen readers say
@@ -705,7 +699,7 @@ pub unsafe extern "C" fn rfSetWindowMaterial(window: RfWindow, material: RfWindo
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetClipboardText(window: RfWindow, text: *const c_char, textLength: usize) -> RfResult {
-    let Some(text) = text_of(text, textLength) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(text) = text_of(text, textLength) else { return crate::bad_text("text") };
     with_window(window, |aw, _| {
         aw.window.set_clipboard(&text);
         RF_SUCCESS
@@ -792,7 +786,7 @@ pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> 
             Ok(a) => a,
             Err(r) => return r,
         };
-        let Some(out) = (unsafe { pEvent.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(out) = (unsafe { pEvent.as_mut() }) else { return crate::null_arg("pEvent") };
         let st = a.st();
         let Some(e) = st.events.pop_front() else { return RF_EMPTY };
         *out = RfAppEvent {

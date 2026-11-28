@@ -32,8 +32,7 @@ pub fn parse_scheme(name: &str) -> Option<bool> {
 pub fn with_env(mut a: Appearance) -> Appearance {
     static FORCED: std::sync::OnceLock<(Option<bool>, Option<bool>)> = std::sync::OnceLock::new();
     let (dark, jump) = FORCED.get_or_init(|| {
-        let var = |name: &str| std::env::var(name).ok();
-        (var("RF_COLOR_SCHEME").and_then(|v| parse_scheme(&v)), var("RF_SCROLLBAR_JUMP").and_then(|v| parse_flag(&v)))
+        (rf_util::env::parsed("RF_COLOR_SCHEME", parse_scheme), rf_util::env::flag("RF_SCROLLBAR_JUMP"))
     });
     if let Some(dark) = dark {
         a.dark = *dark;
@@ -42,15 +41,6 @@ pub fn with_env(mut a: Appearance) -> Appearance {
         a.scroll_jump = *jump;
     }
     a
-}
-
-/// On or off from `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`.
-pub fn parse_flag(v: &str) -> Option<bool> {
-    match v.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => Some(true),
-        "0" | "false" | "no" | "off" => Some(false),
-        _ => None,
-    }
 }
 
 /// An accent color as 0xAARRGGBB (opaque) from red, green and blue.
@@ -82,11 +72,6 @@ pub fn accent_from_portal(rgb: [f64; 3]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn flags() {
-        assert_eq!((parse_flag(" 1"), parse_flag("Off"), parse_flag("maybe")), (Some(true), Some(false), None));
-    }
 
     #[test]
     fn names() {

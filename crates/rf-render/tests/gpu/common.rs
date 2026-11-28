@@ -124,7 +124,7 @@ pub fn compare_surfaces(name: &str, want: &Surface, got: &Surface, limits: Limit
     let allowed = (limits.edge_fraction * d.pixels as f64).ceil() as usize;
     eprintln!("{name}: worst {} | {} of {} pixels differ by more than {} (allowed {allowed})", d.worst, d.edge_pixels, d.pixels, limits.exact);
     let failed = d.worst > limits.worst || d.edge_pixels > allowed;
-    if failed || std::env::var("RF_GPU_KEEP").is_ok() {
+    if failed || rf_util::env::on("RF_GPU_KEEP") {
         let dir = out_dir();
         std::fs::create_dir_all(&dir).unwrap();
         let mut image = Surface::new(width, height);

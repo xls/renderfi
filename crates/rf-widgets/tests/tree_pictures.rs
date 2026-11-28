@@ -255,7 +255,7 @@ impl Run {
     }
 
     /// The kept surface drawn with only the damage, and a full render.
-    fn check_parts(&mut self) -> Result<(), String> {
+    fn check_regions(&mut self) -> Result<(), String> {
         let (w, h) = (self.t.size().0 as u32, self.t.size().1 as u32);
         if self.kept.width() != w {
             self.kept = Surface::new(w, h);
@@ -299,7 +299,7 @@ impl Run {
         f.ui.render_into(&mut b, 1.0);
         match different(&a, &b) {
             Some((x, y)) => {
-                if std::env::var_os("RF_TREE_PNG").is_some() {
+                if rf_util::env::on("RF_TREE_PNG") {
                     let _ = a.save(std::path::Path::new("/tmp/claude-1000/tree_kept.png"));
                     let _ = b.save(std::path::Path::new("/tmp/claude-1000/tree_fresh.png"));
                 }
@@ -334,7 +334,7 @@ fn run(seed: u64, steps: usize) {
     let mut log = Vec::new();
     for n in 0..steps {
         log.push(r.step(&mut rng));
-        if let Err(e) = r.check_parts() {
+        if let Err(e) = r.check_regions() {
             panic!("seed {seed}, step {n}: {e}\nsteps: {log:?}");
         }
         if n % 6 == 5
@@ -348,8 +348,8 @@ fn run(seed: u64, steps: usize) {
 
 #[test]
 fn pictures_match_a_new_ui_after_random_runs() {
-    // RF_TREE_SEED=n runs only seed n
-    let only: Option<u64> = std::env::var("RF_TREE_SEED").ok().and_then(|s| s.parse().ok());
+    // RF_SEED=n runs only seed n
+    let only: Option<u64> = rf_util::env::number("RF_SEED");
     for seed in (1..=16).filter(|s| only.is_none_or(|o| o == *s)) {
         run(seed, 80);
     }

@@ -46,7 +46,7 @@ pub fn plan_declaration(t: &impl DeclTarget, k: &str, v: &str, out: &mut Vec<(At
     let value = Value::from(v);
     let attempt = match prop {
         Some(p) => t.takes(p, &value).map(|()| p),
-        None => Err(Error::UnknownProperty),
+        None => Err(Error::unknown_property("", k, [])),
     };
     let e = match attempt {
         Ok(p) => {
@@ -67,7 +67,7 @@ pub fn plan_declaration(t: &impl DeclTarget, k: &str, v: &str, out: &mut Vec<(At
     // (inherit needs a stylesheet rule)
     if let Some(p) = prop
         && ["initial", "unset", "revert"].iter().any(|w| v.eq_ignore_ascii_case(w))
-        && e != Error::UnknownProperty
+        && !matches!(e, Error::UnknownProperty { .. })
     {
         out.push((p, Value::Null));
         return Ok(());

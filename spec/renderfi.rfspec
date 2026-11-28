@@ -36,6 +36,13 @@
 #   - spec/renderfi.abi records every size, offset, enum value and signature. Changing it
 #     needs a new version below and a `## <version>` note in spec/ABI-CHANGES.md.
 #
+# Error texts (rfGetLastError):
+#   - Every call that returns a negative RfResult leaves a text for this thread. The text
+#     says what was wrong, names the value and says what is allowed or what to do. A
+#     person or an agent that reads only the text must be able to fix the call.
+#   - In rf-capi every function body runs inside `guard`, which keeps the rule: a failure
+#     with no text of its own gets the text of its code.
+#
 # Thread annotations:
 #   free   callable from any thread at any time, never queued
 #   any    callable from any thread; off the owner thread the call is queued and
@@ -341,6 +348,14 @@ enum RfPointerKind int32_t "What made a pointer event."
   RF_POINTER_KIND_TOUCH 2 "A finger on a touch screen."
 end
 
+enum RfPointerButton int32_t "A pointer button, with the numbers of the web's MouseEvent.button. A number of 5 and up is one more button of the device."
+  RF_POINTER_BUTTON_PRIMARY 0 "The main button: the left one of a right-handed mouse, a touch, a pen tip."
+  RF_POINTER_BUTTON_MIDDLE 1 "The wheel button."
+  RF_POINTER_BUTTON_SECONDARY 2 "The button of context menus: the right one of a right-handed mouse."
+  RF_POINTER_BUTTON_BACK 3 "The back button on the side of a mouse."
+  RF_POINTER_BUTTON_FORWARD 4 "The forward button on the side of a mouse."
+end
+
 struct RfInputEvent stype=RF_STRUCTURE_TYPE_INPUT_EVENT "One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored."
   RfStructureType sType ""
   const void* pNext ""
@@ -349,7 +364,7 @@ struct RfInputEvent stype=RF_STRUCTURE_TYPE_INPUT_EVENT "One input event in logi
   float y ""
   float dx ""
   float dy ""
-  uint32_t button "0 = primary, 1 = secondary, 2 = middle."
+  RfPointerButton button "The button that went down or up."
   RfKey key ""
   uint32_t character "Unicode code point for RF_KEY_CHARACTER."
   RfModifierFlags modifiers "Modifier keys held (any event type may set it)."
@@ -387,7 +402,7 @@ struct RfAction stype=RF_STRUCTURE_TYPE_ACTION "Something the user did that the 
   float y ""
   float dx "Offset from where the drag started (drag events), else 0."
   float dy ""
-  uint32_t button "Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle."
+  RfPointerButton button "The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus)."
   RfKey key "RF_ACTION_KEY: the key."
   uint32_t character "RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point."
   RfModifierFlags modifiers "Modifier keys held (key and pointer actions)."
@@ -474,8 +489,8 @@ struct RfWidgetEvent stype=RF_STRUCTURE_TYPE_WIDGET_EVENT "One event for a nativ
   float y ""
   float dx ""
   float dy ""
-  uint32_t button "0 = primary, 1 = secondary, 2 = middle."
-  uint32_t buttons "Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle."
+  RfPointerButton button "The button that went down or up."
+  uint32_t buttons "Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle."
   RfKey key ""
   uint32_t character "Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION."
   RfModifierFlags modifiers ""
@@ -609,7 +624,7 @@ callback RfWidgetInspectFn -> void "Describe the parts inside the widget for too
   in RfInspectBuilder builder ""
 end
 
-callback RfWidgetSetPartFn -> RfResult "A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetPartError."
+callback RfWidgetSetRegionFn -> RfResult "A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError."
   in void* instance ""
   in RfWidget widget ""
   in const char* path len=pathLength "The part: kind:id pieces from the top, joined by '/' ('row:12/cell:3')."
@@ -623,14 +638,14 @@ struct RfNativeWidgetInspectInfo stype=RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_I
   RfStructureType sType ""
   const void* pNext ""
   RfWidgetInspectFn inspect "NULL: the parts are the accessibility nodes."
-  RfWidgetSetPartFn setPart "NULL: no property can be changed (except values of accessibility nodes)."
+  RfWidgetSetRegionFn setRegion "NULL: no property can be changed (except values of accessibility nodes)."
 end
 
-flags RfPartStateFlags uint32_t "The states of a part (rfInspectSetState)."
-  RF_PART_STATE_SELECTED_BIT 1 ""
-  RF_PART_STATE_HOVER_BIT 2 ""
-  RF_PART_STATE_FOCUSED_BIT 4 ""
-  RF_PART_STATE_DISABLED_BIT 8 ""
+flags RfRegionStateFlags uint32_t "The states of a part (rfInspectSetState)."
+  RF_REGION_STATE_SELECTED_BIT 1 ""
+  RF_REGION_STATE_HOVER_BIT 2 ""
+  RF_REGION_STATE_FOCUSED_BIT 4 ""
+  RF_REGION_STATE_DISABLED_BIT 8 ""
 end
 
 struct RfRow "One row of a data list: a key unique in the list, and its fields."
@@ -1094,10 +1109,10 @@ end
 
 fn rfInspectSetState -> RfResult thread=owner "The states of the part begun last."
   in RfInspectBuilder builder ""
-  in RfPartStateFlags state ""
+  in RfRegionStateFlags state ""
 end
 
-fn rfInspectAddProperty -> RfResult thread=owner "A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setPart callback gets the change with a value of the same type."
+fn rfInspectAddProperty -> RfResult thread=owner "A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setRegion callback gets the change with a value of the same type."
   in RfInspectBuilder builder ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
@@ -1105,7 +1120,7 @@ fn rfInspectAddProperty -> RfResult thread=owner "A property of the part begun l
   in RfBool32 editable ""
 end
 
-fn rfInspectAddChoice -> RfResult thread=owner "A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setPart gets a STRING."
+fn rfInspectAddChoice -> RfResult thread=owner "A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setRegion gets a STRING."
   in RfInspectBuilder builder ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
@@ -1127,7 +1142,7 @@ fn rfInspectSetAccessId -> RfResult thread=owner "The part begun last is the acc
   in uint64_t accessId ""
 end
 
-fn rfWidgetSetPartError -> RfResult thread=owner "In the setPart callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied."
+fn rfWidgetSetRegionError -> RfResult thread=owner "In the setRegion callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied."
   in RfWidget widget ""
   in const char* message len=messageLength ""
   in size_t messageLength ""
@@ -1264,7 +1279,7 @@ fn rfGetLayout -> RfResult thread=owner read "Border box of a node in viewport c
   out RfRect* pRect ""
 end
 
-fn rfGetLastError -> RfResult thread=free read "The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call."
+fn rfGetLastError -> RfResult thread=free read "The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread."
   in RfContext context ""
   out const char** pMessage len=pLength ""
   out size_t* pLength ""
@@ -1593,14 +1608,14 @@ fn rfDumpAccessibility -> RfResult thread=owner read feature=accessibility "The 
   out size_t* pLength ""
 end
 
-fn rfDumpParts -> RfResult thread=owner read "The parts inside a native widget as text, one line per part: kind#id \"label\" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call."
+fn rfDumpRegions -> RfResult thread=owner read "The parts inside a native widget as text, one line per part: kind#id \"label\" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call."
   in RfContext context ""
   in RfNode node ""
   out const char** pText len=pLength ""
   out size_t* pLength ""
 end
 
-fn rfSetPartProperty -> RfResult thread=owner "Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setPart callback gets the change. rfGetLastError says why it failed."
+fn rfSetRegionProperty -> RfResult thread=owner "Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed."
   in RfContext context ""
   in RfNode node ""
   in const char* path len=pathLength ""
@@ -1625,7 +1640,7 @@ fn rfSetMode -> RfResult thread=owner "Set the mode. Call it before loading mark
   in RfMode mode ""
 end
 
-fn rfSetPreferredColorScheme -> RfResult thread=owner "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)"
+fn rfSetPreferredColorScheme -> RfResult thread=owner "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)"
   in RfContext context ""
   in RfPreferredColorScheme scheme ""
 end
@@ -2124,9 +2139,9 @@ enum RfSkin int32_t "A built-in skin: a whole look for every widget (docs/guide/
   RF_SKIN_PLATFORM 4 "The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default."
 end
 
-enum RfColorScheme int32_t "The dark or the light side of a skin."
-  RF_COLOR_SCHEME_DARK 0 "The dark side (what a skin shows without a class)."
-  RF_COLOR_SCHEME_LIGHT 1 ""
+enum RfSkinScheme int32_t "The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)"
+  RF_SKIN_SCHEME_DARK 0 "The dark side (what a skin shows without a class)."
+  RF_SKIN_SCHEME_LIGHT 1 ""
 end
 
 fn rfSetSkin -> RfResult thread=owner feature=widgets "Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets."
@@ -2140,9 +2155,9 @@ fn rfSetSkinCss -> RfResult thread=owner feature=widgets "Use a skin given as CS
   in size_t cssLength ""
 end
 
-fn rfSetColorScheme -> RfResult thread=owner feature=widgets "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."
+fn rfSetSkinScheme -> RfResult thread=owner feature=widgets "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."
   in RfContext context ""
-  in RfColorScheme scheme ""
+  in RfSkinScheme scheme ""
 end
 
 # ---- data grid (rf_widgets::datagrid) --------------------------------------------

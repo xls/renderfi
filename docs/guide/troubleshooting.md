@@ -22,7 +22,7 @@ The blocks marked `bad` on this page really fail. The tests check the messages.
 
 ### unknown element
 
-Tag names are node type names. `div`, `p`, `img` and `a` do not exist. `button`, `select` and the other widgets exist only after `rf_widgets::register(&mut ui)`.
+Tag names are node type names. `div`, `p`, `img` and `a` do not exist. `button`, `select` and the other widgets exist only after `Widgets::install(&mut ui, &WidgetsInfo::default())`.
 
 ```html bad
 <box><div>Hello</div></box>
@@ -41,7 +41,7 @@ pub fn button_needs_widgets() {
     let problems = ui.load_markup("<box><button/></box>").unwrap_err();
     assert_eq!(problems[0].to_string(), "1:6: unknown element <button>");
 
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     assert!(ui.load_markup("<box><button/></box>").is_ok());
 }
 ```
@@ -277,7 +277,7 @@ The built-in fonts cover Latin, Greek and Cyrillic. Everything else comes from t
 | a click does nothing | there was no layout yet: call `update` before the first `input`. Or the node (or a parent) has `pointer-events: none` or `disabled`. Or the handler is on a sibling. Use `ui.hit_test(x, y)` and `dump_tree()` |
 | a widget does not react | use `widgets.input(&mut ui, event)`, not `ui.input`. Check `widgets.frame(&mut ui)` runs after each update |
 | actions named `widget:...` or `dock:...` show up in my code | `Widgets::input` and `Dock::handle` take those. Route every action to them first, and look at the rest |
-| a widget has no thumb, arrows or label | its parts are built by `Widgets::new` and `widgets.frame`. Make `Widgets` after loading the markup, and call `frame` |
+| a widget has no thumb, arrows or label | its parts are built by the `Widgets` (`Widgets::install`) at each update and in `widgets.frame`. Make the `Widgets`, and call `frame` after each update |
 | the popup or tooltip does not appear | `widgets.frame` must run every frame. For tooltips the loop must wake up at `widgets.wake_at()` |
 | a dock tab cannot be dragged | `Dock::attach` was not called, or actions do not reach `dock.handle` |
 | `dock.save` has empty names | give every panel an `id` |
@@ -296,10 +296,10 @@ In code, a wrong name or value is an `Err`, never a silent no-op:
 /// In code, a wrong type or property name is an `Err`, never a silent no-op.
 pub fn unknown_names_in_code() {
     let mut ui = Ui::new();
-    assert_eq!(ui.add(None, "div", "").unwrap_err().to_string(), "unknown type");
+    assert!(ui.add(None, "div", "").unwrap_err().to_string().starts_with("unknown type 'div'"));
     let node = ui.add(None, "box", "").unwrap();
-    assert_eq!(ui.set(node, "colour", "red").unwrap_err().to_string(), "the node's type has no such property");
-    assert_eq!(ui.set(node, "flex-direction", "diagonal").unwrap_err().to_string(), "expected a enum value, got string");
+    assert_eq!(ui.set(node, "colour", "red").unwrap_err().to_string(), "type 'box' has no property 'colour'; did you mean 'color'?");
+    assert_eq!(ui.set(node, "flex-direction", "diagonal").unwrap_err().to_string(), "property 'flex-direction' takes a enum value, got string");
     assert_eq!(ui.set_style(node, "width").unwrap_err().to_string(), "invalid argument: expected `name: value`");
 }
 ```

@@ -989,7 +989,7 @@ impl NativeWidget for Carousel {
     /// The parts for screen readers, then the lit dot: the part
     /// `indicator` with its `progress` and one `blob` part per piece.
     fn inspect(&self, cx: &WidgetCx, b: &mut InspectBuilder) {
-        access_parts(self, cx, b);
+        access_regions(self, cx, b);
         let Some(first) = self.first_dot else { return };
         let shape = self.shape(cx);
         let rects = shape.map(|s| Carousel::blob_rect(first, &s));
@@ -1028,8 +1028,8 @@ fn slide_name(i: usize, count: usize) -> String {
 }
 
 /// Register the `carousel` type and the types of its parts.
-/// [`crate::register`] calls it.
-pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
+/// [`crate::install`] calls it.
+pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
     let hidden = [("role", "none"), ("flex-shrink", "0")];
     tree::add_type(ui.context_mut(), "carousel-arrow", "box", "An arrow of a carousel (class prev or next). Made by the carousel.", &hidden, vec![])?;
     tree::add_type(ui.context_mut(), "carousel-dots", "box", "The row of dots of a carousel, one carousel-dot per slide. Made by the carousel.", &[("role", "none"), ("flex-direction", "row"), ("flex-shrink", "0")], vec![])?;

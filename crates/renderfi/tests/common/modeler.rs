@@ -96,8 +96,7 @@ pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     }
     register_view_stand_in(ui);
     // the markup uses the dock and widget node types
-    widgets::dock::register(ui).expect("dock types");
-    widgets::register(ui).expect("widget types");
+    rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled()).expect("widget types");
     timeline::register(ui).expect("timeline types");
     // not load_markup_file: the app keeps node ids, so a changed file needs
     // a restart. The nodes know their file all the same: the inspector

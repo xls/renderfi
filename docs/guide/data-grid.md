@@ -13,7 +13,7 @@ It is a [native widget](native-widgets.md). One node paints the header, the cell
 </box>
 ```
 
-`rf_widgets::register` adds the type. Size the grid with CSS (`flex-grow`, `width`, `height`); give it no padding.
+`Widgets::install` adds the type. Size the grid with CSS (`flex-grow`, `width`, `height`); give it no padding.
 
 | attribute | default | meaning |
 |---|---|---|

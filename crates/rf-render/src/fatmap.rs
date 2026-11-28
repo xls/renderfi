@@ -330,7 +330,7 @@ const SHADOW_BUDGET: usize = 64 << 20;
 /// A mask is as large as its clip (8 MB for a clip over a whole 4K
 /// window), so this holds the masks of any usual frame.
 fn mask_cache_bytes() -> usize {
-    let mb = std::env::var("RF_CPU_CACHE_MB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(96);
+    let mb = rf_util::env::number::<usize>("RF_CPU_CACHE_MB").unwrap_or(96);
     mb.saturating_mul(1 << 20)
 }
 
@@ -356,23 +356,19 @@ pub fn cpu_info() -> String {
     }
 }
 
-fn env_on(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|v| !v.is_empty() && v != "0")
-}
-
 impl FatmapRenderer {
     /// `threads`: 0 = one per CPU core, 1 = render on the calling thread.
     /// `RF_CPU_THREADS=<n>` overrides 0 (for comparing machines and
     /// finding thread pool costs).
     pub fn new(threads: u32) -> FatmapRenderer {
-        let threads = match std::env::var("RF_CPU_THREADS").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
+        let threads = match rf_util::env::number::<u32>("RF_CPU_THREADS") {
             Some(n) if threads == 0 => n,
             _ => threads,
         };
         unsafe { fm::fm_init() };
         let executor = if threads == 1 { std::ptr::null_mut() } else { unsafe { fm::fm_executor_create(threads as i32) } };
         static LOGGED: std::sync::Once = std::sync::Once::new();
-        if env_on("RF_PLATFORM_LOG") || env_on("RF_RENDER_LOG") {
+        if rf_util::env::on("RF_PLATFORM_LOG") || rf_util::env::on("RF_RENDER_LOG") {
             LOGGED.call_once(|| eprintln!("rf-render: CPU renderer: {}, {} asked for (0 = all cores)", cpu_info(), threads));
         }
         FatmapRenderer {
@@ -390,7 +386,7 @@ impl FatmapRenderer {
             plain: DamageTracker::new(),
             skip_clips: true,
             damage: Vec::new(),
-            show_damage: env_on("RF_SHOW_DAMAGE"),
+            show_damage: rf_util::env::on("RF_SHOW_DAMAGE"),
             tinted: Vec::new(),
             keep_paths: Vec::new(),
             keep_images: Vec::new(),

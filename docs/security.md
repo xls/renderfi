@@ -290,5 +290,5 @@ To see the document of a failing seed: `RF_FUZZ_DUMP=1 RF_FUZZ_SEED=n RF_FUZZ_IT
 It runs 400 documents in the normal test run. A long run:
 
 ```text
-RF_FUZZ_ITERS=200000 RF_FUZZ_SEED=1 cargo test --release -p renderfi --test fuzz_documents -- --nocapture
+RF_CASES=200000 RF_SEED=1 cargo test --release -p renderfi --test fuzz_documents -- --nocapture
 ```

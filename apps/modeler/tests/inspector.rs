@@ -365,7 +365,7 @@ fn a_pick_on_a_timeline_row_selects_the_dropdown_not_the_layer() {
     assert!(app.ui.context().tree().is_ancestor(node, picked), "picked {picked:?}, not in {node:?}");
     assert_eq!(app.inspector.selected_part(), None);
     assert!(app.actions.is_empty(), "the pick went to the app");
-    let held = app.ui.part_holding(node);
+    let held = app.ui.region_holding(node);
     assert!(held.as_ref().is_some_and(|(_, path)| path.ends_with("/mode:0")), "{held:?}");
     // the tree shows it under the layer part and its mode part
     let parts = app.texts("ins-part");

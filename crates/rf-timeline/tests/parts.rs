@@ -5,7 +5,7 @@
 mod common;
 
 use common::{DARK, Harness};
-use renderfi::{Part, PartSet, Rect, Value};
+use renderfi::{Region, RegionSet, Rect, Value};
 use rf_timeline::{Event, demo};
 
 fn inside(outer: Rect, inner: Rect) -> bool {
@@ -13,22 +13,22 @@ fn inside(outer: Rect, inner: Rect) -> bool {
 }
 
 /// Ask for the parts, run the frame that gives them, and read them.
-fn parts(h: &mut Harness) -> std::sync::Arc<Vec<Part>> {
+fn parts(h: &mut Harness) -> std::sync::Arc<Vec<Region>> {
     let root = h.view.node();
-    let _ = h.ui.parts(root);
+    let _ = h.ui.regions(root);
     h.frame();
-    h.ui.cached_parts(root).expect("the timeline gave its parts")
+    h.ui.cached_regions(root).expect("the timeline gave its parts")
 }
 
 #[test]
 fn no_parts_are_made_while_no_tool_asks() {
     let mut h = Harness::new(demo::timeline(), DARK, 1200.0, 600.0);
-    let before = h.ui.parts_version();
+    let before = h.ui.regions_version();
     for _ in 0..20 {
         h.frame();
     }
-    assert_eq!(h.ui.parts_version(), before);
-    assert!(h.ui.cached_parts(h.view.node()).is_none());
+    assert_eq!(h.ui.regions_version(), before);
+    assert!(h.ui.cached_regions(h.view.node()).is_none());
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn the_timeline_describes_what_is_in_view() {
         let p = parts.iter().find(|p| p.kind == kind).unwrap_or_else(|| panic!("no {kind}"));
         assert!(p.rect.width > 0.0 && p.rect.height > 0.0 && inside(area, p.rect), "{kind}: {:?}", p.rect);
     }
-    let layers: Vec<&Part> = parts.iter().filter(|p| p.kind == "layer").collect();
+    let layers: Vec<&Region> = parts.iter().filter(|p| p.kind == "layer").collect();
     assert_eq!(layers.len(), h.model.tracks.len());
     let mut keys = 0;
     for layer in &layers {
@@ -59,13 +59,13 @@ fn the_timeline_describes_what_is_in_view() {
     assert!(keys > 0, "the demo has open layers with keys in view");
     // a point in the middle of a key finds it
     let mut first = None;
-    Part::walk(&parts, "", &mut |path, p| {
+    Region::walk(&parts, "", &mut |path, p| {
         if p.kind == "key" && first.is_none() {
             first = Some((path.to_string(), p.rect));
         }
     });
     let (path, r) = first.unwrap();
-    assert_eq!(h.ui.part_at(root, r.x + r.width / 2.0, r.y + r.height / 2.0).as_deref(), Some(path.as_str()));
+    assert_eq!(h.ui.region_at(root, r.x + r.width / 2.0, r.y + r.height / 2.0).as_deref(), Some(path.as_str()));
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn a_tool_moves_a_key_with_one_undo_step() {
     let root = h.view.node();
     let parts = parts(&mut h);
     let mut found = None;
-    Part::walk(&parts, "", &mut |path, p| {
+    Region::walk(&parts, "", &mut |path, p| {
         if p.kind == "key" && found.is_none() {
             found = Some((path.to_string(), p.prop("layer").unwrap().value.clone(), p.prop("time").unwrap().value.clone()));
         }
@@ -82,11 +82,11 @@ fn a_tool_moves_a_key_with_one_undo_step() {
     let (path, Value::Int(layer), Value::Float(time)) = found.unwrap() else { panic!() };
     // the part selector of tools finds it
     let sel = format!("#timeline >> key[layer={layer}][time={time}]");
-    assert!(h.ui.select_parts(&sel).unwrap().iter().any(|(_, p)| *p == path), "{sel}");
+    assert!(h.ui.select_regions(&sel).unwrap().iter().any(|(_, p)| *p == path), "{sel}");
     let (ti, pi) = (layer as usize, path.split('/').nth(1).and_then(|l| l.strip_prefix("lane:")).unwrap().parse::<usize>().unwrap());
     let before = h.model.tracks[ti].properties[pi].keys().to_vec();
     let to = time + 3.0;
-    assert_eq!(h.ui.set_part_property(root, &path, "time", Value::Float(to)), Ok(PartSet::Queued));
+    assert_eq!(h.ui.set_region_property(root, &path, "time", Value::Float(to)), Ok(RegionSet::Queued));
     h.events.clear();
     h.frame();
     assert!(h.model.tracks[ti].properties[pi].keys().iter().any(|k| k.time == to), "the key moved");
@@ -100,13 +100,13 @@ fn a_tool_moves_a_key_with_one_undo_step() {
     let key_id = path.rsplit(':').next().unwrap().to_string();
     let path = format!("layer:{ti}/lane:{pi}/key:{key_id}");
     h.view.sync(&mut h.ui, &h.widgets, &h.model).unwrap();
-    assert_eq!(h.ui.set_part_property(root, &path, "ease-out", Value::from("hold")), Ok(PartSet::Queued));
-    assert_eq!(h.ui.set_part_property(root, &format!("layer:{ti}"), "locked", Value::from("true")), Ok(PartSet::Queued));
+    assert_eq!(h.ui.set_region_property(root, &path, "ease-out", Value::from("hold")), Ok(RegionSet::Queued));
+    assert_eq!(h.ui.set_region_property(root, &format!("layer:{ti}"), "locked", Value::from("true")), Ok(RegionSet::Queued));
     h.frame();
     assert!(h.model.tracks[ti].locked);
     assert!(h.model.tracks[ti].properties[pi].keys().iter().any(|k| k.interp_out == rf_timeline::Interp::Hold));
     // what is not editable is refused at once
-    assert!(h.ui.set_part_property(root, "ruler:0", "fps", Value::Float(30.0)).is_err());
+    assert!(h.ui.set_region_property(root, "ruler:0", "fps", Value::Float(30.0)).is_err());
 }
 
 /// The index of the first track that is a layer (not a clip).
@@ -152,22 +152,22 @@ fn a_pick_in_a_layer_row_gets_each_control() {
             Some(renderfi::Picked::Node(n)) => assert!(tree.is_ancestor(node, n), "{kind}:{id}: picked {n:?}, not in {node:?}"),
             other => panic!("{kind}:{id}: picked {other:?}"),
         }
-        assert_eq!(h.ui.part_holding(node), Some((root, format!("layer:{ti}/{kind}:{id}"))));
+        assert_eq!(h.ui.region_holding(node), Some((root, format!("layer:{ti}/{kind}:{id}"))));
     }
     // the row's own box, between the controls, is still the layer
     let y = layer.rect.y + layer.rect.height / 2.0;
-    let on_layer = (0..layer.rect.width as usize).any(|dx| h.ui.pick_at(layer.rect.x + dx as f32 + 0.5, y) == Some(renderfi::Picked::Part(root, format!("layer:{ti}"))));
-    let on_edge = h.ui.pick_at(layer.rect.x + layer.rect.width - 1.0, layer.rect.y + 1.0) == Some(renderfi::Picked::Part(root, format!("layer:{ti}")));
+    let on_layer = (0..layer.rect.width as usize).any(|dx| h.ui.pick_at(layer.rect.x + dx as f32 + 0.5, y) == Some(renderfi::Picked::Region(root, format!("layer:{ti}"))));
+    let on_edge = h.ui.pick_at(layer.rect.x + layer.rect.width - 1.0, layer.rect.y + 1.0) == Some(renderfi::Picked::Region(root, format!("layer:{ti}")));
     assert!(on_layer || on_edge, "no point of the row picks the layer");
     // a key is still the key part
     let mut key = None;
-    Part::walk(&parts, "", &mut |path, p| {
+    Region::walk(&parts, "", &mut |path, p| {
         if p.kind == "key" && key.is_none() {
             key = Some((path.to_string(), p.rect));
         }
     });
     let (path, r) = key.unwrap();
-    assert_eq!(h.ui.pick_at(r.x + r.width / 2.0, r.y + r.height / 2.0), Some(renderfi::Picked::Part(root, path)));
+    assert_eq!(h.ui.pick_at(r.x + r.width / 2.0, r.y + r.height / 2.0), Some(renderfi::Picked::Region(root, path)));
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn a_switch_part_changes_its_switch() {
     let ti = first_layer(&h);
     let solo = h.model.tracks[ti].solo;
     let path = format!("layer:{ti}/switch:solo");
-    assert_eq!(h.ui.set_part_property(root, &path, "on", Value::Bool(!solo)), Ok(PartSet::Queued));
+    assert_eq!(h.ui.set_region_property(root, &path, "on", Value::Bool(!solo)), Ok(RegionSet::Queued));
     h.frame();
     assert_eq!(h.model.tracks[ti].solo, !solo);
     assert!(h.events.iter().any(|e| matches!(e, Event::TrackChanged(t) if *t == ti)), "{:?}", h.events);

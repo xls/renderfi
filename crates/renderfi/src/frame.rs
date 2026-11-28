@@ -1141,7 +1141,7 @@ pub(crate) struct DebugOverlay {
     pub fonts: Option<FontCollection>,
     /// How to draw it (`None`: an outline and a label).
     pub look: Option<Highlight>,
-    /// The label of a part (`Ui::highlight_part`) instead of the node's.
+    /// The label of a part (`Ui::highlight_region`) instead of the node's.
     pub label: Option<String>,
 }
 
@@ -1158,7 +1158,7 @@ pub struct Highlight {
     /// For a flex or grid container: outline its items and tint the room
     /// between them (gaps and free space).
     pub layout: bool,
-    /// A part inside the node (`Ui::highlight_part`): this window
+    /// A part inside the node (`Ui::highlight_region`): this window
     /// rectangle is marked instead of the node's box.
     pub part: Option<Rect>,
 }
@@ -2886,7 +2886,7 @@ impl FrameState {
     /// one piece, with nothing kept from the frame before: for measuring,
     /// and for telling whether a wrong picture comes from a kept piece.
     pub(crate) fn new() -> FrameState {
-        let mut frame = FrameState { flat: std::env::var_os("RF_PAINT_FLAT").is_some_and(|v| v != "0"), ..Default::default() };
+        let mut frame = FrameState { flat: rf_util::env::on("RF_PAINT_FLAT"), ..Default::default() };
         if frame.flat {
             // nothing is kept: no need to note what changed
             frame.kept.drop_all();
@@ -3720,7 +3720,7 @@ impl FrameState {
             None => {
                 let v = match ctx.convert(node, a, &Value::from(value.as_ref())) {
                     Ok(v) => Some(Converted::One(v)),
-                    Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
+                    Err(rf_core::Error::UnknownProperty { .. }) => None, // fine: the rule also matched other node types
                     // a shorthand with a value its own property cannot hold: its longhands
                     Err(e) => match split_shorthand(ctx, node, name, &value) {
                         Some(parts) => Some(Converted::Many(parts)),

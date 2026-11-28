@@ -178,7 +178,7 @@ impl Widgets {
             }
             other => {
                 self.popup = other;
-                let anchor = Anchor::Below(screen_rect(ui, combo).ok_or(Error::InvalidHandle)?);
+                let anchor = Anchor::Below(screen_rect(ui, combo).ok_or(Error::InvalidHandle { node: combo })?);
                 self.open_list(ui, combo, anchor, spec)?;
             }
         }

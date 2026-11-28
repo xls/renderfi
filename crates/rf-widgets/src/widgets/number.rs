@@ -170,7 +170,7 @@ impl Widgets {
     }
 
     pub(crate) fn number_arrow(&mut self, ui: &mut Ui, arrow: NodeId) -> Result<(), Error> {
-        let field = parent(ui, arrow).ok_or(Error::InvalidHandle)?;
+        let field = parent(ui, arrow).ok_or(Error::InvalidHandle { node: arrow })?;
         let sign = if ui.has_class(arrow, "dec") { -1.0 } else { 1.0 };
         let v = value(ui, field) + sign * self.step_of(ui, field);
         self.set_number(ui, field, v)
