@@ -1,0 +1,18 @@
+/* Overrides come after the skin, so they win: a class for one kind of
+   widget, a variable on a box for everything in it (variables are
+   inherited), and the style attribute for one node. */
+.s-over .top { align-items: flex-start }
+.s-over .widget-card { width: 230 }
+
+/* 1. a class */
+.s-over button.buy { background-color: #2eb67d; color: #ffffff; border-color: transparent; font-weight: bold }
+.s-over button.buy:hover { background-color: #36c98b }
+
+/* 2. a variable on one box */
+.s-over .danger-zone { --accent: #e5534b; --accent-fg: #ffffff; border-color: #e5534b }
+
+/* 4. a denser panel: the font is inherited, the sizes are rules */
+.s-over .widget-card.compact { width: auto; font-size: 11 }
+.s-over .compact button, .s-over .compact select, .s-over .compact number-field { height: 22 }
+.s-over .compact select { width: 90 }
+.s-over .compact number-field { width: 90 }

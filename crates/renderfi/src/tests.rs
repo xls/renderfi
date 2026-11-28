@@ -721,11 +721,13 @@ fn rich_text_spans() {
     // spans are not hit targets: the text node is
     let hit = ui.hit_test(l.content.x + 5.0, l.content.y + 10.0);
     assert_eq!(hit, Some(t));
-    // errors: boxes inside text fields, elements inside spans
+    // errors: boxes inside text fields
     let e = ui.load_markup(r#"<input>a <box/></input>"#).unwrap_err();
     assert!(e[0].message.contains("only <span>"), "{e:?}");
-    let e = ui.load_markup(r#"<text>a <b>x <code>y</code></b></text>"#).unwrap_err();
-    assert!(e[0].message.contains("cannot be inside"), "{e:?}");
+    // spans nest: the inner one inherits the look of the outer one
+    let t = ui.load_markup(r#"<text>a <b>x <code>y</code></b></text>"#).unwrap();
+    let b = ui.context().node(t).unwrap().children[1];
+    assert_eq!(ui.context().node(b).unwrap().children.len(), 2, "a span for 'x ' and the code");
 }
 
 #[test]

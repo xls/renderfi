@@ -41,7 +41,7 @@
 //! debug or editor mode or `RF_INSPECT` is set: then there is no socket,
 //! no thread and no file. In a release build it is off whatever the
 //! environment says, unless the app turns it on in code (rf-app:
-//! `ToolHost::allow_inspection`): a shipped app must not become a remote
+//! `rf_app::tools::Tools::release_protocol`): a shipped app must not become a remote
 //! control because of an environment variable.
 //!
 //! What protects the socket (docs/security.md has the threat model):

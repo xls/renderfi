@@ -335,7 +335,7 @@ impl<'a> Parser<'a> {
             }
             if self.c.eat(">") {
                 // HTML: these elements never have content
-                self_closing = self.html && matches!(tag.as_str(), "br" | "img" | "input" | "hr" | "meta" | "wbr");
+                self_closing = self.html && matches!(tag.as_str(), "br" | "img" | "input" | "hr" | "meta" | "wbr" | "source" | "track" | "col" | "area" | "embed");
                 break;
             }
             match self.c.peek() {

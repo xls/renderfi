@@ -6,9 +6,9 @@
 
 use renderfi::{Mode, Ui};
 use rf_app::rf_tool::Mode as Place;
-use rf_app::{Renderer, ToolHost};
+use rf_app::tools::{with_inspector, with_profiler};
+use rf_app::{FrameClock, Renderer};
 use rf_platform as pf;
-use rf_profiler::Options;
 use std::time::Duration;
 
 const W: u32 = 640;
@@ -19,7 +19,7 @@ struct App {
     renderer: Renderer,
     window: pf::Window,
     ui: Ui,
-    tools: ToolHost,
+    clock: FrameClock,
 }
 
 impl App {
@@ -31,8 +31,8 @@ impl App {
         ui.set_mode(Mode::Debug);
         let root = ui.load_markup(r#"<box id="app" style="background-color: #204060"><text>app</text></box>"#).unwrap();
         ui.set_root(root).unwrap();
-        let tools = ToolHost::with_options(&mut ui, Options { background: false, ..Options::default() }).unwrap();
-        App { platform, renderer, window, ui, tools }
+        rf_app::tools::install(&mut ui);
+        App { platform, renderer, window, ui, clock: FrameClock::unpaced() }
     }
 
     /// A few turns of the app's loop (the own windows draw at most 60
@@ -40,11 +40,14 @@ impl App {
     fn turns(&mut self) {
         for _ in 0..4 {
             for e in self.platform.wait_events(Some(Duration::ZERO)) {
-                self.tools.event(&mut self.ui, &e);
+                self.clock.event(self.window.id(), &e);
             }
-            let changed = self.tools.frame(&mut self.platform, &self.renderer, &mut self.ui);
-            if changed || self.ui.needs_render(W as f32, H as f32) {
-                self.tools.draw(&mut self.renderer, &mut self.ui, &mut self.window, W, H, 1.0).unwrap();
+            if self.clock.begin(&mut self.window, &mut self.renderer, &mut self.ui) {
+                let drew = self.ui.needs_render(W as f32, H as f32);
+                if drew {
+                    self.renderer.draw(&mut self.ui, &mut self.window, W, H, 1.0).unwrap();
+                }
+                self.clock.end(&mut self.window, &mut self.renderer, &self.ui, drew);
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -64,21 +67,27 @@ fn assert_whole(window: &pf::Window, what: &str) {
 #[test]
 fn the_own_windows_of_the_tools_show_their_whole_picture() {
     let mut app = App::new();
-    app.tools.inspector.open(&mut app.ui).unwrap();
-    app.tools.inspector.set_mode(&mut app.ui, Place::Window).unwrap();
-    app.tools.profiler.open(&mut app.ui).unwrap();
-    app.tools.profiler.set_mode(&mut app.ui, Place::Window).unwrap();
+    with_inspector(&mut app.ui, |i, ui| {
+        i.tool.tool.open(ui).unwrap();
+        i.tool.tool.set_mode(ui, Place::Window).unwrap();
+    });
+    with_profiler(&mut app.ui, |p, ui| {
+        p.tool.open(ui).unwrap();
+        p.tool.set_mode(ui, Place::Window).unwrap();
+    });
     app.turns();
-    assert_whole(app.tools.inspector_window().expect("the inspector's window"), "inspector, new");
-    assert_whole(app.tools.window().expect("the profiler's window"), "profiler, new");
+    with_inspector(&mut app.ui, |i, _| assert_whole(i.window().expect("the inspector's window"), "inspector, new"));
+    with_profiler(&mut app.ui, |p, _| assert_whole(p.window().expect("the profiler's window"), "profiler, new"));
 
     // a new size and a new scale (the window went to another monitor)
-    let ids = [app.tools.inspector_window().unwrap().id(), app.tools.window().unwrap().id()];
+    let ids = [with_inspector(&mut app.ui, |i, _| i.window().unwrap().id()).unwrap(), with_profiler(&mut app.ui, |p, _| p.window().unwrap().id()).unwrap()];
     for (id, (w, h)) in ids.into_iter().zip([(380, 900), (900, 300)]) {
         app.platform.inject(pf::Event::Resized { window: id, width: w, height: h, scale: 1.5 });
     }
     app.turns();
-    assert_whole(app.tools.inspector_window().unwrap(), "inspector, resized");
-    assert_whole(app.tools.window().unwrap(), "profiler, resized");
-    assert_eq!(app.tools.inspector_window().unwrap().physical_size(), (570, 1350));
+    with_inspector(&mut app.ui, |i, _| {
+        assert_whole(i.window().unwrap(), "inspector, resized");
+        assert_eq!(i.window().unwrap().physical_size(), (570, 1350));
+    });
+    with_profiler(&mut app.ui, |p, _| assert_whole(p.window().unwrap(), "profiler, resized"));
 }

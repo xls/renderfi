@@ -5,7 +5,10 @@
 //!   over the right side);
 //! - a dock panel: the profiler a tab beside the timeline, the inspector
 //!   a tab beside the properties;
-//! - a window of its own (`rf_app::ToolHost` makes it).
+//! - a window of its own (rf-app makes it).
+//!
+//! The tools are add-ins of the app's UI (`rf_app::tools::install`):
+//! [`action`] and [`frame`] find them there.
 //!
 //! The profiler has the View menu: choosing a place moves the viewer
 //! there and keeps what it shows; choosing the place it is in hides it;
@@ -15,6 +18,7 @@
 
 use renderfi::{Action, Error, Ui};
 use rf_app::rf_tool::{Mode, Tool};
+use rf_app::tools::{with_inspector, with_profiler};
 use rf_widgets::check;
 use rf_widgets::dock::{Dock, Zone};
 
@@ -31,6 +35,17 @@ pub struct ToolPanel {
 
 pub const PROFILER: ToolPanel = ToolPanel { id: "profiler", title: "Profiler", beside: "animator" };
 pub const INSPECTOR: ToolPanel = ToolPanel { id: "inspector", title: "Inspector", beside: "properties" };
+
+/// The tools' actions ([`ToolPanel::action`] of both tools in the UI).
+pub fn action(ui: &mut Ui, dock: &mut Dock, a: &Action) -> bool {
+    with_profiler(ui, |p, ui| PROFILER.action(ui, dock, &mut p.tool, a)) == Some(true) || with_inspector(ui, |i, ui| INSPECTOR.action(ui, dock, &mut i.tool.tool, a)) == Some(true)
+}
+
+/// Once per loop turn: [`ToolPanel::frame`] of both tools in the UI.
+pub fn frame(ui: &mut Ui, dock: &mut Dock) {
+    with_profiler(ui, |p, ui| PROFILER.frame(ui, dock, &mut p.tool));
+    with_inspector(ui, |i, ui| INSPECTOR.frame(ui, dock, &mut i.tool.tool));
+}
 
 impl ToolPanel {
     /// Open or close the tool's panel. Returns true when it is open now.

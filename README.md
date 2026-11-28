@@ -276,7 +276,7 @@ Run the demo apps (each opens a window; `RF_RENDERER=cpu` forces the CPU
 renderer):
 
 ```sh
-cargo run --release -p showcase    # every CSS animation, transition and effect, with its CSS to edit live
+cargo run --release -p showcase    # every CSS animation and effect, every widget and skinning, with the CSS to edit live
 cargo run --release -p effects     # the effects gallery: glass, blend modes, masks, 3D, morphing
 cargo run --release -p skins       # every widget in every skin
 cargo run --release -p modeler     # a 3D modeler: docking, outliner, properties, timeline, 3D views
@@ -290,7 +290,7 @@ Without a window:
 ```sh
 cargo run --release -p rf-widgets --example skins      # -> out/skins-*.png
 cargo run --release -p rf-widgets --example effects    # -> out/effects*.png
-cargo test --release -p showcase --test showcase pictures  # -> out/showcase/*.png
+cargo test --release -p showcase --test showcase pictures  # -> out/showcase/*.png, out/showcase/widgets/*.png
 cargo test --release -p modeler --bin modeler pictures -- --ignored   # -> out/modeler/*.png
 ```
 
@@ -370,7 +370,7 @@ The full list is in [docs/ROADMAP.md](docs/ROADMAP.md).
 | [Inspecting a running app](docs/guide/inspecting.md) | the inspector, the protocol, and how an AI agent drives an app |
 | [Slim builds](docs/guide/slim-builds.md) | Cargo features and sizes |
 | [Security](docs/security.md) | the sandbox for markup that is not trusted, signed bundles |
-| [Platforms](docs/platforms/) | Windows, macOS, the web |
+| [Platforms](docs/platforms/) | Linux, Windows, macOS, the web |
 | [Design](docs/DESIGN.md) | the architecture and the decisions |
 | [Roadmap](docs/ROADMAP.md) | what is done, in progress and planned |
 

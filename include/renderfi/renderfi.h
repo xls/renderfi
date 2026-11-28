@@ -145,6 +145,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_GRID_COLUMN = 40,
     RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41,
     RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42,
+    RF_STRUCTURE_TYPE_TOOLS_INFO = 43,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -967,7 +968,7 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_WIDGETS_BIT = 0x00000001, /* rf-widgets: rfEnableWidgets, the data grid (feature widgets). */
     RF_FEATURE_CODE_EDITOR_BIT = 0x00000002, /* The code editor: the rfCodeEditor functions (feature code-editor). */
     RF_FEATURE_LANGUAGE_SERVER_BIT = 0x00000004, /* Language servers for the code editor (feature lsp). */
-    RF_FEATURE_TOOLS_BIT = 0x00000008, /* The profiler and the inspector of RF_APP_PROFILER_BIT (feature tools). */
+    RF_FEATURE_TOOLS_BIT = 0x00000008, /* The developer tools of rfInstallTools: the profiler, the inspector, the layout editor and the inspection protocol (feature tools). */
     RF_FEATURE_ACCESSIBILITY_BIT = 0x00000010, /* Screen readers: the accessibility tree and the bridge of the OS (feature accessibility). */
     RF_FEATURE_SANDBOX_BIT = 0x00000020, /* Documents that are not trusted: rfLoadDocument (feature sandbox). */
     RF_FEATURE_COMPONENTS_BIT = 0x00000040, /* Markup components: rfLoadComponents, <component> (feature components). */
@@ -1004,8 +1005,6 @@ typedef enum RfRendererPreference {
 
 /* Options of an app. */
 typedef enum RfAppFlagBits {
-    RF_APP_PROFILER_BIT = 0x00000001, /* The profiler (rf-profiler) over the first window: Ctrl+Shift+P opens it. */
-    RF_APP_INSPECTOR_BIT = 0x00000002, /* Kept for the inspector (devtools); it has no effect yet. */
     RF_APP_HEADLESS_BIT = 0x00000004, /* Invisible windows that only get the events you inject (tests, CI): the headless backend and the CPU renderer. RF_PLATFORM=headless does the same. */
     RF_APP_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
 } RfAppFlagBits;
@@ -1235,6 +1234,33 @@ typedef enum RfToastKind {
     RF_TOAST_ERROR = 3,
     RF_TOAST_KIND_MAX_ENUM = 0x7FFFFFFF
 } RfToastKind;
+
+/* The developer tools rfInstallTools puts into a context. */
+typedef enum RfToolFlagBits {
+    RF_TOOL_PROFILER_BIT = 0x00000001, /* The profiler: Ctrl+Shift+P shows and hides it. */
+    RF_TOOL_INSPECTOR_BIT = 0x00000002, /* The inspector: Ctrl+Shift+I shows and hides it, Ctrl+Shift+C picks an element. */
+    RF_TOOL_EDITOR_BIT = 0x00000004, /* The layout editor: Ctrl+Shift+E. Its panel is the inspector's. */
+    RF_TOOL_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfToolFlagBits;
+typedef uint32_t RfToolFlags;
+
+/* When the socket of the inspection protocol (rf-inspect) opens. It lets a client read the UI and click and type in it. */
+typedef enum RfInspectProtocol {
+    RF_INSPECT_PROTOCOL_LOCAL_ONLY = 0, /* In a debug build of the library, in debug and editor mode (RF_MODE) or when RF_INSPECT is set. Local only: a socket in a folder only the user can read (TCP on 127.0.0.1 on Windows). */
+    RF_INSPECT_PROTOCOL_OFF = 1, /* Never. */
+    RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE = 2, /* As LOCAL_ONLY, in a release build too. Only for an app that asks the user first (a command line flag, a setting). */
+    RF_INSPECT_PROTOCOL_MAX_ENUM = 0x7FFFFFFF
+} RfInspectProtocol;
+
+/* Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only. */
+typedef struct RfToolsInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfToolFlags flags; /* The tools. 0: all of them. */
+    RfInspectProtocol protocol;
+    const char* appName; /* The name tools show for the app (rf-inspect list). Empty: the program's file name. */
+    size_t appNameLength;
+} RfToolsInfo;
 
 /* How bad a diagnostic is. */
 typedef enum RfCodeSeverity {
@@ -1759,6 +1785,7 @@ typedef RfResult (RF_CALL *PFN_rfPropertyGridPaste)(RfContext context, RfNode gr
 typedef RfResult (RF_CALL *PFN_rfOpenContextMenu)(RfContext context, RfNode menu, float x, float y);
 typedef RfResult (RF_CALL *PFN_rfShowToast)(RfContext context, const char* text, size_t textLength, RfToastKind kind, uint32_t timeoutMs, const char* actionLabel, size_t actionLabelLength, const char* actionName, size_t actionNameLength, RfNode* pToast);
 typedef RfResult (RF_CALL *PFN_rfDismissToast)(RfContext context, RfNode toast);
+typedef RfResult (RF_CALL *PFN_rfInstallTools)(RfContext context, const RfToolsInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfCreateWindow)(RfApp app, const RfWindowCreateInfo* pCreateInfo, RfWindow* pWindow);
 typedef void (RF_CALL *PFN_rfDestroyWindow)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfGetWindowState)(RfWindow window, RfWindowState* pState);
@@ -2745,6 +2772,11 @@ RF_API RfResult RF_CALL rfShowToast(RfContext context, const char* text, size_t 
 /* Close a toast now. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfDismissToast(RfContext context, RfNode toast);
 
+/* Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md. [thread: owner] [feature: tools]
+ * pInfo (in, optional): NULL: all of them, the protocol in debug builds only.
+ */
+RF_API RfResult RF_CALL rfInstallTools(RfContext context, const RfToolsInfo* pInfo);
+
 /* Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing. [thread: owner]
  * pWindow (out)
  */
@@ -2808,12 +2840,12 @@ RF_API RfResult RF_CALL rfOpenUrl(RfApp app, const char* url, size_t urlLength, 
  */
 RF_API RfResult RF_CALL rfNextAppEvent(RfApp app, RfAppEvent* pEvent);
 
-/* Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the profiler wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame. [thread: owner]
+/* Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the developer tools wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame. [thread: owner]
  * frame (in, optional): NULL: no callback.
  */
 RF_API RfResult RF_CALL rfRun(RfApp app, RfFrameFn frame, void* userData);
 
-/* For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the profiler), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed). [thread: owner] */
+/* For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed). [thread: owner] */
 RF_API RfResult RF_CALL rfPollEvents(RfApp app, uint64_t timeoutNs);
 
 /* Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing). [thread: owner] */

@@ -153,6 +153,9 @@ pub struct Context {
     /// Class lists in use: nodes with the same `class` share one string
     /// (the rows of a list have the same few).
     class_lists: rf_util::FastSet<Arc<str>>,
+    /// Names every node takes as text besides `data-*` and `aria-*`
+    /// (see `allow_free_attribute`; the HTML preset adds `title` ...).
+    free: Vec<Atom>,
 }
 
 /// See `Context::track_changes`.
@@ -192,6 +195,7 @@ impl Context {
             changes: None,
             document_scopes: Default::default(),
             class_lists: Default::default(),
+            free: Vec::new(),
         }
     }
 
@@ -397,6 +401,52 @@ impl Context {
         self.selector_props = props;
     }
 
+    /// Free attributes: `data-*`, `aria-*` and the names given to
+    /// [`Context::allow_free_attribute`] are text that any node keeps, though
+    /// no type declares them (markup `data-id="7"`, CSS `[data-state=open]`
+    /// and `attr(data-label)`). They change no layout and no paint.
+    pub fn is_free_attribute(&self, prop: Atom) -> bool {
+        if self.free.contains(&prop) {
+            return true;
+        }
+        let it = self.shared.interner.read().unwrap();
+        it.name(prop).is_some_and(|n| n.starts_with("data-") || n.starts_with("aria-"))
+    }
+
+    /// Let every node keep `name` as a free attribute (see
+    /// [`Context::is_free_attribute`]). The HTML preset adds `title`,
+    /// `hidden` and the like.
+    pub fn allow_free_attribute(&mut self, name: &str) {
+        let a = self.intern(name);
+        if !self.free.contains(&a) {
+            self.free.push(a);
+        }
+    }
+
+    /// Set a free attribute: the value as text.
+    fn set_free(&mut self, node: NodeId, prop: Atom, value: Value) -> Result<(), Error> {
+        let v = match value {
+            Value::Null => Value::Null,
+            Value::String(s) => Value::String(s),
+            Value::Bool(true) => Value::from(""),
+            Value::Bool(false) => Value::Null,
+            Value::Int(i) => Value::from(i.to_string()),
+            Value::Float(f) => Value::from(f.to_string()),
+            _ => return Err(Error::TypeMismatch { expected: "string", got: "other" }),
+        };
+        let selectors = self.selector_props.contains(&prop);
+        let n = self.tree.get_mut(node).ok_or(Error::InvalidHandle)?;
+        let old = n.get_set(prop).cloned().unwrap_or(Value::Null);
+        if n.store(prop, v) {
+            self.tree.mark(node, dirty::PAINT);
+            if selectors {
+                self.tree.note_selector_change(node, prop, old);
+            }
+            self.paint_version += 1;
+        }
+        Ok(())
+    }
+
     /// Clear dirty bits after a frame used them.
     pub fn clear_dirty(&mut self) {
         if let Some(log) = &mut self.changes {
@@ -584,7 +634,10 @@ impl Context {
     fn set_atom(&mut self, node: NodeId, prop: Atom, value: Value) -> Result<(), Error> {
         let ty = self.tree.get(node).ok_or(Error::InvalidHandle)?.ty;
         let tinfo = self.registry.get(ty).ok_or(Error::UnknownType)?;
-        let pinfo = tinfo.property(prop).ok_or(Error::UnknownProperty)?;
+        let Some(pinfo) = tinfo.property(prop) else {
+            // (only names no type declares: the normal path is not slower)
+            return if self.is_free_attribute(prop) { self.set_free(node, prop, value) } else { Err(Error::UnknownProperty) };
+        };
         if pinfo.flags & flags::READ_ONLY != 0 {
             return Err(Error::ReadOnly);
         }
@@ -682,7 +735,10 @@ impl Context {
         let prop = prop.into_atom(&self.shared.interner);
         let n = self.tree.get(node).ok_or(Error::InvalidHandle)?;
         let tinfo = self.registry.get(n.ty).ok_or(Error::UnknownType)?;
-        let pinfo = tinfo.property(prop).ok_or(Error::UnknownProperty)?;
+        let Some(pinfo) = tinfo.property(prop) else {
+            // a free attribute that is not set: null
+            return if self.is_free_attribute(prop) { Ok(n.get_set(prop).cloned().unwrap_or(Value::Null)) } else { Err(Error::UnknownProperty) };
+        };
         Ok(n.get_set(prop).cloned().unwrap_or_else(|| pinfo.default.clone()))
     }
 

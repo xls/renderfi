@@ -1,0 +1,4 @@
+/* time-ruler: ruler-ticks, ruler-tick (.major), ruler-label and
+   ruler-badge (the current frame). */
+.w-ruler time-ruler { width: 560 }
+.w-ruler ruler-badge { border-radius: 3 }

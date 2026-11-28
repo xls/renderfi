@@ -1,0 +1,14 @@
+<box class="demo w-toast">
+  <text class="hint">Each button asks the app for a toast (Widgets::toast). It goes after a few seconds; the info toast has an action button.</text>
+  <box class="row">
+    <button class="try" on-click="toast:info"><text>Info</text></button>
+    <button on-click="toast:success"><text>Success</text></button>
+    <button on-click="toast:warning"><text>Warning</text></button>
+    <button on-click="toast:error"><text>Error</text></button>
+  </box>
+  <box class="widget-card">
+    <text class="label">What the app does</text>
+    <text class="code">let t = widgets.toast(&amp;mut ui, "12 objects deleted", ToastKind::Info, 4.0)?;
+widgets.toast_action(&amp;mut ui, t, "Undo", "edit.undo")?;</text>
+  </box>
+</box>

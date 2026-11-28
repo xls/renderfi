@@ -1,0 +1,136 @@
+//! The HTML preset with the widgets of rf-widgets: HTML's controls are
+//! widgets, and they work with labels, forms and the rest of the page.
+
+use renderfi::{Key, Value};
+use rf_widgets::{check, color, number, progress, select};
+
+mod common;
+use common::{Test, WidgetTest};
+use rf_testkit::id;
+
+fn ty(t: &Test, n: &str) -> String {
+    let ctx = t.ui.context();
+    ctx.atom_name(ctx.registry().get(ctx.node(t.by_id(n)).unwrap().ty).unwrap().name).unwrap().to_string()
+}
+
+fn kids(t: &Test, n: &str) -> Vec<String> {
+    let ctx = t.ui.context();
+    ctx.node(t.by_id(n)).unwrap().children.iter().map(|&c| ctx.atom_name(ctx.registry().get(ctx.node(c).unwrap().ty).unwrap().name).unwrap().to_string()).collect()
+}
+
+/// A button holds an icon and text: the button widget, its content built
+/// like the web's.
+#[test]
+fn a_button_with_an_icon_and_text() {
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<div>
+  <button id="save" on-click="save"><svg id="icon" viewBox="0 0 24 24" width="16" height="16"><path d="M4 12 L20 12" stroke="black"/></svg> <span id="label">Save</span></button>
+</div>"#,
+    );
+    assert_eq!(ty(&t, "save"), "button");
+    assert_eq!(kids(&t, "save"), ["svg", "text"]);
+    let (icon, label) = (t.rect_of(t.by_id("icon")), t.rect_of(t.ui.context().node(t.by_id("save")).unwrap().children[1]));
+    assert!(label.x >= icon.x + icon.width - 0.01, "side by side: {icon:?} {label:?}");
+    t.click(id("icon")).expect("save");
+    assert_eq!(t.ui.accessible_name(t.by_id("save")), "Save");
+}
+
+/// `title` on any element is its tooltip.
+#[test]
+fn a_title_is_a_tooltip() {
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<div><p id="tip" title="More about this">Hover me</p></div>"#,
+    );
+    let at = t.at("tip");
+    t.input(renderfi::Input::PointerMove { x: at.0, y: at.1 });
+    t.advance(1.0);
+    t.update();
+    let tip = t.app.tooltip_node().expect("a tooltip shows");
+    assert!(t.ui.shown_text(t.ui.context().node(tip).unwrap().children[0]).contains("More about this"));
+}
+
+/// A label around a checkbox, and one for a radio: a click on the label
+/// works the control, and names it.
+#[test]
+fn labels_work_their_widgets() {
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<form>
+  <label id="l-cb"><input id="cb" type="checkbox" name="news"> Send me news</label>
+  <div><input id="r1" type="radio" name="size" value="s" checked><label id="l-r2" for="r2">Medium</label><input id="r2" type="radio" name="size" value="m"></div>
+</form>"#,
+    );
+    t.expect(id("cb")).unchecked();
+    // the text of the label, not the box
+    let text = t.ui.context().node(t.by_id("l-cb")).unwrap().children[1];
+    let r = t.rect_of(text);
+    t.click((r.x + r.width - 4.0, r.y + r.height / 2.0));
+    t.expect(id("cb")).checked();
+    t.click(id("l-r2"));
+    t.expect(id("r2")).checked();
+    t.expect(id("r1")).unchecked();
+    assert_eq!(t.ui.accessible_name(t.by_id("cb")), "Send me news");
+    assert_eq!(t.ui.accessible_name(t.by_id("r2")), "Medium");
+}
+
+/// The input types and form elements that are widgets.
+#[test]
+fn input_types_are_widgets() {
+    let mut t = Test::open(
+        r##"<link rel="preset" href="html">
+<form id="f" on-submit="save">
+  <input id="num" name="n" type="number" min="0" max="10" step="0.5" value="2.5">
+  <input id="day" name="day" type="date" min="2026-01-01" value="2026-11-28">
+  <input id="at" name="at" type="time" value="09:30">
+  <input id="col" name="col" type="color" value="#3366cc">
+  <input id="city" name="city" list="cities" placeholder="City">
+  <datalist id="cities"><option value="Berlin"></option><option value="Paris"></option></datalist>
+  <progress id="p" value="30" max="100"></progress>
+  <progress id="busy"></progress>
+  <meter id="m" min="10" max="20" value="15"></meter>
+  <select id="sel" name="plan"><option value="a">A</option><option value="b" selected>B</option></select>
+  <input id="cb" type="checkbox" name="agree" checked>
+</form>"##,
+    );
+    assert_eq!(
+        [ty(&t, "num"), ty(&t, "day"), ty(&t, "at"), ty(&t, "col"), ty(&t, "city"), ty(&t, "p"), ty(&t, "m")],
+        ["number-field", "date-picker", "time-picker", "color-picker", "combo-box", "progress", "progress"]
+    );
+    assert_eq!(number::value(&t.ui, t.by_id("num")), 2.5);
+    assert_eq!(t.ui.get(t.by_id("num"), "step").unwrap(), Value::Float(0.5));
+    assert_eq!(t.ui.get(t.by_id("day"), "value").unwrap(), Value::from("2026-11-28"));
+    assert_eq!(t.ui.get(t.by_id("at"), "value").unwrap(), Value::from("09:30"));
+    assert_eq!(color::to_hex(color::value(&t.ui, t.by_id("col"))), "#3366cc");
+    // the datalist's options are the combo-box's suggestions
+    assert_eq!(kids(&t, "city").iter().filter(|k| *k == "option").count(), 2);
+    // progress: value / max; without a value it runs; a meter from min to max
+    assert_eq!(progress::fraction(&t.ui, t.by_id("p")), 0.3);
+    assert_eq!(t.ui.get(t.by_id("busy"), "indeterminate").unwrap(), Value::Bool(true));
+    assert_eq!(progress::fraction(&t.ui, t.by_id("m")), 0.5);
+    assert_eq!(select::value(&t.ui, t.by_id("sel")), "b");
+    // the form's data has every named field
+    let data = t.ui.form_data(t.by_id("f"));
+    let get = |k: &str| data.iter().find(|d| d.0 == k).map(|d| d.1.as_str()).unwrap_or("-").to_string();
+    assert_eq!([get("n"), get("day"), get("at"), get("col"), get("plan"), get("agree")], ["2.5", "2026-11-28", "09:30", "#3366cc", "b", "on"]);
+    let cb = t.by_id("cb");
+    check::set_checked(&mut t.ui, cb, false).unwrap();
+    assert!(!t.ui.form_data(t.by_id("f")).iter().any(|d| d.0 == "agree"), "an unchecked box sends nothing");
+}
+
+/// `<dialog>` is the dialog widget: open, modal.
+#[test]
+fn a_dialog_element_is_the_dialog_widget() {
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<div>
+  <dialog id="dlg" open modal title="Hello"><p>Are you sure?</p></dialog>
+</div>"#,
+    );
+    assert_eq!(ty(&t, "dlg"), "dialog");
+    t.expect(id("dlg")).visible();
+    assert_eq!(t.ui.modal_scope(), Some(t.by_id("dlg")));
+    t.key(Key::Escape);
+    t.update();
+}

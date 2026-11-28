@@ -61,6 +61,15 @@
 //! [`AppWindow`](crate::AppWindow) has a clock inside; apps with their own
 //! loop keep one per window.
 //!
+//! # Add-ins
+//!
+//! The clock is where the UI's add-ins ([`crate::add_in`], the developer
+//! tools) join a loop of the app's own, with no line for them:
+//! [`FrameClock::event`] takes their events (the events of their own
+//! windows, their shortcuts, keys while one of them has the keyboard),
+//! [`FrameClock::begin`] gives them their turn, and
+//! [`FrameClock::timeout`] wakes the loop for them.
+//!
 //! `RF_FRAME_CLOCK=off` turns the pacing off, for comparing and for
 //! finding problems: a window then draws whenever its loop turns, and a
 //! timer of 8 ms wakes the loop while something animates (the loop that
@@ -137,6 +146,8 @@ pub struct FrameClock {
     /// The last frame's present and its predicted time, for its zone.
     last_way: Option<(Instant, Instant)>,
     stats: FrameStats,
+    /// When the UI's add-ins want their next turn.
+    add_ins_wake: Option<Instant>,
 }
 
 /// The timer of a clock that is off, while something animates.
@@ -160,10 +171,15 @@ impl FrameClock {
     }
 
     /// Give the clock every event of the loop. True for the frame events
-    /// of `window` (`Event::Frame`, `Event::Presented`): the clock used
-    /// it and the app has nothing to do with it. Input events of the
-    /// window are noted for the latency numbers (and are not taken).
+    /// of `window` (`Event::Frame`, `Event::Presented`) and for the events
+    /// that the UI's add-ins take (see the module text): the app has
+    /// nothing to do with it. Input events of the window are noted for
+    /// the latency numbers.
     pub fn event(&mut self, window: pf::WindowId, event: &pf::Event) -> bool {
+        if crate::add_in::claim(Some(window), event) {
+            self.input_at.get_or_insert_with(Instant::now);
+            return true;
+        }
         if event.window() != window {
             return false;
         }
@@ -207,9 +223,11 @@ impl FrameClock {
     /// input that comes meanwhile is handled first.
     ///
     /// Frames that the render thread finished are shown here
-    /// ([`Renderer::finish`]).
+    /// ([`Renderer::finish`]), and the UI's add-ins get their turn, before
+    /// the display is asked (their own windows draw whatever it says).
     pub fn begin(&mut self, window: &mut pf::Window, renderer: &mut Renderer, ui: &mut Ui) -> bool {
         renderer.finish(window);
+        self.add_ins_wake = crate::add_in::frame(ui, window, renderer);
         if renderer.busy() {
             return false; // (the render thread wakes the loop when it is free)
         }
@@ -282,9 +300,10 @@ impl FrameClock {
 
     /// How long the loop may sleep for this clock: `None` (until an
     /// event) except when a timer stands in for the display (see
-    /// [`FrameClock::end`]). Add it to the loop's other timeouts.
+    /// [`FrameClock::end`]) or the UI's add-ins want a turn. Add it to the
+    /// loop's other timeouts.
     pub fn timeout(&self) -> Option<Duration> {
-        self.retry_at.map(|at| at.saturating_duration_since(Instant::now()))
+        [self.retry_at, self.add_ins_wake].into_iter().flatten().min().map(|at| at.saturating_duration_since(Instant::now()))
     }
 
     /// A timeout of the UI (`Ui::next_frame_in`, in seconds) as a timeout

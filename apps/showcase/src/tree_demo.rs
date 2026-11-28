@@ -68,14 +68,8 @@ impl TreeDemo {
     /// Give every tree-view below `root` the demo's model.
     pub fn fill(&mut self, ui: &mut Ui, widgets: &mut Widgets, root: NodeId) {
         self.loads.clear();
-        let ty = ui.context().registry().find(ui.context().intern("tree-view"));
-        let mut stack = vec![root];
-        while let Some(n) = stack.pop() {
-            let Some(node) = ui.context().node(n) else { continue };
-            stack.extend(node.children.iter().copied());
-            if Some(node.ty) == ty {
-                let _ = widgets.set_tree_model(ui, n, model());
-            }
+        for tree in crate::of_type(ui, root, "tree-view") {
+            let _ = widgets.set_tree_model(ui, tree, model());
         }
     }
 

@@ -1,0 +1,5 @@
+/* data-grid paints in code, so its look is the font, color and box of the
+   node, and --grid-* variables (see the skinning guide). The editor over
+   a cell is a node with the class grid-editor. */
+.w-grid .flush { padding: 0; overflow: hidden }
+.w-grid data-grid.orders { width: 460; height: 300; --grid-row-height: 24 }

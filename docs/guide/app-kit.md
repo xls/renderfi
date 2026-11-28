@@ -229,6 +229,7 @@ Rules go in the markup. A `form` checks its fields, CSS shows their state, `fiel
 | `min-length`, `max-length` | `input`, `textarea` | it has at least / at most this many characters (`max-length` does not stop typing) |
 | `pattern` | `input`, `textarea` | the whole text matches the pattern (see below) |
 | `min`, `max` | `input`, `textarea` | the text is a number in this range (written the user's way, `2,5` in German, or with a point) |
+| `step` | `input`, `textarea` | the number is `min` (or 0) plus a whole number of steps (`any` or empty: no step); message `validation.step` (`{step}`) |
 | `min`, `max` as dates (`2026-01-01`) | `date-picker`, `input` | the value is a date (`YYYY-MM-DD`) in this range |
 | `validate` | every field above, and `number-field` | every validator named here (separated by spaces) says so |
 
@@ -291,7 +292,9 @@ The messages come from the language table. English is built in:
 
 ### Submit
 
-`<button on-click="form:submit">` (any node inside the form with the action `form:submit`), and Enter in an input of the form that has no `on-submit` of its own, submit it. Then every field is checked and shows its state. If one is wrong, the first wrong field gets the focus and nothing else happens. If all are right, the app gets the form's `on-submit` action (event `submit`, node: the form).
+`<button on-click="form:submit">` (any node inside the form with the action `form:submit`), and Enter in an input of the form that has no `on-submit` of its own, submit it. Then every field is checked and shows its state. If one is wrong, the first wrong field gets the focus and nothing else happens. If all are right, the app gets the form's `on-submit` action (event `submit`, node: the form, payload: the form's data URL-encoded, `name=Ada&plan=pro`; `ui.form_data(form)` gives the pairs, from each field's `name`).
+
+An HTML page (the [HTML preset](porting-from-the-web.md#forms)) needs no `on-click`: its submit buttons send `form:submit` and its reset buttons `form:reset`. A reset gives every field its first value back, counts them as untouched, and sends the form's `on-reset` action when it has one. HTML's `maxlength`, `minlength` and `type="email"` / `"url"` become `max-length`, `min-length` and a pattern.
 
 ```rust
 // from: crates/renderfi/examples/guide_appkit.rs#form

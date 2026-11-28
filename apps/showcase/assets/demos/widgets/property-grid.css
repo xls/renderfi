@@ -1,0 +1,5 @@
+/* property-grid: prop-search, prop-category, prop-title, prop-body,
+   prop-row (.group, .read-only), prop-label and prop-cells; the editors
+   are the widgets of the other demos. */
+.w-props property-grid.lamp { width: 360; height: 300 }
+.w-props prop-label { color: var(--muted) }

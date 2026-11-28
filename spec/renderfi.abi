@@ -77,6 +77,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_GRID_COLUMN 40
   RF_STRUCTURE_TYPE_PROPERTY_VALUE 41
   RF_STRUCTURE_TYPE_NODE_CREATE_INFO 42
+  RF_STRUCTURE_TYPE_TOOLS_INFO 43
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -856,8 +857,6 @@ enum RfRendererPreference
   RF_RENDERER_PREFERENCE_GPU 1
   RF_RENDERER_PREFERENCE_CPU 2
 flags RfAppFlags
-  RF_APP_PROFILER_BIT 1
-  RF_APP_INSPECTOR_BIT 2
   RF_APP_HEADLESS_BIT 4
 struct RfAppCreateInfo size=72 align=8
   sType offset=0 size=4
@@ -1049,6 +1048,22 @@ enum RfToastKind
   RF_TOAST_ERROR 3
 fn rfShowToast(RfContext, const char*, size_t, RfToastKind, uint32_t, const char*, size_t, const char*, size_t, RfNode*) -> RfResult
 fn rfDismissToast(RfContext, RfNode) -> RfResult
+flags RfToolFlags
+  RF_TOOL_PROFILER_BIT 1
+  RF_TOOL_INSPECTOR_BIT 2
+  RF_TOOL_EDITOR_BIT 4
+enum RfInspectProtocol
+  RF_INSPECT_PROTOCOL_LOCAL_ONLY 0
+  RF_INSPECT_PROTOCOL_OFF 1
+  RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE 2
+struct RfToolsInfo size=40 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  flags offset=16 size=4
+  protocol offset=20 size=4
+  appName offset=24 size=8
+  appNameLength offset=32 size=8
+fn rfInstallTools(RfContext, const RfToolsInfo*) -> RfResult
 fn rfCreateWindow(RfApp, const RfWindowCreateInfo*, RfWindow*) -> RfResult
 fn rfDestroyWindow(RfWindow) -> void
 fn rfGetWindowState(RfWindow, RfWindowState*) -> RfResult

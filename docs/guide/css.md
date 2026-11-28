@@ -1484,11 +1484,20 @@ When a change elsewhere gives the node a new place in its parent (a sibling goes
 - The place is measured in the parent. When the parent moves, its children go with it. A child glides by itself only when its place in the parent changes.
 - A box that had no size before, or has none after (0 wide, 0 high or `display: none`), does not glide. There is nothing to see at its old place.
 - When the node moves again during a glide, the new glide starts from where the node is drawn now. It does not wait for the delay again.
-- When the user asks for less motion (`ui.set_reduced_motion(true)`), nodes jump to their new place.
+- A node that leaves the flow (it becomes `position: absolute` or `fixed`) stays drawn where it was, while the others glide into its space. It never glides back to an old place. It stays there until it comes back into the flow. If it comes back less than its glide time after it left (a quick change back), it glides from where it stays to its new place; else it appears at its new place.
+- When the user asks for less motion (`ui.set_reduced_motion(true)`), nodes jump to their new place. A node that leaves the flow still stays where it was: that is no motion.
 - Hit tests and `ui.layout()` use the new place, also during the glide.
 - `all` does not include `layout`: write it by name. Nodes without it cost nothing.
 
-To let an item leave without a jump, keep its space while it fades, then take the space away after a delay. The others then glide into it. The showcase's "Filtered grid" demo (`apps/showcase/assets/demos/layout/filter.css`) does this.
+To filter a list in one step, as good web galleries do: give the items that leave `position: absolute` (and `pointer-events: none`) with a fade and a shrink. They give up their space at once but stay drawn where they were while they fade, the items that stay glide to their new places at the same time, and the items that come back fade and grow in at their places. A second change before the first one ends starts from what is drawn. The showcase's "Filtered grid" demo (`apps/showcase/assets/demos/layout/filter.css`) does this:
+
+```css
+.card { transition: layout 380ms ease, opacity 260ms ease-out 60ms, transform 260ms ease-out 60ms }
+.grid.red-only .card:not(.red) {
+  position: absolute; opacity: 0; transform: scale(0.6); pointer-events: none;
+  transition: layout 380ms ease, opacity 200ms ease-in, transform 200ms ease-in;
+}
+```
 
 ### Keyframes and animation
 

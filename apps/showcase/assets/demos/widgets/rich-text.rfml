@@ -1,0 +1,14 @@
+<box class="demo w-rich">
+  <text class="hint">A text node holds rich text: span, b, i and code pieces. Any other node in it flows like a word.</text>
+  <box class="widget-card">
+    <text class="para">Text can be <b>bold</b>, <i>italic</i>, <code>code</code>, or a <span class="mark">marked</span> piece with its own <span class="big">size</span> and <span class="accent">colour</span>. A long line wraps at the width of its box, and the pieces wrap with it, like the words of a page.</text>
+  </box>
+  <box class="widget-card">
+    <text class="label">Widgets in the line (an inline-block, as in HTML)</text>
+    <text class="para">Turn shadows <toggle checked label="Shadows"/> on, choose a quality <select class="inline" value="high"><option value="low">Low</option><option value="high">High</option></select> and press <button class="inline" on-click="toast:success"><text>Apply</text></button> when you are done.</text>
+  </box>
+  <box class="widget-card">
+    <text class="label">A link is a span with a class and a cursor</text>
+    <text class="para">Read the <span class="link">guide to widgets</span> and the <span class="link">skinning guide</span>.</text>
+  </box>
+</box>

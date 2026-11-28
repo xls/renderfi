@@ -1,0 +1,6 @@
+/* accordion: accordion-section (.closed), accordion-header,
+   accordion-arrow, accordion-title and accordion-body. The slide is the
+   transition of accordion-body. */
+.w-accordion .top { align-items: flex-start }
+.w-accordion accordion.panel { width: 260 }
+.w-accordion accordion-body { gap: 6 }

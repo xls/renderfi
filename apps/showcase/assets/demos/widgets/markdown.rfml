@@ -1,0 +1,6 @@
+<box class="demo w-markdown">
+  <text class="hint">The document is the text attribute (or a file with src). A change renders again only the blocks that changed.</text>
+  <box class="widget-card page">
+    <markdown class="doc try" text="# Markdown in renderfi&#10;&#10;The **markdown** widget turns a document into *normal nodes*: text with spans, boxes and images. Links are [actions](https://example.com) the app gets.&#10;&#10;- Lists, also nested&#10;- [x] Task lists&#10;- ~~Strikethrough~~ and `inline code`&#10;&#10;&gt; A quote, with a bar at the left.&#10;&#10;| Widget | Kind |&#10;|---|---|&#10;| chart | native |&#10;| markdown | nodes |&#10;&#10;```rust&#10;fn main() { println!(&quot;hello&quot;); }&#10;```&#10;"/>
+  </box>
+</box>

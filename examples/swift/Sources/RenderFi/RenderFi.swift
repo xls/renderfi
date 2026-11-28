@@ -94,6 +94,7 @@ public enum StructureType: Int32 {
     case gridColumn = 40
     case propertyValue = 41
     case nodeCreateInfo = 42
+    case toolsInfo = 43
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -642,9 +643,7 @@ public enum RendererPreference: Int32 {
 public struct AppFlags: OptionSet {
     public let rawValue: UInt32
     public init(rawValue: UInt32) { self.rawValue = rawValue }
-    public static let profiler = AppFlags(rawValue: 1)
-    public static let inspector = AppFlags(rawValue: 2)
-    public static let headless = AppFlags(rawValue: 4)
+    public static let bit = AppFlags(rawValue: 4)
 }
 
 /// What the OS draws behind the clear parts of a transparent window. Each window system has some of them: it gives the closest one it has, or none.
@@ -825,6 +824,29 @@ public enum ToastKind: Int32 {
     public var c: RfToastKind { RfToastKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfToastKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// The developer tools rfInstallTools puts into a context.
+public struct ToolFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let profiler = ToolFlags(rawValue: 1)
+    public static let inspector = ToolFlags(rawValue: 2)
+    public static let editor = ToolFlags(rawValue: 4)
+}
+
+/// When the socket of the inspection protocol (rf-inspect) opens. It lets a client read the UI and click and type in it.
+public enum InspectProtocol: Int32 {
+    /// In a debug build of the library, in debug and editor mode (RF_MODE) or when RF_INSPECT is set. Local only: a socket in a folder only the user can read (TCP on 127.0.0.1 on Windows).
+    case localOnly = 0
+    /// Never.
+    case off = 1
+    /// As LOCAL_ONLY, in a release build too. Only for an app that asks the user first (a command line flag, a setting).
+    case localOnlyInRelease = 2
+    /// The C value, for the C functions.
+    public var c: RfInspectProtocol { RfInspectProtocol(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfInspectProtocol) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// How bad a diagnostic is.
@@ -1308,6 +1330,23 @@ public struct FileDialogInfo {
         self.folder = folder
         self.name = name
         self.acceptLabel = acceptLabel
+    }
+}
+
+/// Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only. (the Swift form of RfToolsInfo: sType is set by the functions that take it)
+public struct ToolsInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The tools. 0: all of them.
+    public var flags: ToolFlags
+    public var `protocol`: InspectProtocol
+    /// The name tools show for the app (rf-inspect list). Empty: the program's file name.
+    public var appName: String
+
+    public init(pNext: UnsafeRawPointer? = nil, flags: ToolFlags = [], `protocol`: InspectProtocol = .localOnly, appName: String = "") {
+        self.pNext = pNext
+        self.flags = flags
+        self.`protocol` = `protocol`
+        self.appName = appName
     }
 }
 
@@ -2317,6 +2356,21 @@ public final class Context {
         return res__
     }
 
+    /// Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.
+    @discardableResult public func installTools(_ pInfo: ToolsInfo) throws -> Int32 {
+        var pInfo_ = RfToolsInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.flags = pInfo.flags.rawValue
+        pInfo_.protocol = pInfo.`protocol`.c
+        let pInfo_appName_ = copyString(pInfo.appName)
+        defer { pInfo_appName_.0.deallocate() }
+        pInfo_.appName = UnsafePointer(pInfo_appName_.0)
+        pInfo_.appNameLength = pInfo_appName_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_TOOLS_INFO
+        let res__ = try check(rfInstallTools(handle, &pInfo_), "rfInstallTools")
+        return res__
+    }
+
     /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
     @discardableResult public func codeEditorRegister() throws -> Int32 {
         let res__ = try check(rfCodeEditorRegister(handle), "rfCodeEditorRegister")
@@ -2770,7 +2824,7 @@ public final class App {
         return pRequest_
     }
 
-    /// For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the profiler), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).
+    /// For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).
     @discardableResult public func pollEvents(_ timeoutNs: UInt64) throws -> Int32 {
         let res__ = try check(rfPollEvents(handle, timeoutNs), "rfPollEvents")
         return res__

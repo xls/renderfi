@@ -42,6 +42,10 @@ mod frame;
 mod kept;
 mod generated;
 mod html;
+mod hook;
+mod html_elements;
+mod html_forms;
+pub use html_forms::{RESET as FORM_RESET, SUBMIT as FORM_SUBMIT, encode_form_data};
 mod input;
 mod layers;
 mod placing;
@@ -70,6 +74,7 @@ pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, 
 pub use image_cache::ImageStats;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
+pub use hook::UiHook;
 pub use data::{DataSender, Row};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, parse_language, placeholders};
@@ -250,6 +255,8 @@ pub struct Ui {
     type_hooks: HashMap<TypeId, TypeHook>,
     /// `RF_MEMORY_LOG`: a memory summary now and then (memory.rs).
     memory_log: Option<Box<memory::MemoryLog>>,
+    /// The host's add-ins (hook.rs).
+    hook: Option<Box<dyn UiHook>>,
 }
 
 /// Code that runs for each new node of a type, at the start of the next
@@ -308,6 +315,7 @@ impl Ui {
             missing_elements: HashMap::new(),
             type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
+            hook: None,
         };
         ui.load_default_fonts();
         ui
@@ -1250,6 +1258,8 @@ mod kept_tests;
 mod glide_tests;
 #[cfg(test)]
 mod html_tests;
+#[cfg(test)]
+mod html_elements_tests;
 #[cfg(test)]
 mod web_tests;
 #[cfg(test)]

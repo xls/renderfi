@@ -16,7 +16,7 @@
 //! (`Input.dispatchMouseEvent`): hover, click and scroll it, or pick an
 //! element with the Pick button. The app must serve the protocol: a debug
 //! build does, a release build only when the app allows it
-//! (`ToolHost::allow_inspection`). The socket is local only.
+//! (`rf_app::tools::Tools::release_protocol`). The socket is local only.
 //!
 //! The program `rf-inspect-ui` (tools/rf-inspect-ui) puts this into a
 //! window; tests drive it headless.

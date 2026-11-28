@@ -1,0 +1,3 @@
+/* node-graph paints in code: --graph-* variables give its colours and
+   sizes, the CSS font its text. */
+.w-graph node-graph.graph { height: 340; border-radius: 8; --graph-node-radius: 8; --graph-wire-width: 2 }
