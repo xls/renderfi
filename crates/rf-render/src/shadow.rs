@@ -53,8 +53,9 @@ pub fn alpha(px: f32, py: f32, rect: [f32; 4], radius: f32, sigma: f32) -> f32 {
         return if inside && !in_corner { 1.0 } else { 0.0 };
     }
     let (low, high) = (y - half.1, y + half.1);
-    let start = (-3.0 * sigma).clamp(low, high);
-    let end = (3.0 * sigma).clamp(low, high);
+    // (max then min, not clamp: a box with a size that is not finite has NaN bounds)
+    let start = (-3.0 * sigma).max(low).min(high);
+    let end = (3.0 * sigma).max(low).min(high);
     let step = (end - start) / 4.0;
     let mut t = start + step * 0.5;
     let mut value = 0.0;

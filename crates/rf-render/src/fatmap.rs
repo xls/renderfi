@@ -30,8 +30,13 @@ pub fn surfaces_created() -> u64 {
 unsafe impl Send for Surface {}
 
 impl Surface {
+    /// The most pixels a surface has on one side.
+    pub const MAX_SIDE: u32 = 32767;
+
+    /// A new surface. Panics for a side of 0 or more than
+    /// [`Surface::MAX_SIDE`]: check a size that comes from outside first.
     pub fn new(width: u32, height: u32) -> Surface {
-        assert!(width > 0 && height > 0 && width <= 32767 && height <= 32767, "surface size out of range");
+        assert!(width > 0 && height > 0 && width <= Self::MAX_SIDE && height <= Self::MAX_SIDE, "surface size out of range");
         unsafe { fm::fm_init() };
         let raw = unsafe { fm::fm_surface_create(width as i32, height as i32, fm::FM_FORMAT_ARGB32) };
         assert!(!raw.is_null(), "out of memory");
@@ -1132,6 +1137,8 @@ impl FatmapRenderer {
                     Cmd::PopTransform => pass.pop(false),
                     // a render target without CPU pixels: only a GPU can show it
                     Cmd::Image { image, .. } if image.pixels.is_empty() => pass.skip_item(),
+                    // an image with a side that no surface can have is not drawn
+                    Cmd::Image { image, .. } if image.width > Surface::MAX_SIDE || image.height > Surface::MAX_SIDE => pass.skip_item(),
                     Cmd::Image { rect, image, opacity } => {
                         let rect = &at(rect);
                         // pixel for pixel on whole pixels: a copy, exact under a clip

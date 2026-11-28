@@ -139,8 +139,11 @@ impl Ui {
     }
 
     /// Update, then render to a new surface (`width x height` logical pixels).
+    /// The surface has at most [`Surface::MAX_SIDE`] pixels on a side: a
+    /// larger picture is cut there.
     pub fn render(&mut self, width: u32, height: u32, scale: f32) -> Surface {
-        let mut s = Surface::new(((width as f32 * scale).round() as u32).max(1), ((height as f32 * scale).round() as u32).max(1));
+        let side = |v: u32| ((v as f32 * scale).round() as u32).clamp(1, Surface::MAX_SIDE);
+        let mut s = Surface::new(side(width), side(height));
         self.render_into(&mut s, scale);
         s
     }
@@ -148,6 +151,9 @@ impl Ui {
     /// Update, render on the CPU, and store the picture as an image file
     /// (a path) or as its bytes (a `&mut Vec<u8>`):
     /// `ui.render_to_image("shot.png", &ImageOptions::new(640, 360))`.
+    /// The picture has `width x height` times the scale pixels (for a
+    /// node: the node's size times the scale), at most
+    /// [`Surface::MAX_SIDE`] (32767) on a side.
     /// Errors: `InvalidInput` for a bad size, scale or node; `Unsupported`
     /// when no encoder writes the format (an unknown extension, or a format
     /// left out of the build); else the error of writing the file.
@@ -170,6 +176,7 @@ impl Ui {
         let surface = match o.node {
             None => {
                 let (w, h) = (((o.width as f32 * o.scale).round() as u32).max(1), ((o.height as f32 * o.scale).round() as u32).max(1));
+                too_large(w, h)?;
                 let mut s = Surface::new(w, h);
                 self.render_with(&mut s, o.scale, Draw::Full(clear));
                 s
@@ -193,7 +200,8 @@ impl Ui {
         self.fill_cpu_targets();
         let r = self.frame.layout(node).map(|l| l.rect).ok_or_else(|| invalid("render_to_image: the node is not in the laid out tree"))?;
         let list = self.node_display_list(node).map_err(|e| invalid(format!("render_to_image: {e}")))?;
-        let size = |v: f32| ((v * o.scale).ceil() as u32).clamp(1, 16384 * 8);
+        let size = |v: f32| ((v * o.scale).ceil() as u32).max(1);
+        too_large(size(r.width), size(r.height))?;
         let mut s = Surface::new(size(r.width), size(r.height));
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
@@ -207,7 +215,8 @@ impl Ui {
         // (a destroyed target has no image any more: nothing to free here)
         for job in std::mem::take(&mut self.target_jobs).into_iter().filter(|j| !j.destroy) {
             let Some(image) = self.images.get(&job.name).filter(|i| i.target_name().is_some()) else { continue };
-            let (width, height) = (image.width.max(1), image.height.max(1));
+            // (`create_target` keeps the size inside what a surface can have)
+            let (width, height) = (image.width.clamp(1, Surface::MAX_SIDE), image.height.clamp(1, Surface::MAX_SIDE));
             let mut surface = Surface::new(width, height);
             renderer.render(&job.list, &self.fonts, &mut surface, job.scale, job.clear);
             let pixels = surface.rows().flat_map(|row| row[..width as usize].iter().copied()).collect();
@@ -216,6 +225,14 @@ impl Ui {
             self.frame.repaint_outside();
         }
     }
+}
+
+/// The error for a picture of `w x h` pixels that no surface can hold.
+fn too_large(w: u32, h: u32) -> std::io::Result<()> {
+    if w > Surface::MAX_SIDE || h > Surface::MAX_SIDE {
+        return Err(invalid(format!("render_to_image: the picture is {w} x {h} pixels; the most is {} on a side (use a smaller size or scale)", Surface::MAX_SIDE)));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
