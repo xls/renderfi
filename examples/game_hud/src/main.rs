@@ -131,8 +131,8 @@ impl rf_app::App for App {
         let (game, Some(r)) = (&mut self.game, &mut self.running) else { return Flow::Exit };
         match &event {
             pf::Event::CloseRequested { .. } => return Flow::Exit,
-            pf::Event::Key { key, pressed: true, .. } => {
-                if !game.key(key) {
+            pf::Event::Key { key, pressed: true, repeat, .. } => {
+                if !game.key(key, *repeat) {
                     return Flow::Exit;
                 }
             }
@@ -266,7 +266,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
                         Shoot(crit) => game.shoot(*crit),
                         Kill(crit) => game.kill(*crit),
                         Damage(amount) => game.damage(*amount),
-                        Key(key) => _ = game.key(key),
+                        Key(key) => _ = game.key(key, false),
                     }
                     next += 1;
                 }
@@ -286,4 +286,39 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rf_app::App as _;
+
+    /// A key behind a flood of pointer motion is handled in the same turn
+    /// of the loop, and the frame of that turn shows it.
+    #[test]
+    fn escape_behind_a_flood_of_motion_pauses_in_one_turn() {
+        let mut platform = pf::Platform::headless();
+        let mut app = App { game: Game::new(), running: None, failed: Rc::new(RefCell::new(None)) };
+        app.init(&mut platform).unwrap();
+        let window = app.running.as_ref().unwrap().window.id();
+        for i in 0..5000 {
+            platform.inject(pf::Event::PointerMoved { window, x: (i % 1000) as f32, y: 300.0 });
+        }
+        let key = |key, repeat| pf::Event::Key { window, key, pressed: true, repeat, mods: pf::Modifiers::default() };
+        platform.inject(key(pf::Key::Escape, false));
+        // one turn, as `rf_app::run` makes it
+        for event in platform.wait_events(Some(Duration::ZERO)) {
+            assert_eq!(app.event(&mut platform, event), Flow::Continue);
+        }
+        assert!(app.game.paused);
+        assert_eq!(app.frame(&mut platform), Flow::Continue);
+        // a held Escape repeats: the game stays paused
+        for _ in 0..5 {
+            platform.inject(key(pf::Key::Escape, true));
+        }
+        for event in platform.wait_events(Some(Duration::ZERO)) {
+            app.event(&mut platform, event);
+        }
+        assert!(app.game.paused);
+    }
 }

@@ -285,6 +285,8 @@ The built-in fonts cover Latin, Greek and Cyrillic. Everything else comes from t
 | letters are typed twice, or shortcuts type text | send `Text` only to a text field (`ui.editing().is_some()`), and shortcuts as `Key` only when no field is edited |
 | a click does not focus | only nodes with `on-click`, `on-key`, `focusable`, or inputs take focus |
 | a hidden dialog closes things | a node with `on-dismiss` gets an action for every outside press even when hidden. Create it when it opens, destroy it when it closes |
+| a window stops taking keys and the mouse, or the system says the app does not respond (Linux) | the loop did not read its connection to the window system: it stopped calling `wait_events`, or a call in the turn blocks. Run with `RF_PLATFORM_LOG=1` and see [Linux: when a window stops taking input](../platforms/linux.md#when-a-window-stops-taking-input) |
+| Escape or Tab opens and closes a menu many times when held | the system repeats a held key (`Event::Key { repeat: true }`); ignore repeats for keys that open or close something |
 
 ## Errors in code
 
