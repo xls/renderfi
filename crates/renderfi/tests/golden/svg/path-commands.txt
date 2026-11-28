@@ -1,0 +1,5 @@
+shape 14 cmds [1 0 0 1 0 0] stroke #ff2266cc 2
+shape 7 cmds [1 0 0 1 0 0] fill #ffcc4422
+--- display list
+path stroke #ff2266cc 2
+path fill #ffcc4422

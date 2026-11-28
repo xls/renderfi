@@ -38,7 +38,7 @@ mod vk;
 
 pub use gpu::Error;
 pub use rf_render::gpu::FrameStats;
-pub use swapchain::SwapchainTarget;
+pub use swapchain::{PresentHook, SwapchainTarget};
 pub use targets::{TargetPass, TargetRenderer};
 
 use gpu::{COLOR_LAYERS, Gpu, HostBuffer, Image, check};
@@ -368,6 +368,11 @@ impl VulkanRenderer {
     /// Each new frame does this itself; call it when no frame follows.
     pub fn collect_gpu_timing(&mut self) {
         self.timing.collect(&self.gpu);
+    }
+
+    /// Wait until the GPU has drawn every frame given to it so far.
+    pub fn wait_idle(&self) {
+        self.gpu.wait_idle();
     }
 
     /// Drop sprites made from fonts (call after fonts were unloaded).

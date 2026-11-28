@@ -215,6 +215,11 @@ impl Font {
     pub fn glyph_count(&self) -> u16 {
         self.info.num_glyphs
     }
+    /// For memory reports: the font's bytes on the heap and mapped from its
+    /// file (see [`FontBytes::memory`]).
+    pub fn memory(&self) -> (usize, usize) {
+        self.data.memory()
+    }
     /// True for CFF-flavoured OpenType ('OTTO'). Outlines come from the `CFF `
     /// table as cubic curves. CFF2 (variable) outlines are not supported.
     pub fn is_cff(&self) -> bool {
@@ -693,6 +698,14 @@ pub struct TextPiece {
 }
 
 impl TextLayout {
+    /// The bytes the layout holds outside itself: glyphs, lines, runs.
+    pub fn heap_bytes(&self) -> usize {
+        fn bytes<T>(v: &Vec<T>) -> usize {
+            v.capacity() * size_of::<T>()
+        }
+        bytes(&self.glyphs) + bytes(&self.lines) + bytes(&self.runs) + bytes(&self.inlines) + bytes(&self.pieces)
+    }
+
     /// This layout with its lines from each piece's `line` on moved by the
     /// piece's offset (`pieces` sorted by `line`): the lines of one text in
     /// several columns. Glyphs, runs, boxes, carets and selections follow;

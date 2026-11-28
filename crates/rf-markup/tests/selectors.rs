@@ -183,7 +183,7 @@ fn errors() {
     assert_eq!(err("[a^b]"), "expected '=' after '^' in the attribute selector");
     assert_eq!(err("[a=b x]"), "expected ']' to close the attribute selector (or the flag 'i' or 's')");
     assert_eq!(err("a + "), "expected a selector after the combinator");
-    assert!(err(":lang(en)").starts_with("the pseudo-class ':lang()' is not supported"));
+    assert!(err(":nth-col(1)").starts_with("the pseudo-class ':nth-col()' is not supported"));
 }
 
 #[test]

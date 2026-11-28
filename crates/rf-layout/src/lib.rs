@@ -280,14 +280,16 @@ pub struct TrackList {
     pub auto: Option<AutoRepeat>,
 }
 
+/// One named area: hashes of `name`, `name-start`, `name-end`; column
+/// lines start..end; row lines start..end.
+pub type GridArea = ([u32; 3], (usize, usize), (usize, usize));
+
 /// `grid-template-areas`: the named areas, as line indices from 0.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GridAreas {
     pub rows: usize,
     pub columns: usize,
-    /// (hashes of `name`, `name-start`, `name-end`; column lines
-    /// start..end; row lines start..end).
-    pub areas: Vec<([u32; 3], (usize, usize), (usize, usize))>,
+    pub areas: Vec<GridArea>,
 }
 
 /// The rarer parts of a grid container: line names, areas and automatic

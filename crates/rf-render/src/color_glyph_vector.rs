@@ -390,13 +390,12 @@ pub(super) fn svg_glyph(font: &Font, glyph: GlyphId, ppem: f32, color: u32, max_
     } else {
         doc
     };
-    let parsed = rf_svg::parse(std::str::from_utf8(doc).ok()?).ok()?;
+    let parsed = rf_svg::parse(std::str::from_utf8(doc).ok()?).ok()?.flat_items();
     // SVG glyph units are font units, y down, from the pen position
     let k = ppem / font.metrics().units_per_em.max(1) as f32;
     let place: Transform = [k, 0.0, 0.0, k, 0.0, 0.0];
     let mut bounds = NO_BOUNDS;
     let items: Vec<_> = parsed
-        .items
         .iter()
         .map(|it| {
             let t = mul(&place, &it.transform);

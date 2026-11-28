@@ -982,10 +982,18 @@ impl Window {
     /// Call right before a GPU frame is shown on [`Window::raw_handle`]
     /// (`rf_app::Renderer` does): the window asks the display to report
     /// that frame (Wayland: the frame callback and the presentation time
-    /// go with the swapchain's commit). [`Window::present`] does this by
-    /// itself.
-    pub fn will_present(&mut self) {
-        self.imp.will_present();
+    /// go with the swapchain's commit). `width x height` is the size of
+    /// the frame's image in device pixels (the swapchain's size).
+    ///
+    /// On Wayland this also says how the compositor shows the image. A
+    /// frame at the window's size now ([`Window::physical_size`]) answers
+    /// the last configure, and the viewport shows it at the window's
+    /// logical size. A frame of another size (drawn before the window
+    /// changed) is shown at its own size and answers nothing: the
+    /// compositor never stretches it to the new size.
+    /// [`Window::present`] does this by itself.
+    pub fn will_present(&mut self, width: u32, height: u32) {
+        self.imp.will_present(width, height);
     }
     /// The number of frames the window was told about so far
     /// ([`Window::will_present`], [`Window::present`]), on window systems

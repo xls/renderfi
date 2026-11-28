@@ -207,6 +207,11 @@ impl State {
             return;
         }
         (w.width, w.height) = (width, height);
+        // a new size shows at once, as on every real backend: the frame
+        // at the new size does not wait for the display's next frame
+        if let Some(c) = &mut w.clock {
+            c.reset();
+        }
         let scale = w.scale;
         self.events.push_back(Event::Resized { window: id, width, height, scale });
     }
@@ -587,7 +592,7 @@ impl WindowImpl for HeadlessWindow {
         clock.request(v.now()).map(|t| v.stamp(t))
     }
 
-    fn will_present(&mut self) {
+    fn will_present(&mut self, _width: u32, _height: u32) {
         self.state.borrow_mut().presented(self.id);
     }
 

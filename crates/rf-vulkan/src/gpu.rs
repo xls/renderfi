@@ -5,6 +5,7 @@
 use crate::loader::Library;
 use crate::vk::*;
 use std::ffi::{CStr, c_char, c_void};
+use rf_util::mem::Counter;
 use std::ptr::{null, null_mut};
 
 #[derive(Debug)]
@@ -82,6 +83,11 @@ unsafe extern "system" fn debug_callback(
     0
 }
 
+/// GPU memory of this process's Vulkan buffers and images (swapchain
+/// images belong to the driver and are not in it).
+static BUFFERS: Counter = Counter::new("gpu/vulkan/buffers");
+static IMAGES: Counter = Counter::new("gpu/vulkan/images");
+
 /// A buffer in host-visible memory that stays mapped.
 pub struct HostBuffer {
     pub buffer: VkBuffer,
@@ -147,10 +153,18 @@ pub struct Gpu {
     pub xlib_fns: Option<XlibSurfaceFunctions>,
     pub win32_fns: Option<Win32SurfaceFunctions>,
     pub swapchain_fns: Option<SwapchainFunctions>,
+    /// VK_KHR_get_surface_capabilities2 (with VK_EXT_surface_maintenance1).
+    pub surface_caps2_fns: Option<SurfaceCapabilities2Functions>,
+    /// Swapchains can say how an image of another size than the window is
+    /// shown (VK_EXT_swapchain_maintenance1): see `swapchain.rs`.
+    pub present_scaling: bool,
     pub calibrated_fns: Option<CalibratedTimestampFunctions>,
     debug_fns: Option<DebugUtilsFunctions>,
     messenger: VkDebugUtilsMessengerEXT,
     memory: VkPhysicalDeviceMemoryProperties,
+    /// The size and counter of every memory block made here, for the
+    /// memory counters (`gpu/vulkan/...`).
+    blocks: std::sync::Mutex<std::collections::HashMap<VkDeviceMemory, (usize, &'static Counter)>>,
     // closed last: every function pointer above points into it
     _library: Library,
 }
@@ -184,6 +198,13 @@ impl Gpu {
         let wanted =
             [VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME];
         let mut extensions: Vec<&CStr> = wanted.into_iter().filter(|name| has(&available, name)).collect();
+        // How an image of the old size is shown while the window grows
+        // (present scaling, see swapchain.rs): needs both of these.
+        let surface_maintenance =
+            [VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME].into_iter().find(|name| has(&available, name));
+        if let Some(name) = surface_maintenance.filter(|_| has(&available, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) {
+            extensions.extend([VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME, name]);
+        }
 
         const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
         let layers = enumerate("vkEnumerateInstanceLayerProperties", |n, p| unsafe { (global.vkEnumerateInstanceLayerProperties)(n, p) })?;
@@ -229,10 +250,15 @@ impl Gpu {
             xlib_fns: enabled(VK_KHR_XLIB_SURFACE_EXTENSION_NAME).then(|| XlibSurfaceFunctions::load(load_instance).ok()).flatten(),
             win32_fns: enabled(VK_KHR_WIN32_SURFACE_EXTENSION_NAME).then(|| Win32SurfaceFunctions::load(load_instance).ok()).flatten(),
             swapchain_fns: None,
+            surface_caps2_fns: enabled(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)
+                .then(|| SurfaceCapabilities2Functions::load(load_instance).ok())
+                .flatten(),
+            present_scaling: false,
             calibrated_fns: None,
             debug_fns: validation.then(|| DebugUtilsFunctions::load(load_instance).ok()).flatten(),
             messenger: VK_NULL_HANDLE,
             memory: Default::default(),
+            blocks: Default::default(),
             _library: library,
         };
         if let Some(debug) = &gpu.debug_fns {
@@ -288,11 +314,25 @@ impl Gpu {
         let swapchain = gpu.surface_fns.is_some() && has(&device_extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         // to map GPU timestamps to the CPU clock (timing.rs)
         let calibrated = has(&device_extensions, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
-        let wanted = [(swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME), (calibrated, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)];
+        // present scaling: the device extension, its feature, and the
+        // surface extensions of the instance
+        let swapchain_maintenance = [VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME]
+            .into_iter()
+            .find(|name| has(&device_extensions, name))
+            .filter(|_| swapchain)
+            .filter(|_| gpu.has_swapchain_maintenance(physical_device));
+        let mut wanted = vec![(swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME), (calibrated, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)];
+        if let Some(name) = swapchain_maintenance {
+            wanted.push((true, name));
+        }
         let device_extension_names: Vec<*const c_char> = wanted.iter().filter(|(on, _)| *on).map(|(_, name)| name.as_ptr()).collect();
         let priority = 1.0f32;
         let queue_info = VkDeviceQueueCreateInfo { queueFamilyIndex: queue_family, queueCount: 1, pQueuePriorities: &priority, ..Default::default() };
-        let features = VkPhysicalDeviceDynamicRenderingFeatures { dynamicRendering: 1, ..Default::default() };
+        let mut maintenance = VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT { swapchainMaintenance1: 1, ..Default::default() };
+        let mut features = VkPhysicalDeviceDynamicRenderingFeatures { dynamicRendering: 1, ..Default::default() };
+        if swapchain_maintenance.is_some() {
+            features.pNext = &mut maintenance as *mut _ as *mut c_void;
+        }
         // dual-source blending (for LCD text) when the GPU has it
         let mut supported = VkPhysicalDeviceFeatures::default();
         unsafe { (f.vkGetPhysicalDeviceFeatures)(physical_device, &mut supported) };
@@ -313,9 +353,20 @@ impl Gpu {
         let load_device = |name: &CStr| unsafe { (f.vkGetDeviceProcAddr)(device, name.as_ptr()) };
         gpu.fns = DeviceFunctions::load(load_device).map_err(Error::MissingFunction)?;
         gpu.swapchain_fns = swapchain.then(|| SwapchainFunctions::load(load_device).ok()).flatten();
+        gpu.present_scaling = swapchain_maintenance.is_some();
         gpu.calibrated_fns = calibrated.then(|| CalibratedTimestampFunctions::load(load_instance).ok()).flatten();
         unsafe { (gpu.fns.vkGetDeviceQueue)(device, queue_family, 0, &mut gpu.queue) };
         Ok(gpu)
+    }
+
+    /// The GPU has the `swapchainMaintenance1` feature, and the instance
+    /// the surface extensions it needs (present scaling, see swapchain.rs).
+    fn has_swapchain_maintenance(&self, physical_device: VkPhysicalDevice) -> bool {
+        let Some(fns) = &self.surface_caps2_fns else { return false };
+        let mut maintenance = VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT::default();
+        let mut features = VkPhysicalDeviceFeatures2 { pNext: &mut maintenance as *mut _ as *mut c_void, ..Default::default() };
+        unsafe { (fns.vkGetPhysicalDeviceFeatures2)(physical_device, &mut features) };
+        maintenance.swapchainMaintenance1 != 0
     }
 
     /// Wait until the GPU has finished all submitted work.
@@ -328,7 +379,7 @@ impl Gpu {
     }
 
     /// Allocate memory with `flags` (or, when no such type exists, with `fallback` flags).
-    fn allocate(&self, req: &VkMemoryRequirements, flags: VkFlags, fallback: VkFlags) -> Result<VkDeviceMemory, Error> {
+    fn allocate(&self, req: &VkMemoryRequirements, flags: VkFlags, fallback: VkFlags, counter: &'static Counter) -> Result<VkDeviceMemory, Error> {
         let index = self
             .memory_type(req.memoryTypeBits, flags)
             .or_else(|| self.memory_type(req.memoryTypeBits, fallback))
@@ -336,7 +387,20 @@ impl Gpu {
         let info = VkMemoryAllocateInfo { allocationSize: req.size, memoryTypeIndex: index, ..Default::default() };
         let mut memory = VK_NULL_HANDLE;
         check("vkAllocateMemory", unsafe { (self.fns.vkAllocateMemory)(self.device, &info, null(), &mut memory) })?;
+        counter.add(req.size as usize);
+        self.blocks.lock().unwrap_or_else(|e| e.into_inner()).insert(memory, (req.size as usize, counter));
         Ok(memory)
+    }
+
+    /// Free a block made by `allocate` (a null handle does nothing).
+    fn free(&self, memory: VkDeviceMemory) {
+        if memory == VK_NULL_HANDLE {
+            return;
+        }
+        if let Some((size, counter)) = self.blocks.lock().unwrap_or_else(|e| e.into_inner()).remove(&memory) {
+            counter.sub(size);
+        }
+        unsafe { (self.fns.vkFreeMemory)(self.device, memory, null()) };
     }
 
     /// A mapped buffer the CPU writes (uploads) or reads (`read_back`: prefers
@@ -351,7 +415,7 @@ impl Gpu {
             unsafe { (f.vkGetBufferMemoryRequirements)(self.device, b.buffer, &mut req) };
             let visible = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
             let cached = if read_back { VK_MEMORY_PROPERTY_HOST_CACHED_BIT } else { 0 };
-            b.memory = self.allocate(&req, visible | cached, visible)?;
+            b.memory = self.allocate(&req, visible | cached, visible, &BUFFERS)?;
             check("vkBindBufferMemory", unsafe { (f.vkBindBufferMemory)(self.device, b.buffer, b.memory, 0) })?;
             let mut ptr = null_mut();
             check("vkMapMemory", unsafe { (f.vkMapMemory)(self.device, b.memory, 0, size as u64, 0, &mut ptr) })?;
@@ -384,8 +448,8 @@ impl Gpu {
         // destroying a null handle is allowed and does nothing
         unsafe {
             (self.fns.vkDestroyBuffer)(self.device, b.buffer, null());
-            (self.fns.vkFreeMemory)(self.device, b.memory, null());
         }
+        self.free(b.memory);
         *b = HostBuffer::EMPTY;
     }
 
@@ -442,7 +506,7 @@ impl Gpu {
             check("vkCreateImage", unsafe { (f.vkCreateImage)(self.device, &info, null(), &mut img.image) })?;
             let mut req = VkMemoryRequirements::default();
             unsafe { (f.vkGetImageMemoryRequirements)(self.device, img.image, &mut req) };
-            img.memory = self.allocate(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)?;
+            img.memory = self.allocate(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, &IMAGES)?;
             check("vkBindImageMemory", unsafe { (f.vkBindImageMemory)(self.device, img.image, img.memory, 0) })?;
             img.view = self.create_view(img.image, format, VkImageSubresourceRange { aspectMask: aspect, ..COLOR_RANGE })?;
             Ok(())
@@ -460,8 +524,8 @@ impl Gpu {
         unsafe {
             (self.fns.vkDestroyImageView)(self.device, img.view, null());
             (self.fns.vkDestroyImage)(self.device, img.image, null());
-            (self.fns.vkFreeMemory)(self.device, img.memory, null());
         }
+        self.free(img.memory);
     }
 
     /// True when `format` can be a depth attachment.

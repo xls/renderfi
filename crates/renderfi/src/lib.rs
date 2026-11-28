@@ -28,6 +28,7 @@ mod cpu_render;
 mod component;
 mod custom;
 mod data;
+mod declarations;
 mod clipboard;
 mod deco;
 mod edit;
@@ -46,6 +47,7 @@ mod placing;
 mod space3d;
 mod inspect;
 mod lang;
+mod image_cache;
 mod images;
 pub mod locale;
 mod markup;
@@ -58,14 +60,17 @@ pub mod scrollbar;
 pub mod schema;
 mod targets;
 mod vectors;
+mod memory;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
-pub use animate::Easing;
+pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
+pub use image_cache::ImageStats;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
+pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, parse_language, placeholders};
 pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
@@ -87,6 +92,10 @@ pub use material::Material;
 pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState, Picked};
 /// The clock: `Instant` that also works in a browser.
 pub use rf_util::time;
+/// Memory accounting: counters, usage, snapshots and diffs (see `Ui::memory_usage`).
+pub use rf_util::mem;
+/// The log hook: tools listen, the app and the library write lines (`log_info!` ...).
+pub use rf_util::{log, log_debug, log_error, log_info, log_warn};
 #[cfg(not(target_arch = "wasm32"))]
 pub use rf_render::FatmapRenderer;
 pub use rf_render::{Cmd, DisplayList, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
@@ -204,6 +213,9 @@ pub struct Ui {
     started: rf_util::time::Instant,
     /// The time of the frame being made, on the UI clock (`set_present_time`).
     present_time: f64,
+    /// The animation clock once a tool slowed it down, paused or moved it
+    /// (animate.rs); `None`: animations run on the UI clock.
+    anim_clock: Option<animate::TimeScale>,
     /// `paint_state` of the last rendered frame.
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// Native widget types and instances (native.rs).
@@ -224,6 +236,8 @@ pub struct Ui {
     generated: generated::GeneratedNodes,
     /// Why some element types are not there, by tag (markup.rs).
     missing_elements: HashMap<Box<str>, Box<str>>,
+    /// `RF_MEMORY_LOG`: a memory summary now and then (memory.rs).
+    memory_log: Option<Box<memory::MemoryLog>>,
 }
 
 impl Ui {
@@ -265,6 +279,7 @@ impl Ui {
             fixed_time: None,
             started: rf_util::time::Instant::now(),
             present_time: 0.0,
+            anim_clock: None,
             rendered: None,
             native: Default::default(),
             schemas: Default::default(),
@@ -275,6 +290,7 @@ impl Ui {
             html: None,
             generated: Default::default(),
             missing_elements: HashMap::new(),
+            memory_log: memory::MemoryLog::from_env(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -388,53 +404,21 @@ impl Ui {
     /// These are set on the node itself, so they beat stylesheet rules
     /// (like an inline `style` attribute).
     pub fn set_style(&mut self, node: NodeId, decls: &str) -> Result<(), Error> {
-        for decl in decls.split(';') {
-            let decl = decl.trim();
-            if decl.is_empty() {
-                continue;
-            }
-            let (k, v) = decl.split_once(':').ok_or(Error::InvalidArgument("expected `name: value`"))?;
-            self.set_declaration(node, k.trim(), v.trim())?;
-        }
-        Ok(())
+        let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, decls).map_err(|e| e.error)?;
+        self.apply_plan(node, plan)
     }
 
     /// Set one CSS declaration on the node, the way a stylesheet reads it:
     /// a property, or one of the web's shorthands (`flex: 1`, `margin: 0
     /// auto`, `inset: 0`), which sets its longhands.
     pub fn set_declaration(&mut self, node: NodeId, k: &str, v: &str) -> Result<(), Error> {
-        match self.ctx.set(node, k, v) {
-            // the last one wins: a shorthand takes its sides back
-            Ok(()) => {
-                for side in rf_markup::family_longhands(k) {
-                    if let Some(side) = self.ctx.lookup_atom(side)
-                        && self.ctx.get_set(node, side).is_some()
-                    {
-                        self.ctx.set(node, side, Value::Null)?;
-                    }
-                }
-                Ok(())
-            }
-            // the web's shorthands (`flex: 1`, `margin: 0 auto`) and
-            // value names (`font-weight: 600`): their longhands
-            Err(e) => {
-                let mut result = Ok(());
-                let mut any = false;
-                // initial, unset and revert take the node's own value away
-                // (inherit needs a stylesheet rule)
-                if ["initial", "unset", "revert"].iter().any(|w| v.eq_ignore_ascii_case(w)) && !matches!(e, Error::UnknownProperty) {
-                    return self.ctx.set(node, k, Value::Null);
-                }
-                let expanded = rf_markup::expand_shorthand(&k.to_ascii_lowercase(), v, &mut |name, value| {
-                    any = true;
-                    if result.is_ok() {
-                        // (a part can be a shorthand again: `border-width` of `border`)
-                        result = self.set_declaration(node, name, &value);
-                    }
-                });
-                if expanded == rf_markup::Expanded::Yes && any { result } else { Err(e) }
-            }
-        }
+        let mut plan = Vec::new();
+        plan_declaration(&NodeDecls { ctx: &self.ctx, node }, k, v, &mut plan)?;
+        self.apply_plan(node, plan)
+    }
+
+    fn apply_plan(&mut self, node: NodeId, plan: Vec<(Atom, Value)>) -> Result<(), Error> {
+        plan.into_iter().try_for_each(|(prop, value)| self.ctx.set(node, prop, value))
     }
 
     /// Make `child` the last child of `parent`. The child of a component
@@ -741,13 +725,42 @@ impl Ui {
             Some(old) => old.next(width, height, pixels),
             None => rf_render::Image::new(width, height, pixels),
         };
-        let size_changed = self.images.get(name).is_none_or(|o| (o.width, o.height) != (width, height));
+        let size_changed = self.images.get(name).is_none_or(|o| o.natural_size() != (width, height));
         self.images.insert(name.to_string(), std::sync::Arc::new(img));
         if size_changed {
             self.frame.invalidate(); // the natural size may change the layout
         } else {
             self.frame.repaint_outside();
         }
+    }
+
+    /// Put pixels that stand for a picture of size `natural` under a name
+    /// (the image cache: a copy at the size it is shown at, or a preview).
+    /// A new picture, or one of a new natural size, lays out only the nodes
+    /// that show it; new pixels of the same picture only repaint.
+    pub(crate) fn store_sized(&mut self, name: &str, width: u32, height: u32, pixels: Vec<u32>, natural: (u32, u32)) {
+        let old = self.images.get(name);
+        let fresh = old.is_none_or(|o| o.natural_size() != natural);
+        let img = match old {
+            Some(old) => old.next(width, height, pixels),
+            None => rf_render::Image::new(width, height, pixels),
+        };
+        self.images.insert(name.to_string(), std::sync::Arc::new(img.with_natural_size(natural.0, natural.1)));
+        if fresh {
+            for n in self.nodes_showing(name) {
+                self.frame.invalidate_layout_of(n);
+            }
+        }
+        self.frame.repaint_outside();
+    }
+
+    /// The `image` nodes whose `src` is `name`.
+    fn nodes_showing(&self, name: &str) -> Vec<NodeId> {
+        if let Some(nodes) = self.image_load_nodes(name) {
+            return nodes;
+        }
+        let src = |n: NodeId| self.ctx.get_set(n, atoms::SRC).and_then(Value::as_str) == Some(name);
+        self.frame.image_nodes.iter().copied().filter(|&n| src(n)).collect()
     }
 
     /// Set or replace the drawing shown by `<canvas src="name"/>`. Only a
@@ -773,6 +786,13 @@ impl Ui {
     /// The size of the image `name` (set, or loaded and applied), if there
     /// is one. An app can wait for an async load with it.
     pub fn image_size(&self, name: &str) -> Option<(u32, u32)> {
+        self.images.get(name).map(|i| i.natural_size())
+    }
+
+    /// The size of the pixels kept for image `name`. Smaller than
+    /// [`Ui::image_size`] when the image cache keeps a copy at the size the
+    /// picture is shown at, or only a preview of a dropped picture.
+    pub fn image_pixel_size(&self, name: &str) -> Option<(u32, u32)> {
         self.images.get(name).map(|i| (i.width, i.height))
     }
 
@@ -789,6 +809,9 @@ impl Ui {
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
         rf_trace::zone!("ui.update");
         let _start = rf_trace::startup::span("ui update");
+        if self.memory_log.is_some() {
+            self.memory_log_tick();
+        }
         rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();
@@ -813,7 +836,7 @@ impl Ui {
             language: self.languages.active_table(),
             vectors: &self.vectors,
             images: &self.images,
-            now: self.now(),
+            now: self.animation_time(),
             keyframes: &self.keyframes,
             ime: self.input.edit.map(|e| (e.node, e.caret, self.input.preedit.as_str())),
             native: self.native.get_mut().active().then_some(&self.native),
@@ -831,6 +854,8 @@ impl Ui {
         if !self.frame.missing.is_empty() && self.assets_after_update() {
             return self.update(width, height);
         }
+        // pictures from asset files: sizes, decode order, memory (image_cache.rs)
+        self.image_cache_pass(&stats);
         // virtual lists follow the scroll position: build what came into view
         if self.sync_virtual() {
             return self.update(width, height);
@@ -897,7 +922,8 @@ impl Ui {
     /// True while a transition runs, a scroll container moves by itself
     /// (scroll.rs) or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
-        self.frame.is_animating() || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling()
+        // (a clock a tool paused moves nothing: the loop may sleep)
+        (self.frame.is_animating() && !self.anim_clock.is_some_and(|c| c.paused())) || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling()
     }
 
     /// Layout of a node from the last update (absolute border box, not
@@ -1144,3 +1170,18 @@ mod rtl_tests;
 mod component_tests;
 #[cfg(test)]
 mod clipboard_tests;
+
+/// The declarations of a node that exists: its type tells what it takes.
+struct NodeDecls<'a> {
+    ctx: &'a rf_core::Context,
+    node: NodeId,
+}
+
+impl DeclTarget for NodeDecls<'_> {
+    fn property(&self, name: &str) -> Option<Atom> {
+        self.ctx.lookup_atom(name)
+    }
+    fn takes(&self, prop: Atom, value: &Value) -> Result<(), Error> {
+        self.ctx.convert(self.node, prop, value).map(drop)
+    }
+}

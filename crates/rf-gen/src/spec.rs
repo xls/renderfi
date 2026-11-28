@@ -451,6 +451,7 @@ fn parse_int(s: &str) -> Option<i64> {
 pub fn validate(spec: &Spec) -> Result<(), String> {
     let mut known: HashSet<String> = PRIMITIVES.iter().map(|s| s.to_string()).collect();
     let mut structs: HashSet<String> = HashSet::new();
+    let mut callbacks: HashSet<String> = HashSet::new();
     let mut enum_values: HashSet<String> = HashSet::new();
     let mut names: HashMap<String, ()> = HashMap::new();
     // node type -> its property names, inherited ones included
@@ -506,6 +507,16 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                         return Err(format!(" {}.{}: void field", s.name, f.name));
                     }
                 }
+                // a string field is followed by its length (`name` + `nameLength`), so
+                // generators can pair them without reading docs; NUL-terminated text says so
+                for (i, f) in s.fields.iter().enumerate() {
+                    if f.ty.base == "char" && f.ty.ptr == 1 && !f.doc.contains("NUL terminated") {
+                        let want = format!("{}Length", f.name);
+                        if s.fields.get(i + 1).is_none_or(|n| n.name != want || n.ty.base != "size_t") {
+                            return Err(format!(" {}.{}: a string field is followed by size_t {want} (or its doc says NUL terminated)", s.name, f.name));
+                        }
+                    }
+                }
                 for f in &s.fields {
                     if let Some(l) = &f.len
                         && (f.ty.ptr == 0 || !s.fields.iter().any(|g| &g.name == l)) {
@@ -548,17 +559,36 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                     if p.dir != Dir::In && p.ty.ptr == 0 {
                         return Err(format!(" {}({}): out parameters must be pointers", f.name, p.name));
                     }
+                    // len= names the count parameter, or gives a fixed count (`len=6`)
                     if let Some(l) = &p.len
-                        && !pnames.contains(l.as_str()) {
+                        && !pnames.contains(l.as_str())
+                        && l.parse::<u32>().is_err() {
                             return Err(format!(" {}({}): len refers to unknown parameter {l}", f.name, p.name));
                         }
                     if p.ty.base == "char" && p.ty.ptr == 1 && p.dir == Dir::In && p.len.is_none() {
                         return Err(format!(" {}({}): strings are pointer + length (add len=)", f.name, p.name));
                     }
+                    // a returned string names its length too
+                    if p.ty.base == "char" && p.ty.ptr == 2 && p.dir == Dir::Out && p.len.is_none() {
+                        return Err(format!(" {}({}): a returned string names its length (add len=)", f.name, p.name));
+                    }
+                }
+                // a callback parameter is followed by the user data it gets back (or
+                // shares the one of an earlier callback), so a binding can route the
+                // call to a closure of its language
+                if !callback {
+                    let user_data = |p: &Param| p.ty.base == "void" && p.ty.ptr == 1 && p.name.to_lowercase().ends_with("userdata");
+                    for (i, p) in f.params.iter().enumerate() {
+                        let is_callback = callbacks.contains(&p.ty.base) && p.ty.ptr == 0;
+                        if is_callback && !f.params.get(i + 1).is_some_and(user_data) && !f.params[..i].iter().any(user_data) {
+                            return Err(format!(" {}({}): a callback is followed by its void* userData", f.name, p.name));
+                        }
+                    }
                 }
                 if callback {
                     // usable as a struct field from here on
                     known.insert(f.name.clone());
+                    callbacks.insert(f.name.clone());
                 }
             }
             Item::Type(t) => {

@@ -76,7 +76,9 @@ impl WindowUi for CtxUi {
     fn timeout(&self) -> Option<Duration> {
         // SAFETY: owner thread.
         let widgets = unsafe { &*self.ctx().widgets.get() };
-        let at = widgets.as_ref()?.wake_at()?;
+        // tooltips and toasts of the widgets, and the timers (rfSetTimer)
+        let widget_wake = widgets.as_ref().and_then(|w| w.wake_at());
+        let at = [widget_wake, crate::owner::plugins(self.ctx()).next_timer()].into_iter().flatten().min_by(f64::total_cmp)?;
         Some(Duration::from_secs_f64((at - self.ui().now()).max(0.0)))
     }
 }
@@ -172,6 +174,20 @@ pub(crate) struct CWindow {
     files_offered: bool,
     /// The window (not a node) takes the drag: a drop is a FILE_DROP.
     file_drag: bool,
+}
+
+/// Run `f` with the GPU render targets of the window that shows `c`. None
+/// when no window shows it, its renderer is the CPU one, or the app is
+/// busy (handing out events or drawing). Owner thread only.
+pub(crate) fn with_targets<R>(c: &CContext, f: impl FnOnce(&mut rf_app::Targets) -> R) -> Option<R> {
+    // SAFETY: a window clears this pointer before it goes away.
+    let w = unsafe { c.window.get().as_mut() }?;
+    // SAFETY: the window's app lives longer than the window.
+    if unsafe { (*w.app).busy.get() } {
+        return None;
+    }
+    let mut targets = w.win.as_mut()?.renderer.targets()?;
+    Some(f(&mut targets))
 }
 
 /// The app of an app handle: owner thread, not busy.
@@ -331,7 +347,12 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
         }
         let enable = |ui: &mut Ui| -> Result<rf_widgets::Widgets, renderfi::Error> {
             rf_widgets::register(ui)?;
-            ui.set_stylesheet("widgets", rf_widgets::STYLE).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;
+            // docking (rfDockAttach) and the node editor: their types too
+            rf_widgets::dock::register(ui)?;
+            rf_widgets::nodegraph::register(ui)?;
+            // the look Rust apps get: the default look and the default skin
+            // (theme colors, the dock's tabs, handles and drag preview)
+            rf_widgets::skin::set(ui, rf_widgets::skin::Skin::Default).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;
             // the code editor too, unless rfCodeEditorRegister made it already
             #[cfg(feature = "code-editor")]
             if c.remote.find_type(c.remote.intern("code-editor")).is_none() {
@@ -346,6 +367,83 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
             }
             Err(e) => fail(crate::err(&e), format!("rfEnableWidgets: {e}")),
         }
+    })
+}
+
+/// The UI of a context whose widgets are on, or the error to return.
+#[cfg(feature = "widgets")]
+unsafe fn widgets_ui<'a>(context: RfContext, what: &str) -> Result<&'a mut Ui, RfResult> {
+    let (c, ui) = unsafe { crate::owner_ui(context) }?;
+    if unsafe { &*c.widgets.get() }.is_none() {
+        return Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{what}: call rfEnableWidgets first")));
+    }
+    Ok(ui)
+}
+
+#[cfg(feature = "widgets")]
+fn skin_result(what: &str, r: Result<(), Vec<renderfi::Diagnostic>>) -> RfResult {
+    match r {
+        Ok(()) => RF_SUCCESS,
+        Err(problems) => {
+            let text: Vec<String> = problems.iter().map(|p| p.to_string()).collect();
+            fail(RF_ERROR_PARSE, format!("{what}: {}", text.join("; ")))
+        }
+    }
+}
+
+#[cfg(feature = "widgets")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSkin(context: RfContext, skin: RfSkin) -> RfResult {
+    use rf_widgets::skin::Skin;
+    guard(|| {
+        let ui = match unsafe { widgets_ui(context, "rfSetSkin") } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let skin = match skin {
+            RF_SKIN_DEFAULT => Skin::Default,
+            RF_SKIN_HARBOR => Skin::Harbor,
+            RF_SKIN_MONO => Skin::Mono,
+            RF_SKIN_SLATE => Skin::Slate,
+            RF_SKIN_PLATFORM => Skin::platform(),
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkin: unknown skin"),
+        };
+        skin_result("rfSetSkin", rf_widgets::skin::set(ui, skin))
+    })
+}
+
+#[cfg(feature = "widgets")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSkinCss(context: RfContext, css: *const c_char, cssLength: usize) -> RfResult {
+    guard(|| {
+        let ui = match unsafe { widgets_ui(context, "rfSetSkinCss") } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(css) = (unsafe { crate::str_arg(css, cssLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        skin_result("rfSetSkinCss", rf_widgets::skin::set_css(ui, css))
+    })
+}
+
+#[cfg(feature = "widgets")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetColorScheme(context: RfContext, scheme: RfColorScheme) -> RfResult {
+    use rf_widgets::skin::Scheme;
+    guard(|| {
+        let ui = match unsafe { widgets_ui(context, "rfSetColorScheme") } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let scheme = match scheme {
+            RF_COLOR_SCHEME_DARK => Scheme::Dark,
+            RF_COLOR_SCHEME_LIGHT => Scheme::Light,
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetColorScheme: unknown scheme"),
+        };
+        if ui.context().root().is_none() {
+            return RF_EMPTY;
+        }
+        rf_widgets::skin::set_scheme(ui, scheme);
+        RF_SUCCESS
     })
 }
 

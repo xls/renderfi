@@ -52,6 +52,7 @@ rf-render       display list → backend
 ───────────────────────────────────────────────────────────────────────────
 rf-platform (optional)  windows, input, IME, per OS
 rf-access (optional)    screen reader bridges (AT-SPI2 on Linux), on rf-dbus
+rf-audio (optional)     devices, a real-time mixer graph, meters, decoders (docs/audio.md); uses no renderfi crate
 rf-testkit (tests)      headless UI test driver: locators, input, waits, goldens
 rf-inspect (tools)      the inspection and automation protocol: agent, socket server, client
 rf-tool, rf-inspector   what tools in an app share; the inspector panel (rf-profiler is the other tool)

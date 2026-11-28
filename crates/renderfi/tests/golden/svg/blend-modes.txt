@@ -1,0 +1,11 @@
+shape 5 cmds [1 0 0 1 0 0] fill #ff44aa88
+group [4 12 24 24] opacity 1 Multiply
+  shape 6 cmds [1 0 0 1 0 0] fill #ffee3333
+group [20 12 24 24] opacity 1 Screen
+  shape 6 cmds [1 0 0 1 0 0] fill #ff3333ee
+--- display list
+path fill #ff44aa88
+layer opacity 1 Multiply
+  path fill #ffee3333
+layer opacity 1 Screen
+  path fill #ff3333ee

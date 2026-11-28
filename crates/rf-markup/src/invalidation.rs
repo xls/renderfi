@@ -524,6 +524,7 @@ impl Sets {
                     | PseudoClass::Invalid
                     | PseudoClass::UserInvalid
                     | PseudoClass::Loading
+                    | PseudoClass::Broken
                     | PseudoClass::PlaceholderShown => {}
                 }
             }

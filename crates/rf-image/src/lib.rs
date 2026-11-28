@@ -77,6 +77,7 @@ mod provider;
 mod psd;
 #[cfg(feature = "qoi")]
 mod qoi;
+pub mod resize;
 #[cfg(feature = "dds")]
 mod texture;
 #[cfg(feature = "tga")]
@@ -101,6 +102,8 @@ pub use provider::{
 pub mod encoders {
     #[cfg(feature = "bmp")]
     pub use crate::bmp::BmpEncoder;
+    #[cfg(feature = "jpeg")]
+    pub use crate::jpeg::JpegEncoder;
 }
 
 /// The built-in decoders, one value per format.

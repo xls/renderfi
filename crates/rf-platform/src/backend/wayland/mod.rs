@@ -16,7 +16,13 @@
 //! With `wp_viewporter` the buffer scale stays 1 and the viewport maps any
 //! buffer to the logical size. The scale comes from `wp_fractional_scale_v1`
 //! or, without it, from the integer scale. Without a viewporter we use
-//! `wl_surface.set_buffer_scale` with the integer scale.
+//! `wl_surface.set_buffer_scale` with the integer scale. The same is done
+//! for a GPU swapchain's frames, in `will_present`.
+//!
+//! # Configures
+//!
+//! A configure that changes the size is acked with the commit of the
+//! first frame at that size, not when it comes (see `acks.rs`).
 //!
 //! # Clipboard, primary selection, drag and drop
 //!
@@ -92,6 +98,7 @@
 //! - Without `wp_cursor_shape_v1` the cursor is left as it is.
 //! - No touch.
 
+mod acks;
 mod data_device;
 mod ffi;
 mod keyboard;
@@ -108,6 +115,7 @@ use std::sync::Arc;
 use rf_util::time::Instant;
 use std::time::Duration;
 
+use self::acks::Acks;
 use self::data_device::{DragOut, DropIn, Offer, Proto, Source};
 use self::ffi::*;
 use self::keyboard::Keyboard;
@@ -428,6 +436,50 @@ fn round_scale120(logical: u32, scale120: u32) -> u32 {
     ((logical as u64 * scale120 as u64 + 60) / 120).max(1) as u32
 }
 
+/// How the compositor shows a frame's buffer: what `before_frame` tells
+/// the viewport, and whether the frame answers the configure that waits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FrameMap {
+    /// `wp_viewport.set_source`: the part of the buffer to show, in
+    /// buffer pixels. `None`: all of it (-1 to the compositor).
+    source: Option<[u32; 4]>,
+    /// `wp_viewport.set_destination`: the size of the surface in logical
+    /// pixels.
+    destination: (u32, u32),
+    /// The frame is at the window's size: its commit answers the last
+    /// configure (the ack goes with it).
+    fits: bool,
+}
+
+/// How a `buffer` (device pixels) is shown on a window of `logical` size
+/// at `scale120` (1/120 steps).
+///
+/// The rule: **a buffer is never shown at a size it was not drawn for.**
+/// The viewport scales the buffer to the destination, so a destination
+/// that does not belong to the buffer stretches it: a frame drawn for the
+/// old, smaller size would show larger than it should, until the next
+/// frame (a "ghost"). So:
+///
+/// - A frame at the window's size (`ceil(logical * scale)`, what
+///   `Window::physical_size` gives) is shown at the logical size. When the
+///   compositor expects the rounded size, it is cropped to that, so one
+///   buffer pixel is one screen pixel.
+/// - A frame of any other size (drawn before the window changed: it was
+///   on its way while a configure came) is shown at its own size, its
+///   pixels divided by the scale. It does not answer the configure.
+fn frame_map(buffer: (u32, u32), logical: (u32, u32), scale120: u32) -> FrameMap {
+    let scale120 = scale120.max(1);
+    let expected = crate::physical_size(logical.0, logical.1, scale120 as f32 / 120.0);
+    if buffer == expected {
+        let crop = (round_scale120(logical.0, scale120), round_scale120(logical.1, scale120));
+        let source = (crop.0 <= buffer.0 && crop.1 <= buffer.1 && crop != buffer).then_some([0, 0, crop.0, crop.1]);
+        return FrameMap { source, destination: logical, fits: true };
+    }
+    // its own size in logical pixels (rounded, at least 1)
+    let own = |px: u32| ((px as u64 * 120 + scale120 as u64 / 2) / scale120 as u64).max(1) as u32;
+    FrameMap { source: None, destination: (own(buffer.0), own(buffer.1)), fits: false }
+}
+
 /// Scroll events of one pointer frame, per axis (0 = vertical, 1 = horizontal).
 #[derive(Default, Clone, Copy)]
 struct AxisFrame {
@@ -581,6 +633,12 @@ struct Win {
     /// Size from the last `xdg_toplevel.configure`, used at `xdg_surface.configure`.
     pending_size: Option<(u32, u32)>,
     configured: bool,
+    /// The configure that waits for its ack: it goes with the commit of
+    /// the first frame at its size (see `acks.rs`).
+    acks: Acks,
+    /// What `before_frame` told the viewport (or the buffer scale) last:
+    /// buffer size, logical size, scale. The state stays until changed.
+    mapping: Option<[u32; 5]>,
     /// Scale from `wp_fractional_scale_v1`, in 1/120 steps.
     scale120: Option<u32>,
     /// Scale from `wl_surface.preferred_buffer_scale`.
@@ -1068,15 +1126,15 @@ impl Conn {
     }
 
     /// Sends `Resized` (and asks for a redraw) when size or scale changed
-    /// since the last time.
-    fn announce(&mut self, i: usize) {
+    /// since the last time. True when it did.
+    fn announce(&mut self, i: usize) -> bool {
         let w = &self.windows[i];
         if !w.configured {
-            return;
+            return false;
         }
         let now = (w.width, w.height, self.scale120(w));
         if w.announced == Some(now) {
-            return;
+            return false;
         }
         let (id, stale_callback) = (w.id, w.frame_callback);
         trace!("wayland: window {} is {}x{} at scale {}", id.0, now.0, now.1, now.2 as f32 / 120.0);
@@ -1089,6 +1147,7 @@ impl Conn {
         w.announced = Some(now);
         w.redraw = true;
         self.events.push(Event::Resized { window: id, width: now.0, height: now.1, scale: now.2 as f32 / 120.0 });
+        true
     }
 
     fn announce_all(&mut self) {
@@ -1799,14 +1858,61 @@ impl Conn {
     fn on_xdg_surface(&mut self, raw: Raw) {
         let Some(i) = self.win_by(|w| w.xdg_surface, raw.proxy) else { return };
         let (p::xdg_surface::EV_CONFIGURE, [Arg::Uint(serial)]) = (raw.opcode, raw.args.as_slice()) else { return };
-        self.send(raw.proxy, p::xdg_surface::REQ_ACK_CONFIGURE, &mut [uint(*serial)]);
         let w = &mut self.windows[i];
         if let Some((width, height)) = w.pending_size.take() {
             (w.width, w.height) = (width, height);
         }
         w.configured = true;
         trace!("wayland: configure serial {} for window {} -> {}x{}", serial, w.id.0, w.width, w.height);
-        self.announce(i);
+        // a new size waits for its frame; the ack goes with that frame
+        let new_size = self.announce(i);
+        if let Some(serial) = self.windows[i].acks.configure(*serial, new_size) {
+            self.send(raw.proxy, p::xdg_surface::REQ_ACK_CONFIGURE, &mut [uint(serial)]);
+        }
+    }
+
+    /// Before the commit of a frame whose buffer is `width x height`:
+    /// tell the viewport (or the buffer scale) how the buffer maps to the
+    /// window, and, when the frame is at the window's size, ack the
+    /// configure that waits for it (see `acks.rs`). See `frame_map` for
+    /// why a frame of another size is shown at its own size.
+    fn before_frame(&mut self, i: usize, width: u32, height: u32) {
+        let w = &self.windows[i];
+        let (id, surface, viewport, logical) = (w.id, w.surface, w.viewport, (w.width, w.height));
+        let (scale120, int_scale) = (self.scale120(w), self.integer_scale(w));
+        let map = frame_map((width, height), logical, scale120);
+        if !map.fits {
+            // RF_PLATFORM_LOG: a frame that was drawn for another size
+            trace!(
+                "wayland: window {} shows a {width}x{height} frame drawn for another size (the window is {}x{} at scale {}): shown at {}x{}, no ack",
+                id.0,
+                logical.0,
+                logical.1,
+                scale120 as f32 / 120.0,
+                map.destination.0,
+                map.destination.1
+            );
+        } else if let Some(serial) = self.windows[i].acks.frame() {
+            let xdg = self.windows[i].xdg_surface;
+            trace!("wayland: window {} acks configure {} with its {}x{} frame", id.0, serial, width, height);
+            self.send(xdg, p::xdg_surface::REQ_ACK_CONFIGURE, &mut [uint(serial)]);
+        }
+        let mapping = [width, height, map.destination.0, map.destination.1, scale120];
+        if self.windows[i].mapping.replace(mapping) == Some(mapping) {
+            return;
+        }
+        if !viewport.is_null() {
+            // The state is double-buffered: it goes with the next commit,
+            // which is this frame's (the caller commits right after).
+            trace!("wayland: window {} commits {width}x{height} at viewport {}x{} (source {:?})", id.0, map.destination.0, map.destination.1, map.source);
+            let source = map.source.map_or([-1.0; 4], |s| s.map(|v| v as f64));
+            self.send(viewport, p::wp_viewport::REQ_SET_SOURCE, &mut source.map(fixed));
+            self.send(viewport, p::wp_viewport::REQ_SET_DESTINATION, &mut [int(map.destination.0 as i32), int(map.destination.1 as i32)]);
+        } else if self.version(surface) >= 3 {
+            // without a viewport nothing is stretched: the surface is the
+            // buffer's size divided by the buffer scale
+            self.send(surface, p::wl_surface::REQ_SET_BUFFER_SCALE, &mut [int(int_scale as i32)]);
+        }
     }
 
     fn on_buffer_release(&mut self, proxy: *mut wl_proxy) {
@@ -2057,6 +2163,8 @@ impl Conn {
             height,
             pending_size: None,
             configured: false,
+            acks: Acks::default(),
+            mapping: None,
             scale120: None,
             preferred_scale: None,
             outputs: Vec::new(),
@@ -2437,8 +2545,6 @@ impl Conn {
             return Ok(());
         }
         let (surface, viewport) = (w.surface, w.viewport);
-        let (logical_w, logical_h) = (w.width, w.height);
-        let scale120 = self.scale120(w);
         let int_scale = self.integer_scale(w);
 
         // Without a viewport the buffer size must be a multiple of the
@@ -2487,20 +2593,7 @@ impl Conn {
 
         // wl_surface.attach(buffer: object, x: int, y: int)
         self.send(surface, p::wl_surface::REQ_ATTACH, &mut [obj(proxy), int(0), int(0)]);
-        if !viewport.is_null() {
-            // The viewport shows the buffer at the logical size, whatever
-            // the buffer size is. When the app used `ceil(logical * scale)`
-            // and the compositor expects the rounded size, crop to the
-            // rounded size. Then one buffer pixel is one screen pixel.
-            let expected = crate::physical_size(logical_w, logical_h, scale120 as f32 / 120.0);
-            let (crop_w, crop_h) = (round_scale120(logical_w, scale120), round_scale120(logical_h, scale120));
-            let crop = (width, height) == expected && crop_w <= width && crop_h <= height;
-            let source = if crop { [0.0, 0.0, crop_w as f64, crop_h as f64] } else { [-1.0; 4] };
-            self.send(viewport, p::wp_viewport::REQ_SET_SOURCE, &mut source.map(fixed));
-            self.send(viewport, p::wp_viewport::REQ_SET_DESTINATION, &mut [int(logical_w as i32), int(logical_h as i32)]);
-        } else if self.version(surface) >= 3 {
-            self.send(surface, p::wl_surface::REQ_SET_BUFFER_SCALE, &mut [int(int_scale as i32)]);
-        }
+        self.before_frame(i, width, height);
         match damage {
             // only these boxes of the buffer differ from the last frame:
             // the compositor draws (and scans out) only them again
@@ -2988,6 +3081,11 @@ impl WindowImpl for WaylandWindow {
         {
             conn.frame_committed(i, at);
             conn.set_mapped(i);
+            // (a GPU frame without `will_present`: ack late, not never)
+            if let Some(serial) = conn.windows[i].acks.frame() {
+                let xdg = conn.windows[i].xdg_surface;
+                conn.send(xdg, p::xdg_surface::REQ_ACK_CONFIGURE, &mut [uint(serial)]);
+            }
         }
     }
 
@@ -3009,13 +3107,17 @@ impl WindowImpl for WaylandWindow {
         w.clock.request(Instant::now())
     }
 
-    fn will_present(&mut self) {
+    fn will_present(&mut self, width: u32, height: u32) {
         let mut conn = self.conn.borrow_mut();
         if let Some(i) = conn.win_index(self.id)
             && conn.windows[i].configured
         {
             conn.watch_frame(i);
             conn.windows[i].clock.presented(Instant::now());
+            // the swapchain commits right after this: a frame at the
+            // window's size answers the configure that waits, and the
+            // viewport maps its buffer (see `frame_map`)
+            conn.before_frame(i, width, height);
         }
     }
 
@@ -3086,6 +3188,45 @@ mod tests {
         assert_eq!(mouse_button(0x111), MouseButton::Right);
         assert_eq!(mouse_button(0x112), MouseButton::Middle);
         assert_eq!(mouse_button(0x113), MouseButton::Other(0x113));
+    }
+
+    /// A window that is resized while frames are on their way: for every
+    /// commit, the buffer, the viewport and the size the frame was laid
+    /// out for must agree. A frame is never shown stretched.
+    #[test]
+    fn a_frame_is_never_shown_at_a_size_it_was_not_drawn_for() {
+        for scale120 in [120u32, 150, 180, 240] {
+            let scale = scale120 as f32 / 120.0;
+            for (logical, drawn_for) in [((800, 600), (800, 600)), ((900, 650), (800, 600)), ((700, 500), (800, 600)), ((801, 601), (800, 600))] {
+                // the frame was laid out for `drawn_for` (logical pixels)
+                // and drawn into a buffer of that size in device pixels
+                let buffer = crate::physical_size(drawn_for.0, drawn_for.1, scale);
+                let map = frame_map(buffer, logical, scale120);
+                // the size the compositor shows the buffer at, in device
+                // pixels: no more than rounding apart from the buffer
+                let shown = map.source.map_or(buffer, |s| (s[2], s[3]));
+                for (dest, px) in [(map.destination.0, shown.0), (map.destination.1, shown.1)] {
+                    let stretch = dest as f32 * scale / px as f32;
+                    assert!((stretch - 1.0).abs() * px as f32 <= 1.0, "scale {scale}: {buffer:?} for {drawn_for:?} on {logical:?} shown at {map:?}");
+                }
+                // only a frame at the window's size answers the configure
+                assert_eq!(map.fits, logical == drawn_for, "{logical:?} {drawn_for:?} at {scale}");
+                if map.fits {
+                    assert_eq!(map.destination, logical);
+                } else {
+                    assert_eq!(map.destination, drawn_for, "shown at the size it was drawn for");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_at_the_window_size_is_cropped_to_the_rounded_size() {
+        // 801 x 1.25 = 1001.25: the app draws 1002, the compositor expects 1001
+        let map = frame_map((1002, 752), (801, 601), 150);
+        assert_eq!(map, FrameMap { source: Some([0, 0, 1001, 751]), destination: (801, 601), fits: true });
+        // whole numbers: the whole buffer
+        assert_eq!(frame_map((1600, 1200), (800, 600), 240), FrameMap { source: None, destination: (800, 600), fits: true });
     }
 
     #[test]

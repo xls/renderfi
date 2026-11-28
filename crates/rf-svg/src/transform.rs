@@ -65,7 +65,19 @@ pub(crate) fn parse(s: &str) -> Result<M, String> {
                 break;
             }
             match sc.number() {
-                Some(v) if args.len() < 6 => args.push(v),
+                Some(v) if args.len() < 6 => {
+                    // CSS `transform` writes units: px, deg, rad, turn
+                    let u = sc.pos;
+                    while matches!(sc.peek(), Some(c) if c.is_ascii_alphabetic()) {
+                        sc.pos += 1;
+                    }
+                    args.push(match &s[u..sc.pos] {
+                        "" | "px" | "deg" => v,
+                        "rad" => v.to_degrees(),
+                        "turn" => v * 360.0,
+                        _ => return Err("bad transform unit".into()),
+                    });
+                }
                 _ => return Err("bad transform argument".into()),
             }
             sc.skip_sep();
@@ -74,6 +86,10 @@ pub(crate) fn parse(s: &str) -> Result<M, String> {
             ("matrix", &[a, b, c, d, e, f]) => [a, b, c, d, e, f],
             ("translate", &[x]) => translate(x, 0.0),
             ("translate", &[x, y]) => translate(x, y),
+            ("translateX", &[x]) => translate(x, 0.0),
+            ("translateY", &[y]) => translate(0.0, y),
+            ("scaleX", &[x]) => scale(x, 1.0),
+            ("scaleY", &[y]) => scale(1.0, y),
             ("scale", &[x]) => scale(x, x),
             ("scale", &[x, y]) => scale(x, y),
             ("rotate", &[a]) => rotate(a),

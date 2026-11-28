@@ -135,7 +135,7 @@ Start with the debug layer on: install the optional Windows feature
 6. **A window: the modeler.** When rf-platform has its Windows backend:
    `cargo run --release -p modeler`. The title or log shows
    "Direct3D 12 on <GPU name>". Check: the frame looks like on Linux
-   (`docs/modeler-m1.png`); the four 3D views show the scene with smooth
+   (`docs/images/modeler.webp`); the four 3D views show the scene with smooth
    edges (4x MSAA) and turn when dragged; resizing the window is smooth and
    never shows a stretched or black frame for long; minimizing and
    restoring works; the window can be covered and uncovered.

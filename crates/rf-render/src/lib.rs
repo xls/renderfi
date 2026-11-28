@@ -170,13 +170,29 @@ pub struct Image {
     pub pixels: Vec<u32>,
     /// The name of the render target this image shows.
     target: Option<Arc<str>>,
+    /// The size the picture has for layout, when the pixels are a smaller
+    /// copy of it (a photo decoded at the size it is shown at, or a tiny
+    /// preview). None: `width x height`.
+    natural: Option<(u32, u32)>,
 }
 
 impl Image {
     /// `pixels.len()` must be `width * height` (missing pixels are transparent).
     pub fn new(width: u32, height: u32, mut pixels: Vec<u32>) -> Image {
         pixels.resize(width as usize * height as usize, 0);
-        Image { id: Self::new_id(), version: 1, width, height, pixels, target: None }
+        Image { id: Self::new_id(), version: 1, width, height, pixels, target: None, natural: None }
+    }
+    /// The same image with another size for layout ([`Image::natural_size`]):
+    /// the pixels are a smaller (or larger) copy of a picture of that size.
+    pub fn with_natural_size(mut self, width: u32, height: u32) -> Image {
+        self.natural = ((width, height) != (self.width, self.height)).then_some((width, height));
+        self
+    }
+    /// The size of the picture for layout: `width x height`, unless the
+    /// pixels stand for a picture of another size (`with_natural_size`).
+    /// Drawing scales the pixels to the box either way.
+    pub fn natural_size(&self) -> (u32, u32) {
+        self.natural.unwrap_or((self.width, self.height))
     }
     fn new_id() -> u64 {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -186,16 +202,17 @@ impl Image {
     /// CPU pixels: a GPU backend draws the target's texture. The CPU backend
     /// draws it only once it got pixels (`next`).
     pub fn target(name: &str, width: u32, height: u32) -> Image {
-        Image { id: Self::new_id(), version: 1, width, height, pixels: Vec::new(), target: Some(name.into()) }
+        Image { id: Self::new_id(), version: 1, width, height, pixels: Vec::new(), target: Some(name.into()), natural: None }
     }
     /// The name of the render target this image shows, if it is one.
     pub fn target_name(&self) -> Option<&Arc<str>> {
         self.target.as_ref()
     }
-    /// The next version of this image (same id).
+    /// The next version of this image (same id), with its natural size
+    /// set back to `width x height`.
     pub fn next(&self, width: u32, height: u32, mut pixels: Vec<u32>) -> Image {
         pixels.resize(width as usize * height as usize, 0);
-        Image { id: self.id, version: self.version + 1, width, height, pixels, target: self.target.clone() }
+        Image { id: self.id, version: self.version + 1, width, height, pixels, target: self.target.clone(), natural: None }
     }
     pub fn id(&self) -> u64 {
         self.id
@@ -449,6 +466,24 @@ pub struct DisplayList {
 impl DisplayList {
     pub fn new() -> Self {
         Self::default()
+    }
+    /// The bytes the list holds: its commands, their glyph runs and boxed
+    /// parts, and the nested lists whose address is not in `seen` yet
+    /// (they are added to it, so a shared list counts once). Images and
+    /// paths are not counted: they belong to their own stores.
+    pub fn heap_bytes(&self, seen: &mut rf_util::FastSet<usize>) -> usize {
+        let mut bytes = self.cmds.capacity() * size_of::<Cmd>();
+        for c in &self.cmds {
+            bytes += match c {
+                Cmd::Glyphs { glyphs, .. } => glyphs.capacity() * size_of::<GlyphInstance>(),
+                Cmd::List { list, .. } if seen.insert(Arc::as_ptr(list) as usize) => size_of::<DisplayList>() + list.heap_bytes(seen),
+                Cmd::PushLayer(_) => size_of::<Layer>(),
+                Cmd::StyledBox(_) => size_of::<StyledBox>(),
+                Cmd::BoxShadow(_) => size_of::<BoxShadow>(),
+                _ => 0,
+            };
+        }
+        bytes
     }
     pub fn clear(&mut self) {
         self.cmds.clear();

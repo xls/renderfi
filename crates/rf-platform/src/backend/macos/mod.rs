@@ -1337,7 +1337,7 @@ impl WindowImpl for MacWindow {
         self.st.request_frame()
     }
 
-    fn will_present(&mut self) {
+    fn will_present(&mut self, _width: u32, _height: u32) {
         self.st.frame_shown();
     }
 

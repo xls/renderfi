@@ -115,6 +115,17 @@ pub(crate) struct Prepared {
     list: Arc<DisplayList>,
 }
 
+impl Prepared {
+    /// For memory reports: the items, and the list when its address is not in `seen`.
+    pub(crate) fn memory(&self, seen: &mut rf_util::FastSet<usize>) -> usize {
+        let mut bytes = size_of::<Prepared>() + self.items.capacity() * size_of::<Item>();
+        if seen.insert(Arc::as_ptr(&self.list) as usize) {
+            bytes += self.list.heap_bytes(seen);
+        }
+        bytes
+    }
+}
+
 #[derive(Debug)]
 enum Item {
     /// A path with its fill color or its stroke (color, width).

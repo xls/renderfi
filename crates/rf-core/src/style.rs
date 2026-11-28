@@ -1161,7 +1161,7 @@ pub fn parse_tag_settings(s: &str) -> Option<TagSettings> {
             let item = item.trim();
             let q = item.chars().next().filter(|c| *c == '"' || *c == '\'')?;
             let end = item[1..].find(q)? + 1;
-            let tag = item[1..end].as_bytes();
+            let tag = &item.as_bytes()[1..end];
             if tag.len() != 4 || !tag.iter().all(|b| (0x20..0x7F).contains(b)) {
                 return None;
             }

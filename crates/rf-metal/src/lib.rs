@@ -501,6 +501,9 @@ impl MetalRenderer {
             }
         }
         self.stats = FrameStats::recorded(build, &frame, atlas_bytes, target_fills, t0);
+        if rf_util::mem::watched() {
+            self.gpu.report_memory();
+        }
         Ok(Recorded { command_buffer, drawable })
     }
 

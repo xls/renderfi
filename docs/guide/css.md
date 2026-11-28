@@ -567,7 +567,7 @@ The other features:
 
 | feature | values | from |
 |---|---|---|
-| `prefers-color-scheme` | `light`, `dark` | the system (rf-app's `AppWindow` sets it, also when the user changes it); `ui.set_color_scheme(Some(ColorScheme::Dark))` (C: `rfSetColorScheme`) makes the app choose; light when nothing says (headless, tests) |
+| `prefers-color-scheme` | `light`, `dark` | the system (rf-app's `AppWindow` sets it, also when the user changes it); `ui.set_color_scheme(Some(ColorScheme::Dark))` (C: `rfSetPreferredColorScheme`) makes the app choose; light when nothing says (headless, tests) |
 | `prefers-contrast` | `no-preference`, `more`, `less`, `custom` | `ui.set_contrast`; rf-app sets `more` when the system's high contrast is on |
 | `hover`, `any-hover` | `hover`, `none` | `ui.set_pointer`: a mouse (the default) hovers, a touch screen does not |
 | `pointer`, `any-pointer` | `fine`, `coarse`, `none` | `ui.set_pointer` |

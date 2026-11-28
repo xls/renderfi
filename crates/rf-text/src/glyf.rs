@@ -123,6 +123,7 @@ pub(crate) fn component_count(data: &[u8], info: &FontInfo, gid: u16) -> usize {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn outline_rec(
     data: &[u8],
     info: &FontInfo,

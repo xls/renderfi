@@ -50,9 +50,11 @@ fn main() {
         let apply: PFN_rfApplyCommands = proc("rfApplyCommands");
 
         // nodes to change
+        let mut info: RfNodeCreateInfo = std::mem::zeroed();
+        (info.sType, info.typeName, info.typeNameLength) = (RF_STRUCTURE_TYPE_NODE_CREATE_INFO, b"box".as_ptr() as *const c_char, 3);
         let mut nodes = vec![0u64; N];
         for n in &mut nodes {
-            assert_eq!(create(ctx, bx, n), RF_SUCCESS);
+            assert_eq!(create(ctx, &info, n), RF_SUCCESS);
             assert_eq!(append(ctx, root, *n), RF_SUCCESS);
         }
         assert_eq!(rfUpdate(ctx, 800.0, 600.0), RF_SUCCESS);
@@ -89,7 +91,7 @@ fn main() {
         let mut made = vec![0u64; N];
         let create_single = best(|| {
             for m in made.iter_mut() {
-                assert_eq!(create(ctx, bx, m), RF_SUCCESS);
+                assert_eq!(create(ctx, &info, m), RF_SUCCESS);
                 assert_eq!(append(ctx, parent, *m), RF_SUCCESS);
             }
         });

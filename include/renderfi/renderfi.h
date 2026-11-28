@@ -135,6 +135,16 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_DOCUMENT_POLICY = 30,
     RF_STRUCTURE_TYPE_DOCUMENT_INFO = 31,
     RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO = 32,
+    RF_STRUCTURE_TYPE_DIAGNOSTIC = 33,
+    RF_STRUCTURE_TYPE_PROPERTY_EVENT = 34,
+    RF_STRUCTURE_TYPE_SCENE_3D = 35,
+    RF_STRUCTURE_TYPE_DRAW_3D = 36,
+    RF_STRUCTURE_TYPE_TARGET_PASS = 37,
+    RF_STRUCTURE_TYPE_UNDO_STATE = 38,
+    RF_STRUCTURE_TYPE_GRID_EVENT = 39,
+    RF_STRUCTURE_TYPE_GRID_COLUMN = 40,
+    RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41,
+    RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -234,6 +244,7 @@ typedef enum RfActionEvent {
     RF_ACTION_DROP = 17, /* on-drop: dropped on the node; payload is the file paths (one per line), the text, or for an image the name of the image it is decoded into (drop:1, drop:2, ...) */
     RF_ACTION_LOAD = 18, /* on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it) */
     RF_ACTION_ERROR = 19, /* on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it) */
+    RF_ACTION_TIMER = 20, /* A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it) */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -293,12 +304,12 @@ typedef enum RfMode {
 } RfMode;
 
 /* The color scheme '@media (prefers-color-scheme)' sees. */
-typedef enum RfColorScheme {
-    RF_COLOR_SCHEME_SYSTEM = 0, /* Follow the system (light when nothing says otherwise). */
-    RF_COLOR_SCHEME_LIGHT = 1, /* Light, whatever the system says. */
-    RF_COLOR_SCHEME_DARK = 2, /* Dark, whatever the system says. */
-    RF_COLOR_SCHEME_MAX_ENUM = 0x7FFFFFFF
-} RfColorScheme;
+typedef enum RfPreferredColorScheme {
+    RF_PREFERRED_COLOR_SCHEME_SYSTEM = 0, /* Follow the system (light when nothing says otherwise). */
+    RF_PREFERRED_COLOR_SCHEME_LIGHT = 1, /* Light, whatever the system says. */
+    RF_PREFERRED_COLOR_SCHEME_DARK = 2, /* Dark, whatever the system says. */
+    RF_PREFERRED_COLOR_SCHEME_MAX_ENUM = 0x7FFFFFFF
+} RfPreferredColorScheme;
 
 /* What a property affects and how it behaves. */
 typedef enum RfPropertyFlagBits {
@@ -441,6 +452,8 @@ typedef struct RfAction {
     uint32_t character; /* RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point. */
     RfModifierFlags modifiers; /* Modifier keys held (key and pointer actions). */
     RfValue payload; /* RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name. */
+    const char* eventName; /* The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime. */
+    size_t eventNameLength;
 } RfAction;
 
 /* One named value of a data list row. */
@@ -719,6 +732,8 @@ typedef struct RfPropertyField {
     RfValue visibleValue; /* See visibleWhen. */
     const char* doc; /* Shown as a tooltip on the row, or NULL. */
     size_t docLength;
+    const char* editor; /* A node type to edit the value with instead of the kind's editor (a script's own widget), or NULL. The type needs a value property and an on-change property; it sets value and then sends its on-change action (rfWidgetEmit with that name). Vectors come and go as EDGES. */
+    size_t editorLength;
 } RfPropertyField;
 
 /* Parameters for rfCreateContext. */
@@ -765,6 +780,38 @@ typedef struct RfRenderToPngInfo {
     uint32_t height; /* Logical height. */
     float scale; /* Device pixels per logical pixel (e.g. 2.0 for HiDPI). */
 } RfRenderToPngInfo;
+
+/* One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`. */
+typedef struct RfPropertyValue {
+    RfStructureType sType;
+    const void* pNext;
+    RfAtom property; /* The property, as rfIntern gave it. 0: use `name` instead. */
+    const char* name; /* The property name, when `property` is 0. */
+    size_t nameLength;
+    RfValue value; /* The value (string data is copied). A NULL-typed value resets the property to the default. */
+} RfPropertyValue;
+
+/* Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs. */
+typedef struct RfNodeCreateInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* typeName; /* The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button'). */
+    size_t typeNameLength;
+    RfNode parent; /* Not 0: the node becomes a child of this node. */
+    RfBool32 hasInsertIndex; /* 0: the node is the last child of the parent. 1: it goes to insertIndex. */
+    uint32_t insertIndex; /* The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1. */
+    const char* id; /* The id property. NULL: none. */
+    size_t idLength;
+    const char* classes; /* The class list, separated by spaces ('card wide'). NULL: none. */
+    size_t classesLength;
+    const char* style; /* CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none. */
+    size_t styleLength;
+    const char* text; /* The text property. NULL: none. */
+    size_t textLength;
+    const RfPropertyValue* pProperties; /* More properties, set after the ones above, in order. NULL when propertyCount is 0. */
+    uint32_t propertyCount;
+    void* userData; /* Not NULL: the node's user data (rfSetNodeUserData). Owner thread only. */
+} RfNodeCreateInfo;
 
 /* What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags). */
 typedef enum RfDocumentFlagBits {
@@ -870,6 +917,7 @@ typedef enum RfCommandType {
     RF_COMMAND_DETACH_NODE = 4, /* Take `node` out of its parent (it stays alive). */
     RF_COMMAND_SET_ROOT = 5, /* Make `node` the root. */
     RF_COMMAND_SET_PROPERTY = 6, /* Set the property `name` of `node` to `value`; a NULL-typed value resets it. */
+    RF_COMMAND_SET_STYLE = 7, /* Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD. */
     RF_COMMAND_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfCommandType;
 
@@ -884,7 +932,7 @@ typedef struct RfCommand {
     uint32_t nodeRef; /* Not 0: instead of `node`, the node made by the CREATE_NODE command at index nodeRef - 1 of this batch. */
     uint32_t otherRef; /* Not 0: the same for `other`. */
     uint32_t index; /* INSERT_CHILD: the position. */
-    RfValue value; /* SET_PROPERTY: the value (string data is copied). */
+    RfValue value; /* SET_PROPERTY: the value. SET_STYLE: the CSS text, a STRING. String data is copied. */
 } RfCommand;
 
 /* A function of the API as rfGetProcAddress returns it: cast it to its PFN_ type to call it. */
@@ -1078,6 +1126,23 @@ typedef struct RfFileDialogInfo {
 /* Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun. */
 typedef RfBool32 (RF_CALL *RfFrameFn)(void* userData, RfApp app);
 
+/* A built-in skin: a whole look for every widget (docs/guide/skinning.md). */
+typedef enum RfSkin {
+    RF_SKIN_DEFAULT = 0, /* The default look, the one the Rust apps use. */
+    RF_SKIN_HARBOR = 1, /* Inspired by macOS: round push buttons, a blue focus ring. */
+    RF_SKIN_MONO = 2, /* Flat: square corners, outlines, monospace. */
+    RF_SKIN_SLATE = 3, /* Inspired by Windows 11. */
+    RF_SKIN_PLATFORM = 4, /* The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default. */
+    RF_SKIN_MAX_ENUM = 0x7FFFFFFF
+} RfSkin;
+
+/* The dark or the light side of a skin. */
+typedef enum RfColorScheme {
+    RF_COLOR_SCHEME_DARK = 0, /* The dark side (what a skin shows without a class). */
+    RF_COLOR_SCHEME_LIGHT = 1,
+    RF_COLOR_SCHEME_MAX_ENUM = 0x7FFFFFFF
+} RfColorScheme;
+
 /* What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */
 typedef enum RfTreeEventType {
     RF_TREE_EVENT_NONE = 0, /* No event yet. */
@@ -1111,6 +1176,49 @@ typedef struct RfTreeEvent {
     uint32_t index; /* The toggle (RF_TREE_EVENT_TOGGLE) or the column (RF_TREE_EVENT_SORT). */
     RfBool32 on; /* EXPAND: opened; TOGGLE: on; SORT: descending. */
 } RfTreeEvent;
+
+/* Where rfDockMovePanel puts a panel in the target area. */
+typedef enum RfDockZone {
+    RF_DOCK_ZONE_CENTER = 0, /* A new tab in the area. */
+    RF_DOCK_ZONE_LEFT = 1, /* A new area left of the target; the target keeps the other half. */
+    RF_DOCK_ZONE_RIGHT = 2,
+    RF_DOCK_ZONE_TOP = 3,
+    RF_DOCK_ZONE_BOTTOM = 4,
+    RF_DOCK_ZONE_MAX_ENUM = 0x7FFFFFFF
+} RfDockZone;
+
+/* What an RfPropertyEvent says. */
+typedef enum RfPropertyEventType {
+    RF_PROPERTY_EVENT_CHANGE = 0, /* The user changed a value: field, component, value, oldValue, commit. */
+    RF_PROPERTY_EVENT_BROWSE = 1, /* The browse button of a PATH field was clicked: show a file dialog, then set the value. */
+    RF_PROPERTY_EVENT_COPY = 2, /* 'Copy value' from the row's menu: put text on the clipboard. */
+    RF_PROPERTY_EVENT_PASTE = 3, /* 'Paste value': answer with rfPropertyGridPaste and the clipboard text. */
+    RF_PROPERTY_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
+} RfPropertyEventType;
+
+/* What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent. */
+typedef struct RfPropertyEvent {
+    RfStructureType sType;
+    const void* pNext;
+    RfPropertyEventType type;
+    const char* field; /* The id of the field. */
+    size_t fieldLength;
+    int32_t component; /* CHANGE: -1 when value is the whole value; else number i of a vector was edited and value is that number. */
+    RfBool32 commit; /* CHANGE: 0 while the user drags or types (show it live), 1 once at the end (one undo step). */
+    RfValue value; /* CHANGE: the new value (vectors as EDGES). */
+    RfValue oldValue; /* CHANGE: the whole value before the drag or typing began; NULL type when it was mixed or not set. */
+    const char* text; /* COPY: the value as text. */
+    size_t textLength;
+} RfPropertyEvent;
+
+/* How a toast looks. */
+typedef enum RfToastKind {
+    RF_TOAST_INFO = 0,
+    RF_TOAST_SUCCESS = 1,
+    RF_TOAST_WARNING = 2,
+    RF_TOAST_ERROR = 3,
+    RF_TOAST_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfToastKind;
 
 /* How bad a diagnostic is. */
 typedef enum RfCodeSeverity {
@@ -1214,6 +1322,235 @@ typedef struct RfCodeEvent {
 /* Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it. */
 typedef void (RF_CALL *RfWakeFn)(void* userData);
 
+/* What a data-grid column holds: how its cells are drawn and edited. */
+typedef enum RfGridColumnKind {
+    RF_GRID_COLUMN_TEXT = 0, /* Text, edited in a text field. */
+    RF_GRID_COLUMN_NUMBER = 1, /* Numbers, right aligned. */
+    RF_GRID_COLUMN_BOOL = 2, /* A check box. */
+    RF_GRID_COLUMN_CHOICE = 3, /* One of `options`, edited with a drop-down list. */
+    RF_GRID_COLUMN_COLOR = 4, /* A color swatch, edited with the color picker. */
+    RF_GRID_COLUMN_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfGridColumnKind;
+
+/* Options of a data-grid column. */
+typedef enum RfGridColumnFlagBits {
+    RF_GRID_COLUMN_READ_ONLY_BIT = 0x00000001, /* Cells cannot be edited. */
+    RF_GRID_COLUMN_NOT_SORTABLE_BIT = 0x00000002, /* A click on the header does not sort. */
+    RF_GRID_COLUMN_THOUSANDS_BIT = 0x00000004, /* Numbers group their digits in threes: 1,234,567. */
+    RF_GRID_COLUMN_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfGridColumnFlagBits;
+typedef uint32_t RfGridColumnFlags;
+
+/* One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs. */
+typedef struct RfGridColumn {
+    RfStructureType sType;
+    const void* pNext;
+    const char* key; /* The field name of the column in each RfRow. */
+    size_t keyLength;
+    const char* title; /* The header text. */
+    size_t titleLength;
+    RfGridColumnKind kind;
+    RfGridColumnFlags flags;
+    float width; /* The first width in pixels; 0: the default. */
+    int32_t precision; /* NUMBER: digits after the point. */
+    const char* options; /* CHOICE: the texts, as 'a|b|c'. Else NULL. */
+    size_t optionsLength;
+    const char* prefix; /* NUMBER: text before the number, like '$', or NULL. */
+    size_t prefixLength;
+    const char* suffix; /* NUMBER: text after the number, like ' kg', or NULL. */
+    size_t suffixLength;
+} RfGridColumn;
+
+/* What an RfGridEvent says the user did in a data grid. */
+typedef enum RfGridEventType {
+    RF_GRID_EVENT_SELECT = 0, /* The selection or the active cell changed (rfDataGridGetSelection). */
+    RF_GRID_EVENT_CHANGE = 1, /* A cell was edited (typed, toggled, pasted, cleared, or rfDataGridSetCell): row, column, value (new) and oldValue. The grid has the new value already. */
+    RF_GRID_EVENT_SORT = 2, /* A header was clicked: column (or 0xFFFFFFFF for none) and sortOrder. The grid sorted itself. */
+    RF_GRID_EVENT_COPY = 3, /* Ctrl+C: put value (text, TSV) on the clipboard. */
+    RF_GRID_EVENT_CUT = 4, /* Ctrl+X: the same, and the cells were cleared. */
+    RF_GRID_EVENT_PASTE = 5, /* Ctrl+V: get the clipboard text and call rfDataGridPaste. */
+    RF_GRID_EVENT_COLUMN_RESIZE = 6, /* The user dragged a column edge: column, value (FLOAT: the width). */
+    RF_GRID_EVENT_COLUMN_MOVE = 7, /* The user dragged column to position index. */
+    RF_GRID_EVENT_GROUP_TOGGLE = 8, /* A group row index was opened or closed (collapsed). */
+    RF_GRID_EVENT_CELL_EDIT = 9, /* The user changed prop `name` of a template cell bound to no column: row, column, value. */
+    RF_GRID_EVENT_CELL_ACTION = 10, /* A widget in a template cell sent the action `name` (it also comes from rfNextAction): row, column. */
+    RF_GRID_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
+} RfGridEventType;
+
+/* How a data grid is sorted. */
+typedef enum RfGridSortOrder {
+    RF_GRID_SORT_NONE = 0, /* The order the rows were given in. */
+    RF_GRID_SORT_ASCENDING = 1,
+    RF_GRID_SORT_DESCENDING = 2,
+    RF_GRID_SORT_ORDER_MAX_ENUM = 0x7FFFFFFF
+} RfGridSortOrder;
+
+/* One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed. */
+typedef struct RfGridEvent {
+    RfStructureType sType;
+    const void* pNext;
+    RfGridEventType type;
+    uint32_t row; /* The grid row, or 0xFFFFFFFF. */
+    uint32_t dataRow; /* The index of that row in the rows given to rfDataGridSetData, or 0xFFFFFFFF. */
+    uint32_t column; /* The source column, or 0xFFFFFFFF. */
+    uint32_t index; /* COLUMN_MOVE: the new position; GROUP_TOGGLE: the group. */
+    RfBool32 collapsed; /* GROUP_TOGGLE: the group is closed now. */
+    RfGridSortOrder sortOrder; /* SORT. */
+    RfValue value; /* CHANGE: the new value; COPY, CUT: the text; COLUMN_RESIZE: the width; CELL_EDIT: the prop's value. String data is valid until the next rfDataGridNextEvent. */
+    RfValue oldValue; /* CHANGE: the value before. */
+    const char* name; /* CELL_EDIT: the prop; CELL_ACTION: the action name. Valid until the next rfDataGridNextEvent. */
+    size_t nameLength;
+} RfGridEvent;
+
+/* A block of cells of a data grid, both ends included: grid rows and column positions on screen. */
+typedef struct RfGridRange {
+    uint32_t row0;
+    uint32_t row1;
+    uint32_t column0;
+    uint32_t column1;
+} RfGridRange;
+
+/* Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked. */
+typedef RfResult (RF_CALL *RfUndoFn)(void* userData, RfBool32 redo);
+
+/* The undo step is dropped (by a limit, by a new change after undo, by rfUndoClear, or with the context): free userData. */
+typedef void (RF_CALL *RfUndoFreeFn)(void* userData);
+
+/* What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'. */
+typedef struct RfUndoState {
+    RfStructureType sType;
+    const void* pNext;
+    RfBool32 canUndo;
+    RfBool32 canRedo;
+    RfBool32 clean; /* The document is as it was at the last rfUndoSetClean. */
+    const char* undoLabel; /* The label of the step rfUndo would take back, or NULL. Valid until the next rfUndo call of any kind. */
+    size_t undoLabelLength;
+    const char* redoLabel; /* The label of the step rfRedo would do again, or NULL. */
+    size_t redoLabelLength;
+    uint32_t undoCount;
+    uint32_t redoCount;
+} RfUndoState;
+
+/* A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. */
+typedef uint64_t RfOwner;
+
+/* How bad a diagnostic is. */
+typedef enum RfSeverity {
+    RF_SEVERITY_INFO = 0, /* For the log. */
+    RF_SEVERITY_WARNING = 1, /* Slow or odd, but it works: a callback took longer than its owner's budget. */
+    RF_SEVERITY_ERROR = 2, /* Something failed: a widget gave up (rfWidgetFail), or a host reported a script error. */
+    RF_SEVERITY_MAX_ENUM = 0x7FFFFFFF
+} RfSeverity;
+
+/* An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic. */
+typedef struct RfDiagnostic {
+    RfStructureType sType;
+    const void* pNext;
+    RfSeverity severity;
+    RfOwner owner; /* Whose code it is about (0: the app). */
+    RfNode node; /* The node it is about, or 0. */
+    RfTypeId type; /* The native widget type whose callback it is about, or 0. */
+    const char* message; /* UTF-8. From rfNextDiagnostic: valid until the next rfNextDiagnostic. */
+    size_t messageLength;
+} RfDiagnostic;
+
+/* One vertex of a mesh (rfCreateMesh). */
+typedef struct RfMeshVertex {
+    float position[3];
+    float normal[3]; /* For lighting. Not used by lines and points. */
+    float uv[2]; /* Texture coordinates (kept for later). */
+    uint32_t color; /* Straight alpha 0xAARRGGBB, multiplied with the color of the draw. When every vertex has 0 the mesh has no colors of its own (white). */
+} RfMeshVertex;
+
+/* How a draw is lit. */
+typedef enum RfShade {
+    RF_SHADE_FLAT = 0, /* The color as it is. */
+    RF_SHADE_LIT = 1, /* Ambient light plus the scene's light. */
+    RF_SHADE_STUDIO = 2, /* The ambient color, the key light, a fill light and a highlight of strength specular. */
+    RF_SHADE_MATCAP = 3, /* A fixed clay look from the normal in the view; no light. */
+    RF_SHADE_MAX_ENUM = 0x7FFFFFFF
+} RfShade;
+
+/* What the indices of a draw make. */
+typedef enum RfPrimitive {
+    RF_PRIMITIVE_TRIANGLES = 0, /* Three indices per triangle. */
+    RF_PRIMITIVE_LINES = 1, /* Two indices per segment; RfDraw3d.size is the width in device pixels. */
+    RF_PRIMITIVE_POINTS = 2, /* One dot per index; RfDraw3d.size is its size in device pixels. */
+    RF_PRIMITIVE_MAX_ENUM = 0x7FFFFFFF
+} RfPrimitive;
+
+/* Which side of triangles is not drawn. */
+typedef enum RfCull {
+    RF_CULL_NONE = 0,
+    RF_CULL_BACK = 1,
+    RF_CULL_FRONT = 2, /* With inflate and one color: an outline around a mesh. */
+    RF_CULL_MAX_ENUM = 0x7FFFFFFF
+} RfCull;
+
+/* One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off. */
+typedef struct RfDraw3d {
+    RfStructureType sType;
+    const void* pNext;
+    const char* mesh; /* The name given to rfCreateMesh. */
+    size_t meshLength;
+    float model[16]; /* Model matrix, column-major (the glm layout). */
+    uint32_t color; /* Straight alpha 0xAARRGGBB. */
+    RfShade shade;
+    RfPrimitive primitive;
+    float size; /* Lines: the width; points: the size (device pixels). */
+    RfCull cull;
+    RfBool32 depthTest;
+    RfBool32 depthWrite;
+    float depthBias; /* z -= depthBias * w in clip space (lines in faces: a small positive bias). */
+    float inflate; /* Moves each vertex this many pixels along its normal on the screen. */
+    float specular; /* Strength of the highlight of RF_SHADE_STUDIO. */
+} RfDraw3d;
+
+/* The camera and the light of a scene (rfSetTargetScene). */
+typedef struct RfScene3d {
+    RfStructureType sType;
+    const void* pNext;
+    uint32_t clearColor; /* Straight alpha 0xAARRGGBB. */
+    float view[16]; /* View matrix, column-major. */
+    float projection[16]; /* Projection matrix, column-major, depth 0..1 (Vulkan style). */
+    float light[3]; /* Direction of the light in the world (or in the view with lightInView). */
+    RfBool32 lightInView;
+    uint32_t ambient; /* Ambient color, 0xAARRGGBB. */
+    uint32_t samples; /* 4 smooths edges; 1 gives exact colors (object ids for picking). 0 means 4. */
+} RfScene3d;
+
+/* The GPU API behind a render target pass. */
+typedef enum RfGpuApi {
+    RF_GPU_API_VULKAN = 1,
+    RF_GPU_API_D3D12 = 2,
+    RF_GPU_API_METAL = 3,
+    RF_GPU_API_WEBGPU = 4,
+    RF_GPU_API_MAX_ENUM = 0x7FFFFFFF
+} RfGpuApi;
+
+/* The native handles for one fill of a render target by app code (RfTargetRenderFn). A field the API does not have is 0. Record into commandBuffer only (do not begin, end or submit it); leave the image in the layout it came in (Vulkan: COLOR_ATTACHMENT_OPTIMAL); write premultiplied alpha; keep framesInFlight copies of data that changes per frame. */
+typedef struct RfTargetPass {
+    RfStructureType sType;
+    const void* pNext;
+    RfGpuApi api;
+    void* instance; /* Vulkan: VkInstance. */
+    void* physicalDevice; /* Vulkan: VkPhysicalDevice. */
+    uint32_t queueFamily; /* Vulkan: the family of the queue the frame goes to. */
+    void* device; /* VkDevice, ID3D12Device* or id<MTLDevice>. */
+    void* queue; /* Direct3D 12: ID3D12CommandQueue*. */
+    void* commandBuffer; /* VkCommandBuffer (recording), ID3D12GraphicsCommandList* or id<MTLCommandBuffer>. */
+    uint64_t image; /* VkImage, ID3D12Resource*, id<MTLTexture> or the WebGPU texture's handle. */
+    uint64_t view; /* VkImageView of the first mip level, the Direct3D 12 render target view (CPU descriptor handle), or the WebGPU view's handle. */
+    int64_t format; /* VkFormat, DXGI_FORMAT or MTLPixelFormat. */
+    uint32_t width; /* Size in device pixels. */
+    uint32_t height;
+    uint32_t frameIndex; /* Which frame in flight this is: 0 to framesInFlight - 1. */
+    uint32_t framesInFlight;
+} RfTargetPass;
+
+/* Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it. */
+typedef void (RF_CALL *RfTargetRenderFn)(void* userData, const RfTargetPass* pPass);
+
 /* ---- functions ---------------------------------------------------------- */
 
 typedef uint32_t (RF_CALL *PFN_rfGetApiVersion)(void);
@@ -1283,13 +1620,15 @@ typedef RfResult (RF_CALL *PFN_rfGetTypeInfo)(RfContext context, RfTypeId type, 
 typedef RfResult (RF_CALL *PFN_rfGetPropertyInfo)(RfContext context, RfTypeId type, uint32_t index, RfPropertyInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfBeginTransaction)(RfContext context);
 typedef RfResult (RF_CALL *PFN_rfCommitTransaction)(RfContext context);
-typedef RfResult (RF_CALL *PFN_rfCreateNode)(RfContext context, RfAtom typeName, RfNode* pNode);
+typedef RfResult (RF_CALL *PFN_rfCreateNode)(RfContext context, const RfNodeCreateInfo* pCreateInfo, RfNode* pNode);
 typedef RfResult (RF_CALL *PFN_rfDestroyNode)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfAppendChild)(RfContext context, RfNode parent, RfNode child);
 typedef RfResult (RF_CALL *PFN_rfInsertChild)(RfContext context, RfNode parent, uint32_t index, RfNode child);
 typedef RfResult (RF_CALL *PFN_rfDetachNode)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfSetRoot)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfSetProperty)(RfContext context, RfNode node, RfAtom property, const RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfSetProperties)(RfContext context, RfNode node, const RfPropertyValue* pValues, uint32_t count);
+typedef RfResult (RF_CALL *PFN_rfSetStyle)(RfContext context, RfNode node, const char* pCss, size_t cssLength);
 typedef RfResult (RF_CALL *PFN_rfGetProperty)(RfContext context, RfNode node, RfAtom property, RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfUpdate)(RfContext context, float width, float height);
 typedef RfResult (RF_CALL *PFN_rfGetLayout)(RfContext context, RfNode node, RfRect* pRect);
@@ -1297,6 +1636,7 @@ typedef RfResult (RF_CALL *PFN_rfGetLastError)(RfContext context, const char** p
 typedef RfResult (RF_CALL *PFN_rfLoadMarkup)(RfContext context, const char* source, size_t sourceLength, RfNode* pRoot);
 typedef RfResult (RF_CALL *PFN_rfSetStylesheet)(RfContext context, const char* name, size_t nameLength, const char* css, size_t cssLength);
 typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
+typedef RfResult (RF_CALL *PFN_rfUseLanguage)(RfContext context, const char* code, size_t codeLength);
 typedef RfResult (RF_CALL *PFN_rfSetAssetBundle)(RfContext context, const uint8_t* pBytes, size_t byteCount);
 typedef RfResult (RF_CALL *PFN_rfSetAssetBundleSigned)(RfContext context, const uint8_t* pBytes, size_t byteCount, const uint8_t* pPublicKey);
 typedef RfResult (RF_CALL *PFN_rfLoadDocument)(RfContext context, RfNode container, const RfDocumentInfo* pInfo);
@@ -1310,6 +1650,8 @@ typedef RfResult (RF_CALL *PFN_rfEnumerateComponents)(RfContext context, uint32_
 typedef RfResult (RF_CALL *PFN_rfSetStylesheetFile)(RfContext context, const char* name, size_t nameLength, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfLoadLanguageFile)(RfContext context, const char* code, size_t codeLength, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfAssetsPending)(RfContext context, uint32_t* pCount);
+typedef RfResult (RF_CALL *PFN_rfSetImageBudget)(RfContext context, uint64_t bytes);
+typedef RfResult (RF_CALL *PFN_rfGetImageStats)(RfContext context, uint64_t* pBytes, uint64_t* pPeakBytes, uint64_t* pDecodes, uint64_t* pEvictions);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
 typedef RfResult (RF_CALL *PFN_rfCreateTarget)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
@@ -1334,7 +1676,7 @@ typedef RfResult (RF_CALL *PFN_rfSetPartProperty)(RfContext context, RfNode node
 typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
-typedef RfResult (RF_CALL *PFN_rfSetColorScheme)(RfContext context, RfColorScheme scheme);
+typedef RfResult (RF_CALL *PFN_rfSetPreferredColorScheme)(RfContext context, RfPreferredColorScheme scheme);
 typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixelOrder order);
 typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
 typedef RfResult (RF_CALL *PFN_rfSetClipboardKeys)(RfContext context, RfBool32 enabled);
@@ -1376,6 +1718,9 @@ typedef RfResult (RF_CALL *PFN_rfEnumerateExtensions)(uint32_t* pCount, RfExtens
 typedef RfResult (RF_CALL *PFN_rfCreateApp)(const RfAppCreateInfo* pCreateInfo, RfApp* pApp);
 typedef void (RF_CALL *PFN_rfDestroyApp)(RfApp app);
 typedef RfResult (RF_CALL *PFN_rfEnableWidgets)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfSetSkin)(RfContext context, RfSkin skin);
+typedef RfResult (RF_CALL *PFN_rfSetSkinCss)(RfContext context, const char* css, size_t cssLength);
+typedef RfResult (RF_CALL *PFN_rfSetColorScheme)(RfContext context, RfColorScheme scheme);
 typedef RfResult (RF_CALL *PFN_rfDataGridSetColumnTemplate)(RfContext context, RfNode grid, uint32_t column, const char* type, size_t typeLength, const char* props, size_t propsLength);
 typedef RfResult (RF_CALL *PFN_rfTreeClear)(RfContext context, RfNode tree, uint32_t toggleCount);
 typedef RfResult (RF_CALL *PFN_rfTreeAddItem)(RfContext context, RfNode tree, uint32_t parent, const char* label, size_t labelLength, uint32_t* pItem);
@@ -1385,6 +1730,19 @@ typedef RfResult (RF_CALL *PFN_rfTreeGetEvent)(RfContext context, RfNode tree, R
 typedef RfResult (RF_CALL *PFN_rfTreeGetSelection)(RfContext context, RfNode tree, uint32_t* pCount, uint32_t* pItems);
 typedef RfResult (RF_CALL *PFN_rfTreeGetMovedItems)(RfContext context, RfNode tree, uint32_t* pCount, uint32_t* pItems);
 typedef RfResult (RF_CALL *PFN_rfTreeApplyMove)(RfContext context, RfNode tree);
+typedef RfResult (RF_CALL *PFN_rfDockAttach)(RfContext context, RfNode dock);
+typedef RfResult (RF_CALL *PFN_rfDockSaveLayout)(RfContext context, RfNode dock, const char** pText, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfDockRestoreLayout)(RfContext context, RfNode dock, const char* text, size_t textLength);
+typedef RfResult (RF_CALL *PFN_rfDockMovePanel)(RfContext context, RfNode panel, RfNode area, RfDockZone zone);
+typedef RfResult (RF_CALL *PFN_rfDockRemovePanel)(RfContext context, RfNode panel);
+typedef RfResult (RF_CALL *PFN_rfDockActivatePanel)(RfContext context, RfNode panel);
+typedef RfResult (RF_CALL *PFN_rfDockToggleMaximize)(RfContext context, RfNode node);
+typedef RfResult (RF_CALL *PFN_rfPropertyGridSetValues)(RfContext context, RfNode grid, const char* field, size_t fieldLength, const RfValue* pValues, uint32_t valueCount);
+typedef RfResult (RF_CALL *PFN_rfPropertyGridNextEvent)(RfContext context, RfNode grid, RfPropertyEvent* pEvent);
+typedef RfResult (RF_CALL *PFN_rfPropertyGridPaste)(RfContext context, RfNode grid, const char* field, size_t fieldLength, const char* text, size_t textLength);
+typedef RfResult (RF_CALL *PFN_rfOpenContextMenu)(RfContext context, RfNode menu, float x, float y);
+typedef RfResult (RF_CALL *PFN_rfShowToast)(RfContext context, const char* text, size_t textLength, RfToastKind kind, uint32_t timeoutMs, const char* actionLabel, size_t actionLabelLength, const char* actionName, size_t actionNameLength, RfNode* pToast);
+typedef RfResult (RF_CALL *PFN_rfDismissToast)(RfContext context, RfNode toast);
 typedef RfResult (RF_CALL *PFN_rfCreateWindow)(RfApp app, const RfWindowCreateInfo* pCreateInfo, RfWindow* pWindow);
 typedef void (RF_CALL *PFN_rfDestroyWindow)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfGetWindowState)(RfWindow window, RfWindowState* pState);
@@ -1422,6 +1780,38 @@ typedef RfResult (RF_CALL *PFN_rfLanguageServerSetWakeCallback)(RfContext contex
 typedef RfResult (RF_CALL *PFN_rfCodeEditorStartLanguageServer)(RfContext context, RfNode node, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfCodeEditorStopLanguageServer)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfCodeEditorGetLanguageServerStatus)(RfContext context, RfNode node, const char** pText, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfDataGridSetData)(RfContext context, RfNode grid, const RfGridColumn* pColumns, uint32_t columnCount, const RfRow* pRows, uint32_t rowCount);
+typedef RfResult (RF_CALL *PFN_rfDataGridSetCell)(RfContext context, RfNode grid, uint32_t row, uint32_t column, const RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfDataGridGetCell)(RfContext context, RfNode grid, uint32_t row, uint32_t column, RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfDataGridGetDataRow)(RfContext context, RfNode grid, uint32_t row, uint32_t* pDataRow);
+typedef RfResult (RF_CALL *PFN_rfDataGridNextEvent)(RfContext context, RfNode grid, RfGridEvent* pEvent);
+typedef RfResult (RF_CALL *PFN_rfDataGridGetSelection)(RfContext context, RfNode grid, uint32_t* pActiveRow, uint32_t* pActiveColumn, uint32_t* pCount, RfGridRange* pRanges);
+typedef RfResult (RF_CALL *PFN_rfDataGridPaste)(RfContext context, RfNode grid, const char* text, size_t textLength);
+typedef RfResult (RF_CALL *PFN_rfUndoPush)(RfContext context, const char* label, size_t labelLength, uint64_t mergeKey, RfUndoFn callback, void* userData, RfUndoFreeFn freeData, RfBool32 applyNow);
+typedef RfResult (RF_CALL *PFN_rfUndo)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfRedo)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfUndoSeal)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfUndoBeginGroup)(RfContext context, const char* label, size_t labelLength);
+typedef RfResult (RF_CALL *PFN_rfUndoEndGroup)(RfContext context, RfBool32 cancel);
+typedef RfResult (RF_CALL *PFN_rfUndoSetClean)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfUndoClear)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfUndoGetState)(RfContext context, RfUndoState* pState);
+typedef RfResult (RF_CALL *PFN_rfCreateOwner)(RfContext context, const char* name, size_t nameLength, RfOwner* pOwner);
+typedef RfResult (RF_CALL *PFN_rfDestroyOwner)(RfContext context, RfOwner owner);
+typedef RfResult (RF_CALL *PFN_rfSetCurrentOwner)(RfContext context, RfOwner owner, RfOwner* pPrevious);
+typedef RfResult (RF_CALL *PFN_rfBeginOwnerReload)(RfContext context, RfOwner owner);
+typedef RfResult (RF_CALL *PFN_rfEndOwnerReload)(RfContext context, RfOwner owner);
+typedef RfResult (RF_CALL *PFN_rfSetOwnerBudget)(RfContext context, RfOwner owner, uint32_t microseconds);
+typedef RfResult (RF_CALL *PFN_rfReportDiagnostic)(RfContext context, const RfDiagnostic* pDiagnostic);
+typedef RfResult (RF_CALL *PFN_rfNextDiagnostic)(RfContext context, RfDiagnostic* pDiagnostic);
+typedef RfResult (RF_CALL *PFN_rfWidgetFail)(RfWidget widget, const char* message, size_t messageLength);
+typedef RfResult (RF_CALL *PFN_rfSetTimer)(RfContext context, const char* name, size_t nameLength, uint32_t intervalMs, RfBool32 repeat);
+typedef RfResult (RF_CALL *PFN_rfCancelTimer)(RfContext context, const char* name, size_t nameLength);
+typedef RfResult (RF_CALL *PFN_rfCreateMesh)(RfContext context, const char* name, size_t nameLength, const RfMeshVertex* pVertices, uint32_t vertexCount, const uint32_t* pIndices, uint32_t indexCount);
+typedef RfResult (RF_CALL *PFN_rfDestroyMesh)(RfContext context, const char* name, size_t nameLength);
+typedef RfResult (RF_CALL *PFN_rfSetTargetScene)(RfContext context, const char* name, size_t nameLength, const RfScene3d* pScene, const RfDraw3d* pDraws, uint32_t drawCount);
+typedef RfResult (RF_CALL *PFN_rfSetTargetRenderer)(RfContext context, const char* name, size_t nameLength, RfTargetRenderFn renderer, void* userData);
+typedef RfResult (RF_CALL *PFN_rfMarkTargetDirty)(RfContext context, const char* name, size_t nameLength);
 
 /* Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works. [thread: free, read] */
 RF_API uint32_t RF_CALL rfGetApiVersion(void);
@@ -1435,7 +1825,7 @@ RF_API RfResult RF_CALL rfCreateContext(const RfContextCreateInfo* pCreateInfo, 
 RF_API void RF_CALL rfDestroyContext(RfContext context);
 
 /* The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime. [thread: free, read]
- * pJson (out)
+ * pJson (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfGetSchemaJson(RfContext context, const char** pJson, size_t* pLength);
@@ -1446,7 +1836,7 @@ RF_API RfResult RF_CALL rfGetSchemaJson(RfContext context, const char** pJson, s
 RF_API RfAtom RF_CALL rfIntern(RfContext context, const char* name, size_t nameLength);
 
 /* The string of an atom; the pointer is valid for the context's lifetime. [thread: free, read]
- * pName (out)
+ * pName (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfGetAtomName(RfContext context, RfAtom atom, const char** pName, size_t* pLength);
@@ -1474,7 +1864,7 @@ RF_API RfResult RF_CALL rfWidgetGetProperty(RfWidget widget, RfAtom property, Rf
 
 /* A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns. [thread: owner, read]
  * name (in, len=nameLength)
- * pValue (out)
+ * pValue (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfWidgetGetVariable(RfWidget widget, const char* name, size_t nameLength, const char** pValue, size_t* pLength);
@@ -1643,7 +2033,7 @@ RF_API RfResult RF_CALL rfPaintPushClip(RfPainter painter, const RfRect* pRect, 
 RF_API RfResult RF_CALL rfPaintPopClip(RfPainter painter);
 
 /* Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction. [thread: owner]
- * pMatrix (in): 6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f.
+ * pMatrix (in, len=6): 6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f.
  */
 RF_API RfResult RF_CALL rfPaintPushTransform(RfPainter painter, const float* pMatrix);
 
@@ -1735,10 +2125,10 @@ RF_API RfResult RF_CALL rfBeginTransaction(RfContext context);
 /* Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction. [thread: any] */
 RF_API RfResult RF_CALL rfCommitTransaction(RfContext context);
 
-/* Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued. [thread: any]
+/* Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame. [thread: any]
  * pNode (out)
  */
-RF_API RfResult RF_CALL rfCreateNode(RfContext context, RfAtom typeName, RfNode* pNode);
+RF_API RfResult RF_CALL rfCreateNode(RfContext context, const RfNodeCreateInfo* pCreateInfo, RfNode* pNode);
 
 /* Destroy a node and its subtree. [thread: any] */
 RF_API RfResult RF_CALL rfDestroyNode(RfContext context, RfNode node);
@@ -1758,6 +2148,16 @@ RF_API RfResult RF_CALL rfSetRoot(RfContext context, RfNode node);
 /* Set a property. A NULL-typed value resets it to the default. [thread: any] */
 RF_API RfResult RF_CALL rfSetProperty(RfContext context, RfNode node, RfAtom property, const RfValue* pValue);
 
+/* Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued. [thread: any]
+ * pValues (in, len=count)
+ */
+RF_API RfResult RF_CALL rfSetProperties(RfContext context, RfNode node, const RfPropertyValue* pValues, uint32_t count);
+
+/* Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change. [thread: owner]
+ * pCss (in, len=cssLength)
+ */
+RF_API RfResult RF_CALL rfSetStyle(RfContext context, RfNode node, const char* pCss, size_t cssLength);
+
 /* Read a property (the default when unset). String data is valid until the node changes. [thread: owner, read]
  * pValue (out)
  */
@@ -1772,7 +2172,7 @@ RF_API RfResult RF_CALL rfUpdate(RfContext context, float width, float height);
 RF_API RfResult RF_CALL rfGetLayout(RfContext context, RfNode node, RfRect* pRect);
 
 /* The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call. [thread: free, read]
- * pMessage (out)
+ * pMessage (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfGetLastError(RfContext context, const char** pMessage, size_t* pLength);
@@ -1795,6 +2195,11 @@ RF_API RfResult RF_CALL rfSetStylesheet(RfContext context, const char* name, siz
  */
 RF_API RfResult RF_CALL rfSetLanguageText(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
 
+/* Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code. [thread: owner]
+ * code (in, len=codeLength)
+ */
+RF_API RfResult RF_CALL rfUseLanguage(RfContext context, const char* code, size_t codeLength);
+
 /* Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken. [thread: owner]
  * pBytes (in, len=byteCount): The whole .rfb file (for example the array written by 'rf-bundle pack ui -o assets.c').
  */
@@ -1802,7 +2207,7 @@ RF_API RfResult RF_CALL rfSetAssetBundle(RfContext context, const uint8_t* pByte
 
 /* Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken. [thread: owner]
  * pBytes (in, len=byteCount): The whole signed .rfb file.
- * pPublicKey (in): The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen').
+ * pPublicKey (in, len=32): The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen').
  */
 RF_API RfResult RF_CALL rfSetAssetBundleSigned(RfContext context, const uint8_t* pBytes, size_t byteCount, const uint8_t* pPublicKey);
 
@@ -1860,6 +2265,17 @@ RF_API RfResult RF_CALL rfLoadLanguageFile(RfContext context, const char* code, 
  * pCount (out)
  */
 RF_API RfResult RF_CALL rfAssetsPending(RfContext context, uint32_t* pCount);
+
+/* The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back. [thread: owner] */
+RF_API RfResult RF_CALL rfSetImageBudget(RfContext context, uint64_t bytes);
+
+/* Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL. [thread: owner, read]
+ * pBytes (out)
+ * pPeakBytes (out)
+ * pDecodes (out)
+ * pEvictions (out)
+ */
+RF_API RfResult RF_CALL rfGetImageStats(RfContext context, uint64_t* pBytes, uint64_t* pPeakBytes, uint64_t* pDecodes, uint64_t* pEvictions);
 
 /* Register an SVG under a name for <svg src='name'/>. [thread: owner]
  * name (in, len=nameLength)
@@ -1945,7 +2361,7 @@ RF_API RfResult RF_CALL rfScrollTo(RfContext context, RfNode node, const RfScrol
 RF_API RfResult RF_CALL rfScrollIntoView(RfContext context, RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior);
 
 /* After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. [thread: owner]
- * pMime (out)
+ * pMime (out, len=pMimeLength)
  * pMimeLength (out)
  */
 RF_API RfResult RF_CALL rfAcceptDrop(RfContext context, const char** pMime, size_t* pMimeLength);
@@ -1956,19 +2372,19 @@ RF_API RfResult RF_CALL rfAcceptDrop(RfContext context, const char** pMime, size
 RF_API RfResult RF_CALL rfGetImeArea(RfContext context, RfRect* pRect);
 
 /* The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call. [thread: owner, read]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfDumpTree(RfContext context, const char** pText, size_t* pLength);
 
 /* The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call. [thread: owner, read] [feature: accessibility]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfDumpAccessibility(RfContext context, const char** pText, size_t* pLength);
 
 /* The parts inside a native widget as text, one line per part: kind#id "label" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call. [thread: owner, read]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfDumpParts(RfContext context, RfNode node, const char** pText, size_t* pLength);
@@ -1990,8 +2406,8 @@ RF_API RfResult RF_CALL rfGetMode(RfContext context, RfMode* pMode);
 /* Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once. [thread: owner] */
 RF_API RfResult RF_CALL rfSetMode(RfContext context, RfMode mode);
 
-/* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. [thread: owner] */
-RF_API RfResult RF_CALL rfSetColorScheme(RfContext context, RfColorScheme scheme);
+/* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.) [thread: owner] */
+RF_API RfResult RF_CALL rfSetPreferredColorScheme(RfContext context, RfPreferredColorScheme scheme);
 
 /* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
 RF_API RfResult RF_CALL rfSetSubpixelOrder(RfContext context, RfSubpixelOrder order);
@@ -2123,13 +2539,13 @@ RF_API RfResult RF_CALL rfGetNodeBox(RfContext context, RfNode node, RfNodeBox* 
 RF_API RfResult RF_CALL rfGetComputedValue(RfContext context, RfNode node, RfAtom property, RfValue* pValue);
 
 /* The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call. [thread: owner, read]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfGetText(RfContext context, RfNode node, const char** pText, size_t* pLength);
 
 /* All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call. [thread: owner, read]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfGetTextContent(RfContext context, RfNode node, const char** pText, size_t* pLength);
@@ -2185,8 +2601,19 @@ RF_API RfResult RF_CALL rfCreateApp(const RfAppCreateInfo* pCreateInfo, RfApp* p
 /* Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not. [thread: owner] */
 RF_API void RF_CALL rfDestroyApp(RfApp app);
 
-/* Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing. [thread: owner] [feature: widgets] */
+/* Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfEnableWidgets(RfContext context);
+
+/* Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfSetSkin(RfContext context, RfSkin skin);
+
+/* Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets. [thread: owner] [feature: widgets]
+ * css (in, len=cssLength)
+ */
+RF_API RfResult RF_CALL rfSetSkinCss(RfContext context, const char* css, size_t cssLength);
+
+/* Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfSetColorScheme(RfContext context, RfColorScheme scheme);
 
 /* Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read. [thread: owner] [feature: widgets]
  * grid (in): A data-grid node.
@@ -2236,6 +2663,68 @@ RF_API RfResult RF_CALL rfTreeGetMovedItems(RfContext context, RfNode tree, uint
 
 /* Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items). [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfTreeApplyMove(RfContext context, RfNode tree);
+
+/* Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfDockAttach(RfContext context, RfNode dock);
+
+/* The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout. [thread: owner] [feature: widgets]
+ * pText (out, len=pLength)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfDockSaveLayout(RfContext context, RfNode dock, const char** pText, size_t* pLength);
+
+/* Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why). [thread: owner] [feature: widgets]
+ * text (in, len=textLength)
+ */
+RF_API RfResult RF_CALL rfDockRestoreLayout(RfContext context, RfNode dock, const char* text, size_t textLength);
+
+/* Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel). [thread: owner] [feature: widgets]
+ * area (in): A dock-area of an attached dock.
+ */
+RF_API RfResult RF_CALL rfDockMovePanel(RfContext context, RfNode panel, RfNode area, RfDockZone zone);
+
+/* Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfDockRemovePanel(RfContext context, RfNode panel);
+
+/* Bring a panel's tab to the front. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfDockActivatePanel(RfContext context, RfNode panel);
+
+/* Let the area of a node fill the whole dock, or give it back its place. [thread: owner] [feature: widgets]
+ * node (in): An area, a panel or anything inside one.
+ */
+RF_API RfResult RF_CALL rfDockToggleMaximize(RfContext context, RfNode node);
+
+/* Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES. [thread: owner] [feature: widgets]
+ * grid (in): A property-grid node.
+ * field (in, len=fieldLength)
+ * pValues (in, len=valueCount, optional)
+ */
+RF_API RfResult RF_CALL rfPropertyGridSetValues(RfContext context, RfNode grid, const char* field, size_t fieldLength, const RfValue* pValues, uint32_t valueCount);
+
+/* Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste'). [thread: owner] [feature: widgets]
+ * pEvent (out)
+ */
+RF_API RfResult RF_CALL rfPropertyGridNextEvent(RfContext context, RfNode grid, RfPropertyEvent* pEvent);
+
+/* Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field. [thread: owner] [feature: widgets]
+ * field (in, len=fieldLength)
+ * text (in, len=textLength)
+ */
+RF_API RfResult RF_CALL rfPropertyGridPaste(RfContext context, RfNode grid, const char* field, size_t fieldLength, const char* text, size_t textLength);
+
+/* Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfOpenContextMenu(RfContext context, RfNode menu, float x, float y);
+
+/* Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName. [thread: owner] [feature: widgets]
+ * text (in, len=textLength)
+ * actionLabel (in, len=actionLabelLength, optional)
+ * actionName (in, len=actionNameLength, optional)
+ * pToast (out, optional): The toast's node, for rfDismissToast.
+ */
+RF_API RfResult RF_CALL rfShowToast(RfContext context, const char* text, size_t textLength, RfToastKind kind, uint32_t timeoutMs, const char* actionLabel, size_t actionLabelLength, const char* actionName, size_t actionNameLength, RfNode* pToast);
+
+/* Close a toast now. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfDismissToast(RfContext context, RfNode toast);
 
 /* Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing. [thread: owner]
  * pWindow (out)
@@ -2326,7 +2815,7 @@ RF_API RfResult RF_CALL rfCodeEditorRegister(RfContext context);
 RF_API RfResult RF_CALL rfCodeEditorSetText(RfContext context, RfNode node, const char* text, size_t textLength);
 
 /* The whole text of a code editor. Valid until the next call of this function or a dump call. [thread: owner, read] [feature: code-editor]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfCodeEditorGetText(RfContext context, RfNode node, const char** pText, size_t* pLength);
@@ -2392,10 +2881,165 @@ RF_API RfResult RF_CALL rfCodeEditorStartLanguageServer(RfContext context, RfNod
 RF_API RfResult RF_CALL rfCodeEditorStopLanguageServer(RfContext context, RfNode node);
 
 /* The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function. [thread: owner] [feature: lsp]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfCodeEditorGetLanguageServerStatus(RfContext context, RfNode node, const char** pText, size_t* pLength);
+
+/* Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets. [thread: owner] [feature: widgets]
+ * grid (in): A data-grid node.
+ * pColumns (in, len=columnCount)
+ * pRows (in, len=rowCount, optional)
+ */
+RF_API RfResult RF_CALL rfDataGridSetData(RfContext context, RfNode grid, const RfGridColumn* pColumns, uint32_t columnCount, const RfRow* pRows, uint32_t rowCount);
+
+/* Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit. [thread: owner] [feature: widgets]
+ * row (in): A grid row.
+ * column (in): A source column.
+ */
+RF_API RfResult RF_CALL rfDataGridSetCell(RfContext context, RfNode grid, uint32_t row, uint32_t column, const RfValue* pValue);
+
+/* Read a cell. String data is valid until the next rfDataGridGetCell. [thread: owner, read] [feature: widgets]
+ * row (in): A grid row.
+ * pValue (out)
+ */
+RF_API RfResult RF_CALL rfDataGridGetCell(RfContext context, RfNode grid, uint32_t row, uint32_t column, RfValue* pValue);
+
+/* The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows). [thread: owner, read] [feature: widgets]
+ * pDataRow (out)
+ */
+RF_API RfResult RF_CALL rfDataGridGetDataRow(RfContext context, RfNode grid, uint32_t row, uint32_t* pDataRow);
+
+/* Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle). [thread: owner] [feature: widgets]
+ * pEvent (out)
+ */
+RF_API RfResult RF_CALL rfDataGridNextEvent(RfContext context, RfNode grid, RfGridEvent* pEvent);
+
+/* The active cell and the selected blocks (the current one last). Two-call idiom for the blocks: pass NULL to get the count, then an array. [thread: owner, read] [feature: widgets]
+ * pActiveRow (out, optional): The grid row of the active cell, or 0xFFFFFFFF.
+ * pActiveColumn (out, optional): Its source column, or 0xFFFFFFFF.
+ * pCount (inout)
+ * pRanges (out, len=pCount, optional)
+ */
+RF_API RfResult RF_CALL rfDataGridGetSelection(RfContext context, RfNode grid, uint32_t* pActiveRow, uint32_t* pActiveColumn, uint32_t* pCount, RfGridRange* pRanges);
+
+/* Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE. [thread: owner] [feature: widgets]
+ * text (in, len=textLength)
+ */
+RF_API RfResult RF_CALL rfDataGridPaste(RfContext context, RfNode grid, const char* text, size_t textLength);
+
+/* Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. [thread: owner]
+ * label (in, len=labelLength): What an Edit menu shows after 'Undo': 'Move Cube' (or a language key).
+ * mergeKey (in): 0: never merge.
+ * userData (in, optional): Passed to callback and to freeData.
+ * freeData (in, optional): Called once when the step is dropped. NULL: nothing to free.
+ * applyNow (in): 1: call callback(userData, 1) now. 0: the change happened already (a widget changed its value).
+ */
+RF_API RfResult RF_CALL rfUndoPush(RfContext context, const char* label, size_t labelLength, uint64_t mergeKey, RfUndoFn callback, void* userData, RfUndoFreeFn freeData, RfBool32 applyNow);
+
+/* Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo. [thread: owner] */
+RF_API RfResult RF_CALL rfUndo(RfContext context);
+
+/* Do the step taken back last again. RF_EMPTY when there is nothing to redo. [thread: owner] */
+RF_API RfResult RF_CALL rfRedo(RfContext context);
+
+/* The newest step takes no more merges (a drag ended, a field lost the focus). [thread: owner] */
+RF_API RfResult RF_CALL rfUndoSeal(RfContext context);
+
+/* Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step. [thread: owner]
+ * label (in, len=labelLength)
+ */
+RF_API RfResult RF_CALL rfUndoBeginGroup(RfContext context, const char* label, size_t labelLength);
+
+/* End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open. [thread: owner] */
+RF_API RfResult RF_CALL rfUndoEndGroup(RfContext context, RfBool32 cancel);
+
+/* The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it. [thread: owner] */
+RF_API RfResult RF_CALL rfUndoSetClean(RfContext context);
+
+/* Drop every step (a new document). The state is clean. [thread: owner] */
+RF_API RfResult RF_CALL rfUndoClear(RfContext context);
+
+/* What can be undone and redone, with the labels, and whether the document is clean. [thread: owner, read]
+ * pState (out)
+ */
+RF_API RfResult RF_CALL rfUndoGetState(RfContext context, RfUndoState* pState);
+
+/* Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner. [thread: owner]
+ * name (in, len=nameLength): Shown in diagnostics, e.g. 'terrain-tools'.
+ * pOwner (out)
+ */
+RF_API RfResult RF_CALL rfCreateOwner(RfContext context, const char* name, size_t nameLength, RfOwner* pOwner);
+
+/* Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid. [thread: owner] */
+RF_API RfResult RF_CALL rfDestroyOwner(RfContext context, RfOwner owner);
+
+/* From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted. [thread: owner]
+ * pPrevious (out, optional): The owner that was current, to set it back.
+ */
+RF_API RfResult RF_CALL rfSetCurrentOwner(RfContext context, RfOwner owner, RfOwner* pPrevious);
+
+/* Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById). [thread: owner] */
+RF_API RfResult RF_CALL rfBeginOwnerReload(RfContext context, RfOwner owner);
+
+/* Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again. [thread: owner] */
+RF_API RfResult RF_CALL rfEndOwnerReload(RfContext context, RfOwner owner);
+
+/* A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself. [thread: owner] */
+RF_API RfResult RF_CALL rfSetOwnerBudget(RfContext context, RfOwner owner, uint32_t microseconds);
+
+/* Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped. [thread: owner] */
+RF_API RfResult RF_CALL rfReportDiagnostic(RfContext context, const RfDiagnostic* pDiagnostic);
+
+/* Take the oldest diagnostic, or RF_EMPTY when there is none. [thread: owner]
+ * pDiagnostic (out)
+ */
+RF_API RfResult RF_CALL rfNextDiagnostic(RfContext context, RfDiagnostic* pDiagnostic);
+
+/* Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it. [thread: owner]
+ * message (in, len=messageLength)
+ */
+RF_API RfResult RF_CALL rfWidgetFail(RfWidget widget, const char* message, size_t messageLength);
+
+/* Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfSetTimer(RfContext context, const char* name, size_t nameLength, uint32_t intervalMs, RfBool32 repeat);
+
+/* Stop the timer with this name. RF_EMPTY when there is none. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfCancelTimer(RfContext context, const char* name, size_t nameLength);
+
+/* Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied. [thread: owner]
+ * name (in, len=nameLength)
+ * pVertices (in, len=vertexCount)
+ * pIndices (in, len=indexCount): Indices into pVertices.
+ */
+RF_API RfResult RF_CALL rfCreateMesh(RfContext context, const char* name, size_t nameLength, const RfMeshVertex* pVertices, uint32_t vertexCount, const uint32_t* pIndices, uint32_t indexCount);
+
+/* Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfDestroyMesh(RfContext context, const char* name, size_t nameLength);
+
+/* Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes. [thread: owner]
+ * name (in, len=nameLength): A target made with rfCreateTarget.
+ * pDraws (in, len=drawCount)
+ */
+RF_API RfResult RF_CALL rfSetTargetScene(RfContext context, const char* name, size_t nameLength, const RfScene3d* pScene, const RfDraw3d* pDraws, uint32_t drawCount);
+
+/* Let app code fill a render target with the GPU API's own handles (bring your own engine). Needs a window drawn by the GPU that shows the context (else RF_ERROR_FEATURE_NOT_PRESENT: draw with rfSetTargetScene or rfSetImage instead). [thread: owner]
+ * name (in, len=nameLength): A target made with rfCreateTarget.
+ * renderer (in, optional): NULL: no renderer any more.
+ * userData (in, optional): Passed to renderer.
+ */
+RF_API RfResult RF_CALL rfSetTargetRenderer(RfContext context, const char* name, size_t nameLength, RfTargetRenderFn renderer, void* userData);
+
+/* The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfMarkTargetDirty(RfContext context, const char* name, size_t nameLength);
 
 #ifdef __cplusplus
 }

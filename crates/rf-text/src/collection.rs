@@ -124,13 +124,18 @@ impl FaceDesc {
 /// Most variable font instances one collection keeps.
 const MAX_INSTANCES: usize = 4096;
 
+/// Where an instance came from: the font and its axis settings.
+type Origin = (FontId, Vec<([u8; 4], f32)>);
+
+/// (font, settings as bits) -> slot; and per slot, where it came from.
+type Known = (HashMap<(u32, Vec<(u32, u32)>), u32>, Vec<Origin>);
+
 /// Variable font instances: made once, never moved (ids point at them).
 #[derive(Default)]
 struct Instances {
     /// (made on first use)
     slots: OnceLock<Box<[OnceLock<Font>]>>,
-    /// (font, settings as bits) -> slot; and per slot, where it came from.
-    known: std::sync::Mutex<(HashMap<(u32, Vec<(u32, u32)>), u32>, Vec<(FontId, Vec<([u8; 4], f32)>)>)>,
+    known: std::sync::Mutex<Known>,
 }
 
 impl Instances {
@@ -139,7 +144,7 @@ impl Instances {
     }
 
     /// The font and the settings of an instance id.
-    fn origin(&self, id: FontId) -> Option<(FontId, Vec<([u8; 4], f32)>)> {
+    fn origin(&self, id: FontId) -> Option<Origin> {
         if id.0 & FontId::INSTANCE == 0 {
             return None;
         }
@@ -269,6 +274,21 @@ impl FontCollection {
     #[inline]
     fn system(&self) -> Option<&Arc<System>> {
         if cfg!(feature = "system-fonts") { self.system.as_ref() } else { None }
+    }
+
+    /// For memory reports: (heap bytes, mapped bytes, fonts) of the added
+    /// fonts and of the system fonts opened so far.
+    pub fn memory(&self) -> (usize, usize, usize) {
+        let mut out = (0, 0, 0);
+        let mut add = |f: &Font| {
+            let (heap, mapped) = f.memory();
+            out = (out.0 + heap, out.1 + mapped, out.2 + 1);
+        };
+        self.fonts.iter().for_each(&mut add);
+        if let Some(fonts) = self.system().and_then(|s| s.fonts.get()) {
+            fonts.iter().filter_map(|f| f.get()?.as_ref()).for_each(&mut add);
+        }
+        out
     }
 
     /// True after [`FontCollection::enable_system_fonts`].

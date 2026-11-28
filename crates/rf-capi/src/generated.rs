@@ -153,6 +153,16 @@ pub const RF_STRUCTURE_TYPE_FILE_DIALOG_INFO: RfStructureType = 29;
 pub const RF_STRUCTURE_TYPE_DOCUMENT_POLICY: RfStructureType = 30;
 pub const RF_STRUCTURE_TYPE_DOCUMENT_INFO: RfStructureType = 31;
 pub const RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO: RfStructureType = 32;
+pub const RF_STRUCTURE_TYPE_DIAGNOSTIC: RfStructureType = 33;
+pub const RF_STRUCTURE_TYPE_PROPERTY_EVENT: RfStructureType = 34;
+pub const RF_STRUCTURE_TYPE_SCENE_3D: RfStructureType = 35;
+pub const RF_STRUCTURE_TYPE_DRAW_3D: RfStructureType = 36;
+pub const RF_STRUCTURE_TYPE_TARGET_PASS: RfStructureType = 37;
+pub const RF_STRUCTURE_TYPE_UNDO_STATE: RfStructureType = 38;
+pub const RF_STRUCTURE_TYPE_GRID_EVENT: RfStructureType = 39;
+pub const RF_STRUCTURE_TYPE_GRID_COLUMN: RfStructureType = 40;
+pub const RF_STRUCTURE_TYPE_PROPERTY_VALUE: RfStructureType = 41;
+pub const RF_STRUCTURE_TYPE_NODE_CREATE_INFO: RfStructureType = 42;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -288,6 +298,8 @@ pub const RF_ACTION_DROP: RfActionEvent = 17;
 pub const RF_ACTION_LOAD: RfActionEvent = 18;
 /// on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)
 pub const RF_ACTION_ERROR: RfActionEvent = 19;
+/// A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it)
+pub const RF_ACTION_TIMER: RfActionEvent = 20;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;
@@ -372,13 +384,13 @@ pub const RF_MODE_DEBUG: RfMode = 1;
 pub const RF_MODE_EDITOR: RfMode = 2;
 
 /// The color scheme '@media (prefers-color-scheme)' sees.
-pub type RfColorScheme = i32;
+pub type RfPreferredColorScheme = i32;
 /// Follow the system (light when nothing says otherwise).
-pub const RF_COLOR_SCHEME_SYSTEM: RfColorScheme = 0;
+pub const RF_PREFERRED_COLOR_SCHEME_SYSTEM: RfPreferredColorScheme = 0;
 /// Light, whatever the system says.
-pub const RF_COLOR_SCHEME_LIGHT: RfColorScheme = 1;
+pub const RF_PREFERRED_COLOR_SCHEME_LIGHT: RfPreferredColorScheme = 1;
 /// Dark, whatever the system says.
-pub const RF_COLOR_SCHEME_DARK: RfColorScheme = 2;
+pub const RF_PREFERRED_COLOR_SCHEME_DARK: RfPreferredColorScheme = 2;
 
 /// What a property affects and how it behaves.
 pub type RfPropertyFlags = u32;
@@ -584,6 +596,9 @@ pub struct RfAction {
     pub modifiers: RfModifierFlags,
     /// RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name.
     pub payload: RfValue,
+    /// The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime.
+    pub eventName: *const c_char,
+    pub eventNameLength: usize,
 }
 
 /// One named value of a data list row.
@@ -963,6 +978,9 @@ pub struct RfPropertyField {
     /// Shown as a tooltip on the row, or NULL.
     pub doc: *const c_char,
     pub docLength: usize,
+    /// A node type to edit the value with instead of the kind's editor (a script's own widget), or NULL. The type needs a value property and an on-change property; it sets value and then sends its on-change action (rfWidgetEmit with that name). Vectors come and go as EDGES.
+    pub editor: *const c_char,
+    pub editorLength: usize,
 }
 
 /// Parameters for rfCreateContext.
@@ -1034,6 +1052,55 @@ pub struct RfRenderToPngInfo {
     pub height: u32,
     /// Device pixels per logical pixel (e.g. 2.0 for HiDPI).
     pub scale: f32,
+}
+
+/// One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfPropertyValue {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The property, as rfIntern gave it. 0: use `name` instead.
+    pub property: RfAtom,
+    /// The property name, when `property` is 0.
+    pub name: *const c_char,
+    pub nameLength: usize,
+    /// The value (string data is copied). A NULL-typed value resets the property to the default.
+    pub value: RfValue,
+}
+
+/// Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfNodeCreateInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button').
+    pub typeName: *const c_char,
+    pub typeNameLength: usize,
+    /// Not 0: the node becomes a child of this node.
+    pub parent: RfNode,
+    /// 0: the node is the last child of the parent. 1: it goes to insertIndex.
+    pub hasInsertIndex: RfBool32,
+    /// The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1.
+    pub insertIndex: u32,
+    /// The id property. NULL: none.
+    pub id: *const c_char,
+    pub idLength: usize,
+    /// The class list, separated by spaces ('card wide'). NULL: none.
+    pub classes: *const c_char,
+    pub classesLength: usize,
+    /// CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none.
+    pub style: *const c_char,
+    pub styleLength: usize,
+    /// The text property. NULL: none.
+    pub text: *const c_char,
+    pub textLength: usize,
+    /// More properties, set after the ones above, in order. NULL when propertyCount is 0.
+    pub pProperties: *const RfPropertyValue,
+    pub propertyCount: u32,
+    /// Not NULL: the node's user data (rfSetNodeUserData). Owner thread only.
+    pub userData: *mut c_void,
 }
 
 /// What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags).
@@ -1194,6 +1261,8 @@ pub const RF_COMMAND_DETACH_NODE: RfCommandType = 4;
 pub const RF_COMMAND_SET_ROOT: RfCommandType = 5;
 /// Set the property `name` of `node` to `value`; a NULL-typed value resets it.
 pub const RF_COMMAND_SET_PROPERTY: RfCommandType = 6;
+/// Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD.
+pub const RF_COMMAND_SET_STYLE: RfCommandType = 7;
 
 /// One change for rfApplyCommands. Zero it, set sType, then the fields its type uses.
 #[repr(C)]
@@ -1214,7 +1283,7 @@ pub struct RfCommand {
     pub otherRef: u32,
     /// INSERT_CHILD: the position.
     pub index: u32,
-    /// SET_PROPERTY: the value (string data is copied).
+    /// SET_PROPERTY: the value. SET_STYLE: the CSS text, a STRING. String data is copied.
     pub value: RfValue,
 }
 
@@ -1491,6 +1560,25 @@ pub struct RfFileDialogInfo {
 /// Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun.
 pub type RfFrameFn = Option<unsafe extern "C" fn(*mut c_void, RfApp) -> RfBool32>;
 
+/// A built-in skin: a whole look for every widget (docs/guide/skinning.md).
+pub type RfSkin = i32;
+/// The default look, the one the Rust apps use.
+pub const RF_SKIN_DEFAULT: RfSkin = 0;
+/// Inspired by macOS: round push buttons, a blue focus ring.
+pub const RF_SKIN_HARBOR: RfSkin = 1;
+/// Flat: square corners, outlines, monospace.
+pub const RF_SKIN_MONO: RfSkin = 2;
+/// Inspired by Windows 11.
+pub const RF_SKIN_SLATE: RfSkin = 3;
+/// The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default.
+pub const RF_SKIN_PLATFORM: RfSkin = 4;
+
+/// The dark or the light side of a skin.
+pub type RfColorScheme = i32;
+/// The dark side (what a skin shows without a class).
+pub const RF_COLOR_SCHEME_DARK: RfColorScheme = 0;
+pub const RF_COLOR_SCHEME_LIGHT: RfColorScheme = 1;
+
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
 pub type RfTreeEventType = i32;
 /// No event yet.
@@ -1541,6 +1629,57 @@ pub struct RfTreeEvent {
     /// EXPAND: opened; TOGGLE: on; SORT: descending.
     pub on: RfBool32,
 }
+
+/// Where rfDockMovePanel puts a panel in the target area.
+pub type RfDockZone = i32;
+/// A new tab in the area.
+pub const RF_DOCK_ZONE_CENTER: RfDockZone = 0;
+/// A new area left of the target; the target keeps the other half.
+pub const RF_DOCK_ZONE_LEFT: RfDockZone = 1;
+pub const RF_DOCK_ZONE_RIGHT: RfDockZone = 2;
+pub const RF_DOCK_ZONE_TOP: RfDockZone = 3;
+pub const RF_DOCK_ZONE_BOTTOM: RfDockZone = 4;
+
+/// What an RfPropertyEvent says.
+pub type RfPropertyEventType = i32;
+/// The user changed a value: field, component, value, oldValue, commit.
+pub const RF_PROPERTY_EVENT_CHANGE: RfPropertyEventType = 0;
+/// The browse button of a PATH field was clicked: show a file dialog, then set the value.
+pub const RF_PROPERTY_EVENT_BROWSE: RfPropertyEventType = 1;
+/// 'Copy value' from the row's menu: put text on the clipboard.
+pub const RF_PROPERTY_EVENT_COPY: RfPropertyEventType = 2;
+/// 'Paste value': answer with rfPropertyGridPaste and the clipboard text.
+pub const RF_PROPERTY_EVENT_PASTE: RfPropertyEventType = 3;
+
+/// What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfPropertyEvent {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub r#type: RfPropertyEventType,
+    /// The id of the field.
+    pub field: *const c_char,
+    pub fieldLength: usize,
+    /// CHANGE: -1 when value is the whole value; else number i of a vector was edited and value is that number.
+    pub component: i32,
+    /// CHANGE: 0 while the user drags or types (show it live), 1 once at the end (one undo step).
+    pub commit: RfBool32,
+    /// CHANGE: the new value (vectors as EDGES).
+    pub value: RfValue,
+    /// CHANGE: the whole value before the drag or typing began; NULL type when it was mixed or not set.
+    pub oldValue: RfValue,
+    /// COPY: the value as text.
+    pub text: *const c_char,
+    pub textLength: usize,
+}
+
+/// How a toast looks.
+pub type RfToastKind = i32;
+pub const RF_TOAST_INFO: RfToastKind = 0;
+pub const RF_TOAST_SUCCESS: RfToastKind = 1;
+pub const RF_TOAST_WARNING: RfToastKind = 2;
+pub const RF_TOAST_ERROR: RfToastKind = 3;
 
 /// How bad a diagnostic is.
 pub type RfCodeSeverity = i32;
@@ -1685,6 +1824,315 @@ pub struct RfCodeEvent {
 /// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it.
 pub type RfWakeFn = Option<unsafe extern "C" fn(*mut c_void)>;
 
+/// What a data-grid column holds: how its cells are drawn and edited.
+pub type RfGridColumnKind = i32;
+/// Text, edited in a text field.
+pub const RF_GRID_COLUMN_TEXT: RfGridColumnKind = 0;
+/// Numbers, right aligned.
+pub const RF_GRID_COLUMN_NUMBER: RfGridColumnKind = 1;
+/// A check box.
+pub const RF_GRID_COLUMN_BOOL: RfGridColumnKind = 2;
+/// One of `options`, edited with a drop-down list.
+pub const RF_GRID_COLUMN_CHOICE: RfGridColumnKind = 3;
+/// A color swatch, edited with the color picker.
+pub const RF_GRID_COLUMN_COLOR: RfGridColumnKind = 4;
+
+/// Options of a data-grid column.
+pub type RfGridColumnFlags = u32;
+/// Cells cannot be edited.
+pub const RF_GRID_COLUMN_READ_ONLY_BIT: RfGridColumnFlags = 1;
+/// A click on the header does not sort.
+pub const RF_GRID_COLUMN_NOT_SORTABLE_BIT: RfGridColumnFlags = 2;
+/// Numbers group their digits in threes: 1,234,567.
+pub const RF_GRID_COLUMN_THOUSANDS_BIT: RfGridColumnFlags = 4;
+
+/// One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfGridColumn {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The field name of the column in each RfRow.
+    pub key: *const c_char,
+    pub keyLength: usize,
+    /// The header text.
+    pub title: *const c_char,
+    pub titleLength: usize,
+    pub kind: RfGridColumnKind,
+    pub flags: RfGridColumnFlags,
+    /// The first width in pixels; 0: the default.
+    pub width: f32,
+    /// NUMBER: digits after the point.
+    pub precision: i32,
+    /// CHOICE: the texts, as 'a|b|c'. Else NULL.
+    pub options: *const c_char,
+    pub optionsLength: usize,
+    /// NUMBER: text before the number, like '$', or NULL.
+    pub prefix: *const c_char,
+    pub prefixLength: usize,
+    /// NUMBER: text after the number, like ' kg', or NULL.
+    pub suffix: *const c_char,
+    pub suffixLength: usize,
+}
+
+/// What an RfGridEvent says the user did in a data grid.
+pub type RfGridEventType = i32;
+/// The selection or the active cell changed (rfDataGridGetSelection).
+pub const RF_GRID_EVENT_SELECT: RfGridEventType = 0;
+/// A cell was edited (typed, toggled, pasted, cleared, or rfDataGridSetCell): row, column, value (new) and oldValue. The grid has the new value already.
+pub const RF_GRID_EVENT_CHANGE: RfGridEventType = 1;
+/// A header was clicked: column (or 0xFFFFFFFF for none) and sortOrder. The grid sorted itself.
+pub const RF_GRID_EVENT_SORT: RfGridEventType = 2;
+/// Ctrl+C: put value (text, TSV) on the clipboard.
+pub const RF_GRID_EVENT_COPY: RfGridEventType = 3;
+/// Ctrl+X: the same, and the cells were cleared.
+pub const RF_GRID_EVENT_CUT: RfGridEventType = 4;
+/// Ctrl+V: get the clipboard text and call rfDataGridPaste.
+pub const RF_GRID_EVENT_PASTE: RfGridEventType = 5;
+/// The user dragged a column edge: column, value (FLOAT: the width).
+pub const RF_GRID_EVENT_COLUMN_RESIZE: RfGridEventType = 6;
+/// The user dragged column to position index.
+pub const RF_GRID_EVENT_COLUMN_MOVE: RfGridEventType = 7;
+/// A group row index was opened or closed (collapsed).
+pub const RF_GRID_EVENT_GROUP_TOGGLE: RfGridEventType = 8;
+/// The user changed prop `name` of a template cell bound to no column: row, column, value.
+pub const RF_GRID_EVENT_CELL_EDIT: RfGridEventType = 9;
+/// A widget in a template cell sent the action `name` (it also comes from rfNextAction): row, column.
+pub const RF_GRID_EVENT_CELL_ACTION: RfGridEventType = 10;
+
+/// How a data grid is sorted.
+pub type RfGridSortOrder = i32;
+/// The order the rows were given in.
+pub const RF_GRID_SORT_NONE: RfGridSortOrder = 0;
+pub const RF_GRID_SORT_ASCENDING: RfGridSortOrder = 1;
+pub const RF_GRID_SORT_DESCENDING: RfGridSortOrder = 2;
+
+/// One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfGridEvent {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub r#type: RfGridEventType,
+    /// The grid row, or 0xFFFFFFFF.
+    pub row: u32,
+    /// The index of that row in the rows given to rfDataGridSetData, or 0xFFFFFFFF.
+    pub dataRow: u32,
+    /// The source column, or 0xFFFFFFFF.
+    pub column: u32,
+    /// COLUMN_MOVE: the new position; GROUP_TOGGLE: the group.
+    pub index: u32,
+    /// GROUP_TOGGLE: the group is closed now.
+    pub collapsed: RfBool32,
+    /// SORT.
+    pub sortOrder: RfGridSortOrder,
+    /// CHANGE: the new value; COPY, CUT: the text; COLUMN_RESIZE: the width; CELL_EDIT: the prop's value. String data is valid until the next rfDataGridNextEvent.
+    pub value: RfValue,
+    /// CHANGE: the value before.
+    pub oldValue: RfValue,
+    /// CELL_EDIT: the prop; CELL_ACTION: the action name. Valid until the next rfDataGridNextEvent.
+    pub name: *const c_char,
+    pub nameLength: usize,
+}
+
+/// A block of cells of a data grid, both ends included: grid rows and column positions on screen.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfGridRange {
+    pub row0: u32,
+    pub row1: u32,
+    pub column0: u32,
+    pub column1: u32,
+}
+
+/// Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked.
+pub type RfUndoFn = Option<unsafe extern "C" fn(*mut c_void, RfBool32) -> RfResult>;
+
+/// The undo step is dropped (by a limit, by a new change after undo, by rfUndoClear, or with the context): free userData.
+pub type RfUndoFreeFn = Option<unsafe extern "C" fn(*mut c_void)>;
+
+/// What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfUndoState {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub canUndo: RfBool32,
+    pub canRedo: RfBool32,
+    /// The document is as it was at the last rfUndoSetClean.
+    pub clean: RfBool32,
+    /// The label of the step rfUndo would take back, or NULL. Valid until the next rfUndo call of any kind.
+    pub undoLabel: *const c_char,
+    pub undoLabelLength: usize,
+    /// The label of the step rfRedo would do again, or NULL.
+    pub redoLabel: *const c_char,
+    pub redoLabelLength: usize,
+    pub undoCount: u32,
+    pub redoCount: u32,
+}
+
+/// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed.
+pub type RfOwner = u64;
+
+/// How bad a diagnostic is.
+pub type RfSeverity = i32;
+/// For the log.
+pub const RF_SEVERITY_INFO: RfSeverity = 0;
+/// Slow or odd, but it works: a callback took longer than its owner's budget.
+pub const RF_SEVERITY_WARNING: RfSeverity = 1;
+/// Something failed: a widget gave up (rfWidgetFail), or a host reported a script error.
+pub const RF_SEVERITY_ERROR: RfSeverity = 2;
+
+/// An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfDiagnostic {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub severity: RfSeverity,
+    /// Whose code it is about (0: the app).
+    pub owner: RfOwner,
+    /// The node it is about, or 0.
+    pub node: RfNode,
+    /// The native widget type whose callback it is about, or 0.
+    pub r#type: RfTypeId,
+    /// UTF-8. From rfNextDiagnostic: valid until the next rfNextDiagnostic.
+    pub message: *const c_char,
+    pub messageLength: usize,
+}
+
+/// One vertex of a mesh (rfCreateMesh).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfMeshVertex {
+    pub position: [f32; 3],
+    /// For lighting. Not used by lines and points.
+    pub normal: [f32; 3],
+    /// Texture coordinates (kept for later).
+    pub uv: [f32; 2],
+    /// Straight alpha 0xAARRGGBB, multiplied with the color of the draw. When every vertex has 0 the mesh has no colors of its own (white).
+    pub color: u32,
+}
+
+/// How a draw is lit.
+pub type RfShade = i32;
+/// The color as it is.
+pub const RF_SHADE_FLAT: RfShade = 0;
+/// Ambient light plus the scene's light.
+pub const RF_SHADE_LIT: RfShade = 1;
+/// The ambient color, the key light, a fill light and a highlight of strength specular.
+pub const RF_SHADE_STUDIO: RfShade = 2;
+/// A fixed clay look from the normal in the view; no light.
+pub const RF_SHADE_MATCAP: RfShade = 3;
+
+/// What the indices of a draw make.
+pub type RfPrimitive = i32;
+/// Three indices per triangle.
+pub const RF_PRIMITIVE_TRIANGLES: RfPrimitive = 0;
+/// Two indices per segment; RfDraw3d.size is the width in device pixels.
+pub const RF_PRIMITIVE_LINES: RfPrimitive = 1;
+/// One dot per index; RfDraw3d.size is its size in device pixels.
+pub const RF_PRIMITIVE_POINTS: RfPrimitive = 2;
+
+/// Which side of triangles is not drawn.
+pub type RfCull = i32;
+pub const RF_CULL_NONE: RfCull = 0;
+pub const RF_CULL_BACK: RfCull = 1;
+/// With inflate and one color: an outline around a mesh.
+pub const RF_CULL_FRONT: RfCull = 2;
+
+/// One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfDraw3d {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The name given to rfCreateMesh.
+    pub mesh: *const c_char,
+    pub meshLength: usize,
+    /// Model matrix, column-major (the glm layout).
+    pub model: [f32; 16],
+    /// Straight alpha 0xAARRGGBB.
+    pub color: u32,
+    pub shade: RfShade,
+    pub primitive: RfPrimitive,
+    /// Lines: the width; points: the size (device pixels).
+    pub size: f32,
+    pub cull: RfCull,
+    pub depthTest: RfBool32,
+    pub depthWrite: RfBool32,
+    /// z -= depthBias * w in clip space (lines in faces: a small positive bias).
+    pub depthBias: f32,
+    /// Moves each vertex this many pixels along its normal on the screen.
+    pub inflate: f32,
+    /// Strength of the highlight of RF_SHADE_STUDIO.
+    pub specular: f32,
+}
+
+/// The camera and the light of a scene (rfSetTargetScene).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScene3d {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// Straight alpha 0xAARRGGBB.
+    pub clearColor: u32,
+    /// View matrix, column-major.
+    pub view: [f32; 16],
+    /// Projection matrix, column-major, depth 0..1 (Vulkan style).
+    pub projection: [f32; 16],
+    /// Direction of the light in the world (or in the view with lightInView).
+    pub light: [f32; 3],
+    pub lightInView: RfBool32,
+    /// Ambient color, 0xAARRGGBB.
+    pub ambient: u32,
+    /// 4 smooths edges; 1 gives exact colors (object ids for picking). 0 means 4.
+    pub samples: u32,
+}
+
+/// The GPU API behind a render target pass.
+pub type RfGpuApi = i32;
+pub const RF_GPU_API_VULKAN: RfGpuApi = 1;
+pub const RF_GPU_API_D3D12: RfGpuApi = 2;
+pub const RF_GPU_API_METAL: RfGpuApi = 3;
+pub const RF_GPU_API_WEBGPU: RfGpuApi = 4;
+
+/// The native handles for one fill of a render target by app code (RfTargetRenderFn). A field the API does not have is 0. Record into commandBuffer only (do not begin, end or submit it); leave the image in the layout it came in (Vulkan: COLOR_ATTACHMENT_OPTIMAL); write premultiplied alpha; keep framesInFlight copies of data that changes per frame.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTargetPass {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub api: RfGpuApi,
+    /// Vulkan: VkInstance.
+    pub instance: *mut c_void,
+    /// Vulkan: VkPhysicalDevice.
+    pub physicalDevice: *mut c_void,
+    /// Vulkan: the family of the queue the frame goes to.
+    pub queueFamily: u32,
+    /// VkDevice, ID3D12Device* or id<MTLDevice>.
+    pub device: *mut c_void,
+    /// Direct3D 12: ID3D12CommandQueue*.
+    pub queue: *mut c_void,
+    /// VkCommandBuffer (recording), ID3D12GraphicsCommandList* or id<MTLCommandBuffer>.
+    pub commandBuffer: *mut c_void,
+    /// VkImage, ID3D12Resource*, id<MTLTexture> or the WebGPU texture's handle.
+    pub image: u64,
+    /// VkImageView of the first mip level, the Direct3D 12 render target view (CPU descriptor handle), or the WebGPU view's handle.
+    pub view: u64,
+    /// VkFormat, DXGI_FORMAT or MTLPixelFormat.
+    pub format: i64,
+    /// Size in device pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Which frame in flight this is: 0 to framesInFlight - 1.
+    pub frameIndex: u32,
+    pub framesInFlight: u32,
+}
+
+/// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it.
+pub type RfTargetRenderFn = Option<unsafe extern "C" fn(*mut c_void, *const RfTargetPass)>;
+
 pub type PFN_rfGetApiVersion = unsafe extern "C" fn() -> u32;
 pub type PFN_rfCreateContext = unsafe extern "C" fn(*const RfContextCreateInfo, *mut RfContext) -> RfResult;
 pub type PFN_rfDestroyContext = unsafe extern "C" fn(RfContext);
@@ -1752,13 +2200,15 @@ pub type PFN_rfGetTypeInfo = unsafe extern "C" fn(RfContext, RfTypeId, *mut RfTy
 pub type PFN_rfGetPropertyInfo = unsafe extern "C" fn(RfContext, RfTypeId, u32, *mut RfPropertyInfo) -> RfResult;
 pub type PFN_rfBeginTransaction = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfCommitTransaction = unsafe extern "C" fn(RfContext) -> RfResult;
-pub type PFN_rfCreateNode = unsafe extern "C" fn(RfContext, RfAtom, *mut RfNode) -> RfResult;
+pub type PFN_rfCreateNode = unsafe extern "C" fn(RfContext, *const RfNodeCreateInfo, *mut RfNode) -> RfResult;
 pub type PFN_rfDestroyNode = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfAppendChild = unsafe extern "C" fn(RfContext, RfNode, RfNode) -> RfResult;
 pub type PFN_rfInsertChild = unsafe extern "C" fn(RfContext, RfNode, u32, RfNode) -> RfResult;
 pub type PFN_rfDetachNode = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetRoot = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetProperty = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const RfValue) -> RfResult;
+pub type PFN_rfSetProperties = unsafe extern "C" fn(RfContext, RfNode, *const RfPropertyValue, u32) -> RfResult;
+pub type PFN_rfSetStyle = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
 pub type PFN_rfGetProperty = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *mut RfValue) -> RfResult;
 pub type PFN_rfUpdate = unsafe extern "C" fn(RfContext, f32, f32) -> RfResult;
 pub type PFN_rfGetLayout = unsafe extern "C" fn(RfContext, RfNode, *mut RfRect) -> RfResult;
@@ -1766,6 +2216,7 @@ pub type PFN_rfGetLastError = unsafe extern "C" fn(RfContext, *mut *const c_char
 pub type PFN_rfLoadMarkup = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfNode) -> RfResult;
 pub type PFN_rfSetStylesheet = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetLanguageText = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfUseLanguage = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetAssetBundle = unsafe extern "C" fn(RfContext, *const u8, usize) -> RfResult;
 pub type PFN_rfSetAssetBundleSigned = unsafe extern "C" fn(RfContext, *const u8, usize, *const u8) -> RfResult;
 pub type PFN_rfLoadDocument = unsafe extern "C" fn(RfContext, RfNode, *const RfDocumentInfo) -> RfResult;
@@ -1779,6 +2230,8 @@ pub type PFN_rfEnumerateComponents = unsafe extern "C" fn(RfContext, *mut u32, *
 pub type PFN_rfSetStylesheetFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfLoadLanguageFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfAssetsPending = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
+pub type PFN_rfSetImageBudget = unsafe extern "C" fn(RfContext, u64) -> RfResult;
+pub type PFN_rfGetImageStats = unsafe extern "C" fn(RfContext, *mut u64, *mut u64, *mut u64, *mut u64) -> RfResult;
 pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetImage = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32, *const u32, usize) -> RfResult;
 pub type PFN_rfCreateTarget = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32) -> RfResult;
@@ -1803,7 +2256,7 @@ pub type PFN_rfSetPartProperty = unsafe extern "C" fn(RfContext, RfNode, *const 
 pub type PFN_rfSetDebugOverlay = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfGetMode = unsafe extern "C" fn(RfContext, *mut RfMode) -> RfResult;
 pub type PFN_rfSetMode = unsafe extern "C" fn(RfContext, RfMode) -> RfResult;
-pub type PFN_rfSetColorScheme = unsafe extern "C" fn(RfContext, RfColorScheme) -> RfResult;
+pub type PFN_rfSetPreferredColorScheme = unsafe extern "C" fn(RfContext, RfPreferredColorScheme) -> RfResult;
 pub type PFN_rfSetSubpixelOrder = unsafe extern "C" fn(RfContext, RfSubpixelOrder) -> RfResult;
 pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResult;
 pub type PFN_rfSetClipboardKeys = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
@@ -1845,6 +2298,9 @@ pub type PFN_rfEnumerateExtensions = unsafe extern "C" fn(*mut u32, *mut RfExten
 pub type PFN_rfCreateApp = unsafe extern "C" fn(*const RfAppCreateInfo, *mut RfApp) -> RfResult;
 pub type PFN_rfDestroyApp = unsafe extern "C" fn(RfApp);
 pub type PFN_rfEnableWidgets = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfSetSkin = unsafe extern "C" fn(RfContext, RfSkin) -> RfResult;
+pub type PFN_rfSetSkinCss = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfSetColorScheme = unsafe extern "C" fn(RfContext, RfColorScheme) -> RfResult;
 pub type PFN_rfDataGridSetColumnTemplate = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfTreeClear = unsafe extern "C" fn(RfContext, RfNode, u32) -> RfResult;
 pub type PFN_rfTreeAddItem = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *mut u32) -> RfResult;
@@ -1854,6 +2310,19 @@ pub type PFN_rfTreeGetEvent = unsafe extern "C" fn(RfContext, RfNode, *mut RfTre
 pub type PFN_rfTreeGetSelection = unsafe extern "C" fn(RfContext, RfNode, *mut u32, *mut u32) -> RfResult;
 pub type PFN_rfTreeGetMovedItems = unsafe extern "C" fn(RfContext, RfNode, *mut u32, *mut u32) -> RfResult;
 pub type PFN_rfTreeApplyMove = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfDockAttach = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfDockSaveLayout = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfDockRestoreLayout = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
+pub type PFN_rfDockMovePanel = unsafe extern "C" fn(RfContext, RfNode, RfNode, RfDockZone) -> RfResult;
+pub type PFN_rfDockRemovePanel = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfDockActivatePanel = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfDockToggleMaximize = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfPropertyGridSetValues = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize, *const RfValue, u32) -> RfResult;
+pub type PFN_rfPropertyGridNextEvent = unsafe extern "C" fn(RfContext, RfNode, *mut RfPropertyEvent) -> RfResult;
+pub type PFN_rfPropertyGridPaste = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfOpenContextMenu = unsafe extern "C" fn(RfContext, RfNode, f32, f32) -> RfResult;
+pub type PFN_rfShowToast = unsafe extern "C" fn(RfContext, *const c_char, usize, RfToastKind, u32, *const c_char, usize, *const c_char, usize, *mut RfNode) -> RfResult;
+pub type PFN_rfDismissToast = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfCreateWindow = unsafe extern "C" fn(RfApp, *const RfWindowCreateInfo, *mut RfWindow) -> RfResult;
 pub type PFN_rfDestroyWindow = unsafe extern "C" fn(RfWindow);
 pub type PFN_rfGetWindowState = unsafe extern "C" fn(RfWindow, *mut RfWindowState) -> RfResult;
@@ -1891,6 +2360,38 @@ pub type PFN_rfLanguageServerSetWakeCallback = unsafe extern "C" fn(RfContext, R
 pub type PFN_rfCodeEditorStartLanguageServer = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
 pub type PFN_rfCodeEditorStopLanguageServer = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfCodeEditorGetLanguageServerStatus = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfDataGridSetData = unsafe extern "C" fn(RfContext, RfNode, *const RfGridColumn, u32, *const RfRow, u32) -> RfResult;
+pub type PFN_rfDataGridSetCell = unsafe extern "C" fn(RfContext, RfNode, u32, u32, *const RfValue) -> RfResult;
+pub type PFN_rfDataGridGetCell = unsafe extern "C" fn(RfContext, RfNode, u32, u32, *mut RfValue) -> RfResult;
+pub type PFN_rfDataGridGetDataRow = unsafe extern "C" fn(RfContext, RfNode, u32, *mut u32) -> RfResult;
+pub type PFN_rfDataGridNextEvent = unsafe extern "C" fn(RfContext, RfNode, *mut RfGridEvent) -> RfResult;
+pub type PFN_rfDataGridGetSelection = unsafe extern "C" fn(RfContext, RfNode, *mut u32, *mut u32, *mut u32, *mut RfGridRange) -> RfResult;
+pub type PFN_rfDataGridPaste = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
+pub type PFN_rfUndoPush = unsafe extern "C" fn(RfContext, *const c_char, usize, u64, RfUndoFn, *mut c_void, RfUndoFreeFn, RfBool32) -> RfResult;
+pub type PFN_rfUndo = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfRedo = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfUndoSeal = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfUndoBeginGroup = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfUndoEndGroup = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
+pub type PFN_rfUndoSetClean = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfUndoClear = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfUndoGetState = unsafe extern "C" fn(RfContext, *mut RfUndoState) -> RfResult;
+pub type PFN_rfCreateOwner = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfOwner) -> RfResult;
+pub type PFN_rfDestroyOwner = unsafe extern "C" fn(RfContext, RfOwner) -> RfResult;
+pub type PFN_rfSetCurrentOwner = unsafe extern "C" fn(RfContext, RfOwner, *mut RfOwner) -> RfResult;
+pub type PFN_rfBeginOwnerReload = unsafe extern "C" fn(RfContext, RfOwner) -> RfResult;
+pub type PFN_rfEndOwnerReload = unsafe extern "C" fn(RfContext, RfOwner) -> RfResult;
+pub type PFN_rfSetOwnerBudget = unsafe extern "C" fn(RfContext, RfOwner, u32) -> RfResult;
+pub type PFN_rfReportDiagnostic = unsafe extern "C" fn(RfContext, *const RfDiagnostic) -> RfResult;
+pub type PFN_rfNextDiagnostic = unsafe extern "C" fn(RfContext, *mut RfDiagnostic) -> RfResult;
+pub type PFN_rfWidgetFail = unsafe extern "C" fn(RfWidget, *const c_char, usize) -> RfResult;
+pub type PFN_rfSetTimer = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, RfBool32) -> RfResult;
+pub type PFN_rfCancelTimer = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfCreateMesh = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfMeshVertex, u32, *const u32, u32) -> RfResult;
+pub type PFN_rfDestroyMesh = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfSetTargetScene = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfScene3d, *const RfDraw3d, u32) -> RfResult;
+pub type PFN_rfSetTargetRenderer = unsafe extern "C" fn(RfContext, *const c_char, usize, RfTargetRenderFn, *mut c_void) -> RfResult;
+pub type PFN_rfMarkTargetDirty = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
 
 // ---- functions of rf-capi features that are off ----
 
@@ -1947,6 +2448,27 @@ pub unsafe extern "C" fn rfDumpAccessibility(_: RfContext, _: *mut *const c_char
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfEnableWidgets(_: RfContext) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSkin(_: RfContext, _: RfSkin) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSkinCss(_: RfContext, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetColorScheme(_: RfContext, _: RfColorScheme) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -2010,6 +2532,97 @@ pub unsafe extern "C" fn rfTreeGetMovedItems(_: RfContext, _: RfNode, _: *mut u3
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTreeApplyMove(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockAttach(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockSaveLayout(_: RfContext, _: RfNode, _: *mut *const c_char, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockRestoreLayout(_: RfContext, _: RfNode, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockMovePanel(_: RfContext, _: RfNode, _: RfNode, _: RfDockZone) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockRemovePanel(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockActivatePanel(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDockToggleMaximize(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfPropertyGridSetValues(_: RfContext, _: RfNode, _: *const c_char, _: usize, _: *const RfValue, _: u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfPropertyGridNextEvent(_: RfContext, _: RfNode, _: *mut RfPropertyEvent) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfPropertyGridPaste(_: RfContext, _: RfNode, _: *const c_char, _: usize, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfOpenContextMenu(_: RfContext, _: RfNode, _: f32, _: f32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfShowToast(_: RfContext, _: *const c_char, _: usize, _: RfToastKind, _: u32, _: *const c_char, _: usize, _: *const c_char, _: usize, _: *mut RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDismissToast(_: RfContext, _: RfNode) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -2125,6 +2738,55 @@ pub unsafe extern "C" fn rfCodeEditorGetLanguageServerStatus(_: RfContext, _: Rf
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDataGridSetData(_: RfContext, _: RfNode, _: *const RfGridColumn, _: u32, _: *const RfRow, _: u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDataGridSetCell(_: RfContext, _: RfNode, _: u32, _: u32, _: *const RfValue) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDataGridGetCell(_: RfContext, _: RfNode, _: u32, _: u32, _: *mut RfValue) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDataGridGetDataRow(_: RfContext, _: RfNode, _: u32, _: *mut u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDataGridNextEvent(_: RfContext, _: RfNode, _: *mut RfGridEvent) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDataGridGetSelection(_: RfContext, _: RfNode, _: *mut u32, _: *mut u32, _: *mut u32, _: *mut RfGridRange) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDataGridPaste(_: RfContext, _: RfNode, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
 /// Compile-time check that every exported function matches the spec exactly.
 /// Invoke once in the crate that defines the `#[unsafe(no_mangle)] extern "C"` functions.
 #[macro_export]
@@ -2204,6 +2866,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfDetachNode = rfDetachNode;
         const _: $crate::generated::PFN_rfSetRoot = rfSetRoot;
         const _: $crate::generated::PFN_rfSetProperty = rfSetProperty;
+        const _: $crate::generated::PFN_rfSetProperties = rfSetProperties;
+        const _: $crate::generated::PFN_rfSetStyle = rfSetStyle;
         const _: $crate::generated::PFN_rfGetProperty = rfGetProperty;
         const _: $crate::generated::PFN_rfUpdate = rfUpdate;
         const _: $crate::generated::PFN_rfGetLayout = rfGetLayout;
@@ -2211,6 +2875,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfLoadMarkup = rfLoadMarkup;
         const _: $crate::generated::PFN_rfSetStylesheet = rfSetStylesheet;
         const _: $crate::generated::PFN_rfSetLanguageText = rfSetLanguageText;
+        const _: $crate::generated::PFN_rfUseLanguage = rfUseLanguage;
         const _: $crate::generated::PFN_rfSetAssetBundle = rfSetAssetBundle;
         const _: $crate::generated::PFN_rfSetAssetBundleSigned = rfSetAssetBundleSigned;
         const _: $crate::generated::PFN_rfLoadDocument = rfLoadDocument;
@@ -2224,6 +2889,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetStylesheetFile = rfSetStylesheetFile;
         const _: $crate::generated::PFN_rfLoadLanguageFile = rfLoadLanguageFile;
         const _: $crate::generated::PFN_rfAssetsPending = rfAssetsPending;
+        const _: $crate::generated::PFN_rfSetImageBudget = rfSetImageBudget;
+        const _: $crate::generated::PFN_rfGetImageStats = rfGetImageStats;
         const _: $crate::generated::PFN_rfAddSvg = rfAddSvg;
         const _: $crate::generated::PFN_rfSetImage = rfSetImage;
         const _: $crate::generated::PFN_rfCreateTarget = rfCreateTarget;
@@ -2248,7 +2915,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetDebugOverlay = rfSetDebugOverlay;
         const _: $crate::generated::PFN_rfGetMode = rfGetMode;
         const _: $crate::generated::PFN_rfSetMode = rfSetMode;
-        const _: $crate::generated::PFN_rfSetColorScheme = rfSetColorScheme;
+        const _: $crate::generated::PFN_rfSetPreferredColorScheme = rfSetPreferredColorScheme;
         const _: $crate::generated::PFN_rfSetSubpixelOrder = rfSetSubpixelOrder;
         const _: $crate::generated::PFN_rfSetTextContrast = rfSetTextContrast;
         const _: $crate::generated::PFN_rfSetClipboardKeys = rfSetClipboardKeys;
@@ -2290,6 +2957,9 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCreateApp = rfCreateApp;
         const _: $crate::generated::PFN_rfDestroyApp = rfDestroyApp;
         const _: $crate::generated::PFN_rfEnableWidgets = rfEnableWidgets;
+        const _: $crate::generated::PFN_rfSetSkin = rfSetSkin;
+        const _: $crate::generated::PFN_rfSetSkinCss = rfSetSkinCss;
+        const _: $crate::generated::PFN_rfSetColorScheme = rfSetColorScheme;
         const _: $crate::generated::PFN_rfDataGridSetColumnTemplate = rfDataGridSetColumnTemplate;
         const _: $crate::generated::PFN_rfTreeClear = rfTreeClear;
         const _: $crate::generated::PFN_rfTreeAddItem = rfTreeAddItem;
@@ -2299,6 +2969,19 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfTreeGetSelection = rfTreeGetSelection;
         const _: $crate::generated::PFN_rfTreeGetMovedItems = rfTreeGetMovedItems;
         const _: $crate::generated::PFN_rfTreeApplyMove = rfTreeApplyMove;
+        const _: $crate::generated::PFN_rfDockAttach = rfDockAttach;
+        const _: $crate::generated::PFN_rfDockSaveLayout = rfDockSaveLayout;
+        const _: $crate::generated::PFN_rfDockRestoreLayout = rfDockRestoreLayout;
+        const _: $crate::generated::PFN_rfDockMovePanel = rfDockMovePanel;
+        const _: $crate::generated::PFN_rfDockRemovePanel = rfDockRemovePanel;
+        const _: $crate::generated::PFN_rfDockActivatePanel = rfDockActivatePanel;
+        const _: $crate::generated::PFN_rfDockToggleMaximize = rfDockToggleMaximize;
+        const _: $crate::generated::PFN_rfPropertyGridSetValues = rfPropertyGridSetValues;
+        const _: $crate::generated::PFN_rfPropertyGridNextEvent = rfPropertyGridNextEvent;
+        const _: $crate::generated::PFN_rfPropertyGridPaste = rfPropertyGridPaste;
+        const _: $crate::generated::PFN_rfOpenContextMenu = rfOpenContextMenu;
+        const _: $crate::generated::PFN_rfShowToast = rfShowToast;
+        const _: $crate::generated::PFN_rfDismissToast = rfDismissToast;
         const _: $crate::generated::PFN_rfCreateWindow = rfCreateWindow;
         const _: $crate::generated::PFN_rfDestroyWindow = rfDestroyWindow;
         const _: $crate::generated::PFN_rfGetWindowState = rfGetWindowState;
@@ -2336,6 +3019,38 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCodeEditorStartLanguageServer = rfCodeEditorStartLanguageServer;
         const _: $crate::generated::PFN_rfCodeEditorStopLanguageServer = rfCodeEditorStopLanguageServer;
         const _: $crate::generated::PFN_rfCodeEditorGetLanguageServerStatus = rfCodeEditorGetLanguageServerStatus;
+        const _: $crate::generated::PFN_rfDataGridSetData = rfDataGridSetData;
+        const _: $crate::generated::PFN_rfDataGridSetCell = rfDataGridSetCell;
+        const _: $crate::generated::PFN_rfDataGridGetCell = rfDataGridGetCell;
+        const _: $crate::generated::PFN_rfDataGridGetDataRow = rfDataGridGetDataRow;
+        const _: $crate::generated::PFN_rfDataGridNextEvent = rfDataGridNextEvent;
+        const _: $crate::generated::PFN_rfDataGridGetSelection = rfDataGridGetSelection;
+        const _: $crate::generated::PFN_rfDataGridPaste = rfDataGridPaste;
+        const _: $crate::generated::PFN_rfUndoPush = rfUndoPush;
+        const _: $crate::generated::PFN_rfUndo = rfUndo;
+        const _: $crate::generated::PFN_rfRedo = rfRedo;
+        const _: $crate::generated::PFN_rfUndoSeal = rfUndoSeal;
+        const _: $crate::generated::PFN_rfUndoBeginGroup = rfUndoBeginGroup;
+        const _: $crate::generated::PFN_rfUndoEndGroup = rfUndoEndGroup;
+        const _: $crate::generated::PFN_rfUndoSetClean = rfUndoSetClean;
+        const _: $crate::generated::PFN_rfUndoClear = rfUndoClear;
+        const _: $crate::generated::PFN_rfUndoGetState = rfUndoGetState;
+        const _: $crate::generated::PFN_rfCreateOwner = rfCreateOwner;
+        const _: $crate::generated::PFN_rfDestroyOwner = rfDestroyOwner;
+        const _: $crate::generated::PFN_rfSetCurrentOwner = rfSetCurrentOwner;
+        const _: $crate::generated::PFN_rfBeginOwnerReload = rfBeginOwnerReload;
+        const _: $crate::generated::PFN_rfEndOwnerReload = rfEndOwnerReload;
+        const _: $crate::generated::PFN_rfSetOwnerBudget = rfSetOwnerBudget;
+        const _: $crate::generated::PFN_rfReportDiagnostic = rfReportDiagnostic;
+        const _: $crate::generated::PFN_rfNextDiagnostic = rfNextDiagnostic;
+        const _: $crate::generated::PFN_rfWidgetFail = rfWidgetFail;
+        const _: $crate::generated::PFN_rfSetTimer = rfSetTimer;
+        const _: $crate::generated::PFN_rfCancelTimer = rfCancelTimer;
+        const _: $crate::generated::PFN_rfCreateMesh = rfCreateMesh;
+        const _: $crate::generated::PFN_rfDestroyMesh = rfDestroyMesh;
+        const _: $crate::generated::PFN_rfSetTargetScene = rfSetTargetScene;
+        const _: $crate::generated::PFN_rfSetTargetRenderer = rfSetTargetRenderer;
+        const _: $crate::generated::PFN_rfMarkTargetDirty = rfMarkTargetDirty;
     };
 }
 
@@ -2355,8 +3070,10 @@ macro_rules! rf_proc_table {
             ("rfAppendChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAppendChild, unsafe extern "C" fn()>(rfAppendChild) })),
             ("rfApplyCommands", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfApplyCommands, unsafe extern "C" fn()>(rfApplyCommands) })),
             ("rfAssetsPending", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAssetsPending, unsafe extern "C" fn()>(rfAssetsPending) })),
+            ("rfBeginOwnerReload", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBeginOwnerReload, unsafe extern "C" fn()>(rfBeginOwnerReload) })),
             ("rfBeginTransaction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBeginTransaction, unsafe extern "C" fn()>(rfBeginTransaction) })),
             ("rfBind", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBind, unsafe extern "C" fn()>(rfBind) })),
+            ("rfCancelTimer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCancelTimer, unsafe extern "C" fn()>(rfCancelTimer) })),
             ("rfChildrenGetCount", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenGetCount, unsafe extern "C" fn()>(rfChildrenGetCount) })),
             ("rfChildrenGetNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenGetNode, unsafe extern "C" fn()>(rfChildrenGetNode) })),
             ("rfChildrenMeasure", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenMeasure, unsafe extern "C" fn()>(rfChildrenMeasure) })),
@@ -2380,20 +3097,40 @@ macro_rules! rf_proc_table {
             ("rfCommitTransaction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCommitTransaction, unsafe extern "C" fn()>(rfCommitTransaction) })),
             ("rfCreateApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateApp, unsafe extern "C" fn()>(rfCreateApp) })),
             ("rfCreateContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateContext, unsafe extern "C" fn()>(rfCreateContext) })),
+            ("rfCreateMesh", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateMesh, unsafe extern "C" fn()>(rfCreateMesh) })),
             ("rfCreateNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateNode, unsafe extern "C" fn()>(rfCreateNode) })),
+            ("rfCreateOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateOwner, unsafe extern "C" fn()>(rfCreateOwner) })),
             ("rfCreateTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateTarget, unsafe extern "C" fn()>(rfCreateTarget) })),
             ("rfCreateWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateWindow, unsafe extern "C" fn()>(rfCreateWindow) })),
+            ("rfDataGridGetCell", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridGetCell, unsafe extern "C" fn()>(rfDataGridGetCell) })),
+            ("rfDataGridGetDataRow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridGetDataRow, unsafe extern "C" fn()>(rfDataGridGetDataRow) })),
+            ("rfDataGridGetSelection", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridGetSelection, unsafe extern "C" fn()>(rfDataGridGetSelection) })),
+            ("rfDataGridNextEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridNextEvent, unsafe extern "C" fn()>(rfDataGridNextEvent) })),
+            ("rfDataGridPaste", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridPaste, unsafe extern "C" fn()>(rfDataGridPaste) })),
+            ("rfDataGridSetCell", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridSetCell, unsafe extern "C" fn()>(rfDataGridSetCell) })),
             ("rfDataGridSetColumnTemplate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridSetColumnTemplate, unsafe extern "C" fn()>(rfDataGridSetColumnTemplate) })),
+            ("rfDataGridSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridSetData, unsafe extern "C" fn()>(rfDataGridSetData) })),
             ("rfDestroyApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyApp, unsafe extern "C" fn()>(rfDestroyApp) })),
             ("rfDestroyContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyContext, unsafe extern "C" fn()>(rfDestroyContext) })),
+            ("rfDestroyMesh", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyMesh, unsafe extern "C" fn()>(rfDestroyMesh) })),
             ("rfDestroyNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyNode, unsafe extern "C" fn()>(rfDestroyNode) })),
+            ("rfDestroyOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyOwner, unsafe extern "C" fn()>(rfDestroyOwner) })),
             ("rfDestroyTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyTarget, unsafe extern "C" fn()>(rfDestroyTarget) })),
             ("rfDestroyWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyWindow, unsafe extern "C" fn()>(rfDestroyWindow) })),
             ("rfDetachNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDetachNode, unsafe extern "C" fn()>(rfDetachNode) })),
+            ("rfDismissToast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDismissToast, unsafe extern "C" fn()>(rfDismissToast) })),
+            ("rfDockActivatePanel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockActivatePanel, unsafe extern "C" fn()>(rfDockActivatePanel) })),
+            ("rfDockAttach", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockAttach, unsafe extern "C" fn()>(rfDockAttach) })),
+            ("rfDockMovePanel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockMovePanel, unsafe extern "C" fn()>(rfDockMovePanel) })),
+            ("rfDockRemovePanel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockRemovePanel, unsafe extern "C" fn()>(rfDockRemovePanel) })),
+            ("rfDockRestoreLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockRestoreLayout, unsafe extern "C" fn()>(rfDockRestoreLayout) })),
+            ("rfDockSaveLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockSaveLayout, unsafe extern "C" fn()>(rfDockSaveLayout) })),
+            ("rfDockToggleMaximize", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockToggleMaximize, unsafe extern "C" fn()>(rfDockToggleMaximize) })),
             ("rfDumpAccessibility", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpAccessibility, unsafe extern "C" fn()>(rfDumpAccessibility) })),
             ("rfDumpParts", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpParts, unsafe extern "C" fn()>(rfDumpParts) })),
             ("rfDumpTree", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpTree, unsafe extern "C" fn()>(rfDumpTree) })),
             ("rfEnableWidgets", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnableWidgets, unsafe extern "C" fn()>(rfEnableWidgets) })),
+            ("rfEndOwnerReload", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEndOwnerReload, unsafe extern "C" fn()>(rfEndOwnerReload) })),
             ("rfEnumerateComponents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateComponents, unsafe extern "C" fn()>(rfEnumerateComponents) })),
             ("rfEnumerateExtensions", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateExtensions, unsafe extern "C" fn()>(rfEnumerateExtensions) })),
             ("rfEnumerateTypes", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateTypes, unsafe extern "C" fn()>(rfEnumerateTypes) })),
@@ -2409,6 +3146,7 @@ macro_rules! rf_proc_table {
             ("rfGetEventInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetEventInfo, unsafe extern "C" fn()>(rfGetEventInfo) })),
             ("rfGetFeatures", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetFeatures, unsafe extern "C" fn()>(rfGetFeatures) })),
             ("rfGetFirstChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetFirstChild, unsafe extern "C" fn()>(rfGetFirstChild) })),
+            ("rfGetImageStats", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetImageStats, unsafe extern "C" fn()>(rfGetImageStats) })),
             ("rfGetImeArea", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetImeArea, unsafe extern "C" fn()>(rfGetImeArea) })),
             ("rfGetLastChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetLastChild, unsafe extern "C" fn()>(rfGetLastChild) })),
             ("rfGetLastError", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetLastError, unsafe extern "C" fn()>(rfGetLastError) })),
@@ -2451,8 +3189,11 @@ macro_rules! rf_proc_table {
             ("rfLoadLanguageFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadLanguageFile, unsafe extern "C" fn()>(rfLoadLanguageFile) })),
             ("rfLoadMarkup", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadMarkup, unsafe extern "C" fn()>(rfLoadMarkup) })),
             ("rfLoadMarkupFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadMarkupFile, unsafe extern "C" fn()>(rfLoadMarkupFile) })),
+            ("rfMarkTargetDirty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMarkTargetDirty, unsafe extern "C" fn()>(rfMarkTargetDirty) })),
             ("rfNextAction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAction, unsafe extern "C" fn()>(rfNextAction) })),
             ("rfNextAppEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAppEvent, unsafe extern "C" fn()>(rfNextAppEvent) })),
+            ("rfNextDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextDiagnostic, unsafe extern "C" fn()>(rfNextDiagnostic) })),
+            ("rfOpenContextMenu", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfOpenContextMenu, unsafe extern "C" fn()>(rfOpenContextMenu) })),
             ("rfOpenUrl", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfOpenUrl, unsafe extern "C" fn()>(rfOpenUrl) })),
             ("rfPaintBorder", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintBorder, unsafe extern "C" fn()>(rfPaintBorder) })),
             ("rfPaintGradient", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintGradient, unsafe extern "C" fn()>(rfPaintGradient) })),
@@ -2466,13 +3207,18 @@ macro_rules! rf_proc_table {
             ("rfPaintText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintText, unsafe extern "C" fn()>(rfPaintText) })),
             ("rfPaintTextLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintTextLayout, unsafe extern "C" fn()>(rfPaintTextLayout) })),
             ("rfPollEvents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPollEvents, unsafe extern "C" fn()>(rfPollEvents) })),
+            ("rfPropertyGridNextEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridNextEvent, unsafe extern "C" fn()>(rfPropertyGridNextEvent) })),
+            ("rfPropertyGridPaste", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridPaste, unsafe extern "C" fn()>(rfPropertyGridPaste) })),
+            ("rfPropertyGridSetValues", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridSetValues, unsafe extern "C" fn()>(rfPropertyGridSetValues) })),
             ("rfQuerySelector", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfQuerySelector, unsafe extern "C" fn()>(rfQuerySelector) })),
             ("rfQuerySelectorAll", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfQuerySelectorAll, unsafe extern "C" fn()>(rfQuerySelectorAll) })),
             ("rfQuit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfQuit, unsafe extern "C" fn()>(rfQuit) })),
+            ("rfRedo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRedo, unsafe extern "C" fn()>(rfRedo) })),
             ("rfRegisterType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterType, unsafe extern "C" fn()>(rfRegisterType) })),
             ("rfRenderNodeToTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderNodeToTarget, unsafe extern "C" fn()>(rfRenderNodeToTarget) })),
             ("rfRenderToPng", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderToPng, unsafe extern "C" fn()>(rfRenderToPng) })),
             ("rfRenderWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderWindow, unsafe extern "C" fn()>(rfRenderWindow) })),
+            ("rfReportDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReportDiagnostic, unsafe extern "C" fn()>(rfReportDiagnostic) })),
             ("rfRequestClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRequestClipboardText, unsafe extern "C" fn()>(rfRequestClipboardText) })),
             ("rfResizeTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfResizeTarget, unsafe extern "C" fn()>(rfResizeTarget) })),
             ("rfRun", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRun, unsafe extern "C" fn()>(rfRun) })),
@@ -2484,23 +3230,34 @@ macro_rules! rf_proc_table {
             ("rfSetClipboardKeys", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardKeys, unsafe extern "C" fn()>(rfSetClipboardKeys) })),
             ("rfSetClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardText, unsafe extern "C" fn()>(rfSetClipboardText) })),
             ("rfSetColorScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetColorScheme, unsafe extern "C" fn()>(rfSetColorScheme) })),
+            ("rfSetCurrentOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCurrentOwner, unsafe extern "C" fn()>(rfSetCurrentOwner) })),
             ("rfSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetData, unsafe extern "C" fn()>(rfSetData) })),
             ("rfSetDebugOverlay", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDebugOverlay, unsafe extern "C" fn()>(rfSetDebugOverlay) })),
             ("rfSetDrawing", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDrawing, unsafe extern "C" fn()>(rfSetDrawing) })),
             ("rfSetImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetImage, unsafe extern "C" fn()>(rfSetImage) })),
+            ("rfSetImageBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetImageBudget, unsafe extern "C" fn()>(rfSetImageBudget) })),
             ("rfSetLanguageText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetLanguageText, unsafe extern "C" fn()>(rfSetLanguageText) })),
             ("rfSetList", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetList, unsafe extern "C" fn()>(rfSetList) })),
             ("rfSetMode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetMode, unsafe extern "C" fn()>(rfSetMode) })),
             ("rfSetNodeUserData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetNodeUserData, unsafe extern "C" fn()>(rfSetNodeUserData) })),
             ("rfSetNodesDestroyedCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetNodesDestroyedCallback, unsafe extern "C" fn()>(rfSetNodesDestroyedCallback) })),
+            ("rfSetOwnerBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetOwnerBudget, unsafe extern "C" fn()>(rfSetOwnerBudget) })),
             ("rfSetPartProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPartProperty, unsafe extern "C" fn()>(rfSetPartProperty) })),
+            ("rfSetPreferredColorScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPreferredColorScheme, unsafe extern "C" fn()>(rfSetPreferredColorScheme) })),
+            ("rfSetProperties", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperties, unsafe extern "C" fn()>(rfSetProperties) })),
             ("rfSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperty, unsafe extern "C" fn()>(rfSetProperty) })),
             ("rfSetPropertySchema", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPropertySchema, unsafe extern "C" fn()>(rfSetPropertySchema) })),
             ("rfSetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetRoot, unsafe extern "C" fn()>(rfSetRoot) })),
+            ("rfSetSkin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkin, unsafe extern "C" fn()>(rfSetSkin) })),
+            ("rfSetSkinCss", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinCss, unsafe extern "C" fn()>(rfSetSkinCss) })),
+            ("rfSetStyle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStyle, unsafe extern "C" fn()>(rfSetStyle) })),
             ("rfSetStylesheet", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheet, unsafe extern "C" fn()>(rfSetStylesheet) })),
             ("rfSetStylesheetFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheetFile, unsafe extern "C" fn()>(rfSetStylesheetFile) })),
             ("rfSetSubpixelOrder", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSubpixelOrder, unsafe extern "C" fn()>(rfSetSubpixelOrder) })),
+            ("rfSetTargetRenderer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTargetRenderer, unsafe extern "C" fn()>(rfSetTargetRenderer) })),
+            ("rfSetTargetScene", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTargetScene, unsafe extern "C" fn()>(rfSetTargetScene) })),
             ("rfSetTextContrast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTextContrast, unsafe extern "C" fn()>(rfSetTextContrast) })),
+            ("rfSetTimer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTimer, unsafe extern "C" fn()>(rfSetTimer) })),
             ("rfSetWindowFullscreen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowFullscreen, unsafe extern "C" fn()>(rfSetWindowFullscreen) })),
             ("rfSetWindowMaterial", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowMaterial, unsafe extern "C" fn()>(rfSetWindowMaterial) })),
             ("rfSetWindowMinSize", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowMinSize, unsafe extern "C" fn()>(rfSetWindowMinSize) })),
@@ -2509,6 +3266,7 @@ macro_rules! rf_proc_table {
             ("rfSetWindowTitle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowTitle, unsafe extern "C" fn()>(rfSetWindowTitle) })),
             ("rfSetWindowVisible", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowVisible, unsafe extern "C" fn()>(rfSetWindowVisible) })),
             ("rfShowFileDialog", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowFileDialog, unsafe extern "C" fn()>(rfShowFileDialog) })),
+            ("rfShowToast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowToast, unsafe extern "C" fn()>(rfShowToast) })),
             ("rfTextLayoutGetCaret", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetCaret, unsafe extern "C" fn()>(rfTextLayoutGetCaret) })),
             ("rfTextLayoutGetLine", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetLine, unsafe extern "C" fn()>(rfTextLayoutGetLine) })),
             ("rfTextLayoutGetMetrics", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetMetrics, unsafe extern "C" fn()>(rfTextLayoutGetMetrics) })),
@@ -2529,10 +3287,20 @@ macro_rules! rf_proc_table {
             ("rfTreeGetSelection", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeGetSelection, unsafe extern "C" fn()>(rfTreeGetSelection) })),
             ("rfTreeRemoveItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeRemoveItem, unsafe extern "C" fn()>(rfTreeRemoveItem) })),
             ("rfTreeSetItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeSetItem, unsafe extern "C" fn()>(rfTreeSetItem) })),
+            ("rfUndo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndo, unsafe extern "C" fn()>(rfUndo) })),
+            ("rfUndoBeginGroup", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoBeginGroup, unsafe extern "C" fn()>(rfUndoBeginGroup) })),
+            ("rfUndoClear", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoClear, unsafe extern "C" fn()>(rfUndoClear) })),
+            ("rfUndoEndGroup", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoEndGroup, unsafe extern "C" fn()>(rfUndoEndGroup) })),
+            ("rfUndoGetState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoGetState, unsafe extern "C" fn()>(rfUndoGetState) })),
+            ("rfUndoPush", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoPush, unsafe extern "C" fn()>(rfUndoPush) })),
+            ("rfUndoSeal", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoSeal, unsafe extern "C" fn()>(rfUndoSeal) })),
+            ("rfUndoSetClean", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoSetClean, unsafe extern "C" fn()>(rfUndoSetClean) })),
             ("rfUnloadDocument", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnloadDocument, unsafe extern "C" fn()>(rfUnloadDocument) })),
             ("rfUpdate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUpdate, unsafe extern "C" fn()>(rfUpdate) })),
+            ("rfUseLanguage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUseLanguage, unsafe extern "C" fn()>(rfUseLanguage) })),
             ("rfWakeApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWakeApp, unsafe extern "C" fn()>(rfWakeApp) })),
             ("rfWidgetEmit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetEmit, unsafe extern "C" fn()>(rfWidgetEmit) })),
+            ("rfWidgetFail", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetFail, unsafe extern "C" fn()>(rfWidgetFail) })),
             ("rfWidgetFocus", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetFocus, unsafe extern "C" fn()>(rfWidgetFocus) })),
             ("rfWidgetGetChildren", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetGetChildren, unsafe extern "C" fn()>(rfWidgetGetChildren) })),
             ("rfWidgetGetMode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetGetMode, unsafe extern "C" fn()>(rfWidgetGetMode) })),
@@ -2632,6 +3400,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfDetachNode", "any"),
     ("rfSetRoot", "any"),
     ("rfSetProperty", "any"),
+    ("rfSetProperties", "any"),
+    ("rfSetStyle", "owner"),
     ("rfGetProperty", "owner"),
     ("rfUpdate", "owner"),
     ("rfGetLayout", "owner"),
@@ -2639,6 +3409,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfLoadMarkup", "owner"),
     ("rfSetStylesheet", "owner"),
     ("rfSetLanguageText", "owner"),
+    ("rfUseLanguage", "owner"),
     ("rfSetAssetBundle", "owner"),
     ("rfSetAssetBundleSigned", "owner"),
     ("rfLoadDocument", "owner"),
@@ -2652,6 +3423,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetStylesheetFile", "owner"),
     ("rfLoadLanguageFile", "owner"),
     ("rfAssetsPending", "owner"),
+    ("rfSetImageBudget", "owner"),
+    ("rfGetImageStats", "owner"),
     ("rfAddSvg", "owner"),
     ("rfSetImage", "owner"),
     ("rfCreateTarget", "owner"),
@@ -2676,7 +3449,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetDebugOverlay", "owner"),
     ("rfGetMode", "owner"),
     ("rfSetMode", "owner"),
-    ("rfSetColorScheme", "owner"),
+    ("rfSetPreferredColorScheme", "owner"),
     ("rfSetSubpixelOrder", "owner"),
     ("rfSetTextContrast", "owner"),
     ("rfSetClipboardKeys", "owner"),
@@ -2718,6 +3491,9 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCreateApp", "free"),
     ("rfDestroyApp", "owner"),
     ("rfEnableWidgets", "owner"),
+    ("rfSetSkin", "owner"),
+    ("rfSetSkinCss", "owner"),
+    ("rfSetColorScheme", "owner"),
     ("rfDataGridSetColumnTemplate", "owner"),
     ("rfTreeClear", "owner"),
     ("rfTreeAddItem", "owner"),
@@ -2727,6 +3503,19 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfTreeGetSelection", "owner"),
     ("rfTreeGetMovedItems", "owner"),
     ("rfTreeApplyMove", "owner"),
+    ("rfDockAttach", "owner"),
+    ("rfDockSaveLayout", "owner"),
+    ("rfDockRestoreLayout", "owner"),
+    ("rfDockMovePanel", "owner"),
+    ("rfDockRemovePanel", "owner"),
+    ("rfDockActivatePanel", "owner"),
+    ("rfDockToggleMaximize", "owner"),
+    ("rfPropertyGridSetValues", "owner"),
+    ("rfPropertyGridNextEvent", "owner"),
+    ("rfPropertyGridPaste", "owner"),
+    ("rfOpenContextMenu", "owner"),
+    ("rfShowToast", "owner"),
+    ("rfDismissToast", "owner"),
     ("rfCreateWindow", "owner"),
     ("rfDestroyWindow", "owner"),
     ("rfGetWindowState", "owner"),
@@ -2764,6 +3553,38 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCodeEditorStartLanguageServer", "owner"),
     ("rfCodeEditorStopLanguageServer", "owner"),
     ("rfCodeEditorGetLanguageServerStatus", "owner"),
+    ("rfDataGridSetData", "owner"),
+    ("rfDataGridSetCell", "owner"),
+    ("rfDataGridGetCell", "owner"),
+    ("rfDataGridGetDataRow", "owner"),
+    ("rfDataGridNextEvent", "owner"),
+    ("rfDataGridGetSelection", "owner"),
+    ("rfDataGridPaste", "owner"),
+    ("rfUndoPush", "owner"),
+    ("rfUndo", "owner"),
+    ("rfRedo", "owner"),
+    ("rfUndoSeal", "owner"),
+    ("rfUndoBeginGroup", "owner"),
+    ("rfUndoEndGroup", "owner"),
+    ("rfUndoSetClean", "owner"),
+    ("rfUndoClear", "owner"),
+    ("rfUndoGetState", "owner"),
+    ("rfCreateOwner", "owner"),
+    ("rfDestroyOwner", "owner"),
+    ("rfSetCurrentOwner", "owner"),
+    ("rfBeginOwnerReload", "owner"),
+    ("rfEndOwnerReload", "owner"),
+    ("rfSetOwnerBudget", "owner"),
+    ("rfReportDiagnostic", "owner"),
+    ("rfNextDiagnostic", "owner"),
+    ("rfWidgetFail", "owner"),
+    ("rfSetTimer", "owner"),
+    ("rfCancelTimer", "owner"),
+    ("rfCreateMesh", "owner"),
+    ("rfDestroyMesh", "owner"),
+    ("rfSetTargetScene", "owner"),
+    ("rfSetTargetRenderer", "owner"),
+    ("rfMarkTargetDirty", "owner"),
 ];
 
 /// The struct layouts of spec/renderfi.abi, checked at compile time.
@@ -2827,7 +3648,7 @@ const _: () = {
     assert!(offset_of!(RfScrollToInfo, setX) == 24);
     assert!(offset_of!(RfScrollToInfo, setY) == 28);
     assert!(offset_of!(RfScrollToInfo, behavior) == 32);
-    assert!(size_of::<RfAction>() == 152 && align_of::<RfAction>() == 8);
+    assert!(size_of::<RfAction>() == 168 && align_of::<RfAction>() == 8);
     assert!(offset_of!(RfAction, sType) == 0);
     assert!(offset_of!(RfAction, pNext) == 8);
     assert!(offset_of!(RfAction, event) == 16);
@@ -2844,6 +3665,8 @@ const _: () = {
     assert!(offset_of!(RfAction, character) == 80);
     assert!(offset_of!(RfAction, modifiers) == 84);
     assert!(offset_of!(RfAction, payload) == 88);
+    assert!(offset_of!(RfAction, eventName) == 152);
+    assert!(offset_of!(RfAction, eventNameLength) == 160);
     assert!(size_of::<RfField>() == 80 && align_of::<RfField>() == 8);
     assert!(offset_of!(RfField, name) == 0);
     assert!(offset_of!(RfField, nameLength) == 8);
@@ -2964,7 +3787,7 @@ const _: () = {
     assert!(offset_of!(RfRow, keyLength) == 8);
     assert!(offset_of!(RfRow, pFields) == 16);
     assert!(offset_of!(RfRow, fieldCount) == 24);
-    assert!(size_of::<RfPropertyField>() == 328 && align_of::<RfPropertyField>() == 8);
+    assert!(size_of::<RfPropertyField>() == 344 && align_of::<RfPropertyField>() == 8);
     assert!(offset_of!(RfPropertyField, sType) == 0);
     assert!(offset_of!(RfPropertyField, pNext) == 8);
     assert!(offset_of!(RfPropertyField, id) == 16);
@@ -2993,6 +3816,8 @@ const _: () = {
     assert!(offset_of!(RfPropertyField, visibleValue) == 248);
     assert!(offset_of!(RfPropertyField, doc) == 312);
     assert!(offset_of!(RfPropertyField, docLength) == 320);
+    assert!(offset_of!(RfPropertyField, editor) == 328);
+    assert!(offset_of!(RfPropertyField, editorLength) == 336);
     assert!(size_of::<RfContextCreateInfo>() == 32 && align_of::<RfContextCreateInfo>() == 8);
     assert!(offset_of!(RfContextCreateInfo, sType) == 0);
     assert!(offset_of!(RfContextCreateInfo, pNext) == 8);
@@ -3026,6 +3851,32 @@ const _: () = {
     assert!(offset_of!(RfRenderToPngInfo, width) == 32);
     assert!(offset_of!(RfRenderToPngInfo, height) == 36);
     assert!(offset_of!(RfRenderToPngInfo, scale) == 40);
+    assert!(size_of::<RfPropertyValue>() == 104 && align_of::<RfPropertyValue>() == 8);
+    assert!(offset_of!(RfPropertyValue, sType) == 0);
+    assert!(offset_of!(RfPropertyValue, pNext) == 8);
+    assert!(offset_of!(RfPropertyValue, property) == 16);
+    assert!(offset_of!(RfPropertyValue, name) == 24);
+    assert!(offset_of!(RfPropertyValue, nameLength) == 32);
+    assert!(offset_of!(RfPropertyValue, value) == 40);
+    assert!(size_of::<RfNodeCreateInfo>() == 136 && align_of::<RfNodeCreateInfo>() == 8);
+    assert!(offset_of!(RfNodeCreateInfo, sType) == 0);
+    assert!(offset_of!(RfNodeCreateInfo, pNext) == 8);
+    assert!(offset_of!(RfNodeCreateInfo, typeName) == 16);
+    assert!(offset_of!(RfNodeCreateInfo, typeNameLength) == 24);
+    assert!(offset_of!(RfNodeCreateInfo, parent) == 32);
+    assert!(offset_of!(RfNodeCreateInfo, hasInsertIndex) == 40);
+    assert!(offset_of!(RfNodeCreateInfo, insertIndex) == 44);
+    assert!(offset_of!(RfNodeCreateInfo, id) == 48);
+    assert!(offset_of!(RfNodeCreateInfo, idLength) == 56);
+    assert!(offset_of!(RfNodeCreateInfo, classes) == 64);
+    assert!(offset_of!(RfNodeCreateInfo, classesLength) == 72);
+    assert!(offset_of!(RfNodeCreateInfo, style) == 80);
+    assert!(offset_of!(RfNodeCreateInfo, styleLength) == 88);
+    assert!(offset_of!(RfNodeCreateInfo, text) == 96);
+    assert!(offset_of!(RfNodeCreateInfo, textLength) == 104);
+    assert!(offset_of!(RfNodeCreateInfo, pProperties) == 112);
+    assert!(offset_of!(RfNodeCreateInfo, propertyCount) == 120);
+    assert!(offset_of!(RfNodeCreateInfo, userData) == 128);
     assert!(size_of::<RfDocumentPolicy>() == 200 && align_of::<RfDocumentPolicy>() == 8);
     assert!(offset_of!(RfDocumentPolicy, sType) == 0);
     assert!(offset_of!(RfDocumentPolicy, pNext) == 8);
@@ -3185,6 +4036,18 @@ const _: () = {
     assert!(offset_of!(RfTreeEvent, position) == 12);
     assert!(offset_of!(RfTreeEvent, index) == 16);
     assert!(offset_of!(RfTreeEvent, on) == 20);
+    assert!(size_of::<RfPropertyEvent>() == 192 && align_of::<RfPropertyEvent>() == 8);
+    assert!(offset_of!(RfPropertyEvent, sType) == 0);
+    assert!(offset_of!(RfPropertyEvent, pNext) == 8);
+    assert!(offset_of!(RfPropertyEvent, r#type) == 16);
+    assert!(offset_of!(RfPropertyEvent, field) == 24);
+    assert!(offset_of!(RfPropertyEvent, fieldLength) == 32);
+    assert!(offset_of!(RfPropertyEvent, component) == 40);
+    assert!(offset_of!(RfPropertyEvent, commit) == 44);
+    assert!(offset_of!(RfPropertyEvent, value) == 48);
+    assert!(offset_of!(RfPropertyEvent, oldValue) == 112);
+    assert!(offset_of!(RfPropertyEvent, text) == 176);
+    assert!(offset_of!(RfPropertyEvent, textLength) == 184);
     assert!(size_of::<RfCodePosition>() == 8 && align_of::<RfCodePosition>() == 4);
     assert!(offset_of!(RfCodePosition, line) == 0);
     assert!(offset_of!(RfCodePosition, column) == 4);
@@ -3225,4 +4088,109 @@ const _: () = {
     assert!(offset_of!(RfCodeEvent, trigger) == 68);
     assert!(offset_of!(RfCodeEvent, text) == 72);
     assert!(offset_of!(RfCodeEvent, textLength) == 80);
+    assert!(size_of::<RfGridColumn>() == 112 && align_of::<RfGridColumn>() == 8);
+    assert!(offset_of!(RfGridColumn, sType) == 0);
+    assert!(offset_of!(RfGridColumn, pNext) == 8);
+    assert!(offset_of!(RfGridColumn, key) == 16);
+    assert!(offset_of!(RfGridColumn, keyLength) == 24);
+    assert!(offset_of!(RfGridColumn, title) == 32);
+    assert!(offset_of!(RfGridColumn, titleLength) == 40);
+    assert!(offset_of!(RfGridColumn, kind) == 48);
+    assert!(offset_of!(RfGridColumn, flags) == 52);
+    assert!(offset_of!(RfGridColumn, width) == 56);
+    assert!(offset_of!(RfGridColumn, precision) == 60);
+    assert!(offset_of!(RfGridColumn, options) == 64);
+    assert!(offset_of!(RfGridColumn, optionsLength) == 72);
+    assert!(offset_of!(RfGridColumn, prefix) == 80);
+    assert!(offset_of!(RfGridColumn, prefixLength) == 88);
+    assert!(offset_of!(RfGridColumn, suffix) == 96);
+    assert!(offset_of!(RfGridColumn, suffixLength) == 104);
+    assert!(size_of::<RfGridEvent>() == 192 && align_of::<RfGridEvent>() == 8);
+    assert!(offset_of!(RfGridEvent, sType) == 0);
+    assert!(offset_of!(RfGridEvent, pNext) == 8);
+    assert!(offset_of!(RfGridEvent, r#type) == 16);
+    assert!(offset_of!(RfGridEvent, row) == 20);
+    assert!(offset_of!(RfGridEvent, dataRow) == 24);
+    assert!(offset_of!(RfGridEvent, column) == 28);
+    assert!(offset_of!(RfGridEvent, index) == 32);
+    assert!(offset_of!(RfGridEvent, collapsed) == 36);
+    assert!(offset_of!(RfGridEvent, sortOrder) == 40);
+    assert!(offset_of!(RfGridEvent, value) == 48);
+    assert!(offset_of!(RfGridEvent, oldValue) == 112);
+    assert!(offset_of!(RfGridEvent, name) == 176);
+    assert!(offset_of!(RfGridEvent, nameLength) == 184);
+    assert!(size_of::<RfGridRange>() == 16 && align_of::<RfGridRange>() == 4);
+    assert!(offset_of!(RfGridRange, row0) == 0);
+    assert!(offset_of!(RfGridRange, row1) == 4);
+    assert!(offset_of!(RfGridRange, column0) == 8);
+    assert!(offset_of!(RfGridRange, column1) == 12);
+    assert!(size_of::<RfUndoState>() == 72 && align_of::<RfUndoState>() == 8);
+    assert!(offset_of!(RfUndoState, sType) == 0);
+    assert!(offset_of!(RfUndoState, pNext) == 8);
+    assert!(offset_of!(RfUndoState, canUndo) == 16);
+    assert!(offset_of!(RfUndoState, canRedo) == 20);
+    assert!(offset_of!(RfUndoState, clean) == 24);
+    assert!(offset_of!(RfUndoState, undoLabel) == 32);
+    assert!(offset_of!(RfUndoState, undoLabelLength) == 40);
+    assert!(offset_of!(RfUndoState, redoLabel) == 48);
+    assert!(offset_of!(RfUndoState, redoLabelLength) == 56);
+    assert!(offset_of!(RfUndoState, undoCount) == 64);
+    assert!(offset_of!(RfUndoState, redoCount) == 68);
+    assert!(size_of::<RfDiagnostic>() == 64 && align_of::<RfDiagnostic>() == 8);
+    assert!(offset_of!(RfDiagnostic, sType) == 0);
+    assert!(offset_of!(RfDiagnostic, pNext) == 8);
+    assert!(offset_of!(RfDiagnostic, severity) == 16);
+    assert!(offset_of!(RfDiagnostic, owner) == 24);
+    assert!(offset_of!(RfDiagnostic, node) == 32);
+    assert!(offset_of!(RfDiagnostic, r#type) == 40);
+    assert!(offset_of!(RfDiagnostic, message) == 48);
+    assert!(offset_of!(RfDiagnostic, messageLength) == 56);
+    assert!(size_of::<RfMeshVertex>() == 36 && align_of::<RfMeshVertex>() == 4);
+    assert!(offset_of!(RfMeshVertex, position) == 0);
+    assert!(offset_of!(RfMeshVertex, normal) == 12);
+    assert!(offset_of!(RfMeshVertex, uv) == 24);
+    assert!(offset_of!(RfMeshVertex, color) == 32);
+    assert!(size_of::<RfDraw3d>() == 136 && align_of::<RfDraw3d>() == 8);
+    assert!(offset_of!(RfDraw3d, sType) == 0);
+    assert!(offset_of!(RfDraw3d, pNext) == 8);
+    assert!(offset_of!(RfDraw3d, mesh) == 16);
+    assert!(offset_of!(RfDraw3d, meshLength) == 24);
+    assert!(offset_of!(RfDraw3d, model) == 32);
+    assert!(offset_of!(RfDraw3d, color) == 96);
+    assert!(offset_of!(RfDraw3d, shade) == 100);
+    assert!(offset_of!(RfDraw3d, primitive) == 104);
+    assert!(offset_of!(RfDraw3d, size) == 108);
+    assert!(offset_of!(RfDraw3d, cull) == 112);
+    assert!(offset_of!(RfDraw3d, depthTest) == 116);
+    assert!(offset_of!(RfDraw3d, depthWrite) == 120);
+    assert!(offset_of!(RfDraw3d, depthBias) == 124);
+    assert!(offset_of!(RfDraw3d, inflate) == 128);
+    assert!(offset_of!(RfDraw3d, specular) == 132);
+    assert!(size_of::<RfScene3d>() == 176 && align_of::<RfScene3d>() == 8);
+    assert!(offset_of!(RfScene3d, sType) == 0);
+    assert!(offset_of!(RfScene3d, pNext) == 8);
+    assert!(offset_of!(RfScene3d, clearColor) == 16);
+    assert!(offset_of!(RfScene3d, view) == 20);
+    assert!(offset_of!(RfScene3d, projection) == 84);
+    assert!(offset_of!(RfScene3d, light) == 148);
+    assert!(offset_of!(RfScene3d, lightInView) == 160);
+    assert!(offset_of!(RfScene3d, ambient) == 164);
+    assert!(offset_of!(RfScene3d, samples) == 168);
+    assert!(size_of::<RfTargetPass>() == 112 && align_of::<RfTargetPass>() == 8);
+    assert!(offset_of!(RfTargetPass, sType) == 0);
+    assert!(offset_of!(RfTargetPass, pNext) == 8);
+    assert!(offset_of!(RfTargetPass, api) == 16);
+    assert!(offset_of!(RfTargetPass, instance) == 24);
+    assert!(offset_of!(RfTargetPass, physicalDevice) == 32);
+    assert!(offset_of!(RfTargetPass, queueFamily) == 40);
+    assert!(offset_of!(RfTargetPass, device) == 48);
+    assert!(offset_of!(RfTargetPass, queue) == 56);
+    assert!(offset_of!(RfTargetPass, commandBuffer) == 64);
+    assert!(offset_of!(RfTargetPass, image) == 72);
+    assert!(offset_of!(RfTargetPass, view) == 80);
+    assert!(offset_of!(RfTargetPass, format) == 88);
+    assert!(offset_of!(RfTargetPass, width) == 96);
+    assert!(offset_of!(RfTargetPass, height) == 100);
+    assert!(offset_of!(RfTargetPass, frameIndex) == 104);
+    assert!(offset_of!(RfTargetPass, framesInFlight) == 108);
 };

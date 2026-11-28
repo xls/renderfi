@@ -66,6 +66,13 @@ fn the_layout_is_edited_and_saved_from_the_command_line() {
         std::fs::read_to_string(dir.join("page.rfml")).unwrap(),
         "<box id=\"page\" style=\"flex-direction: column; width: 300\">\n  <box id=\"bar\" class=\"bar\" style=\"gap: 8\">\n    <text id=\"two\">Two</text>\n    <text id=\"one\" class=\"first\">One</text>\n  </box>\n  <text class=\"new\">New</text>\n</box>\n"
     );
+    // the memory commands
+    let usage = tool(&["memory"]);
+    assert!(usage.contains(" in all") && usage.contains("nodes/tree") && usage.contains("peak"), "{usage}");
+    assert!(tool(&["memory", "snapshot"]).starts_with("snapshot 1: "));
+    let diff = tool(&["memory", "diff"]);
+    assert!(diff.starts_with("from snapshot 1: "), "{diff}");
+    assert!(tool(&["--json", "memory"]).contains("\"entries\""));
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }

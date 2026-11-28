@@ -9,6 +9,10 @@ description = "Scoped timers, counters and frame marks with near zero cost when 
 # Compile every zone, counter and event out. Any crate in the build can turn
 # this on; the macros then expand to nothing.
 disable = []
+# A counting global allocator (`alloc::CountingAlloc`): the total heap,
+# allocations per frame and per zone. Off by default; the app also has to
+# install it with `#[global_allocator]`.
+alloc = []
 
 [dependencies]
 rf-util = { path = "../rf-util" }
