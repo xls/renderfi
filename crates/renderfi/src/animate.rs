@@ -1104,6 +1104,8 @@ pub(crate) struct Animator {
     /// target value of each, per node.
     var_targets: HashMap<NodeId, VarTargets>,
     var_tracks: HashMap<NodeId, Vec<VarTrack>>,
+    /// Counts the nodes that began to move (see [`Animator::started`]).
+    started: u64,
 }
 
 /// Typed custom properties and the target value of each (None: not set).
@@ -1203,6 +1205,7 @@ impl Animator {
                 if spec.target == Target::All && !blends(&old, &new) {
                     continue;
                 }
+                self.started += 1;
                 let tracks = self.tracks.entry(node).or_default();
                 // start from what is on screen now (mid-transition reversal)
                 let mut from = match tracks.iter().position(|t| t.field == f) {
@@ -1322,6 +1325,9 @@ impl Animator {
             }
         };
         let fresh = || Playing { value: value.clone(), list: list.clone(), clocks: vec![Clock { start: now, paused: None }; list.len()] };
+        if !self.playing.contains_key(&node) {
+            self.started += 1;
+        }
         let p = self.playing.entry(node).or_insert_with(fresh);
         if p.value != *value {
             let same = p.list.len() == list.len() && p.list.iter().zip(list.iter()).all(|(a, b)| a.same_but_state(b));
@@ -1329,6 +1335,7 @@ impl Animator {
                 (p.value, p.list) = (value.clone(), list.clone());
             } else {
                 *p = fresh();
+                self.started += 1;
             }
         }
         let played = list
@@ -1376,6 +1383,7 @@ impl Animator {
                 let read = |v: Option<&String>| v.and_then(|v| Typed::parse(syntax, v, input.env));
                 // (a value that cannot be read jumps)
                 if let (Some(from), Some(to)) = (read(shown.as_ref().or(old.as_ref())), read(new.as_ref())) {
+                    self.started += 1;
                     tracks.push(VarTrack { name: name.clone(), from, to, start: now, delay: spec.delay, duration: spec.duration, easing: spec.easing });
                 }
             }
@@ -1434,6 +1442,28 @@ impl Animator {
     /// node per frame.)
     pub fn active(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.tracks.keys().chain(self.playing.keys()).chain(self.var_tracks.keys()).copied()
+    }
+
+    /// `node` is one of [`Animator::active`].
+    pub fn is_active(&self, node: NodeId) -> bool {
+        self.tracks.contains_key(&node) || self.playing.contains_key(&node) || self.var_tracks.contains_key(&node)
+    }
+
+    /// No node moves.
+    pub fn is_idle(&self) -> bool {
+        self.tracks.is_empty() && self.playing.is_empty() && self.var_tracks.is_empty()
+    }
+
+    /// A number that changes when a node that did not move begins to (a
+    /// transition or keyframes; `FrameState::sleep_pass` looks at the
+    /// moving nodes again then).
+    pub fn started(&self) -> u64 {
+        self.started
+    }
+
+    /// Changes when the set of [`Animator::active`] changes.
+    pub fn signature(&self) -> (u64, usize) {
+        (self.started, self.tracks.len() + (self.playing.len() << 20) + (self.var_tracks.len() << 40))
     }
 
     pub fn stop_animations(&mut self, node: NodeId) {

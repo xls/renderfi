@@ -386,6 +386,21 @@ fn intersection(a: Bounds, b: Bounds) -> Bounds {
     [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
 }
 
+/// The style of `id` changed, or how it is drawn: the kept ink of the node
+/// and of the nodes above it does not hold (see `FrameState::ink_epoch`).
+fn ink_stale(ink: &mut [(u32, Bounds)], ctx: &Context, id: NodeId) {
+    if ink.is_empty() {
+        return;
+    }
+    let mut cur = Some(id);
+    while let Some(n) = cur {
+        if let Some(e) = n.index().and_then(|i| ink.get_mut(i)) {
+            e.0 = u32::MAX;
+        }
+        cur = ctx.node(n).and_then(|x| x.parent);
+    }
+}
+
 /// True when `ink` (layout coordinates), moved by `off`, is all outside `clip`.
 fn outside(ink: Bounds, off: (f32, f32), clip: Bounds) -> bool {
     ink[0] - off.0 - CULL_MARGIN >= clip[2] || ink[2] - off.0 + CULL_MARGIN <= clip[0] || ink[1] - off.1 - CULL_MARGIN >= clip[3] || ink[3] - off.1 + CULL_MARGIN <= clip[1]
@@ -651,8 +666,15 @@ pub(crate) struct FrameState {
     /// planes stay the same: (node, planes, order). See
     /// `FrameState::depth_order`.
     pub(crate) space_orders: RefCell<Vec<crate::space3d::KeptOrder>>,
-    /// What each subtree can draw, for culling (see `ink_of`): (epoch, bounds).
+    /// What each subtree can draw, for culling (see `ink_of`): (`ink_epoch`
+    /// when it was found, bounds).
     ink: Vec<(u32, Bounds)>,
+    /// Goes up when the kept `ink` no longer holds as a whole: a new
+    /// layout, nodes that glide. A node styled to other values makes only
+    /// its own entry and those above it stale (`ink_stale`). So a frame
+    /// that changes a color does not find the ink of every culled subtree
+    /// again.
+    ink_epoch: u32,
     warnings: Vec<String>,
     warned: HashSet<String>,
     /// `svg` and `image` nodes laid out without their image: (node, src,
@@ -671,6 +693,26 @@ pub(crate) struct FrameState {
     /// boxes moved on screen without a new layout.
     pub(crate) style_moved: bool,
     pub(crate) animator: Animator,
+    /// Moving nodes of which nothing can be seen (see `sleep_pass`): the
+    /// style pass leaves them alone until they can be seen again. Their
+    /// clocks run on: awake, they have the values of that time.
+    asleep: FastSet<NodeId>,
+    /// The moving nodes that are awake, while some sleep: the list the
+    /// style pass takes, made again when `awake_key` is another
+    /// (`Animator::signature` and the changes of `asleep`).
+    awake: Vec<NodeId>,
+    awake_key: ((u64, usize), u64),
+    asleep_changes: u64,
+    /// The nodes asleep and every node above them.
+    asleep_above: FastSet<NodeId>,
+    /// A node of `asleep_above` got another transform, clip or
+    /// `visibility`: nodes asleep may show now (`sleep_pass` looks).
+    pub(crate) sleep_moved: bool,
+    /// `Animator::started` when `sleep_pass` last looked.
+    sleep_seen: u64,
+    /// Nodes whose custom properties move (`move_vars`): what those change
+    /// below the node is not known, so such a node does not sleep.
+    var_movers: FastSet<NodeId>,
     /// Transforms the app changes from code in frame after frame.
     code_moves: crate::animate::CodeMoves,
     /// Nodes that glide to a new place (`transition: layout ...`).
@@ -3526,7 +3568,11 @@ impl FrameState {
         if !same_size {
             pass.todo.push(root);
         }
-        pass.todo.extend(self.animator.active());
+        // (not the moving nodes that cannot be seen: see `sleep_pass`)
+        match self.asleep.is_empty() {
+            true => pass.todo.extend(self.animator.active()),
+            false => pass.todo.extend(&self.awake), // (`list_awake`)
+        }
     }
 
     /// The first and the last child of `parent` as selectors count them
@@ -3922,6 +3968,11 @@ impl FrameState {
         };
         let (moving, running) = self.animator.move_vars(id, &inputs, &mut pass.warnings);
         pass.any_running |= running;
+        if running || !moving.is_empty() {
+            self.var_movers.insert(id);
+        } else if !self.var_movers.is_empty() {
+            self.var_movers.remove(&id);
+        }
         if moving.is_empty() {
             return None;
         }
@@ -4421,10 +4472,15 @@ impl FrameState {
                 l.pointer = pointer;
                 l.edges = edges;
                 (l.inert, l.modal) = (inert, modal);
+                let drawn_same = equal && l.transform_animating == transform_animating && l.layout_animating == layout_animating;
                 l.transform_animating = transform_animating;
                 l.layout_animating = layout_animating;
-                if !equal && l.style.paint.transform != cs.paint.transform {
+                // (what can be seen where: a transform, a clip, `visibility`, the paint order)
+                if !equal && (l.style.paint.transform != cs.paint.transform || l.style.paint.clip != cs.paint.clip || l.style.text.hidden != cs.text.hidden || (l.style.z_index, l.style.sticky) != (cs.z_index, cs.sticky)) {
                     self.style_moved = true;
+                    if !self.asleep_above.is_empty() && self.asleep_above.contains(&id) {
+                        self.sleep_moved = true;
+                    }
                 }
                 let same = equal || same_layout(&l.style, &cs, whole_text);
                 if !equal {
@@ -4435,10 +4491,14 @@ impl FrameState {
                         None => l.style = cs,
                     }
                 }
+                if !drawn_same {
+                    ink_stale(&mut self.ink, ctx, id);
+                }
                 Some(same)
             }
             slot => {
                 self.kept.touch(id);
+                ink_stale(&mut self.ink, ctx, id);
                 self.count += slot.is_none() as usize;
                 repin(slot.as_ref().map_or((0, 0), |old| old.style.text.handles()), cs.text.handles());
                 let zero = Rect::new(0.0, 0.0, 0.0, 0.0);
@@ -4698,6 +4758,7 @@ impl FrameState {
             pass.marks.insert(root, MATCH_ALL);
             self.style_walk(ctx, &mut pass, root, top);
         } else {
+            self.list_awake();
             self.mark_changes(ctx, &mut pass, root, same_size, &dirty, &states, &press);
             // parents first, siblings next to each other (their walks share
             // the ancestors in the filter)
@@ -4797,6 +4858,9 @@ impl FrameState {
                 self.build_layers(ctx, root);
             }
             self.step_glides(inputs.now);
+            if !self.glides.is_empty() {
+                self.ink_epoch = self.ink_epoch.wrapping_add(1) % u32::MAX; // (nodes that glide draw somewhere else)
+            }
             ctx.clear_dirty();
             self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, memo_hits, ..Default::default() };
             return self.stats;
@@ -4969,6 +5033,7 @@ impl FrameState {
             self.build_layers(ctx, root);
         }
         self.step_glides(inputs.now);
+        self.ink_epoch = self.ink_epoch.wrapping_add(1) % u32::MAX; // (a new layout: no kept ink holds)
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
         if rf_trace::startup::on() {
@@ -5629,12 +5694,189 @@ impl FrameState {
         self.kept.len()
     }
 
+    /// True when nothing of the subtree of `id` can be seen in the window
+    /// (for a pass that works per frame: it can leave the subtree alone).
+    /// That is: a node at or above `id` is `display: none`, or `id` is
+    /// `visibility: hidden` and has no children (a child can be `visible`),
+    /// or all the subtree draws is outside the window or outside a box
+    /// above it that clips (a scroll container). The last test is the one
+    /// the display list culls with (`ink_of`, `outside`). Where the
+    /// display list does not cull, the answer is false: at and below a
+    /// transform, a layer (group opacity, an effect), a node drawn out of
+    /// tree order (`z-index`, fixed, sticky) or placed by a widget, and
+    /// everywhere when a 3D space is in the tree.
+    pub(crate) fn unseen(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId) -> bool {
+        let mut ink = std::mem::take(&mut self.ink);
+        let unseen = self.unseen_with(ctx, scroll, &mut ink, id);
+        self.ink = ink;
+        unseen
+    }
+
+    fn unseen_with(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, ink: &mut Vec<(u32, Bounds)>, id: NodeId) -> bool {
+        // the nodes above, from `id` up
+        let mut path: Vec<NodeId> = Vec::new();
+        let mut cur = ctx.node(id).and_then(|n| n.parent);
+        while let Some(p) = cur {
+            path.push(p);
+            cur = ctx.node(p).and_then(|n| n.parent);
+        }
+        if self.root.is_none() || path.last().copied().unwrap_or(id) != self.root.unwrap_or(NodeId::NULL) {
+            return true; // not in the tree that shows
+        }
+        let none = |n: NodeId| self.layout(n).is_some_and(|l| l.style.layout.display == L::Display::None);
+        if none(id) || path.iter().any(|&p| none(p)) {
+            return true;
+        }
+        // (a node that has no box yet, and is not below `display: none`: not known)
+        let Some(l) = self.layout(id) else { return false };
+        if path.iter().any(|&p| self.layout(p).is_none()) {
+            return false;
+        }
+        if l.style.text.hidden && ctx.node(id).is_none_or(|n| n.children.is_empty()) {
+            return true;
+        }
+        // where the display list does not cull (see `display_list`)
+        let moves = |n: NodeId, l: &NodeLayout| {
+            let ps = &l.style.paint;
+            ps.transform.is_some() || l.transform_animating || l.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&n) || self.glides.offset(n).is_some()
+        };
+        // (the node itself is culled by its ink, which is `ALL` when it is drawn
+        // somewhere else than its box: `own_ink`)
+        if self.spaces || self.lift_path.contains(&id) {
+            return false;
+        }
+        let mut clip: Bounds = [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)];
+        let mut off = (0.0f32, 0.0f32);
+        for &p in path.iter().rev() {
+            let Some(pl) = self.layout(p) else { return false };
+            if moves(p, pl) {
+                return false;
+            }
+            if pl.style.paint.clip {
+                let r = pl.rect;
+                clip = intersection(clip, [r.x - off.0, r.y - off.1, r.x + r.width - off.0, r.y + r.height - off.1]);
+                if let Some(s) = scroll.get(&p) {
+                    off = (off.0 + s.0, off.1 + s.1);
+                }
+            }
+        }
+        outside(self.ink_of(ctx, ink, id), off, clip)
+    }
+
+    /// Put the moving nodes to sleep that cannot be seen, and wake those
+    /// that can be seen again. A node asleep is not styled in every frame
+    /// (`mark_changes`), and it does not keep `is_animating` true. Its
+    /// clock runs on: the values come from the time alone, so the first
+    /// frame after it woke has the values of that time.
+    ///
+    /// A node sleeps only when its motion cannot bring it into view: no
+    /// transform, no layout property and no custom property moves (they
+    /// change where things are), or a node above it is `display: none`.
+    ///
+    /// `view_changed`: something moved on screen since the last call (a
+    /// layout, a scroll offset, the window size; a transform, a clip or a
+    /// `visibility` at or above a node asleep: `sleep_moved`). Without it, and without a node that began to move,
+    /// the call costs nothing. True: a node woke, update again now.
+    pub(crate) fn sleep_pass(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, view_changed: bool) -> bool {
+        let started = self.animator.started();
+        if !view_changed && started == self.sleep_seen {
+            return false;
+        }
+        self.sleep_seen = started;
+        if self.asleep.is_empty() && self.animator.is_idle() {
+            return false;
+        }
+        let mut ink = std::mem::take(&mut self.ink);
+        let mut woke = false;
+        let mut asleep = std::mem::take(&mut self.asleep);
+        asleep.retain(|&id| {
+            if !self.animator.is_active(id) {
+                return false; // (it ended some other way, or the node is gone)
+            }
+            let sleeps = self.may_sleep(ctx, scroll, &mut ink, id);
+            woke |= !sleeps;
+            sleeps
+        });
+        let awake: Vec<NodeId> = self.animator.active().filter(|n| !asleep.contains(n)).collect();
+        for id in awake {
+            if self.may_sleep(ctx, scroll, &mut ink, id) {
+                asleep.insert(id);
+            }
+        }
+        self.asleep_above.clear();
+        for &id in &asleep {
+            let mut cur = Some(id);
+            while let Some(n) = cur {
+                if !self.asleep_above.insert(n) {
+                    break; // (the nodes above it are in the set)
+                }
+                cur = ctx.node(n).and_then(|x| x.parent);
+            }
+        }
+        self.asleep = asleep;
+        self.asleep_changes += 1;
+        self.ink = ink;
+        // (the next update styles the nodes that woke)
+        self.animating |= woke;
+        woke
+    }
+
+    /// See `sleep_pass`.
+    fn may_sleep(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, ink: &mut Vec<(u32, Bounds)>, id: NodeId) -> bool {
+        if ctx.node(id).is_none() {
+            return false;
+        }
+        if let Some(l) = self.layout(id) {
+            let above_none = || {
+                let mut cur = ctx.node(id).and_then(|n| n.parent);
+                while let Some(p) = cur {
+                    if self.layout(p).is_none_or(|l| l.style.layout.display == L::Display::None) {
+                        return true;
+                    }
+                    cur = ctx.node(p).and_then(|n| n.parent);
+                }
+                false
+            };
+            if (l.transform_animating || l.layout_animating || self.var_movers.contains(&id)) && !above_none() {
+                return false;
+            }
+        }
+        self.unseen_with(ctx, scroll, ink, id)
+    }
+
+    /// Bring `awake` up to date (for `mark_changes`).
+    fn list_awake(&mut self) {
+        if self.asleep.is_empty() {
+            return;
+        }
+        let key = (self.animator.signature(), self.asleep_changes);
+        if key != self.awake_key {
+            self.awake_key = key;
+            self.awake.clear();
+            self.awake.extend(self.animator.active().filter(|n| !self.asleep.contains(n)));
+        }
+    }
+
+    /// A call of `sleep_pass` may have work without a change on screen:
+    /// a node began to move.
+    pub(crate) fn sleep_wanted(&self) -> bool {
+        self.animator.started() != self.sleep_seen
+    }
+
+    /// `sleep_pass` has nodes to look at when the view changes.
+    pub(crate) fn sleep_used(&self) -> bool {
+        !self.asleep.is_empty() || !self.animator.is_idle()
+    }
+
+    /// The style of `id` changed, or how it is drawn: the kept ink of the
+    /// node and of the nodes above it does not hold.
+
     /// What the subtree of `id` can draw, in layout coordinates
     /// (scrolling not applied): its boxes and its text. `ALL` when that is
     /// not known (a transform, a shadow, an effect inside). Kept in `ink`
-    /// until the next update (`epoch`).
+    /// while it holds (`ink_epoch`, `ink_stale`).
     fn ink_of(&self, ctx: &Context, ink: &mut Vec<(u32, Bounds)>, id: NodeId) -> Bounds {
-        let epoch = self.epoch;
+        let epoch = self.ink_epoch;
         let get = |ink: &Vec<(u32, Bounds)>, n: NodeId| n.index().and_then(|i| ink.get(i)).filter(|e| e.0 == epoch).map(|e| e.1);
         if let Some(b) = get(ink, id) {
             return b;

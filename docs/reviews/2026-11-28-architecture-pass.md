@@ -444,6 +444,18 @@ The property sync beside it is change-driven and good (`sync_changed`, `:1212-12
 
 Each is S and low risk.
 
+### 6.5b What cannot be seen costs nothing per frame (added after the review)
+
+**Done.** One test says that nothing of a subtree can be seen: `FrameState::unseen` (`Ui::can_be_seen`). A node at or above it is `display: none`, or it is `visibility: hidden` without children, or all it draws is outside the window or outside a box above it that clips. The last part is the test the display list culls with, and it says "can be seen" where the display list does not cull (a transform, a layer, a `z-index`, 3D).
+
+- Moving nodes (transitions, keyframes) that cannot be seen sleep (`FrameState::sleep_pass`): the style pass leaves them alone, and they do not keep `Ui::is_animating` true. Their clocks run on. A change of the view (a layout, a scroll offset, the window size, a transform, clip or `visibility` above a sleeping node) wakes those that show, in the same update. A node whose motion can bring it into view (a transform, a layout property, a custom property) does not sleep, unless a node above it is `display: none`.
+- The ink bounds for culling are kept between frames. Before, every update with a style change found them again for every culled subtree. Now a new layout drops them all, and a restyled node drops its own and those above it.
+- Native widgets that ask for a frame while they cannot be seen get it when they show again (`frames_asleep`). Timers (`request_tick`) are not held back.
+- Rulers and tree-views that cannot be seen do not build their parts.
+- Accessibility already left out `display: none`, hidden and cut-off nodes, and it runs only with a screen reader. Not changed.
+
+Numbers (`cargo test --release -p renderfi --test unseen -- --ignored --nocapture`): a UI of 300 nodes with a spinner, plus 22500 nodes out of sight, 1000 of them animated. A frame was 640 to 1100 us and is 9 to 28 us; the UI without the subtree takes 9 us. The 28 us are the display list's walk over 2500 culled children of one box (about 7 ns each).
+
 ### 6.6 The GPU side keeps nothing between frames [A]
 
 `Builder::build` clears instances, clips and batches and walks the whole display list every frame (`crates/rf-render/src/gpu/mod.rs:591-618`). Every backend writes the full instance and clip buffers again (`rf-vulkan/src/lib.rs:603-604`, `rf-d3d12/src/renderer.rs:420-421`, `rf-metal/src/lib.rs:440-441`, `rf-webgpu/src/renderer.rs:343-345`). There is no damage scissor on the GPU path, so a blinking caret redraws the whole window.

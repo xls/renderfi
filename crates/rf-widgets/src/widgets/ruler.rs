@@ -289,6 +289,11 @@ impl Widgets {
             if at.is_some_and(|j| seen[j].1 == key) && parts::built(ui, ruler, self.n.ruler_ticks) {
                 continue;
             }
+            // nothing of it can be seen: its ticks wait (the key stays old,
+            // so the frame that shows it makes them)
+            if !ui.can_be_seen(ruler) {
+                continue;
+            }
             let r = sync(ui, &self.n, ruler);
             debug_assert!(r.is_ok(), "ruler: {r:?}");
             match at {

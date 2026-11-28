@@ -2052,6 +2052,11 @@ impl Widgets {
             if self.trees[i].framed_at == Some(ui.paint_state()) && self.trees[i].idle() {
                 continue;
             }
+            // nothing of it can be seen: its rows wait (`framed_at` stays
+            // old, so the frame that shows it makes them)
+            if self.trees[i].idle() && !ui.can_be_seen(self.trees[i].node) {
+                continue;
+            }
             let r = self.tree_frame(ui, i);
             debug_assert!(r.is_ok(), "tree-view: {r:?}");
             changed |= r.unwrap_or(false);

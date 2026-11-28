@@ -468,7 +468,7 @@ impl Ui {
 
     /// A number that changes when the window, the pixel scale or a scroll
     /// offset changes.
-    fn view_key(&self) -> u64 {
+    pub(crate) fn view_key(&self) -> u64 {
         let mut k = (self.viewport.0.to_bits() as u64) << 32 | self.viewport.1.to_bits() as u64;
         k ^= (self.frame.pixel_scale.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         for (id, (x, y)) in &self.input.scroll {

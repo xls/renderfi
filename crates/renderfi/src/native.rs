@@ -1448,6 +1448,10 @@ pub(crate) struct NativeStore {
     props_seen: u64,
     /// Widgets that want an `Event::Frame`.
     frames: Vec<NodeId>,
+    /// Widgets that asked for a frame while nothing of them can be seen:
+    /// they get it when they can be seen again (`Ui::native_wake`). A
+    /// widget draws again with a frame; what cannot be seen needs none.
+    pub(crate) frames_asleep: Vec<NodeId>,
     /// Widgets that want an `Event::Frame` without a repaint, and when
     /// (0: with the next frame): `request_tick`, `request_tick_at`.
     ticks: Vec<(NodeId, f64)>,
@@ -1885,6 +1889,24 @@ impl Ui {
         self.native_event(node, &Event::AccessSetValue { id: virtual_id, value }).is_some()
     }
 
+    /// Something moved on screen: the widgets that wait for a frame and
+    /// can be seen now get it in the next update (see `frames_asleep`).
+    pub(crate) fn native_wake(&mut self) {
+        if self.native.get_mut().frames_asleep.is_empty() {
+            return;
+        }
+        let asleep = std::mem::take(&mut self.native.get_mut().frames_asleep);
+        for node in asleep {
+            let unseen = self.frame.unseen(&self.ctx, &self.input.scroll, node);
+            let store = self.native.get_mut();
+            match unseen {
+                true => store.frames_asleep.push(node),
+                false if !store.frames.contains(&node) => store.frames.push(node),
+                false => {}
+            }
+        }
+    }
+
     /// True while a native widget waits for an `Event::Frame`.
     pub(crate) fn native_animating(&self) -> bool {
         let store = self.native.borrow();
@@ -2030,6 +2052,13 @@ impl Ui {
         if shown && !store.frames.is_empty() {
             let frames = std::mem::take(&mut store.frames);
             for node in frames {
+                if self.frame.unseen(&self.ctx, &self.input.scroll, node) {
+                    let asleep = &mut self.native.get_mut().frames_asleep;
+                    if !asleep.contains(&node) {
+                        asleep.push(node);
+                    }
+                    continue;
+                }
                 self.native.get_mut().mark_dirty(node);
                 self.frame.repaint_node(node);
                 self.native_event(node, &Event::Frame { time });
@@ -2187,6 +2216,7 @@ impl Ui {
         }
         let alive = |n: &NodeId| ctx.node(*n).is_some();
         store.frames.retain(alive);
+        store.frames_asleep.retain(alive);
         store.ticks.retain(|(n, _)| alive(n));
         store.capture = store.capture.filter(alive);
         store.hovered = store.hovered.filter(alive);
