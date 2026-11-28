@@ -89,3 +89,74 @@ fn a_card_flips_from_its_front_to_its_back() {
     let (left, right) = (height_at(front.x as u32 + 6), height_at((front.x + front.width) as u32 - 6));
     assert!(left > right + 10 && right > 60, "left {left}, right {right}");
 }
+
+/// Two children of a `preserve-3d` node that go through each other: the
+/// red one is turned to one side and the blue one to the other, around the
+/// same line. `tilt` turns the node itself around the x axis.
+fn crossing_ui(tilt: f32) -> renderfi::Ui {
+    let mut ui = renderfi::Ui::with_threads(1);
+    let css = format!(
+        ".scene {{ width: 400; height: 300; background-color: #101418; align-items: center; justify-content: center; perspective: 500px }}
+         .space {{ width: 200; height: 120; transform-style: preserve-3d; transform: rotateX({tilt}deg) }}
+         .plane {{ position: absolute; left: 0; top: 0; width: 200; height: 120 }}
+         .red {{ background-color: #d03030; transform: rotateY(40deg) }}
+         .blue {{ background-color: #3050d0; transform: rotateY(-40deg) }}"
+    );
+    ui.set_stylesheet("crossing", &css).unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box class="scene">
+                 <box class="space">
+                   <box id="red" class="plane red"/>
+                   <box id="blue" class="plane blue"/>
+                 </box>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(SIZE.0 as f32, SIZE.1 as f32);
+    ui
+}
+
+/// Hard edges on the line where the planes meet: the two renderers may
+/// put a pixel on different sides there.
+const CROSSING: Limits = Limits { exact: 8, edge_fraction: 0.02, worst: 255 };
+
+#[test]
+fn two_planes_that_cross_are_each_in_front_on_one_side() {
+    let mut gpu = renderer();
+    let (red, blue, ground) = (0xD0_3030, 0x30_50D0, 0x10_1418);
+    for tilt in [0.0, 25.0, -40.0] {
+        let mut ui = crossing_ui(tilt);
+        let (list, fonts) = ui.prepare_frame(SIZE.0 as f32, SIZE.1 as f32);
+        // one plane is whole, the other one is drawn in two parts
+        let parts = list.flatten().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::PushTransform3d { cut: Some(_), .. })).count();
+        assert_eq!(parts, 2, "tilted by {tilt}");
+        let mut cpu = Surface::new(SIZE.0, SIZE.1);
+        FatmapRenderer::new(0).render(list, fonts, &mut cpu, 1.0, CLEAR);
+        let got = match gpu.as_mut() {
+            Some(gpu) => {
+                let got = gpu.render_to_surface(list, fonts, SIZE.0, SIZE.1, 1.0, CLEAR).expect("the GPU renders");
+                common::compare_surfaces(&format!("crossing-{tilt}"), &cpu, &got, CROSSING);
+                Some(got)
+            }
+            None => None,
+        };
+        // The planes meet on the line x = 200. Left of it the red plane is
+        // nearer to the eye, right of it the blue one: right up to the line.
+        for picture in std::iter::once(&cpu).chain(&got) {
+            for (x, color) in [(150, red), (175, red), (196, red), (204, blue), (225, blue), (250, blue)] {
+                for y in [135, 150, 165] {
+                    assert_eq!(rgb(picture, x, y), color, "tilted by {tilt}: pixel {x} {y}");
+                }
+            }
+            assert_eq!(rgb(picture, 200, 20), ground);
+        }
+        // the pointer goes to the plane that is in front under it
+        for (x, id) in [(150.0, "red"), (196.0, "red"), (204.0, "blue"), (250.0, "blue")] {
+            assert_eq!(ui.hit_test(x, 150.0), ui.find(id), "tilted by {tilt}: the pointer at {x}");
+        }
+        assert_eq!(ui.hit_test(200.0, 20.0).and_then(|n| ui.find("red").filter(|r| *r == n)), None);
+    }
+}

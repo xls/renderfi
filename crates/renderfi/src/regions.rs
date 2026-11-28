@@ -8,20 +8,20 @@
 //! them, and change their properties through the widget.
 //!
 //! - A native widget describes its parts in [`crate::NativeWidget::inspect`]
-//!   and takes changes in [`crate::NativeWidget::set_part`]. By default
+//!   and takes changes in [`crate::NativeWidget::set_region`]. By default
 //!   the parts are the nodes it gives screen readers
 //!   ([`crate::NativeWidget::access`]), so every widget that describes
 //!   itself for screen readers can be inspected at once.
 //! - A widget made of nodes by app code (the timeline) is a *part host*
-//!   ([`Ui::set_part_host`]): its code gives the parts when a tool asks
-//!   ([`Ui::parts_wanted`], [`Ui::put_parts`]) and takes the changes
-//!   ([`Ui::take_part_edits`]) in its own frame function, where it has the
+//!   ([`Ui::set_region_host`]): its code gives the parts when a tool asks
+//!   ([`Ui::regions_wanted`], [`Ui::put_regions`]) and takes the changes
+//!   ([`Ui::take_region_edits`]) in its own frame function, where it has the
 //!   data it shows.
 //!
 //! Nothing is made until a tool asks: no part exists while no inspector
 //! looks, and no widget is asked for its parts in a frame.
 //!
-//! # Part ids
+//! # Region ids
 //!
 //! A part has a kind (`row`, `cell`, `key`) and an id that stays the same
 //! while the data stays (a row's index in the data, not in the view). The
@@ -33,7 +33,7 @@
 //! # Selectors
 //!
 //! A part selector picks parts inside a widget, much as CSS picks nodes
-//! (see [`PartSelector`]): `key[layer=2][time=1.5]`, `row:selected cell`,
+//! (see [`RegionSelector`]): `key[layer=2][time=1.5]`, `row:selected cell`,
 //! `node#3 > port[name=out]`. Tools join a node selector and a part
 //! selector with `>>`: `timeline >> key[time=12]`.
 
@@ -42,14 +42,14 @@ use std::fmt::Write as _;
 
 /// The states of a part.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PartState {
+pub struct RegionState {
     pub selected: bool,
     pub hover: bool,
     pub focused: bool,
     pub disabled: bool,
 }
 
-impl PartState {
+impl RegionState {
     /// The states that are on, as words.
     pub fn words(&self) -> impl Iterator<Item = &'static str> {
         [(self.selected, "selected"), (self.hover, "hover"), (self.focused, "focused"), (self.disabled, "disabled")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w)
@@ -69,10 +69,10 @@ impl PartState {
 
 /// One property of a part: a keyframe's time, a cell's text, a lane's mute.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PartProp {
+pub struct RegionProp {
     pub name: String,
     pub value: Value,
-    /// A tool may change it ([`Ui::set_part_property`]).
+    /// A tool may change it ([`Ui::set_region_property`]).
     pub editable: bool,
     /// The words a text value may be (an ease: linear, bezier, hold).
     pub choices: Vec<String>,
@@ -80,7 +80,7 @@ pub struct PartProp {
     pub(crate) by_access: u64,
 }
 
-impl PartProp {
+impl RegionProp {
     /// The type as tools name it: bool, number, text, color, choice.
     pub fn type_name(&self) -> &'static str {
         match &self.value {
@@ -96,7 +96,7 @@ impl PartProp {
 
 /// A part inside a widget. See the module docs.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Part {
+pub struct Region {
     /// What it is: the name of the skin part where there is one (`row`,
     /// `cell`, `header`, `key`, `lane`, `port`, `wire`, `gutter`, `line`,
     /// `caret`, `selection`, `thumb`...).
@@ -108,13 +108,13 @@ pub struct Part {
     /// Where it is. From [`Ui::parts`]: window coordinates (logical
     /// pixels, scrolled and transformed like the widget).
     pub rect: Rect,
-    pub state: PartState,
-    pub props: Vec<PartProp>,
+    pub state: RegionState,
+    pub props: Vec<RegionProp>,
     /// The CSS variables that style it: name and value at the node.
     pub vars: Vec<(String, String)>,
     /// The id of the matching accessibility node of the widget (0: none).
     pub access: u64,
-    pub children: Vec<Part>,
+    pub children: Vec<Region>,
     /// Real nodes inside the widget that belong to this part
     /// ([`InspectBuilder::node`]): a dropdown in a row, the widget of a
     /// template cell. Tools show them under the part, and a pick on one
@@ -122,19 +122,19 @@ pub struct Part {
     pub nodes: Vec<NodeId>,
 }
 
-impl Part {
+impl Region {
     /// `kind:id`, the part's piece of a path.
     pub fn key(&self) -> String {
         format!("{}:{}", self.kind, self.id)
     }
 
     /// A property by name.
-    pub fn prop(&self, name: &str) -> Option<&PartProp> {
+    pub fn prop(&self, name: &str) -> Option<&RegionProp> {
         self.props.iter().find(|p| p.name == name)
     }
 
     /// The part at `path` (`row:3/cell:2`) in a list of parts.
-    pub fn find<'a>(parts: &'a [Part], path: &str) -> Option<&'a Part> {
+    pub fn find<'a>(parts: &'a [Region], path: &str) -> Option<&'a Region> {
         let mut list = parts;
         let mut found = None;
         for piece in path.split('/').filter(|p| !p.is_empty()) {
@@ -147,16 +147,16 @@ impl Part {
     }
 
     /// Every part in tree order with its path.
-    pub fn walk<'a>(parts: &'a [Part], prefix: &str, f: &mut impl FnMut(&str, &'a Part)) {
+    pub fn walk<'a>(parts: &'a [Region], prefix: &str, f: &mut impl FnMut(&str, &'a Region)) {
         for p in parts {
             let path = if prefix.is_empty() { p.key() } else { format!("{prefix}/{}", p.key()) };
             f(&path, p);
-            Part::walk(&p.children, &path, f);
+            Region::walk(&p.children, &path, f);
         }
     }
 
     /// The path of the deepest part at a point (among equals, the last drawn wins).
-    pub fn at(parts: &[Part], x: f32, y: f32) -> Option<String> {
+    pub fn at(parts: &[Region], x: f32, y: f32) -> Option<String> {
         fn inside(r: &Rect, x: f32, y: f32) -> bool {
             x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
         }
@@ -164,18 +164,18 @@ impl Part {
         // sibling (a series around its points) must not hide the points
         // of an earlier one. Then the siblings themselves.
         for p in parts.iter().rev() {
-            if let Some(deeper) = Part::at(&p.children, x, y) {
+            if let Some(deeper) = Region::at(&p.children, x, y) {
                 return Some(format!("{}/{deeper}", p.key()));
             }
         }
-        parts.iter().rev().find(|p| inside(&p.rect, x, y)).map(Part::key)
+        parts.iter().rev().find(|p| inside(&p.rect, x, y)).map(Region::key)
     }
 
     /// The path of the part that holds the real node `node` in its
-    /// [`Part::nodes`].
-    pub fn holding(parts: &[Part], node: NodeId) -> Option<String> {
+    /// [`Region::nodes`].
+    pub fn holding(parts: &[Region], node: NodeId) -> Option<String> {
         let mut found = None;
-        Part::walk(parts, "", &mut |path, p| {
+        Region::walk(parts, "", &mut |path, p| {
             if found.is_none() && p.nodes.contains(&node) {
                 found = Some(path.to_string());
             }
@@ -191,15 +191,15 @@ impl Part {
     }
 }
 
-/// The path of a part as [`crate::NativeWidget::set_part`] gets it:
+/// The path of a part as [`crate::NativeWidget::set_region`] gets it:
 /// `row:12/cell:3`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PartPath(Vec<(String, String)>);
+pub struct RegionPath(Vec<(String, String)>);
 
-impl PartPath {
+impl RegionPath {
     /// Read a path (`row:12/cell:3`). `None`: a piece has no `:`.
-    pub fn parse(text: &str) -> Option<PartPath> {
-        text.split('/').filter(|p| !p.is_empty()).map(|p| p.split_once(':').map(|(k, i)| (k.to_string(), i.to_string()))).collect::<Option<Vec<_>>>().map(PartPath)
+    pub fn parse(text: &str) -> Option<RegionPath> {
+        text.split('/').filter(|p| !p.is_empty()).map(|p| p.split_once(':').map(|(k, i)| (k.to_string(), i.to_string()))).collect::<Option<Vec<_>>>().map(RegionPath)
     }
 
     /// The (kind, id) pieces from the top.
@@ -223,7 +223,7 @@ impl PartPath {
     }
 }
 
-impl std::fmt::Display for PartPath {
+impl std::fmt::Display for RegionPath {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for (n, (k, i)) in self.0.iter().enumerate() {
             if n > 0 {
@@ -235,10 +235,10 @@ impl std::fmt::Display for PartPath {
     }
 }
 
-/// A change a tool asked a part host for ([`Ui::take_part_edits`]).
+/// A change a tool asked a part host for ([`Ui::take_region_edits`]).
 #[derive(Clone, Debug, PartialEq)]
-pub struct PartEdit {
-    pub path: PartPath,
+pub struct RegionEdit {
+    pub path: RegionPath,
     pub name: String,
     /// The new value, of the property's type.
     pub value: Value,
@@ -252,7 +252,7 @@ fn clean(text: &str) -> String {
 /// Builds the parts of a widget: `begin` a part, add what it has, `end`
 /// it. Parts begun before `end` are inside it. Rectangles are local to
 /// the widget's content box, as for painting (a part host gives window
-/// rectangles: [`Ui::put_parts`]).
+/// rectangles: [`Ui::put_regions`]).
 ///
 /// ```ignore
 /// b.begin("row", row_index, row_rect);
@@ -265,8 +265,8 @@ fn clean(text: &str) -> String {
 /// ```
 pub struct InspectBuilder<'a> {
     vars: Option<&'a rf_markup::Vars>,
-    open: Vec<Part>,
-    done: Vec<Part>,
+    open: Vec<Region>,
+    done: Vec<Region>,
 }
 
 impl<'a> InspectBuilder<'a> {
@@ -277,10 +277,10 @@ impl<'a> InspectBuilder<'a> {
     /// Start a part. `id` names it among the parts of its kind beside it
     /// (empty: its place among them).
     pub fn begin(&mut self, kind: &str, id: impl std::fmt::Display, rect: Rect) {
-        self.open.push(Part { kind: clean(kind), id: clean(&id.to_string()), rect, ..Part::default() });
+        self.open.push(Region { kind: clean(kind), id: clean(&id.to_string()), rect, ..Region::default() });
     }
 
-    fn top(&mut self) -> Option<&mut Part> {
+    fn top(&mut self) -> Option<&mut Region> {
         self.open.last_mut()
     }
 
@@ -317,7 +317,7 @@ impl<'a> InspectBuilder<'a> {
 
     fn push(&mut self, name: &str, value: Value, editable: bool, choices: &[&str]) {
         if let Some(p) = self.top() {
-            p.props.push(PartProp { name: name.to_string(), value, editable, choices: choices.iter().map(|c| c.to_string()).collect(), by_access: 0 });
+            p.props.push(RegionProp { name: name.to_string(), value, editable, choices: choices.iter().map(|c| c.to_string()).collect(), by_access: 0 });
         }
     }
 
@@ -326,7 +326,7 @@ impl<'a> InspectBuilder<'a> {
         self.push(name, value.into(), false, &[]);
     }
 
-    /// A property tools may change: the widget's `set_part` gets the
+    /// A property tools may change: the widget's `set_region` gets the
     /// change, with a value of the same type.
     pub fn edit(&mut self, name: &str, value: impl Into<Value>) {
         self.push(name, value.into(), true, &[]);
@@ -413,7 +413,7 @@ impl<'a> InspectBuilder<'a> {
             self.label(&a.name);
             self.access(a.virtual_id);
             if let Some(p) = self.top() {
-                p.state = PartState { selected: a.selected, hover: false, focused: a.focused, disabled: a.disabled };
+                p.state = RegionState { selected: a.selected, hover: false, focused: a.focused, disabled: a.disabled };
             }
             if let Some(v) = &a.value {
                 self.prop("value", v.as_str());
@@ -430,7 +430,7 @@ impl<'a> InspectBuilder<'a> {
             if let Some(r) = a.range {
                 let id = a.virtual_id;
                 if let Some(p) = self.top() {
-                    p.props.push(PartProp { name: "position".into(), value: Value::Float(r.value), editable: id != 0, choices: Vec::new(), by_access: id });
+                    p.props.push(RegionProp { name: "position".into(), value: Value::Float(r.value), editable: id != 0, choices: Vec::new(), by_access: id });
                 }
                 self.prop("min", r.min);
                 self.prop("max", r.max);
@@ -440,7 +440,7 @@ impl<'a> InspectBuilder<'a> {
         }
     }
 
-    pub(crate) fn finish(mut self) -> Vec<Part> {
+    pub(crate) fn finish(mut self) -> Vec<Region> {
         while !self.open.is_empty() {
             self.end();
         }
@@ -502,14 +502,14 @@ struct Compound {
 /// The names in `[...]` are property names, and also `id`, `label` and
 /// `kind`. A value may be quoted (`[label="Scale X"]`).
 #[derive(Clone, Debug, PartialEq)]
-pub struct PartSelector {
+pub struct RegionSelector {
     /// The compounds from the left, each with "right inside the one
     /// before" (`>`) or "somewhere inside" (a space).
     steps: Vec<(Compound, bool)>,
 }
 
-impl PartSelector {
-    pub fn parse(text: &str) -> Result<PartSelector, String> {
+impl RegionSelector {
+    pub fn parse(text: &str) -> Result<RegionSelector, String> {
         let mut steps = Vec::new();
         let chars: Vec<char> = text.trim().chars().collect();
         let mut i = 0;
@@ -535,18 +535,18 @@ impl PartSelector {
         if steps.is_empty() || child {
             return Err(format!("part selector '{text}': no part is named"));
         }
-        Ok(PartSelector { steps })
+        Ok(RegionSelector { steps })
     }
 
     /// The paths of the parts that match, in tree order.
-    pub fn select(&self, parts: &[Part]) -> Vec<String> {
+    pub fn select(&self, parts: &[Region]) -> Vec<String> {
         let mut out = Vec::new();
-        let mut chain: Vec<&Part> = Vec::new();
+        let mut chain: Vec<&Region> = Vec::new();
         self.walk(parts, "", &mut chain, &mut out);
         out
     }
 
-    fn walk<'a>(&self, parts: &'a [Part], prefix: &str, chain: &mut Vec<&'a Part>, out: &mut Vec<String>) {
+    fn walk<'a>(&self, parts: &'a [Region], prefix: &str, chain: &mut Vec<&'a Region>, out: &mut Vec<String>) {
         for p in parts {
             let path = if prefix.is_empty() { p.key() } else { format!("{prefix}/{}", p.key()) };
             chain.push(p);
@@ -559,8 +559,8 @@ impl PartSelector {
     }
 
     /// Does the last part of `chain` (the parts from the top down to it) match?
-    fn matches(&self, chain: &[&Part]) -> bool {
-        fn back(steps: &[(Compound, bool)], chain: &[&Part]) -> bool {
+    fn matches(&self, chain: &[&Region]) -> bool {
+        fn back(steps: &[(Compound, bool)], chain: &[&Region]) -> bool {
             let Some(((c, child), rest)) = steps.split_last() else { return true };
             let Some((last, above)) = chain.split_last() else { return false };
             if !c.matches(last) {
@@ -579,7 +579,7 @@ impl PartSelector {
     }
 }
 
-impl std::fmt::Display for PartSelector {
+impl std::fmt::Display for RegionSelector {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for (n, (c, child)) in self.steps.iter().enumerate() {
             if n > 0 {
@@ -644,7 +644,7 @@ fn compound(chars: &[char], mut i: usize) -> Result<(Compound, usize), String> {
                     Some(s) => (s.to_string(), false),
                     None => (w, true),
                 };
-                if PartState::default().has(&state).is_none() {
+                if RegionState::default().has(&state).is_none() {
                     return Err(format!("no state ':{state}' (selected, hover, focused, disabled, enabled)"));
                 }
                 c.states.push((state, on));
@@ -690,7 +690,7 @@ fn compound(chars: &[char], mut i: usize) -> Result<(Compound, usize), String> {
 }
 
 impl Compound {
-    fn matches(&self, p: &Part) -> bool {
+    fn matches(&self, p: &Region) -> bool {
         if self.kind.as_ref().is_some_and(|k| *k != p.kind) || self.id.as_ref().is_some_and(|i| *i != p.id) {
             return false;
         }
@@ -758,7 +758,7 @@ fn test(t: &Test, v: &Value) -> bool {
 }
 
 /// Bring a value a tool gave (often text) to the type of `prop`.
-pub(crate) fn coerce(prop: &PartProp, value: Value) -> Result<Value, String> {
+pub(crate) fn coerce(prop: &RegionProp, value: Value) -> Result<Value, String> {
     let bad = |what: &str| Err(format!("{}: {what}", prop.name));
     let text = value.as_str().map(str::trim);
     Ok(match (&prop.value, value.clone()) {
@@ -810,8 +810,8 @@ pub(crate) struct Hosts {
 struct Host {
     /// A tool asked for the parts since they were last given.
     wanted: bool,
-    parts: Option<std::sync::Arc<Vec<Part>>>,
-    edits: Vec<PartEdit>,
+    parts: Option<std::sync::Arc<Vec<Region>>>,
+    edits: Vec<RegionEdit>,
 }
 
 /// What is at a point for tools ([`Ui::pick_at`]).
@@ -820,12 +820,12 @@ pub enum Picked {
     /// A real node.
     Node(NodeId),
     /// A part: the node with the parts and the part's path.
-    Part(NodeId, String),
+    Region(NodeId, String),
 }
 
-/// What came of [`Ui::set_part_property`].
+/// What came of [`Ui::set_region_property`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PartSet {
+pub enum RegionSet {
     /// The widget changed the part.
     Done,
     /// A part host gets the change at its next frame.
@@ -835,7 +835,7 @@ pub enum PartSet {
 impl Ui {
     /// Make `node` a part host, or not: its parts come from app code
     /// (see the module docs), not from a native widget.
-    pub fn set_part_host(&mut self, node: NodeId, on: bool) {
+    pub fn set_region_host(&mut self, node: NodeId, on: bool) {
         let hosts = self.tools.hosts.get_mut();
         if on {
             hosts.hosts.entry(node).or_default();
@@ -845,8 +845,8 @@ impl Ui {
     }
 
     /// True when a tool asked the part host `node` for its parts: give
-    /// them with [`Ui::put_parts`]. Cheap: call it every frame.
-    pub fn parts_wanted(&self, node: NodeId) -> bool {
+    /// them with [`Ui::put_regions`]. Cheap: call it every frame.
+    pub fn regions_wanted(&self, node: NodeId) -> bool {
         let hosts = self.tools.hosts.borrow();
         !hosts.hosts.is_empty() && hosts.hosts.get(&node).is_some_and(|h| h.wanted)
     }
@@ -855,7 +855,7 @@ impl Ui {
     /// and the builder. Rectangles are window coordinates
     /// (`Ui::screen_rect` of the nodes the host made). CSS variables given
     /// with [`InspectBuilder::var`] are read at `node`.
-    pub fn put_parts(&mut self, node: NodeId, build: impl FnOnce(&Ui, &mut InspectBuilder)) {
+    pub fn put_regions(&mut self, node: NodeId, build: impl FnOnce(&Ui, &mut InspectBuilder)) {
         let parts = {
             let ui: &Ui = self;
             let mut b = InspectBuilder::new(ui.frame.vars_of(node).map(|v| &**v));
@@ -874,7 +874,7 @@ impl Ui {
 
     /// The changes tools asked the part host `node` for, oldest first.
     /// Cheap when there are none: call it every frame.
-    pub fn take_part_edits(&mut self, node: NodeId) -> Vec<PartEdit> {
+    pub fn take_region_edits(&mut self, node: NodeId) -> Vec<RegionEdit> {
         let hosts = self.tools.hosts.get_mut();
         match hosts.hosts.get_mut(&node) {
             Some(h) if !h.edits.is_empty() => std::mem::take(&mut h.edits),
@@ -883,12 +883,12 @@ impl Ui {
     }
 
     /// Grows whenever a part host gives new parts (tools compare it).
-    pub fn parts_version(&self) -> u64 {
+    pub fn regions_version(&self) -> u64 {
         self.tools.hosts.borrow().version
     }
 
     /// True when `node` has parts for tools: a native widget, or a part host.
-    pub fn has_parts(&self, node: NodeId) -> bool {
+    pub fn has_regions(&self, node: NodeId) -> bool {
         self.is_native(node) || self.tools.hosts.borrow().hosts.contains_key(&node)
     }
 
@@ -896,9 +896,9 @@ impl Ui {
     /// native widget. A part host gives the ones of its last frame (and
     /// is asked for new ones); `None` until it gave any, or for a node
     /// without parts.
-    pub fn parts(&self, node: NodeId) -> Option<std::sync::Arc<Vec<Part>>> {
+    pub fn regions(&self, node: NodeId) -> Option<std::sync::Arc<Vec<Region>>> {
         if self.is_native(node) {
-            return self.native_parts(node).map(std::sync::Arc::new);
+            return self.native_regions(node).map(std::sync::Arc::new);
         }
         let mut hosts = self.tools.hosts.borrow_mut();
         let host = hosts.hosts.get_mut(&node)?;
@@ -907,27 +907,27 @@ impl Ui {
     }
 
     /// Like [`Ui::parts`], but a part host is not asked for new parts.
-    pub fn cached_parts(&self, node: NodeId) -> Option<std::sync::Arc<Vec<Part>>> {
+    pub fn cached_regions(&self, node: NodeId) -> Option<std::sync::Arc<Vec<Region>>> {
         if self.is_native(node) {
-            return self.native_parts(node).map(std::sync::Arc::new);
+            return self.native_regions(node).map(std::sync::Arc::new);
         }
         self.tools.hosts.borrow().hosts.get(&node)?.parts.clone()
     }
 
     /// True while a part host was asked for parts and did not give them yet.
-    pub fn parts_pending(&self, node: NodeId) -> bool {
+    pub fn regions_pending(&self, node: NodeId) -> bool {
         self.tools.hosts.borrow().hosts.get(&node).is_some_and(|h| h.wanted)
     }
 
-    /// Change a property of a part (`path` as in [`Part`]). The value is
+    /// Change a property of a part (`path` as in [`Region`]). The value is
     /// brought to the property's type first (text "1.5" for a number).
     /// A native widget changes it now through
-    /// [`crate::NativeWidget::set_part`]; a part host gets it at its next
-    /// frame ([`Ui::take_part_edits`]).
-    pub fn set_part_property(&mut self, node: NodeId, path: &str, name: &str, value: Value) -> Result<PartSet, String> {
-        let parsed = PartPath::parse(path).ok_or_else(|| format!("'{path}' is not a part path (kind:id/kind:id)"))?;
-        let parts = self.parts(node).ok_or("the node has no parts (it is not a native widget or a part host)")?;
-        let part = Part::find(&parts, path).ok_or_else(|| format!("no part '{path}'"))?;
+    /// [`crate::NativeWidget::set_region`]; a part host gets it at its next
+    /// frame ([`Ui::take_region_edits`]).
+    pub fn set_region_property(&mut self, node: NodeId, path: &str, name: &str, value: Value) -> Result<RegionSet, String> {
+        let parsed = RegionPath::parse(path).ok_or_else(|| format!("'{path}' is not a part path (kind:id/kind:id)"))?;
+        let parts = self.regions(node).ok_or("the node has no parts (it is not a native widget or a part host)")?;
+        let part = Region::find(&parts, path).ok_or_else(|| format!("no part '{path}'"))?;
         let prop = part.prop(name).ok_or_else(|| format!("the part '{path}' has no property '{name}'"))?;
         if !prop.editable {
             return Err(format!("the property '{name}' of '{path}' cannot be changed"));
@@ -936,20 +936,20 @@ impl Ui {
         if prop.by_access != 0 {
             let n = value.as_f32().unwrap_or(0.0) as f64;
             self.native_set_value(node, prop.by_access, n);
-            return Ok(PartSet::Done);
+            return Ok(RegionSet::Done);
         }
         if self.is_native(node) {
-            return self.native_set_part(node, &parsed, name, &value).map(|_| PartSet::Done);
+            return self.native_set_region(node, &parsed, name, &value).map(|_| RegionSet::Done);
         }
         let hosts = self.tools.hosts.get_mut();
         let host = hosts.hosts.get_mut(&node).ok_or("the node has no parts")?;
-        host.edits.push(PartEdit { path: parsed, name: name.to_string(), value });
-        Ok(PartSet::Queued)
+        host.edits.push(RegionEdit { path: parsed, name: name.to_string(), value });
+        Ok(RegionSet::Queued)
     }
 
     /// The path of the deepest part of `node` at a window point.
-    pub fn part_at(&self, node: NodeId, x: f32, y: f32) -> Option<String> {
-        Part::at(&self.parts(node)?, x, y)
+    pub fn region_at(&self, node: NodeId, x: f32, y: f32) -> Option<String> {
+        Region::at(&self.regions(node)?, x, y)
     }
 
     /// The deepest thing at a window point, for tools (an inspector's
@@ -973,51 +973,51 @@ impl Ui {
     ///   the part that is the node), and the node wins when it is smaller
     ///   (a widget inside a row).
     pub fn pick_at(&self, x: f32, y: f32) -> Option<Picked> {
-        self.pick_at_with(x, y, &mut |n| self.parts(n))
+        self.pick_at_with(x, y, &mut |n| self.regions(n))
     }
 
     /// [`Ui::pick_at`] with the parts of a node from `parts` (for a tool
     /// that keeps them its own way).
-    pub fn pick_at_with(&self, x: f32, y: f32, parts: &mut dyn FnMut(NodeId) -> Option<std::sync::Arc<Vec<Part>>>) -> Option<Picked> {
+    pub fn pick_at_with(&self, x: f32, y: f32, parts: &mut dyn FnMut(NodeId) -> Option<std::sync::Arc<Vec<Region>>>) -> Option<Picked> {
         let at = self.node_at(x, y)?;
         let parent = |n: NodeId| self.ctx.node(n).and_then(|n| n.parent);
         // the nearest node with parts at or above the node at the point
         let mut host = Some(at);
-        while let Some(h) = host.filter(|&h| !self.has_parts(h)) {
+        while let Some(h) = host.filter(|&h| !self.has_regions(h)) {
             host = parent(h);
         }
         let node = Some(Picked::Node(at));
         let Some(host) = host.filter(|&h| h == at || !self.is_native(h)) else { return node };
         let Some(list) = parts(host) else { return node };
         if at == host {
-            return Part::at(&list, x, y).map(|path| Picked::Part(host, path)).or(node);
+            return Region::at(&list, x, y).map(|path| Picked::Region(host, path)).or(node);
         }
         // a part holds the node or a node around it: only the parts inside that one compete
         let mut holder = None;
         let mut cur = Some(at);
         while let Some(n) = cur.filter(|&n| n != host && holder.is_none()) {
-            holder = Part::holding(&list, n);
+            holder = Region::holding(&list, n);
             cur = parent(n);
         }
         let path = match &holder {
-            Some(o) => Part::find(&list, o).and_then(|p| Part::at(&p.children, x, y)).map(|sub| format!("{o}/{sub}")),
-            None => Part::at(&list, x, y),
+            Some(o) => Region::find(&list, o).and_then(|p| Region::at(&p.children, x, y)).map(|sub| format!("{o}/{sub}")),
+            None => Region::at(&list, x, y),
         };
         let Some(path) = path else { return node };
-        let (Some(part), Some(rect)) = (Part::find(&list, &path), self.screen_rect(at)) else { return node };
+        let (Some(part), Some(rect)) = (Region::find(&list, &path), self.screen_rect(at)) else { return node };
         let area = |r: Rect| r.width.max(0.0) * r.height.max(0.0);
         // (a hair of slack: a part made from the node's own rectangle is as large)
-        if area(part.rect) <= area(rect) + 0.5 { Some(Picked::Part(host, path)) } else { node }
+        if area(part.rect) <= area(rect) + 0.5 { Some(Picked::Region(host, path)) } else { node }
     }
 
     /// The part that holds the real node `node` ([`InspectBuilder::node`]):
     /// the node with the parts and the part's path. Looks in the parts the
     /// nodes around `node` gave last (a part host is not asked).
-    pub fn part_holding(&self, node: NodeId) -> Option<(NodeId, String)> {
+    pub fn region_holding(&self, node: NodeId) -> Option<(NodeId, String)> {
         let mut cur = self.ctx.node(node).and_then(|n| n.parent);
         while let Some(h) = cur {
-            if self.has_parts(h)
-                && let Some(path) = self.cached_parts(h).and_then(|list| Part::holding(&list, node))
+            if self.has_regions(h)
+                && let Some(path) = self.cached_regions(h).and_then(|list| Region::holding(&list, node))
             {
                 return Some((h, path));
             }
@@ -1029,19 +1029,19 @@ impl Ui {
     /// The parts that `selector` finds: a node selector, `>>`, and a part
     /// selector (`timeline >> key[time=12]`), or only a part selector to
     /// look in every node with parts. Returns the node and the part path.
-    pub fn select_parts(&self, selector: &str) -> Result<Vec<(NodeId, String)>, String> {
+    pub fn select_regions(&self, selector: &str) -> Result<Vec<(NodeId, String)>, String> {
         let (nodes, parts) = match selector.split_once(">>") {
             Some((n, p)) => (Some(n.trim()), p.trim()),
             None => (None, selector.trim()),
         };
-        let sel = PartSelector::parse(parts)?;
+        let sel = RegionSelector::parse(parts)?;
         let hosts: Vec<NodeId> = match nodes {
             Some(n) => self.select(n).map_err(|d| format!("selector '{n}': {}", d.message))?,
-            None => self.ctx.tree().iter().map(|n| n.id).filter(|n| self.has_parts(*n)).collect(),
+            None => self.ctx.tree().iter().map(|n| n.id).filter(|n| self.has_regions(*n)).collect(),
         };
         let mut out = Vec::new();
-        for node in hosts.into_iter().filter(|n| self.has_parts(*n)) {
-            if let Some(list) = self.parts(node) {
+        for node in hosts.into_iter().filter(|n| self.has_regions(*n)) {
+            if let Some(list) = self.regions(node) {
                 out.extend(sel.select(&list).into_iter().map(|p| (node, p)));
             }
         }
@@ -1050,7 +1050,7 @@ impl Ui {
 
     /// Mark a part in the app's picture (an outline and a label with its
     /// kind and size), as [`Ui::set_highlight`] marks a node.
-    pub fn highlight_part(&mut self, node: NodeId, rect: Rect, label: &str) {
+    pub fn highlight_region(&mut self, node: NodeId, rect: Rect, label: &str) {
         let look = crate::Highlight { node, box_model: false, label: true, layout: false, part: Some(rect) };
         let same = self.frame.highlight.as_ref().is_some_and(|d| d.look == Some(look) && d.label.as_deref() == Some(label));
         if !same {
@@ -1060,7 +1060,7 @@ impl Ui {
     }
 
     /// Place the parts a native widget gave (local) on screen.
-    pub(crate) fn place_parts(parts: &mut [Part], map: &impl Fn(Rect) -> Rect) {
+    pub(crate) fn place_regions(parts: &mut [Region], map: &impl Fn(Rect) -> Rect) {
         for p in parts {
             p.move_by(map);
         }
@@ -1069,8 +1069,8 @@ impl Ui {
 
 /// One line per part, indented: `kind#id "label" [x y w h] states`. For
 /// tests and the command-line tool.
-pub fn parts_text(parts: &[Part]) -> String {
-    fn lines(parts: &[Part], depth: usize, out: &mut String) {
+pub fn regions_text(parts: &[Region]) -> String {
+    fn lines(parts: &[Region], depth: usize, out: &mut String) {
         for p in parts {
             let _ = write!(out, "{}{}#{}", "  ".repeat(depth), p.kind, p.id);
             if !p.label.is_empty() {
@@ -1091,5 +1091,5 @@ pub fn parts_text(parts: &[Part]) -> String {
 }
 
 #[cfg(test)]
-#[path = "parts_tests.rs"]
+#[path = "regions_tests.rs"]
 mod tests;

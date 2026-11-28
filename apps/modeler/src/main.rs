@@ -56,7 +56,7 @@
 //! element to select it, drag its handles, drag it to another place; the
 //! inspector's panel has the palette, the properties and the diff with
 //! Save (it writes examples/modeler when `RF_ASSETS_DIR` points there).
-//! `RF_LAYOUT=<text>` starts with a saved panel layout; the layout is
+//! `MODELER_LAYOUT=<text>` starts with a saved panel layout; the layout is
 //! printed at exit when `RF_VERBOSE` is set. `RF_RECORD=<file>` writes the
 //! input as a script that a test can play with `rf_testkit::TestApp::replay`.
 //!
@@ -147,10 +147,10 @@ fn main() {
     let dock_node = modeler::dock_node(&ui);
     let mut dock = Dock::attach(&mut ui, dock_node).expect("dock");
     let first_layout = dock.save(&ui);
-    if let Ok(layout) = std::env::var("RF_LAYOUT")
+    if let Ok(layout) = std::env::var("MODELER_LAYOUT")
         && let Err(e) = dock.restore(&mut ui, &layout)
     {
-        eprintln!("RF_LAYOUT: {e}");
+        eprintln!("MODELER_LAYOUT: {e}");
     }
 
     // the profiler: Ctrl+Shift+P shows and hides it; the View menu puts it
@@ -173,7 +173,7 @@ fn main() {
 
     // the render thread and the present mode, as the environment asks
     // (RF_RENDER_THREAD, RF_PRESENT_MODE)
-    renderer = renderer.with_options(&platform, ui.render_threads(), &rf_app::AppOptions::default());
+    renderer = renderer.with_options(&platform, ui.render_threads(), &rf_app::AppOptions::from_env());
     // frames follow the display: one per display frame while something
     // animates, none (and no timer) while nothing does
     let mut clock = rf_app::FrameClock::new();
@@ -438,7 +438,7 @@ fn main() {
         if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
-        if std::env::var("RF_VERBOSE").is_ok() {
+        if rf_util::env::on("RF_VERBOSE") {
             let st = ui.stats();
             println!("frame {pw}x{ph} @{scale} ({}): layout {} us (relayout {}), frame total {} us", renderer.name(), st.layout_micros, st.relayout, t.elapsed().as_micros());
         }
@@ -461,7 +461,7 @@ fn main() {
             eprintln!("warning: {w}");
         }
     }
-    if std::env::var("RF_VERBOSE").is_ok() {
+    if rf_util::env::on("RF_VERBOSE") {
         println!("panel layout: {}", dock.save(&ui));
     }
 }

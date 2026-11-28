@@ -227,3 +227,62 @@ fn the_filter_never_changes_what_matches() {
         assert_eq!(f.depth(), 0);
     }
 }
+
+#[test]
+fn has_rules_follow_the_combinators_and_the_rest_of_the_rule() {
+    let (t, [_, main, title, _]) = tree();
+    let ix = index("#hud:has(> .overlay:not(.hidden)) .crosshair { color: red } .a:has(.deep) { color: blue }");
+    let rule = |change| {
+        let i = inv(&ix, &t, title, change);
+        assert_eq!(i.has.len(), 1);
+        &ix.has_rules()[i.has[0] as usize]
+    };
+    // `.overlay` in a `:has(> ...)`: the subject is the parent, and it
+    // restyles the crosshairs below it, not itself or its whole subtree
+    let h = rule(Change::Class("overlay"));
+    assert_eq!((h.up, h.up_from_parent(), h.siblings, h.shallow), (1, 0, false, true));
+    assert!(!h.at_subject.own && !h.at_subject.subtree);
+    assert_eq!(classes(&h.at_subject.descendants), ["crosshair"]);
+    // only an element with the class `overlay` can change what it says
+    assert!(h.could_match("box", None, Some("big overlay")));
+    assert!(!h.could_match("box", Some("overlay"), Some("toast")));
+    assert!(!h.could_match("box", None, None));
+    // (`.hidden` is in the same argument)
+    assert_eq!(rule(Change::Class("hidden")), h);
+    // a descendant combinator: any level up, the subject itself
+    let h = rule(Change::Class("deep"));
+    assert_eq!((h.up, h.up_from_parent(), h.shallow), (u32::MAX, u32::MAX, false));
+    assert!(h.at_subject.own);
+    assert!(h.could_match("text", None, Some("deep")) && !h.could_match("text", None, Some("overlay")));
+    // a child list change does not name them: the engine asks each rule
+    assert!(inv(&ix, &t, main, Change::Children).has.is_empty());
+    assert_eq!(ix.has_rules().len(), 2);
+}
+
+#[test]
+fn has_arguments_that_count_or_look_beside_fit_any_element() {
+    let ix = index(".a:has(> .x:first-child) { color: red } .b:has(> .x + .y) { color: red } .c:has(~ button.z) { color: red } .d:has(> :is(.p, .q)) { color: red }");
+    let fits: Vec<bool> = ix.has_rules().iter().map(|h| h.could_match("box", None, None)).collect();
+    // a new first child, a node between `.x` and `.y`: they match nothing
+    // and still change the result; `~` and the names do not care
+    assert_eq!(fits, [true, true, false, true]);
+    let z = &ix.has_rules()[2];
+    assert!(z.siblings && z.shallow && z.up == 0);
+    assert!(z.could_match("Button", None, Some("z")) && !z.could_match("box", None, Some("z")));
+}
+
+#[test]
+fn a_child_list_change_reaches_the_siblings_after() {
+    let (t, [_, main, ..]) = tree();
+    let children = |css: &str| inv(&index(css), &t, main, Change::Children);
+    // `+`: the one sibling after a new or a removed `.a`
+    let i = children(".a + .btn { color: red } .x { color: blue }");
+    assert_eq!((classes(&i.later_children), i.later_reach), (vec!["btn".to_string()], 1));
+    assert_eq!(children(".a + .b + .btn { color: red }").later_reach, 2);
+    // `~`: every later sibling, and what the rest of the rule reaches below
+    let i = children(".a ~ .b .c { color: red }");
+    assert_eq!((classes(&i.later_children), i.later_reach), (vec!["c".to_string()], u32::MAX));
+    assert_eq!(i.later_children.unwrap().depth, u32::MAX);
+    // no sibling combinator: nothing (also for a `::before` rule)
+    assert!(children(".a .b { color: red } .a > .b { color: red } .a::before { content: 'x' }").later_children.is_none());
+}

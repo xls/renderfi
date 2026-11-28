@@ -202,7 +202,7 @@ fn sends_buses_and_cycles() {
     let out = left(&run(&mut p, 128, 128));
     assert_eq!(out[10], 0.25);
     assert_eq!(m.remove(ret), Err(MixError::NoNode));
-    assert_eq!(m.remove(NodeId::MASTER), Err(MixError::WrongKind));
+    assert_eq!(m.remove(ChannelId::MASTER), Err(MixError::WrongKind));
 }
 
 #[test]

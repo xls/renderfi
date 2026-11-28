@@ -361,7 +361,7 @@ typedef struct RfChildPlacement {
 
 /* How the placed children of a native widget are drawn together (RfChildSpace.flags). */
 typedef enum RfChildSpaceFlagBits {
-    RF_CHILD_SPACE_SHARED_BIT = 0x00000001, /* The children are in one 3D space, like the children of a transform-style: preserve-3d node: painted from back to front by the depth of the middle of each box, and the front one gets the pointer. Planes that cross are not split. */
+    RF_CHILD_SPACE_SHARED_BIT = 0x00000001, /* The children are in one 3D space, like the children of a transform-style: preserve-3d node: painted from back to front by the depth of the middle of each box. Children whose planes cross are drawn in parts, so each one is in front where it is nearer to the eye. The child that is nearest to the eye under the pointer gets it. */
     RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT = 0x00000002, /* A child that shows its back is not drawn and not hit. */
     RF_CHILD_SPACE_ANIMATING_BIT = 0x00000004, /* The transforms change from frame to frame: the engine keeps the picture of each placed child and only moves it (text in it is gray while it moves). Clear it when the motion ends. */
     RF_CHILD_SPACE_ORIGIN_BIT = 0x00000008, /* originX and originY are set. Without it the eye looks at the middle of the content box. */
@@ -399,6 +399,16 @@ typedef enum RfPointerKind {
     RF_POINTER_KIND_MAX_ENUM = 0x7FFFFFFF
 } RfPointerKind;
 
+/* A pointer button, with the numbers of the web's MouseEvent.button. A number of 5 and up is one more button of the device. */
+typedef enum RfPointerButton {
+    RF_POINTER_BUTTON_PRIMARY = 0, /* The main button: the left one of a right-handed mouse, a touch, a pen tip. */
+    RF_POINTER_BUTTON_MIDDLE = 1, /* The wheel button. */
+    RF_POINTER_BUTTON_SECONDARY = 2, /* The button of context menus: the right one of a right-handed mouse. */
+    RF_POINTER_BUTTON_BACK = 3, /* The back button on the side of a mouse. */
+    RF_POINTER_BUTTON_FORWARD = 4, /* The forward button on the side of a mouse. */
+    RF_POINTER_BUTTON_MAX_ENUM = 0x7FFFFFFF
+} RfPointerButton;
+
 /* One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored. */
 typedef struct RfInputEvent {
     RfStructureType sType;
@@ -408,7 +418,7 @@ typedef struct RfInputEvent {
     float y;
     float dx;
     float dy;
-    uint32_t button; /* 0 = primary, 1 = secondary, 2 = middle. */
+    RfPointerButton button; /* The button that went down or up. */
     RfKey key;
     uint32_t character; /* Unicode code point for RF_KEY_CHARACTER. */
     RfModifierFlags modifiers; /* Modifier keys held (any event type may set it). */
@@ -448,7 +458,7 @@ typedef struct RfAction {
     float y;
     float dx; /* Offset from where the drag started (drag events), else 0. */
     float dy;
-    uint32_t button; /* Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle. */
+    RfPointerButton button; /* The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus). */
     RfKey key; /* RF_ACTION_KEY: the key. */
     uint32_t character; /* RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point. */
     RfModifierFlags modifiers; /* Modifier keys held (key and pointer actions). */
@@ -540,8 +550,8 @@ typedef struct RfWidgetEvent {
     float y;
     float dx;
     float dy;
-    uint32_t button; /* 0 = primary, 1 = secondary, 2 = middle. */
-    uint32_t buttons; /* Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle. */
+    RfPointerButton button; /* The button that went down or up. */
+    uint32_t buttons; /* Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle. */
     RfKey key;
     uint32_t character; /* Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION. */
     RfModifierFlags modifiers;
@@ -646,26 +656,26 @@ typedef struct RfNativeWidgetInfo {
 /* Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. */
 typedef void (RF_CALL *RfWidgetInspectFn)(void* instance, RfWidget widget, RfInspectBuilder builder);
 
-/* A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetPartError. */
-typedef RfResult (RF_CALL *RfWidgetSetPartFn)(void* instance, RfWidget widget, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
+/* A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. */
+typedef RfResult (RF_CALL *RfWidgetSetRegionFn)(void* instance, RfWidget widget, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
 
 /* Chain it to RfNativeWidgetInfo.pNext to describe the parts inside the widget to tools. Without it (or with a NULL inspect) the parts are the nodes of the access callback. */
 typedef struct RfNativeWidgetInspectInfo {
     RfStructureType sType;
     const void* pNext;
     RfWidgetInspectFn inspect; /* NULL: the parts are the accessibility nodes. */
-    RfWidgetSetPartFn setPart; /* NULL: no property can be changed (except values of accessibility nodes). */
+    RfWidgetSetRegionFn setRegion; /* NULL: no property can be changed (except values of accessibility nodes). */
 } RfNativeWidgetInspectInfo;
 
 /* The states of a part (rfInspectSetState). */
-typedef enum RfPartStateFlagBits {
-    RF_PART_STATE_SELECTED_BIT = 0x00000001,
-    RF_PART_STATE_HOVER_BIT = 0x00000002,
-    RF_PART_STATE_FOCUSED_BIT = 0x00000004,
-    RF_PART_STATE_DISABLED_BIT = 0x00000008,
-    RF_PART_STATE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
-} RfPartStateFlagBits;
-typedef uint32_t RfPartStateFlags;
+typedef enum RfRegionStateFlagBits {
+    RF_REGION_STATE_SELECTED_BIT = 0x00000001,
+    RF_REGION_STATE_HOVER_BIT = 0x00000002,
+    RF_REGION_STATE_FOCUSED_BIT = 0x00000004,
+    RF_REGION_STATE_DISABLED_BIT = 0x00000008,
+    RF_REGION_STATE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfRegionStateFlagBits;
+typedef uint32_t RfRegionStateFlags;
 
 /* One row of a data list: a key unique in the list, and its fields. */
 typedef struct RfRow {
@@ -1151,12 +1161,12 @@ typedef enum RfSkin {
     RF_SKIN_MAX_ENUM = 0x7FFFFFFF
 } RfSkin;
 
-/* The dark or the light side of a skin. */
-typedef enum RfColorScheme {
-    RF_COLOR_SCHEME_DARK = 0, /* The dark side (what a skin shows without a class). */
-    RF_COLOR_SCHEME_LIGHT = 1,
-    RF_COLOR_SCHEME_MAX_ENUM = 0x7FFFFFFF
-} RfColorScheme;
+/* The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.) */
+typedef enum RfSkinScheme {
+    RF_SKIN_SCHEME_DARK = 0, /* The dark side (what a skin shows without a class). */
+    RF_SKIN_SCHEME_LIGHT = 1,
+    RF_SKIN_SCHEME_MAX_ENUM = 0x7FFFFFFF
+} RfSkinScheme;
 
 /* What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */
 typedef enum RfTreeEventType {
@@ -1651,12 +1661,12 @@ typedef RfResult (RF_CALL *PFN_rfAccessEnd)(RfAccessBuilder builder);
 typedef RfResult (RF_CALL *PFN_rfInspectBegin)(RfInspectBuilder builder, const char* kind, size_t kindLength, const char* id, size_t idLength, const RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfInspectEnd)(RfInspectBuilder builder);
 typedef RfResult (RF_CALL *PFN_rfInspectSetLabel)(RfInspectBuilder builder, const char* label, size_t labelLength);
-typedef RfResult (RF_CALL *PFN_rfInspectSetState)(RfInspectBuilder builder, RfPartStateFlags state);
+typedef RfResult (RF_CALL *PFN_rfInspectSetState)(RfInspectBuilder builder, RfRegionStateFlags state);
 typedef RfResult (RF_CALL *PFN_rfInspectAddProperty)(RfInspectBuilder builder, const char* name, size_t nameLength, const RfValue* pValue, RfBool32 editable);
 typedef RfResult (RF_CALL *PFN_rfInspectAddChoice)(RfInspectBuilder builder, const char* name, size_t nameLength, const char* value, size_t valueLength, const char* choices, size_t choicesLength, RfBool32 editable);
 typedef RfResult (RF_CALL *PFN_rfInspectAddVariable)(RfInspectBuilder builder, const char* name, size_t nameLength);
 typedef RfResult (RF_CALL *PFN_rfInspectSetAccessId)(RfInspectBuilder builder, uint64_t accessId);
-typedef RfResult (RF_CALL *PFN_rfWidgetSetPartError)(RfWidget widget, const char* message, size_t messageLength);
+typedef RfResult (RF_CALL *PFN_rfWidgetSetRegionError)(RfWidget widget, const char* message, size_t messageLength);
 typedef RfResult (RF_CALL *PFN_rfFindType)(RfContext context, RfAtom name, RfTypeId* pType);
 typedef RfResult (RF_CALL *PFN_rfGetTypeInfo)(RfContext context, RfTypeId type, RfTypeInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfGetPropertyInfo)(RfContext context, RfTypeId type, uint32_t index, RfPropertyInfo* pInfo);
@@ -1713,8 +1723,8 @@ typedef RfResult (RF_CALL *PFN_rfAcceptDrop)(RfContext context, const char** pMi
 typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfDumpAccessibility)(RfContext context, const char** pText, size_t* pLength);
-typedef RfResult (RF_CALL *PFN_rfDumpParts)(RfContext context, RfNode node, const char** pText, size_t* pLength);
-typedef RfResult (RF_CALL *PFN_rfSetPartProperty)(RfContext context, RfNode node, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfDumpRegions)(RfContext context, RfNode node, const char** pText, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfSetRegionProperty)(RfContext context, RfNode node, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
@@ -1762,7 +1772,7 @@ typedef void (RF_CALL *PFN_rfDestroyApp)(RfApp app);
 typedef RfResult (RF_CALL *PFN_rfEnableWidgets)(RfContext context);
 typedef RfResult (RF_CALL *PFN_rfSetSkin)(RfContext context, RfSkin skin);
 typedef RfResult (RF_CALL *PFN_rfSetSkinCss)(RfContext context, const char* css, size_t cssLength);
-typedef RfResult (RF_CALL *PFN_rfSetColorScheme)(RfContext context, RfColorScheme scheme);
+typedef RfResult (RF_CALL *PFN_rfSetSkinScheme)(RfContext context, RfSkinScheme scheme);
 typedef RfResult (RF_CALL *PFN_rfDataGridSetColumnTemplate)(RfContext context, RfNode grid, uint32_t column, const char* type, size_t typeLength, const char* props, size_t propsLength);
 typedef RfResult (RF_CALL *PFN_rfTreeClear)(RfContext context, RfNode tree, uint32_t toggleCount);
 typedef RfResult (RF_CALL *PFN_rfTreeAddItem)(RfContext context, RfNode tree, uint32_t parent, const char* label, size_t labelLength, uint32_t* pItem);
@@ -2120,14 +2130,14 @@ RF_API RfResult RF_CALL rfInspectEnd(RfInspectBuilder builder);
 RF_API RfResult RF_CALL rfInspectSetLabel(RfInspectBuilder builder, const char* label, size_t labelLength);
 
 /* The states of the part begun last. [thread: owner] */
-RF_API RfResult RF_CALL rfInspectSetState(RfInspectBuilder builder, RfPartStateFlags state);
+RF_API RfResult RF_CALL rfInspectSetState(RfInspectBuilder builder, RfRegionStateFlags state);
 
-/* A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setPart callback gets the change with a value of the same type. [thread: owner]
+/* A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setRegion callback gets the change with a value of the same type. [thread: owner]
  * name (in, len=nameLength)
  */
 RF_API RfResult RF_CALL rfInspectAddProperty(RfInspectBuilder builder, const char* name, size_t nameLength, const RfValue* pValue, RfBool32 editable);
 
-/* A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setPart gets a STRING. [thread: owner]
+/* A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setRegion gets a STRING. [thread: owner]
  * name (in, len=nameLength)
  * value (in, len=valueLength): The word it is now.
  * choices (in, len=choicesLength): The words it may be, one per line.
@@ -2142,10 +2152,10 @@ RF_API RfResult RF_CALL rfInspectAddVariable(RfInspectBuilder builder, const cha
 /* The part begun last is the accessibility node with this id (rfAccessBegin). [thread: owner] */
 RF_API RfResult RF_CALL rfInspectSetAccessId(RfInspectBuilder builder, uint64_t accessId);
 
-/* In the setPart callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied. [thread: owner]
+/* In the setRegion callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied. [thread: owner]
  * message (in, len=messageLength)
  */
-RF_API RfResult RF_CALL rfWidgetSetPartError(RfWidget widget, const char* message, size_t messageLength);
+RF_API RfResult RF_CALL rfWidgetSetRegionError(RfWidget widget, const char* message, size_t messageLength);
 
 /* Look a type up by name. [thread: free, read]
  * pType (out)
@@ -2214,7 +2224,7 @@ RF_API RfResult RF_CALL rfUpdate(RfContext context, float width, float height);
  */
 RF_API RfResult RF_CALL rfGetLayout(RfContext context, RfNode node, RfRect* pRect);
 
-/* The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call. [thread: free, read]
+/* The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread. [thread: free, read]
  * pMessage (out, len=pLength)
  * pLength (out)
  */
@@ -2430,13 +2440,13 @@ RF_API RfResult RF_CALL rfDumpAccessibility(RfContext context, const char** pTex
  * pText (out, len=pLength)
  * pLength (out)
  */
-RF_API RfResult RF_CALL rfDumpParts(RfContext context, RfNode node, const char** pText, size_t* pLength);
+RF_API RfResult RF_CALL rfDumpRegions(RfContext context, RfNode node, const char** pText, size_t* pLength);
 
-/* Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setPart callback gets the change. rfGetLastError says why it failed. [thread: owner]
+/* Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed. [thread: owner]
  * path (in, len=pathLength)
  * name (in, len=nameLength)
  */
-RF_API RfResult RF_CALL rfSetPartProperty(RfContext context, RfNode node, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
+RF_API RfResult RF_CALL rfSetRegionProperty(RfContext context, RfNode node, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
 
 /* Outline and label the hovered node (type, id, classes, size). [thread: owner] */
 RF_API RfResult RF_CALL rfSetDebugOverlay(RfContext context, RfBool32 enabled);
@@ -2449,7 +2459,7 @@ RF_API RfResult RF_CALL rfGetMode(RfContext context, RfMode* pMode);
 /* Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once. [thread: owner] */
 RF_API RfResult RF_CALL rfSetMode(RfContext context, RfMode mode);
 
-/* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.) [thread: owner] */
+/* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.) [thread: owner] */
 RF_API RfResult RF_CALL rfSetPreferredColorScheme(RfContext context, RfPreferredColorScheme scheme);
 
 /* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
@@ -2659,7 +2669,7 @@ RF_API RfResult RF_CALL rfSetSkin(RfContext context, RfSkin skin);
 RF_API RfResult RF_CALL rfSetSkinCss(RfContext context, const char* css, size_t cssLength);
 
 /* Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. [thread: owner] [feature: widgets] */
-RF_API RfResult RF_CALL rfSetColorScheme(RfContext context, RfColorScheme scheme);
+RF_API RfResult RF_CALL rfSetSkinScheme(RfContext context, RfSkinScheme scheme);
 
 /* Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read. [thread: owner] [feature: widgets]
  * grid (in): A data-grid node.

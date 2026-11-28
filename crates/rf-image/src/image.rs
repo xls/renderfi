@@ -25,7 +25,8 @@ pub(crate) fn pixel_limit() -> u64 {
 /// allocate, so a small file that claims a huge size fails at once with
 /// `Error::TooLarge`. [`crate::Registry`] does this for
 /// `DecodeOptions::max_pixels`; call it yourself around
-/// `AnimationDecoder::next_frame` for frames decoded later.
+/// `AnimationDecoder::next_frame` for frames decoded later. Inside
+/// another call the lower of the two limits holds.
 pub fn with_pixel_limit<T>(max_pixels: Option<u64>, work: impl FnOnce() -> T) -> T {
     struct Restore(u64);
     impl Drop for Restore {
@@ -33,7 +34,10 @@ pub fn with_pixel_limit<T>(max_pixels: Option<u64>, work: impl FnOnce() -> T) ->
             PIXEL_LIMIT.with(|l| l.set(self.0));
         }
     }
-    let new = max_pixels.unwrap_or(MAX_PIXELS).min(MAX_PIXELS);
+    // a call inside another call can make the limit lower, never higher:
+    // the outer limit is the caller's promise (an SVG's limit for the
+    // pictures inside it holds though the registry sets its own)
+    let new = max_pixels.unwrap_or(MAX_PIXELS).min(pixel_limit());
     let _restore = Restore(PIXEL_LIMIT.with(|l| l.replace(new)));
     work()
 }

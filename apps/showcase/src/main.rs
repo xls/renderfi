@@ -8,9 +8,9 @@
 //! turns reduced motion on. The skin and its dark or light side are at the
 //! top right. Ctrl+Shift+P shows the profiler, and in debug mode
 //! (`RF_MODE=debug`) Ctrl+Shift+C picks an element for the inspector.
-//! `RF_SHOW_FPS=1` adds the frame rate overlay of rf-app, `RF_DEMO=keyframes/spinner`
+//! `RF_SHOW_FPS=1` adds the frame rate overlay of rf-app, `SHOWCASE_DEMO=keyframes/spinner`
 //! opens a demo at the start, `RF_SKIN` (`default`, `harbor`, `mono`, `slate`,
-//! `platform`) and `RF_SCHEME` choose the look,
+//! `platform`) and `RF_COLOR_SCHEME` choose the look,
 //! `RF_SYSTEM_FONTS=0` keeps the installed fonts off (the emoji demo needs
 //! them), `RF_RENDERER=cpu` forces the CPU renderer and `RF_AUTOCLOSE_MS`
 //! closes the window after that time (for checks).
@@ -72,23 +72,22 @@ impl App {
 
 impl rf_app::App for App {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
-        let env = |name: &str| std::env::var(name).unwrap_or_default();
         let mut ui = showcase::new_ui(None);
         rf_app::wake_on_assets(&mut ui, platform);
         // colour emoji and other scripts (the text demos)
-        if env("RF_SYSTEM_FONTS") != "0" {
+        if rf_util::env::flag("RF_SYSTEM_FONTS") != Some(false) {
             ui.enable_system_fonts();
         }
-        let skin = match env("RF_SKIN") {
-            name if showcase::skin_named(&name).is_some() => name,
+        let skin = match rf_util::env::choice("RF_SKIN") {
+            Some(name) if showcase::skin_named(name).is_some() => name.to_string(),
             _ => Skin::default().name().to_string(),
         };
-        let scheme = if env("RF_SCHEME") == "light" { Scheme::Light } else { Scheme::Dark };
+        let scheme = if rf_util::env::choice("RF_COLOR_SCHEME") == Some("light") { Scheme::Light } else { Scheme::Dark };
         // the system's reduced motion setting (AppWindow sets it too; the
         // switch shows it from the start)
         ui.set_reduced_motion(platform.appearance().reduced_motion);
         let mut show = showcase::load_named(&mut ui, &skin, scheme);
-        if let Some(i) = showcase::demos::find(&env("RF_DEMO")) {
+        if let Some(i) = showcase::demos::find(&std::env::var("SHOWCASE_DEMO").unwrap_or_default()) {
             show.open(&mut ui, i);
         }
         // the developer tools: the profiler (Ctrl+Shift+P), the inspector and the editor

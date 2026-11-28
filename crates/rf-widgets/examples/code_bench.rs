@@ -61,7 +61,7 @@ fn main() {
 fn bench(lines: usize, picture: bool) {
     let text = source(lines);
     let mut ui = Ui::with_threads(1);
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let root = ui.load_markup(r#"<box style="width: 1000; height: 700"><code-editor id="ed" language="rust" minimap style="flex-grow: 1; font-size: 13"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
     let ed = ui.find("ed").unwrap();

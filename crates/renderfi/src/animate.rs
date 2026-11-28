@@ -1437,15 +1437,22 @@ impl Animator {
     }
 
     pub fn stop_animations(&mut self, node: NodeId) {
-        self.playing.remove(&node);
+        // (most nodes never had one: no hashing then)
+        if !self.playing.is_empty() {
+            self.playing.remove(&node);
+        }
     }
 
     /// Forget a node with no transitions any more.
     pub fn clear(&mut self, node: NodeId) {
-        if let Some(old) = self.targets.remove(&node) {
+        if !self.targets.is_empty()
+            && let Some(old) = self.targets.remove(&node)
+        {
             rf_core::style::TextStyle::unpin(old.text.handles());
         }
-        self.tracks.remove(&node);
+        if !self.tracks.is_empty() {
+            self.tracks.remove(&node);
+        }
     }
 
     /// Forget the moving custom properties of a node (it has none now).

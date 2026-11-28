@@ -86,8 +86,7 @@ fn main() {
 fn shot(theme: &str, name: &str, act: impl FnOnce(&mut Ui, &mut Widgets)) {
     let mut ui = Ui::with_threads(0);
     ui.set_time(0.0);
-    rf_widgets::register(&mut ui).unwrap();
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     ui.set_stylesheet("theme", if theme == "dark" { DARK } else { LIGHT }).unwrap();
     ui.set_stylesheet("app", APP_CSS).unwrap();
     if theme == "light" {

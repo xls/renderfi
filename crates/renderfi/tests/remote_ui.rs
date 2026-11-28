@@ -42,7 +42,7 @@ fn the_remote_page_is_shown_in_its_sandbox() {
     assert!(report.contains("127.0.0.1:9") && report.contains("is not allowed"), "{report}");
     assert!(report.contains("the scheme 'file' is not allowed"), "{report}");
     assert!(report.contains(":host and ::part() are for components"), "{report}");
-    assert!(report.contains("[attr=value] selectors are off"), "{report}");
+    assert!(report.contains("selectors that test the value of an attribute are off"), "{report}");
 
     // the page's CSS did not touch the app, and its fake window stays inside
     let app_title = ui.find("app-title").unwrap();

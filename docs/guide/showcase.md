@@ -4,8 +4,8 @@
 
 ```sh
 cargo run --release -p showcase
-RF_DEMO=keyframes/spinner cargo run --release -p showcase   # open one demo at the start
-RF_SKIN=harbor RF_SCHEME=light cargo run --release -p showcase  # start with a skin and its light side
+SHOWCASE_DEMO=keyframes/spinner cargo run --release -p showcase   # open one demo at the start
+RF_SKIN=harbor RF_COLOR_SCHEME=light cargo run --release -p showcase  # start with a skin and its light side
 ```
 
 ## What is in it

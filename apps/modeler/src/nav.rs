@@ -8,6 +8,7 @@
 //! picture is drawn with and that picking and the gizmo ask for rays and
 //! screen points.
 
+use renderfi::PointerButton;
 use mesh::{Aabb, Mat4, Vec3};
 use rf_render::camera::Camera;
 use std::f32::consts::FRAC_PI_2;
@@ -82,19 +83,22 @@ pub enum NavAction {
 }
 
 impl NavPreset {
-    /// What a press of `button` (0 left, 1 right, 2 middle) with these
-    /// keys starts. `None`: the press is not for the camera.
-    pub fn action(self, button: u32, shift: bool, ctrl: bool, alt: bool) -> Option<NavAction> {
+    /// What a press of `button` with these keys starts. `None`: the
+    /// press is not for the camera. A button that is not the primary or
+    /// the secondary one counts as the middle one.
+    pub fn action(self, button: PointerButton, shift: bool, ctrl: bool, alt: bool) -> Option<NavAction> {
+        use PointerButton::{Primary, Secondary};
+        let middle = !matches!(button, Primary | Secondary);
         match (self, button, alt) {
-            (NavPreset::Blender, 2, _) if shift => Some(NavAction::Pan),
-            (NavPreset::Blender, 2, _) if ctrl => Some(NavAction::Zoom),
-            (NavPreset::Blender, 2, _) => Some(NavAction::Orbit),
-            (NavPreset::Blender, 0, true) if shift => Some(NavAction::Pan),
-            (NavPreset::Blender, 0, true) if ctrl => Some(NavAction::Zoom),
-            (NavPreset::Blender, 0, true) => Some(NavAction::Orbit),
-            (NavPreset::Maya, 0, true) => Some(NavAction::Orbit),
-            (NavPreset::Maya, 2, true) => Some(NavAction::Pan),
-            (NavPreset::Maya, 1, true) => Some(NavAction::Zoom),
+            (NavPreset::Blender, _, _) if middle && shift => Some(NavAction::Pan),
+            (NavPreset::Blender, _, _) if middle && ctrl => Some(NavAction::Zoom),
+            (NavPreset::Blender, _, _) if middle => Some(NavAction::Orbit),
+            (NavPreset::Blender, Primary, true) if shift => Some(NavAction::Pan),
+            (NavPreset::Blender, Primary, true) if ctrl => Some(NavAction::Zoom),
+            (NavPreset::Blender, Primary, true) => Some(NavAction::Orbit),
+            (NavPreset::Maya, Primary, true) => Some(NavAction::Orbit),
+            (NavPreset::Maya, _, true) if middle => Some(NavAction::Pan),
+            (NavPreset::Maya, Secondary, true) => Some(NavAction::Zoom),
             _ => None,
         }
     }
@@ -268,11 +272,11 @@ mod tests {
 
     #[test]
     fn presets() {
-        assert_eq!(NavPreset::Blender.action(2, false, false, false), Some(NavAction::Orbit));
-        assert_eq!(NavPreset::Blender.action(2, true, false, false), Some(NavAction::Pan));
-        assert_eq!(NavPreset::Blender.action(0, false, false, false), None);
-        assert_eq!(NavPreset::Maya.action(0, false, false, true), Some(NavAction::Orbit));
-        assert_eq!(NavPreset::Maya.action(1, false, false, true), Some(NavAction::Zoom));
-        assert_eq!(NavPreset::Maya.action(2, false, false, false), None);
+        assert_eq!(NavPreset::Blender.action(PointerButton::Middle, false, false, false), Some(NavAction::Orbit));
+        assert_eq!(NavPreset::Blender.action(PointerButton::Middle, true, false, false), Some(NavAction::Pan));
+        assert_eq!(NavPreset::Blender.action(PointerButton::Primary, false, false, false), None);
+        assert_eq!(NavPreset::Maya.action(PointerButton::Primary, false, false, true), Some(NavAction::Orbit));
+        assert_eq!(NavPreset::Maya.action(PointerButton::Secondary, false, false, true), Some(NavAction::Zoom));
+        assert_eq!(NavPreset::Maya.action(PointerButton::Middle, false, false, false), None);
     }
 }

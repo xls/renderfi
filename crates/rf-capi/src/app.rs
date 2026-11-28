@@ -345,19 +345,13 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
             return RF_SUCCESS;
         }
         let enable = |ui: &mut Ui| -> Result<rf_widgets::Widgets, renderfi::Error> {
-            rf_widgets::register(ui)?;
-            // docking (rfDockAttach) and the node editor: their types too
-            rf_widgets::dock::register(ui)?;
-            rf_widgets::nodegraph::register(ui)?;
+            // every widget group: docking (rfDockAttach), the node editor and
+            // the code editor too (unless rfCodeEditorRegister made it already)
+            let widgets = rf_widgets::Widgets::install(ui, &rf_widgets::WidgetsInfo::default())?;
             // the look Rust apps get: the default look and the default skin
             // (theme colors, the dock's tabs, handles and drag preview)
             rf_widgets::skin::set(ui, rf_widgets::skin::Skin::Default).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;
-            // the code editor too, unless rfCodeEditorRegister made it already
-            #[cfg(feature = "code-editor")]
-            if c.remote.find_type(c.remote.intern("code-editor")).is_none() {
-                rf_widgets::code::register(ui)?;
-            }
-            rf_widgets::Widgets::new(ui)
+            Ok(widgets)
         };
         match enable(ui) {
             Ok(w) => {
@@ -374,35 +368,33 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
 pub unsafe extern "C" fn rfInstallTools(context: RfContext, pInfo: *const RfToolsInfo) -> RfResult {
     guard(|| {
         use rf_app::tools::{Protocol, Tools};
-        guard(|| {
-            let (_, ui) = match unsafe { crate::owner_ui(context) } {
-                Ok(v) => v,
-                Err(r) => return r,
-            };
-            // SAFETY: NULL or a struct the caller filled
-            let info = unsafe { pInfo.as_ref() };
-            if info.is_some_and(|i| i.sType != RF_STRUCTURE_TYPE_TOOLS_INFO) {
-                return fail(RF_ERROR_INVALID_ARGUMENT, "rfInstallTools: pInfo->sType must be RF_STRUCTURE_TYPE_TOOLS_INFO");
-            }
-            let flags = info.map_or(0, |i| i.flags);
-            let all = flags == 0;
-            let protocol = match info.map_or(RF_INSPECT_PROTOCOL_LOCAL_ONLY, |i| i.protocol) {
-                RF_INSPECT_PROTOCOL_LOCAL_ONLY => Protocol::LocalOnly,
-                RF_INSPECT_PROTOCOL_OFF => Protocol::Off,
-                RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE => Protocol::LocalOnlyInRelease,
-                _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfInstallTools: unknown protocol"),
-            };
-            let Some(name) = info.map_or(Some(""), |i| unsafe { str_arg(i.appName, i.appNameLength) }) else {
-                return fail(RF_ERROR_INVALID_ARGUMENT, "rfInstallTools: appName must be UTF-8");
-            };
-            let on = |bit| all || flags & bit != 0;
-            let tools = Tools { profiler: on(RF_TOOL_PROFILER_BIT), inspector: on(RF_TOOL_INSPECTOR_BIT), editor: on(RF_TOOL_EDITOR_BIT), protocol };
-            rf_app::tools::install_with(ui, tools);
-            if !name.is_empty() {
-                rf_app::tools::set_app_name(ui, name);
-            }
-            RF_SUCCESS
-        })
+        let (_, ui) = match unsafe { crate::owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        // SAFETY: NULL or a struct the caller filled
+        let info = unsafe { pInfo.as_ref() };
+        if info.is_some_and(|i| i.sType != RF_STRUCTURE_TYPE_TOOLS_INFO) {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfInstallTools: pInfo->sType must be RF_STRUCTURE_TYPE_TOOLS_INFO");
+        }
+        let flags = info.map_or(0, |i| i.flags);
+        let all = flags == 0;
+        let protocol = match info.map_or(RF_INSPECT_PROTOCOL_LOCAL_ONLY, |i| i.protocol) {
+            RF_INSPECT_PROTOCOL_LOCAL_ONLY => Protocol::LocalOnly,
+            RF_INSPECT_PROTOCOL_OFF => Protocol::Off,
+            RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE => Protocol::LocalOnlyInRelease,
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfInstallTools: unknown protocol"),
+        };
+        let Some(name) = info.map_or(Some(""), |i| unsafe { str_arg(i.appName, i.appNameLength) }) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfInstallTools: appName must be UTF-8");
+        };
+        let on = |bit| all || flags & bit != 0;
+        let tools = Tools { profiler: on(RF_TOOL_PROFILER_BIT), inspector: on(RF_TOOL_INSPECTOR_BIT), editor: on(RF_TOOL_EDITOR_BIT), protocol };
+        rf_app::tools::install_with(ui, tools);
+        if !name.is_empty() {
+            rf_app::tools::set_app_name(ui, name);
+        }
+        RF_SUCCESS
     })
 }
 
@@ -432,21 +424,19 @@ fn skin_result(what: &str, r: Result<(), Vec<renderfi::Diagnostic>>) -> RfResult
 pub unsafe extern "C" fn rfSetSkin(context: RfContext, skin: RfSkin) -> RfResult {
     guard(|| {
         use rf_widgets::skin::Skin;
-        guard(|| {
-            let ui = match unsafe { widgets_ui(context, "rfSetSkin") } {
-                Ok(v) => v,
-                Err(r) => return r,
-            };
-            let skin = match skin {
-                RF_SKIN_DEFAULT => Skin::Default,
-                RF_SKIN_HARBOR => Skin::Harbor,
-                RF_SKIN_MONO => Skin::Mono,
-                RF_SKIN_SLATE => Skin::Slate,
-                RF_SKIN_PLATFORM => Skin::platform(),
-                _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkin: unknown skin"),
-            };
-            skin_result("rfSetSkin", rf_widgets::skin::set(ui, skin))
-        })
+        let ui = match unsafe { widgets_ui(context, "rfSetSkin") } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let skin = match skin {
+            RF_SKIN_DEFAULT => Skin::Default,
+            RF_SKIN_HARBOR => Skin::Harbor,
+            RF_SKIN_MONO => Skin::Mono,
+            RF_SKIN_SLATE => Skin::Slate,
+            RF_SKIN_PLATFORM => Skin::platform(),
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkin: unknown skin"),
+        };
+        skin_result("rfSetSkin", rf_widgets::skin::set(ui, skin))
     })
 }
 
@@ -458,32 +448,30 @@ pub unsafe extern "C" fn rfSetSkinCss(context: RfContext, css: *const c_char, cs
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(css) = (unsafe { crate::str_arg(css, cssLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(css) = (unsafe { crate::str_arg(css, cssLength) }) else { return crate::bad_text("css") };
         skin_result("rfSetSkinCss", rf_widgets::skin::set_css(ui, css))
     })
 }
 
 #[cfg(feature = "widgets")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetColorScheme(context: RfContext, scheme: RfColorScheme) -> RfResult {
+pub unsafe extern "C" fn rfSetSkinScheme(context: RfContext, scheme: RfSkinScheme) -> RfResult {
     guard(|| {
         use rf_widgets::skin::Scheme;
-        guard(|| {
-            let ui = match unsafe { widgets_ui(context, "rfSetColorScheme") } {
-                Ok(v) => v,
-                Err(r) => return r,
-            };
-            let scheme = match scheme {
-                RF_COLOR_SCHEME_DARK => Scheme::Dark,
-                RF_COLOR_SCHEME_LIGHT => Scheme::Light,
-                _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetColorScheme: unknown scheme"),
-            };
-            if ui.context().root().is_none() {
-                return RF_EMPTY;
-            }
-            rf_widgets::skin::set_scheme(ui, scheme);
-            RF_SUCCESS
-        })
+        let ui = match unsafe { widgets_ui(context, "rfSetSkinScheme") } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let scheme = match scheme {
+            RF_SKIN_SCHEME_DARK => Scheme::Dark,
+            RF_SKIN_SCHEME_LIGHT => Scheme::Light,
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkinScheme: scheme must be RF_SKIN_SCHEME_DARK or RF_SKIN_SCHEME_LIGHT"),
+        };
+        if ui.context().root().is_none() {
+            return RF_EMPTY;
+        }
+        rf_widgets::skin::set_scheme(ui, scheme);
+        RF_SUCCESS
     })
 }
 
@@ -505,7 +493,7 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             return fail(RF_ERROR_WRONG_THREAD, "rfCreateWindow: the context must be owned by the app's thread");
         }
         if c.is_busy() {
-            return RF_ERROR_BUSY;
+            return crate::busy();
         }
         if !c.window.get().is_null() {
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfCreateWindow: a window shows this context already (one window per context)");
@@ -617,7 +605,7 @@ pub unsafe extern "C" fn rfDestroyWindow(window: RfWindow) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindowState) -> RfResult {
     guard(|| {
-        let Some(out) = (unsafe { pState.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(out) = (unsafe { pState.as_mut() }) else { return crate::null_arg("pState") };
         with_window(window, |aw, _| {
             let (width, height, scale) = aw.window.size();
             let pos = aw.window.position();
@@ -645,7 +633,7 @@ pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindo
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetWindowTitle(window: RfWindow, title: *const c_char, titleLength: usize) -> RfResult {
     guard(|| {
-        let Some(title) = text_of(title, titleLength) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(title) = text_of(title, titleLength) else { return crate::bad_text("title") };
         with_window(window, |aw, _| {
             aw.window.set_title(&title);
             aw.title = title; // what screen readers say
@@ -730,7 +718,7 @@ pub unsafe extern "C" fn rfSetWindowMaterial(window: RfWindow, material: RfWindo
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetClipboardText(window: RfWindow, text: *const c_char, textLength: usize) -> RfResult {
     guard(|| {
-        let Some(text) = text_of(text, textLength) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(text) = text_of(text, textLength) else { return crate::bad_text("text") };
         with_window(window, |aw, _| {
             aw.window.set_clipboard(&text);
             RF_SUCCESS
@@ -820,7 +808,7 @@ pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> 
             Ok(a) => a,
             Err(r) => return r,
         };
-        let Some(out) = (unsafe { pEvent.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(out) = (unsafe { pEvent.as_mut() }) else { return crate::null_arg("pEvent") };
         let st = a.st();
         let Some(e) = st.events.pop_front() else { return RF_EMPTY };
         *out = RfAppEvent {

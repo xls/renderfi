@@ -184,7 +184,7 @@ fn main() {
 
     // 3. the node graph: 2000 nodes
     let mut ui = Ui::new();
-    nodegraph::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let root = ui.load_markup(r#"<box style="flex-direction: column"><box id="other" style="height: 0"/><node-graph id="w" style="flex-grow: 1"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
     ui.update(W as f32, H as f32);

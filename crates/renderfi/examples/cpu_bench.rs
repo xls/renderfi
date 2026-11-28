@@ -354,7 +354,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // names of apps and sizes pick what runs; without any of a kind, all of that kind run
     let wanted = |name: &str, all: &[&str]| !args.iter().any(|a| all.contains(&a.as_str())) || args.iter().any(|a| a == name);
-    let full = std::env::var_os("RF_BENCH_FULL").is_some_and(|v| v != "0");
+    let full = rf_util::env::on("RF_BENCH_FULL");
     println!("fatmap: {}", rf_render::cpu_info());
     // the renderer's own zones (rf-trace) give the parts of a frame
     rf_trace::set_enabled(true);

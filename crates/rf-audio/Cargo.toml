@@ -16,6 +16,7 @@ pipewire-linked = []
 rtkit = ["dep:rf-dbus"]
 
 [dependencies]
+rf-util = { path = "../rf-util" }
 rf-syslib = { path = "../rf-syslib" }
 
 [target.'cfg(target_os = "linux")'.dependencies]

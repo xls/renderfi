@@ -41,6 +41,11 @@ const MAX_LINE: usize = 8 << 20;
 const MAX_FIRST_LINE: usize = 4096;
 /// How long a new connection has to show the token.
 const ATTACH_TIME: Duration = Duration::from_secs(5);
+/// The most lines a connection may send before the app saw its token. A
+/// good client sends one (`Inspector.attach`) and a few requests right
+/// behind it. More than this ends the connection: a client without the
+/// token must not fill the app's queue.
+const MAX_LINES_BEFORE_ATTACH: usize = 16;
 /// The most connections at one time (each has two threads).
 const MAX_CONNECTIONS: usize = 16;
 
@@ -422,6 +427,7 @@ fn read_lines(stream: Stream, conn: u64, attached: &AtomicBool, shared: &Shared)
     let closer = stream.try_clone();
     let mut reader = BufReader::new(stream);
     let mut line = Vec::new();
+    let mut before_attach = 0;
     loop {
         let is_attached = attached.load(Ordering::Acquire);
         let max = if is_attached { MAX_LINE } else { MAX_FIRST_LINE };
@@ -432,6 +438,12 @@ fn read_lines(stream: Stream, conn: u64, attached: &AtomicBool, shared: &Shared)
             Ok(_) if line.ends_with(b"\n") => {
                 let text = String::from_utf8_lossy(&line);
                 if !text.trim().is_empty() {
+                    if !is_attached {
+                        before_attach += 1;
+                        if before_attach > MAX_LINES_BEFORE_ATTACH {
+                            break;
+                        }
+                    }
                     shared.push(Incoming::Line(conn, text.trim_end().to_string()));
                 }
                 line.clear();

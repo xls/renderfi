@@ -318,16 +318,23 @@ pub struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
     big_endian: bool,
+    /// How many containers (variants, arrays, structs) are open.
+    depth: u32,
 }
+
+/// How deep containers can be inside each other in a message: the limit
+/// of the D-Bus rules. [`Reader::value`] calls itself once per level, so
+/// the sender must not choose the depth.
+pub const MAX_DEPTH: u32 = 64;
 
 impl<'a> Reader<'a> {
     /// `buf` must start at an 8-aligned place of the message.
     pub fn new(buf: &'a [u8], big_endian: bool) -> Reader<'a> {
-        Reader { buf, pos: 0, big_endian }
+        Reader { buf, pos: 0, big_endian, depth: 0 }
     }
 
     pub fn at(buf: &'a [u8], pos: usize, big_endian: bool) -> Reader<'a> {
-        Reader { buf, pos, big_endian }
+        Reader { buf, pos, big_endian, depth: 0 }
     }
 
     pub fn pos(&self) -> usize {
@@ -399,6 +406,16 @@ impl<'a> Reader<'a> {
 
     /// Reads one value of the complete type `sig`.
     pub fn value(&mut self, sig: &str) -> Result<Value, Error> {
+        if self.depth >= MAX_DEPTH {
+            return Err(Error::Protocol(format!("values are nested more than {MAX_DEPTH} deep")));
+        }
+        self.depth += 1;
+        let v = self.value_inner(sig);
+        self.depth -= 1;
+        v
+    }
+
+    fn value_inner(&mut self, sig: &str) -> Result<Value, Error> {
         let b = sig.as_bytes();
         if b.is_empty() || type_end(b, 0)? != b.len() {
             return Err(Error::Protocol(format!("not one complete type: {sig:?}")));

@@ -99,7 +99,7 @@ impl Widgets {
     }
 
     fn show_tooltip(&mut self, ui: &mut Ui, owner: NodeId, x: f32, y: f32) -> Result<(), renderfi::Error> {
-        let (root, _) = root_rect(ui).ok_or(renderfi::Error::InvalidHandle)?;
+        let (root, _) = root_rect(ui).ok_or(renderfi::Error::NO_NODE)?;
         let tip = ui.add(Some(root), "tooltip", "")?;
         let text = ui.add(Some(tip), "text", "")?;
         copy_props(ui, owner, text, &[(self.n.tooltip, atoms::TEXT), (self.n.tooltip_key, atoms::TEXT_KEY)])?;

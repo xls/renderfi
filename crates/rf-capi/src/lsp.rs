@@ -72,34 +72,32 @@ pub unsafe extern "C" fn rfLanguageServerConfigure(context: RfContext, configPat
         let (Some(config_path), Some(ws)) = (unsafe { str_arg(configPath, configPathLength) }, unsafe { str_arg(workspace, workspaceLength) }) else {
             return RF_ERROR_INVALID_ARGUMENT;
         };
-        guard(|| {
-            if let Err(r) = unsafe { owner_ui(context) } {
-                return r;
-            }
-            let mut config = Config::defaults();
-            let mut problems = Vec::new();
-            if !config_path.is_empty() {
-                match std::fs::read_to_string(config_path) {
-                    Ok(text) => {
-                        if let Err(e) = config.merge(&text, true) {
-                            problems.push(format!("{config_path}: {e}"));
-                        }
+        if let Err(r) = unsafe { owner_ui(context) } {
+            return r;
+        }
+        let mut config = Config::defaults();
+        let mut problems = Vec::new();
+        if !config_path.is_empty() {
+            match std::fs::read_to_string(config_path) {
+                Ok(text) => {
+                    if let Err(e) = config.merge(&text, true) {
+                        problems.push(format!("{config_path}: {e}"));
                     }
-                    Err(e) => return fail(RF_ERROR_IO, format!("{config_path}: {e}")),
                 }
+                Err(e) => return fail(RF_ERROR_IO, format!("{config_path}: {e}")),
             }
+        }
+        if !ws.is_empty() {
+            config.merge_file(&Path::new(ws).join(rf_lsp::config::WORKSPACE_FILE), false, &mut problems);
+        }
+        with_client(context, |c| {
+            c.lsp.shutdown();
+            c.lsp.set_config(config);
             if !ws.is_empty() {
-                config.merge_file(&Path::new(ws).join(rf_lsp::config::WORKSPACE_FILE), false, &mut problems);
+                c.lsp.add_folder(Path::new(ws));
             }
-            with_client(context, |c| {
-                c.lsp.shutdown();
-                c.lsp.set_config(config);
-                if !ws.is_empty() {
-                    c.lsp.add_folder(Path::new(ws));
-                }
-            });
-            if problems.is_empty() { RF_SUCCESS } else { fail(RF_ERROR_INVALID_ARGUMENT, problems.join("\n")) }
-        })
+        });
+        if problems.is_empty() { RF_SUCCESS } else { fail(RF_ERROR_INVALID_ARGUMENT, problems.join("\n")) }
     })
 }
 
@@ -121,7 +119,7 @@ pub unsafe extern "C" fn rfLanguageServerSetWakeCallback(context: RfContext, cal
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorStartLanguageServer(context: RfContext, node: RfNode, path: *const c_char, pathLength: usize) -> RfResult {
     guard(|| {
-        let Some(path) = (unsafe { str_arg(path, pathLength) }).filter(|p| !p.is_empty()) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(path) = (unsafe { str_arg(path, pathLength) }).filter(|p| !p.is_empty()) else { return crate::bad_text("path") };
         with_editor(context, node, |ui, n| if with_client(context, |c| c.lsp.open(ui, n, Path::new(path))) { RF_SUCCESS } else { RF_EMPTY })
     })
 }
@@ -143,7 +141,7 @@ pub unsafe extern "C" fn rfCodeEditorStopLanguageServer(context: RfContext, node
 pub unsafe extern "C" fn rfCodeEditorGetLanguageServerStatus(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
     guard(|| {
         if pText.is_null() || pLength.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return crate::null_arg("pText or pLength");
         }
         with_editor(context, node, |_, n| {
             with_client(context, |c| {

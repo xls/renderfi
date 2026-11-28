@@ -47,7 +47,7 @@ impl Golden {
 
     /// True when `RF_BLESS` is set: goldens are written, not compared.
     pub fn blessing() -> bool {
-        std::env::var_os(BLESS).is_some()
+        rf_util::env::on(BLESS)
     }
 
     /// Start comparing the outputs of the golden `name`: add them with

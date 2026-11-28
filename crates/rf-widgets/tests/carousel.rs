@@ -501,6 +501,52 @@ fn a_gliding_slide_is_not_styled_laid_out_or_recorded_again() {
     assert!(!t.ui.is_animating());
 }
 
+#[test]
+fn slides_that_cross_in_the_coverflow_do_not_jump_over_each_other() {
+    // Half way between two slides, the one that leaves and the one that
+    // comes go through each other: each is in front on its own side of
+    // the line where they meet. A drag through that pose, pixel by pixel,
+    // never puts one whole slide over the other from one frame to the next.
+    let mut t = half_way("coverflow");
+    let (red, blue) = (0xC0_392B, 0x29_80B9);
+    let rgb = |s: &rf_render::Surface, x: u32, y: u32| s.pixel(x, y) & 0xFF_FFFF;
+    let (s0, s1) = (t.by_id("s0"), t.by_id("s1"));
+    let mut before: Option<rf_render::Surface> = None;
+    let mut most = 0;
+    // (the slides are 240 wide: 120 pixels of drag is half way)
+    for dx in 100..=140 {
+        t.send(Input::PointerMove { x: 300.0 - dx as f32, y: 100.0 });
+        let now = t.ui.render(420, 220, 1.0);
+        if (112..=128).contains(&dx) {
+            // left of the line the slide that leaves is in front, right of it the next one
+            assert_eq!((rgb(&now, 175, 100), rgb(&now, 225, 100)), (red, blue), "dragged by {dx}");
+            assert_eq!((t.ui.hit_test(175.0, 100.0), t.ui.hit_test(225.0, 100.0)), (Some(s0), Some(s1)), "dragged by {dx}");
+        }
+        if dx == 120 {
+            // right in the pose half way: up to the line in the middle
+            assert_eq!((rgb(&now, 194, 100), rgb(&now, 206, 100)), (red, blue));
+            assert_eq!((t.ui.hit_test(194.0, 100.0), t.ui.hit_test(206.0, 100.0)), (Some(s0), Some(s1)));
+            let cut = t.ui.display_list().flatten().cmds.iter().filter(|c| matches!(c, Cmd::PushTransform3d { cut: Some(_), .. })).count();
+            assert_eq!(cut, 2, "one of the two slides is drawn in two parts");
+        }
+        if let Some(before) = &before {
+            // the pixels that changed a lot: thin bands at the edges of the
+            // slides and at the line where they meet, never a whole slide
+            let channel = |p: u32, q: u32, shift: u32| ((p >> shift) & 0xFF).abs_diff((q >> shift) & 0xFF);
+            let changed = before.rows().zip(now.rows()).flat_map(|(a, b)| a.iter().zip(b)).filter(|(p, q)| (0..3).any(|c| channel(**p, **q, c * 8) > 48)).count();
+            most = most.max(changed);
+            assert!(changed < COVERFLOW_STEP, "dragged by {dx}: {changed} pixels changed in one step");
+        }
+        before = Some(now);
+    }
+    eprintln!("coverflow: at most {most} pixels changed in a step of one pixel");
+}
+
+/// The most pixels that may change a lot when the coverflow is dragged by
+/// one pixel. The part where two crossing slides overlap is more than
+/// 10000 pixels: a slide that jumps over the other one changes them all.
+const COVERFLOW_STEP: usize = 1500;
+
 fn golden() -> Golden {
     let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     Golden::new(here.join("tests/golden"), here.join("../../out/golden"))
@@ -595,8 +641,8 @@ fn the_lit_dot_sits_on_the_dots() {
     assert_eq!(progress, 3.0);
     assert_eq!((middle(&shape[0].0), shape[0].0.width), (middle(&dot3), 12.0));
     // the parts for tools
-    let parts = t.ui.parts(c).unwrap();
-    let ind = renderfi::Part::find(&parts, "indicator:0").expect("an indicator part");
+    let parts = t.ui.regions(c).unwrap();
+    let ind = renderfi::Region::find(&parts, "indicator:0").expect("an indicator part");
     assert_eq!(ind.prop("progress").unwrap().value, Value::Float(3.0));
     assert_eq!(ind.prop("indicator").unwrap().value, Value::from("worm"));
     assert_eq!(ind.children.len(), 3);
@@ -786,8 +832,8 @@ fn demo_lit(t: &mut Test, c: NodeId) -> (f32, bool) {
 fn the_cover_flow_demo_morphs_its_lit_dot_while_it_moves() {
     let (mut t, c) = coverflow_demo();
     // the demo uses the worm
-    let parts = t.ui.parts(c).unwrap();
-    let ind = renderfi::Part::find(&parts, "indicator:0").unwrap();
+    let parts = t.ui.regions(c).unwrap();
+    let ind = renderfi::Region::find(&parts, "indicator:0").unwrap();
     assert_eq!(ind.prop("indicator").unwrap().value, Value::from("worm"));
     assert_eq!(demo_lit(&mut t, c).0, 3.0);
 

@@ -5,7 +5,7 @@
 mod common;
 
 use common::{Test, WidgetTest};
-use renderfi::{Key, Modifiers, NodeId, Part, Value};
+use renderfi::{Key, Modifiers, NodeId, Region, Value};
 use rf_testkit::Golden;
 use rf_widgets::code::{self, CodeEvent, Completions, CompletionItem, CompletionKind, Diagnostic, FindOptions, Marker, MarkerKind, Pos, Severity, SignatureHelp, TextEdit};
 use std::path::PathBuf;
@@ -316,29 +316,29 @@ fn tools_see_the_parts_and_edit_lines() {
     }
     assert_eq!(t.ui.native_stats(ed).unwrap().inspects, 0);
 
-    let parts = t.ui.parts(ed).unwrap();
-    common::check_parts(&parts, t.rect_of(ed), true);
+    let parts = t.ui.regions(ed).unwrap();
+    common::check_regions(&parts, t.rect_of(ed), true);
     let lines = parts.iter().filter(|p| p.kind == "line").count();
     assert_eq!(lines, SAMPLE.lines().count() + 1, "every line fits");
-    let line = Part::find(&parts, "line:4").unwrap();
+    let line = Region::find(&parts, "line:4").unwrap();
     assert_eq!(line.prop("text").unwrap().value, Value::from("fn count(text: &str) -> HashMap<&str, usize> {"));
     assert_eq!(line.prop("number").unwrap().value, Value::Int(5));
-    assert!(Part::find(&parts, "gutter:0/fold:4").is_some() && Part::find(&parts, "gutter:0/fold:12").is_some());
-    assert!(Part::find(&parts, "gutter:0/fold:1").is_none());
-    assert_eq!(Part::find(&parts, "gutter:0/marker:0").unwrap().label, "breakpoint");
-    let problem = Part::find(&parts, "diagnostic:0").unwrap();
+    assert!(Region::find(&parts, "gutter:0/fold:4").is_some() && Region::find(&parts, "gutter:0/fold:12").is_some());
+    assert!(Region::find(&parts, "gutter:0/fold:1").is_none());
+    assert_eq!(Region::find(&parts, "gutter:0/marker:0").unwrap().label, "breakpoint");
+    let problem = Region::find(&parts, "diagnostic:0").unwrap();
     assert_eq!((problem.label.as_str(), problem.prop("severity").unwrap().value.clone()), ("unused", Value::from("warning")));
     assert!(problem.rect.y >= line.rect.y && problem.rect.y + problem.rect.height <= line.rect.y + line.rect.height + 0.5);
-    assert_eq!(Part::find(&parts, "selection:0").unwrap().prop("text").unwrap().value, Value::from("words"));
-    assert_eq!(Part::find(&parts, "caret:0").unwrap().prop("offset").unwrap().value, Value::Int((at + 5) as i64));
+    assert_eq!(Region::find(&parts, "selection:0").unwrap().prop("text").unwrap().value, Value::from("words"));
+    assert_eq!(Region::find(&parts, "caret:0").unwrap().prop("offset").unwrap().value, Value::Int((at + 5) as i64));
     // a point finds the part
     assert_eq!(common::part_at_middle(&t.ui, ed, problem.rect).as_deref(), Some("diagnostic:0"));
-    assert_eq!(common::part_at_middle(&t.ui, ed, Part::find(&parts, "line:0").unwrap().rect).as_deref(), Some("line:0"));
+    assert_eq!(common::part_at_middle(&t.ui, ed, Region::find(&parts, "line:0").unwrap().rect).as_deref(), Some("line:0"));
 
     // a tool edits a line as the user does: an event, an action, one undo step
     code::take_events(&mut t.ui, ed);
     t.ui.take_actions();
-    t.ui.set_part_property(ed, "line:0", "text", "// changed".into()).unwrap();
+    t.ui.set_region_property(ed, "line:0", "text", "// changed".into()).unwrap();
     assert!(text(&mut t, ed).starts_with("// changed\nuse std"));
     assert!(code::take_events(&mut t.ui, ed).iter().any(|e| matches!(e, CodeEvent::Change(_))));
     assert!(t.ui.take_actions().iter().any(|a| &*a.name == "ed.change"));
@@ -346,21 +346,21 @@ fn tools_see_the_parts_and_edit_lines() {
     assert_eq!(text(&mut t, ed), SAMPLE);
 
     // fold through the gutter arrow; move the caret
-    t.ui.set_part_property(ed, "gutter:0/fold:4", "folded", true.into()).unwrap();
+    t.ui.set_region_property(ed, "gutter:0/fold:4", "folded", true.into()).unwrap();
     assert_eq!(code::folded(&mut t.ui, ed), vec![(4, 9)]);
-    t.ui.set_part_property(ed, "caret:0", "offset", Value::Int(3)).unwrap();
+    t.ui.set_region_property(ed, "caret:0", "offset", Value::Int(3)).unwrap();
     assert_eq!(code::selections(&mut t.ui, ed), vec![(3, 3)]);
     t.update();
     t.ui.display_list();
-    let parts = t.ui.parts(ed).unwrap();
-    assert!(Part::find(&parts, "line:5").is_none(), "folded away");
-    assert!(Part::find(&parts, "selection:0").is_none());
+    let parts = t.ui.regions(ed).unwrap();
+    assert!(Region::find(&parts, "line:5").is_none(), "folded away");
+    assert!(Region::find(&parts, "selection:0").is_none());
 
     // the completion list and its rows
     let items = ["push", "pop", "len"].iter().map(|l| CompletionItem::new(*l, CompletionKind::Method)).collect();
     code::set_completions(&mut t.ui, ed, Some(Completions { items, start: 3, end: None }));
-    let parts = t.ui.parts(ed).unwrap();
-    common::check_parts(&parts, t.rect_of(ed), true);
+    let parts = t.ui.regions(ed).unwrap();
+    common::check_regions(&parts, t.rect_of(ed), true);
     let list = parts.iter().find(|p| p.kind == "completion").expect("the list");
     assert_eq!(list.children.iter().map(|p| p.label.as_str()).collect::<Vec<_>>(), ["push", "pop", "len"]);
     assert!(list.children[0].state.selected);

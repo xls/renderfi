@@ -215,11 +215,21 @@ impl fmt::Display for Media {
 
 // ---- parsing -----------------------------------------------------------------------
 
+/// An error for a condition with brackets nested deeper than the limit:
+/// the condition parsers call themselves once per level.
+pub(crate) fn too_deep(src: &str, pos: Pos) -> Result<(), Diagnostic> {
+    if rf_util::text::nested_deeper_than(src, rf_util::text::MAX_NESTING) {
+        return Err(diag(pos, format!("the condition is nested more than {} deep", rf_util::text::MAX_NESTING)));
+    }
+    Ok(())
+}
+
 /// Parse an `@media` prelude: a comma list of media queries.
 pub(crate) fn parse_media_list(src: &str, base: Pos) -> Result<Media, Diagnostic> {
     if src.trim().is_empty() {
         return Err(diag(base, format!("@media needs a condition; {SUPPORTED}")));
     }
+    too_deep(src, base)?;
     let mut list = Vec::new();
     let mut c = Cursor::new(src, base);
     loop {
@@ -238,6 +248,7 @@ pub(crate) fn parse_media_list(src: &str, base: Pos) -> Result<Media, Diagnostic
 
 /// Parse a condition without media types or commas (`@container`).
 pub(crate) fn parse_condition(src: &str, base: Pos) -> Result<Media, Diagnostic> {
+    too_deep(src, base)?;
     let mut c = Cursor::new(src, base);
     let m = condition(&mut c)?;
     c.skip_ws();

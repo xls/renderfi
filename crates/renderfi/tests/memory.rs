@@ -83,8 +83,7 @@ fn bytes_per_node() {
     let widget = per_node(
         css,
         |ui| {
-            rf_widgets::register(ui).unwrap();
-            ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+            rf_widgets::install(ui, &rf_widgets::WidgetsInfo::default()).unwrap();
         },
         |ui, root| {
             ui.add(Some(root), "checkbox", "").unwrap();

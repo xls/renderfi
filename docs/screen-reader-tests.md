@@ -144,5 +144,5 @@ screen reader says it (or shows it in its speech viewer).
 
 For each failure: the OS and version, the screen reader and version, the
 step, what you heard, and what you expected. The tree as the app sees it
-helps: run the app with the inspector panel open (`RF_INSPECTOR=open`) and use its
+helps: run the app with the inspector panel open (`RF_INSPECT=open`) and use its
 accessibility panel, or call `ui.dump_accessibility()`.

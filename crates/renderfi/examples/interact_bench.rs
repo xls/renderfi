@@ -136,7 +136,7 @@ const SHELL: &str = r#"
 /// `RF_INTERACT_PLAIN=1`: only core nodes (boxes, texts, inputs): no
 /// select in the form and no slider in the toolbar.
 fn plain() -> bool {
-    std::env::var_os("RF_INTERACT_PLAIN").is_some()
+    rf_util::env::on("RF_INTERACT_PLAIN")
 }
 
 /// A form of about `nodes` nodes (see `load_bench`).
@@ -200,7 +200,7 @@ impl App {
     fn new(nodes: usize) -> App {
         let mut ui = Ui::new();
         ui.set_time(0.0);
-        rf_widgets::register(&mut ui).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
         ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
         ui.set_stylesheet("app", STYLE).unwrap();
         let shell = if plain() { SHELL.replace("<slider id=\"amount\" min=\"0\" max=\"100\" step=\"1\" value=\"50\" style=\"width: 300\"/>", "").replace("<button id=\"go\"><text>Go</text></button>", "") } else { SHELL.to_string() };
@@ -338,7 +338,7 @@ fn report(name: &str, f: &Frames) {
         let sprites = f.sprites.get(k).map_or(String::new(), |n| format!(", {n} sprites drawn into the atlas"));
         println!("          the slowest frame (number {k}, {t:.0} us): {}{sprites}; frames over 1 ms: {}; sprites drawn in all: {}", per.join(", "), f.total.iter().filter(|t| **t > 1000.0).count(), f.sprites.iter().sum::<usize>());
     }
-    if std::env::var_os("RF_INTERACT_ALLOCS").is_some() {
+    if rf_util::env::on("RF_INTERACT_ALLOCS") {
         let per: Vec<String> = PARTS.iter().zip(f.part_allocs).map(|(p, a)| format!("{p} {:.1}", a as f64 / n as f64)).collect();
         println!("          allocations per frame by part: {}", per.join(", "));
     }
@@ -369,11 +369,11 @@ fn interactions(nodes: usize, only: &[String]) {
         "  {:<7} {:>8} {:>8} | {:>7} {:>7} {:>7} {:>7} {:>7} | {:>6} {:>8} | {:>5} {:>6} | {:>6} {:>4} {:>4} {:>7} {:>6}",
         "", "frame us", "worst", "input", "update", "widgets", "list", "gpu", "allocs", "bytes", "style", "update", "inst", "bat", "clip", "upload", "cmds"
     );
-    let zones = std::env::var_os("RF_INTERACT_ZONES").is_some();
+    let zones = rf_util::env::on("RF_INTERACT_ZONES");
     rf_trace::set_enabled(zones);
     let mut collector = zones.then(|| rf_trace::Collector::new(60.0));
     // (`RF_INTERACT_FRAMES`: more frames, to sample the bench with a debugger)
-    let n: usize = std::env::var("RF_INTERACT_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+    let n: usize = rf_util::env::number("RF_INTERACT_FRAMES").unwrap_or(120);
     let wanted = |name: &str| only.is_empty() || only.iter().any(|o| o == name);
     let mut done = |name: &str, f: Frames, app: &mut App| {
         report(name, &f);
@@ -656,7 +656,7 @@ fn new_ui_case() {
         BIGGEST.store(0, Ordering::Relaxed);
         let mut ui = Ui::new();
         lap(0, &mut parts);
-        rf_widgets::register(&mut ui).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
         lap(1, &mut parts);
         ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
         lap(2, &mut parts);
@@ -674,7 +674,7 @@ fn new_ui_case() {
         drop(ui);
     }
     println!("\na new Ui with the widgets and a small shell (median of {REPS}, microseconds):");
-    for ((name, v), big) in ["Ui::new", "rf_widgets::register", "set_stylesheet(widgets): parse and index", "set_stylesheet(app): parse and index again", "shell markup, Widgets::new", "the first update"].iter().zip(&parts).zip(big) {
+    for ((name, v), big) in ["Ui::new", "rf_widgets::install", "set_stylesheet(widgets): parse and index", "set_stylesheet(app): parse and index again", "shell markup, Widgets::new", "the first update"].iter().zip(&parts).zip(big) {
         println!("  {:>9.1}  {name:<44} allocations of 64 KB and more: {} with {:.0} KB in all, the biggest {:.0} KB", median(v), big.1, big.0 as f64 / 1024.0, big.2 as f64 / 1024.0);
     }
     println!("  {:>9.1}  in all; {allocs} allocations, {:.0} KB live heap; the widget stylesheet is {:.1} KB of CSS", parts.iter().map(|v| median(v)).sum::<f64>(), bytes as f64 / 1024.0, rf_widgets::STYLE.len() as f64 / 1024.0);
@@ -683,7 +683,7 @@ fn new_ui_case() {
 /// Heap bytes per node for `count` nodes of one kind.
 fn memory(only: &[String]) {
     // (`RF_INTERACT_COUNT`: more items, to sample one kind with a debugger)
-    let count: usize = std::env::var("RF_INTERACT_COUNT").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
+    let count: usize = rf_util::env::number("RF_INTERACT_COUNT").unwrap_or(2000);
     let kinds: [(&str, &str); 9] = [
         ("box (no class)", "<box/>"),
         ("box (one class)", "<box class=\"item\"/>"),

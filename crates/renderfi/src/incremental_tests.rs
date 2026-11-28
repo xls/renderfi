@@ -559,7 +559,7 @@ fn shrink(mut steps: Vec<Step>) -> Vec<Step> {
 /// A number from the environment, for long runs of the random tests:
 /// `RF_SEED`, `RF_CASES`.
 fn env_number(name: &str, default: u64) -> u64 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    rf_util::env::number(name).unwrap_or(default)
 }
 
 /// A node that becomes a `@container` is the nearest container of the
@@ -593,6 +593,47 @@ fn a_new_container_styles_the_nodes_inside_again() {
         ui.update(480.0, 600.0);
         assert_eq!(gap(&ui, meter), 3.0, "{parent}: after a full update");
     }
+}
+
+/// A span that gets its first child makes its text node a text with
+/// boxes inside: the text is laid out again with the box, though no rule
+/// sees the change and the text node itself did not change. (Found by the
+/// random test when `:has()` rules stopped restyling every node above a
+/// changed child list.)
+#[test]
+fn a_box_in_a_span_reaches_its_text() {
+    let make = || {
+        let mut ui = Ui::with_threads(1);
+        ui.set_time(0.0);
+        let root = ui.add(None, "box", "flex-direction: column").unwrap();
+        ui.set_root(root).unwrap();
+        let text = ui.add_text(root, "some words ", "").unwrap();
+        let span = ui.context_mut().create("i").unwrap();
+        ui.set(span, "text", "in a span").unwrap();
+        ui.append_child(text, span).unwrap();
+        ui.update(480.0, 600.0);
+        (ui, span)
+    };
+    let ((mut inc, span), (mut full, _)) = (make(), make());
+    for ui in [&mut inc, &mut full] {
+        let b = ui.add(Some(span), "box", "width: 30; height: 10").unwrap();
+        ui.update(480.0, 600.0);
+        ui.destroy(b).unwrap();
+        let b = ui.add(Some(span), "box", "width: 20; height: 10").unwrap();
+        let _ = b;
+    }
+    inc.update(480.0, 600.0);
+    full.frame.invalidate();
+    full.update(480.0, 600.0);
+    assert_same(&mut inc, &mut full, "a box in a span");
+    for ui in [&mut inc, &mut full] {
+        let b = ui.context().node(span).unwrap().children[0];
+        ui.destroy(b).unwrap();
+    }
+    inc.update(480.0, 600.0);
+    full.frame.invalidate();
+    full.update(480.0, 600.0);
+    assert_same(&mut inc, &mut full, "no box in the span any more");
 }
 
 #[test]

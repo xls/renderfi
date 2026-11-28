@@ -42,15 +42,20 @@ fn set_get_with_coercion() {
     ctx.set(n, "flex-direction", "column").unwrap();
     assert_eq!(ctx.get(n, "flex-direction").unwrap(), Value::Atom(atoms::COLUMN));
     // errors
-    assert_eq!(ctx.set(n, "flex-direction", "diagonal").unwrap_err(), Error::TypeMismatch { expected: "enum", got: "string" });
-    assert_eq!(ctx.set(n, "no-such-prop", 1).unwrap_err(), Error::UnknownProperty);
+    assert_eq!(ctx.set(n, "flex-direction", "diagonal").unwrap_err(), Error::TypeMismatch { property: "flex-direction".into(), expected: "enum", got: "string" });
+    assert_eq!(ctx.set(n, "no-such-prop", 1).unwrap_err(), Error::UnknownProperty { ty: "box".into(), name: "no-such-prop".into(), nearest: None });
+    // a wrong name comes back with the closest right one
+    let e = ctx.set(n, "widht", 1).unwrap_err();
+    assert_eq!(e, Error::UnknownProperty { ty: "box".into(), name: "widht".into(), nearest: Some("width".into()) });
+    assert_eq!(e.to_string(), "type 'box' has no property 'widht'; did you mean 'width'?");
     assert!(matches!(ctx.set(n, "width", true), Err(Error::TypeMismatch { .. })));
     // reset to default
     ctx.set(n, "width", Value::Null).unwrap();
     assert_eq!(ctx.get(n, "width").unwrap(), Value::Length(Length::AUTO));
     // text only exists on text nodes
-    assert_eq!(ctx.set(n, "text", "hi").unwrap_err(), Error::UnknownProperty);
-    assert_eq!(ctx.create("nope").unwrap_err(), Error::UnknownType);
+    assert!(matches!(ctx.set(n, "text", "hi").unwrap_err(), Error::UnknownProperty { .. }));
+    assert_eq!(ctx.create("nope").unwrap_err(), Error::UnknownType { name: "nope".into(), nearest: Some("node".into()) });
+    assert_eq!(ctx.create("bxo").unwrap_err().to_string(), "unknown type 'bxo'; did you mean 'box'?");
 }
 
 #[test]
@@ -66,7 +71,7 @@ fn generational_handles() {
     // c may reuse a slot but never an old id
     assert_ne!(c, a);
     assert_ne!(c, b);
-    assert_eq!(ctx.set(a, "width", 1).unwrap_err(), Error::InvalidHandle);
+    assert_eq!(ctx.set(a, "width", 1).unwrap_err(), Error::InvalidHandle { node: a });
     assert!(ctx.node(c).is_some());
 }
 
@@ -76,8 +81,8 @@ fn cycles_are_rejected() {
     let a = ctx.create("box").unwrap();
     let b = ctx.create("box").unwrap();
     ctx.append_child(a, b).unwrap();
-    assert_eq!(ctx.append_child(b, a).unwrap_err(), Error::Cycle);
-    assert_eq!(ctx.append_child(a, a).unwrap_err(), Error::Cycle);
+    assert_eq!(ctx.append_child(b, a).unwrap_err(), Error::Cycle { node: a, parent: b });
+    assert_eq!(ctx.append_child(a, a).unwrap_err(), Error::Cycle { node: a, parent: a });
     // re-parenting moves
     let c = ctx.create("box").unwrap();
     ctx.append_child(c, b).unwrap();
@@ -158,7 +163,7 @@ fn node_ids_come_in_blocks_per_thread() {
     let gone = ids[0];
     ctx.destroy(gone).unwrap();
     assert!(!remote.is_live(gone));
-    assert_eq!(ctx.set(gone, "width", 3.0), Err(Error::InvalidHandle));
+    assert_eq!(ctx.set(gone, "width", 3.0), Err(Error::InvalidHandle { node: gone }));
     // the threads ended: the ids of their blocks (two of 64 each) they did
     // not use are free again, so new nodes take those slots
     let reserved = 1 + 6 * 128;
@@ -215,7 +220,7 @@ fn runtime_registered_types_are_first_class() {
         .register_type(TypeDesc { name: "color-wheel".into(), base: Some("box".into()), doc: "v2".into(), props: vec![], events: vec![] })
         .unwrap();
     assert_eq!(id, id2);
-    assert_eq!(ctx.set(w, "hue", 1).unwrap_err(), Error::UnknownProperty);
+    assert!(matches!(ctx.set(w, "hue", 1).unwrap_err(), Error::UnknownProperty { .. }));
 }
 
 #[test]
