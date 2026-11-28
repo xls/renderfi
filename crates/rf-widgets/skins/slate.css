@@ -132,8 +132,7 @@ input:focus, textarea:focus, combo-box.open, date-picker.open, number-field:focu
 password-field.focused, color-hex:focus, prop-search:focus, .dialog-input:focus, .prop-input:focus {
   border-color: var(--button-line); box-shadow: 0 2px 0 0 var(--accent) }
 input:user-invalid, textarea:user-invalid { box-shadow: 0 2px 0 0 var(--danger) }
-select:user-invalid, combo-box:user-invalid, number-field:user-invalid, date-picker:user-invalid, time-picker:user-invalid,
-checkbox:user-invalid check-box, toggle:user-invalid toggle-track, radio-group:user-invalid radio-circle { border-color: var(--danger) }
+select:user-invalid, combo-box:user-invalid, number-field:user-invalid, date-picker:user-invalid, time-picker:user-invalid { border-color: var(--danger) }
 combo-input, date-input { padding: 0 10 }
 combo-arrow, date-button { width: 22; height: 22; padding: 3; border-radius: 4 }
 combo-arrow:hover, date-button:hover, search-clear:hover, password-toggle:hover, password-toggle:focus, number-arrow:hover { background-color: var(--hover) }
@@ -168,6 +167,8 @@ checkbox:checked check-box { background-color: var(--accent); border-color: var(
 radio-circle { width: 18; height: 18; border-radius: 9; border-color: var(--strong); background-color: var(--field) }
 radio:hover radio-circle, radio:focus radio-circle { border-color: var(--strong) }
 radio:checked radio-circle { background-color: var(--accent); border-color: var(--accent) }
+/* (after the checked rules, which are as strong: a wrong value shows on a checked box too) */
+checkbox:user-invalid check-box, toggle:user-invalid toggle-track, radio-group:user-invalid radio-circle { border-color: var(--danger) }
 radio-dot { width: 8; height: 8; border-radius: 4; background-color: var(--accent-fg) }
 toggle-track { width: 38; height: 18; border-radius: 9; border-color: var(--strong); background-color: var(--field) }
 toggle-knob { top: 3; left: 3; width: 10; height: 10; border-radius: 5; background-color: var(--muted) }

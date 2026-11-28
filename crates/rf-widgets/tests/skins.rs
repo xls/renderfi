@@ -508,3 +508,47 @@ fn every_text_is_readable_in_every_skin_and_state() {
     }
     assert!(bad.is_empty(), "{} texts are hard to read:\n{}", bad.len(), bad.join("\n"));
 }
+
+/// A wrong value (`:user-invalid`) shows on a select, a checkbox, a radio
+/// group, a number field and a date picker in every skin, and a disabled
+/// date, time or color picker looks disabled.
+#[test]
+fn wrong_values_and_disabled_pickers_show_in_every_skin() {
+    for skin in Skin::ALL {
+        let (mut ui, mut g) = open(skin, Scheme::Dark);
+        let root = ui.context().root().unwrap();
+        // (the widget, its part that shows the error: "" is the widget)
+        for (ty, part) in [("select", ""), ("number-field", ""), ("date-picker", ""), ("checkbox", "check-box"), ("radio-group", "radio-circle")] {
+            let widget = descendant(&ui, root, ty);
+            let shown = if part.is_empty() { widget } else { descendant(&ui, widget, part) };
+            let look = |ui: &Ui| ["border-color", "border-style", "box-shadow"].map(|p| ui.computed(shown, p));
+            let before = look(&ui);
+            ui.set(widget, "validity", "user-invalid").unwrap();
+            g.settle(&mut ui);
+            assert_ne!(look(&ui), before, "{}: a wrong <{ty}> looks like a right one", skin.name());
+        }
+        for ty in ["date-picker", "time-picker", "color-picker"] {
+            let widget = descendant(&ui, root, ty);
+            ui.set(widget, "disabled", true).unwrap();
+            g.settle(&mut ui);
+            let opacity = ui.computed(widget, "opacity");
+            assert!(matches!(opacity, Some(Value::Float(o)) if o < 0.9), "{}: a disabled <{ty}> looks enabled: {opacity:?}", skin.name());
+        }
+    }
+}
+
+/// The rule for the knob of a checked toggle is as weak as a plain
+/// `toggle-knob` rule (`:where`), so an app's own knob color wins.
+#[test]
+fn an_app_rule_for_the_toggle_knob_wins_when_checked() {
+    for skin in [Skin::Default, Skin::Harbor] {
+        let (mut ui, mut g) = open(skin, Scheme::Dark);
+        ui.set_stylesheet("app", "toggle-knob { background-color: #ff0000 }").unwrap();
+        let root = ui.context().root().unwrap();
+        let toggle = descendant(&ui, root, "toggle");
+        ui.set(toggle, "checked", true).unwrap();
+        g.settle(&mut ui);
+        let knob = descendant(&ui, toggle, "toggle-knob");
+        assert_eq!(ui.computed(knob, "background-color"), Some(Value::Color(0xFFFF_0000)), "{}", skin.name());
+    }
+}
