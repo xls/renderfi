@@ -94,6 +94,19 @@ pub(crate) struct VectorStore {
 }
 
 impl VectorStore {
+    /// For memory reports: (name, bytes) of every named image, then the
+    /// inline ones under the name "inline".
+    pub(crate) fn memory(&self) -> Vec<(String, usize)> {
+        let size = |v: &VectorImage| size_of::<VectorImage>() + v.picture.heap_bytes();
+        let mut out: Vec<(String, usize)> = self.named.iter().map(|(name, v)| (name.clone(), size(v) + name.capacity())).collect();
+        let inline = self.inline.borrow();
+        let bytes: usize = inline.iter().map(|(src, v)| src.capacity() + v.as_ref().map_or(0, |v| size(v))).sum();
+        if !inline.is_empty() {
+            out.push(("inline".to_string(), bytes + rf_util::mem::map_bytes(&inline)));
+        }
+        out
+    }
+
     pub fn add(&mut self, name: &str, image: VectorImage) {
         self.named.insert(name.to_string(), Arc::new(image));
     }

@@ -52,6 +52,16 @@ mod sys {
 }
 
 impl FontBytes {
+    /// For memory reports: (bytes on the heap, bytes mapped from the file).
+    /// Bytes of the program itself are neither.
+    pub fn memory(&self) -> (usize, usize) {
+        match (&self.owned, self.fixed) {
+            (Some(v), _) => (v.capacity(), 0),
+            (None, true) => (0, 0),
+            (None, false) => (0, self.len),
+        }
+    }
+
     /// Open a font file. Maps it read-only on unix. Reads it into memory on
     /// other systems, for empty files, and when mapping fails.
     pub fn open(path: &Path) -> std::io::Result<FontBytes> {

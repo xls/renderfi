@@ -115,14 +115,10 @@ public:
 int main() {
     rf::Context ui;
     rf::registerNativeWidget<Masonry>(ui, "masonry");
-    RfPropertyDesc text = rf::init<RfPropertyDesc>();
-    text.name = "text";
-    text.nameLength = 4;
-    text.valueType = RF_VALUE_TYPE_STRING;
-    text.flags = RF_PROPERTY_PAINT_BIT;
-    text.defaultValue = rf::value(std::string_view(""));
+    RfPropertyDesc text = rf::PropertyDesc{.name = "text", .valueType = RF_VALUE_TYPE_STRING, .flags = RF_PROPERTY_PAINT_BIT,
+                                           .defaultValue = rf::value(std::string_view(""))};
     RfValue yes = rf::value(std::string_view("true"));
-    RfField focusable{"focusable", 9, yes};
+    RfField focusable = rf::Field{.name = "focusable", .value = yes};
     rf::registerNativeWidget<TestNote>(ui, "note", "box", {text}, {focusable});
 
     RfNode root = ui.loadMarkup(R"(
@@ -141,13 +137,7 @@ int main() {
     ui.update(520, 300);
 
     // drag over the note: a selection, and a caret area for the input method
-    RfInputEvent e = rf::init<RfInputEvent>();
-    auto send = [&](RfInputType type, float x, float y) {
-        e.type = type;
-        e.x = x;
-        e.y = y;
-        ui.input(&e);
-    };
+    auto send = [&](RfInputType type, float x, float y) { ui.input({.type = type, .x = x, .y = y}); };
     send(RF_INPUT_POINTER_MOVE, 320, 70);
     send(RF_INPUT_POINTER_DOWN, 320, 70);
     send(RF_INPUT_POINTER_MOVE, 420, 92);
@@ -157,8 +147,7 @@ int main() {
     expect(ime.x > 270 && ime.y > 70 && ime.height > 10, "the caret area is in window coordinates");
 
     const char* out = "out/board_cpp.png";
-    RfRenderToPngInfo png{RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, nullptr, out, std::char_traits<char>::length(out), 520, 300, 1.0f};
-    ui.renderToPng(&png);
+    ui.renderToImage({.path = out, .width = 520, .height = 300});
     expect(the_note->lines_ >= 2, "the note wraps");
     std::string_view tree = ui.dumpTree();
     expect(tree.find("masonry #m [16 ") != std::string_view::npos, "the masonry is in the tree");

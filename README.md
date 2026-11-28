@@ -1,165 +1,321 @@
 # renderfi
 
-A fast, retained, reflected UI engine in Rust with a stable Vulkan-style C ABI.
-GPU-first; the CPU backend (fatmap) is the deterministic reference renderer.
-Design and decisions: [docs/DESIGN.md](docs/DESIGN.md).
-Developer guide (markup, CSS, widgets, app loop, cookbook): [docs/guide/README.md](docs/guide/README.md).
-Widgets in native code (node graphs, huge grids, scopes; Rust, C and C++): [docs/guide/native-widgets.md](docs/guide/native-widgets.md).
-Security (what untrusted markup and files can do, the sandbox for remote UI): [docs/security.md](docs/security.md).
+**Native desktop apps from HTML and CSS, drawn on the GPU, without a browser.**
 
-**Status: milestone 3 in progress.** Markup, CSS (themes through `var()`,
-transitions, flex, block flow, grid), languages, SVG icons, input, text
-fields, splitters and data bindings work. Linux has a native window (Wayland,
-X11) rendered with **Vulkan**; fatmap (CPU) is the reference renderer and
-fallback. D3D12 and Metal plug into the same shared GPU code next.
+renderfi is a UI library in Rust. You write the UI in markup and real,
+modern CSS. renderfi draws it with Vulkan, Direct3D 12, Metal or WebGPU.
+Your app logic stays in Rust, C, C++, Python, Swift or AngelScript. The
+result is one small native program instead of an Electron app with a
+browser inside.
 
-![modeler mock](docs/modeler-m1.png)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](#license)
+[![Rust edition 2024](https://img.shields.io/badge/Rust-edition%202024-orange.svg)](Cargo.toml)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Web-informational.svg)](#platforms)
+[![GPU](https://img.shields.io/badge/GPU-Vulkan%20%7C%20D3D12%20%7C%20Metal%20%7C%20WebGPU-informational.svg)](#rendering-backends)
+[![Bindings](https://img.shields.io/badge/bindings-C%20%7C%20C%2B%2B%20%7C%20Rust%20%7C%20Python%20%7C%20Swift%20%7C%20AngelScript-informational.svg)](#language-bindings)
+[![Status: pre-1.0](https://img.shields.io/badge/status-pre--1.0-yellow.svg)](#status)
 
-## Demos
+![The showcase app: a glass demo with backdrop-filter, and its CSS in a live editor](docs/images/showcase.webp)
 
-```sh
-cargo run --release -p modeler                          # the modeler in a window (Linux, Vulkan)
-RF_RENDERER=cpu cargo run --release -p modeler          # same, CPU reference renderer
-cargo run --release -p renderfi --example modeler_markup # PNGs: dark/English, light/German
-cargo run --release -p renderfi --example viewport3d    # a CPU 3D view inside a UI -> out/viewport3d.png
-cargo run --release -p rf-timeline --example timeline   # the timeline editor: PNGs of both modes, timings
-cargo run --release -p rf-charts --example charts       # every chart kind, dark and light, and 1M points zoomed
-cargo run --release -p rf-markdown --example markdown   # the guide's README as Markdown, and a 5,000-line edit timing
-cargo run --release -p rf-platform --example window     # raw window + input test
-cargo run --release -p showcase                         # every CSS animation, transition and effect, with its CSS to edit live
-scripts/build_web.sh showcase && python3 scripts/serve_web.py out/web/showcase  # the same in a browser (WebGPU): docs/platforms/web.md
-cargo run --release -p vterm                            # a terminal emulator running your shell
-cargo run --release -p vterm --example headless         # PNGs of canned terminal output -> out/vterm.png
-cargo run --release -p vterm --example bench            # frame cost of 200x60 full-screen updates
-```
+## Why renderfi
 
-In vterm: drag to select (double click: a word, triple click: a line,
-Alt+drag: a rectangle, Shift+click: extend), **Ctrl+Shift+C** /
-**Ctrl+Shift+V** copy and paste, **Ctrl+click** opens a link, the wheel and
-**Shift+PageUp/PageDown** scroll the history. `vterm --install-terminfo`
-installs its terminfo entry (`TERM=rf-term`). The theme (palette included)
-is `apps/vterm/theme.css`; more in the [guide](docs/guide/app-loop.md#terminal-features).
+- **Bring your web app over.** Markup that looks like HTML, and CSS with
+  the cascade, Grid, Flexbox, container queries, `:has()`, `@layer`,
+  animations and effects. An HTML preset knows `div`, `p`, `ul` and
+  friends. See [porting from the web](docs/guide/porting-from-the-web.md).
+- **Small and fast.** A hello window ships as one 7.2 MB file and uses
+  43 MB of memory, against 287 MB and 717 MB for Electron
+  ([benchmarks](#benchmarks)). An idle app does no work.
+- **Made for AI agents too.** The guide is written for AI models and every
+  code block in it is tested. A running app can be read and driven as text
+  over a protocol, so an agent can port a page, look at the result and fix
+  the CSS itself.
+- **One API for every language.** A C API in the style of Vulkan is
+  generated from one spec file, with bindings for C, C++, Rust, Python,
+  Swift and AngelScript.
+- **No third-party crates.** Nothing from crates.io, no browser engine, no
+  Skia. The OS and GPU libraries are opened directly.
 
-In the modeler:
-- Hover and click buttons, tools, outliner rows and keyframes.
-- Drag a panel's tab (Viewport, Outliner, Properties, Timeline) onto another
-  area to dock it left, right, above, below, or as a tab.
-- Drag the bars between areas to resize them.
-- **Ctrl+Space** maximizes the hovered area; **R** resets the layout.
-- Type in the outliner search box to filter its rows.
-- The Timeline panel is a timeline editor in the style of After Effects
-  and Final Cut Pro (`crates/rf-timeline`):
-  - drag in the ruler to scrub; **Play** runs the animation; the Frame
-    field and the playhead show the same frame;
-  - click keyframes (Shift or Ctrl adds), drag a box around them, drag
-    them in time (they snap to frames, the playhead and markers);
-  - right-click a key to set its interpolation (**F9**: easy ease),
-    **Delete** removes keys;
-  - **Ctrl+wheel** zooms at the pointer, the wheel pans; drag the ends of
-    the bar above the ruler, the zoom slider or the scrollbar;
-  - **Graph Editor** shows the value curves: drag keys and bezier handles;
-  - open a layer with its arrow; drag the blue values; use the Mode and
-    Parent lists and the eye, audio, solo and lock switches.
-- Scroll the panels with the wheel.
-- **T** switches the theme, **L** the language, **Esc** quits.
+## Contents
 
-The modeler's UI is `examples/modeler/` (markup, CSS, themes, language
-tables, icons); the app logic is `apps/modeler/src/main.rs`.
+[Features](#features) ·
+[A first app](#a-first-app) ·
+[Getting started](#getting-started) ·
+[Benchmarks](#benchmarks) ·
+[Status](#status) ·
+[Documentation](#documentation)
 
-## Try it
+## Features
 
-```sh
-sh scripts/bootstrap.sh    # once: clones fatmap (Windows cmd: scripts\bootstrap.cmd; PowerShell: scripts\bootstrap.ps1)
-cargo test --workspace
-cargo run --release -p renderfi --example modeler     # -> out/modeler.png
-scripts/build_c_example.sh                            # C API demo -> out/hello_c.png
-cargo build --release -p rf-capi && python3 examples/python/hello.py   # Python (generated ctypes binding)
-scripts/build_cpp_example.sh                          # C++ (generated header-only wrapper)
-cargo run -p rf-gen                                   # regenerate from spec/renderfi.rfspec
-```
+### Rendering backends
 
-## Rust
+| Backend | Where | Notes |
+|---|---|---|
+| Vulkan | Linux (and Android later) | the main GPU backend, loaded at run time |
+| Direct3D 12 | Windows | same shared GPU code as Vulkan |
+| Metal | macOS | same shared GPU code as Vulkan |
+| WebGPU | the browser, as WebAssembly | WGSL shaders, a canvas as the window |
+| CPU (fatmap) | everywhere except the web | the reference renderer: exact pictures for tests, and a fallback (`RF_RENDERER=cpu`) |
+
+All backends draw the same display list: text, vector shapes, images,
+shadows, effect layers and 3D transforms. 3D scenes in the UI work on
+every backend except WebGPU (not yet).
+
+### Platforms
+
+| Platform | Window system | State |
+|---|---|---|
+| Linux | Wayland, X11, headless | done; the main development platform |
+| Windows | Win32 | done; runs the modeler, multiwindow and the terminal |
+| macOS | AppKit (by hand through the Objective-C runtime, public APIs only) | done; runs the modeler, multiwindow and the Swift demo |
+| Web | a `<canvas>` with WebGPU | built and drawn with a real WebGPU in tests; not yet tried in a browser ([web.md](docs/platforms/web.md)) |
+| iOS, Android | | later |
+
+Per platform: clipboard formats, drag and drop, multiple and popup windows,
+system dark/light, accent colour and reduced motion, file dialogs,
+notifications, transparent windows with OS materials, and a frame clock
+from the display.
+
+### Language bindings
+
+The API is described once, in [`spec/renderfi.rfspec`](spec/renderfi.rfspec).
+The generator `rf-gen` writes every binding from it, so no binding can drift
+from the library.
+
+| Language | What you get |
+|---|---|
+| Rust | the full engine as crates (`renderfi`, `rf-widgets`, `rf-app`, ...) |
+| C | `include/renderfi/renderfi.h` and `librenderfi_c` (`sType`/`pNext` structs, handles, result codes, versions) |
+| C++ | `include/renderfi/renderfi.hpp`, a C++17 header-only wrapper |
+| Python | `bindings/python/renderfi.py`, a `ctypes` module |
+| Swift | a Swift package with a generated wrapper (`examples/swift`) |
+| Tools and AI | `docs/api.json`: the whole API as data (also served at run time by `rfGetSchemaJson`) |
+| AngelScript | `bindings/angelscript`, and an example host with plugins and hot reload (`examples/angelscript`, Linux; [guide](docs/guide/scripting.md)) |
+
+From C you can build a whole app: windows, the run loop, widgets, the
+clipboard, file dialogs and the profiler. Widgets can also be written in
+native code (Rust, C, C++, Python) with their own layout, drawing, input
+and accessibility.
+
+### CSS and markup
+
+| Area | What works |
+|---|---|
+| Markup | RFML (an HTML-like markup), an HTML preset, data bindings (`text={user.name}`, `<repeat>`), named actions, components with props, slots and scoped style |
+| Cascade | specificity, `@layer`, `@supports`, `@container`, `@property` (typed and animatable), `inherit`/`initial`/`unset`/`revert`, custom properties for themes |
+| Selectors | `:has()`, `:is()`, `:where()`, `:not()`, `:nth-*`, `+`, `~`, attribute selectors, `:focus-within`, `:focus-visible`, `::before`, `::after`, `::part()` |
+| Layout | Flexbox, Grid, block flow, multi-column, `position: sticky` and `fixed`, `z-index`, `aspect-ratio`, `calc()`, `min()`, `max()`, `clamp()`, `em`, `rem`, `vw`, `vh` and the other units |
+| Motion | transitions, keyframe animations, morphing between shapes, kinetic scrolling and scroll snapping, reduced motion |
+| Effects | `filter`, `backdrop-filter` (glass), blend modes, masks, `clip-path`, group opacity, 3D transforms with `perspective` |
+| Boxes | gradients, several and inset shadows, a border and radius per side, `outline`, `text-shadow`, `color-mix()` |
+| Text | shaping, kerning, bidirectional and right-to-left text, colour emoji, crisp hinted and LCD text, font fallback, MathML and a TeX subset |
+| Graphics | SVG (with clip paths, masks, filters, patterns and markers), images, canvas drawings, 3D views in the UI |
+
+renderfi follows modern HTML and CSS. Old layout (tables and floats) maps
+to Grid and Flexbox; there is no quirks mode.
+
+### Widgets
+
+Every widget is styled with CSS only and comes in three built-in skins
+(Harbor, Mono, Slate), each with a dark and a light side.
+
+| Group | Widgets |
+|---|---|
+| Forms | button, text field, text area, search and password fields, select, combo box, checkbox, toggle, radio, segmented control, slider, number field |
+| Layout | tabs, toolbar, accordion, breadcrumbs, docking (splits, tab groups, drag to dock, save and restore), carousel |
+| Data | tree view, data grid (widgets in cells, fast with a million rows), property grid |
+| Editors | code editor (syntax highlighting, folding, multiple carets, minimap, language servers), node graph, timeline editor (keyframes, graph editor) |
+| Content | charts (line, area, bar, scatter, pie, sparkline), Markdown viewer, math |
+| Pickers | colour, date and time pickers |
+| Overlays | menus, tooltips, dialogs, toasts, progress, spinner |
+
+The engine also has an accessibility tree (with a screen reader bridge on
+Linux), undo and redo, form validation, translations, and a sandbox for
+markup that is not trusted.
+
+<p>
+  <img src="docs/images/skins-slate-dark.webp" width="49%" alt="The skins gallery in the Slate skin, dark, with a dialog, a menu and toasts">
+  <img src="docs/images/skins-slate-light.webp" width="49%" alt="The skins gallery in the Slate skin, light">
+</p>
+
+### Tools for developers and AI agents
+
+| Tool | What it does |
+|---|---|
+| Inspector | pick an element, see and edit its styles live, box model, flex and grid overlays, accessibility, animations, a console; inside the app or in its own window |
+| Layout editor | move, resize and insert elements in the running app; writes the changes back into your `.rfml` and `.css` files (Ctrl+Shift+E) |
+| Profiler | frame times per part, with a GPU lane (Ctrl+Shift+P) |
+| Inspection protocol | JSON over a local socket; read the UI as text, click, type, wait, change styles, take screenshots |
+| `rf-inspect` | the command-line client of the protocol, for scripts, tests and AI agents |
+| Test kit | `rf-testkit`: query by role, text or selector, click and type, golden pictures, without a window |
+| Headless rendering | `Ui::render_to_image` and `Ui::dump_tree`: a picture and the layout as text, with no window and no GPU |
+
+The tools are off in release builds unless the app turns them on, and a
+build without the `tools` feature has none of their code.
+
+### Optional crates
+
+The core stays small. Larger parts live in their own crates, and Cargo
+features leave out what an app does not use
+([slim builds](docs/guide/slim-builds.md)).
+
+| Crate | What it is |
+|---|---|
+| `rf-widgets` | the widgets above, in feature groups |
+| `rf-charts`, `rf-markdown`, `rf-math`, `rf-timeline` | charts, Markdown, math typesetting, a timeline editor |
+| `rf-image` | own image decoders (PNG, JPEG, WebP, GIF, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and a thumbnail pipeline that decodes at the size on screen |
+| `rf-lsp`, `rf-syntax` | a language server client and syntax highlighting for the code editor |
+| `rf-term` | terminal emulation (used by the `vterm` app) |
+| `rf-services` | file dialogs, notifications, single instance, URL schemes |
+| `rf-bundle` | asset bundles, also signed (Ed25519) for remote UI |
+| `rf-audio` | **early**: sound devices (PipeWire, ALSA, WASAPI, CoreAudio) and a real-time mixer; see [docs/audio.md](docs/audio.md) |
+
+| Build | Binary | Memory |
+|---|---|---|
+| hello (core only) | 5.9 MB | 12 MB |
+| slim (core and basic widgets) | 6.3 MB | 16 MB |
+| full (the modeler: every widget and the tools) | 11.0 MB | 125 MB |
+
+Linux x86-64, `dist` profile, peak memory on the CPU renderer
+([slim-builds.md](docs/guide/slim-builds.md)).
+
+![The effects gallery: glass, blend modes, masks, a 3D card flip, cover flow and a morph](docs/images/effects.webp)
+
+## A first app
+
+The UI is markup and CSS. The app loads it, feeds input in, and gets named
+actions back. The UI never calls your code. This is the quick start of the
+guide, from
+[`crates/renderfi/examples/guide_hello.rs`](crates/renderfi/examples/guide_hello.rs):
 
 ```rust
-let mut ui = renderfi::Ui::new();
-let root = ui.add(None, "box", "flex-direction: column; padding: 16; gap: 8; background-color: #1d1f23")?;
-ui.add_text(root, "Hello renderfi", "font-size: 24; font-weight: bold")?;
-ui.set_root(root)?;
-ui.render_to_png("hello.png".as_ref(), 640, 360, 2.0)?;
-println!("{}", ui.dump_tree());   // layout as text, for tests and AI agents
+const HELLO: &str = r##"
+<box style="flex-direction: column; gap: 10; padding: 20; background-color: #1d1f23; color: #d8dbe0">
+  <style>
+    .title { font-size: 22; font-weight: bold }
+    .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42; cursor: pointer }
+    .btn:hover { background-color: #454953 }
+  </style>
+  <text class="title">Hello renderfi</text>
+  <text text={msg}>Click the button.</text>
+  <box class="btn" on-click="hello">Say hello</box>
+</box>"##;
+
+/// Load markup, lay it out and write a PNG. No window, no GPU.
+pub fn hello_png(path: &Path) -> std::io::Result<()> {
+    let mut ui = Ui::new();
+    let root = ui.load_markup(HELLO).unwrap_or_else(|problems| {
+        for p in &problems {
+            eprintln!("markup {p}"); // "line:col: message"
+        }
+        panic!("the markup has errors");
+    });
+    ui.set_root(root).unwrap();
+    ui.render_to_image(path, &renderfi::ImageOptions::new(480, 170))?; // logical size; the format comes from the extension
+    println!("{}", ui.dump_tree()); // the layout as text
+    for warning in ui.take_warnings() {
+        eprintln!("warning: {warning}"); // bad CSS values and the like
+    }
+    Ok(())
+}
 ```
 
-Other threads use `ui.remote().transaction()`. Changes are applied together
-at the next frame boundary.
+```sh
+cargo run --release -p renderfi --example guide_hello            # -> out/guide/hello.png
+cargo run --release -p renderfi --example guide_hello -- window  # the same in a window
+```
 
-## C
-
-`include/renderfi/renderfi.h` is generated from the spec. See [examples/c/hello.c](examples/c/hello.c).
+The same from C, from [`examples/c/guide.c`](examples/c/guide.c) (built
+and run by `scripts/check_guide.sh`):
 
 ```c
-RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_API_VERSION_0_1, 0, 1 };
-RfContext ctx;
-rfCreateContext(&ci, &ctx);
+static const char* MARKUP =
+    "<box style='flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0'>"
+    "  <style> .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42 } </style>"
+    "  <text text={title}>Title</text>"
+    "  <repeat each={files} style='flex-direction: column'><text text={item.name}/></repeat>"
+    "  <canvas src='plot' style='height: 60; background-color: #111317'/>"
+    "</box>";
+
+/* Load markup, style it, fill its data, and add a button made in code. */
+static int setup(RfContext ctx, RfNode* root, RfNode* button) {
+    CHECK(rfLoadMarkup(ctx, MARKUP, strlen(MARKUP), root)); /* RF_ERROR_PARSE: read the text with rfGetLastError */
+    CHECK(rfSetRoot(ctx, *root));
+
+    const char* css = ".btn:hover { background-color: #454953 }";
+    CHECK(rfSetStylesheet(ctx, "theme", 5, css, strlen(css))); /* same name again: replace it */
+
+    RfValue title = string_value("Hello from C");
+    CHECK(rfSetData(ctx, "title", 5, &title));
+    /* ... */
+}
+
+/* Make a node in one call. */
+RfNodeCreateInfo ni = { RF_STRUCTURE_TYPE_NODE_CREATE_INFO };
+ni.typeName = "box"; ni.typeNameLength = 3;
+ni.style = "padding: 8px 16px; color: red"; ni.styleLength = strlen(ni.style);
 RfNode box;
-rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
+rfCreateNode(ctx, &ni, &box); /* type, parent, id, classes, CSS, text and properties in one call */
 ```
 
-## Layout
+Actions come back from a queue: `while (rfNextAction(ctx, &a) == RF_SUCCESS) { ... }`.
+The [guide](docs/guide/c-and-bindings.md) has the full program, and the
+same in C++ and Python.
 
-| path | what |
-|---|---|
-| `spec/renderfi.rfspec` | the API and built-in types: the single source of truth |
-| `crates/rf-gen` | spec → C header, Rust FFI, reflection tables, `docs/api.json` |
-| `crates/rf-core` | node tree, generational handles, reflection, threading, style resolution |
-| `crates/rf-layout` | flexbox, block flow, grid; `calc()` lengths |
-| `crates/rf-text` | OpenType parsing, kerning, rich-text layout, hit testing |
-| `crates/rf-render` | display list, fatmap backend, shared GPU batching and atlases (`gpu/`), CPU 3D views (`soft3d`) |
-| `crates/rf-vulkan` | Vulkan backend (Linux, Android; loaded at run time) |
-| `crates/rf-d3d12` | Direct3D 12 backend (Windows; written, not yet run: see `docs/platforms/windows.md`) |
-| `crates/rf-platform` | windows and input: Wayland, X11, macOS (AppKit), the web (a canvas), headless |
-| `crates/rf-webgpu` | WebGPU backend (the web: WebAssembly in a browser, see `docs/platforms/web.md`) |
-| `web/` | the loader of a web app (`renderfi.js`), its page and the tests without a browser |
-| `crates/rf-objc` | the Objective-C runtime by hand (macOS code only) |
-| `crates/rf-markup`, `crates/rf-svg` | markup + CSS cascade, SVG subset |
-| `crates/rf-widgets` | reusable widgets on the public API: docking (tabs, drag-to-dock, splits, save/restore), select, menus, checkbox, toggle, slider, number field, colour picker, time ruler, tooltip |
-| `crates/rf-timeline` | a timeline editor on rf-widgets: a data model with keyframe evaluation, layers and keys, a graph editor, audio waveforms, video film strips |
-| `crates/rf-charts` | `<chart>`: line, area, bar, stacked bar, scatter, pie, donut and sparkline charts; zoom, tooltips, a million points per series |
-| `crates/rf-markdown` | `<markdown>`: a CommonMark subset parser and a viewer that rebuilds only the changed blocks |
-| `apps/modeler` | the modeler demo app |
-| `apps/showcase` | the showcase: every CSS animation, transition and effect, live, with its CSS and markup in editors ([guide](docs/guide/showcase.md)) |
-| `crates/rf-term` | terminal emulation: VT parser, screen model, key encoding, Linux pty |
-| `crates/rf-app` | glue for apps in a native window: Vulkan with CPU fallback, input mapping |
-| `apps/vterm` | a terminal emulator on renderfi (one text node per row, spans per color run) |
-| `crates/fatmap-sys` | builds vendored fatmap with the system C compiler |
-| `crates/renderfi` | Rust API: frame loop, CSS-style declarations, headless rendering |
-| `crates/rf-capi` | C ABI (`librenderfi_c`), signatures checked against the spec at compile time |
-| `third_party/fatmap` | fatmap (the CPU renderer), cloned by `scripts/bootstrap.sh` at the commit in `third_party/fatmap.lock` |
+## Getting started
 
-There are no third-party Rust crates in the dependency graph.
+renderfi is not on crates.io yet. Clone the repository, then fetch the CPU
+renderer (fatmap) once:
 
-## App pixels and 3D views
+```sh
+sh scripts/bootstrap.sh       # Windows: scripts\bootstrap.cmd or scripts\bootstrap.ps1
+cargo test --workspace
+```
 
-`<image src="name" fit="contain"/>` shows pixels the app sets with
-`Ui::set_image(name, w, h, pixels)` (C: `rfSetImage`). Updating an image of
-the same size only repaints: a 3D view can send a new frame every frame.
-`rf_render::soft3d::Soft3d` renders lit meshes on the CPU (fatmap's fm3d) for
-such a view; GPU 3D views will use the same node.
+Run the demo apps (each opens a window; `RF_RENDERER=cpu` forces the CPU
+renderer):
 
-## Image files
+```sh
+cargo run --release -p showcase    # every CSS animation, transition and effect, with its CSS to edit live
+cargo run --release -p effects     # the effects gallery: glass, blend modes, masks, 3D, morphing
+cargo run --release -p skins       # every widget in every skin
+cargo run --release -p modeler     # a 3D modeler: docking, outliner, properties, timeline, 3D views
+cargo run --release -p code        # a code editor that opens a folder, with language servers
+cargo run --release -p vterm       # a terminal emulator running your shell
+cargo run --release -p nodegraph   # a node graph editor
+```
 
-`Ui::load_image(name, bytes)` and `Ui::load_image_file(name, path)` decode
-an image file and show it in `<image src="name"/>` (C: `rfLoadImage`).
-`load_image_async` / `load_image_file_async` decode on worker threads; the
-image appears at the next `update`. Errors are returned and also reported by
-`take_warnings`.
+Without a window:
 
-The decoders are in `rf-image` (no dependencies): PNG, JPEG (baseline,
-progressive, lossless), BMP, ICO, TGA, QOI, PSD, HDR and DDS. Each format is
-a `DecoderProvider`; apps add their own with
-`ui.decoders_mut().add_decoder_first(...)`. A 4000 x 3000 JPEG decodes in
-about 55 ms (progressive: about 170 ms).
+```sh
+cargo run --release -p rf-widgets --example skins      # -> out/skins-*.png
+cargo run --release -p rf-widgets --example effects    # -> out/effects*.png
+cargo test --release -p showcase --test showcase pictures  # -> out/showcase/*.png
+cargo test --release -p modeler --bin modeler pictures -- --ignored   # -> out/modeler/*.png
+```
 
-    cargo run --release -p renderfi --example photo -- path/to/file.jpg
+The pictures in this README were made this way, with the CPU renderer.
+
+In a browser (WebGPU), see [docs/platforms/web.md](docs/platforms/web.md):
+
+```sh
+scripts/build_web.sh showcase && python3 scripts/serve_web.py out/web/showcase
+```
+
+Other languages:
+
+```sh
+scripts/build_c_example.sh                                             # C -> out/hello_c.png
+scripts/build_cpp_example.sh                                           # C++
+cargo build --release -p rf-capi && python3 examples/python/hello.py   # Python
+scripts/build_angelscript_example.sh                                   # AngelScript host (fetches AngelScript)
+cargo run -p rf-gen                                                    # regenerate the bindings from the spec
+```
+
+To use renderfi in your own app, add path dependencies; the
+[quick start](docs/guide/README.md#quick-start) lists them.
+
+![The modeler: four 3D views, an outliner, properties and a timeline, in docking panels](docs/images/modeler.webp)
 
 ## Benchmarks
 
@@ -175,17 +331,48 @@ installed), [full tables](bench/results/2026-11-27-ryzen-ai-max-395.md):
 | file to ship | 7.2 MB | 11 MB | 20 MB | (system Qt) | 287 MB |
 | start to first frame (warm) | 190 ms (33 ms *) | 243 ms (63 ms *) | 116 ms | 118 ms | 240 ms |
 
-\* with only the Radeon Vulkan driver: the installed NVIDIA driver costs
-every Vulkan app on this machine about 150 ms at start.
+\* with only the Radeon Vulkan driver: the NVIDIA driver installed on that
+machine costs every Vulkan app about 150 ms at start.
 
 Typing in a 100,000-line editor: 0.21 ms per key (egui 41 ms, Qt Quick
-47 ms, Electron 99 ms, Slint 1.9 s). Live charts are slower than egui
-and Electron (0.92 ms per frame against 0.17 and 0.30 ms).
+47 ms, Electron 99 ms, Slint 1.9 s). Moving 500 shadowed cards: 0.70 ms
+per frame (egui 1.5 ms, Electron 3.7 ms). Where renderfi is slower: live
+charts take 0.92 ms per frame (egui 0.17 ms, Electron 0.30 ms). The
+results file lists the known limits of these numbers.
+
+## Status
+
+renderfi is **pre-1.0** and not released. The APIs, the C ABI and the
+markup still change without notice. It is built in the open, with
+detailed notes on what works and what does not:
+
+- Linux is the main platform. Windows and macOS run the demo apps; parts
+  that are newer were only type-checked there.
+- The web build runs with a real WebGPU in tests but has not been opened
+  in a browser yet.
+- Planned next: screen reader bridges for Windows and macOS, more of the
+  text stack (Indic scripts, variable fonts), a rich text editor,
+  packaging, iOS and Android, and more script languages after AngelScript.
+
+The full list is in [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Documentation
+
+| Document | What |
+|---|---|
+| [Developer guide](docs/guide/README.md) | markup, CSS, widgets, the app loop, a cookbook; every example is tested |
+| [Porting from the web](docs/guide/porting-from-the-web.md) | what carries over from HTML and CSS, and what is different |
+| [CSS reference](docs/guide/css.md) | every property and selector |
+| [C and other languages](docs/guide/c-and-bindings.md) | the C API, C++, Python, Swift and the binding rules |
+| [Scripting](docs/guide/scripting.md) | AngelScript: plugins, hot reload, the generated bindings |
+| [Inspecting a running app](docs/guide/inspecting.md) | the inspector, the protocol, and how an AI agent drives an app |
+| [Slim builds](docs/guide/slim-builds.md) | Cargo features and sizes |
+| [Security](docs/security.md) | the sandbox for markup that is not trusted, signed bundles |
+| [Platforms](docs/platforms/) | Windows, macOS, the web |
+| [Design](docs/DESIGN.md) | the architecture and the decisions |
+| [Roadmap](docs/ROADMAP.md) | what is done, in progress and planned |
 
 ## License
 
-MIT. Bundled Noto fonts: SIL OFL 1.1 (`assets/fonts/OFL.txt`).
-
-## Roadmap
-
-See [docs/ROADMAP.md](docs/ROADMAP.md) for the backlog and [docs/scripting.md](docs/scripting.md) for the scripting plan.
+MIT. The bundled Noto fonts are under the SIL Open Font License 1.1
+(`assets/fonts/OFL.txt`).

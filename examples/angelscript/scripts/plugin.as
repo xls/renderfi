@@ -42,7 +42,9 @@ void load() {
             // no editor dock: show the panel in the host's main box
             ui.appendChild(ui.getNodeById("host-main"), panel);
         } else {
-            ui.dockMovePanel(panel, area, RF_DOCK_ZONE_CENTER);
+            // a new area under the editor's properties: added next to what
+            // is there (RF_DOCK_ZONE_CENTER would add a tab and show it in front)
+            ui.dockMovePanel(panel, area, RF_DOCK_ZONE_BOTTOM);
         }
     }
     // the menu item, in the editor's View menu

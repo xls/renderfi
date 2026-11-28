@@ -38,7 +38,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO 1
   RF_STRUCTURE_TYPE_TYPE_INFO 2
   RF_STRUCTURE_TYPE_PROPERTY_INFO 3
-  RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO 4
+  RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO 4
   RF_STRUCTURE_TYPE_TYPE_CREATE_INFO 5
   RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO 6
   RF_STRUCTURE_TYPE_INPUT_EVENT 7
@@ -75,6 +75,8 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_UNDO_STATE 38
   RF_STRUCTURE_TYPE_GRID_EVENT 39
   RF_STRUCTURE_TYPE_GRID_COLUMN 40
+  RF_STRUCTURE_TYPE_PROPERTY_VALUE 41
+  RF_STRUCTURE_TYPE_NODE_CREATE_INFO 42
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -189,6 +191,10 @@ enum RfMode
   RF_MODE_RELEASE 0
   RF_MODE_DEBUG 1
   RF_MODE_EDITOR 2
+enum RfPreferredColorScheme
+  RF_PREFERRED_COLOR_SCHEME_SYSTEM 0
+  RF_PREFERRED_COLOR_SCHEME_LIGHT 1
+  RF_PREFERRED_COLOR_SCHEME_DARK 2
 flags RfPropertyFlags
   RF_PROPERTY_LAYOUT_BIT 1
   RF_PROPERTY_PAINT_BIT 2
@@ -515,14 +521,25 @@ struct RfPropertyInfo size=128 align=8
   enumValueCount offset=104 size=4
   doc offset=112 size=8
   category offset=120 size=4
-struct RfRenderToPngInfo size=48 align=8
+enum RfImageFormat
+  RF_IMAGE_FORMAT_AUTO 0
+  RF_IMAGE_FORMAT_PNG 1
+  RF_IMAGE_FORMAT_JPEG 2
+  RF_IMAGE_FORMAT_BMP 3
+  RF_IMAGE_FORMAT_RAW_RGBA8 4
+struct RfRenderToImageInfo size=72 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
-  path offset=16 size=8
-  pathLength offset=24 size=8
-  width offset=32 size=4
-  height offset=36 size=4
-  scale offset=40 size=4
+  format offset=16 size=4
+  quality offset=20 size=4
+  path offset=24 size=8
+  pathLength offset=32 size=8
+  width offset=40 size=4
+  height offset=44 size=4
+  scale offset=48 size=4
+  node offset=56 size=8
+  useBackground offset=64 size=4
+  background offset=68 size=4
 fn rfGetApiVersion() -> uint32_t
 fn rfCreateContext(const RfContextCreateInfo*, RfContext*) -> RfResult
 fn rfDestroyContext(RfContext) -> void
@@ -590,13 +607,41 @@ fn rfGetTypeInfo(RfContext, RfTypeId, RfTypeInfo*) -> RfResult
 fn rfGetPropertyInfo(RfContext, RfTypeId, uint32_t, RfPropertyInfo*) -> RfResult
 fn rfBeginTransaction(RfContext) -> RfResult
 fn rfCommitTransaction(RfContext) -> RfResult
-fn rfCreateNode(RfContext, RfAtom, RfNode*) -> RfResult
+struct RfPropertyValue size=104 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  property offset=16 size=4
+  name offset=24 size=8
+  nameLength offset=32 size=8
+  value offset=40 size=64
+struct RfNodeCreateInfo size=136 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  typeName offset=16 size=8
+  typeNameLength offset=24 size=8
+  parent offset=32 size=8
+  hasInsertIndex offset=40 size=4
+  insertIndex offset=44 size=4
+  id offset=48 size=8
+  idLength offset=56 size=8
+  classes offset=64 size=8
+  classesLength offset=72 size=8
+  style offset=80 size=8
+  styleLength offset=88 size=8
+  text offset=96 size=8
+  textLength offset=104 size=8
+  pProperties offset=112 size=8
+  propertyCount offset=120 size=4
+  userData offset=128 size=8
+fn rfCreateNode(RfContext, const RfNodeCreateInfo*, RfNode*) -> RfResult
 fn rfDestroyNode(RfContext, RfNode) -> RfResult
 fn rfAppendChild(RfContext, RfNode, RfNode) -> RfResult
 fn rfInsertChild(RfContext, RfNode, uint32_t, RfNode) -> RfResult
 fn rfDetachNode(RfContext, RfNode) -> RfResult
 fn rfSetRoot(RfContext, RfNode) -> RfResult
 fn rfSetProperty(RfContext, RfNode, RfAtom, const RfValue*) -> RfResult
+fn rfSetProperties(RfContext, RfNode, const RfPropertyValue*, uint32_t) -> RfResult
+fn rfSetStyle(RfContext, RfNode, const char*, size_t) -> RfResult
 fn rfGetProperty(RfContext, RfNode, RfAtom, RfValue*) -> RfResult
 fn rfUpdate(RfContext, float, float) -> RfResult
 fn rfGetLayout(RfContext, RfNode, RfRect*) -> RfResult
@@ -693,12 +738,13 @@ fn rfSetPartProperty(RfContext, RfNode, const char*, size_t, const char*, size_t
 fn rfSetDebugOverlay(RfContext, RfBool32) -> RfResult
 fn rfGetMode(RfContext, RfMode*) -> RfResult
 fn rfSetMode(RfContext, RfMode) -> RfResult
+fn rfSetPreferredColorScheme(RfContext, RfPreferredColorScheme) -> RfResult
 fn rfSetSubpixelOrder(RfContext, RfSubpixelOrder) -> RfResult
 fn rfSetTextContrast(RfContext, float) -> RfResult
 fn rfSetClipboardKeys(RfContext, RfBool32) -> RfResult
 fn rfFocus(RfContext, RfNode) -> RfResult
 fn rfNextAction(RfContext, RfAction*) -> RfResult
-fn rfRenderToPng(RfContext, const RfRenderToPngInfo*) -> RfResult
+fn rfRenderToImage(RfContext, const RfRenderToImageInfo*, const uint8_t**, size_t*) -> RfResult
 fn rfTraceSetEnabled(uint32_t) -> void
 fn rfTraceName(const char*, size_t) -> uint32_t
 fn rfTraceBegin(uint32_t) -> void
@@ -755,6 +801,7 @@ enum RfCommandType
   RF_COMMAND_DETACH_NODE 4
   RF_COMMAND_SET_ROOT 5
   RF_COMMAND_SET_PROPERTY 6
+  RF_COMMAND_SET_STYLE 7
 struct RfCommand size=120 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -916,6 +963,18 @@ callback RfFrameFn(void*, RfApp) -> RfBool32
 fn rfCreateApp(const RfAppCreateInfo*, RfApp*) -> RfResult
 fn rfDestroyApp(RfApp) -> void
 fn rfEnableWidgets(RfContext) -> RfResult
+enum RfSkin
+  RF_SKIN_DEFAULT 0
+  RF_SKIN_HARBOR 1
+  RF_SKIN_MONO 2
+  RF_SKIN_SLATE 3
+  RF_SKIN_PLATFORM 4
+enum RfColorScheme
+  RF_COLOR_SCHEME_DARK 0
+  RF_COLOR_SCHEME_LIGHT 1
+fn rfSetSkin(RfContext, RfSkin) -> RfResult
+fn rfSetSkinCss(RfContext, const char*, size_t) -> RfResult
+fn rfSetColorScheme(RfContext, RfColorScheme) -> RfResult
 fn rfDataGridSetColumnTemplate(RfContext, RfNode, uint32_t, const char*, size_t, const char*, size_t) -> RfResult
 enum RfTreeEventType
   RF_TREE_EVENT_NONE 0

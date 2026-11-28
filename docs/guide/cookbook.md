@@ -1406,7 +1406,7 @@ pub fn write_test_png(path: &Path) {
             pixels[(y * stride + x) as usize] = 0xFF00_0000 | (r << 16) | (g << 8) | 160;
         }
     }
-    surface.write_png(path).unwrap();
+    surface.save(path).unwrap();
 }
 
 /// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, GIF, WebP, TIFF, BMP, ICO,
@@ -1469,7 +1469,7 @@ impl DecoderProvider for RfpxDecoder {
 
 /// Decoders are tried in order: put yours before the built-in ones to replace a format.
 pub fn add_rfpx(ui: &mut Ui) {
-    ui.decoders_mut().add_decoder_first(Arc::new(RfpxDecoder));
+    ui.image_codecs_mut().add_decoder_first(Arc::new(RfpxDecoder));
 }
 ```
 
@@ -1700,7 +1700,7 @@ pub fn counter_test() {
 }
 ```
 
-Also useful in tests: `ui.set_time(0.0)` (a fixed clock), `ui.render_to_png(...)`, and `assert!(ui.take_warnings().is_empty())`. For whole apps, [rf-testkit](testing.md) finds elements by role, text or selector, clicks and types like a user, waits, and compares screenshots.
+Also useful in tests: `ui.set_time(0.0)` (a fixed clock), `ui.render_to_image(...)`, and `assert!(ui.take_warnings().is_empty())`. For whole apps, [rf-testkit](testing.md) finds elements by role, text or selector, clicks and types like a user, waits, and compares screenshots.
 
 ### A window app
 

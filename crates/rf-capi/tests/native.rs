@@ -35,6 +35,13 @@ fn float_value(v: f64) -> RfValue {
     RfValue { r#type: RF_VALUE_TYPE_FLOAT, unit: 0, integer: 0, number: [v, 0.0, 0.0, 0.0], string: std::ptr::null(), stringLength: 0 }
 }
 
+/// A node of the type `name` (rfCreateNode with only the type).
+unsafe fn make_node(ctx: RfContext, name: &str, pNode: *mut RfNode) -> RfResult {
+    let mut ci: RfNodeCreateInfo = unsafe { std::mem::zeroed() };
+    (ci.sType, ci.typeName, ci.typeNameLength) = (RF_STRUCTURE_TYPE_NODE_CREATE_INFO, name.as_ptr() as *const std::ffi::c_char, name.len());
+    unsafe { rfCreateNode(ctx, &ci, pNode) }
+}
+
 unsafe fn log<'a>(m: *mut c_void) -> (&'a mut Meter, &'a mut Log) {
     let m = unsafe { &mut *(m as *mut Meter) };
     let l = unsafe { &mut *m.log };
@@ -275,9 +282,9 @@ fn a_c_widget_measures_paints_and_handles_input() {
         assert!(dump.contains("meter #m [10 10 200x30]"), "{dump}");
         let dir = std::env::temp_dir().join("renderfi-capi-native-test.png");
         let path = dir.to_str().unwrap();
-        let png = RfRenderToPngInfo { sType: RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, pNext: std::ptr::null(), path: path.as_ptr() as *const c_char, pathLength: path.len(), width: 400, height: 200, scale: 1.0 };
-        assert_eq!(rfRenderToPng(ctx, &png), RF_SUCCESS);
-        assert_eq!(rfRenderToPng(ctx, &png), RF_SUCCESS);
+        let png = RfRenderToImageInfo { sType: RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO, path: path.as_ptr() as *const c_char, pathLength: path.len(), width: 400, height: 200, ..std::mem::zeroed() };
+        assert_eq!(rfRenderToImage(ctx, &png, std::ptr::null_mut(), std::ptr::null_mut()), RF_SUCCESS);
+        assert_eq!(rfRenderToImage(ctx, &png, std::ptr::null_mut(), std::ptr::null_mut()), RF_SUCCESS);
         let _ = std::fs::remove_file(&dir);
         let paints = |l: &Log| l.lines.iter().filter(|x| x.starts_with("paint")).count();
         assert_eq!(paints(&l), 1, "{:?}", l.lines);
@@ -312,7 +319,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
         // the property the widget set is on the node; one more paint
         assert_eq!(rfUpdate(ctx, 400.0, 200.0), RF_SUCCESS);
         let mut v = float_value(0.0);
-        assert_eq!(rfRenderToPng(ctx, &png), RF_SUCCESS);
+        assert_eq!(rfRenderToImage(ctx, &png, std::ptr::null_mut(), std::ptr::null_mut()), RF_SUCCESS);
         let _ = std::fs::remove_file(&dir);
         assert_eq!(paints(&l), 1);
 
@@ -352,7 +359,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
         assert_eq!(rfUpdate(ctx, 400.0, 200.0), RF_SUCCESS);
         assert_eq!(l.live, 0);
         let mut again: RfNode = 0;
-        assert_eq!(rfCreateNode(ctx, atom(ctx, "meter"), &mut again), RF_SUCCESS);
+        assert_eq!(make_node(ctx, "meter", &mut again), RF_SUCCESS);
         assert_eq!(rfAppendChild(ctx, root, again), RF_SUCCESS);
         assert_eq!(rfUpdate(ctx, 400.0, 200.0), RF_SUCCESS);
         assert_eq!(l.live, 1);
@@ -528,11 +535,11 @@ fn a_c_widget_describes_its_parts_and_takes_changes() {
         assert_eq!(rfSetRoot(ctx, root), RF_SUCCESS);
         let dir = std::env::temp_dir().join("renderfi-capi-parts-test.png");
         let path = dir.to_str().unwrap();
-        let png = RfRenderToPngInfo { sType: RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, pNext: std::ptr::null(), path: path.as_ptr() as *const c_char, pathLength: path.len(), width: 400, height: 200, scale: 1.0 };
+        let png = RfRenderToImageInfo { sType: RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO, path: path.as_ptr() as *const c_char, pathLength: path.len(), width: 400, height: 200, ..std::mem::zeroed() };
         // no tool asks: frames never call inspect
         for _ in 0..5 {
             assert_eq!(rfUpdate(ctx, 400.0, 200.0), RF_SUCCESS);
-            assert_eq!(rfRenderToPng(ctx, &png), RF_SUCCESS);
+            assert_eq!(rfRenderToImage(ctx, &png, std::ptr::null_mut(), std::ptr::null_mut()), RF_SUCCESS);
         }
         let _ = std::fs::remove_file(&dir);
         assert!(state.lines.is_empty(), "{:?}", state.lines);

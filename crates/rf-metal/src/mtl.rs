@@ -147,7 +147,19 @@ pub struct Gpu {
     pub name: String,
 }
 
+/// What the Metal device says it has allocated for this process
+/// (`currentAllocatedSize`): buffers, textures, render targets.
+static ALLOCATED: rf_util::mem::Counter = rf_util::mem::Counter::new("gpu/metal/device allocated");
+static DEVICE: std::sync::Mutex<Option<rf_util::mem::Gauge>> = std::sync::Mutex::new(None);
+
 impl Gpu {
+    /// Set the memory counter from the device (once someone looks at memory).
+    pub fn report_memory(&self) {
+        let bytes = unsafe { msg![usize: self.device.id(), "currentAllocatedSize"] };
+        let mut gauge = DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        gauge.get_or_insert_with(|| rf_util::mem::Gauge::new(&ALLOCATED)).set(bytes, 1);
+    }
+
     /// The system's default GPU and a command queue. Needs no window.
     pub fn new() -> Result<Gpu, Error> {
         unsafe {

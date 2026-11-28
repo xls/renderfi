@@ -43,9 +43,18 @@ do {
     }
     let list = try ui.getNodeById("list")
     for title in ["one", "two", "three"] {
-        let node = try ui.createNode(ui.atom("text"))
-        try ui.set(node, "text", title)
-        try ui.appendChild(list, node)
+        // one call makes the node with its parent and text (RfNodeCreateInfo also has id, classes, CSS and properties)
+        let node = try "text".withCString { type in
+            try title.withCString { text in
+                var ci = RfNodeCreateInfo() // createNode sets sType
+                ci.typeName = type
+                ci.typeNameLength = 4
+                ci.parent = list.handle
+                ci.text = text
+                ci.textLength = title.utf8.count
+                return try ui.createNode(ci)
+            }
+        }
         try ui.setNodeUserData(node, Unmanaged.passRetained(Row(title)).toOpaque())
     }
 
@@ -55,6 +64,12 @@ do {
         let row = try ui.getNodeUserData(node).map { Unmanaged<Row>.fromOpaque($0).takeUnretainedValue() }
         print("\(try ui.getText(node)) at y \(try ui.getNodeBox(node).borderBox.y), row object: \(row?.title ?? "none")")
     }
+
+    // a picture without a window: the struct's init takes keyword arguments
+    // with defaults, sets sType, and copies the path for the call
+    try ui.renderToImage(RenderToImageInfo(path: "out/swift_demo.png", width: 480, height: 360))
+    let jpeg = try ui.renderToImage(RenderToImageInfo(format: .jpeg, quality: 85, width: 480, height: 360))
+    print("wrote out/swift_demo.png and a JPEG of \(jpeg.count) bytes in memory")
 
     let window = try app.window(ui, title: "renderfi from Swift", width: 480, height: 360)
     print("window open, drawn by the \(try window.getState().gpu != 0 ? "GPU" : "CPU")")

@@ -203,9 +203,15 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A tag or attribute name. One `:` may join two parts (`mylib:card`,
+    /// `xlink:href`): packages name their types that way.
     fn read_name(&mut self) -> String {
         let rest = self.c.rest();
-        let end = rest.find(|c: char| !is_name_char(c)).unwrap_or(rest.len());
+        let mut end = rest.find(|c: char| !is_name_char(c)).unwrap_or(rest.len());
+        if rest[end..].starts_with(':') && end > 0 && rest[end + 1..].starts_with(is_name_start) {
+            let more = &rest[end + 1..];
+            end += 1 + more.find(|c: char| !is_name_char(c)).unwrap_or(more.len());
+        }
         self.c.advance_to(self.c.i + end);
         rest[..end].to_ascii_lowercase()
     }

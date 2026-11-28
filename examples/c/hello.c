@@ -20,19 +20,26 @@ static RfResult set(RfContext ctx, RfNode n, const char* prop, const char* value
     return rfSetProperty(ctx, n, atom(ctx, prop), &v);
 }
 
+/* One call makes a node with its parent, CSS and text (RfNodeCreateInfo has more: id, classes, properties).
+   Everything is checked first: when a part is bad, no node is made. */
+static RfResult make(RfContext ctx, RfNode parent, const char* type, const char* css, const char* text, RfNode* out) {
+    RfNodeCreateInfo ci; memset(&ci, 0, sizeof ci);
+    ci.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO;
+    ci.typeName = type; ci.typeNameLength = strlen(type);
+    ci.parent = parent;
+    ci.style = css; ci.styleLength = css ? strlen(css) : 0;
+    ci.text = text; ci.textLength = text ? strlen(text) : 0;
+    return rfCreateNode(ctx, &ci, out);
+}
+
 typedef struct { RfContext ctx; RfNode parent; } Job;
 
 /* Runs on another thread: changes are queued and applied at the next rfUpdate. */
 static void* worker(void* p) {
     Job* job = (Job*)p;
     RfNode n;
-    rfBeginTransaction(job->ctx);
-    rfCreateNode(job->ctx, atom(job->ctx, "text"), &n);
-    set(job->ctx, n, "text", "Added from a worker thread (queued, applied atomically)");
-    set(job->ctx, n, "color", "#ffa040");
-    rfAppendChild(job->ctx, job->parent, n);
-    RfResult r = rfCommitTransaction(job->ctx);
-    printf("worker commit: %s\n", r == RF_QUEUED ? "RF_QUEUED" : "unexpected");
+    RfResult r = make(job->ctx, job->parent, "text", "color: #ffa040", "Added from a worker thread (queued, applied atomically)", &n);
+    printf("worker create: %s\n", r == RF_QUEUED ? "RF_QUEUED" : "unexpected");
     return NULL;
 }
 
@@ -42,10 +49,9 @@ typedef struct { RfContext ctx; RfNode parent; RfNode made; RfResult known, unkn
    sees the types registered so far. Registering is for the owner thread. */
 static void* knob_worker(void* p) {
     TypeJob* job = (TypeJob*)p;
-    job->known = rfCreateNode(job->ctx, atom(job->ctx, "knob"), &job->made);
-    rfAppendChild(job->ctx, job->parent, job->made);
+    job->known = make(job->ctx, job->parent, "knob", NULL, NULL, &job->made);
     RfNode none;
-    job->unknown = rfCreateNode(job->ctx, atom(job->ctx, "no-such-type"), &none);
+    job->unknown = make(job->ctx, 0, "no-such-type", NULL, NULL, &none);
     RfTypeCreateInfo tci;
     memset(&tci, 0, sizeof tci);
     tci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
@@ -76,19 +82,9 @@ int main(void) {
     }
 
     RfNode root, title, body;
-    CHECK(rfCreateNode(ctx, atom(ctx, "box"), &root));
-    CHECK(set(ctx, root, "flex-direction", "column"));
-    CHECK(set(ctx, root, "padding", "24"));
-    CHECK(set(ctx, root, "gap", "12"));
-    CHECK(set(ctx, root, "background-color", "#1d1f23"));
-    CHECK(rfCreateNode(ctx, atom(ctx, "text"), &title));
-    CHECK(set(ctx, title, "text", "Hello from C"));
-    CHECK(set(ctx, title, "font-size", "28"));
-    CHECK(set(ctx, title, "font-weight", "bold"));
-    CHECK(rfAppendChild(ctx, root, title));
-    CHECK(rfCreateNode(ctx, atom(ctx, "text"), &body));
-    CHECK(set(ctx, body, "text", "Every declaration this program uses was generated from spec/renderfi.rfspec."));
-    CHECK(rfAppendChild(ctx, root, body));
+    CHECK(make(ctx, 0, "box", "flex-direction: column; padding: 24; gap: 12; background-color: #1d1f23", NULL, &root));
+    CHECK(make(ctx, root, "text", "font-size: 28; font-weight: bold", "Hello from C", &title));
+    CHECK(make(ctx, root, "text", NULL, "Every declaration this program uses was generated from spec/renderfi.rfspec.", &body));
     CHECK(rfSetRoot(ctx, root));
 
     /* errors are values, not crashes */
@@ -140,9 +136,20 @@ int main(void) {
     if (rfResizeTarget(ctx, "nope", 4, 8, 8) != RF_ERROR_INVALID_ARGUMENT) return 1;
 
     const char* out = "out/hello_c.png";
-    RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, out, strlen(out), 640, 300, 1.0f };
-    CHECK(rfRenderToPng(ctx, &ri));
+    /* the format comes from the extension; fields left out are 0 (scale 1, quality 90) */
+    RfRenderToImageInfo ri = { .sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO, .path = out, .pathLength = strlen(out), .width = 640, .height = 300 };
+    CHECK(rfRenderToImage(ctx, &ri, NULL, NULL));
     printf("wrote %s\n", out);
+    /* no path: the bytes come back, valid until the next rfRenderToImage */
+    RfRenderToImageInfo mem = { .sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO, .format = RF_IMAGE_FORMAT_JPEG, .quality = 80, .width = 640, .height = 300 };
+    const uint8_t* bytes = NULL;
+    size_t size = 0;
+    CHECK(rfRenderToImage(ctx, &mem, &bytes, &size));
+    printf("a JPEG of %zu bytes in memory\n", size);
+    if (size < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) {
+        fprintf(stderr, "not a JPEG\n");
+        return 1;
+    }
     CHECK(rfDestroyTarget(ctx, "thumb", 5));
 
     /* A widget type of our own, usable in markup by name: a "knob" with a

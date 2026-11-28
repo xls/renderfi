@@ -4,7 +4,7 @@
 //! on the worker threads and shown by `update` when they are due.
 //!
 //! Decoding goes through an [`rf_image::Registry`], so an app can add its
-//! own decoders (`ui.decoders_mut().add_decoder_first(...)`). Errors never
+//! own decoders (`ui.image_codecs_mut().add_decoder_first(...)`). Errors never
 //! panic: they are returned and also reported by `take_warnings`.
 //!
 //! Async decodes wait in a queue with priorities (`pool::Queue`); the
@@ -443,14 +443,15 @@ impl Ui {
         self.loader.players.get(name).map_or(1, |p| if p.cache.is_some() { p.frames } else { AHEAD + 1 })
     }
 
-    /// The image decoders. The built-in ones are there by default.
-    pub fn decoders(&self) -> &Registry {
+    /// The image decoders (loading pictures) and encoders
+    /// ([`Ui::render_to_image`]). The built-in ones are there by default.
+    pub fn image_codecs(&self) -> &Registry {
         &self.loader.registry
     }
 
-    /// Add or replace decoders, for example a faster JPEG decoder:
-    /// `ui.decoders_mut().add_decoder_first(Arc::new(MyJpeg))`.
-    pub fn decoders_mut(&mut self) -> &mut Registry {
+    /// Add or replace decoders and encoders, for example a faster JPEG
+    /// decoder: `ui.image_codecs_mut().add_decoder_first(Arc::new(MyJpeg))`.
+    pub fn image_codecs_mut(&mut self) -> &mut Registry {
         &mut self.loader.registry
     }
 
@@ -672,7 +673,7 @@ mod tests {
         ui.set_root(root).unwrap();
         let s = ui.render(50, 40, 1.0);
         let path = std::env::temp_dir().join(format!("renderfi-png-{}.png", std::process::id()));
-        s.write_png(&path).unwrap();
+        s.save(&path).unwrap();
         ui.load_image_file("shot", &path).unwrap();
         std::fs::remove_file(&path).ok();
         let img = ui.images.get("shot").unwrap();
@@ -844,7 +845,7 @@ mod tests {
             }
         }
         let mut ui = Ui::with_threads(1);
-        ui.decoders_mut().add_decoder_first(std::sync::Arc::new(Fake));
+        ui.image_codecs_mut().add_decoder_first(std::sync::Arc::new(Fake));
         ui.load_image("x", b"FAKE data").unwrap();
         assert_eq!(ui.images["x"].pixels, vec![0xFFAB_CDEF; 2]);
     }

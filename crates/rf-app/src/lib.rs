@@ -26,7 +26,7 @@
 //! - [`AppOptions`]: the render thread (`render_thread`, `RF_RENDER_THREAD`;
 //!   see [`render_thread`]) and the present mode of a window.
 //! - `RF_SHOW_FPS=1`: a small frame rate line in every window.
-//! - [`encode_png`]: pixels to a PNG file in memory (to copy images).
+//! - [`encode_image`]: pixels to an image file in memory (to copy images).
 //! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
@@ -345,9 +345,7 @@ impl<U: WindowUi> AppWindow<U> {
     }
 
     fn assemble(platform: &pf::Platform, window: pf::Window, renderer: Renderer, desc: &pf::WindowDesc, mut ui: U) -> AppWindow<U> {
-        let look = platform.appearance();
-        ui.ui_mut().set_reduced_motion(look.reduced_motion);
-        ui.ui_mut().set_jump_to_click(look.scroll_jump);
+        apply_appearance(ui.ui_mut(), &platform.appearance());
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
         AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default }
     }
@@ -1467,19 +1465,19 @@ pub fn start_drag_out(ui: &mut Ui, window: &mut pf::Window, data: pf::MimeData, 
     ui.input(Input::PointerCancel)
 }
 
-/// A PNG file of premultiplied 0xAARRGGBB pixels (`width * height`, rows
-/// top to bottom), for `MimeData::with_png` (`Surface::png_bytes` makes
-/// it). Decode PNGs with `renderfi::rf_image::decode`.
-pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Vec<u8>> {
-    if width == 0 || height == 0 || pixels.len() < width as usize * height as usize {
-        return Err(std::io::Error::other("encode_png: the pixels do not fill the size"));
+/// An image file in memory of premultiplied 0xAARRGGBB pixels (`width *
+/// height`, rows top to bottom), in `format` (`Auto`: PNG), for example for
+/// `MimeData::with_png`. Decode files with `renderfi::rf_image::decode`.
+pub fn encode_image(pixels: &[u32], width: u32, height: u32, format: renderfi::rf_image::ImageFormat) -> std::io::Result<Vec<u8>> {
+    use renderfi::rf_image::{EncodeOptions, ImageBuf, Registry};
+    let n = width as usize * height as usize;
+    if pixels.len() < n {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "encode_image: the pixels do not fill the size"));
     }
-    let mut s = Surface::new(width, height);
-    let (dst, stride) = s.pixels_mut();
-    for (row, src) in pixels.chunks_exact(width as usize).take(height as usize).enumerate() {
-        dst[row * stride as usize..][..width as usize].copy_from_slice(src);
-    }
-    s.png_bytes()
+    let image = ImageBuf::new(width, height, pixels[..n].to_vec())?;
+    let mut out = Vec::new();
+    Registry::standard().encoder_for(format, None)?.encode(&image, &EncodeOptions::default(), &mut out)?;
+    Ok(out)
 }
 
 #[cfg(feature = "tools")]
@@ -1565,6 +1563,17 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
 /// on the screen (X11), so screen readers get screen coordinates. Call it
 /// after each turn of the loop; it costs nothing while no screen reader
 /// runs.
+/// Give the UI the system's look: reduced motion, the scroll bar setting,
+/// dark mode (`@media (prefers-color-scheme: dark)`) and high contrast
+/// (`@media (prefers-contrast: more)`). `AppWindow` does it when it
+/// opens; call it again when `Platform::appearance` changes.
+pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
+    ui.set_reduced_motion(look.reduced_motion);
+    ui.set_jump_to_click(look.scroll_jump);
+    ui.set_system_color_scheme(if look.dark { renderfi::ColorScheme::Dark } else { renderfi::ColorScheme::Light });
+    ui.set_contrast(if look.high_contrast { renderfi::Contrast::More } else { renderfi::Contrast::NoPreference });
+}
+
 pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
     if access.is_active() {
         access.set_geometry(window.screen_position(), window.scale());
@@ -1725,12 +1734,12 @@ mod tests {
     #[test]
     fn png_round_trip() {
         let pixels = [0xffff_0000, 0xff00_ff00, 0x8000_0080, 0x0000_0000, 0xff00_00ff, 0xffff_ffff];
-        let png = encode_png(&pixels, 3, 2).unwrap();
+        let png = encode_image(&pixels, 3, 2, renderfi::rf_image::ImageFormat::Png).unwrap();
         assert_eq!(&png[1..4], b"PNG");
         let img = renderfi::rf_image::decode(&png).unwrap();
         assert_eq!((img.width(), img.height()), (3, 2));
         assert_eq!(img.pixels(), pixels);
-        assert!(encode_png(&pixels, 4, 2).is_err());
+        assert!(encode_image(&pixels, 4, 2, renderfi::rf_image::ImageFormat::Png).is_err());
     }
 
     #[test]

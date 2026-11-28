@@ -61,6 +61,12 @@ impl Interner {
         self.names.get(a.0 as usize)
     }
 
+    /// About the bytes the table holds: the texts and both indexes.
+    pub fn heap_bytes(&self) -> usize {
+        let texts: usize = self.names.iter().map(|n| n.len() + 2 * size_of::<usize>()).sum();
+        texts + rf_util::mem::vec_bytes(&self.names) + rf_util::mem::map_bytes(&self.map)
+    }
+
     pub fn len(&self) -> usize {
         self.names.len()
     }

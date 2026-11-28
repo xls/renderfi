@@ -340,6 +340,23 @@ pub(crate) fn normalize(text: &str) -> std::borrow::Cow<'_, str> {
 }
 
 impl Doc {
+    /// For memory reports: about the bytes of the text, the undo history,
+    /// the selections and what the language services gave.
+    pub fn heap_bytes(&self) -> usize {
+        use renderfi::mem::vec_bytes;
+        let step = |s: &Step| {
+            size_of::<Step>() + vec_bytes(&s.before) + vec_bytes(&s.after) + s.groups.iter().map(|g| vec_bytes(g) + g.iter().map(|r| r.removed.capacity() + r.inserted.capacity()).sum::<usize>()).sum::<usize>()
+        };
+        self.buf.len()
+            + self.undo.iter().chain(&self.redo).map(step).sum::<usize>()
+            + vec_bytes(&self.sels)
+            + vec_bytes(&self.diagnostics)
+            + vec_bytes(&self.markers)
+            + vec_bytes(&self.semantic)
+            + vec_bytes(&self.hints)
+            + vec_bytes(&self.changes)
+    }
+
     pub fn new(text: &str) -> Doc {
         let buf = TextBuffer::new(&normalize(text));
         Doc {

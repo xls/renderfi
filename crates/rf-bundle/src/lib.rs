@@ -26,7 +26,7 @@
 //! A signed archive has a 72 byte trailer after the data (see [`sign`]):
 //! an app that embeds a public key loads it with [`Bundle::from_signed_rfb`].
 
-pub mod deflate;
+pub use rf_image::deflate;
 pub mod ed25519;
 pub mod sha512;
 pub mod sign;

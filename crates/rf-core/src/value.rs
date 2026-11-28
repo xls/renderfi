@@ -28,6 +28,15 @@ pub enum LengthUnit {
     Ch,
     /// The height of an `x`: taken as half an em.
     Ex,
+    /// Percent of the nearest container's width, height, inline size,
+    /// block size, smaller side, larger side (`cqw`, `cqh`, `cqi`, `cqb`,
+    /// `cqmin`, `cqmax`). Without a container: of the window.
+    Cqw,
+    Cqh,
+    Cqi,
+    Cqb,
+    Cqmin,
+    Cqmax,
     /// A math expression (`calc()` with other units, `min()`, `max()`,
     /// `clamp()`): `value` is its number in the expression table.
     Expr,
@@ -106,6 +115,12 @@ impl fmt::Display for Length {
             LengthUnit::Vmax => write!(f, "{}vmax", self.value),
             LengthUnit::Ch => write!(f, "{}ch", self.value),
             LengthUnit::Ex => write!(f, "{}ex", self.value),
+            LengthUnit::Cqw => write!(f, "{}cqw", self.value),
+            LengthUnit::Cqh => write!(f, "{}cqh", self.value),
+            LengthUnit::Cqi => write!(f, "{}cqi", self.value),
+            LengthUnit::Cqb => write!(f, "{}cqb", self.value),
+            LengthUnit::Cqmin => write!(f, "{}cqmin", self.value),
+            LengthUnit::Cqmax => write!(f, "{}cqmax", self.value),
             LengthUnit::MinContent => write!(f, "min-content"),
             LengthUnit::MaxContent => write!(f, "max-content"),
             LengthUnit::FitContent => write!(f, "fit-content"),

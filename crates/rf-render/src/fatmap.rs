@@ -1,5 +1,6 @@
 //! fatmap backend: the display list on the CPU, multithreaded and deterministic.
 
+use rf_util::mem;
 use crate::damage::{DamageTracker, Hash128, Item, PixelRect, TextBounds, View};
 use crate::effect::{self, BlendMode, FilterOp, Layer, Matrix3d};
 use crate::effect_cpu::{self, Edge, Pixels};
@@ -9,8 +10,6 @@ use crate::{Cmd, DisplayList, Fill, FillRule, GlyphInstance, LineCap, LineJoin, 
 use fatmap_sys as fm;
 use rf_text::{FontCollection, OutlineSink};
 use std::collections::HashMap;
-use std::ffi::CString;
-use std::path::Path;
 
 /// An owned ARGB32 (premultiplied) pixel buffer.
 pub struct Surface {
@@ -111,26 +110,6 @@ impl Surface {
     /// FNV-1a over the pixels: a cheap fingerprint for golden tests.
     pub fn hash(&self) -> u64 {
         crate::hash_rows(self.rows())
-    }
-    pub fn write_png(&self, path: &Path) -> std::io::Result<()> {
-        let c = CString::new(path.to_string_lossy().as_bytes())
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
-        if unsafe { fm::fm_surface_write_png(self.raw, c.as_ptr()) } == 1 {
-            Ok(())
-        } else {
-            Err(std::io::Error::other("fm_surface_write_png failed"))
-        }
-    }
-
-    /// The surface as the bytes of a PNG file. fatmap writes PNG files, so
-    /// this goes through a file in the temp directory.
-    pub fn png_bytes(&self) -> std::io::Result<Vec<u8>> {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let path = std::env::temp_dir().join(format!("rf-png-{}-{}.png", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let result = self.write_png(&path).and_then(|_| std::fs::read(&path));
-        let _ = std::fs::remove_file(&path);
-        result
     }
     /// All pixels, writable (premultiplied 0xAARRGGBB), and the row stride in
     /// pixels. GPU backends copy their read-back image into this.
@@ -248,9 +227,27 @@ pub struct FatmapRenderer {
     keep_paths: Vec<Path2D>,
     keep_images: Vec<Surface>,
     keep_paints: KeptPaints,
+    /// This renderer's share of the memory counters, made once someone
+    /// looks at memory (`rf_util::mem::watched`).
+    mem: Option<Box<CpuMemory>>,
 }
 
 unsafe impl Send for FatmapRenderer {}
+
+static GLYPH_MASKS: mem::Counter = mem::Counter::new("text/glyph masks (cpu)");
+static GLYPH_RUNS: mem::Counter = mem::Counter::new("text/glyph runs (cpu)");
+static IMAGE_COPIES: mem::Counter = mem::Counter::new("images/cpu renderer copies");
+static SHADOWS: mem::Counter = mem::Counter::new("cpu renderer/shadows");
+static PATHS: mem::Counter = mem::Counter::new("cpu renderer/paths");
+
+/// What one CPU renderer holds, as shares of the process's counters.
+struct CpuMemory {
+    masks: mem::Gauge,
+    runs: mem::Gauge,
+    images: mem::Gauge,
+    shadows: mem::Gauge,
+    paths: mem::Gauge,
+}
 
 /// The pixels of an app image as fatmap draws them.
 struct CachedImage {
@@ -393,6 +390,7 @@ impl FatmapRenderer {
             keep_paths: Vec::new(),
             keep_images: Vec::new(),
             keep_paints: KeptPaints::new(),
+            mem: None,
         }
     }
 
@@ -525,6 +523,31 @@ impl FatmapRenderer {
         rf_trace::counter!("glyphs", self.stats.glyphs);
         self.stats.cached_glyphs = self.text.len();
         self.stats.micros = t0.elapsed().as_micros();
+        if mem::watched() {
+            self.report_memory();
+        }
+    }
+
+    /// Set this renderer's shares of the memory counters (once someone
+    /// looks at memory: a few sums over its caches).
+    fn report_memory(&mut self) {
+        let m = self.mem.get_or_insert_with(|| {
+            Box::new(CpuMemory {
+                masks: mem::Gauge::new(&GLYPH_MASKS),
+                runs: mem::Gauge::new(&GLYPH_RUNS),
+                images: mem::Gauge::new(&IMAGE_COPIES),
+                shadows: mem::Gauge::new(&SHADOWS),
+                paths: mem::Gauge::new(&PATHS),
+            })
+        });
+        let ((mask_bytes, masks), (run_bytes, runs)) = self.text.memory();
+        m.masks.set(mask_bytes, masks);
+        m.runs.set(run_bytes, runs);
+        let images: usize = self.images.values().map(|i| i.surface.bytes() + i.levels.iter().map(Surface::bytes).sum::<usize>()).sum();
+        m.images.set(images, self.images.len());
+        m.shadows.set(self.shadow_bytes, self.shadows.len());
+        // (a path's points live in fatmap: counted by entry)
+        m.paths.set(mem::map_bytes(&self.paths), self.paths.len());
     }
 
     /// Draw `list` into `target`: all of it, or with `region` only what can

@@ -27,7 +27,7 @@
 //!   `slide`, `fade`, `coverflow` (the slides turn around the y axis next
 //!   to the one in front) or `cube` (the slides are the sides of a cube).
 //!   A skin or a media query can set it like any variable. The attribute
-//!   `effect` on the node wins over it. The 3D effects take the eye
+//!   `effect` (or `mode`, the same) on the node wins over it. The 3D effects take the eye
 //!   distance from CSS `perspective` on the carousel.
 //! - `arrows`, `dots`: show the arrows and the dots (both on by default).
 //! - `lazy`: how many slides on each side of the current one have a
@@ -242,9 +242,13 @@ impl Carousel {
         c
     }
 
-    /// The effect: the `effect` attribute, else the CSS variable.
+    /// The effect: the `effect` attribute (or its other name `mode`),
+    /// else the CSS variable.
     fn effect_of(cx: &WidgetCx) -> Effect {
-        let attr = cx.prop_string("effect");
+        let mut attr = cx.prop_string("effect");
+        if attr.is_empty() {
+            attr = cx.prop_string("mode");
+        }
         Effect::parse(if attr.is_empty() { cx.var("--carousel-effect").unwrap_or("") } else { &attr })
     }
 
@@ -770,6 +774,7 @@ pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
         prop("loop", Kind::Bool, false),
         prop("autoplay", Kind::Float, 0.0),
         prop("effect", Kind::String, ""),
+        prop("mode", Kind::String, ""),
         prop("arrows", Kind::Bool, true),
         prop("dots", Kind::Bool, true),
         prop("lazy", Kind::Int, 1i64),

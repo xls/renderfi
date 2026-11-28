@@ -322,6 +322,66 @@ fn an_idle_server_costs_one_load_per_turn() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The `Memory` domain over the socket: usage, snapshots, a diff, and the
+/// same numbers read back with `rf_util::mem`.
+#[test]
+fn memory_over_the_socket() {
+    let dir = temp_dir("memory");
+    let mut app = app();
+    let options = ServerOptions { app: "memory-app".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false };
+    let (_, ()) = serve_while(&mut app, options, |endpoint| {
+        let (mut c, _) = Client::connect(&endpoint).unwrap();
+        let usage = c.call("Memory.getUsage", obj(&[("text", true.into())])).unwrap();
+        let read = renderfi::mem::Usage::from_json(&usage);
+        assert!(read.total() > 0 && read.total() == usage.get("total").as_u64().unwrap());
+        let tree = read.get("nodes/tree").expect("nodes/tree");
+        assert!(tree.count >= 10, "{tree:?}");
+        assert!(usage.get("text").as_str().unwrap().starts_with("memory: "));
+        let rows = usage.get("rows").items();
+        assert!(rows.iter().any(|r| r.get("category").as_str() == Some("nodes/tree") && r.get("peak").as_u64() >= Some(tree.bytes)));
+
+        let first = c.call("Memory.snapshot", obj(&[("details", true.into())])).unwrap();
+        let id = first.get("snapshotId").as_u64().unwrap();
+        let snapshot = renderfi::mem::Snapshot::from_json(first.get("snapshot"));
+        assert!(snapshot.details.iter().any(|d| d.category == "nodes/tree" && d.key == "button" && d.count >= 3), "{:?}", snapshot.details);
+        // the panel shows: its text gets a box and a layout
+        c.call("Renderfi.click", obj(&[("selector", "#reveal".into())])).unwrap();
+        c.call("Renderfi.waitFor", obj(&[("text", "Now you see me".into())])).unwrap();
+        let second = c.call("Memory.snapshot", Json::Null).unwrap();
+        assert_eq!(second.get("snapshotId").as_u64(), Some(id + 1));
+        assert_eq!(c.call("Memory.getSnapshots", Json::Null).unwrap().get("snapshots").items().len(), 2);
+        let diff = c.call("Memory.diff", obj(&[("from", id.into()), ("to", (id + 1).into())])).unwrap();
+        let changes = diff.get("changes").items();
+        assert!(changes.iter().any(|ch| ch.get("category").as_str() == Some("text/layouts") && ch.get("count").as_f64() > Some(0.0)), "{diff}");
+        assert!(c.call("Memory.diff", obj(&[("from", 999u64.into())])).unwrap_err().contains("no snapshot 999"));
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Memory.diff` against now finds nodes the app made after the snapshot.
+#[test]
+fn memory_diff_finds_new_nodes() {
+    let mut app = app();
+    let mut agent = Agent::new("memory");
+    let call = |agent: &mut Agent, ui: &mut Ui, method: &str, params: Json| agent.call(ui, method, &params).unwrap();
+    call(&mut agent, &mut app.ui, "Memory.snapshot", Json::Null);
+    let list = app.ui.find("list").unwrap();
+    for i in 0..25 {
+        let row = app.ui.add(Some(list), "box", "height: 30").unwrap();
+        let text = app.ui.add(Some(row), "text", "").unwrap();
+        app.ui.set(text, "text", format!("added {i}")).unwrap();
+    }
+    app.frame();
+    let diff = call(&mut agent, &mut app.ui, "Memory.diff", obj(&[("limit", 5u64.into())]));
+    let changes = diff.get("changes").items();
+    assert!(changes.len() <= 5 && diff.get("more").as_u64() > Some(0), "{diff}");
+    let all = call(&mut agent, &mut app.ui, "Memory.diff", Json::Null);
+    let found = |key: &str| all.get("changes").items().iter().find(|c| c.get("category").as_str() == Some("nodes/tree") && c.get("key").as_str() == Some(key)).map(|c| c.get("count").as_f64().unwrap());
+    assert_eq!(found("text"), Some(25.0), "{all}");
+    assert_eq!(found("box"), Some(25.0));
+    assert!(diff.get("total").as_f64() > Some(0.0));
+}
+
 /// The guide's reference names every method and event the agent has.
 #[test]
 fn the_guide_lists_every_method_and_event() {

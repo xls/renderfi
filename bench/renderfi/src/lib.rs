@@ -321,7 +321,7 @@ pub fn run_headless<S: Scenario>(mut s: S, cfg: &Config) {
         report_list("work", &work);
     }
     if let Ok(path) = std::env::var("BENCH_PNG") {
-        ui.render_to_png(path.as_ref(), W as u32, H as u32, 1.0).expect("png");
+        ui.render_to_image(&path, &renderfi::ImageOptions::new(W as u32, H as u32)).expect("png");
     }
     for warning in ui.take_warnings() {
         eprintln!("warning: {warning}");

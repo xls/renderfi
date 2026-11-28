@@ -20,11 +20,29 @@ int viewportRenders = 0; // read by the test
 
 const uint NO_ITEM = 0xFFFFFFFF;
 
+// The app's own look, on top of the widgets' skin (rfEnableWidgets loads
+// the default skin; ui.setSkin(RF_SKIN_HARBOR) would pick another). The
+// colors are the skin's theme variables, so a skin or a light scheme changes
+// them too. It belongs to this plugin's owner, like everything in load().
+const string STYLE = """
+    #modeler { flex-direction: column; flex-grow: 1; background-color: var(--bg); color: var(--fg); font-size: 12 }
+    #menu { height: 26; flex-shrink: 0; padding: 0 8; gap: 2; background-color: var(--header) }
+    #menu > .brand { font-weight: bold; color: var(--accent); margin: 0 12 0 0; align-self: center }
+    #dock { flex-grow: 1 }
+    dock-panel { flex-direction: column }
+    #outliner, #props { flex-grow: 1 }
+    #viewport { flex-grow: 1; background-color: var(--bg) }
+    .statusbar { height: 22; flex-shrink: 0; flex-direction: row; align-items: center; gap: 16; padding: 0 10;
+                 background-color: var(--header); color: var(--muted) }
+""";
+
 void load() {
+    ui.setStylesheet("modeler", STYLE);
     if (ui.getNodeById("modeler").isNull()) {
         Node shell = ui.loadMarkup("""
-            <box id="modeler" style="flex-direction: column; flex-grow: 1">
+            <box id="modeler">
               <menu-bar id="menu">
+                <text class="brand">Modeler</text>
                 <menu title="Object">
                   <menu-item on-click="modeler.add">Add cube</menu-item>
                   <menu-item on-click="modeler.delete">Delete</menu-item>
@@ -34,22 +52,23 @@ void load() {
               <dock id="dock" style="flex-grow: 1">
                 <dock-split axis="row">
                   <dock-area id="area-left" size="200">
-                    <dock-panel id="outliner-panel" title="Outliner" style="flex-direction: column">
-                      <tree-view id="outliner" row-height="22" on-change="outliner.select" style="flex-grow: 1"/>
+                    <dock-panel id="outliner-panel" title="Outliner">
+                      <tree-view id="outliner" row-height="22" on-change="outliner.select"/>
                     </dock-panel>
                   </dock-area>
                   <dock-area id="area-center">
-                    <dock-panel id="viewport-panel" title="Viewport" style="flex-direction: column">
-                      <image id="viewport" src="viewport" fit="contain" style="flex-grow: 1"/>
+                    <dock-panel id="viewport-panel" title="Viewport">
+                      <image id="viewport" src="viewport" fit="contain"/>
                     </dock-panel>
                   </dock-area>
                   <dock-area id="area-right" size="260">
-                    <dock-panel id="props-panel" title="Properties" style="flex-direction: column">
-                      <property-grid id="props" schema="object" on-change="props" style="flex-grow: 1"/>
+                    <dock-panel id="props-panel" title="Properties">
+                      <property-grid id="props" schema="object" on-change="props"/>
                     </dock-panel>
                   </dock-area>
                 </dock-split>
               </dock>
+              <box class="statusbar"><text>AngelScript modeler</text></box>
             </box>""");
         ui.appendChild(ui.getNodeById("host-main"), shell);
         ui.dockAttach(ui.getNodeById("dock"));

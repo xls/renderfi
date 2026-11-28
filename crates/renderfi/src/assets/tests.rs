@@ -560,3 +560,84 @@ fn a_file_of_a_custom_scheme_stays_on_its_origin() {
     assert!(resolve(Some("https://a.example/page.rfml"), "file:///etc/passwd").is_err());
     assert!(resolve(Some("https://a.example/page.rfml"), "http://a.example/y.png").is_err(), "another scheme is another origin");
 }
+
+// ---- @font-face --------------------------------------------------------------------
+
+const BOLD: &[u8] = include_bytes!("../../../../assets/fonts/NotoSans-Bold.ttf");
+
+/// A WOFF 1 file of a font file, its tables stored without compression.
+fn woff(sfnt: &[u8]) -> Vec<u8> {
+    let u16_at = |o: usize| u16::from_be_bytes([sfnt[o], sfnt[o + 1]]) as usize;
+    let u32_at = |o: usize| u32::from_be_bytes([sfnt[o], sfnt[o + 1], sfnt[o + 2], sfnt[o + 3]]) as usize;
+    let n = u16_at(4);
+    let mut out = b"wOFF".to_vec();
+    out.extend_from_slice(&sfnt[0..4]);
+    out.extend_from_slice(&[0; 4]); // length (not read)
+    out.extend_from_slice(&(n as u16).to_be_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(&(sfnt.len() as u32).to_be_bytes());
+    out.resize(44, 0);
+    let mut data = Vec::new();
+    let start = 44 + 20 * n;
+    for t in 0..n {
+        let r = 12 + 16 * t;
+        let (off, len) = (u32_at(r + 8), u32_at(r + 12));
+        out.extend_from_slice(&sfnt[r..r + 4]);
+        out.extend_from_slice(&((start + data.len()) as u32).to_be_bytes());
+        out.extend_from_slice(&(len as u32).to_be_bytes());
+        out.extend_from_slice(&(len as u32).to_be_bytes());
+        out.extend_from_slice(&sfnt[r + 4..r + 8]);
+        data.extend_from_slice(&sfnt[off..off + len]);
+        data.resize(data.len().div_ceil(4) * 4, 0);
+    }
+    out.extend_from_slice(&data);
+    out
+}
+
+#[test]
+fn woff_files_read_as_their_font() {
+    let back = crate::fontface::woff_to_sfnt(&woff(BOLD)).unwrap();
+    let a = rf_text::Font::from_bytes(back).unwrap();
+    let b = rf_text::Font::from_bytes(BOLD.to_vec()).unwrap();
+    assert_eq!(a.glyph_count(), b.glyph_count());
+    assert_eq!(a.family_name(), b.family_name());
+    assert!(crate::fontface::woff_to_sfnt(b"wOFF\0\0").is_err());
+}
+
+#[test]
+fn font_face_gives_a_family_its_font() {
+    let woff = woff(BOLD);
+    let mut ui = ui_with(&[("fonts/b.ttf", BOLD), ("fonts/b.woff", &woff)]);
+    let css = r#"
+        @font-face { font-family: Brand; src: url(missing.woff2) format("woff2"), url(nothing.ttf), url(fonts/b.ttf) }
+        @font-face { font-family: "Web Font"; src: url(fonts/b.woff) format("woff") }
+        .a { font-family: Brand, sans } .w { font-family: 'Web Font' } .b { font-weight: bold }"#;
+    let root = ui.load_markup(&format!(r#"<box><style>{css}</style><text id="a" class="a">Hello world</text><text id="w" class="w">Hello world</text><text id="b" class="b">Hello world</text><text id="n">Hello world</text></box>"#)).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(800.0, 200.0);
+    let (a, w, b, n) = (size(&ui, "a").0, size(&ui, "w").0, size(&ui, "b").0, size(&ui, "n").0);
+    assert_eq!(a, b, "Brand is the bold font");
+    assert_eq!(w, b, "so is the WOFF font");
+    assert_ne!(n, b);
+    let warnings = ui.take_warnings().join("\n");
+    assert!(warnings.contains("WOFF2 is not supported"), "{warnings}");
+    assert!(warnings.contains("nothing.ttf"), "{warnings}");
+    // the same rules again load nothing again
+    let fonts = ui.fonts().len();
+    ui.load_markup(&format!("<box><style>{css}</style></box>")).unwrap();
+    ui.update(800.0, 200.0);
+    assert_eq!(ui.fonts().len(), fonts);
+}
+
+#[test]
+fn font_face_from_a_source_that_answers_later() {
+    let later = Later::with(&[("https://fonts.example/b.ttf", BOLD)]);
+    let mut ui = Ui::with_threads(1);
+    ui.set_url_source(later.clone());
+    let root = ui.load_markup(r#"<box><style>@font-face { font-family: Brand; src: url(https://fonts.example/b.ttf) } .a { font-family: Brand }</style><text id="a" class="a">Hello world</text><text id="b" style="font-weight: bold">Hello world</text></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(800.0, 200.0);
+    assert_ne!(size(&ui, "a").0, size(&ui, "b").0, "the next family until the font is there");
+    later.answer();
+    wait(&mut ui, |ui| size(ui, "a").0 == size(ui, "b").0);
+}

@@ -23,7 +23,7 @@ fn main() {
     let graph = demo::load(&mut ui);
     let shot = |ui: &mut Ui, name: &str| {
         let path = format!("out/nodegraph-{name}.png");
-        let s = ui.render_to_png(path.as_ref(), w, h, 1.0).expect("write png");
+        let s = ui.render_to_image(&path, &renderfi::ImageOptions::new(w, h)).expect("write png");
         let n = ui.native_stats(graph).unwrap();
         println!("{path}: {} commands from the widget ({} paints so far), display list {} us, render {} us", n.commands, n.paints, s.display_list_micros, s.render_micros);
     };

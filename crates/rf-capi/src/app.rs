@@ -350,7 +350,9 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
             // docking (rfDockAttach) and the node editor: their types too
             rf_widgets::dock::register(ui)?;
             rf_widgets::nodegraph::register(ui)?;
-            ui.set_stylesheet("widgets", rf_widgets::STYLE).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;
+            // the look Rust apps get: the default look and the default skin
+            // (theme colors, the dock's tabs, handles and drag preview)
+            rf_widgets::skin::set(ui, rf_widgets::skin::Skin::Default).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;
             // the code editor too, unless rfCodeEditorRegister made it already
             #[cfg(feature = "code-editor")]
             if c.remote.find_type(c.remote.intern("code-editor")).is_none() {
@@ -365,6 +367,83 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
             }
             Err(e) => fail(crate::err(&e), format!("rfEnableWidgets: {e}")),
         }
+    })
+}
+
+/// The UI of a context whose widgets are on, or the error to return.
+#[cfg(feature = "widgets")]
+unsafe fn widgets_ui<'a>(context: RfContext, what: &str) -> Result<&'a mut Ui, RfResult> {
+    let (c, ui) = unsafe { crate::owner_ui(context) }?;
+    if unsafe { &*c.widgets.get() }.is_none() {
+        return Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{what}: call rfEnableWidgets first")));
+    }
+    Ok(ui)
+}
+
+#[cfg(feature = "widgets")]
+fn skin_result(what: &str, r: Result<(), Vec<renderfi::Diagnostic>>) -> RfResult {
+    match r {
+        Ok(()) => RF_SUCCESS,
+        Err(problems) => {
+            let text: Vec<String> = problems.iter().map(|p| p.to_string()).collect();
+            fail(RF_ERROR_PARSE, format!("{what}: {}", text.join("; ")))
+        }
+    }
+}
+
+#[cfg(feature = "widgets")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSkin(context: RfContext, skin: RfSkin) -> RfResult {
+    use rf_widgets::skin::Skin;
+    guard(|| {
+        let ui = match unsafe { widgets_ui(context, "rfSetSkin") } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let skin = match skin {
+            RF_SKIN_DEFAULT => Skin::Default,
+            RF_SKIN_HARBOR => Skin::Harbor,
+            RF_SKIN_MONO => Skin::Mono,
+            RF_SKIN_SLATE => Skin::Slate,
+            RF_SKIN_PLATFORM => Skin::platform(),
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkin: unknown skin"),
+        };
+        skin_result("rfSetSkin", rf_widgets::skin::set(ui, skin))
+    })
+}
+
+#[cfg(feature = "widgets")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSkinCss(context: RfContext, css: *const c_char, cssLength: usize) -> RfResult {
+    guard(|| {
+        let ui = match unsafe { widgets_ui(context, "rfSetSkinCss") } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(css) = (unsafe { crate::str_arg(css, cssLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        skin_result("rfSetSkinCss", rf_widgets::skin::set_css(ui, css))
+    })
+}
+
+#[cfg(feature = "widgets")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetColorScheme(context: RfContext, scheme: RfColorScheme) -> RfResult {
+    use rf_widgets::skin::Scheme;
+    guard(|| {
+        let ui = match unsafe { widgets_ui(context, "rfSetColorScheme") } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let scheme = match scheme {
+            RF_COLOR_SCHEME_DARK => Scheme::Dark,
+            RF_COLOR_SCHEME_LIGHT => Scheme::Light,
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetColorScheme: unknown scheme"),
+        };
+        if ui.context().root().is_none() {
+            return RF_EMPTY;
+        }
+        rf_widgets::skin::set_scheme(ui, scheme);
+        RF_SUCCESS
     })
 }
 
@@ -763,8 +842,7 @@ fn pump(a: &CApp, limit: Option<Duration>) {
         st.events.push_back(AppEvent { appearance: look, ..AppEvent::new(RF_APP_EVENT_APPEARANCE_CHANGED, std::ptr::null_mut()) });
         for w in &st.windows {
             if let Some(aw) = unsafe { (**w).win.as_mut() } {
-                aw.ui.ui_mut().set_reduced_motion(look.reduced_motion);
-                aw.ui.ui_mut().set_jump_to_click(look.scroll_jump);
+                rf_app::apply_appearance(aw.ui.ui_mut(), &look);
             }
         }
     }

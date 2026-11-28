@@ -24,9 +24,17 @@
 //!   `String`; the two-call idiom an array;
 //! - a callback followed by `void* userData` becomes a Swift closure (kept
 //!   alive by the context);
+//! - a struct taken by pointer gets its sType set by the wrapper; when all
+//!   its fields are plain values, strings, enums, flags or nodes it becomes
+//!   a Swift struct without the `Rf` prefix whose init takes every field as
+//!   a keyword argument with a default (zero, empty, the 0 case):
+//!   `RenderToImageInfo(path: "out.png", width: 560, height: 180)`; a
+//!   string is a `String`, copied for the call;
+//! - an optional byte array out (`const uint8_t** p` + `size_t* n`)
+//!   becomes a returned `[UInt8]` (empty when the function gave none);
 //! - a function that does not fit the rules is left out: call the C function.
 
-use crate::spec::{CType, Dir, Func, Item, Param, Spec};
+use crate::spec::{CType, Dir, Field, Func, Item, Param, Spec, Struct};
 use std::fmt::Write;
 
 const KEYWORDS: &[&str] = &[
@@ -127,6 +135,114 @@ fn stype_of(spec: &Spec, n: &str) -> Option<String> {
     spec.structs().find(|s| s.name == n).and_then(|s| s.stype.clone())
 }
 
+/// True when field `i` is a string: `const char* x` followed by `size_t xLength`.
+fn string_field(fields: &[Field], i: usize) -> bool {
+    let f = &fields[i];
+    f.ty.base == "char"
+        && f.ty.ptr == 1
+        && f.array.is_none()
+        && fields.get(i + 1).is_some_and(|n| n.name == format!("{}Length", f.name) && n.ty.base == "size_t" && n.ty.ptr == 0)
+}
+
+/// One field of a Swift struct: its name, type, default, and the lines
+/// that copy it from the Swift struct `$V` into the C struct `$C` (`$K`
+/// makes local names unique). Strings are copied into memory that `defer`
+/// frees after the call.
+struct SwiftField {
+    name: String,
+    ty: String,
+    default: String,
+    doc: String,
+    copy: Vec<String>,
+}
+
+/// The Swift struct of a C struct with an sType or a string, when every
+/// field fits the rules; with the fields (sType left out: the wrapper sets
+/// it).
+fn swift_struct(spec: &Spec, s: &Struct) -> Option<(String, Vec<SwiftField>)> {
+    // plain structs (RfRect) stay C structs: their own init is as good
+    if s.stype.is_none() && !(0..s.fields.len()).any(|i| string_field(&s.fields, i)) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < s.fields.len() {
+        let f = &s.fields[i];
+        let name = ident(&f.name);
+        let raw = f.name.clone();
+        let doc = f.doc.replace('\n', " ");
+        if f.array.is_some() {
+            return None;
+        }
+        if f.name == "sType" && s.stype.is_some() {
+            i += 1;
+            continue;
+        }
+        if string_field(&s.fields, i) {
+            out.push(SwiftField {
+                name: name.clone(),
+                ty: "String".into(),
+                default: "\"\"".into(),
+                doc,
+                copy: vec![
+                    format!("let $K{raw}_ = copyString($V.{name})"),
+                    format!("defer {{ $K{raw}_.0.deallocate() }}"),
+                    format!("$C.{raw} = UnsafePointer($K{raw}_.0)"),
+                    format!("$C.{raw}Length = $K{raw}_.1"),
+                ],
+            });
+            i += 2;
+            continue;
+        }
+        let t = &f.ty;
+        let (ty, default, value) = if t.ptr == 0 && t.base == "RfBool32" {
+            ("Bool".to_string(), "false".to_string(), format!("$V.{name} ? 1 : 0"))
+        } else if t.ptr == 0 && t.base == "RfNode" {
+            ("Node".into(), "Node.null".into(), format!("$V.{name}.handle"))
+        } else if t.ptr == 0 && is_enum(spec, &t.base) {
+            let e = spec.enums().find(|e| e.name == t.base)?;
+            let (n, _, _) = e.values.iter().find(|(_, v, _)| *v == 0)?;
+            let names: Vec<&str> = e.values.iter().map(|(n, _, _)| n.as_str()).collect();
+            let case = ident(&camel(&n[shared_prefix(&names)..]));
+            (enum_name(&t.base), format!(".{case}"), format!("$V.{name}.c"))
+        } else if t.ptr == 0 && spec.enums().any(|e| e.name == t.base && e.is_flags) {
+            (enum_name(&t.base), "[]".into(), format!("$V.{name}.rawValue"))
+        } else if t.ptr == 1 && t.base == "void" && t.is_const {
+            ("UnsafeRawPointer?".into(), "nil".into(), format!("$V.{name}"))
+        } else if t.ptr == 0 && !spec.callbacks().any(|c| c.name == t.base) && !is_struct(spec, &t.base) {
+            let ty = imported(t, spec)?;
+            let default = if ty.ends_with('?') { "nil" } else { "0" };
+            (ty, default.to_string(), format!("$V.{name}"))
+        } else {
+            return None;
+        };
+        out.push(SwiftField { name, ty, default, doc, copy: vec![format!("$C.{raw} = {value}")] });
+        i += 1;
+    }
+    Some((s.name.strip_prefix("Rf").unwrap_or(&s.name).to_string(), out))
+}
+
+/// The Swift structs of the C structs that functions take by pointer.
+fn emit_structs(o: &mut String, spec: &Spec) {
+    for s in spec.structs() {
+        let taken = spec.funcs().any(|f| f.params.iter().any(|p| p.dir == Dir::In && p.ty.base == s.name && p.ty.ptr == 1 && p.ty.is_const && p.len.is_none()));
+        let Some((name, fields)) = taken.then(|| swift_struct(spec, s)).flatten() else { continue };
+        let _ = writeln!(o, "/// {} (the Swift form of {}: sType is set by the functions that take it)\npublic struct {name} {{", s.doc.replace('\n', " "), s.name);
+        for f in &fields {
+            if !f.doc.is_empty() {
+                let _ = writeln!(o, "    /// {}", f.doc);
+            }
+            let _ = writeln!(o, "    public var {}: {}", f.name, f.ty);
+        }
+        let params: Vec<String> = fields.iter().map(|f| format!("{}: {} = {}", f.name, f.ty, f.default)).collect();
+        let _ = writeln!(o, "\n    public init({}) {{", params.join(", "));
+        for f in &fields {
+            let _ = writeln!(o, "        self.{0} = {0}", f.name);
+        }
+        o.push_str("    }\n}\n\n");
+    }
+}
+
 /// How one wrapped parameter is declared and passed.
 #[derive(Default)]
 struct Arg {
@@ -194,9 +310,26 @@ fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
                 i += 1;
                 continue;
             }
-            if is_struct(spec, &p.ty.base) {
-                a.decl = Some(format!("_ {name}: {}", p.ty.base));
-                a.pre.push(format!("var {local} = {name}"));
+            if let Some(s) = spec.structs().find(|s| s.name == p.ty.base) {
+                match swift_struct(spec, s) {
+                    // the Swift struct, copied into the C struct for the call
+                    Some((swift, fields)) => {
+                        a.decl = Some(format!("_ {name}: {swift}"));
+                        a.pre.push(format!("var {local} = {}()", s.name));
+                        for f in &fields {
+                            for line in &f.copy {
+                                a.pre.push(line.replace("$V", &name).replace("$C", &local).replace("$K", &local));
+                            }
+                        }
+                    }
+                    None => {
+                        a.decl = Some(format!("_ {name}: {}", p.ty.base));
+                        a.pre.push(format!("var {local} = {name}"));
+                    }
+                }
+                if let Some(st) = &s.stype {
+                    a.pre.push(format!("{local}.sType = {st}"));
+                }
                 a.pass = vec![format!("&{local}")];
                 args.push(a);
                 i += 1;
@@ -210,6 +343,21 @@ fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
             a.pre.push(format!("var {local}n = 0"));
             a.pass = vec![format!("&{local}"), format!("&{local}n")];
             a.ret = Some(("String".into(), format!("String(decoding: UnsafeRawBufferPointer(start: {local}, count: {local}n), as: UTF8.self)")));
+            args.push(a);
+            i += 2;
+            continue;
+        }
+        // optional byte array out: returned as an array
+        if p.dir == Dir::Out
+            && p.optional
+            && p.ty.ptr == 2
+            && p.ty.base == "uint8_t"
+            && next.is_some_and(|n| n.dir == Dir::Out && n.ty.base == "size_t" && n.ty.ptr == 1 && p.len.as_deref() == Some(n.name.as_str()))
+        {
+            a.pre.push(format!("var {local}: UnsafePointer<UInt8>? = nil"));
+            a.pre.push(format!("var {local}n = 0"));
+            a.pass = vec![format!("&{local}"), format!("&{local}n")];
+            a.ret = Some(("[UInt8]".into(), format!("{local} == nil ? [] : Array(UnsafeBufferPointer(start: {local}, count: {local}n))")));
             args.push(a);
             i += 2;
             continue;
@@ -375,7 +523,8 @@ fn emit_method(o: &mut String, spec: &Spec, f: &Func, ctx: Option<&str>, lead: &
         (None, None, true) => " -> Int32".into(),
         _ => String::new(),
     };
-    let discard = if ret.is_none() && returns_result { "@discardableResult " } else { "" };
+    // bytes that are empty when written to a file may be ignored
+    let discard = if (ret.is_none() || ret.as_ref().is_some_and(|(t, _)| t == "[UInt8]")) && returns_result { "@discardableResult " } else { "" };
     let stat = if ctx.is_some() { "" } else { "static " };
     let _ = writeln!(o, "{lead}{discard}public {stat}func {name}({}){throws}{ret_ty} {{", decls.join(", "));
     let body = format!("{lead}    ");
@@ -468,6 +617,7 @@ pub fn binding(spec: &Spec) -> String {
     }
 
     o.push_str(PRELUDE);
+    emit_structs(&mut o, spec);
 
     // closures for callbacks
     // (only those a function takes with its userData)
@@ -549,6 +699,15 @@ public struct Node: Hashable {
     public init(_ handle: RfNode) { self.handle = handle }
     public static let null = Node(0)
     public var isNull: Bool { handle == 0 }
+}
+
+/// A C copy of a string for a struct field: the pointer (free it with
+/// `deallocate()`) and the length in bytes.
+func copyString(_ s: String) -> (UnsafeMutablePointer<CChar>, Int) {
+    let bytes = Array(s.utf8CString)
+    let p = UnsafeMutablePointer<CChar>.allocate(capacity: bytes.count)
+    p.initialize(from: bytes, count: bytes.count)
+    return (p, bytes.count - 1)
 }
 
 /// Keeps a Swift closure behind a C callback's userData.
@@ -709,7 +868,10 @@ mod tests {
             "public func applyCommands(_ pCommands: [RfCommand]) throws -> [Node] {",
             "public func getNodeBox(_ node: Node) throws -> RfNodeBox {",
             "pBox_.sType = RF_STRUCTURE_TYPE_NODE_BOX",
-            "public func input(_ pEvent: RfInputEvent) throws -> Int32 {",
+            "public func input(_ pEvent: InputEvent) throws -> Int32 {",
+            "pEvent_.sType = RF_STRUCTURE_TYPE_INPUT_EVENT",
+            "public struct RenderToImageInfo {",
+            "public func renderToImage(_ pInfo: RenderToImageInfo) throws -> [UInt8] {",
             "public enum InputType: Int32 {",
             "case pointerMove = 0",
             "public struct ModifierFlags: OptionSet {",

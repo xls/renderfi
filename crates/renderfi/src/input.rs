@@ -773,6 +773,20 @@ impl Ui {
         self.focus(Some(list[next]));
     }
 
+    /// The node CSS `:target` matches (on the web: the element the URL's
+    /// `#fragment` names). `None`: no node. The app decides, for example
+    /// when a link with `href="#id"` is clicked: `ui.set_target(ui.find("id"))`.
+    pub fn set_target(&mut self, node: Option<NodeId>) {
+        let old: Vec<NodeId> = self.input.states.iter().filter(|(_, s)| **s & rf_markup::state::TARGET != 0).map(|(n, _)| *n).collect();
+        let changed = self.update_bits(old, node.into_iter().collect(), rf_markup::state::TARGET);
+        self.restyle(&changed, rf_markup::state::TARGET);
+    }
+
+    /// The node `:target` matches ([`Ui::set_target`]).
+    pub fn target(&self) -> Option<NodeId> {
+        self.input.states.iter().find(|(_, s)| **s & rf_markup::state::TARGET != 0).map(|(n, _)| *n)
+    }
+
     /// Move a state bit from `old` and its ancestors to `new` and its ancestors
     /// (like :hover and :active in CSS).
     fn set_state_chain(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {

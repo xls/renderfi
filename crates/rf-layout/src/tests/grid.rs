@@ -43,7 +43,7 @@ fn parse_track_lists() {
     assert_eq!(parse_tracks("none"), Ok(vec![]));
     assert_eq!(parse_track("minmax(50px, max-content)"), Ok(TrackSize::minmax(px(50.0), MaxC)));
     for bad in
-        ["repeat(auto-fill, 100px)", "1fr)", "minmax(1fr, 10px)", "-5px", "fit-content(100px)", "repeat(0, 1fr)", "abc"]
+        ["repeat(auto-fill, 100px)", "1fr)", "minmax(1fr, 10px)", "-5px", "fit-content(1fr)", "repeat(0, 1fr)", "abc", "subgrid"]
     {
         assert!(parse_tracks(bad).is_err(), "`{bad}` should not parse");
     }
@@ -60,9 +60,90 @@ fn parse_placements() {
     assert_eq!(parse_placement("-1"), Ok(p(Line(-1), A)));
     assert_eq!(parse_placement("1/span 2"), Ok(p(Line(1), Span(2))));
     assert_eq!(parse_placement("span 2 / -1"), Ok(p(Span(2), Line(-1))));
-    for bad in ["0", "a / b", "span 0", "1 / 2 / 3", "", "span"] {
+    for bad in ["0", "span 0", "1 / 2 / 3", "", "span", "a 0", "#x"] {
         assert!(parse_placement(bad).is_err(), "`{bad}` should not parse");
     }
+}
+
+#[test]
+fn parse_names_areas_and_auto_repeats() {
+    let l = parse_track_list("[full-start] 10px [main-start] repeat(auto-fill, minmax(100px, 1fr)) [main-end] fit-content(30%) [full-end]").unwrap();
+    assert_eq!(l.tracks, vec![px(10.0), TrackSize::FitContent(Box::new(TrackSize::Percent(30.0)))]);
+    let a = l.auto.unwrap();
+    assert_eq!((a.at, a.fit, a.tracks.len()), (1, false, 1));
+    assert_eq!(l.names, vec![(name_hash("full-start"), 0), (name_hash("main-start"), 1), (name_hash("full-end"), 2)]);
+    assert!(parse_track_list("repeat(auto-fit, 10px) repeat(auto-fill, 10px)").is_err());
+    let areas = parse_areas(r#""head head" "side main" ". main""#).unwrap();
+    assert_eq!((areas.rows, areas.columns, areas.areas.len()), (3, 2, 3));
+    assert_eq!(areas.areas[2].1, (1, 2));
+    assert_eq!(areas.areas[2].2, (1, 3), "main is rows 1 to 3");
+    assert!(parse_areas(r#""a b" "b a""#).is_err(), "not rectangles");
+    assert!(parse_areas(r#""a b" "c""#).is_err(), "rows of different lengths");
+    let p = parse_placement("main").unwrap();
+    assert!(matches!(p.start, GridLine::Named { nth: 1, .. }) && p.end == p.start);
+    assert!(matches!(parse_placement("col 2 / -1").unwrap().start, GridLine::Named { nth: 2, .. }));
+}
+
+#[test]
+fn areas_and_named_lines_place_items() {
+    // head head / side main, 100px 1fr in 300 wide, rows 20px 30px
+    let mut t = Tree::default();
+    let named = |s: &str| parse_placement(s).unwrap();
+    let main = t.leaf(at(named("main"), named("main")));
+    let head = t.leaf(at(named("head"), named("head")));
+    let side = t.leaf(at(named("side-start / side-end"), named("side")));
+    let g = with(grid(vec![px(100.0), Fr(1.0)], vec![px(20.0), px(30.0)]), |g| g.extra_mut().areas = parse_areas(r#""head head" "side main""#).unwrap());
+    let root = t.node(g, &[main, head, side]);
+    t.run(root, Definite(300.0), MaxContent);
+    assert_rect(&t, head, 0.0, 0.0, 300.0, 20.0);
+    assert_rect(&t, side, 0.0, 20.0, 100.0, 30.0);
+    assert_rect(&t, main, 100.0, 20.0, 200.0, 30.0);
+    // a line name of the track list
+    let mut t = Tree::default();
+    let a = t.leaf(at(named("mid / end"), GridPlacement::AUTO));
+    let list = parse_track_list("[start] 50px [mid] 70px [end]").unwrap();
+    let g = with(grid(list.tracks, vec![px(10.0)]), |g| g.extra_mut().names[0] = list.names);
+    let root = t.node(g, &[a]);
+    t.run(root, Definite(300.0), MaxContent);
+    assert_rect(&t, a, 50.0, 0.0, 70.0, 10.0);
+}
+
+#[test]
+fn auto_fill_and_auto_fit() {
+    // repeat(auto-fill, 100px) with a 10px gap in 330: 3 columns (3 * 100 + 2 * 10 = 320)
+    let auto = |fit| {
+        let list = parse_track_list(if fit { "repeat(auto-fit, minmax(100px, 1fr))" } else { "repeat(auto-fill, 100px)" }).unwrap();
+        with(Style { gap: Size { width: 10.0, height: 0.0 }, ..grid(list.tracks, vec![]) }, |g| {
+            g.auto_rows = px(10.0);
+            g.extra_mut().auto[0] = list.auto;
+        })
+    };
+    let mut t = Tree::default();
+    let items: Vec<usize> = (0..4).map(|_| t.leaf(s())).collect();
+    let root = t.node(auto(false), &items);
+    t.run(root, Definite(330.0), MaxContent);
+    assert_rect(&t, items[2], 220.0, 0.0, 100.0, 10.0);
+    assert_rect(&t, items[3], 0.0, 10.0, 100.0, 10.0);
+    // auto-fit: two items, the empty repeated columns go, the 1fr columns share all
+    let mut t = Tree::default();
+    let items: Vec<usize> = (0..2).map(|_| t.leaf(s())).collect();
+    let root = t.node(auto(true), &items);
+    t.run(root, Definite(330.0), MaxContent);
+    assert_rect(&t, items[0], 0.0, 0.0, 160.0, 10.0);
+    assert_rect(&t, items[1], 170.0, 0.0, 160.0, 10.0);
+}
+
+#[test]
+fn fit_content_tracks() {
+    // fit-content(100px): text of max-content 160 gets 100; text of 40 keeps 40
+    let mut t = Tree::default();
+    let long = t.text(s(), 20, 5);
+    let short = t.text(s(), 5, 5);
+    let fit = || TrackSize::FitContent(Box::new(px(100.0)));
+    let root = t.node(grid(vec![fit(), fit()], vec![]), &[long, short]);
+    t.run(root, Definite(500.0), MaxContent);
+    assert_eq!(t.layout(long).rect.width, 100.0);
+    assert_eq!(t.layout(short).rect.width, 40.0);
 }
 
 // ---- track sizing ------------------------------------------------------------

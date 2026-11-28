@@ -33,7 +33,7 @@ impl Len {
         self.px + self.percent * base / 100.0
     }
 
-    pub(crate) fn mix(self, to: Len, t: f32) -> Len {
+    pub fn mix(self, to: Len, t: f32) -> Len {
         Len { px: lerp(self.px, to.px, t), percent: lerp(self.percent, to.percent, t) }
     }
 }
@@ -299,6 +299,11 @@ pub enum MaskImage {
     /// `radial-gradient([circle|ellipse] [at x y], stops)`: from the centre
     /// to the farthest corner. `repeating`: `repeating-radial-gradient`.
     Radial { circle: bool, x: Len, y: Len, stops: Vec<Stop>, repeating: bool },
+    /// `conic-gradient([from angle] [at x y], stops)`: round the centre,
+    /// clockwise from `from` degrees (0: up). Stop places are a percentage
+    /// of the turn (`90deg` is `25%`). `repeating`:
+    /// `repeating-conic-gradient`.
+    Conic { from: f32, x: Len, y: Len, stops: Vec<Stop>, repeating: bool },
     /// `url(name)`: an image of the app (the same names as `image src`).
     Url(String),
 }
@@ -310,6 +315,12 @@ fn parse_stops(args: &[&str]) -> Option<Vec<Stop>> {
         let stop = match parts[..] {
             [color] => Stop { color: parse_color(color)?, at: None },
             [color, at] => Stop { color: parse_color(color)?, at: Some(Len::parse(at)?) },
+            // two places: the color from one to the other
+            [color, from, to] => {
+                let color = parse_color(color)?;
+                stops.push(Stop { color, at: Some(Len::parse(from)?) });
+                Stop { color, at: Some(Len::parse(to)?) }
+            }
             _ => return None,
         };
         stops.push(stop);
@@ -330,7 +341,7 @@ impl MaskImage {
         if s.is_empty() || s.eq_ignore_ascii_case("none") {
             return Ok(None);
         }
-        let bad = || format!("{property}: '{s}' is not none, linear-gradient(...), radial-gradient(...) or url(...)");
+        let bad = || format!("{property}: '{s}' is not none, linear-gradient(...), radial-gradient(...), conic-gradient(...) or url(...)");
         let (name, args) = s.strip_suffix(')').and_then(|t| t.split_once('(')).ok_or_else(bad)?;
         let wrong = || format!("{property}: wrong arguments in '{s}'");
         let mut args = split_top(args, ',');
@@ -388,6 +399,28 @@ impl MaskImage {
                 }
                 MaskImage::Radial { circle, x, y, stops: parse_stops(&args).ok_or_else(wrong)?, repeating }
             }
+            "conic-gradient" => {
+                let (mut from, mut x, mut y) = (0.0, Len::HALF, Len::HALF);
+                let first = args.first().copied().unwrap_or("");
+                let words: Vec<&str> = first.split_whitespace().collect();
+                if words.first().is_some_and(|w| matches!(*w, "from" | "at")) {
+                    let mut rest = &words[..];
+                    if rest[0] == "from" {
+                        from = rest.get(1).and_then(|a| crate::style::parse_angle(a)).ok_or_else(wrong)?;
+                        rest = &rest[2..];
+                    }
+                    match rest {
+                        [] | ["at", "center"] => {}
+                        ["at", px, py] => (x, y) = (position(px).ok_or_else(wrong)?, position(py).ok_or_else(wrong)?),
+                        _ => return Err(wrong()),
+                    }
+                    args.remove(0);
+                }
+                // stop places as angles become parts of the turn
+                let turned: Vec<String> = args.iter().map(|a| angle_stop(a)).collect();
+                let turned: Vec<&str> = turned.iter().map(String::as_str).collect();
+                MaskImage::Conic { from, x, y, stops: parse_stops(&turned).ok_or_else(wrong)?, repeating }
+            }
             _ => return Err(bad()),
         }))
     }
@@ -425,6 +458,21 @@ impl MaskImage {
             }
         }
         stops.iter().zip(at).map(|(s, at)| (at.expect("all set").clamp(0.0, 1.0), s.color)).collect()
+    }
+}
+
+/// A stop of a conic gradient with its place as an angle (`red 90deg`)
+/// written as a percentage of the turn (`red 25%`).
+fn angle_stop(stop: &str) -> String {
+    let parts: Vec<&str> = split_top(stop, ' ').into_iter().filter(|t| !t.is_empty()).collect();
+    let turn = |at: &str| if at.ends_with('%') { Some(at.to_string()) } else { crate::style::parse_angle(at).map(|deg| format!("{}%", deg / 3.6)) };
+    match parts[..] {
+        [color, at] => turn(at).map_or_else(|| stop.to_string(), |a| format!("{color} {a}")),
+        [color, a, b] => match (turn(a), turn(b)) {
+            (Some(a), Some(b)) => format!("{color} {a} {b}"),
+            _ => stop.to_string(),
+        },
+        _ => stop.to_string(),
     }
 }
 
@@ -632,10 +680,43 @@ pub struct NodeEffects {
     pub backdrop: FilterList,
     pub blend: Blend,
     pub mask: Option<MaskImage>,
+    /// `mask-size`, `mask-position` and `mask-repeat` of the mask image.
+    pub mask_place: MaskPlace,
     pub clip_path: Option<ClipPath>,
     /// `will-change: transform`, `opacity` or `filter`: keep the node's
     /// picture as a layer, so these can change without drawing it again.
     pub will_change: bool,
+}
+
+/// Where the mask image is: `mask-size` (`auto`: a gradient fills the
+/// box, a picture has its own size), `mask-position` (from the top left
+/// corner; a percentage lines up that point of the image with that point
+/// of the box) and `mask-repeat` (both ways by default).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaskPlace {
+    pub size: crate::deco::BgSize,
+    pub x: Len,
+    pub y: Len,
+    pub repeat_x: bool,
+    pub repeat_y: bool,
+}
+
+impl Default for MaskPlace {
+    fn default() -> Self {
+        MaskPlace { size: crate::deco::BgSize::Auto, x: Len::ZERO, y: Len::ZERO, repeat_x: true, repeat_y: true }
+    }
+}
+
+impl MaskPlace {
+    /// Between two places: sizes of the same kind and the positions blend.
+    pub fn mix(&self, to: &MaskPlace, t: f32) -> MaskPlace {
+        use crate::deco::BgSize;
+        let size = match (self.size, to.size) {
+            (BgSize::Size(Some(a), Some(b)), BgSize::Size(Some(c), Some(d))) => BgSize::Size(Some(a.mix(c, t)), Some(b.mix(d, t))),
+            (a, b) => if t < 0.5 { a } else { b },
+        };
+        MaskPlace { size, x: self.x.mix(to.x, t), y: self.y.mix(to.y, t), ..if t < 0.5 { *self } else { *to } }
+    }
 }
 
 impl NodeEffects {

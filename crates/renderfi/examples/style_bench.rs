@@ -56,7 +56,7 @@ fn main() {
         // a picture with the debug overlay on a toolbar button
         ui.set_debug_overlay(true);
         ui.input(Input::PointerMove { x: 150.0, y: 45.0 });
-        ui.render_to_png(out.as_ref(), 1600, 1000, 1.0).unwrap();
+        ui.render_to_image(&out, &renderfi::ImageOptions::new(1600, 1000)).unwrap();
         println!("wrote {out}");
     }
 }

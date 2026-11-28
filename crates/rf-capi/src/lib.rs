@@ -13,6 +13,7 @@
 
 mod app;
 mod batch;
+mod create;
 #[cfg(feature = "code-editor")]
 mod code;
 #[cfg(feature = "widgets")]
@@ -127,6 +128,8 @@ struct CContext {
     drop_accept: UnsafeCell<String>,
     /// Owner thread only: the text returned by the last rfGetText or rfGetTextContent.
     text: UnsafeCell<String>,
+    /// Owner thread only: the bytes of the last rfRenderToImage into memory.
+    image: UnsafeCell<Vec<u8>>,
     /// Owner thread only: the value of the last rfGetComputedValue (it keeps the string alive).
     computed: UnsafeCell<Value>,
     /// Node life-cycle for script hosts (lifecycle.rs). Owner thread only,
@@ -530,6 +533,7 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             dump: UnsafeCell::new(String::new()),
             drop_accept: UnsafeCell::new(String::new()),
             text: UnsafeCell::new(String::new()),
+            image: UnsafeCell::new(Vec::new()),
             computed: UnsafeCell::new(Value::Null),
             life: Default::default(),
             busy: Default::default(),
@@ -862,28 +866,6 @@ pub unsafe extern "C" fn rfCommitTransaction(context: RfContext) -> RfResult {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfCreateNode(context: RfContext, typeName: RfAtom, pNode: *mut RfNode) -> RfResult {
-    guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
-        if pNode.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
-        }
-        // every thread sees the types registered so far (rfRegisterType
-        // itself is an owner call)
-        if c.remote.find_type(Atom(typeName)).is_none() {
-            return RF_ERROR_UNKNOWN_TYPE;
-        }
-        // reserve the id now so it is usable immediately, wherever the op goes
-        let mut tmp = c.remote.transaction();
-        let id = tmp.create(Atom(typeName));
-        let op = tmp.into_ops().pop().unwrap();
-        unsafe { *pNode = id.0 };
-        owner::track(c, || owner::Reg::Node(id));
-        submit(c, op)
-    })
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDestroyNode(context: RfContext, node: RfNode) -> RfResult {
     guard(|| match unsafe { ctx_ref(context) } {
         Some(c) => submit(c, Op::Destroy(NodeId(node))),
@@ -1005,33 +987,70 @@ pub unsafe extern "C" fn rfGetLayout(context: RfContext, node: RfNode, pRect: *m
     })
 }
 
+/// The format of the C enum as the Rust one.
+fn image_format(f: RfImageFormat) -> Option<renderfi::ImageFormat> {
+    use renderfi::ImageFormat as F;
+    Some(match f {
+        RF_IMAGE_FORMAT_AUTO => F::Auto,
+        RF_IMAGE_FORMAT_PNG => F::Png,
+        RF_IMAGE_FORMAT_JPEG => F::Jpeg,
+        RF_IMAGE_FORMAT_BMP => F::Bmp,
+        RF_IMAGE_FORMAT_RAW_RGBA8 => F::RawRgba8,
+        _ => return None,
+    })
+}
+
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfRenderToPng(context: RfContext, pInfo: *const RfRenderToPngInfo) -> RfResult {
+pub unsafe extern "C" fn rfRenderToImage(context: RfContext, pInfo: *const RfRenderToImageInfo, ppData: *mut *const u8, pSize: *mut usize) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
-        if !c.is_owner() {
-            return RF_ERROR_WRONG_THREAD;
-        }
-        if c.is_busy() {
-            return RF_ERROR_BUSY; // inside a native widget callback
-        }
+        let (c, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
         if pInfo.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfRenderToImage: pInfo is NULL");
         }
         let info = unsafe { &*pInfo };
-        if info.sType != RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO
-            || info.width == 0
-            || info.height == 0
-            || info.width > 16384
-            || info.height > 16384
-            || !(info.scale > 0.0 && info.scale <= 8.0)
-        {
-            return RF_ERROR_INVALID_ARGUMENT;
+        if info.sType != RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfRenderToImage: sType is not RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO");
         }
-        let Some(path) = (unsafe { str_arg(info.path, info.pathLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-        match unsafe { c.ui() }.render_to_png(path.as_ref(), info.width, info.height, info.scale) {
-            Ok(_) => RF_SUCCESS,
-            Err(_) => RF_ERROR_IO,
+        let Some(path) = (unsafe { str_arg(info.path, info.pathLength) }) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfRenderToImage: the path is not UTF-8");
+        };
+        let Some(format) = image_format(info.format) else {
+            return fail(RF_ERROR_FEATURE_NOT_PRESENT, format!("rfRenderToImage: {} is not an RfImageFormat this library knows", info.format));
+        };
+        if path.is_empty() && (ppData.is_null() || pSize.is_null()) {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfRenderToImage: no path, and ppData or pSize is NULL");
+        }
+        let options = renderfi::ImageOptions {
+            width: info.width,
+            height: info.height,
+            scale: if info.scale == 0.0 { 1.0 } else { info.scale },
+            format,
+            quality: if info.quality == 0 { 90 } else { info.quality.min(100) as u8 },
+            node: (info.node != 0).then_some(NodeId(info.node)),
+            background: (info.useBackground != 0).then_some(info.background),
+        };
+        let result = if path.is_empty() {
+            let bytes = unsafe { &mut *c.image.get() };
+            ui.render_to_image(&mut *bytes, &options).map(|_| unsafe {
+                *ppData = bytes.as_ptr();
+                *pSize = bytes.len();
+            })
+        } else {
+            ui.render_to_image(path, &options).map(|_| ())
+        };
+        match result {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => {
+                let code = match e.kind() {
+                    std::io::ErrorKind::InvalidInput => RF_ERROR_INVALID_ARGUMENT,
+                    std::io::ErrorKind::Unsupported => RF_ERROR_FEATURE_NOT_PRESENT,
+                    _ => RF_ERROR_IO,
+                };
+                fail(code, format!("rfRenderToImage: {e}"))
+            }
         }
     })
 }
@@ -1926,6 +1945,25 @@ pub unsafe extern "C" fn rfSetMode(context: RfContext, mode: RfMode) -> RfResult
     })
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetPreferredColorScheme(context: RfContext, scheme: RfPreferredColorScheme) -> RfResult {
+    guard(|| {
+        let choice = match scheme {
+            RF_PREFERRED_COLOR_SCHEME_SYSTEM => None,
+            RF_PREFERRED_COLOR_SCHEME_LIGHT => Some(renderfi::ColorScheme::Light),
+            RF_PREFERRED_COLOR_SCHEME_DARK => Some(renderfi::ColorScheme::Dark),
+            _ => return RF_ERROR_INVALID_ARGUMENT,
+        };
+        match unsafe { owner_ui(context) } {
+            Ok((_, ui)) => {
+                ui.set_color_scheme(choice);
+                RF_SUCCESS
+            }
+            Err(r) => r,
+        }
+    })
+}
+
 /// The mode of an `RfMode` value. `None`: not one of the three.
 fn mode_from_c(mode: RfMode) -> Option<renderfi::Mode> {
     [renderfi::Mode::Release, renderfi::Mode::Debug, renderfi::Mode::Editor].into_iter().find(|m| *m as RfMode == mode)
@@ -2247,6 +2285,7 @@ pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *
 
 // The compiler rejects the build if any function differs from the spec.
 pub use batch::*;
+pub use create::*;
 pub use lifecycle::*;
 #[cfg(feature = "code-editor")]
 pub use code::*;

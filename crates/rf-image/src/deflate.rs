@@ -11,8 +11,11 @@ const HASH_BITS: u32 = 15;
 const NONE: u32 = u32::MAX;
 const MIN_MATCH: usize = 3;
 const MAX_MATCH: usize = 258;
-/// Chain steps per search.
-const MAX_CHAIN: u32 = 256;
+/// Chain steps per search in [`compress`]: small output, slower.
+pub const BEST: u32 = 256;
+/// Chain steps per search for data that must be packed quickly (PNG
+/// files of screenshots): a bit bigger, many times faster.
+pub const FAST: u32 = 16;
 /// Search less when the previous match is at least this long.
 const GOOD: usize = 16;
 /// Do not look for a better match after one this long.
@@ -34,11 +37,18 @@ const CL_ORDER: [usize; 19] = [
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 ];
 
-/// Compress `data` into a raw deflate stream.
+/// Compress `data` into a raw deflate stream, as small as this compressor
+/// can make it.
 pub fn compress(data: &[u8]) -> Vec<u8> {
+    compress_with(data, BEST)
+}
+
+/// Compress `data` into a raw deflate stream, following hash chains at most
+/// `max_chain` steps per search ([`BEST`], [`FAST`] or any value from 1).
+pub fn compress_with(data: &[u8], max_chain: u32) -> Vec<u8> {
     let n = data.len();
     let mut enc = Encoder::new(n);
-    let mut m = Matcher::new(data);
+    let mut m = Matcher::new(data, max_chain.max(4));
     let mut pos = 0;
     // A match found at `pos - 1`, kept while we look one byte ahead.
     let mut pending = false;
@@ -81,19 +91,49 @@ pub fn compress(data: &[u8]) -> Vec<u8> {
     enc.bits.finish()
 }
 
+/// Compress `data` into a zlib stream (RFC 1950: a header, raw deflate,
+/// and the Adler-32 of the data), as PNG files hold it.
+pub fn zlib(data: &[u8], max_chain: u32) -> Vec<u8> {
+    let body = compress_with(data, max_chain);
+    let mut out = Vec::with_capacity(body.len() + 6);
+    // 32 KiB window, no dictionary; the check bits make the header a multiple of 31
+    out.extend_from_slice(&[0x78, 0x9C]);
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&adler32(data).to_be_bytes());
+    out
+}
+
+/// The Adler-32 checksum of `data`.
+pub fn adler32(data: &[u8]) -> u32 {
+    const MOD: u32 = 65521;
+    // 5552 bytes is the most that cannot overflow the sums before the modulo
+    let (mut a, mut b) = (1u32, 0u32);
+    for chunk in data.chunks(5552) {
+        for &x in chunk {
+            a += u32::from(x);
+            b += a;
+        }
+        a %= MOD;
+        b %= MOD;
+    }
+    b << 16 | a
+}
+
 /// Hash chains over the whole input. Positions are absolute.
 struct Matcher<'a> {
     data: &'a [u8],
     head: Vec<u32>,
     prev: Vec<u32>,
+    max_chain: u32,
 }
 
 impl<'a> Matcher<'a> {
-    fn new(data: &'a [u8]) -> Self {
+    fn new(data: &'a [u8], max_chain: u32) -> Self {
         Matcher {
             data,
             head: vec![NONE; 1 << HASH_BITS],
             prev: vec![NONE; WINDOW],
+            max_chain,
         }
     }
 
@@ -120,9 +160,9 @@ impl<'a> Matcher<'a> {
         }
         let mut best_dist = 0;
         let mut chain = if prev_len >= GOOD {
-            MAX_CHAIN / 4
+            self.max_chain / 4
         } else {
-            MAX_CHAIN
+            self.max_chain
         };
         while cand != NONE {
             let c = cand as usize;
@@ -490,11 +530,17 @@ fn fixed_codes() -> &'static (Code<LIT_CODES>, Code<DIST_CODES>) {
     static FIXED: std::sync::OnceLock<(Code<LIT_CODES>, Code<DIST_CODES>)> =
         std::sync::OnceLock::new();
     FIXED.get_or_init(|| {
-        let mut lit = [8u8; LIT_CODES];
-        lit[144..256].fill(9);
-        lit[256..280].fill(7);
-        // Symbols 286 and 287 are never used, so they can be left out.
-        (Code::from_lens(lit), Code::from_lens([5; DIST_CODES]))
+        // The code is defined over 288 symbols. 286 and 287 are never
+        // used, but they count when the codes are given out: without them
+        // every 9-bit code (literals 144 to 255) would be off by 4.
+        let mut all = [8u8; 288];
+        all[144..256].fill(9);
+        all[256..280].fill(7);
+        let full = Code::from_lens(all);
+        let mut lit = Code { lens: [0; LIT_CODES], codes: [0; LIT_CODES] };
+        lit.lens.copy_from_slice(&full.lens[..LIT_CODES]);
+        lit.codes.copy_from_slice(&full.codes[..LIT_CODES]);
+        (lit, Code::from_lens([5; DIST_CODES]))
     })
 }
 
@@ -592,9 +638,15 @@ mod tests {
     use super::*;
 
     fn round_trip(data: &[u8]) -> usize {
+        // the fast setting must make a valid stream too
+        let fast = compress_with(data, FAST);
+        let out = crate::inflate::deflate(&fast, data.len(), data.len().max(1)).expect("inflate (fast)");
+        assert!(out == data, "round trip differs (fast)");
+        let z = zlib(data, FAST);
+        assert_eq!(crate::inflate::zlib(&z, data.len(), data.len().max(1)).expect("zlib"), data);
         let packed = compress(data);
         let out =
-            rf_image::inflate::deflate(&packed, data.len(), data.len().max(1)).expect("inflate");
+            crate::inflate::deflate(&packed, data.len(), data.len().max(1)).expect("inflate");
         assert_eq!(out.len(), data.len());
         assert!(out == data, "round trip differs");
         packed.len()
@@ -660,6 +712,33 @@ mod tests {
         let size = round_trip(&data);
         // Random data falls back to stored blocks.
         assert!(size < data.len() + data.len() / 100 + 64, "{size}");
+    }
+
+    #[test]
+    fn fixed_blocks_with_high_literals() {
+        // short data that repeats, with bytes from 144 up (9-bit codes),
+        // is written as a fixed block
+        let mut data = vec![1, 0, 0, 0, 7, 0, 1, 4, 0, 5, 1, 0, 0];
+        for _ in 0..20 {
+            data.extend_from_slice(&[255, 0, 0, 2, 0, 0]);
+        }
+        data.extend_from_slice(&[150, 200, 250, 144, 255]);
+        assert_eq!((compress(&data)[0] >> 1) & 3, 1, "a fixed block");
+        round_trip(&data);
+    }
+
+    #[test]
+    fn image_like_rows() {
+        for (w, h) in [(37usize, 19usize), (64, 33), (300, 200)] {
+            let mut data = Vec::new();
+            for y in 0..h {
+                data.push((y % 5) as u8);
+                for x in 0..w {
+                    data.extend_from_slice(&[(x * 7) as u8, (y * 5) as u8, (x ^ y) as u8]);
+                }
+            }
+            round_trip(&data);
+        }
     }
 
     #[test]

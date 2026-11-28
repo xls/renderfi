@@ -573,7 +573,8 @@ fn masks_and_clip_paths_parse() {
     );
     assert!(matches!(MaskImage::parse("radial-gradient(black, transparent)").unwrap(), Some(MaskImage::Radial { circle: false, .. })));
     assert_eq!(MaskImage::parse("url(\"fade.png\")").unwrap(), Some(MaskImage::Url("fade.png".into())));
-    for bad in ["linear-gradient(red)", "linear-gradient(to nowhere, red, blue)", "conic-gradient(red, blue)", "url()", "radial-gradient(circle at 1px, red, blue)"] {
+    assert!(matches!(MaskImage::parse("conic-gradient(from 90deg at 10% 20%, red 0 25%, blue 90deg)").unwrap(), Some(MaskImage::Conic { from, .. }) if from == 90.0));
+    for bad in ["linear-gradient(red)", "linear-gradient(to nowhere, red, blue)", "conic-gradient(red)", "url()", "radial-gradient(circle at 1px, red, blue)"] {
         assert!(MaskImage::parse(bad).is_err(), "{bad}");
     }
     // stops without a place are spread evenly; a place never goes back

@@ -36,18 +36,16 @@ MARKUP = """
 
 
 def make_app(headless=False):
-    info = rf.RfAppCreateInfo()  # sType is set
-    info.apiVersion = rf.RF_HEADER_VERSION
-    info.name, info.nameLength = rf.chars("Hello")
-    info.renderer = rf.RF_RENDERER_PREFERENCE_AUTO
-    info.flags = rf.RF_APP_HEADLESS_BIT if headless else 0
+    # sType is set; a str sets the pointer and the length of name
+    info = rf.RfAppCreateInfo(apiVersion=rf.RF_HEADER_VERSION, name="Hello", renderer=rf.RF_RENDERER_PREFERENCE_AUTO,
+                              flags=rf.RF_APP_HEADLESS_BIT if headless else 0)
     app = rf.RfApp()
     check(lib.rfCreateApp(ctypes.byref(info), ctypes.byref(app)))
     return app
 
 
 def make_ui():
-    ci = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_HEADER_VERSION, 0, 1)
+    ci = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, loadDefaultFonts=1)
     ctx = rf.RfContext()
     check(lib.rfCreateContext(ctypes.byref(ci), ctypes.byref(ctx)))
     check(lib.rfEnableWidgets(ctx))  # <button>, <slider>, <select>, <tree-view>, ...
@@ -59,12 +57,8 @@ def make_ui():
 
 
 def make_window(app, ctx):
-    wi = rf.RfWindowCreateInfo()
-    wi.context = ctx
-    wi.title, wi.titleLength = rf.chars("renderfi from Python")
-    wi.width, wi.height = 480, 320
-    wi.resizable = wi.decorations = 1
-    wi.quitOnClose = 1  # the close button ends rfRun
+    # quitOnClose: the close button ends rfRun
+    wi = rf.RfWindowCreateInfo(context=ctx, title="renderfi from Python", width=480, height=320, resizable=1, decorations=1, quitOnClose=1)
     window = rf.RfWindow()
     check(lib.rfCreateWindow(app, ctypes.byref(wi), ctypes.byref(window)))
     return window

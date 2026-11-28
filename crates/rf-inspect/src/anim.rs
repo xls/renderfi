@@ -33,6 +33,7 @@ fn curve_json(e: Easing) -> Json {
         Easing::CubicBezier(a, b, c, d) => Json::obj([("type", "cubic-bezier".into()), ("points", Json::arr([a, b, c, d]))]),
         Easing::Steps(n) => Json::obj([("type", "steps".into()), ("steps", n.into()), ("jumpStart", false.into())]),
         Easing::StepsStart(n) => Json::obj([("type", "steps".into()), ("steps", n.into()), ("jumpStart", true.into())]),
+        Easing::Points(_) => Json::obj([("type", "linear-points".into()), ("points", Json::arr(e.points().into_iter().flat_map(|(x, y)| [x, y])))]),
     }
 }
 

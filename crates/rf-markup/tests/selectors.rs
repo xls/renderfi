@@ -183,7 +183,7 @@ fn errors() {
     assert_eq!(err("[a^b]"), "expected '=' after '^' in the attribute selector");
     assert_eq!(err("[a=b x]"), "expected ']' to close the attribute selector (or the flag 'i' or 's')");
     assert_eq!(err("a + "), "expected a selector after the combinator");
-    assert!(err(":lang(en)").starts_with("the pseudo-class ':lang()' is not supported"));
+    assert!(err(":nth-col(1)").starts_with("the pseudo-class ':nth-col()' is not supported"));
 }
 
 #[test]
@@ -281,4 +281,58 @@ fn before_and_after() {
     for nothing in ["none", "normal", "NONE", "", "counter(item)", "url(a.png)", "open-quote", "'unclosed"] {
         assert_eq!(content_text(nothing, &attr), None, "{nothing}");
     }
+}
+
+#[test]
+fn escapes_in_names() {
+    let one = |src: &str| parse_selectors(src).unwrap_or_else(|e| panic!("{src}: {e}")).remove(0);
+    let s = one(r"mylib\:card");
+    assert_eq!(s.parts[0].tag.as_deref(), Some("mylib:card"));
+    assert_eq!(s.to_string(), r"mylib\:card", "printed with the escape, so it reads back");
+    assert_eq!(one(r"mylib\3A card").parts[0].tag.as_deref(), Some("mylib:card"));
+    assert_eq!(one(r"mylib\00003acard").parts[0].tag.as_deref(), Some("mylib:card"), "six hex digits end the code");
+    let s = one(r".w-1\/2.a\.b #x\ y");
+    assert_eq!(s.parts[0].classes, ["w-1/2", "a.b"]);
+    assert_eq!(s.parts[1].id.as_deref(), Some("x y"));
+    assert_eq!(one(&s.to_string()), s);
+    assert_eq!(one(r".\31 0").parts[0].classes, ["10"], "a class that starts with a digit");
+    assert!(parse_selectors("a\\").is_err());
+}
+
+#[test]
+fn dir_lang_links_and_target() {
+    use rf_markup::matches;
+    let mut t = Tree::new();
+    let root = t.add(None, "box", None, "");
+    t.set_attr(root, "lang", "en-US");
+    let rtl = t.add(Some(root), "box", None, "");
+    t.set_attr(rtl, "dir", "rtl");
+    t.set_attr(rtl, "lang", "fr");
+    let inner = t.add(Some(rtl), "text", None, "");
+    let link = t.add(Some(root), "a", None, "");
+    t.set_attr(link, "href", "#x");
+    let plain = t.add(Some(root), "a", None, "");
+    let sel = |s: &str| parse_selectors(s).unwrap().remove(0);
+    assert!(matches(&sel(":dir(rtl)"), t.el(inner)) && !matches(&sel(":dir(rtl)"), t.el(link)));
+    assert!(matches(&sel(":dir(ltr)"), t.el(link)));
+    assert!(matches(&sel(":lang(en)"), t.el(link)) && matches(&sel(":lang(de, EN-us)"), t.el(link)));
+    assert!(matches(&sel(":lang(fr)"), t.el(inner)) && !matches(&sel(":lang(e)"), t.el(link)));
+    assert!(matches(&sel("a:link"), t.el(link)) && matches(&sel(":any-link"), t.el(link)) && !matches(&sel(":link"), t.el(plain)));
+    assert!(!matches(&sel(":visited"), t.el(link)));
+    t.nodes[plain].state = state::TARGET;
+    assert!(matches(&sel(":target"), t.el(plain)) && !matches(&sel(":target"), t.el(link)));
+    assert_eq!(sel("a:any-link:lang(en):dir(rtl)").to_string(), "a:any-link:lang(en):dir(rtl)");
+    assert!(parse_selectors(":dir(up)").is_err());
+}
+
+#[test]
+fn placeholder_selection_and_marker() {
+    let s = parse_stylesheet("input::placeholder { color: #888; font-style: italic } ::selection { background: #4a8cff80; color: white } li::marker { color: red }").unwrap();
+    let d = |i: usize| s.rules[i].declarations.iter().map(|d| format!("{}={}", d.name, d.value)).collect::<Vec<_>>().join(" ");
+    assert_eq!(s.rules[0].selectors[0].to_string(), "input");
+    assert_eq!(d(0), "placeholder-color=#888");
+    assert_eq!(d(1), "selection-background-color=#4a8cff80 selection-color=white");
+    assert_eq!(s.rules[2].selectors[0].to_string(), "li::marker");
+    let (_, e) = rf_markup::parse_stylesheet_partial("::placeholder { width: 10px } .a, .b::selection { color: red }");
+    assert_eq!(e.len(), 2, "{e:?}");
 }
