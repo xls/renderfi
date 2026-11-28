@@ -41,25 +41,27 @@ pub struct Prim {
     pub size: usize,
 }
 
-const fn prim_row(c: &'static str, rust: &'static str, ctypes: &'static str, swift: &'static str, script: &'static str, as_sfx: &'static str, as_store: &'static str, size: usize) -> Prim {
-    Prim { c, rust, ctypes, swift, script, as_sfx, as_store, size }
+macro_rules! prim_row {
+    ($c:expr, $rust:expr, $ctypes:expr, $swift:expr, $script:expr, $as_sfx:expr, $as_store:expr, $size:expr) => {
+        Prim { c: $c, rust: $rust, ctypes: $ctypes, swift: $swift, script: $script, as_sfx: $as_sfx, as_store: $as_store, size: $size }
+    };
 }
 
 /// Every C primitive the spec may use.
 pub const PRIMS: &[Prim] = &[
-    prim_row("void", "c_void", "None", "Void", "", "", "", 0),
-    prim_row("char", "c_char", "ctypes.c_char", "CChar", "", "", "", 1),
-    prim_row("float", "f32", "ctypes.c_float", "Float", "float", "Float", "float", 4),
-    prim_row("double", "f64", "ctypes.c_double", "Double", "double", "Double", "double", 8),
-    prim_row("size_t", "usize", "ctypes.c_size_t", "Int", "uint64", "QWord", "uint64_t", 8),
-    prim_row("int8_t", "i8", "ctypes.c_int8", "Int8", "int8", "Byte", "int8_t", 1),
-    prim_row("uint8_t", "u8", "ctypes.c_uint8", "UInt8", "uint8", "Byte", "uint8_t", 1),
-    prim_row("int16_t", "i16", "ctypes.c_int16", "Int16", "int16", "Word", "int16_t", 2),
-    prim_row("uint16_t", "u16", "ctypes.c_uint16", "UInt16", "uint16", "Word", "uint16_t", 2),
-    prim_row("int32_t", "i32", "ctypes.c_int32", "Int32", "int", "DWord", "int32_t", 4),
-    prim_row("uint32_t", "u32", "ctypes.c_uint32", "UInt32", "uint", "DWord", "uint32_t", 4),
-    prim_row("int64_t", "i64", "ctypes.c_int64", "Int64", "int64", "QWord", "int64_t", 8),
-    prim_row("uint64_t", "u64", "ctypes.c_uint64", "UInt64", "uint64", "QWord", "uint64_t", 8),
+    prim_row!("void", "c_void", "None", "Void", "", "", "", 0),
+    prim_row!("char", "c_char", "ctypes.c_char", "CChar", "", "", "", 1),
+    prim_row!("float", "f32", "ctypes.c_float", "Float", "float", "Float", "float", 4),
+    prim_row!("double", "f64", "ctypes.c_double", "Double", "double", "Double", "double", 8),
+    prim_row!("size_t", "usize", "ctypes.c_size_t", "Int", "uint64", "QWord", "uint64_t", 8),
+    prim_row!("int8_t", "i8", "ctypes.c_int8", "Int8", "int8", "Byte", "int8_t", 1),
+    prim_row!("uint8_t", "u8", "ctypes.c_uint8", "UInt8", "uint8", "Byte", "uint8_t", 1),
+    prim_row!("int16_t", "i16", "ctypes.c_int16", "Int16", "int16", "Word", "int16_t", 2),
+    prim_row!("uint16_t", "u16", "ctypes.c_uint16", "UInt16", "uint16", "Word", "uint16_t", 2),
+    prim_row!("int32_t", "i32", "ctypes.c_int32", "Int32", "int", "DWord", "int32_t", 4),
+    prim_row!("uint32_t", "u32", "ctypes.c_uint32", "UInt32", "uint", "DWord", "uint32_t", 4),
+    prim_row!("int64_t", "i64", "ctypes.c_int64", "Int64", "int64", "QWord", "int64_t", 8),
+    prim_row!("uint64_t", "u64", "ctypes.c_uint64", "UInt64", "uint64", "QWord", "uint64_t", 8),
 ];
 
 /// The primitive named `c`.

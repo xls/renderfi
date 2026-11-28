@@ -191,7 +191,10 @@ fn snake(name: &str) -> String {
 /// the call, the call, the out value), or None when `f` does not fit (an
 /// array, a callback, more than one out). The out named `key_out` is made
 /// too (it holds the key of an async answer).
-fn py_call(m: &Model, f: &Func) -> Option<(Vec<String>, Vec<String>, String, Option<String>)> {
+/// A Python call: (parameters, lines before the call, the call, the out value).
+type PyCall = (Vec<String>, Vec<String>, String, Option<String>);
+
+fn py_call(m: &Model, f: &Func) -> Option<PyCall> {
     let args = m.args(f);
     let (mut params, mut pre, mut pass, mut out) = (Vec::new(), Vec::new(), Vec::new(), None);
     for a in &args {
