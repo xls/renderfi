@@ -2210,7 +2210,7 @@ enum RfTreeEventType int32_t "What happened in a tree-view, for the action it ju
   RF_TREE_EVENT_LOAD 7 "The lazy item was opened: add its children, then set its 'lazy' to false."
   RF_TREE_EVENT_CONTEXT_MENU 8 "A right-click on item (RF_TREE_NO_ITEM: on empty space)."
   RF_TREE_EVENT_EDIT 9 "The user changed a widget in a template row of item."
-  RF_TREE_EVENT_SORT 10 "A click on column number index; on: descending. Nothing is sorted yet."
+  RF_TREE_EVENT_SORT 10 "A click on column number index; on: descending. The view has sorted the items by the column's sort key already."
 end
 
 enum RfTreeDropPosition int32_t "Where dropped items go, next to the target item."
@@ -2281,6 +2281,15 @@ end
 fn rfTreeApplyMove -> RfResult thread=owner feature=widgets "Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items)."
   in RfContext context ""
   in RfNode tree ""
+end
+
+fn rfTreeSetSort -> RfResult thread=owner feature=widgets "Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are)."
+  in RfContext context ""
+  in RfNode tree ""
+  in const char* key len=keyLength "'label' or the name of a field set with rfTreeSetItem. Fields compare by type: numbers by value, text in natural order ('file 9' before 'file 10'). Items without the field come last."
+  in size_t keyLength ""
+  in RfBool32 descending ""
+  in RfBool32 foldersFirst "Folders (items with children, lazy items, items of kind 'folder') come first, in both directions."
 end
 
 # ---- docking (rf-widgets dock) ----

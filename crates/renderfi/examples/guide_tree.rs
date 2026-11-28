@@ -193,12 +193,8 @@ pub fn layer_action(widgets: &mut Widgets, tree: NodeId, a: &Action) -> Option<S
             Some(format!("{}: {field} = {value}", item.label))
         }
         ("layer.sort", Some(TreeEvent::Sort { key, descending, .. })) => {
-            // the view only asks: sort the model the way your data needs
-            let number = |i: &rf_widgets::tree_view::Item| i.field(&key).and_then(Value::as_f32).unwrap_or(0.0);
-            widgets.tree_model_mut(tree)?.sort_by(|a, b| {
-                let order = if &*key == "label" { a.label.cmp(&b.label) } else { number(a).total_cmp(&number(b)) };
-                if descending { order.reverse() } else { order }
-            });
+            // the view has sorted the model by the field already: numbers
+            // by value, text as people read it
             Some(format!("sort by {key}, descending: {descending}"))
         }
         _ => None,
@@ -245,7 +241,7 @@ fn layers() -> Vec<String> {
     for a in h.click_at(add, primary) {
         said.extend(layer_action(&mut h.widgets, tree, &a));
     }
-    // a click on the Opacity column: the app sorts
+    // a click on the Opacity column sorts by the field "opacity"
     for a in h.click("by-opacity") {
         said.extend(layer_action(&mut h.widgets, tree, &a));
     }

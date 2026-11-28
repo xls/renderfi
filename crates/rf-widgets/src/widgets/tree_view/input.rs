@@ -386,8 +386,9 @@ impl Widgets {
                     self.tree_toggle_row(ui, ti, i, open, false);
                 }
             }
-            // a press on a loading row
-            ("press", None) if a.node != view => {}
+            // a press on a loading row, or on the column headers (a click
+            // there sorts; it keeps the selection)
+            ("press", None) if a.node != view || self.trees[ti].header.is_some_and(|h| crate::tree::inside(ui, a.target, h)) => {}
             ("press", None) => {
                 // empty space below the rows
                 self.commit_rename(ui)?;

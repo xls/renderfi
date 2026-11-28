@@ -2030,6 +2030,8 @@ public:
     std::vector<uint32_t> treeGetMovedItems(RfNode tree) { uint32_t pCount = 0; check(ctx_, rfTreeGetMovedItems(ctx_, tree, &pCount, nullptr), "rfTreeGetMovedItems"); std::vector<uint32_t> out(pCount); check(ctx_, rfTreeGetMovedItems(ctx_, tree, &pCount, out.data()), "rfTreeGetMovedItems"); out.resize(pCount); return out; }
     /// Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).
     RfResult treeApplyMove(RfNode tree) { return check(ctx_, rfTreeApplyMove(ctx_, tree), "rfTreeApplyMove"); }
+    /// Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are).
+    RfResult treeSetSort(RfNode tree, std::string_view key, RfBool32 descending, RfBool32 foldersFirst) { return check(ctx_, rfTreeSetSort(ctx_, tree, key.data(), key.size(), descending, foldersFirst), "rfTreeSetSort"); }
     /// Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets.
     RfResult dockAttach(RfNode dock) { return check(ctx_, rfDockAttach(ctx_, dock), "rfDockAttach"); }
     /// The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout. [The result is valid until the next call of this function.]
