@@ -174,7 +174,7 @@ A signature says who made the bundle. It does not make the content safe: sign on
 
 `rf-inspect` lets a tool read the UI and click and type in it. In the wrong hands that is a remote control, so:
 
-- **Off in release builds**, whatever the environment says, unless the app turns it on in code: `ToolHost::allow_inspection(true)`. (The modeler and vterm apps do it only when started with `--inspect`.) A debug build opens it in debug and editor mode.
+- **Off in release builds**, whatever the environment says, unless the app turns it on in code: `rf_app::tools::Protocol::LocalOnlyInRelease` (C: `RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE`). (The modeler and vterm apps do it only when started with `--inspect`.) A debug build opens it in debug and editor mode. `RF_TOOLS=1`, which puts the developer tools into an app with no code, follows the same rule: in a release build it gives the tools in the window, never the socket.
 - **Local only.** A Unix socket in the user's folder, or TCP on 127.0.0.1. A peer that is not local is refused. A tool ignores an endpoint file that names another host, so it never sends a token over the network.
 - **A token.** 128 random bits, new at each start, in an endpoint file that only the user can read (mode 0600, in a folder of mode 0700). The folder must be a real folder of the user: a link, a folder of another user, or one that others can open is refused. The endpoint file is always made new, never written through a file that is already there.
 - **Nothing before the token.** The first line of a connection must be `Inspector.attach` with the token, compared in constant time. Anything else gets one error and the connection ends. That includes what a web page can make a browser send to a local port.

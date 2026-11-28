@@ -1917,13 +1917,14 @@ Nothing is done twice:
   follow, the actions the update made are queued, the destroy callback
   runs);
 - the loop sleeps in `Platform::wait_events` for the shortest of
-  `AppWindow::timeout`, `ProfilerHost::timeout` and `RF_AUTOCLOSE_MS`, so an
+  `AppWindow::timeout` and `RF_AUTOCLOSE_MS`, so an
   idle C app uses no CPU, like a Rust one;
 - the renderer choice (`Renderer::new`, one GPU device shared by all
   windows), the screen reader bridge, the desktop services, the clipboard
   (`rf_app::ClipboardHost` in each `AppWindow`: the UI's copy, cut and
-  paste requests from the keys, the edit menu and screen readers) and the profiler
-  (`AppWindow::draw_profiled`) are rf-app's.
+  paste requests from the keys, the edit menu and screen readers) and the
+  developer tools (`rfInstallTools`: add-ins of the context's `Ui`, which
+  `AppWindow` serves by itself) are rf-app's.
 
 What the C API adds: window and app events become `RfAppEvent`s (close
 requests, sizes, scale, focus, appearance, file drops on the window, URLs
@@ -3307,7 +3308,7 @@ table. The rules:
   Whole modules are `#[cfg]` only where they pull a crate (rf-syntax for
   the code editor, the tool crates in rf-app, rf-lsp and rf-widgets in the
   C library). Gates stay small, so other work rarely conflicts with them.
-- **The API stays where it can.** `rf_app::ToolHost` exists without
+- **The API stays where it can.** `rf_app::tools::install` exists without
   `tools` and does nothing; `Ui::load_document` without `sandbox` says
   which feature it needs; the inspect and accessibility queries return
   nothing. Code that uses a part compiles the same both ways, except for
@@ -3484,9 +3485,9 @@ overlapped the frame before.)
 **rf-profiler** is the viewer: `Profiler::new(&mut ui)`, then
 `profiler.event(&mut ui, &input)` before the app uses an input event,
 `profiler.frame(&mut ui)` once per loop turn, and a draw that puts the
-viewer on top. **`rf_app::ProfilerHost`** does all of it for an app with
-a native window, in four calls (`event`, `frame`, `draw`, `timeout`); the
-modeler and vterm use it. `RF_PROFILE=1` records from the start,
+viewer on top. In an app with a native window it is an add-in of the UI
+(`rf_app::tools::install`, one line; see "Add-ins" below), and the app's
+loop has no call for it. `RF_PROFILE=1` records from the start,
 `RF_PROFILE=open` also opens the viewer, `RF_PROFILE=window` opens it in
 its own window (`Options::mode`).
 
@@ -3507,7 +3508,7 @@ its own window (`Options::mode`).
   it (also in its own window). Hidden in a panel, the panel is the app's
   to remove (the modeler does). After the panel is gone the key opens it
   over the app.
-- **Its own window** (`ProfilerHost`): made with the platform-neutral
+- **Its own window** (rf-app's `ToolAddIn`): made with the platform-neutral
   `Platform::create_window` (Wayland, X11, Windows, macOS; headless in the
   tests), drawn by `Renderer::for_tool_window`, which shares the app's GPU
   device (`share_device`, a swapchain of its own) and uses the app's fonts.
@@ -3595,7 +3596,7 @@ Guides: docs/guide/inspecting.md, docs/guide/editing-layouts.md. The rule for al
 does not use it pays nothing**.
 
 **Who may use the socket** (docs/security.md). It is off in a release
-build unless the app calls `ToolHost::allow_inspection(true)`: no
+build unless the app asks for it in code (`Protocol::LocalOnlyInRelease`): no
 environment variable alone turns a shipped app into something a client
 can read and drive. It listens only locally (a Unix socket in the user's
 folder, or 127.0.0.1), refuses peers that are not local, and answers
@@ -3658,7 +3659,7 @@ to be.
   **server** only moves text on its threads; requests are answered on
   the UI thread in `Server::serve`, once per turn of the loop, in order.
 - Input methods queue input; the host feeds it through the app's own
-  event path (`ToolHost::events` turns it into window events), and the
+  event path (the add-in injects it as window events), and the
   answer is held until the app handled it. `Renderfi.waitFor` is checked
   again each turn until it holds or times out. Nothing blocks a frame.
 - Change events are per connection and per domain (`DOM.enable`,
@@ -3680,10 +3681,30 @@ share: the three places (`Mode`: over the window, a panel, an own
 window), the placement state (`Placement`), a tool's own UI with the
 app's fonts and theme, the input routing over the app (`Router`), the
 lane scope for the tool's own work, and the `Tool` trait.
-`rf_app::ToolHost` hosts any `Tool`: events, frames, own windows on the
-app's GPU device, overlays drawn after the app's list on the tool's lane.
-The profiler and the inspector both keep their place in a `Placement`:
-there is one such state machine.
+rf-app hosts any `Tool` as an add-in (`rf_app::tools::ToolAddIn`): events,
+frames, own windows on the app's GPU device, overlays drawn after the
+app's list on the tool's lane. The profiler and the inspector both keep
+their place in a `Placement`: there is one such state machine.
+
+**Add-ins** (`rf_app::AddIn`). Developer tools must not need lines in the
+app's loop: apps forget them, and there are four forms of loop (a loop by
+hand, `AppWindow`, `App` with `run`, and the C API's `rfRun`). So a tool
+is an add-in that lives in the app's `Ui`, and the building blocks all
+four forms share call it: `Ui::input` (every input, before the UI),
+`FrameClock::event` (events taken before the app looks: shortcuts, the
+tool's own windows, keys while a tool's field has the keyboard, the
+pointer over a tool), `FrameClock::begin` (the tool's turn),
+`FrameClock::timeout`, and `Renderer::draw` (the overlays, also with a
+render thread). The core has one generic slot for this (`Ui::set_hook`,
+`renderfi::UiHook`): one pointer, one branch per input when it is empty.
+The clock sees events but not the UI, so each host leaves a small summary
+of what its add-ins claim in a thread-local table that the clocks read.
+An add-in opens windows through `Window::platform` (rf-platform: another
+handle to the window system of a window), so the app does not have to
+pass the platform. `rf_app::tools::install(&mut ui)` puts the profiler,
+the inspector, the layout editor and the protocol in; `RF_TOOLS=1` or
+`RF_MODE=debug` does it with no line. Add-ins belong to the thread that
+added them (the `Ui` is `Send`; on another thread they sleep).
 
 **The layout editor** (`rf-editor`; the user's rule: "like Godot, there is
 always an isEditor query") edits an app in editor mode while it runs and

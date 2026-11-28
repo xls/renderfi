@@ -238,6 +238,37 @@ pub fn run() -> Result<(), pf::Error> {
 Run it with `cargo run --release -p renderfi --example guide_app -- window`.
 The same `App` runs on the headless backend in the tests (`guide_app::headless_demo`), so you can test your own loop the same way.
 
+### The developer tools need no line in the loop
+
+`rf_app::tools::install(&mut ui)` in `App::new` is the only line for the profiler (Ctrl+Shift+P), the inspector (Ctrl+Shift+I), the layout editor (Ctrl+Shift+E) and the inspection protocol. They are **add-ins** of the UI (`rf_app::AddIn`), and the building blocks of the loop call them by themselves:
+
+| building block | what it does for the add-ins |
+|---|---|
+| `FrameClock::event` | takes their events: their shortcuts, the events of their own windows, keys while a tool's field has the keyboard, the pointer over a tool |
+| `Ui::input` | gives them every other input first: input over a tool never reaches the app |
+| `FrameClock::begin` | gives them their turn: protocol answers, their own windows |
+| `FrameClock::timeout` | wakes the loop for them |
+| `Renderer::draw` | draws them over the app |
+
+A loop without a frame clock still gets them: `Renderer::draw` gives them their turn before it draws. `AppWindow` and `run` use the same parts. With `RF_TOOLS=1` (or `RF_MODE=debug`) the tools come in even without the line. See [Inspecting a running app](inspecting.md#turn-it-on-in-your-app).
+
+### The short way: `AppWindow`
+
+The listing above shows every part. Most apps need less: `rf_app::AppWindow` is a window with its `Ui`, renderer, frame clock and clipboard, and its `event` and `draw` do the work of `App::event` and `App::draw`. A loop with it:
+
+```text
+let mut win = rf_app::AppWindow::open(&mut platform, &desc, ui, None)?;
+loop {
+    for event in platform.wait_events(win.timeout()) {
+        if let pf::Event::CloseRequested { .. } = event { return Ok(()); }
+        for action in win.event(&event) { /* the app's actions */ }
+    }
+    win.draw();
+}
+```
+
+Widgets and other code around the UI go into a `WindowUi` (see `apps/skins` and `apps/showcase`). Write the loop by hand only when the app does something between the steps, as the modeler does with its 3D views.
+
 ## The platform window
 
 `rf-platform` opens windows and delivers events. It has no dependencies outside this repository. Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time, so a binary still starts without them.
@@ -381,7 +412,7 @@ fn main() {
 `bundled-fonts` are for its build that loads its font from the page.)
 `Flow::Exit` from `event` or `frame` ends the app (`exit` is called).
 `begin` gets the events of a turn first and can take some away or add
-some (`ToolHost::events`). Natively `run` is the loop and returns at the
+some. Natively `run` is the loop and returns at the
 end. On the web it returns at once and the page calls the turns: see
 [the web](../platforms/web.md). `examples/web_hello`, the showcase and
 the game HUD are written this way. Use `renderfi::time::Instant` for the

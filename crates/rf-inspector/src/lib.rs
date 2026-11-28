@@ -15,8 +15,8 @@
 //! let redraw = inspector.frame(&mut ui);
 //! ```
 //!
-//! `rf_app::ToolHost` does all of this (and the own window, and the
-//! socket of the protocol) for an app with one line.
+//! `rf_app::tools::install(&mut ui)` does all of this (and the own
+//! window, and the socket of the protocol) with one line.
 //!
 //! # What it shows
 //!
@@ -660,7 +660,7 @@ impl Inspector {
     }
 }
 
-/// The inspector as a tool of an app (`rf_app::ToolHost` shows it).
+/// The inspector as a tool of an app (rf-app shows it: `rf_app::tools`).
 impl rf_tool::Tool for Inspector {
     fn window(&self) -> (&'static str, u32, u32) {
         ("Inspector", 520, 760)
@@ -724,5 +724,17 @@ impl rf_tool::Tool for Inspector {
     }
     fn timeout(&self, app: &Ui) -> Option<Duration> {
         Inspector::timeout(self, app)
+    }
+    fn hotkeys(&self) -> Vec<Hotkey> {
+        let o = &self.options;
+        if !o.enabled {
+            return Vec::new();
+        }
+        [&o.pick_hotkey, &o.hotkey, &o.edit_hotkey].into_iter().flatten().cloned().collect()
+    }
+    fn holds_pointer(&self) -> bool {
+        // (a pick over a panel of the app goes through the app's UI)
+        let over = self.place.open && self.place.mode() == Mode::Overlay;
+        self.options.enabled && ((self.agent.pick_mode() && !self.is_docked()) || (over && self.router.holds()))
     }
 }

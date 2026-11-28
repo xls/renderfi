@@ -52,6 +52,8 @@ fn main() {
             app
         }
     };
+    // the developer tools: Ctrl+Shift+P profiler, Ctrl+Shift+I inspector
+    rf_app::tools::install(&mut ui);
     let desc = pf::WindowDesc { title: "renderfi code".into(), width: 1200, height: 760, app_id: "renderfi.code".into(), ..Default::default() };
     let mut win = AppWindow::open(&mut platform, &desc, ui, None).expect("create window");
     println!("window system: {:?}, renderer: {}", platform.backend(), win.renderer.name());
@@ -62,7 +64,9 @@ fn main() {
     'run: loop {
         let wait = [win.timeout(), app.timeout(), auto_close.map(|_| std::time::Duration::from_millis(50))].into_iter().flatten().min();
         for event in platform.wait_events(wait) {
-            if let pf::Event::CloseRequested { .. } = event {
+            if let pf::Event::CloseRequested { window } = event
+                && window == win.id()
+            {
                 break 'run;
             }
             let mut actions = win.event(&event);

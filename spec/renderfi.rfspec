@@ -127,6 +127,7 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_GRID_COLUMN 40 ""
   RF_STRUCTURE_TYPE_PROPERTY_VALUE 41 ""
   RF_STRUCTURE_TYPE_NODE_CREATE_INFO 42 ""
+  RF_STRUCTURE_TYPE_TOOLS_INFO 43 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -1928,7 +1929,7 @@ flags RfFeatureFlags uint32_t "The parts this build of the library has (its Carg
   RF_FEATURE_WIDGETS_BIT 1 "rf-widgets: rfEnableWidgets, the data grid (feature widgets)."
   RF_FEATURE_CODE_EDITOR_BIT 2 "The code editor: the rfCodeEditor functions (feature code-editor)."
   RF_FEATURE_LANGUAGE_SERVER_BIT 4 "Language servers for the code editor (feature lsp)."
-  RF_FEATURE_TOOLS_BIT 8 "The profiler and the inspector of RF_APP_PROFILER_BIT (feature tools)."
+  RF_FEATURE_TOOLS_BIT 8 "The developer tools of rfInstallTools: the profiler, the inspector, the layout editor and the inspection protocol (feature tools)."
   RF_FEATURE_ACCESSIBILITY_BIT 16 "Screen readers: the accessibility tree and the bridge of the OS (feature accessibility)."
   RF_FEATURE_SANDBOX_BIT 32 "Documents that are not trusted: rfLoadDocument (feature sandbox)."
   RF_FEATURE_COMPONENTS_BIT 64 "Markup components: rfLoadComponents, <component> (feature components)."
@@ -1977,8 +1978,6 @@ enum RfRendererPreference int32_t "Which renderer the windows of an app use."
 end
 
 flags RfAppFlags uint32_t "Options of an app."
-  RF_APP_PROFILER_BIT 1 "The profiler (rf-profiler) over the first window: Ctrl+Shift+P opens it."
-  RF_APP_INSPECTOR_BIT 2 "Kept for the inspector (devtools); it has no effect yet."
   RF_APP_HEADLESS_BIT 4 "Invisible windows that only get the events you inject (tests, CI): the headless backend and the CPU renderer. RF_PLATFORM=headless does the same."
 end
 
@@ -2376,6 +2375,32 @@ fn rfDismissToast -> RfResult thread=owner feature=widgets "Close a toast now."
   in RfNode toast ""
 end
 
+flags RfToolFlags uint32_t "The developer tools rfInstallTools puts into a context."
+  RF_TOOL_PROFILER_BIT 1 "The profiler: Ctrl+Shift+P shows and hides it."
+  RF_TOOL_INSPECTOR_BIT 2 "The inspector: Ctrl+Shift+I shows and hides it, Ctrl+Shift+C picks an element."
+  RF_TOOL_EDITOR_BIT 4 "The layout editor: Ctrl+Shift+E. Its panel is the inspector's."
+end
+
+enum RfInspectProtocol int32_t "When the socket of the inspection protocol (rf-inspect) opens. It lets a client read the UI and click and type in it."
+  RF_INSPECT_PROTOCOL_LOCAL_ONLY 0 "In a debug build of the library, in debug and editor mode (RF_MODE) or when RF_INSPECT is set. Local only: a socket in a folder only the user can read (TCP on 127.0.0.1 on Windows)."
+  RF_INSPECT_PROTOCOL_OFF 1 "Never."
+  RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE 2 "As LOCAL_ONLY, in a release build too. Only for an app that asks the user first (a command line flag, a setting)."
+end
+
+struct RfToolsInfo stype=RF_STRUCTURE_TYPE_TOOLS_INFO feature=tools "Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfToolFlags flags "The tools. 0: all of them."
+  RfInspectProtocol protocol ""
+  const char* appName "The name tools show for the app (rf-inspect list). Empty: the program's file name."
+  size_t appNameLength ""
+end
+
+fn rfInstallTools -> RfResult thread=owner feature=tools "Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md."
+  in RfContext context ""
+  in const RfToolsInfo* pInfo optional "NULL: all of them, the protocol in debug builds only."
+end
+
 fn rfCreateWindow -> RfResult thread=owner "Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing."
   in RfApp app ""
   in const RfWindowCreateInfo* pCreateInfo ""
@@ -2462,13 +2487,13 @@ fn rfNextAppEvent -> RfResult thread=owner "Take the next app or window event, o
   out RfAppEvent* pEvent ""
 end
 
-fn rfRun -> RfResult thread=owner "Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the profiler wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame."
+fn rfRun -> RfResult thread=owner "Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the developer tools wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame."
   in RfApp app ""
   in RfFrameFn frame optional "NULL: no callback."
   in void* userData ""
 end
 
-fn rfPollEvents -> RfResult thread=owner "For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the profiler), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed)."
+fn rfPollEvents -> RfResult thread=owner "For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed)."
   in RfApp app ""
   in uint64_t timeoutNs ""
 end

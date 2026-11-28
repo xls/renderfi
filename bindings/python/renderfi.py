@@ -115,6 +115,7 @@ RF_STRUCTURE_TYPE_GRID_EVENT = 39
 RF_STRUCTURE_TYPE_GRID_COLUMN = 40
 RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41
 RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42
+RF_STRUCTURE_TYPE_TOOLS_INFO = 43
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -991,8 +992,6 @@ RF_RENDERER_PREFERENCE_GPU = 1
 RF_RENDERER_PREFERENCE_CPU = 2
 
 RfAppFlags = ctypes.c_uint32
-RF_APP_PROFILER_BIT = 1
-RF_APP_INSPECTOR_BIT = 2
 RF_APP_HEADLESS_BIT = 4
 
 
@@ -1217,6 +1216,31 @@ RF_TOAST_INFO = 0
 RF_TOAST_SUCCESS = 1
 RF_TOAST_WARNING = 2
 RF_TOAST_ERROR = 3
+
+RfToolFlags = ctypes.c_uint32
+RF_TOOL_PROFILER_BIT = 1
+RF_TOOL_INSPECTOR_BIT = 2
+RF_TOOL_EDITOR_BIT = 4
+
+RfInspectProtocol = ctypes.c_int32
+RF_INSPECT_PROTOCOL_LOCAL_ONLY = 0
+RF_INSPECT_PROTOCOL_OFF = 1
+RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE = 2
+
+
+class RfToolsInfo(_Struct):
+    """Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("flags", RfToolFlags),
+        ("protocol", RfInspectProtocol),
+        ("appName", ctypes.POINTER(ctypes.c_char)),
+        ("appNameLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_TOOLS_INFO
+    _strings_ = ("appName",)
+    __setattr__ = _Struct._set_field
 
 RfCodeSeverity = ctypes.c_int32
 RF_CODE_SEVERITY_ERROR = 0
@@ -1750,6 +1774,7 @@ _SIGNATURES = {
     "rfOpenContextMenu": (RfResult, [RfContext, RfNode, ctypes.c_float, ctypes.c_float]),
     "rfShowToast": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfToastKind, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfNode)]),
     "rfDismissToast": (RfResult, [RfContext, RfNode]),
+    "rfInstallTools": (RfResult, [RfContext, ctypes.POINTER(RfToolsInfo)]),
     "rfCreateWindow": (RfResult, [RfApp, ctypes.POINTER(RfWindowCreateInfo), ctypes.POINTER(RfWindow)]),
     "rfDestroyWindow": (None, [RfWindow]),
     "rfGetWindowState": (RfResult, [RfWindow, ctypes.POINTER(RfWindowState)]),

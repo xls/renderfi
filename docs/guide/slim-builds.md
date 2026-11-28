@@ -10,8 +10,8 @@ is off costs nothing (its code is not in the binary).
 Code that uses a part that is off still compiles where that is possible,
 and degrades in a clear way:
 
-- `rf_app::ToolHost` is there without the `tools` feature; every call does
-  nothing. The app's loop is the same with and without the tools.
+- `rf_app::tools::install` is there without the `tools` feature; it does
+  nothing. The app is the same with and without the tools.
 - Markup that uses a widget of a group that is off gets an error that names
   the feature: `unknown element <tree-view>: this widget needs the
   rf-widgets feature 'tree-view', which this build leaves out`.
@@ -147,7 +147,7 @@ widgets use the same ones.
 | crate | feature | what it gives |
 |---|---|---|
 | rf-app | `cpu-renderer` | the CPU renderer as the fallback of windows (renderfi's `cpu-renderer`) |
-| rf-app | `tools` | the profiler, the inspector, the layout editor, the inspection protocol (`ToolHost`) and the frame rate line (`RF_SHOW_FPS`) |
+| rf-app | `tools` | the profiler, the inspector, the layout editor, the inspection protocol (`rf_app::tools`) and the frame rate line (`RF_SHOW_FPS`) |
 | rf-app | `accessibility` | the screen reader bridge of the OS (rf-access); without it `accessibility()` gives a bridge that does nothing |
 | rf-image | one per decoder | as renderfi's image features (renderfi forwards them) |
 | rf-text | `bidi`, `color-emoji`, `system-fonts` | as renderfi's (renderfi forwards them) |

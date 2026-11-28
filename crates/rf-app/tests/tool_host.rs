@@ -1,11 +1,13 @@
-//! The tool host with the inspector and the inspection protocol, on the
-//! headless backend: a client on another thread drives the app through
-//! the app's own event path, the inspector's own window comes and goes,
-//! and none of the inspector's work is on the app's lane.
+//! The developer tools as add-ins, with the inspector and the inspection
+//! protocol, on the headless backend: a client on another thread drives
+//! the app through the app's own event path, the inspector's own window
+//! comes and goes, and none of the inspector's work is on the app's lane.
+//! The app's loop has no line for the tools: a frame clock and a renderer.
 
 use renderfi::{Mode, Ui};
 use rf_app::rf_inspect::{Client, Endpoint, Json};
-use rf_app::{Renderer, ToolHost};
+use rf_app::tools::{Protocol, Tools, with_inspector};
+use rf_app::{FrameClock, Renderer};
 use rf_platform as pf;
 use rf_trace::LaneKind;
 use std::time::{Duration, Instant};
@@ -24,7 +26,7 @@ struct App {
     renderer: Renderer,
     window: pf::Window,
     ui: Ui,
-    tools: ToolHost,
+    clock: FrameClock,
     /// The actions the app's own event handling got.
     actions: Vec<String>,
 }
@@ -39,21 +41,21 @@ impl App {
         let root = ui.load_markup(MARKUP).unwrap();
         ui.set_root(root).unwrap();
         ui.update(W as f32, H as f32);
-        let mut tools = ToolHost::new(&mut ui).unwrap();
         // (the tests run as a release build: there the app has to say yes)
-        tools.allow_inspection(true);
-        tools.set_app_name("host-test");
-        App { platform, renderer, window, ui, tools, actions: Vec::new() }
+        rf_app::tools::install_with(&mut ui, Tools { protocol: Protocol::LocalOnlyInRelease, ..Tools::default() });
+        rf_app::tools::set_app_name(&mut ui, "host-test");
+        App { platform, renderer, window, ui, clock: FrameClock::unpaced(), actions: Vec::new() }
     }
 
-    /// One turn of an app's loop, as the guide writes it.
+    /// One turn of an app's loop, as the guide writes it: no line for
+    /// the tools.
     fn turn(&mut self) {
-        let timeout = self.tools.timeout(&self.ui).unwrap_or(Duration::from_millis(2)).min(Duration::from_millis(2));
-        let events = self.platform.wait_events(Some(timeout));
-        for event in self.tools.events(&self.window, events) {
-            if self.tools.event(&mut self.ui, &event) {
+        let timeout = self.clock.timeout().unwrap_or(Duration::from_millis(2)).min(Duration::from_millis(2));
+        for event in self.platform.wait_events(Some(timeout)) {
+            if self.clock.event(self.window.id(), &event) {
                 continue;
             }
+            assert_eq!(event.window(), self.window.id(), "an event of a tool's window reached the app");
             if let Some(input) = rf_app::map_event(&event) {
                 // (a real app looks at its shortcuts here)
                 if matches!(event, pf::Event::Text { .. }) && self.ui.editing().is_none() {
@@ -62,16 +64,19 @@ impl App {
                 self.actions.extend(self.ui.input(input).iter().map(|a| a.name.to_string()));
             }
         }
-        let changed = self.tools.frame(&mut self.platform, &self.renderer, &mut self.ui);
-        if changed || self.ui.needs_render(W as f32, H as f32) {
-            self.tools.draw(&mut self.renderer, &mut self.ui, &mut self.window, W, H, 1.0).unwrap();
+        if self.clock.begin(&mut self.window, &mut self.renderer, &mut self.ui) {
+            let drew = self.ui.needs_render(W as f32, H as f32);
+            if drew {
+                self.renderer.draw(&mut self.ui, &mut self.window, W, H, 1.0).unwrap();
+            }
+            self.clock.end(&mut self.window, &mut self.renderer, &self.ui, drew);
         }
     }
 
     /// Run the app's loop while `script` talks to it from another thread.
     fn run_while<T: Send>(&mut self, script: impl FnOnce(Endpoint) -> T + Send) -> T {
         self.turn(); // (the first frame starts the server)
-        let endpoint = self.tools.endpoint().expect("the protocol is on").clone();
+        let endpoint = rf_app::tools::endpoint(&mut self.ui).expect("the protocol is on");
         std::thread::scope(|s| {
             let client = s.spawn(move || script(endpoint));
             let started = Instant::now();
@@ -131,14 +136,15 @@ fn a_client_drives_the_app_and_the_inspector_keeps_to_its_lane() {
         app.turn();
     }
     let save = app.ui.find("save").unwrap();
-    assert!(app.tools.inspector.is_open(), "the pick opened the inspector");
-    let picked = app.tools.inspector.selected().expect("a node is selected");
+    let (open, picked) = with_inspector(&mut app.ui, |i, _| (i.tool.tool.is_open(), i.tool.tool.selected())).unwrap();
+    assert!(open, "the pick opened the inspector");
+    let picked = picked.expect("a node is selected");
     assert!(picked == save || app.ui.context().tree().is_ancestor(save, picked));
 
     // ---- the inspector in its own window: its work is on its own lane ----
     let mut collector = rf_trace::Collector::new(10.0);
     rf_trace::set_enabled(true);
-    app.tools.inspector.set_mode(&mut app.ui, rf_app::rf_tool::Mode::Window).unwrap();
+    with_inspector(&mut app.ui, |i, ui| i.tool.tool.set_mode(ui, rf_app::rf_tool::Mode::Window)).unwrap().unwrap();
     for i in 0..10 {
         // the app changes: the inspector follows
         app.ui.set(save, "label", format!("Save {i}")).unwrap();
@@ -146,8 +152,8 @@ fn a_client_drives_the_app_and_the_inspector_keeps_to_its_lane() {
         app.turn();
         std::thread::sleep(Duration::from_millis(17));
     }
-    let id = app.tools.inspector_window().expect("the inspector's window").id();
-    assert!(app.tools.window().is_none(), "the profiler has no window");
+    let id = with_inspector(&mut app.ui, |i, _| i.window().map(|w| w.id())).unwrap().expect("the inspector's window");
+    assert!(rf_app::tools::with_profiler(&mut app.ui, |p, _| p.window().is_none()).unwrap(), "the profiler has no window");
     collector.collect();
     let capture = collector.capture();
     let main = capture.threads.iter().find(|t| t.name == "app-main").expect("the app's lane");
@@ -162,7 +168,7 @@ fn a_client_drives_the_app_and_the_inspector_keeps_to_its_lane() {
     // closing the window closes the inspector; the app never sees the window's events
     app.platform.inject(pf::Event::CloseRequested { window: id });
     app.turn();
-    assert!(!app.tools.inspector.is_open() && app.tools.inspector_window().is_none());
+    assert!(with_inspector(&mut app.ui, |i, _| !i.tool.tool.is_open() && i.window().is_none()).unwrap());
     assert!(app.ui.highlight().is_none());
     drop(app);
     assert!(rf_app::rf_inspect::list(&dir).is_empty(), "the endpoint file went with the app");

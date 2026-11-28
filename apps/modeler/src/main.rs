@@ -157,14 +157,16 @@ fn main() {
     // over the window, into a dock panel or into its own window
     // (RF_PROFILE=window starts there); Save and Load use the file dialogs
     // the inspector: Ctrl+Shift+C picks an element, Ctrl+Shift+I shows and
-    // hides it (in debug and editor mode: RF_MODE=debug, or a debug build);
-    // `rf-inspect` and other tools reach the app through the same host
-    let mut tools = rf_app::ToolHost::new(&mut ui).expect("tools");
-    // a release build can be inspected only when started with --inspect
-    tools.allow_inspection(std::env::args().any(|a| a == "--inspect"));
-    tools.set_app_name("modeler");
+    // hides it; Ctrl+Shift+E starts the layout editor; `rf-inspect` and
+    // other tools reach the app through the inspection protocol (a release
+    // build only when started with --inspect). They are add-ins of the UI:
+    // the loop below has no line for them.
+    let inspect = std::env::args().any(|a| a == "--inspect");
+    let protocol = if inspect { rf_app::tools::Protocol::LocalOnlyInRelease } else { rf_app::tools::Protocol::LocalOnly };
+    rf_app::tools::install_with(&mut ui, rf_app::tools::Tools { protocol, ..Default::default() });
+    rf_app::tools::set_app_name(&mut ui, "modeler");
     if let Some(f) = &mut app.files {
-        f.profiler = Some(rf_app::ProfilerFiles::new(&mut tools.profiler, f.parent.clone()));
+        f.profiler = rf_app::tools::with_profiler(&mut ui, |p, _| rf_app::ProfilerFiles::new(&mut p.tool, f.parent.clone()));
     }
     // RF_RECORD=file writes the input as a test script (rf-testkit replays it)
     let mut recorder = rf_testkit::Recorder::from_env();
@@ -189,13 +191,13 @@ fn main() {
         let play = app.playing.map(|next| next.saturating_duration_since(Instant::now()));
         // (files on their way in are looked for often)
         let loading = app.loader.is_loading().then(|| Duration::from_millis(20));
-        let timeout = [clock.timeout(), tooltip, play, loading, tools.timeout(&ui), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min();
-        // (input sent by tools such as rf-inspect comes with the events)
-        let events = tools.events(&window, platform.wait_events(timeout));
+        let timeout = [clock.timeout(), tooltip, play, loading, auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min();
+        let events = platform.wait_events(timeout);
         app.play(&mut ui, &widgets, &mut timeline, &mut scene);
         for event in events {
-            // the display's frame events are the clock's
-            if clock.event(window.id(), &event) || tools.event(&mut ui, &event) {
+            // the display's frame events are the clock's, and so are the
+            // tools' events (their shortcuts, their windows)
+            if clock.event(window.id(), &event) {
                 continue;
             }
             // the timeline takes the wheel over it and its own actions; the
@@ -330,15 +332,13 @@ fn main() {
                 _ => Vec::new(),
             };
             for a in actions {
-                if tool_panel::PROFILER.action(&mut ui, &mut dock, &mut tools.profiler, &a) || tool_panel::INSPECTOR.action(&mut ui, &mut dock, &mut tools.inspector, &a) {
+                if tool_panel::action(&mut ui, &mut dock, &a) {
                     continue;
                 }
                 // View > Edit Layout: the layout editor on or off (Ctrl+Shift+E does the same)
                 if &*a.name == "view.edit_layout" && a.event == "click" {
-                    if !tools.inspector.is_enabled() {
-                        eprintln!("Edit Layout needs debug or editor mode: start the app with RF_MODE=editor");
-                    }
-                    tools.set_editing(&mut ui, !tools.is_editing());
+                    let editing = rf_app::tools::is_editing(&mut ui);
+                    rf_app::tools::set_editing(&mut ui, !editing);
                     continue;
                 }
                 if !dock.handle(&mut ui, &a) {
@@ -363,7 +363,7 @@ fn main() {
         }
         // answers of file dialogs and notifications, files that arrived,
         // finished edits for the undo stack, the panels
-        app.dialogs(&mut ui, &mut tools.profiler);
+        app.dialogs(&mut ui);
         app.frame(&mut ui, &mut widgets, &mut timeline, &mut scene);
         // region: lock-pointer
         // fly mode locks the pointer: the mouse looks around
@@ -390,8 +390,6 @@ fn main() {
         if auto_close.is_some_and(|d| started.elapsed() >= d) {
             break;
         }
-        // the profiler's own window, when it is in one (it draws by itself)
-        force |= tools.frame(&mut platform, &renderer, &mut ui);
         // All input of this turn is in. May the window draw now? If a
         // frame is still on its way to the screen, the display's next
         // frame event wakes the loop, and what came meanwhile is in that
@@ -409,13 +407,13 @@ fn main() {
         let picking = targets.as_mut().is_some_and(|gpu| app.views.pick(&mut ui, scale, gpu));
         let views_changed = app.views.update(&mut ui, scale, targets.as_mut()) || picking;
         // Attach into the panel, a hidden panel goes, the menu's check marks
-        tool_panel::PROFILER.frame(&mut ui, &mut dock, &mut tools.profiler);
-        tool_panel::INSPECTOR.frame(&mut ui, &mut dock, &mut tools.inspector);
+        tool_panel::frame(&mut ui, &mut dock);
         // the check mark of View > Edit Layout follows the editor
+        let editing = rf_app::tools::is_editing(&mut ui);
         if let Some(item) = ui.find("edit-layout")
-            && check::checked(&ui, item) != tools.is_editing()
+            && check::checked(&ui, item) != editing
         {
-            let _ = check::set_checked(&mut ui, item, tools.is_editing());
+            let _ = check::set_checked(&mut ui, item, editing);
         }
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // after the update: new dock areas start to grow in, popups and
@@ -437,7 +435,7 @@ fn main() {
         }
         force = false;
         let t = Instant::now();
-        if let Err(e) = tools.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale) {
+        if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
         if std::env::var("RF_VERBOSE").is_ok() {
@@ -562,9 +560,9 @@ impl App {
     // endregion
 
     /// Answers of the file dialogs and notifications.
-    fn dialogs(&mut self, ui: &mut Ui, profiler: &mut rf_profiler::Profiler) {
+    fn dialogs(&mut self, ui: &mut Ui) {
         if let Some(f) = &mut self.files {
-            f.events(ui, &mut lock(&self.doc), &mut self.loader, profiler);
+            f.events(ui, &mut lock(&self.doc), &mut self.loader);
         }
     }
 

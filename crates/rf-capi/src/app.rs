@@ -6,7 +6,7 @@
 //!   are on, and after each update the widgets follow and the actions the
 //!   update made are queued, as in `rfUpdate`);
 //! - the loop waits as long as the windows allow (`AppWindow::timeout`,
-//!   `ProfilerHost::timeout`, `rf_app::auto_close`) in
+//!   `rf_app::auto_close`) in
 //!   `Platform::wait_events`, so an idle app uses no CPU;
 //! - frames follow the display: each window's `rf_app::FrameClock` (in
 //!   `AppWindow::draw`) makes one frame per display frame, with the UI
@@ -17,7 +17,8 @@
 //! - the screen reader bridge, the desktop services, the clipboard
 //!   (`rf_app::ClipboardHost` in each `AppWindow`: copy and paste in text
 //!   fields and the code editor need no app code) and the
-//!   profiler (`ProfilerHost`, `AppWindow::draw_profiled`) are rf-app's.
+//!   developer tools (`rfInstallTools`: add-ins of a context's `Ui`, which
+//!   `AppWindow` serves by itself) are rf-app's.
 //!
 //! What is the C API's own: window events become `RfAppEvent`s, input
 //! actions go to the queue of the window's context (`rfNextAction`), and
@@ -31,7 +32,7 @@
 use crate::generated::*;
 use crate::{CContext, after_update, before_update, ctx_ref, fail, guard, str_arg, ui_input, version_supported, version_text};
 use renderfi::{Action, Input, Ui};
-use rf_app::{AppWindow, ProfilerHost, Renderer, WindowUi, rf_access, rf_services};
+use rf_app::{AppWindow, Renderer, WindowUi, rf_access, rf_services};
 use rf_platform as pf;
 use std::cell::{Cell, UnsafeCell};
 use std::collections::VecDeque;
@@ -110,9 +111,6 @@ impl AppEvent {
 struct AppState {
     /// Declared first: windows close before the platform does.
     windows: Vec<*mut CWindow>,
-    /// The profiler and the window it watches (`RF_APP_PROFILER_BIT`).
-    profiler: Option<(ProfilerHost, *mut CWindow)>,
-    want_profiler: bool,
     events: VecDeque<AppEvent>,
     last_event: Option<AppEvent>,
     access: rf_access::Bridge,
@@ -290,8 +288,6 @@ pub unsafe extern "C" fn rfCreateApp(pCreateInfo: *const RfAppCreateInfo, pApp: 
         };
         let state = AppState {
             windows: Vec::new(),
-            profiler: None,
-            want_profiler: info.flags & RF_APP_PROFILER_BIT != 0,
             events: VecDeque::new(),
             last_event: None,
             access: rf_app::accessibility(&platform, &name),
@@ -370,6 +366,41 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
             }
             Err(e) => fail(crate::err(&e), format!("rfEnableWidgets: {e}")),
         }
+    })
+}
+
+#[cfg(feature = "tools")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInstallTools(context: RfContext, pInfo: *const RfToolsInfo) -> RfResult {
+    use rf_app::tools::{Protocol, Tools};
+    guard(|| {
+        let (_, ui) = match unsafe { crate::owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        // SAFETY: NULL or a struct the caller filled
+        let info = unsafe { pInfo.as_ref() };
+        if info.is_some_and(|i| i.sType != RF_STRUCTURE_TYPE_TOOLS_INFO) {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfInstallTools: pInfo->sType must be RF_STRUCTURE_TYPE_TOOLS_INFO");
+        }
+        let flags = info.map_or(0, |i| i.flags);
+        let all = flags == 0;
+        let protocol = match info.map_or(RF_INSPECT_PROTOCOL_LOCAL_ONLY, |i| i.protocol) {
+            RF_INSPECT_PROTOCOL_LOCAL_ONLY => Protocol::LocalOnly,
+            RF_INSPECT_PROTOCOL_OFF => Protocol::Off,
+            RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE => Protocol::LocalOnlyInRelease,
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfInstallTools: unknown protocol"),
+        };
+        let Some(name) = info.map_or(Some(""), |i| unsafe { str_arg(i.appName, i.appNameLength) }) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfInstallTools: appName must be UTF-8");
+        };
+        let on = |bit| all || flags & bit != 0;
+        let tools = Tools { profiler: on(RF_TOOL_PROFILER_BIT), inspector: on(RF_TOOL_INSPECTOR_BIT), editor: on(RF_TOOL_EDITOR_BIT), protocol };
+        rf_app::tools::install_with(ui, tools);
+        if !name.is_empty() {
+            rf_app::tools::set_app_name(ui, name);
+        }
+        RF_SUCCESS
     })
 }
 
@@ -529,12 +560,6 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
         }));
         st.windows.push(w);
         c.window.set(w);
-        if st.want_profiler && st.profiler.is_none() && popup.is_none() {
-            match ProfilerHost::new(unsafe { c.ui() }) {
-                Ok(p) => st.profiler = Some((p, w)),
-                Err(e) => eprintln!("renderfi: no profiler: {e}"),
-            }
-        }
         unsafe { *pWindow = w as RfWindow };
         RF_SUCCESS
     })
@@ -544,9 +569,6 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
 fn destroy_window(a: &CApp, w: *mut CWindow) {
     let st = a.st();
     st.windows.retain(|x| *x != w);
-    if st.profiler.as_ref().is_some_and(|(_, pw)| *pw == w) {
-        st.profiler = None;
-    }
     // SAFETY: made by rfCreateWindow, freed only here.
     let mut b = unsafe { Box::from_raw(w) };
     close(st, &mut b);
@@ -572,11 +594,7 @@ pub(crate) fn context_destroyed(c: &CContext) {
     let Some(w) = (unsafe { w.as_mut() }) else { return };
     // SAFETY: the app outlives its windows.
     let a = unsafe { &*w.app };
-    let st = a.st();
-    if st.profiler.as_ref().is_some_and(|(_, pw)| std::ptr::eq(*pw, w)) {
-        st.profiler = None;
-    }
-    close(st, w);
+    close(a.st(), w);
 }
 
 #[unsafe(no_mangle)]
@@ -804,12 +822,11 @@ pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> 
 // ---- the loop --------------------------------------------------------------------
 
 /// How long the loop may sleep: `limit` (None: forever), but not past what
-/// a window, the profiler or `RF_AUTOCLOSE_MS` needs.
+/// a window (with the add-ins of its context) or `RF_AUTOCLOSE_MS` needs.
 fn wait_time(st: &AppState, limit: Option<Duration>) -> Option<Duration> {
     let windows = st.windows.iter().filter_map(|w| unsafe { (**w).win.as_ref() }?.timeout());
-    let profiler = st.profiler.as_ref().and_then(|(p, w)| p.timeout(unsafe { (**w).win.as_ref() }?.ui.ui()));
     let close = st.close_at.map(|t| t.saturating_duration_since(Instant::now()));
-    limit.into_iter().chain(windows).chain(profiler).chain(close).min()
+    limit.into_iter().chain(windows).chain(close).min()
 }
 
 /// The app should stop: rfQuit, a quitOnClose close, or RF_AUTOCLOSE_MS.
@@ -868,15 +885,12 @@ fn pump(a: &CApp, limit: Option<Duration>) {
     a.busy.set(false);
 }
 
-/// One window event: to the profiler, the window, the app's events.
+/// One window event: to the add-ins' own windows, the window, the app's events.
 fn dispatch(st: &mut AppState, a: &CApp, e: pf::Event) {
     let id = e.window();
-    if let Some((p, pw)) = &mut st.profiler
-        && let Some(aw) = unsafe { (**pw).win.as_mut() }
-        && (aw.id() == id || p.window().is_some_and(|own| own.id() == id))
-        && p.event(aw.ui.ui_mut(), &e)
-    {
-        return; // the profiler's: its shortcut, its window, input over it
+    // a window of a developer tool (`rfInstallTools`): never the app's
+    if rf_app::claim_add_in_event(&e) {
+        return;
     }
     let Some(&wp) = st.windows.iter().find(|w| unsafe { (***w).id } == id) else { return };
     let w = unsafe { &mut *wp };
@@ -945,10 +959,7 @@ fn render(a: &CApp, wp: *mut CWindow) -> bool {
     }
     a.busy.set(true);
     before_update(c, aw.ui.ui_mut());
-    let drew = match &mut st.profiler {
-        Some((p, pw)) if *pw == wp => aw.draw_profiled(&mut st.platform, p),
-        _ => aw.draw(),
-    };
+    let drew = aw.draw();
     aw.update_access(&mut st.access, drew);
     a.busy.set(false);
     drew

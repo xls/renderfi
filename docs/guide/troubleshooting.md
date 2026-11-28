@@ -312,22 +312,14 @@ pub fn unknown_names_in_code() {
 Look before you guess: renderfi has a profiler, and its viewer runs inside your app.
 
 ```text
-// once, after the UI is made
-let mut profiler = rf_app::ProfilerHost::new(&mut ui)?;
-// in the event loop, before the app uses a window event
-if profiler.event(&mut ui, &event) { continue; }
-// the loop's timeout: the live view looks for new records ten times a second
-let timeout = [my_timeout, profiler.timeout(&ui)].into_iter().flatten().min();
-// once per loop turn, before ui.needs_render; redraw when it returns true
-// (it also opens, closes and draws the profiler's own window)
-let profiler_changed = profiler.frame(&mut platform, &renderer, &mut ui);
-// draw: the app, and the viewer on top while it is over the app
-profiler.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale)?;
+// once, after the UI is made: the profiler and the other tools
+rf_app::tools::install(&mut ui);
+// that is all: Ctrl+Shift+P shows it (or start the app with RF_TOOLS=1)
 ```
 
 - The viewer has three places, and it moves between them at any time without losing what it shows (the capture, the selection, the zoom, pause):
   - **over the window**: the lower part of the app's window. The app keeps working above it: the viewer takes the pointer only over its own area, and the keys after you click into it. `Options { modal: true, .. }` makes it cover the window and take all input.
-  - **a panel** of your UI: `profiler.profiler.mount(&mut ui, node)` (the modeler: View > Profiler Panel).
+  - **a panel** of your UI: `rf_app::tools::with_profiler(&mut ui, |p, ui| p.tool.mount(ui, node))` (the modeler: View > Profiler Panel).
   - **its own window**: a window of its own, on the same GPU device and with the same fonts, which you can move and resize (it comes back with the same size and place while the app runs). Closing it closes the viewer. The toolbar's **Detach** button puts the viewer there, **Attach** puts it back where it came from. In code: `profiler.profiler.set_mode(&mut ui, Mode::Window)`.
 - **Ctrl+Shift+P** shows and hides the viewer where it is; it never moves it. `RF_PROFILE=1` records from the start, so the viewer shows what happened before you opened it. `RF_PROFILE=open` also opens it over the window, `RF_PROFILE=window` in its own window (or `Options { mode: Mode::Window, .. }`).
 - The viewer's own work is not in your numbers: its layout, drawing and GPU time are on the lanes "profiler" and "GPU tools". In its own window it is cleanest: its frames are not your frames, its window never makes yours draw, and it does not wait for the screen, so it cannot slow your window down. It draws ten times a second while live and not at all while paused. A panel is part of your UI, so its layout counts as yours.
@@ -369,8 +361,8 @@ The CPU renderer (`RF_RENDERER=cpu`, or a machine without a usable GPU) draws on
 
 - **It opens over the app instead.** The system gave no new window (stderr says "no window of its own"). The viewer stays usable over the app.
 - **It does not come back where it was.** On Wayland an app cannot place its windows: the compositor decides. The size comes back everywhere, the place on X11, Windows and macOS.
-- **The app's frame times jump when it opens.** They should not: its work is on the "profiler" lane. If your own zones show the viewer's work, check that you draw with `profiler.draw` (or `Renderer::draw_profiled`), not by hand, and that `profiler.frame` runs once per loop turn.
-- **It does not update.** It is paused (the dot is yellow), or the app's loop does not wake: add `profiler.timeout(&ui)` to the loop's timeout.
+- **The app's frame times jump when it opens.** They should not: its work is on the "profiler" lane. If your own zones show the viewer's work, check that you draw with `Renderer::draw`, not by hand, and that the loop calls `FrameClock::begin` (or `Renderer::draw`) once per turn.
+- **It does not update.** It is paused (the dot is yellow), or the app's loop does not wake: add `clock.timeout()` (the `FrameClock`'s) to the loop's timeout.
 
 ## Motion stutters, or input feels late
 

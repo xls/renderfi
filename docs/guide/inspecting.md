@@ -8,43 +8,80 @@ renderfi apps can be looked into while they run, like a web page in a browser's 
 
 The **layout editor** is built on these: it moves, resizes and inserts elements in the running app and writes the changes into your `.rfml` and `.css` files. It has its own page: [Editing layouts at run time](editing-layouts.md).
 
-All three are **off in a release build**. They are on in debug and editor mode (see [modes](markup.md#modes-debug-only-and-editor-only)), or when you ask for them.
+## Turn it on in your app
 
-The protocol lets a client read the app and click and type in it. So a **release build** opens its socket only when the app also says so in code: `tools.allow_inspection(true)` before the first `tools.frame`. Without that call no environment variable turns it on. (The modeler and vterm do it when started with `--inspect`.) See [security.md](../security.md).
+The developer tools are **add-ins** of the app's UI. One line puts them in:
+
+```text
+rf_app::tools::install(&mut ui);                 // once, after the UI is made
+rf_app::tools::set_app_name(&mut ui, "notes");   // optional: the name rf-inspect shows
+```
+
+That is all. The app's loop needs no other line. The building blocks every app uses already call the tools:
+
+- `FrameClock::event` takes the tools' events before the app looks at them: their shortcuts, the events of their own windows, and the keys while a tool's text field has the keyboard, or the pointer while it is over a tool;
+- `Ui::input` gives every other input to the tools first, so input over a tool never reaches the app;
+- `FrameClock::begin` gives the tools their turn: they answer protocol clients and open, close and draw their own windows;
+- `FrameClock::timeout` wakes the loop when a tool needs it;
+- `Renderer::draw` draws the tools over the app.
+
+`AppWindow`, `rf_app::run` and the C API (`rfInstallTools`) use these, so the line works in every kind of loop.
+
+| keys | tool |
+|---|---|
+| Ctrl+Shift+P | the profiler: show and hide |
+| Ctrl+Shift+I | the inspector: show and hide |
+| Ctrl+Shift+C | the inspector: pick an element |
+| Ctrl+Shift+E | the layout editor: on and off |
+
+To pick the tools, use `install_with`:
+
+```text
+use rf_app::tools::{Protocol, Tools};
+rf_app::tools::install_with(&mut ui, Tools { profiler: true, inspector: true, editor: false, protocol: Protocol::LocalOnly });
+```
+
+To reach a tool from code (open it, move it into a dock panel, read its state), use `rf_app::tools::with_profiler(&mut ui, |p, ui| ...)` and `rf_app::tools::with_inspector(&mut ui, |i, ui| ...)`. `rf_app::tools::set_editing(&mut ui, true)` starts the layout editor.
+
+### No line at all
+
+Start the app with `RF_TOOLS=1`, `RF_MODE=debug` or `RF_MODE=editor`. Then rf-app installs the tools by itself at the first frame of each app window. `RF_TOOLS=0` keeps them out. This needs a build with rf-app's `tools` feature (it is on by default).
+
+### Security
+
+The profiler, the inspector and the editor are UIs inside the app's window: only the person at the screen uses them. The protocol is different: its socket lets a client read the app and click and type in it. So:
+
+- The socket is **local only**: a Unix socket in a folder only the user can read. On Windows, and with `RF_INSPECT=tcp`, it is TCP on 127.0.0.1. A client also needs the token of the endpoint file.
+- It opens in debug and editor mode, or when `RF_INSPECT` is set. It stays shut on the headless backend, where tests run, unless `RF_INSPECT` is set. `RF_INSPECT=0` keeps it shut.
+- A **release build** never opens it because of the environment alone. The app must say so in code: `protocol: Protocol::LocalOnlyInRelease`. Do this only behind a choice of the user, such as a command line flag. (The modeler and vterm do it when started with `--inspect`.) `Protocol::Off` never opens it.
+
+See [security.md](../security.md).
 
 | You want | Do this |
 |---|---|
-| the inspector and the protocol in a debug build | nothing: `cargo run` is debug mode |
-| them in a release build | `RF_MODE=debug ./app`, or `RF_INSPECT=1 ./app`; the protocol also needs `tools.allow_inspection(true)` in the app |
-| never, also in a debug build | `RF_INSPECT=0` (the protocol), `RF_INSPECTOR=0` (the panel) |
+| the tools with no code | `RF_TOOLS=1 ./app` (or `RF_MODE=debug`) |
+| the protocol in a release build | `RF_INSPECT=1 ./app`, and `Protocol::LocalOnlyInRelease` in the app |
+| never, also in a debug build | `RF_INSPECT=0` (the protocol), `RF_INSPECTOR=0` (the panel), `RF_TOOLS=0` (no tools by themselves) |
 | the panel open at the start | `RF_INSPECTOR=open` (over the window), `RF_INSPECTOR=window` (its own window) |
 | TCP instead of a Unix socket | `RF_INSPECT=tcp` |
 
-## Turn it on in your app
+### Add-ins of your own
 
-One host has all the developer tools: the profiler, the inspector and the protocol's socket. An app that uses `rf_app::ToolHost` has them all. These are the calls in the app's loop (the [app loop](app-loop.md) listing has them in place):
+A tool of your own is an add-in too. Implement `rf_app::AddIn` (every method has a default) and put it in with `rf_app::add_in(&mut ui, my_tool)`. Its hooks are called in the order the add-ins were added:
 
-```text
-let mut tools = rf_app::ToolHost::new(&mut ui)?;          // once, after the UI is made
-tools.set_app_name("notes");                              // the name that rf-inspect shows
+| hook | when |
+|---|---|
+| `event` | an input of the app's UI, before the app sees it; true keeps it |
+| `claims` | what the clock takes for it before the app looks at an event: shortcuts, the keyboard, the pointer, parts of the window |
+| `frame` | once per turn of the loop, after the events (`FrameContext` has the app's window, its renderer and the window system, for windows of its own) |
+| `windows`, `window_event` | the windows of its own, and their events (the app never sees them) |
+| `timeout` | when it wants its next turn |
+| `overlay` | its own UI, drawn over the app's picture |
+| `paste` | pasted text it asked for |
 
-loop {
-    let timeout = [my_timeout, tools.timeout(&ui)].into_iter().flatten().min();
-    // input that tools sent (rf-inspect click ...) comes with the window's events
-    for event in tools.events(&window, platform.wait_events(timeout)) {
-        if tools.event(&mut ui, &event) { continue; }      // a tool's: shortcut, pick, its own window
-        // ... the app's own event handling ...
-    }
-    let changed = tools.frame(&mut platform, &renderer, &mut ui);   // answers the protocol, draws own windows
-    if changed || ui.needs_render(w, h) {
-        tools.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale)?;   // the app, with the tools on top
-    }
-}
-```
+A tool with the three places of the profiler and the inspector (over the app, a panel, its own window) implements `rf_tool::Tool`; `rf_app::add_in(&mut ui, rf_app::tools::ToolAddIn::new(tool))` makes the windows for it. `rf_app::with_add_in::<MyTool, _>(&mut ui, |t, ui| ...)` reaches it later, and `rf_app::remove_add_in::<MyTool>(&mut ui)` takes it out.
 
-`rf_app::ProfilerHost` is the old name of the same type: an app that had the profiler this way has the inspector too. The modeler, vterm and the guide's notes app use it.
-
-What it costs when it is off: no socket, no thread, no file; `tools.event` and `tools.frame` are one branch each. Source positions (`theme.css:42`) are not kept in release mode. When the protocol is on and nobody talks, a turn of the loop costs one atomic load (about 2 ns). An open inspector with nothing new to show costs under a microsecond per turn; a refresh of its panel is about 0.4 ms for the modeler, at most ten times a second.
+What it costs: a UI without add-ins pays one branch per input event and one per frame. With the tools in and closed, a turn of the loop costs well under a microsecond. When the protocol is on and nobody talks, a turn costs one atomic load (about 2 ns). An open inspector with nothing new to show costs under a microsecond per turn; a refresh of its panel is about 0.4 ms for the modeler, at most ten times a second. Source positions (`theme.css:42`) are not kept in release mode. Without rf-app's `tools` feature, `install` does nothing and the tools are not in the program.
 
 ## The inspector
 
@@ -189,7 +226,7 @@ The window has the app's picture on the left and the inspector's panel on the ri
 - **The pointer** over the picture goes to the app: hover, click, scroll. With **Pick** on, a click selects the element under the pointer, and the app does not get the click.
 - **Keys** go to the panel's fields, not to the app.
 
-What protects the app is what protects the socket (see [Who may connect](#the-protocol)): it is local only, it needs the token of the endpoint file, and a release build serves it only when the app says so in code (`tools.allow_inspection(true)`). The tool itself is a client: it opens no socket.
+What protects the app is what protects the socket (see [Who may connect](#the-protocol)): it is local only, it needs the token of the endpoint file, and a release build serves it only when the app says so in code (`Protocol::LocalOnlyInRelease`). The tool itself is a client: it opens no socket.
 
 From Rust, `rf_inspector::RemoteInspector::connect(&endpoint)` gives the same as a UI to draw in your own window: pass it the window's input (`event`), call `frame(width, height)` once per turn, and draw `ui_mut()`.
 
@@ -487,9 +524,9 @@ The same things are methods of `Ui`, and the protocol's agent can be called in t
 
 ## Problems
 
-- **`rf-inspect list` shows nothing.** The app runs in release mode: start it with `RF_MODE=debug` or `RF_INSPECT=1`. A release build also needs `tools.allow_inspection(true)` in its code (the modeler and vterm: start them with `--inspect`). Or the app does not use `rf_app::ToolHost`.
+- **`rf-inspect list` shows nothing.** The app runs in release mode: start it with `RF_MODE=debug` or `RF_INSPECT=1`. A release build also needs `Protocol::LocalOnlyInRelease` in its code (the modeler and vterm: start them with `--inspect`). Or the app has no tools: start it with `RF_TOOLS=1`, or add `rf_app::tools::install(&mut ui)`.
 - **No file and line in Styles.** Source positions are kept only in debug and editor mode, and only for markup and CSS loaded after the mode was set. Rules given in code as text have a line and the stylesheet's name, but no file.
 - **I changed a text and the app looks the same.** The element has a language key (`text-key="file.new"`): the text of the active language wins over `text`. The Props tab shows a line under the property, and `rf-inspect set` answers "ok, but it does not show" with the key and the language file. Change that line of the language file (it reloads live from a folder), or take the key away to see your text. Other causes: a menu item shows when its menu is open (an open menu follows the change at once); `Renderfi.getProperties` has `shadowedBy`, `shadowKey` and `shownValue` for such properties.
-- **`rf-inspect click` works but the app does not react.** The app does not pass its events through `tools.events(...)`: then sent input reaches the UI (hover, focus, typing) but the app's handlers for its actions do not run.
-- **Ctrl+Shift+C is taken by the app.** Change the keys: `tools.inspector.set_options(&mut ui, Options { pick_hotkey: Some(Hotkey::ctrl_shift('k')), ..tools.inspector.options().clone() })`.
+- **`rf-inspect click` works but the app does not react.** Sent input comes as events of the app's window, through the app's own event handling. If the app drops events it does not know, look at its loop. (Input the window system cannot send, such as a drop from another app, goes to the UI directly.)
+- **Ctrl+Shift+C is taken by the app.** Change the keys: `rf_app::tools::with_inspector(&mut ui, |i, ui| { let options = rf_inspector::Options { pick_hotkey: Some(Hotkey::ctrl_shift('k')), ..i.tool.tool.options().clone() }; i.tool.tool.set_options(ui, options) })`.
 - **A screenshot shows an empty 3D view.** Screenshots are drawn by the CPU renderer. Render targets that only the GPU fills are not in them.
