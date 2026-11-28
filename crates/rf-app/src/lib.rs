@@ -1390,8 +1390,6 @@ fn window_gpu_options() -> GpuOptions {
 /// The GPU renderer's last frame left new pictures out (over its upload
 /// budget).
 pub(crate) fn images_waiting(gpu: &GpuRenderer) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    use rf_render::gpu::Renderer as _;
     gpu.build_stats().images_waiting > 0
 }
 
