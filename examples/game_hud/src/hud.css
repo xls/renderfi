@@ -205,7 +205,7 @@
 
 .crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none }
 /* no crosshair under an open menu */
-#hud:has(> .overlay:not(.hidden)) .crosshair { visibility: hidden }
+#hud.menu-open .crosshair { visibility: hidden }
 .hair { position: absolute; background-color: #ffffffe8; box-shadow: 0 0 0 1px #00000070; transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1) }
 .hair.up, .hair.down { left: -1px; width: 2; height: 0.6rem }
 .hair.left, .hair.right { top: -1px; width: 0.6rem; height: 2 }

@@ -1,21 +1,22 @@
 //! rf-webgpu: the WebGPU backend of renderfi, for the web (WebAssembly).
 //!
-//! It draws the frames made by [`rf_render::gpu::Builder`], like rf-vulkan,
-//! rf-metal and rf-d3d12: the instance and clip tables go into buffers, the
-//! changed atlas regions into textures, and each batch is one instanced
-//! draw call. All the API-neutral work (batching, atlas, clips, the rules
-//! of render targets) is in `rf-render::gpu`; this crate only talks to WebGPU.
+//! `WebGpuRenderer` is `rf_render::gpu::GpuRenderer` over `WebGpuDevice`,
+//! as the renderers of rf-vulkan, rf-metal and rf-d3d12 are: the frame code
+//! (the order of uploads, target fills, effect layers and passes, render
+//! targets, reading pixels back) is the one of every GPU backend, in
+//! `rf-render::gpu`. This crate only maps its calls to WebGPU
+//! (`rf_render::gpu::Device`).
 //!
-//! - The window: [`WebGpuRenderer::create_canvas_target`] (the page's
-//!   canvas), then [`WebGpuRenderer::present`] draws and shows a frame.
+//! - The window: `WebGpuDevice::create_canvas_target` (the page's canvas),
+//!   then `present` draws and shows a frame.
 //! - Render targets: named textures an image node shows, filled by a
 //!   display list or by app code (`targets.rs`; the API is
 //!   [`rf_render::gpu::RenderTargets`]).
 //! - Effect layers (filters, blend modes, masks, opacity, backdrops): the
 //!   steps of the frame (`rf_render::gpu::Step`) are render passes into
-//!   pool textures and copies between them, all in one list of commands
-//!   (`layers.rs`). Each pass picks the size of its target from the
-//!   viewport buffer with a dynamic offset.
+//!   pool textures and copies between them, all in one list of commands.
+//!   Each pass picks the size of its target from the viewport buffer with
+//!   a dynamic offset.
 //!
 //! # How WebGPU is called
 //!
@@ -37,7 +38,9 @@
 //!   screen's color stripes.
 //! - No pixels can be read back at once (a browser gives them through a
 //!   promise), so there is no `render_to_surface`. The tests read the
-//!   canvas from JavaScript.
+//!   canvas from JavaScript. Pixels of render targets are read back
+//!   (`request_target_pixels`): their buffers are mapped after the
+//!   frame, and `take_target_pixels` gives them once the page mapped them.
 //! - No 3D scenes yet (`set_target_scene` draws nothing), and a render
 //!   target has one mip level: shown smaller than it is, it is filtered
 //!   from its full size.
@@ -49,15 +52,15 @@ pub mod shaders;
 #[cfg(target_arch = "wasm32")]
 mod js;
 #[cfg(target_arch = "wasm32")]
-mod layers;
-#[cfg(target_arch = "wasm32")]
 mod renderer;
 #[cfg(target_arch = "wasm32")]
 mod targets;
 
 #[cfg(target_arch = "wasm32")]
-pub use renderer::{CanvasTarget, Error, WebGpuOptions, WebGpuRenderer};
+pub use renderer::{CanvasTarget, Error, WebGpuDevice, WebGpuOptions, WebGpuRenderer};
 #[cfg(target_arch = "wasm32")]
-pub use rf_render::gpu::FrameStats;
+pub use rf_render::Overlay;
+#[cfg(target_arch = "wasm32")]
+pub use rf_render::gpu::{FrameStats, PresentHook};
 #[cfg(target_arch = "wasm32")]
 pub use targets::{TargetPass, TargetRenderer};

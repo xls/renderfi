@@ -21,8 +21,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut gpu = VulkanRenderer::new(&VulkanOptions::default())?;
     // Declared after the window: the target is dropped before the window is.
     let mut target = match window.raw_handle() {
-        RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface)?,
-        RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _)?,
+        RawHandle::Wayland { display, surface } => gpu.device_mut().create_wayland_target(display, surface)?,
+        RawHandle::Xlib { display, window } => gpu.device_mut().create_xlib_target(display, window as _)?,
         _ => return Err("no window system that Vulkan can draw to".into()),
     };
     println!("GPU: {}, window system: {:?}", gpu.device_name(), platform.backend());
