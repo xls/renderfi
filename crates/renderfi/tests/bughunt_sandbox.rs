@@ -562,8 +562,8 @@ fn a_document_registers_no_properties_and_loads_no_fonts() {
     let mut ui = Ui::with_threads(1);
     let root = ui
         .load_markup(
-            r#"<box id="root" style="width: 400; height: 300; --gap: 7px; flex-direction: column; align-items: flex-start">
-                 <style>#probe { width: var(--gap); height: 5 }</style>
+            r#"<box id="root" style="width: 400; height: 300; flex-direction: column; align-items: flex-start">
+                 <style>#root { --gap: 7px } #probe { width: var(--gap); height: 5 }</style>
                  <box id="probe"/>
                  <box id="frame" style="position: absolute; left: 100; top: 100; width: 200; height: 100"/>
                </box>"#,
