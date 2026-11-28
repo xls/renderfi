@@ -13,6 +13,7 @@ const CSS: &str = "
     .glide { transition: layout 100ms linear }
     .late { transition: layout 100ms linear 50ms }
     .gone { display: none }
+    .out { position: absolute; left: 200; top: 50 }
 ";
 
 const RED: u32 = 0xFFFF_0000;
@@ -165,4 +166,67 @@ fn layout_is_not_part_of_all_and_reads_with_others() {
     assert!(e.is_empty(), "{e:?}");
     assert!(crate::animate::layout_glide(&t).is_some());
     assert!(crate::animate::layout_glide(&crate::animate::parse("all 1s", &mut e)).is_none());
+}
+
+/// A filter takes an item out: it leaves the flow (`position: absolute`)
+/// and fades out where it was, while the others close up. It never goes
+/// back to an old place, and its layout box (left 200, top 50) is not
+/// where it is drawn.
+#[test]
+fn a_node_that_leaves_the_flow_stays_where_it_was_drawn() {
+    let (mut ui, [a, b, ..]) = row("glide");
+    at(&mut ui, 0.0);
+    ui.toggle_class(b, "out").unwrap();
+    at(&mut ui, 1.0);
+    assert_eq!(ui.layout(b).unwrap().rect.x, 200.0, "the layout puts it out of the flow");
+    near(drawn_x(&mut ui, GREEN), 40.0);
+    near(drawn_x(&mut ui, WHITE), 42.0);
+    // the others close up (blue has no glide: it jumps), the green one stays
+    near(drawn_x(&mut ui, BLUE), 40.0);
+    at(&mut ui, 1.5);
+    near(drawn_x(&mut ui, GREEN), 40.0);
+    // another change of the flow: it still stays
+    ui.toggle_class(a, "gone").unwrap();
+    at(&mut ui, 2.0);
+    near(drawn_x(&mut ui, GREEN), 40.0);
+    assert!(!ui.is_animating(), "staying is no animation");
+
+    // it comes back long after it left: it appears at its new place
+    ui.toggle_class(b, "out").unwrap();
+    at(&mut ui, 3.0);
+    near(drawn_x(&mut ui, GREEN), 0.0);
+    assert!(!ui.is_animating());
+}
+
+/// A quick change back: the item glides from where it stays to its new
+/// place, from where it is drawn and with no jump.
+#[test]
+fn a_node_that_comes_back_at_once_glides_from_where_it_stayed() {
+    let (mut ui, [a, b, ..]) = row("glide");
+    at(&mut ui, 0.0);
+    ui.toggle_class(b, "out").unwrap();
+    at(&mut ui, 1.0);
+    ui.toggle_class(a, "gone").unwrap();
+    at(&mut ui, 1.02);
+    near(drawn_x(&mut ui, GREEN), 40.0);
+    ui.toggle_class(b, "out").unwrap();
+    at(&mut ui, 1.04);
+    near(drawn_x(&mut ui, GREEN), 40.0);
+    at(&mut ui, 1.09);
+    near(drawn_x(&mut ui, GREEN), 20.0);
+    at(&mut ui, 1.2);
+    near(drawn_x(&mut ui, GREEN), 0.0);
+    assert!(!ui.is_animating());
+
+    // with reduced motion it stays while out, and appears at its place
+    let (mut ui, [a, b, ..]) = row("glide");
+    ui.set_reduced_motion(true);
+    at(&mut ui, 0.0);
+    ui.toggle_class(b, "out").unwrap();
+    at(&mut ui, 1.0);
+    near(drawn_x(&mut ui, GREEN), 40.0);
+    ui.toggle_class(a, "gone").unwrap();
+    ui.toggle_class(b, "out").unwrap();
+    at(&mut ui, 1.02);
+    near(drawn_x(&mut ui, GREEN), 0.0);
 }

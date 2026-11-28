@@ -92,6 +92,9 @@ impl Ui {
         }
         match root {
             Some(root) if errors.is_empty() => {
+                if self.html.is_some() {
+                    self.html_page_built(); // what needs the whole page: datalists (html_elements.rs)
+                }
                 self.markup_sheets(sheet_name(root), doc.stylesheets.clone(), file, root);
                 if let Some(f) = file.filter(|f| watch && self.assets.is_sync(f)) {
                     // hot reload (assets/watch.rs)
@@ -258,6 +261,9 @@ impl Ui {
         let mut each = None;
         let ty = self.ctx.node(node).map_or(rf_core::TypeId(0), |n| n.ty);
         let waiting = self.components.is_waiting(ty);
+        let has_elements = mnode.children.iter().any(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. }));
+        // an svg with SVG markup inside: the markup is its picture (html_elements.rs)
+        let inline_svg = has_elements && self.is_type(node, atoms::SVG);
 
         for a in attrs {
             if self.sandbox.building.is_some() {
@@ -285,8 +291,12 @@ impl Ui {
                     continue;
                 }
             }
-            // what HTML writes another way (html.rs)
-            match self.html_attr(node, tag, &a.name, &a.value) {
+            // (`viewBox`, `fill` ... of an inline svg are its picture's)
+            if inline_svg && self.is_svg_own_attr(node, a) {
+                continue;
+            }
+            // what HTML writes another way (html_elements.rs)
+            match self.html_attr(node, tag, a) {
                 Some(Ok(())) => continue,
                 Some(Err(why)) => {
                     errors.push(diag(a.pos, why));
@@ -297,6 +307,12 @@ impl Ui {
             match self.apply_attr(node, a) {
                 // a component whose file is loading: its props come with it
                 Err(Error::UnknownProperty) if waiting => self.components.stash(node, a),
+                // an HTML page: an attribute the engine does not know is left
+                // out with a warning (pages carry many), not an error
+                Err(Error::UnknownProperty) if self.html_preset() && self.sandbox.building.is_none() => {
+                    let why = self.explain_attr_error(node, &a.name, &Error::UnknownProperty);
+                    self.frame.warn(format!("<{tag}>: {why}; it is left out (data-* and aria-* attributes are kept)"));
+                }
                 Err(e) => errors.push(diag(a.pos, self.explain_attr_error(node, &a.name, &e))),
                 Ok(()) => {}
             }
@@ -327,18 +343,17 @@ impl Ui {
         }
 
         let has_text = self.ctx.type_info(node).is_some_and(|t| t.property(atoms::TEXT).is_some());
-        let is_span = self.is_type(node, atoms::SPAN);
-        let has_elements = mnode.children.iter().any(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. }));
-        if has_text && !is_span && has_elements {
+        if inline_svg {
+            self.inline_svg(doc, i, node, errors);
+        } else if has_text && has_elements {
             // rich text: every piece of text becomes a span child, in document
-            // order; other elements are boxes that flow in the text
+            // order; spans nest (`<b>bold <i>both</i></b>`); other elements
+            // are boxes that flow in the text
             let boxes = !self.is_type(node, atoms::INPUT);
             for &c in &mnode.children {
                 let mut children = Vec::new();
                 match &doc.nodes[c].kind {
                     NodeKind::Text(t) => children.extend(self.text_child(atoms::SPAN, t, doc, c, errors, created)),
-                    // (the HTML preset: spans in spans become spans side by side, html.rs)
-                    NodeKind::Element { .. } if self.html_preset() => self.html_inline(doc, c, "", errors, created, &mut children),
                     NodeKind::Element { .. } => children.extend(self.build_element(doc, c, errors, created)),
                 };
                 for child in children {
@@ -378,8 +393,8 @@ impl Ui {
         if self.components.is_defined(ty) {
             self.component_attach(node); // its template, with these children in its slots
         }
-        if self.html.is_some() && tag == "select" {
-            self.html_select(doc, i, node);
+        if self.html_preset() {
+            self.html_built(doc, i, node); // a select's option, a picture's source ... (html_elements.rs)
         }
         Some(node)
     }

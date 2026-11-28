@@ -15,13 +15,13 @@ rf-bundle = { path = "../../crates/rf-bundle" }
 # of the system and colour emoji (a page cannot read the machine's fonts),
 # the image decoders but PNG (the demos have no pictures), documents that
 # are not trusted, the tools' source positions, the screen reader tree, the
-# widget groups the showcase has no demo of (grids, dock, pickers,
-# node graph), and in rf-app the developer tools and the screen reader
-# bridge (threads, sockets, D-Bus). Native builds have everything: the
-# second table adds it.
+# charts and the Markdown viewer (their demos show a card there), and in
+# rf-app the developer tools and the screen reader bridge (threads,
+# sockets, D-Bus). It has every widget group: the Widgets demos show them
+# all. Native builds have everything: the second table adds it.
 [dependencies]
 renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "bidi", "components", "html-preset", "animations"] }
-rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic", "skins", "code-editor", "tree-view"] }
+rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic", "skins", "code-editor", "tree-view", "data-grid", "property-grid", "dock", "pickers", "node-graph"] }
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
 
@@ -29,6 +29,8 @@ rf-platform = { path = "../../crates/rf-platform" }
 renderfi = { path = "../../crates/renderfi" }
 rf-widgets = { path = "../../crates/rf-widgets" }
 rf-app = { path = "../../crates/rf-app" }
+rf-charts = { path = "../../crates/rf-charts" }
+rf-markdown = { path = "../../crates/rf-markdown" }
 
 [dev-dependencies]
 rf-testkit = { path = "../../crates/rf-testkit" }

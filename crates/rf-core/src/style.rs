@@ -873,6 +873,9 @@ pub struct ComputedStyle {
     pub z_index: Option<i32>,
     /// `position: sticky` (in `layout` it is a relative node).
     pub sticky: bool,
+    /// `display: inline` (in `layout` it is a block). A text node inside
+    /// a text node with it flows in that text like a span.
+    pub inline: bool,
     /// The line between the columns of a box with columns (`column-rule`).
     pub column_rule: Option<Box<ColumnRule>>,
 }
@@ -1552,7 +1555,7 @@ impl Logical {
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
     let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None };
-    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, column_rule: None }
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, column_rule: None }
 }
 
 /// Apply one declared value (already of the property's kind) to a style.
@@ -1580,7 +1583,10 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
     };
     match name {
         a::DISPLAY => {
-            s.display = match atom(v()) {
+            let x = atom(v());
+            cs.inline = x == a::INLINE;
+            let s = &mut cs.layout;
+            s.display = match x {
                 x if x == a::NONE => L::Display::None,
                 // inline flow is the text node's job; inside, these are blocks
                 x if x == a::BLOCK || x == a::INLINE || x == a::INLINE_BLOCK => L::Display::Block,

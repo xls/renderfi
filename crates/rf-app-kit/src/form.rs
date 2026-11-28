@@ -14,7 +14,7 @@
 //! ```
 //!
 //! **Rules.** `input` (and `textarea`): `required`, `min-length`,
-//! `max-length`, `pattern` (see [`crate::pattern`]), `min` and `max` (the
+//! `max-length`, `pattern` (see [`crate::pattern`]), `min`, `max` and `step` (the
 //! text must be a number), `validate` (names of validators the app
 //! registered with [`Forms::add_validator`], separated by spaces).
 //! `select`, `combo-box`, `radio-group`, `time-picker` and
@@ -35,7 +35,7 @@
 //! otherwise). The text comes from the language table: `validation.required`,
 //! `validation.min-length` (`{min}`), `validation.max-length` (`{max}`),
 //! `validation.pattern`, `validation.number`, `validation.min` (`{min}`),
-//! `validation.max` (`{max}`), `validation.date`, `validation.date-min`
+//! `validation.max` (`{max}`), `validation.step` (`{step}`), `validation.date`, `validation.date-min`
 //! (`{min:date}`), `validation.date-max` (`{max:date}`), with English
 //! texts when the key is missing.
 //! `message-key` on the `field-error` replaces the key for every rule.
@@ -45,7 +45,12 @@
 //! form, such as `<button on-click="form:submit">`, and Enter in its
 //! inputs, validates every field. If one is wrong, all fields show their
 //! state and the first wrong one gets the focus; otherwise the form's
-//! `on-submit` action goes to the app (event "submit", node: the form).
+//! `on-submit` action goes to the app (event "submit", node: the form,
+//! payload: the form's data URL-encoded, see `Ui::form_data`). An HTML page
+//! (the HTML preset of renderfi) sends these from its submit buttons, and
+//! `form:reset` from its reset buttons: the fields get their first values
+//! back, and the form's `on-reset` action goes to the app. The messages are
+//! readable with [`Forms::error`].
 //!
 //! **Use.** [`register`] the types, then pass the actions through
 //! [`Forms::filter`] and call [`Forms::frame`] after each update.
@@ -62,7 +67,7 @@ use renderfi::{Action, Atom, Error, Kind, NodeId, PropDesc, TypeId, Ui, Value, a
 use std::collections::HashMap;
 
 /// The action that submits the form a node is in.
-pub const SUBMIT: &str = "form:submit";
+pub const SUBMIT: &str = renderfi::FORM_SUBMIT;
 
 /// Register `form` and `field-error`. Call it once, before loading markup
 /// that uses them (after `rf_widgets::register` if you use widgets).
@@ -74,7 +79,10 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
         "box",
         "A group of fields that is validated together. form:submit actions inside it send its on-submit action when every field is right.",
         &[("flex-direction", Value::from("column"))],
-        vec![s("on-submit", "Action name sent (event 'submit') when the form is submitted and every field is right.")],
+        vec![
+            s("on-submit", "Action name sent (event 'submit', payload: the form's data URL-encoded) when the form is submitted and every field is right."),
+            s("on-reset", "Action name sent (event 'reset') after a form:reset action gave the fields their first values back."),
+        ],
     )?;
     ctx.add_type(
         "field-error",
@@ -193,6 +201,15 @@ impl Forms {
     pub fn filter(&mut self, ui: &mut Ui, actions: Vec<Action>) -> Vec<Action> {
         let mut out = Vec::with_capacity(actions.len());
         for a in actions {
+            if &*a.name == renderfi::FORM_RESET {
+                // a reset button of an HTML page: the fields get their first values back
+                let Some(form) = self.form_of(ui, a.node) else { continue };
+                self.put_back(ui, form);
+                if let Some(Value::String(name)) = ui.context().get_set(form, ui.context().intern("on-reset")).cloned().filter(|v| v.as_str().is_some_and(|s| !s.is_empty())) {
+                    out.push(Action { name, event: "reset", node: form, target: a.node, ..Default::default() });
+                }
+                continue;
+            }
             if &*a.name != SUBMIT {
                 out.push(a);
                 continue;
@@ -204,6 +221,17 @@ impl Forms {
             }
         }
         out
+    }
+
+    /// Give every field of `form` the value it had when it was found (or
+    /// at the last [`Forms::reset`]), and count them as untouched.
+    pub fn put_back(&mut self, ui: &mut Ui, form: NodeId) {
+        if let Some(f) = self.forms.iter().position(|s| s.node == form) {
+            for x in &self.forms[f].fields {
+                let _ = ui.set(x.node, x.prop, x.first.clone());
+            }
+            self.reset(ui, form);
+        }
     }
 
     /// Call once per frame after `Ui::update`: finds forms and fields, checks
@@ -271,7 +299,9 @@ impl Forms {
             Some(Value::String(s)) if !s.is_empty() => s.clone(),
             _ => return None,
         };
-        Some(Action { name, event: "submit", node: form, target: form, ..Default::default() })
+        // the payload: the form's data, URL-encoded (`Ui::form_data` has the pairs)
+        let payload = Value::from(renderfi::encode_form_data(&ui.form_data(form)));
+        Some(Action { name, event: "submit", node: form, target: form, payload, ..Default::default() })
     }
 
     /// The message of a field that is wrong (checked at the last frame).
@@ -452,7 +482,12 @@ impl Forms {
             _ => None,
         };
         let (min, max) = (bound("min"), bound("max"));
-        if min.is_some() || max.is_some() {
+        // (`step` of a text field: "any" or empty is no step)
+        let step = match get("step") {
+            Some(Value::String(s)) => s.trim().parse::<f64>().ok().filter(|&s| s > 0.0),
+            _ => None,
+        };
+        if min.is_some() || max.is_some() || step.is_some() {
             let number = match value {
                 Value::String(s) => ui.locale().parse_number(s).or_else(|| s.trim().parse::<f64>().ok()),
                 Value::Float(v) => Some(*v),
@@ -465,6 +500,13 @@ impl Forms {
             }
             if let Some(max) = max.filter(|&m| number > m) {
                 return Some(Message::new("validation.max", format!("max={max}"), "Enter {max:number} or less."));
+            }
+            // a whole number of steps from min (or 0)
+            if let Some(step) = step {
+                let k = (number - min.unwrap_or(0.0)) / step;
+                if (k - k.round()).abs() > 1e-9 * k.abs().max(1.0) {
+                    return Some(Message::new("validation.step", format!("step={step}"), "Enter a value in steps of {step:number}."));
+                }
             }
         }
         if let Some(Value::String(names)) = get("validate") {

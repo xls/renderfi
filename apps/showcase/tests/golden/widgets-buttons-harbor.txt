@@ -1,0 +1,47 @@
+box.copies 220 109 1060x406 o1.00
+  box.copy 220 109 1060x406 o1.00
+    box.copy-in 220 109 1060x406 o1.00
+      box.demo w-buttons 220 109 1060x406 o1.00
+        text.hint 238 127 1024x15 o1.00
+        box.widget-states 238 156 1024x44 o1.00
+          box.widget-state 238 156 130x44 o1.00
+            text.label 238 156 130x14 o1.00
+            button. 238 178 130x22 o1.00
+              text. 288 180 29x17 o1.00
+          box.widget-state 386 156 132x44 o1.00
+            text.label 386 156 132x14 o1.00
+            button.primary try 386 178 132x22 o1.00
+              text. 430 180 45x17 o1.00
+          box.widget-state 536 156 130x44 o1.00
+            text.label 536 156 130x14 o1.00
+            button. 536 178 130x22 o0.45
+              text. 580 180 41x17 o1.00
+          box.widget-state 684 156 130x44 o1.00
+            text.label 684 156 130x14 o1.00
+            button. 684 178 130x22 o1.00
+              svg. 726 182 14x14 o1.00
+              text. 745 180 27x17 o1.00
+          box.widget-state 832 156 130x44 o1.00
+            text.label 832 156 130x14 o1.00
+            button.icon 832 178 30x22 o1.00
+              svg. 840 182 14x14 o1.00
+        box.widget-card 238 214 1024x78 o1.00
+          text.label 251 227 998x14 o1.00
+          toolbar. 251 249 998x30 o1.00
+            button. 254 252 42x24 o1.00
+              text. 263 256 24x17 o1.00
+            button. 299 252 59x24 o1.00
+              text. 308 256 41x17 o1.00
+            button. 361 252 51x24 o1.00
+              text. 370 256 33x17 o1.00
+            toolbar-overflow. 251 249 0x0 o1.00
+              svg. 251 249 0x0 o1.00
+        box.widget-card 238 306 1024x70 o1.00
+          text.label 251 319 998x14 o1.00
+          box.row 251 341 998x22 o1.00
+            button.danger 251 341 70x22 o1.00
+              text. 266 344 40x17 o1.00
+            button.pill 333 341 78x22 o1.00
+              text. 352 344 40x17 o1.00
+            button.link 423 341 101x22 o1.00
+              text. 438 344 71x17 o1.00

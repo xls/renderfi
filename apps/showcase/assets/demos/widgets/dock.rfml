@@ -1,0 +1,20 @@
+<box class="demo w-dock">
+  <text class="hint">Drag a tab onto another area, to an edge to split it, or between tabs. Drag the bars between areas. The box at the end of a tab strip maximizes its area.</text>
+  <dock class="layout">
+    <dock-split axis="row">
+      <dock-area size="170">
+        <dock-panel title="Files"><text class="panel">main.rs&#10;lib.rs&#10;widgets.css</text></dock-panel>
+        <dock-panel title="Search"><text class="panel">No results</text></dock-panel>
+      </dock-area>
+      <dock-split axis="column">
+        <dock-area>
+          <dock-panel title="Editor"><text class="panel">fn main() {}</text></dock-panel>
+          <dock-panel title="Preview"><text class="panel">A second tab.</text></dock-panel>
+        </dock-area>
+        <dock-area size="90">
+          <dock-panel title="Log"><text class="panel">Build finished.</text></dock-panel>
+        </dock-area>
+      </dock-split>
+    </dock-split>
+  </dock>
+</box>

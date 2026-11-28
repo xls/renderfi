@@ -1,13 +1,14 @@
-/* A grid of cards that a filter thins out, in three easy steps:
-   1. Cards that leave fade and shrink where they are. They keep their
-      space while they do, so nothing else moves yet.
-   2. Then they give up their space at once (width, margin and padding go
-      to 0 after a delay). The cards that stay get new places, and
-      `transition: layout` makes them glide there instead of jumping.
-   3. Cards that come back take their space at once (the others glide out
-      of the way), then fade and grow in, one a little after the other.
-   A box with no size does not glide, so a card that comes back does not
-   fly in from the place where it was folded away. */
+/* A grid of cards that a filter thins out, all in one step (the FLIP
+   pattern of good web galleries):
+   - Cards that leave fade and shrink where they are. They leave the flow
+     (position: absolute), so they give up their space at once, and
+     `transition: layout` keeps a card that leaves the flow drawn where it
+     was: it never moves back to an old place.
+   - Cards that stay glide from their old place to the new one.
+   - Cards that come back fade and grow in at their new place, one a
+     little after the other.
+   A quick second click starts from what is on the screen: a card that
+   glides turns around where it is, a card that fades turns around too. */
 .l-filter .chips { flex-direction: row; gap: 6 }
 .l-filter .chip { height: 26; padding: 0 12; border-radius: 13 }
 .l-filter .chip.on { background-color: var(--accent); border-color: var(--accent) }
@@ -16,31 +17,31 @@
 .l-filter .card {
   width: 92; height: 64; margin: 4; padding: 8; border-radius: 6; overflow: hidden;
   align-items: flex-end;
-  /* coming back: the space at once, then fade and grow in */
-  transition: layout 350ms ease, opacity 220ms ease-out var(--in), transform 220ms ease-out var(--in);
+  /* staying and coming in: glide, then fade and grow in after a short wait */
+  transition: layout 380ms ease, opacity 260ms ease-out var(--in), transform 260ms ease-out var(--in);
 }
-/* the short stagger: a delay per card, in reading order */
-.l-filter .card:nth-child(4n+1) { --in: 150ms; --out: 0ms }
-.l-filter .card:nth-child(4n+2) { --in: 180ms; --out: 30ms }
-.l-filter .card:nth-child(4n+3) { --in: 210ms; --out: 60ms }
-.l-filter .card:nth-child(4n) { --in: 240ms; --out: 90ms }
+/* the short stagger of cards that come in: a delay per card, in reading order */
+.l-filter .card:nth-child(4n+1) { --in: 60ms }
+.l-filter .card:nth-child(4n+2) { --in: 90ms }
+.l-filter .card:nth-child(4n+3) { --in: 120ms }
+.l-filter .card:nth-child(4n) { --in: 150ms }
 .l-filter .card text { color: #ffffff; white-space: nowrap }
 .l-filter .red { background-color: #c9483f }
 .l-filter .blue { background-color: #3a6fd8 }
 .l-filter .green { background-color: #2f9a4a }
+/* leaving: out of the flow, fade and shrink where it is, at once */
 .l-filter:has(.chip.r.on) .card:not(.red),
 .l-filter:has(.chip.b.on) .card:not(.blue),
 .l-filter:has(.chip.g.on) .card:not(.green) {
-  width: 0; margin: 4 0; padding: 8 0; opacity: 0; transform: scale(0.6);
-  /* leaving: fade and shrink in place, then give up the space */
-  transition: layout 350ms ease, opacity 180ms ease-in var(--out), transform 180ms ease-in var(--out),
-    width 1ms linear 280ms, margin 1ms linear 280ms, padding 1ms linear 280ms;
+  position: absolute; opacity: 0; transform: scale(0.6); pointer-events: none;
+  transition: layout 380ms ease, opacity 200ms ease-in, transform 200ms ease-in;
 }
 /* with reduced motion the cards only fade, and the others jump to their
    place (glides follow the setting by themselves) */
 @media (prefers-reduced-motion: reduce) {
   .l-filter .card, .l-filter:has(.chip.r.on) .card:not(.red),
   .l-filter:has(.chip.b.on) .card:not(.blue), .l-filter:has(.chip.g.on) .card:not(.green) {
-    transform: none; transition: opacity 200ms ease
+    /* (the layout entry stays: a card that leaves still stays where it was) */
+    transform: none; transition: layout 380ms, opacity 200ms ease
   }
 }

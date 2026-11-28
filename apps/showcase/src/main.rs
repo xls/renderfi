@@ -9,7 +9,8 @@
 //! top right. Ctrl+Shift+P shows the profiler, and in debug mode
 //! (`RF_MODE=debug`) Ctrl+Shift+C picks an element for the inspector.
 //! `RF_SHOW_FPS=1` adds the frame rate overlay of rf-app, `RF_DEMO=keyframes/spinner`
-//! opens a demo at the start, `RF_SKIN` and `RF_SCHEME` choose the look,
+//! opens a demo at the start, `RF_SKIN` (`default`, `harbor`, `mono`, `slate`,
+//! `platform`) and `RF_SCHEME` choose the look,
 //! `RF_SYSTEM_FONTS=0` keeps the installed fonts off (the emoji demo needs
 //! them), `RF_RENDERER=cpu` forces the CPU renderer and `RF_AUTOCLOSE_MS`
 //! closes the window after that time (for checks).
@@ -80,15 +81,15 @@ impl rf_app::App for App {
         if env("RF_SYSTEM_FONTS") != "0" {
             ui.enable_system_fonts();
         }
-        let skin = match env("RF_SKIN").as_str() {
-            "platform" => Skin::platform(),
-            name => Skin::ALL.into_iter().find(|s| s.name() == name).unwrap_or_default(),
+        let skin = match env("RF_SKIN") {
+            name if showcase::skin_named(&name).is_some() => name,
+            _ => Skin::default().name().to_string(),
         };
         let scheme = if env("RF_SCHEME") == "light" { Scheme::Light } else { Scheme::Dark };
         // the system's reduced motion setting (AppWindow sets it too; the
         // switch shows it from the start)
         ui.set_reduced_motion(platform.appearance().reduced_motion);
-        let mut show = showcase::load(&mut ui, skin, scheme);
+        let mut show = showcase::load_named(&mut ui, &skin, scheme);
         if let Some(i) = showcase::demos::find(&env("RF_DEMO")) {
             show.open(&mut ui, i);
         }

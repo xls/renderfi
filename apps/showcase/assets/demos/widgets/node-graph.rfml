@@ -1,0 +1,11 @@
+<box class="demo w-graph">
+  <text class="hint">Drag a node by its header, drag from a port to another to wire them, the wheel zooms, a drag on the background pans.</text>
+  <node-graph class="graph try" zoom="0.85" pan-x="10" pan-y="10"
+      src="node noise 'Noise' 10 20 in: scale detail out: value;
+           node ramp 'Color ramp' 230 10 in: factor out: color alpha;
+           node mix 'Mix' 230 150 in: a b factor out: result;
+           node out 'Output' 450 80 in: surface;
+           wire noise.value ramp.factor;
+           wire ramp.color mix.a;
+           wire mix.result out.surface"/>
+</box>

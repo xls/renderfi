@@ -1,0 +1,6 @@
+/* tabs: tab-strip, tab-list, tab-button (.active), tab-title, tab-close,
+   tab-indicator (the line under the active tab) and tab-scroll arrows. */
+.w-tabs .top { align-items: flex-start }
+.w-tabs tabs.pages { width: 340; height: 120 }
+.w-tabs tabs.narrow { width: 260; height: 120 }
+.w-tabs .page { padding: 10 }

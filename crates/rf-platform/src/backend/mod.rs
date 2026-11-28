@@ -102,6 +102,28 @@ pub(crate) fn max_fps() -> Option<u32> {
     *FPS.get_or_init(|| std::env::var("RF_MAX_FPS").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (1..=1000).contains(n)))
 }
 
+/// Adds `event` to the events of this turn. Pointer motion is merged: a
+/// `PointerMoved` right after a `PointerMoved` of the same window takes its
+/// place (only the newest position counts), and a `PointerDelta` right
+/// after a `PointerDelta` of the same window adds to it (no motion is
+/// lost). A mouse that reports 1000 or 8000 times a second then gives one
+/// motion event between two other events, not hundreds: the list stays
+/// short and a key press behind the motion is handled in the same turn.
+/// Motion is never merged across another event, so the order of moves,
+/// clicks and keys stays the same.
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+pub(crate) fn push_event(events: &mut Vec<Event>, event: Event) {
+    match (events.last_mut(), event) {
+        (Some(Event::PointerMoved { window: last, x, y }), Event::PointerMoved { window, x: nx, y: ny }) if *last == window => {
+            (*x, *y) = (nx, ny);
+        }
+        (Some(Event::PointerDelta { window: last, dx, dy }), Event::PointerDelta { window, dx: ndx, dy: ndy }) if *last == window => {
+            (*dx, *dy) = (*dx + ndx, *dy + ndy);
+        }
+        (_, event) => events.push(event),
+    }
+}
+
 /// Counts what happens in the event loop, by kind, and gives the counts
 /// once a second, for `RF_PLATFORM_LOG` lines like "120 display frames/s".
 /// One line a second, however fast the loop runs. `Copy`, so it fits in
@@ -402,4 +424,38 @@ fn native(forced: Option<&str>) -> Result<Box<dyn BackendImpl>, Error> {
 
 fn unknown(name: &str, known: &str) -> Error {
     Error(format!("RF_PLATFORM={name}: unknown backend on this OS (known: {known})"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Key, Modifiers};
+
+    #[test]
+    fn push_event_merges_motion_but_keeps_the_order() {
+        let (a, b) = (WindowId(1), WindowId(2));
+        let key = Event::Key { window: a, key: Key::Escape, pressed: true, repeat: false, mods: Modifiers::default() };
+        let mut events = Vec::new();
+        for i in 0..1000 {
+            push_event(&mut events, Event::PointerMoved { window: a, x: i as f32, y: 1.0 });
+        }
+        push_event(&mut events, key.clone());
+        push_event(&mut events, Event::PointerMoved { window: a, x: 5.0, y: 5.0 });
+        // another window's motion is not merged into this one's
+        push_event(&mut events, Event::PointerMoved { window: b, x: 6.0, y: 6.0 });
+        for _ in 0..1000 {
+            push_event(&mut events, Event::PointerDelta { window: b, dx: 0.5, dy: -1.0 });
+        }
+        assert_eq!(
+            events,
+            [
+                Event::PointerMoved { window: a, x: 999.0, y: 1.0 },
+                key,
+                Event::PointerMoved { window: a, x: 5.0, y: 5.0 },
+                Event::PointerMoved { window: b, x: 6.0, y: 6.0 },
+                // the deltas add up: no motion is lost
+                Event::PointerDelta { window: b, dx: 500.0, dy: -1000.0 },
+            ]
+        );
+    }
 }

@@ -156,7 +156,7 @@ struct Shared {
 
 impl Shared {
     fn push(&self, event: Event) {
-        self.events.borrow_mut().push(event);
+        super::push_event(&mut self.events.borrow_mut(), event);
     }
 
     fn push_all(&self, events: Vec<Event>) {

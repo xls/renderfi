@@ -12,12 +12,17 @@
 //! | `toggle` | toggles the class `on` on the node; the demo's CSS follows it (`.x.on`, `:has(.x.on)`, `.x.on + .y`) |
 //! | `pick` | the class `on` on the node and off on its siblings |
 //! | `scroll:SELECTOR` | glides the first node that matches in the same copy of the demo into view (`Ui::scroll_into_view`) |
+//! | `open:ID` | opens another demo (`open:layout/tree`) |
+//!
+//! The Widgets demos have a few more (toasts, dialogs, context menus), in
+//! `widget_demo.rs`.
 //!
 //! The window loop is in `main.rs`; the tests drive the same [`Showcase`]
 //! headless.
 
 pub mod demos;
 mod tree_demo;
+mod widget_demo;
 
 use demos::{DEMOS, Demo, GROUPS};
 use renderfi::{Action, Input, NodeId, Row, ScrollAlign, ScrollBehavior, ScrollIntoView, Ui};
@@ -134,6 +139,20 @@ pub struct Showcase {
     problems: Vec<String>,
     /// The data of the tree-views in a demo.
     trees: tree_demo::TreeDemo,
+    /// The widgets on the stage that need code (grids, docks, Markdown).
+    extras: widget_demo::WidgetDemo,
+    /// The name of the chosen skin in the switch: a skin's name, or
+    /// `platform` (the skin made for the running system).
+    skin_choice: String,
+}
+
+/// The skin with this name: a built-in skin's name, or `platform` (the
+/// skin made for the running system, [`Skin::platform`]).
+pub fn skin_named(name: &str) -> Option<Skin> {
+    match name {
+        "platform" => Some(Skin::platform()),
+        name => Skin::ALL.into_iter().find(|s| s.name() == name),
+    }
 }
 
 /// A `Ui` with the showcase's files as its assets, for the window and the tests.
@@ -155,9 +174,17 @@ fn asset(ui: &Ui, path: &str) -> String {
 /// Load the app into `ui` (its assets set, see [`new_ui`]) and open the
 /// first demo.
 pub fn load(ui: &mut Ui, skin: Skin, scheme: Scheme) -> Showcase {
-    rf_widgets::register(ui).expect("widget types");
+    load_named(ui, skin.name(), scheme)
+}
+
+/// [`load`] with the skin's name in the switch: a skin's name or
+/// `platform`.
+pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
+    let skin = skin_named(skin_name).unwrap_or_default();
+    let extras = widget_demo::register(ui).expect("widget types");
     // the skin first: the app's rules and the demo's come after it and win
     skin::set(ui, skin).unwrap_or_else(|e| panic!("skin {}: {e:#?}", skin.name()));
+    widget_demo::after_skin(ui);
     ui.load_components(&asset(ui, "components.rfml")).unwrap_or_else(|e| panic!("components.rfml: {e:#?}"));
     let root = ui.load_markup(&asset(ui, "showcase.rfml")).unwrap_or_else(|e| panic!("showcase.rfml: {e:#?}"));
     ui.set_root(root).unwrap();
@@ -169,7 +196,8 @@ pub fn load(ui: &mut Ui, skin: Skin, scheme: Scheme) -> Showcase {
     let find = |ui: &Ui, id: &str| ui.find(id).unwrap_or_else(|| panic!("no node #{id}"));
     let nodes = Nodes { stage: find(ui, "stage"), gate: find(ui, "gate"), css: find(ui, "css-editor"), markup: find(ui, "markup-editor") };
     let widgets = Widgets::new(ui).expect("widgets");
-    radio::set_value(ui, find(ui, "skin"), skin.name()).expect("skin switch");
+    let skin_choice = if skin_named(skin_name).is_some() { skin_name } else { skin.name() };
+    radio::set_value(ui, find(ui, "skin"), skin_choice).expect("skin switch");
     check::set_checked(ui, find(ui, "dark"), scheme == Scheme::Dark).expect("scheme switch");
     let reduced = ui.reduced_motion();
     check::set_checked(ui, find(ui, "reduced"), reduced).expect("reduced motion switch");
@@ -195,6 +223,8 @@ pub fn load(ui: &mut Ui, skin: Skin, scheme: Scheme) -> Showcase {
         effects: Vec::new(),
         problems: Vec::new(),
         trees: tree_demo::TreeDemo::default(),
+        extras,
+        skin_choice: skin_choice.to_string(),
     };
     show.set_reduced(ui, reduced);
     // what this build has: the demos that wait for work are checked once
@@ -215,10 +245,15 @@ pub fn load(ui: &mut Ui, skin: Skin, scheme: Scheme) -> Showcase {
 /// each warning only once.)
 pub fn check_demo(css: &str, markup: &str) -> Check {
     let mut ui = Ui::with_threads(1);
+    ui.set_assets(renderfi::BundleAssets::new(ASSETS));
     let mut problems = Vec::new();
-    if rf_widgets::register(&mut ui).is_err() || skin::set(&mut ui, Skin::Default).is_err() {
+    let Ok(mut extras) = widget_demo::register(&mut ui) else {
         return Check { problems: vec!["the widgets do not load".into()] };
+    };
+    if skin::set(&mut ui, Skin::Default).is_err() {
+        return Check { problems: vec!["the skin does not load".into()] };
     }
+    widget_demo::after_skin(&mut ui);
     if let Err(diags) = ui.set_stylesheet(DEMO_SHEET, css) {
         problems.extend(diags.iter().map(|d| format!("CSS {}: {}", d.pos, d.message)));
     }
@@ -227,6 +262,9 @@ pub fn check_demo(css: &str, markup: &str) -> Check {
         Ok(root) => {
             let _ = ui.set_root(root);
             let mut widgets = Widgets::new(&mut ui).ok();
+            if let Some(w) = &mut widgets {
+                extras.fill(&mut ui, w, root);
+            }
             ui.set_time(0.0);
             for t in [0.0, 0.5] {
                 ui.set_time(t);
@@ -234,6 +272,7 @@ pub fn check_demo(css: &str, markup: &str) -> Check {
                 if let Some(w) = &mut widgets {
                     w.frame(&mut ui);
                 }
+                extras.frame(&mut ui);
             }
         }
     }
@@ -317,6 +356,33 @@ impl Showcase {
         &self.css
     }
 
+    /// The name of the skin chosen in the switch: a skin's name or `platform`.
+    pub fn skin_choice(&self) -> &str {
+        &self.skin_choice
+    }
+
+    /// Use another skin (a skin's name or `platform`) and its dark or light
+    /// side for the whole app: the chrome, the editors and the demo. Only
+    /// the skin's stylesheet changes; nothing is built again. False: no
+    /// skin has that name.
+    pub fn set_skin(&mut self, ui: &mut Ui, name: &str, scheme: Scheme) -> bool {
+        let Some(skin) = skin_named(name) else { return false };
+        if skin != self.skin && skin::set(ui, skin).is_err() {
+            return false;
+        }
+        if scheme != self.scheme {
+            skin::set_scheme(ui, scheme);
+        }
+        (self.skin, self.scheme, self.skin_choice) = (skin, scheme, name.to_string());
+        if let Some(n) = ui.find("skin") {
+            let _ = radio::set_value(ui, n, name);
+        }
+        if let Some(n) = ui.find("dark") {
+            let _ = check::set_checked(ui, n, scheme == Scheme::Dark);
+        }
+        true
+    }
+
     /// Things for the window to do (the clipboard, the profiler).
     pub fn take_effects(&mut self) -> Vec<Effect> {
         std::mem::take(&mut self.effects)
@@ -381,6 +447,7 @@ impl Showcase {
     }
 
     fn clear_copies(&mut self, ui: &mut Ui) {
+        self.extras.clear(ui, &mut self.widgets);
         if let Some(old) = self.copies.take() {
             let _ = ui.destroy(old);
         }
@@ -403,6 +470,7 @@ impl Showcase {
                 let _ = ui.insert_child(self.nodes.stage, 0, root);
                 self.copies = Some(root);
                 self.trees.fill(ui, &mut self.widgets, root);
+                self.extras.fill(ui, &mut self.widgets, root);
                 self.nodes_per_copy = first_child(ui, root).map_or(0, |c| count_nodes(ui, c));
             }
             Err(errors) => {
@@ -574,6 +642,7 @@ impl Showcase {
     /// time has come. True: something changed, update again.
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
         let mut changed = self.trees.frame(ui, &mut self.widgets);
+        changed |= self.extras.frame(ui);
         changed |= self.widgets.frame(ui);
         changed |= self.show_idle(ui);
         let made = self.widgets.take_actions();
@@ -608,7 +677,7 @@ impl Showcase {
             }
             return true;
         }
-        if self.trees.handle(ui, &mut self.widgets, a) {
+        if self.trees.handle(ui, &mut self.widgets, a) || self.extras.handle(ui, &mut self.widgets, a) {
             return true;
         }
         if let Some(selector) = name.strip_prefix("scroll:") {
@@ -647,15 +716,12 @@ impl Showcase {
             }
             ("app.skin", "change") => {
                 let name = radio::value(ui, a.node);
-                if let Some(skin) = Skin::ALL.into_iter().find(|s| s.name() == name)
-                    && skin::set(ui, skin).is_ok()
-                {
-                    self.skin = skin;
-                }
+                self.set_skin(ui, &name, self.scheme);
             }
             ("app.scheme", "change") => {
-                self.scheme = if check::checked(ui, a.node) { Scheme::Dark } else { Scheme::Light };
-                skin::set_scheme(ui, self.scheme);
+                let scheme = if check::checked(ui, a.node) { Scheme::Dark } else { Scheme::Light };
+                let name = self.skin_choice.clone();
+                self.set_skin(ui, &name, scheme);
             }
             ("app.filter", "change") => {
                 self.filter = ui.get(a.node, "value").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
@@ -711,13 +777,35 @@ impl Showcase {
     /// Glide the node `selector` finds in the copy of the demo that `from`
     /// is in into view.
     fn scroll(&mut self, ui: &mut Ui, from: NodeId, selector: &str) {
-        let Some(copy) = ancestors(ui, from).into_iter().find(|&n| ui.has_class(n, "copy")) else { return };
-        let Ok(renderfi::Value::String(id)) = ui.get(copy, "id") else { return };
-        if let Some(&target) = ui.select(&format!("#{id} {selector}")).ok().and_then(|v| v.first().copied()).as_ref() {
+        if let Some(target) = in_copy(ui, from, selector) {
             let behavior = if self.reduced { ScrollBehavior::Instant } else { ScrollBehavior::Smooth };
             ui.scroll_into_view(target, ScrollIntoView { block: ScrollAlign::Nearest, inline: ScrollAlign::Center, behavior });
         }
     }
+}
+
+/// The first node that `selector` finds in the copy of the demo that
+/// `from` is in.
+pub(crate) fn in_copy(ui: &Ui, from: NodeId, selector: &str) -> Option<NodeId> {
+    let copy = ancestors(ui, from).into_iter().find(|&n| ui.has_class(n, "copy"))?;
+    let Ok(renderfi::Value::String(id)) = ui.get(copy, "id") else { return None };
+    ui.select(&format!("#{id} {selector}")).ok()?.first().copied()
+}
+
+/// The nodes of the type `name` at `root` and below it, in tree order.
+pub(crate) fn of_type(ui: &Ui, root: NodeId, name: &str) -> Vec<NodeId> {
+    let ctx = ui.context();
+    let Some(ty) = ctx.registry().find(ctx.intern(name)) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        let Some(node) = ctx.node(n) else { continue };
+        stack.extend(node.children.iter().rev().copied());
+        if node.ty == ty {
+            out.push(n);
+        }
+    }
+    out
 }
 
 /// A diagnostic for a code editor at a source position (`line` and

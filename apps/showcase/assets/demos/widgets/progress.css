@@ -1,0 +1,7 @@
+/* progress: progress and progress-fill (its width is the value in
+   percent). spinner: an svg node; its speed is the animation of the rule. */
+.w-progress .widget-state progress { width: 150 }
+.w-progress spinner.big { width: 32; height: 32; color: var(--accent) }
+.w-progress spinner.small { width: 12; height: 12 }
+.w-progress progress.thick { height: 10; border-radius: 5 }
+.w-progress progress.thick progress-fill { border-radius: 5; background-color: #2eb67d }

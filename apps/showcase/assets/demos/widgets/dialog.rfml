@@ -1,0 +1,27 @@
+<box class="demo w-dialog">
+  <text class="hint">A dialog in the markup shows while its open property is set. Drag the title of the dialog that is not modal; Escape closes both.</text>
+  <box class="row">
+    <button class="try" on-click="dialog:.save"><text>Open a dialog</text></button>
+    <button class="primary" on-click="dialog:.settings"><text>Open a modal dialog</text></button>
+  </box>
+  <dialog class="save" title="Save changes?">
+    <dialog-message>The scene has changes that are not saved.</dialog-message>
+    <input class="dialog-input" text="scene.blend"/>
+    <dialog-buttons>
+      <dialog-button value="cancel" cancel>Cancel</dialog-button>
+      <dialog-button value="discard">Discard</dialog-button>
+      <dialog-button value="save" default>Save</dialog-button>
+    </dialog-buttons>
+  </dialog>
+  <dialog class="settings" title="Settings" modal>
+    <checkbox checked>Save every 5 minutes</checkbox>
+    <toggle>Show hidden files</toggle>
+    <dialog-buttons>
+      <dialog-button value="cancel" cancel>Cancel</dialog-button>
+      <dialog-button value="ok" default>OK</dialog-button>
+    </dialog-buttons>
+  </dialog>
+  <box class="widget-card">
+    <text class="label">From code, with no markup: Widgets::confirm, prompt and open_dialog build one.</text>
+  </box>
+</box>
