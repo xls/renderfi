@@ -617,7 +617,7 @@ pub fn content_text(value: &str, attr: &dyn Fn(&str) -> Option<String>) -> Optio
                 }
             }
             rest = rest[1 + end? + 1..].trim_start();
-        } else if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("attr(") {
+        } else if rest.as_bytes().get(..5).is_some_and(|b| b.eq_ignore_ascii_case(b"attr(")) {
             let close = rest.find(')')?;
             let (name, fallback) = match rest[5..close].split_once(',') {
                 Some((n, f)) => (n.trim(), Some(f.trim().trim_matches(['"', '\'']))),

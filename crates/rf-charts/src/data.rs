@@ -12,6 +12,21 @@ use std::ops::Range;
 /// The points of the finest pyramid level: 2^BASE.
 const BASE: u32 = 3;
 
+/// The largest size of an x or y value a series keeps. Sums and
+/// differences of such values stay finite.
+pub const VALUE_LIMIT: f64 = 1e300;
+
+/// A y value as a series keeps it: NaN (a gap) for a value that is not
+/// finite, and not beyond [`VALUE_LIMIT`].
+fn clean_y(y: f64) -> f64 {
+    if y.is_finite() { y.clamp(-VALUE_LIMIT, VALUE_LIMIT) } else { f64::NAN }
+}
+
+/// Can a series keep a point at `x`? Not when `x` is NaN or infinite.
+fn x_ok(x: f64) -> bool {
+    x.is_finite()
+}
+
 /// One line, one set of bars, one set of dots or the slices of a pie.
 #[derive(Clone, Debug, Default)]
 pub struct Series {
@@ -32,7 +47,9 @@ pub struct Series {
 }
 
 impl Series {
-    /// A series of `(x, y)` points. They are sorted by x.
+    /// A series of `(x, y)` points. They are sorted by x. A point whose
+    /// x is NaN or infinite is left out. A y that is NaN or infinite is a
+    /// gap. Values beyond [`VALUE_LIMIT`] are moved to the limit.
     pub fn new(name: impl Into<String>, points: impl IntoIterator<Item = (f64, f64)>) -> Series {
         let mut s = Series { name: name.into(), ..Default::default() };
         s.set_points(points);
@@ -41,7 +58,7 @@ impl Series {
 
     /// A series of values at x = 0, 1, 2 ... (bars, pies, evenly spaced samples).
     pub fn values(name: impl Into<String>, values: impl IntoIterator<Item = f64>) -> Series {
-        let y: Vec<f64> = values.into_iter().collect();
+        let y: Vec<f64> = values.into_iter().map(clean_y).collect();
         let x = (0..y.len()).map(|i| i as f64).collect();
         let mut s = Series { name: name.into(), x, y, ..Default::default() };
         s.rebuild();
@@ -55,7 +72,7 @@ impl Series {
 
     /// Replace all points (sorted by x here).
     pub fn set_points(&mut self, points: impl IntoIterator<Item = (f64, f64)>) {
-        let mut pts: Vec<(f64, f64)> = points.into_iter().collect();
+        let mut pts: Vec<(f64, f64)> = points.into_iter().filter(|p| x_ok(p.0)).map(|(x, y)| (x.clamp(-VALUE_LIMIT, VALUE_LIMIT), clean_y(y))).collect();
         if !pts.is_sorted_by(|a, b| a.0 <= b.0) {
             pts.sort_by(|a, b| a.0.total_cmp(&b.0));
         }
@@ -67,14 +84,16 @@ impl Series {
     /// (live data); others make the series sort and index itself again.
     pub fn append(&mut self, points: &[(f64, f64)]) {
         let in_order = points.first().is_none_or(|p| self.x.last().is_none_or(|&l| p.0 >= l)) && points.is_sorted_by(|a, b| a.0 <= b.0);
-        if !in_order {
+        // NaN compares false with everything, so a point that cannot stay is "out of order" too
+        let clean = points.iter().all(|p| x_ok(p.0) && p.0.abs() <= VALUE_LIMIT);
+        if !in_order || !clean {
             let all: Vec<(f64, f64)> = self.points().chain(points.iter().copied()).collect();
             self.set_points(all);
             return;
         }
         for &(x, y) in points {
             self.x.push(x);
-            self.y.push(y);
+            self.y.push(clean_y(y));
             self.grow();
         }
         self.version += 1;

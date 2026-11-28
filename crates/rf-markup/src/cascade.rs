@@ -579,6 +579,10 @@ const MAX_VALUE_LEN: usize = 64 * 1024;
 /// Deepest nesting of `var()` fallbacks we follow.
 const MAX_DEPTH: u32 = 64;
 
+/// The longest chain of custom properties of one element that name each
+/// other (`--a: var(--b); --b: var(--c); ...`).
+const MAX_VAR_CHAIN: usize = 64;
+
 /// A number with a container unit (`50cqw`) in a value.
 fn has_cq_unit(v: &str) -> bool {
     let b = v.as_bytes();
@@ -734,6 +738,11 @@ impl VarResolver<'_, '_> {
                 return None;
             }
             VarState::Todo => {}
+        }
+        // a chain of properties that name each other: one call per link.
+        // A chain that is too long is invalid, like a missing variable.
+        if self.stack.len() >= MAX_VAR_CHAIN {
+            return None;
         }
         self.state[i] = VarState::Busy { cycle: false };
         self.stack.push(i);

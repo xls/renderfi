@@ -50,7 +50,6 @@ fn doc(r: &mut Rng, max: usize) -> String {
 }
 
 #[test]
-#[ignore = "bug: the Markdown parser panics on text that is not ASCII (three places)"]
 fn fuzz_parse() {
     parse_short(false);
 }
@@ -84,7 +83,6 @@ fn parse_short(only_ascii: bool) {
 
 /// Long documents: no panic.
 #[test]
-#[ignore = "bug: the Markdown parser panics on text that is not ASCII (three places)"]
 fn fuzz_parse_long() {
     parse_long(false);
 }
@@ -151,7 +149,6 @@ fn on_main_stack(f: impl FnOnce() + Send + 'static) {
 /// with no depth limit: a document of one line overflows the stack and
 /// the process aborts. Markdown text often comes from outside.
 #[test]
-#[ignore = "bug: deeply nested block quotes overflow the stack"]
 fn nested_quotes_overflow_the_stack() {
     let (ok, how) = child("child_nested_quotes");
     assert!(ok, "the child process ended with {how}");
@@ -214,7 +211,6 @@ fn is_child() -> bool {
 /// character: the slice panics. Any `&` in text that is not ASCII can do
 /// it (here German; Russian, Greek or Chinese text does it as well).
 #[test]
-#[ignore = "bug: an ampersand before non-ASCII text panics the Markdown parser"]
 fn ampersand_before_non_ascii_text() {
     let src = "Tom & Jerry: \u{e4}\u{f6}\u{fc}\u{e4}\u{f6}\u{fc}\u{e4}\u{f6}\u{fc}\u{e4}\u{f6}\u{fc}\u{e4}\u{f6}\u{fc}\u{e4}\u{f6}\u{fc}";
     let _ = to_html(&parse(src));
@@ -222,7 +218,6 @@ fn ampersand_before_non_ascii_text() {
 
 /// The same bug in a link destination (`unescape` calls `entity`).
 #[test]
-#[ignore = "bug: an ampersand before non-ASCII text panics the Markdown parser"]
 fn ampersand_in_a_link_destination() {
     let word = "\u{43f}\u{440}\u{438}\u{432}\u{435}\u{442}".repeat(4);
     let src = format!("[a](</p?x=1&y={word}>)");
@@ -235,14 +230,12 @@ fn ampersand_in_a_link_destination() {
 /// column is inside the character, and `line[col..]` panics
 /// (block.rs `interrupts` and `list`).
 #[test]
-#[ignore = "bug: a list marker followed by a no-break space panics the Markdown parser"]
 fn list_marker_then_no_break_space() {
     let _ = to_html(&parse("-\u{a0}"));
 }
 
 /// The same with an ordered marker and an ideographic space, after a paragraph.
 #[test]
-#[ignore = "bug: a list marker followed by a no-break space panics the Markdown parser"]
 fn ordered_marker_then_ideographic_space() {
     let _ = to_html(&parse("text\n1.\u{3000}"));
 }
@@ -251,7 +244,6 @@ fn ordered_marker_then_ideographic_space() {
 /// with `&l[4..]`. A "blank" line inside the block may be made of Unicode
 /// spaces (`str::trim` says it is blank): byte 4 can be inside one.
 #[test]
-#[ignore = "bug: a line of ideographic spaces in an indented code block panics the Markdown parser"]
 fn ideographic_spaces_in_indented_code() {
     let _ = to_html(&parse("    code\n\u{3000}\u{3000}\n    more code"));
 }

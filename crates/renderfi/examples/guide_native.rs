@@ -404,7 +404,7 @@ impl NativeWidget for Deck {
             Event::PointerUp { .. } if self.drag.take().is_some() => {
                 // fling on, and come to rest on a child
                 let last = self.count.saturating_sub(1) as f32;
-                let rest = self.kinetic.release(cx.time(), self.pos * step, cx.reduced_motion(), |rest| (rest / step).round().clamp(0.0, last) * step);
+                let rest = self.kinetic.release(cx.time(), self.pos * step, cx.reduced_motion(), |rest| (rest / step).round().min(last).max(0.0) * step);
                 if !self.kinetic.is_moving() {
                     self.pos = rest / step;
                 }

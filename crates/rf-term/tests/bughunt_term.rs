@@ -224,7 +224,6 @@ fn fuzz_terminal() {
 /// `self.grid[y]`, or cell.rs `Row::extend_cluster`: `self.cells[x]`).
 /// A window resize between a letter and its mark is all it takes.
 #[test]
-#[ignore = "bug: a combining mark after a resize panics"]
 fn a_mark_after_a_resize_panics() {
     // the row is gone
     let mut t = Terminal::new(80, 24, 100);
@@ -240,7 +239,6 @@ fn a_mark_after_a_resize_panics() {
 
 /// The same bug found by the fuzz, without the guard.
 #[test]
-#[ignore = "bug: a combining mark after a resize panics"]
 fn fuzz_terminal_with_resize_between_cluster_parts() {
     fuzz(0..600, 400, false);
 }
@@ -252,7 +250,6 @@ fn fuzz_terminal_with_resize_between_cluster_parts() {
 /// ("attempt to subtract with overflow"); release builds report a row
 /// of about 2^64.
 #[test]
-#[ignore = "bug: cursor report underflows in origin mode after DECRC"]
 fn cursor_report_in_origin_mode_after_restore() {
     let mut t = Terminal::new(80, 24, 0);
     // origin mode on, cursor saved at row 0, then a scroll region from row 5
@@ -270,7 +267,6 @@ fn cursor_report_in_origin_mode_after_restore() {
 /// wrap, the check passes, and the placement keeps a source rectangle
 /// far outside the image (screen/images.rs `kitty_place`).
 #[test]
-#[ignore = "bug: kitty source rectangle x + w overflows u32"]
 fn kitty_source_rectangle_overflow() {
     let mut t = Terminal::new(80, 24, 0);
     // a 2x1 RGB image (6 bytes), shown with a source rectangle from x=1, 2^32-1 wide

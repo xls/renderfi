@@ -61,7 +61,7 @@ impl Shadow {
         if !(2..=4).contains(&nums.len()) {
             return None;
         }
-        Some(Shadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).max(0.0), spread: nums.get(3).copied().unwrap_or(0.0), color: color.unwrap_or(0x4D00_0000), inset })
+        Some(Shadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).clamp(0.0, crate::effects::MAX_BLUR), spread: nums.get(3).copied().unwrap_or(0.0), color: color.unwrap_or(0x4D00_0000), inset })
     }
 
     /// CSS `box-shadow`: `none` or shadows separated by commas. The first
@@ -181,7 +181,7 @@ impl TextShadows {
         for one in split_top(s, ',') {
             let parts = shadow_parts(one).filter(|(nums, _, inset)| !inset && (2..=3).contains(&nums.len()));
             let (nums, color, _) = parts.ok_or_else(|| format!("text-shadow: '{one}' is not x y [blur] [color]"))?;
-            list.push(TextShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).max(0.0), color: color.unwrap_or(default_color) });
+            list.push(TextShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).clamp(0.0, crate::effects::MAX_BLUR), color: color.unwrap_or(default_color) });
         }
         Ok(TextShadows::from_list(&list))
     }

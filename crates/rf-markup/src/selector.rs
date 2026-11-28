@@ -8,8 +8,15 @@ use crate::{Generated, AttrMatch, AttrOp, Combinator, Compound, Diagnostic, Elem
 
 const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :dir(), :lang(), :link, :any-link, :visited, :target, :loading, :broken, :host";
 
+/// The most compound selectors (the parts between combinators) of one selector.
+const MAX_PARTS: usize = 256;
+
 /// Parse a selector list. `base` is the position of the first char of `src`.
 pub(crate) fn parse_selector_list(src: &str, base: Pos) -> Result<Vec<Selector>, Diagnostic> {
+    // every bracket of a selector is one call deeper (`:is(`, `:host(`)
+    if rf_util::text::nested_deeper_than(src, rf_util::text::MAX_NESTING) {
+        return Err(diag(base, format!("the selector is nested more than {} deep", rf_util::text::MAX_NESTING)));
+    }
     let mut c = Cursor::new(src, base);
     let mut out = Vec::new();
     loop {
@@ -29,6 +36,11 @@ pub(crate) fn parse_selector_list(src: &str, base: Pos) -> Result<Vec<Selector>,
 /// Each selector may start with a combinator when `relative` (`:has(> a)`).
 fn parse_arguments(c: &mut Cursor, name: &str, relative: bool) -> Result<Vec<Relative>, Diagnostic> {
     let open = c.pos();
+    // the parser and the matcher call themselves once per level
+    if c.depth as usize >= rf_util::text::MAX_NESTING {
+        return Err(diag(open, format!(":{name}() is nested more than {} deep", rf_util::text::MAX_NESTING)));
+    }
+    c.depth += 1;
     let mut out = Vec::new();
     loop {
         skip_ws_comments(c)?;
@@ -54,6 +66,7 @@ fn parse_arguments(c: &mut Cursor, name: &str, relative: bool) -> Result<Vec<Rel
             }
             Some(')') => {
                 c.bump();
+                c.depth -= 1;
                 return Ok(out);
             }
             Some(ch) => return Err(diag(c.pos(), format!("unexpected '{ch}' in :{name}()"))),
@@ -95,6 +108,10 @@ fn parse_complex(c: &mut Cursor, nested: bool) -> Result<Selector, Diagnostic> {
         match parse_compound(c)? {
             Some(compound) => parts.push(compound),
             None => return Err(missing_compound(c, pos, parts.is_empty())),
+        }
+        // (the matcher calls itself once per part along `+` and `~`)
+        if parts.len() > MAX_PARTS {
+            return Err(diag(pos, format!("a selector has at most {MAX_PARTS} parts")));
         }
         let had_ws = skip_ws_comments(c)?;
         match c.peek() {
@@ -443,7 +460,7 @@ fn parse_nth(c: &mut Cursor, name: &str, pos: Pos) -> Result<Nth, Diagnostic> {
                 break;
             }
             // ` of S`
-            Some('o' | 'O') if formula.ends_with(char::is_whitespace) && c.rest().len() > 2 && c.rest()[..2].eq_ignore_ascii_case("of") && c.rest()[2..].starts_with(char::is_whitespace) => {
+            Some('o' | 'O') if formula.ends_with(char::is_whitespace) && c.rest().as_bytes().get(..2).is_some_and(|b| b.eq_ignore_ascii_case(b"of")) && c.rest()[2..].starts_with(char::is_whitespace) => {
                 if of_type {
                     return Err(diag(c.pos(), format!(":{name}() takes no 'of' selector")));
                 }
@@ -990,7 +1007,7 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
                 PseudoClass::OnlyOfType => !has_type_sibling(el, true) && !has_type_sibling(el, false),
                 PseudoClass::Empty => el.first_child().is_none(),
                 PseudoClass::Dir(rtl) => inherited_attr(el, "dir").is_some_and(|d| d.eq_ignore_ascii_case("rtl")) == *rtl,
-                PseudoClass::Lang(list) => inherited_attr(el, "lang").is_some_and(|l| list.iter().any(|w| l.len() >= w.len() && l[..w.len()].eq_ignore_ascii_case(w) && (l.len() == w.len() || l.as_bytes()[w.len()] == b'-'))),
+                PseudoClass::Lang(list) => inherited_attr(el, "lang").is_some_and(|l| list.iter().any(|w| l.as_bytes().get(..w.len()).is_some_and(|b| b.eq_ignore_ascii_case(w.as_bytes())) && (l.len() == w.len() || l.as_bytes()[w.len()] == b'-'))),
                 PseudoClass::AnyLink => el.attr("href").is_some_and(|h| !h.is_empty()),
                 PseudoClass::Visited => false,
                 PseudoClass::Target => st & state::TARGET != 0,

@@ -212,7 +212,9 @@ fn on_main_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new().stack_size(8 << 20).spawn(f).unwrap().join().unwrap();
 }
 
-/// Braces nested 500 deep parse and lay out (in a child process).
+/// Braces nested 90 deep and fractions nested 60 deep (inside the limit,
+/// `tex::MAX_DEPTH`) parse and lay out, in a child process. 500 levels are
+/// a parse error.
 #[test]
 fn nesting_500() {
     let (ok, how) = child("child_nesting_500");
@@ -227,10 +229,12 @@ fn child_nesting_500() {
     }
     on_main_stack(|| {
         let fx = fixture();
-        let src = format!("{}x{}", "{".repeat(500), "}".repeat(500));
+        let src = format!("{}x{}", "{".repeat(90), "}".repeat(90));
         let node = tex::parse(&src).unwrap();
         let _ = layout(&node, &fx.fonts, fx.font, 16.0, true, &mut Metrics::default());
-        let src = format!("{}x{}", "\\frac{1}{".repeat(200), "}".repeat(200));
+        let src = format!("{}x{}", "{".repeat(500), "}".repeat(500));
+        assert!(tex::parse(&src).is_err_and(|e| e.message.contains("nested too deep")));
+        let src = format!("{}x{}", "\\frac{1}{".repeat(60), "}".repeat(60));
         let node = tex::parse(&src).unwrap();
         let _ = layout(&node, &fx.fonts, fx.font, 16.0, true, &mut Metrics::default());
         let _ = speak(&node);

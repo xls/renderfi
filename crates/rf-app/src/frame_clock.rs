@@ -153,6 +153,11 @@ pub struct FrameClock {
 /// The timer of a clock that is off, while something animates.
 const UNPACED_FRAME: Duration = Duration::from_millis(8);
 
+/// The longest wait [`FrameClock::ui_timeout`] gives: one year. A UI wait
+/// that is longer, or infinite, counts as this. It is short enough to add
+/// to an `Instant` without an overflow.
+const LONGEST_WAIT: Duration = Duration::from_secs(365 * 24 * 3600);
+
 impl FrameClock {
     /// A clock for one window. `RF_FRAME_CLOCK=off` gives one that is
     /// [`FrameClock::unpaced`].
@@ -313,7 +318,8 @@ impl FrameClock {
     /// loop in time. (A timer for it would be one more wake-up, out of
     /// step with the display.)
     pub fn ui_timeout(&self, next_frame_in: Option<f64>) -> Option<Duration> {
-        let wait = Duration::from_secs_f64(next_frame_in?.max(0.0));
+        // a wait of "never" (infinite, or too long for a Duration) is the longest wait
+        let wait = Duration::try_from_secs_f64(next_frame_in?.max(0.0)).unwrap_or(LONGEST_WAIT).min(LONGEST_WAIT);
         let paced = self.waiting && !self.off;
         let interval = if self.stats.interval.is_zero() { Duration::from_micros(16_667) } else { self.stats.interval };
         (!(paced && wait <= interval)).then_some(wait)

@@ -227,14 +227,14 @@ fn wave_path(r: Rect) -> rf_render::Path {
     let mut top = Vec::with_capacity((last - first + 1).max(0) as usize);
     let mut bottom = Vec::with_capacity(top.capacity());
     for i in first..=last {
-        let x = (i as f32 * step).clamp(x0, x1);
+        let x = (i as f32 * step).max(x0).min(x1);
         let (sin, cos) = (k * x).sin_cos();
         let (y, slope) = (mid + amp * sin, amp * k * cos);
         // the normal of the line, times half the thickness
         let n = half / (1.0 + slope * slope).sqrt();
         let (nx, ny) = (-slope * n, n);
-        top.push(((x - nx).clamp(x0, x1), y - ny));
-        bottom.push(((x + nx).clamp(x0, x1), y + ny));
+        top.push(((x - nx).max(x0).min(x1), y - ny));
+        bottom.push(((x + nx).max(x0).min(x1), y + ny));
     }
     let mut verbs = Vec::with_capacity(top.len() * 2 + 1);
     verbs.extend(top.iter().enumerate().map(|(i, &(x, y))| if i == 0 { MoveTo(x, y) } else { LineTo(x, y) }));
@@ -1604,7 +1604,9 @@ fn pieces<'a>(
         if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty() && !hidden && !is_kind(ctx, node, types.textarea)) {
             // the composition sits at the caret until the IME commits it
             let base = if placeholder { "" } else { &text };
-            let at = caret.min(base.len());
+            // (the app can set another text during a composition: the caret
+            // is then past the end or inside a character)
+            let at = base.floor_char_boundary(caret);
             text = Cow::Owned(format!("{}{pre}{}", &base[..at], &base[at..]));
             placeholder = false;
         }
