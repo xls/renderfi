@@ -430,6 +430,54 @@ pub fn mul_homography(m: &Homography, n: &Homography) -> Homography {
     out
 }
 
+/// The most lines a [`Cut`] has.
+pub const MAX_CUT: usize = 4;
+
+/// A line of a [`Cut`] that cuts nothing.
+pub const NO_CUT: [f32; 3] = [0.0, 0.0, 1.0];
+
+/// A part of a plane (`Cmd::PushTransform3d`): lines `[a, b, c]` in the
+/// coordinates inside the push. A pixel is drawn only where
+/// `a x + b y + c >= 0` holds for every line, for the point (x, y) of the
+/// push's own plane that the pixel shows. A line that is not used is
+/// [`NO_CUT`].
+///
+/// The edge is hard: the middle of a pixel is in or out, with no soft
+/// step. So two parts with the same matrix and the lines `[a, b, c]` and
+/// `[-a, -b, -c]` meet with no gap and no pixel drawn twice. The cut holds
+/// for everything inside the push, also for a plane nested in it.
+pub type Cut = [[f32; 3]; MAX_CUT];
+
+/// The line `line` of the coordinates that `h` maps to, as a line of the
+/// coordinates that `h` maps from: the same side is the kept one where the
+/// points are in front of the eye. Give the inverse of `h` for the other
+/// way. The numbers of the two lines `l` and `-l` come out exactly
+/// opposite.
+pub fn pull_line(h: &Homography, line: &[f32; 3]) -> [f32; 3] {
+    let l = [line[0] as f64, line[1] as f64, line[2] as f64];
+    let col = |i: usize| (l[0] * h[i] as f64 + l[1] * h[i + 1] as f64 + l[2] * h[i + 2] as f64) as f32;
+    [col(0), col(3), col(6)]
+}
+
+/// The lines of `cut` (logical pixels inside a push whose plane goes to
+/// device pixels by `h`) as lines of device pixels, added to `lines`
+/// (`count` of them are in use). Lines past [`MAX_CUT`] are left out.
+/// Nothing is added when `h` has no inverse.
+pub fn device_cut(h: &Homography, cut: &Cut, lines: &mut Cut, count: &mut usize) {
+    let Some(back) = invert_homography(h) else { return };
+    for line in cut.iter().filter(|l| **l != NO_CUT) {
+        if *count == MAX_CUT {
+            return;
+        }
+        let d = pull_line(&back, line);
+        // a normal one long: the numbers stay in a range that is safe to
+        // multiply with pixel positions
+        let len = d[0].hypot(d[1]);
+        lines[*count] = if len.is_finite() && len > 1e-20 { [d[0] / len, d[1] / len, d[2] / len] } else { d };
+        *count += 1;
+    }
+}
+
 /// A 2D transform as a homography.
 pub fn homography_from_2d(t: &Transform) -> Homography {
     [t[0], t[1], 0.0, t[2], t[3], 0.0, t[4], t[5], 1.0]

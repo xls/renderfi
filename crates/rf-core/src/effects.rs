@@ -697,13 +697,13 @@ pub struct MaskPlace {
     pub size: crate::deco::BgSize,
     pub x: Len,
     pub y: Len,
-    pub repeat_x: bool,
-    pub repeat_y: bool,
+    pub repeat_x: crate::deco::Repeat,
+    pub repeat_y: crate::deco::Repeat,
 }
 
 impl Default for MaskPlace {
     fn default() -> Self {
-        MaskPlace { size: crate::deco::BgSize::Auto, x: Len::ZERO, y: Len::ZERO, repeat_x: true, repeat_y: true }
+        MaskPlace { size: crate::deco::BgSize::Auto, x: Len::ZERO, y: Len::ZERO, repeat_x: crate::deco::Repeat::Repeat, repeat_y: crate::deco::Repeat::Repeat }
     }
 }
 

@@ -75,7 +75,7 @@ pub type MetalRenderer = GpuRenderer<MetalDevice>;
 /// B G R A like `Surface` pixels.
 pub(crate) const TARGET_FORMAT: usize = FORMAT_BGRA8;
 
-const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 112, "the layouts in shaders/msl/ui.metal");
+const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 128, "the layouts in shaders/msl/ui.metal");
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MetalOptions {

@@ -417,17 +417,26 @@ fn hash_scope(h: &mut Hash128, cmds: &[Cmd]) -> u8 {
                 has |= HAS_TARGET;
                 h.hash(hash_cmd(cmd).expect("draws"));
             }
-            Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } => {
+            Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, cut } => {
                 h.u64(39);
                 for pair in matrix.chunks(2) {
                     h.f32s(pair[0], pair[1]);
                 }
                 h.u32s(*flatten as u32 | (*backface_hidden as u32) << 1, *animating as u32);
+                hash_cut(h, cut.as_deref());
             }
             _ => h.hash(hash_cmd(cmd).expect("draws")),
         }
     }
     has
+}
+
+/// The cut of a `PushTransform3d` (nearly always none).
+fn hash_cut(h: &mut Hash128, cut: Option<&crate::effect::Cut>) {
+    for line in cut.into_iter().flatten() {
+        h.f32s(line[0], line[1]);
+        h.f32s(line[2], 1.0);
+    }
 }
 
 /// What decides the pixels of a `Cmd::Backdrop` but what is behind it.
@@ -685,7 +694,7 @@ impl Walk<'_> {
                 }
                 // What is inside a 3D transform is one record that can
                 // touch every pixel the clips leave.
-                Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } => {
+                Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, cut } => {
                     let end = crate::matching_pop(cmds, i);
                     skip_to = end + 1;
                     let mut h = Hash128::seed(23);
@@ -693,6 +702,7 @@ impl Walk<'_> {
                         h.f32s(pair[0], pair[1]);
                     }
                     h.u32s(*flatten as u32 | (*backface_hidden as u32) << 1, *animating as u32);
+                    hash_cut(&mut h, cut.as_deref());
                     let has = hash_scope(&mut h, &cmds[i + 1..end]);
                     self.new_target(&mut h, has);
                     if has & HAS_BACKDROP != 0 {
