@@ -51,6 +51,9 @@
 .pf-pane { flex-direction: column; min-width: 0 }
 .pf-zones { flex-grow: 3; flex-basis: 0 }
 .pf-graphs { flex-grow: 2; flex-basis: 0 }
+.pf-tab { height: 20; padding: 0 8; font-size: 11 }
+.pf-mem-buttons { flex-direction: row; gap: 4 }
+.pf-memory { flex-grow: 1; min-height: 0 }
 .pf-divider { width: 1; flex-shrink: 0; background-color: var(--line, #3a3d44) }
 .pf-filter { width: 180; height: 20; font-size: 11 }
 .pf-table { flex-grow: 1; min-height: 0 }

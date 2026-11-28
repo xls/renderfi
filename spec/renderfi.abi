@@ -958,6 +958,18 @@ callback RfFrameFn(void*, RfApp) -> RfBool32
 fn rfCreateApp(const RfAppCreateInfo*, RfApp*) -> RfResult
 fn rfDestroyApp(RfApp) -> void
 fn rfEnableWidgets(RfContext) -> RfResult
+enum RfSkin
+  RF_SKIN_DEFAULT 0
+  RF_SKIN_HARBOR 1
+  RF_SKIN_MONO 2
+  RF_SKIN_SLATE 3
+  RF_SKIN_PLATFORM 4
+enum RfColorScheme
+  RF_COLOR_SCHEME_DARK 0
+  RF_COLOR_SCHEME_LIGHT 1
+fn rfSetSkin(RfContext, RfSkin) -> RfResult
+fn rfSetSkinCss(RfContext, const char*, size_t) -> RfResult
+fn rfSetColorScheme(RfContext, RfColorScheme) -> RfResult
 fn rfDataGridSetColumnTemplate(RfContext, RfNode, uint32_t, const char*, size_t, const char*, size_t) -> RfResult
 enum RfTreeEventType
   RF_TREE_EVENT_NONE 0

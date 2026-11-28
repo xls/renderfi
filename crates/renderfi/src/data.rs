@@ -100,6 +100,17 @@ pub(crate) struct DataStore {
 }
 
 impl DataStore {
+    /// For memory reports: about the bytes of the values, bindings and
+    /// lists, and how many values there are.
+    pub(crate) fn memory(&self) -> (usize, usize) {
+        use rf_util::mem::{map_bytes, vec_bytes};
+        let values: usize = self.values.iter().map(|(k, v)| k.capacity() + v.as_str().map_or(0, str::len)).sum();
+        let bindings: usize = self.bindings.iter().map(|(k, v)| k.capacity() + vec_bytes(v)).sum();
+        let lists: usize = self.lists.iter().map(|(k, v)| k.capacity() + vec_bytes(v) + v.iter().map(String::capacity).sum::<usize>()).sum();
+        let bytes = map_bytes(&self.values) + values + map_bytes(&self.bindings) + bindings + map_bytes(&self.lists) + lists + map_bytes(&self.repeats) + map_bytes(&self.templates);
+        (bytes, self.values.len())
+    }
+
     /// Resolve `item.x` against the row being built. None: `item` used outside a repeat.
     pub fn scoped(&self, path: &str) -> Option<String> {
         let rest = match path.strip_prefix("item") {

@@ -387,6 +387,9 @@ impl D3d12Renderer {
         match recorded {
             Ok((atlas_bytes, target_fills)) => {
                 self.stats = FrameStats::recorded(build, &self.builder.frame(), atlas_bytes, target_fills, t0);
+                if rf_util::mem::watched() {
+                    self.gpu.report_memory();
+                }
                 Ok(())
             }
             Err(e) => {

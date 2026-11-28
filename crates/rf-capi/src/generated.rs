@@ -1574,6 +1574,25 @@ pub struct RfFileDialogInfo {
 /// Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun.
 pub type RfFrameFn = Option<unsafe extern "C" fn(*mut c_void, RfApp) -> RfBool32>;
 
+/// A built-in skin: a whole look for every widget (docs/guide/skinning.md).
+pub type RfSkin = i32;
+/// The default look, the one the Rust apps use.
+pub const RF_SKIN_DEFAULT: RfSkin = 0;
+/// Inspired by macOS: round push buttons, a blue focus ring.
+pub const RF_SKIN_HARBOR: RfSkin = 1;
+/// Flat: square corners, outlines, monospace.
+pub const RF_SKIN_MONO: RfSkin = 2;
+/// Inspired by Windows 11.
+pub const RF_SKIN_SLATE: RfSkin = 3;
+/// The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default.
+pub const RF_SKIN_PLATFORM: RfSkin = 4;
+
+/// The dark or the light side of a skin.
+pub type RfColorScheme = i32;
+/// The dark side (what a skin shows without a class).
+pub const RF_COLOR_SCHEME_DARK: RfColorScheme = 0;
+pub const RF_COLOR_SCHEME_LIGHT: RfColorScheme = 1;
+
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
 pub type RfTreeEventType = i32;
 /// No event yet.
@@ -2292,6 +2311,9 @@ pub type PFN_rfEnumerateExtensions = unsafe extern "C" fn(*mut u32, *mut RfExten
 pub type PFN_rfCreateApp = unsafe extern "C" fn(*const RfAppCreateInfo, *mut RfApp) -> RfResult;
 pub type PFN_rfDestroyApp = unsafe extern "C" fn(RfApp);
 pub type PFN_rfEnableWidgets = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfSetSkin = unsafe extern "C" fn(RfContext, RfSkin) -> RfResult;
+pub type PFN_rfSetSkinCss = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfSetColorScheme = unsafe extern "C" fn(RfContext, RfColorScheme) -> RfResult;
 pub type PFN_rfDataGridSetColumnTemplate = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfTreeClear = unsafe extern "C" fn(RfContext, RfNode, u32) -> RfResult;
 pub type PFN_rfTreeAddItem = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *mut u32) -> RfResult;
@@ -2439,6 +2461,27 @@ pub unsafe extern "C" fn rfDumpAccessibility(_: RfContext, _: *mut *const c_char
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfEnableWidgets(_: RfContext) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSkin(_: RfContext, _: RfSkin) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSkinCss(_: RfContext, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetColorScheme(_: RfContext, _: RfColorScheme) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -2926,6 +2969,9 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCreateApp = rfCreateApp;
         const _: $crate::generated::PFN_rfDestroyApp = rfDestroyApp;
         const _: $crate::generated::PFN_rfEnableWidgets = rfEnableWidgets;
+        const _: $crate::generated::PFN_rfSetSkin = rfSetSkin;
+        const _: $crate::generated::PFN_rfSetSkinCss = rfSetSkinCss;
+        const _: $crate::generated::PFN_rfSetColorScheme = rfSetColorScheme;
         const _: $crate::generated::PFN_rfDataGridSetColumnTemplate = rfDataGridSetColumnTemplate;
         const _: $crate::generated::PFN_rfTreeClear = rfTreeClear;
         const _: $crate::generated::PFN_rfTreeAddItem = rfTreeAddItem;
@@ -3195,6 +3241,7 @@ macro_rules! rf_proc_table {
             ("rfSetAssetDirectory", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetDirectory, unsafe extern "C" fn()>(rfSetAssetDirectory) })),
             ("rfSetClipboardKeys", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardKeys, unsafe extern "C" fn()>(rfSetClipboardKeys) })),
             ("rfSetClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardText, unsafe extern "C" fn()>(rfSetClipboardText) })),
+            ("rfSetColorScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetColorScheme, unsafe extern "C" fn()>(rfSetColorScheme) })),
             ("rfSetCurrentOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCurrentOwner, unsafe extern "C" fn()>(rfSetCurrentOwner) })),
             ("rfSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetData, unsafe extern "C" fn()>(rfSetData) })),
             ("rfSetDebugOverlay", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDebugOverlay, unsafe extern "C" fn()>(rfSetDebugOverlay) })),
@@ -3212,6 +3259,8 @@ macro_rules! rf_proc_table {
             ("rfSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperty, unsafe extern "C" fn()>(rfSetProperty) })),
             ("rfSetPropertySchema", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPropertySchema, unsafe extern "C" fn()>(rfSetPropertySchema) })),
             ("rfSetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetRoot, unsafe extern "C" fn()>(rfSetRoot) })),
+            ("rfSetSkin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkin, unsafe extern "C" fn()>(rfSetSkin) })),
+            ("rfSetSkinCss", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinCss, unsafe extern "C" fn()>(rfSetSkinCss) })),
             ("rfSetStyle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStyle, unsafe extern "C" fn()>(rfSetStyle) })),
             ("rfSetStylesheet", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheet, unsafe extern "C" fn()>(rfSetStylesheet) })),
             ("rfSetStylesheetFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheetFile, unsafe extern "C" fn()>(rfSetStylesheetFile) })),
@@ -3452,6 +3501,9 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCreateApp", "free"),
     ("rfDestroyApp", "owner"),
     ("rfEnableWidgets", "owner"),
+    ("rfSetSkin", "owner"),
+    ("rfSetSkinCss", "owner"),
+    ("rfSetColorScheme", "owner"),
     ("rfDataGridSetColumnTemplate", "owner"),
     ("rfTreeClear", "owner"),
     ("rfTreeAddItem", "owner"),

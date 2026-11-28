@@ -1,5 +1,5 @@
-//! The four native widgets of the viewer: frame bars, the flame chart, the
-//! zone table and the counter graphs. Each paints from the shared
+//! The native widgets of the viewer: frame bars, the flame chart, the
+//! zone table, the counter graphs and the memory pane. Each paints from the shared
 //! [`Model`] and changes it on input; the [`Profiler`](crate::Profiler)
 //! repaints the others when the model's version moved.
 //!
@@ -7,7 +7,9 @@
 //! it does not count as the app's.
 
 use crate::flame::{self, FlameBox, FlameColors, FlameSource, Marks, fit_text};
+use crate::memory::MemoryView;
 use crate::model::{Column, Hit, Model, ZoneStat, duration_text, value_text};
+use renderfi::mem::{bytes_text, change_text};
 use renderfi::native::{Event, Handled, NativeWidget, Painter, Rect, WidgetCx};
 use renderfi::style::{FontFamily, TextStyle};
 use renderfi::{Error, PointerButton, Ui, Value};
@@ -41,6 +43,7 @@ pub const BARS: &str = "profiler-bars";
 pub const FLAME: &str = "profiler-flame";
 pub const TABLE: &str = "profiler-table";
 pub const COUNTERS: &str = "profiler-counters";
+pub const MEMORY: &str = "profiler-memory";
 
 /// Register the widget types of a profiler.
 pub fn register(ui: &mut Ui, shared: &Arc<Shared>) -> Result<(), Error> {
@@ -55,6 +58,8 @@ pub fn register(ui: &mut Ui, shared: &Arc<Shared>) -> Result<(), Error> {
     ui.register_native(TABLE, "box", vec![], &focusable, move |_| Box::new(Table { shared: s.clone(), scroll: 0.0, hover: None }))?;
     let s = shared.clone();
     ui.register_native(COUNTERS, "box", vec![], &focusable, move |_| Box::new(Counters { shared: s.clone(), scroll: 0.0, content: 0.0, pointer: None }))?;
+    let s = shared.clone();
+    ui.register_native(MEMORY, "box", vec![], &focusable, move |_| Box::new(Memory { shared: s.clone(), scroll: 0.0 }))?;
     Ok(())
 }
 
@@ -774,12 +779,15 @@ impl NativeWidget for Counters {
             // the value under the pointer, and when it was
             if let Some((name, t, v)) = m.counter_hover.filter(|h| h.0 == track.name) {
                 let col = ((t - grid.from) as f64 / (grid.to - grid.from) as f64 * gw as f64) as f32 - 1.0;
-                p.rect(Rect::new(gx + col.clamp(0.0, gw - 1.0), gy - 2.0, 1.0, gh + 3.0), c.fg);
+                // (max before min: f32::clamp panics when the graph is under a pixel wide)
+                p.rect(Rect::new(gx + col.min(gw - 1.0).max(0.0), gy - 2.0, 1.0, gh + 3.0), c.fg);
                 let frame = m.bars.iter().find(|f| f.start <= t && t < f.end).map(|f| format!(" · frame {}", f.index)).unwrap_or_default();
                 let text = format!("{} at {}{frame}", value_text(v), duration_text(t - grid.from));
                 let layout = p.text_layout(&text, &fg, None);
                 let w = layout.width() + 10.0;
-                let tx = (gx + col - w / 2.0).clamp(x + 2.0, x + grid.cell - w - 2.0).max(x);
+                // a tip wider than the cell starts at its left edge (f32::clamp
+                // panics when the right limit is left of the left one)
+                let tx = (gx + col - w / 2.0).min(x + grid.cell - w - 2.0).max(x + 2.0);
                 p.rounded_rect(Rect::new(tx, y + 2.0, w, 16.0), 3.0, c.tip);
                 p.border(Rect::new(tx, y + 2.0, w, 16.0), 3.0, 1.0, c.line);
                 p.draw_text(&layout, tx + 5.0, y + 3.0, c.fg);
@@ -811,4 +819,187 @@ impl NativeWidget for Counters {
         }
         if matches!(event, Event::Wheel { .. }) { Handled::Yes } else { Handled::No }
     }
+}
+
+// ---- memory ---------------------------------------------------------------------
+
+/// The height of the graph of totals at the top of the memory pane.
+pub const MEMORY_GRAPH: f32 = 46.0;
+
+/// The memory pane: a graph of the total over time, then the categories
+/// (or the last diff, or the allocations per zone). The wheel scrolls the
+/// rows.
+pub struct Memory {
+    shared: Arc<Shared>,
+    scroll: f32,
+}
+
+/// A row of the memory pane: its text and number columns, and how it looks.
+struct MemoryLine {
+    label: String,
+    numbers: [String; 4],
+    /// A detail under a category: indented, muted.
+    detail: bool,
+    /// A leak hint, or growth in a diff: in the warning color.
+    warn: bool,
+}
+
+impl Memory {
+    /// The column titles and the rows of the view on show, and a note
+    /// for when there are no rows.
+    fn lines(m: &Model) -> ([&'static str; 5], Vec<MemoryLine>, String) {
+        let mem = &m.memory;
+        match mem.view {
+            MemoryView::Table => {
+                let rows = mem.rows().into_iter().map(|r| MemoryLine {
+                    warn: mem.hinted(&r.category),
+                    label: if mem.hinted(&r.category) { format!("{}  leak?", r.category) } else { r.category },
+                    numbers: [bytes_text(r.bytes), bytes_text(r.peak), change_text(r.change), r.count.to_string()],
+                    detail: false,
+                });
+                (["Category", "Bytes", "Peak", "Change", "Count"], rows.collect(), "no memory sample yet".into())
+            }
+            MemoryView::Diff => {
+                let rows = mem.diff.iter().flat_map(|d| &d.2).map(|c| MemoryLine {
+                    label: if c.key.is_empty() { c.category.clone() } else { c.key.clone() },
+                    numbers: [change_text(c.bytes()), format!("{:+}", c.count()), bytes_text(c.bytes_after), c.count_after.to_string()],
+                    detail: !c.key.is_empty(),
+                    warn: c.bytes() > 0 && c.key.is_empty(),
+                });
+                let note = if mem.diff.is_some() { "nothing changed since the snapshot" } else { "take a snapshot, then Diff shows what grew since" };
+                (["Since the snapshot", "Change", "Items", "Now", "Count"], rows.collect(), note.into())
+            }
+            MemoryView::Allocs => {
+                let (from, to) = m.shown_range();
+                let c = m.capture();
+                let frames = m.bars.iter().filter(|f| f.end > from && f.start < to).count().max(1) as u64;
+                let rows = c.allocs_by_zone(from, to).into_iter().map(|(name, count, bytes)| MemoryLine {
+                    label: c.name(name).to_string(),
+                    numbers: [count.to_string(), bytes_text(bytes), (count / frames).to_string(), bytes_text(bytes / frames)],
+                    detail: false,
+                    warn: false,
+                });
+                let note = if rf_trace::heap().is_some() { "no allocations in zones in the frames on show" } else { "allocations per zone need rf-trace's feature alloc and its counting allocator" };
+                (["Zone", "Allocs", "Bytes", "Per frame", "Bytes/frame"], rows.collect(), note.into())
+            }
+        }
+    }
+
+    /// The left edge of each number column for a widget `width` wide.
+    fn columns(width: f32) -> [f32; 4] {
+        const W: [f32; 4] = [76.0, 76.0, 76.0, 64.0];
+        let mut x = width - W.iter().sum::<f32>() - 8.0;
+        W.map(|w| {
+            x += w;
+            x - w
+        })
+    }
+
+    fn content(m: &Model) -> f32 {
+        Memory::lines(m).1.len() as f32 * TABLE_ROW
+    }
+
+    /// The graph of the total (and of the heap, when counted) over time.
+    fn graph(&self, m: &Model, cx: &WidgetCx, p: &mut Painter, c: &Colors, width: f32) {
+        let mem = &m.memory;
+        let (fg, muted) = (mono(cx, c.fg), mono(cx, c.muted));
+        p.rect(Rect::new(0.0, 0.0, width, MEMORY_GRAPH), c.header);
+        let history = mem.monitor.history();
+        let total = mem.usage.total();
+        let mut left = format!("total {}", bytes_text(total));
+        if let Some(h) = mem.usage.heap {
+            left += &format!(" · heap {} in {} blocks", bytes_text(h.live), h.blocks);
+        }
+        p.text(&left, &fg, 8.0, 3.0);
+        let peak = history.iter().map(|h| h.1.max(h.2)).max().unwrap_or(0);
+        text_right(p, &format!("peak {}", bytes_text(peak)), &muted, width - 8.0, 3.0);
+        let (gx, gy, gw, gh) = (8.0, 20.0, width - 16.0, MEMORY_GRAPH - 24.0);
+        p.rect(Rect::new(gx, gy + gh, gw, 1.0), alpha(c.line, 0xC0));
+        let (Some(first), Some(last)) = (history.front(), history.back()) else { return };
+        let span = (last.0 - first.0).max(1e-9);
+        let top = peak.max(1) as f64;
+        // one column per pixel: the last sample at that time
+        let mut next = 0;
+        let mut value = None;
+        for col in 0..gw as usize {
+            let t = first.0 + (col as f64 + 1.0) / gw as f64 * span;
+            while next < history.len() && history[next].0 <= t + 1e-9 {
+                value = Some(history[next]);
+                next += 1;
+            }
+            let Some((_, total, heap)) = value else { continue };
+            let h = (total as f64 / top) as f32 * gh;
+            p.rect(Rect::new(gx + col as f32, gy + gh - h, 1.0, h), alpha(c.accent, 0x50));
+            p.rect(Rect::new(gx + col as f32, gy + gh - h, 1.0, 1.5), c.accent);
+            if heap > 0 {
+                let h = (heap as f64 / top) as f32 * gh;
+                p.rect(Rect::new(gx + col as f32, gy + gh - h, 1.0, 1.5), c.gpu);
+            }
+        }
+    }
+}
+
+impl NativeWidget for Memory {
+    fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+        tool_scope!(self.shared, "profiler.paint.memory");
+        let m = self.shared.model();
+        let (c, size) = (Colors::of(cx), cx.size());
+        p.rect(Rect::new(0.0, 0.0, size.width, size.height), c.bg);
+        self.graph(&m, cx, p, &c, size.width);
+        let (titles, lines, note) = Memory::lines(&m);
+        let top = MEMORY_GRAPH + TABLE_HEADER;
+        let edges = Memory::columns(size.width);
+        let (fg, muted, warn) = (mono(cx, c.fg), mono(cx, c.muted), mono(cx, c.warn));
+        self.scroll = self.scroll.clamp(0.0, (lines.len() as f32 * TABLE_ROW - (size.height - top)).max(0.0));
+        p.push_clip(Rect::new(0.0, top, size.width, (size.height - top).max(0.0)), 0.0);
+        let first = (self.scroll / TABLE_ROW) as usize;
+        for (i, line) in lines.iter().enumerate().skip(first) {
+            let y = top + i as f32 * TABLE_ROW - self.scroll;
+            if y > size.height {
+                break;
+            }
+            let style = if line.warn { &warn } else if line.detail { &muted } else { &fg };
+            let indent = if line.detail { 20.0 } else { 8.0 };
+            text_fit(p, &line.label, style, edges[0] - indent - 6.0, indent, y + 3.0);
+            for (k, n) in line.numbers.iter().enumerate() {
+                let w = edges.get(k + 1).copied().unwrap_or(size.width - 8.0) - edges[k];
+                text_right(p, n, if k == 0 { style } else { &muted }, edges[k] + w - 6.0, y + 3.0);
+            }
+        }
+        p.pop_clip();
+        if lines.is_empty() {
+            p.text(&note, &muted, 8.0, top + 6.0);
+        }
+        p.rect(Rect::new(0.0, MEMORY_GRAPH, size.width, TABLE_HEADER), c.header);
+        p.rect(Rect::new(0.0, MEMORY_GRAPH + TABLE_HEADER - 1.0, size.width, 1.0), c.line);
+        let title = match (m.memory.view, &m.memory.diff) {
+            (MemoryView::Diff, Some((from, to, _))) => format!("{} ({} s)", titles[0], fmt_secs(to - from)),
+            _ => titles[0].to_string(),
+        };
+        text_fit(p, &title, &fg, edges[0] - 14.0, 8.0, MEMORY_GRAPH + 4.0);
+        for k in 0..4 {
+            let w = edges.get(k + 1).copied().unwrap_or(size.width - 8.0) - edges[k];
+            text_right(p, titles[k + 1], &muted, edges[k] + w - 6.0, MEMORY_GRAPH + 4.0);
+        }
+    }
+
+    fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
+        tool_scope!(self.shared, "profiler.event.memory");
+        if let Event::Wheel { dy, .. } = *event {
+            let m = self.shared.model();
+            let max = (Memory::content(&m) - (cx.size().height - MEMORY_GRAPH - TABLE_HEADER)).max(0.0);
+            let scroll = (self.scroll + dy).clamp(0.0, max);
+            if scroll != self.scroll {
+                self.scroll = scroll;
+                cx.request_repaint();
+                return Handled::Yes;
+            }
+        }
+        Handled::No
+    }
+}
+
+/// Seconds with one decimal.
+fn fmt_secs(s: f64) -> String {
+    format!("{:.1}", s.max(0.0))
 }

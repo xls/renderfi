@@ -197,6 +197,17 @@ impl Sprites {
         }
     }
 
+    /// For memory reports: (glyph sprites, path sprites, image tiles) and
+    /// about the bytes of their tables.
+    pub fn memory(&self) -> ((usize, usize), (usize, usize)) {
+        use rf_util::mem::map_bytes;
+        let glyphs = self.glyphs.len() + self.transformed_glyphs.len() + self.color_glyphs.len();
+        let glyph_bytes = map_bytes(&self.glyphs) + map_bytes(&self.transformed_glyphs) + map_bytes(&self.color_glyphs);
+        let other = self.paths.len() + self.images.len() + self.shapes.len();
+        let other_bytes = map_bytes(&self.paths) + map_bytes(&self.images) + map_bytes(&self.shapes) + map_bytes(&self.image_versions);
+        ((glyph_bytes, glyphs), (other_bytes, other))
+    }
+
     /// The bytes of atlas pages pictures may use. Over it, a new picture
     /// goes into the page drawn least recently (not in this frame), whose
     /// pictures are forgotten (drawn again from their pixels if they show

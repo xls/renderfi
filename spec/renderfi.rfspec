@@ -2101,8 +2101,37 @@ fn rfDestroyApp -> void thread=owner "Close the app. Windows still open are dest
   in RfApp app ""
 end
 
-fn rfEnableWidgets -> RfResult thread=owner feature=widgets "Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing."
+fn rfEnableWidgets -> RfResult thread=owner feature=widgets "Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin."
   in RfContext context ""
+end
+
+enum RfSkin int32_t "A built-in skin: a whole look for every widget (docs/guide/skinning.md)."
+  RF_SKIN_DEFAULT 0 "The default look, the one the Rust apps use."
+  RF_SKIN_HARBOR 1 "Inspired by macOS: round push buttons, a blue focus ring."
+  RF_SKIN_MONO 2 "Flat: square corners, outlines, monospace."
+  RF_SKIN_SLATE 3 "Inspired by Windows 11."
+  RF_SKIN_PLATFORM 4 "The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default."
+end
+
+enum RfColorScheme int32_t "The dark or the light side of a skin."
+  RF_COLOR_SCHEME_DARK 0 "The dark side (what a skin shows without a class)."
+  RF_COLOR_SCHEME_LIGHT 1 ""
+end
+
+fn rfSetSkin -> RfResult thread=owner feature=widgets "Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets."
+  in RfContext context ""
+  in RfSkin skin ""
+end
+
+fn rfSetSkinCss -> RfResult thread=owner feature=widgets "Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets."
+  in RfContext context ""
+  in const char* css len=cssLength ""
+  in size_t cssLength ""
+end
+
+fn rfSetColorScheme -> RfResult thread=owner feature=widgets "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."
+  in RfContext context ""
+  in RfColorScheme scheme ""
 end
 
 # ---- data grid (rf_widgets::datagrid) --------------------------------------------

@@ -148,6 +148,21 @@ fn weight(cmds: &[Cmd], enough: usize) -> usize {
 }
 
 impl Kept {
+    /// For memory reports: the bytes of the kept pieces and their tables,
+    /// and how many pieces there are. The pieces' lists go into `seen`.
+    pub(crate) fn memory(&self, seen: &mut rf_util::FastSet<usize>) -> (usize, usize) {
+        use rf_util::mem::{map_bytes, set_bytes, vec_bytes};
+        let mut bytes = vec_bytes(&self.pieces) + vec_bytes(&self.touched) + vec_bytes(&self.dropped_at) + set_bytes(&self.outside) + map_bytes(&self.scroll);
+        let mut count = 0;
+        for list in self.pieces.iter().flatten().filter_map(|p| p.list.as_ref()) {
+            count += 1;
+            if seen.insert(Arc::as_ptr(list) as usize) {
+                bytes += size_of::<DisplayList>() + list.heap_bytes(seen);
+            }
+        }
+        (bytes, count)
+    }
+
     /// `node` shows something else now.
     #[inline]
     pub(crate) fn touch(&mut self, node: NodeId) {
