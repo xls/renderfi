@@ -232,7 +232,7 @@ fn hlsl_table(c: &Checked) -> String {
                 Some((n, true)) => format!("(only without {n})"),
                 None => String::new(),
             };
-            out.push_str(&format!("//   {name:<24}{name:<24}{note}").trim_end().to_string());
+            out.push_str(format!("//   {name:<24}{name:<24}{note}").trim_end());
             out.push('\n');
         }
     }

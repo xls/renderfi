@@ -556,8 +556,7 @@ impl Parser {
 
     fn binary(&mut self, min: u8) -> R<Expr> {
         let mut lhs = self.unary()?;
-        loop {
-            let Some(Tok::Punct(p)) = self.tok() else { break };
+        while let Some(Tok::Punct(p)) = self.tok() {
             let Some(&(op, prec)) = BINARY.iter().find(|(o, _)| o == p) else { break };
             if prec <= min {
                 break;

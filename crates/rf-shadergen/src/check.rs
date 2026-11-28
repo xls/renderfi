@@ -267,7 +267,7 @@ impl Checker {
                 let r = self.expr(rhs)?;
                 if *op == "=" {
                     same(&l, &r, rhs)?;
-                } else if l.scalar() != r.scalar() && !is_int_literal(rhs) || (r.width() > 1 && r.width() != l.width()) {
+                } else if (l.scalar() != r.scalar() && !is_int_literal(rhs)) || (r.width() > 1 && r.width() != l.width()) {
                     return Err(format!("`{op}` of a {r:?} to a {l:?}"));
                 }
             }
@@ -440,9 +440,7 @@ fn binary_type(op: &str, ta: &Type, tb: &Type, a: &Expr, b: &Expr) -> R<Type> {
         sa
     } else if is_int_literal(a) && matches!(sb, Scalar::Uint | Scalar::Int) {
         sb
-    } else if is_int_literal(b) && matches!(sa, Scalar::Uint | Scalar::Int) {
-        sa
-    } else if op == "<<" || op == ">>" {
+    } else if (is_int_literal(b) && matches!(sa, Scalar::Uint | Scalar::Int)) || op == "<<" || op == ">>" {
         sa
     } else {
         return Err(format!("`{op}` of a {ta:?} and a {tb:?} (write the conversion)"));
