@@ -41,7 +41,7 @@ pub(crate) struct ToolState {
     /// Grows whenever the style index is made again (sheets or edits changed).
     pub(crate) style_version: u64,
     /// Widgets made of nodes that describe their parts (parts.rs).
-    pub(crate) hosts: std::cell::RefCell<crate::parts::Hosts>,
+    pub(crate) hosts: std::cell::RefCell<crate::regions::Hosts>,
 }
 
 /// Where a node came from in markup ([`Ui::node_source`]).

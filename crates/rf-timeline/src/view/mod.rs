@@ -251,7 +251,7 @@ impl TimelineView {
         };
         tree::show(ui, n.marquee, false)?;
         // tools ask the view for its parts (parts.rs)
-        ui.set_part_host(node, true);
+        ui.set_region_host(node, true);
         let graph = graph::Graph::new(ui, node, id)?;
         let mut view = TimelineView {
             id,

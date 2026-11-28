@@ -3063,7 +3063,7 @@ void g_rfInspectSetLabel(asIScriptGeneric* gen) {
 void g_rfInspectSetState(asIScriptGeneric* gen) {
     RfInspectBuilder self = static_cast<RfInspectBuilder>(gen->GetObject());
     if (!checkLive(self, "InspectBuilder")) return;
-    RfPartStateFlags v0 = (RfPartStateFlags)gen->GetArgDWord(0);
+    RfRegionStateFlags v0 = (RfRegionStateFlags)gen->GetArgDWord(0);
     RfResult r = rfInspectSetState(self, v0);
     if (r < 0) { fail("rfInspectSetState", r); return; }
 }
@@ -3107,12 +3107,12 @@ void g_rfInspectSetAccessId(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfInspectSetAccessId", r); return; }
 }
 
-void g_rfWidgetSetPartError(asIScriptGeneric* gen) {
+void g_rfWidgetSetRegionError(asIScriptGeneric* gen) {
     RfWidget self = static_cast<RfWidget>(gen->GetObject());
     if (!checkLive(self, "Widget")) return;
     const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
-    RfResult r = rfWidgetSetPartError(self, a0.data(), a0.size());
-    if (r < 0) { fail("rfWidgetSetPartError", r); return; }
+    RfResult r = rfWidgetSetRegionError(self, a0.data(), a0.size());
+    if (r < 0) { fail("rfWidgetSetRegionError", r); return; }
 }
 
 void g_rfFindType(asIScriptGeneric* gen) {
@@ -3686,18 +3686,18 @@ void g_rfDumpAccessibility(asIScriptGeneric* gen) {
     gen->SetReturnObject(&rv);
 }
 
-void g_rfDumpParts(asIScriptGeneric* gen) {
+void g_rfDumpRegions(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
     const char* o2 = nullptr;
     size_t o2n = 0;
-    RfResult r = rfDumpParts(self, v0, &o2, &o2n);
-    if (r < 0) { fail("rfDumpParts", r); return; }
+    RfResult r = rfDumpRegions(self, v0, &o2, &o2n);
+    if (r < 0) { fail("rfDumpRegions", r); return; }
     std::string rv = std::string(o2 ? o2 : "", o2 ? o2n : 0);
     gen->SetReturnObject(&rv);
 }
 
-void g_rfSetPartProperty(asIScriptGeneric* gen) {
+void g_rfSetRegionProperty(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
@@ -3705,8 +3705,8 @@ void g_rfSetPartProperty(asIScriptGeneric* gen) {
     const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
     RfValue c3{};
     toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(3)), c3, s);
-    RfResult r = rfSetPartProperty(self, v0, a1.data(), a1.size(), a2.data(), a2.size(), &c3);
-    if (r < 0) { fail("rfSetPartProperty", r); return; }
+    RfResult r = rfSetRegionProperty(self, v0, a1.data(), a1.size(), a2.data(), a2.size(), &c3);
+    if (r < 0) { fail("rfSetRegionProperty", r); return; }
 }
 
 void g_rfSetDebugOverlay(asIScriptGeneric* gen) {
@@ -4908,7 +4908,7 @@ const char* const kWidgetMethods[kWidgetMethodCount] = {
     "void access(Widget@, AccessBuilder@)",
     "void layout(Widget@, float, float, Children@)",
     "void inspect(Widget@, InspectBuilder@)",
-    "Result setPart(Widget@, const string &in, const string &in, const Value &in)",
+    "Result setRegion(Widget@, const string &in, const string &in, const Value &in)",
 };
 
 struct WidgetTables {
@@ -5032,7 +5032,7 @@ void RF_CALL w_inspect(void* instance, RfWidget widget, RfInspectBuilder builder
     if (!call.run()) { widgetError(box, widget, call.ctx, "inspect"); return; }
 }
 
-RfResult RF_CALL w_setPart(void* instance, RfWidget widget, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue) {
+RfResult RF_CALL w_setRegion(void* instance, RfWidget widget, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue) {
     WidgetBox* box = static_cast<WidgetBox*>(instance);
     asIScriptFunction* fn = widgetMethod(box, widget, 8);
     if (!fn) return RF_ERROR_INTERNAL;
@@ -5048,7 +5048,7 @@ RfResult RF_CALL w_setPart(void* instance, RfWidget widget, const char* path, si
     M_RfValue m_pValue;
     if (pValue) fromC(*pValue, m_pValue);
     call.ctx->SetArgAddress(3, &m_pValue);
-    if (!call.run()) { widgetError(box, widget, call.ctx, "setPart"); return RF_ERROR_INTERNAL; }
+    if (!call.run()) { widgetError(box, widget, call.ctx, "setRegion"); return RF_ERROR_INTERNAL; }
     return (RfResult)(int32_t)call.ctx->GetReturnDWord();
 }
 
@@ -5068,9 +5068,9 @@ inline void fillWidgetTables(WidgetTables& t, TypeSlot* slot) {
     t.c1 = {};
     t.c1.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO;
     t.c1.inspect = slot->methods[7] ? &w_inspect : nullptr;
-    t.c1.setPart = slot->methods[8] ? &w_setPart : nullptr;
+    t.c1.setRegion = slot->methods[8] ? &w_setRegion : nullptr;
     const void** next = &t.main.pNext;
-    if (t.c1.inspect || t.c1.setPart) { *next = &t.c1; next = &t.c1.pNext; }
+    if (t.c1.inspect || t.c1.setRegion) { *next = &t.c1; next = &t.c1.pNext; }
     (void)next;
 }
 
@@ -5524,7 +5524,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ModifierFlags", "uint"},
         {"PropertyFlags", "uint"},
         {"ChildSpaceFlags", "uint"},
-        {"PartStateFlags", "uint"},
+        {"RegionStateFlags", "uint"},
         {"PropertyFieldFlags", "uint"},
         {"DocumentFlags", "uint"},
         {"FeatureFlags", "uint"},
@@ -5551,10 +5551,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const ChildSpaceFlags RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT",
         "const ChildSpaceFlags RF_CHILD_SPACE_ANIMATING_BIT",
         "const ChildSpaceFlags RF_CHILD_SPACE_ORIGIN_BIT",
-        "const PartStateFlags RF_PART_STATE_SELECTED_BIT",
-        "const PartStateFlags RF_PART_STATE_HOVER_BIT",
-        "const PartStateFlags RF_PART_STATE_FOCUSED_BIT",
-        "const PartStateFlags RF_PART_STATE_DISABLED_BIT",
+        "const RegionStateFlags RF_REGION_STATE_SELECTED_BIT",
+        "const RegionStateFlags RF_REGION_STATE_HOVER_BIT",
+        "const RegionStateFlags RF_REGION_STATE_FOCUSED_BIT",
+        "const RegionStateFlags RF_REGION_STATE_DISABLED_BIT",
         "const PropertyFieldFlags RF_PROPERTY_FIELD_READ_ONLY_BIT",
         "const PropertyFieldFlags RF_PROPERTY_FIELD_HIDDEN_BIT",
         "const PropertyFieldFlags RF_PROPERTY_FIELD_SLIDER_BIT",
@@ -6315,12 +6315,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InspectBuilder", "void begin(const string &in kind, const string &in id, const Rect &in rect)", g_rfInspectBegin, 0},
         {"InspectBuilder", "void end()", g_rfInspectEnd, 0},
         {"InspectBuilder", "void setLabel(const string &in label)", g_rfInspectSetLabel, 0},
-        {"InspectBuilder", "void setState(PartStateFlags state)", g_rfInspectSetState, 0},
+        {"InspectBuilder", "void setState(RegionStateFlags state)", g_rfInspectSetState, 0},
         {"InspectBuilder", "void addProperty(const string &in name, const Value &in value, bool editable)", g_rfInspectAddProperty, 0},
         {"InspectBuilder", "void addChoice(const string &in name, const string &in value, const string &in choices, bool editable)", g_rfInspectAddChoice, 0},
         {"InspectBuilder", "void addVariable(const string &in name)", g_rfInspectAddVariable, 0},
         {"InspectBuilder", "void setAccessId(uint64 accessId)", g_rfInspectSetAccessId, 0},
-        {"Widget", "void setPartError(const string &in message)", g_rfWidgetSetPartError, 0},
+        {"Widget", "void setRegionError(const string &in message)", g_rfWidgetSetRegionError, 0},
         {"Context", "TypeId findType(Atom name)", g_rfFindType, 0},
         {"Context", "TypeId findType(const string &in name)", g_rfFindType_1, 0},
         {"Context", "TypeInfo getTypeInfo(TypeId type)", g_rfGetTypeInfo, 0},
@@ -6381,8 +6381,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "bool getImeArea(Rect &out rect)", g_rfGetImeArea, 0},
         {"Context", "string dumpTree()", g_rfDumpTree, 0},
         {"Context", "string dumpAccessibility()", g_rfDumpAccessibility, RF_FEATURE_ACCESSIBILITY_BIT},
-        {"Context", "string dumpParts(Node node)", g_rfDumpParts, 0},
-        {"Context", "void setPartProperty(Node node, const string &in path, const string &in name, const Value &in value)", g_rfSetPartProperty, 0},
+        {"Context", "string dumpRegions(Node node)", g_rfDumpRegions, 0},
+        {"Context", "void setRegionProperty(Node node, const string &in path, const string &in name, const Value &in value)", g_rfSetRegionProperty, 0},
         {"Context", "void setDebugOverlay(bool enabled)", g_rfSetDebugOverlay, 0},
         {"Context", "Mode getMode()", g_rfGetMode, 0},
         {"Context", "void setMode(Mode mode)", g_rfSetMode, 0},

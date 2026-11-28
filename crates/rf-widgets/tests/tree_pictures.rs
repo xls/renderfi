@@ -255,7 +255,7 @@ impl Run {
     }
 
     /// The kept surface drawn with only the damage, and a full render.
-    fn check_parts(&mut self) -> Result<(), String> {
+    fn check_regions(&mut self) -> Result<(), String> {
         let (w, h) = (self.t.size().0 as u32, self.t.size().1 as u32);
         if self.kept.width() != w {
             self.kept = Surface::new(w, h);
@@ -334,7 +334,7 @@ fn run(seed: u64, steps: usize) {
     let mut log = Vec::new();
     for n in 0..steps {
         log.push(r.step(&mut rng));
-        if let Err(e) = r.check_parts() {
+        if let Err(e) = r.check_regions() {
             panic!("seed {seed}, step {n}: {e}\nsteps: {log:?}");
         }
         if n % 6 == 5

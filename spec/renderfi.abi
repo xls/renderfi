@@ -437,17 +437,17 @@ struct RfNativeWidgetInfo size=96 align=8
   access offset=80 size=8
   layout offset=88 size=8
 callback RfWidgetInspectFn(void*, RfWidget, RfInspectBuilder) -> void
-callback RfWidgetSetPartFn(void*, RfWidget, const char*, size_t, const char*, size_t, const RfValue*) -> RfResult
+callback RfWidgetSetRegionFn(void*, RfWidget, const char*, size_t, const char*, size_t, const RfValue*) -> RfResult
 struct RfNativeWidgetInspectInfo size=32 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   inspect offset=16 size=8
-  setPart offset=24 size=8
-flags RfPartStateFlags
-  RF_PART_STATE_SELECTED_BIT 1
-  RF_PART_STATE_HOVER_BIT 2
-  RF_PART_STATE_FOCUSED_BIT 4
-  RF_PART_STATE_DISABLED_BIT 8
+  setRegion offset=24 size=8
+flags RfRegionStateFlags
+  RF_REGION_STATE_SELECTED_BIT 1
+  RF_REGION_STATE_HOVER_BIT 2
+  RF_REGION_STATE_FOCUSED_BIT 4
+  RF_REGION_STATE_DISABLED_BIT 8
 struct RfRow size=32 align=8
   key offset=0 size=8
   keyLength offset=8 size=8
@@ -603,12 +603,12 @@ fn rfAccessEnd(RfAccessBuilder) -> RfResult
 fn rfInspectBegin(RfInspectBuilder, const char*, size_t, const char*, size_t, const RfRect*) -> RfResult
 fn rfInspectEnd(RfInspectBuilder) -> RfResult
 fn rfInspectSetLabel(RfInspectBuilder, const char*, size_t) -> RfResult
-fn rfInspectSetState(RfInspectBuilder, RfPartStateFlags) -> RfResult
+fn rfInspectSetState(RfInspectBuilder, RfRegionStateFlags) -> RfResult
 fn rfInspectAddProperty(RfInspectBuilder, const char*, size_t, const RfValue*, RfBool32) -> RfResult
 fn rfInspectAddChoice(RfInspectBuilder, const char*, size_t, const char*, size_t, const char*, size_t, RfBool32) -> RfResult
 fn rfInspectAddVariable(RfInspectBuilder, const char*, size_t) -> RfResult
 fn rfInspectSetAccessId(RfInspectBuilder, uint64_t) -> RfResult
-fn rfWidgetSetPartError(RfWidget, const char*, size_t) -> RfResult
+fn rfWidgetSetRegionError(RfWidget, const char*, size_t) -> RfResult
 fn rfFindType(RfContext, RfAtom, RfTypeId*) -> RfResult
 fn rfGetTypeInfo(RfContext, RfTypeId, RfTypeInfo*) -> RfResult
 fn rfGetPropertyInfo(RfContext, RfTypeId, uint32_t, RfPropertyInfo*) -> RfResult
@@ -740,8 +740,8 @@ fn rfAcceptDrop(RfContext, const char**, size_t*) -> RfResult
 fn rfGetImeArea(RfContext, RfRect*) -> RfResult
 fn rfDumpTree(RfContext, const char**, size_t*) -> RfResult
 fn rfDumpAccessibility(RfContext, const char**, size_t*) -> RfResult
-fn rfDumpParts(RfContext, RfNode, const char**, size_t*) -> RfResult
-fn rfSetPartProperty(RfContext, RfNode, const char*, size_t, const char*, size_t, const RfValue*) -> RfResult
+fn rfDumpRegions(RfContext, RfNode, const char**, size_t*) -> RfResult
+fn rfSetRegionProperty(RfContext, RfNode, const char*, size_t, const char*, size_t, const RfValue*) -> RfResult
 fn rfSetDebugOverlay(RfContext, RfBool32) -> RfResult
 fn rfGetMode(RfContext, RfMode*) -> RfResult
 fn rfSetMode(RfContext, RfMode) -> RfResult

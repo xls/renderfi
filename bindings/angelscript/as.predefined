@@ -521,7 +521,7 @@ enum GpuApi {
 typedef uint ModifierFlags;
 typedef uint PropertyFlags;
 typedef uint ChildSpaceFlags;
-typedef uint PartStateFlags;
+typedef uint RegionStateFlags;
 typedef uint PropertyFieldFlags;
 typedef uint DocumentFlags;
 typedef uint FeatureFlags;
@@ -544,10 +544,10 @@ const ChildSpaceFlags RF_CHILD_SPACE_SHARED_BIT = 1;
 const ChildSpaceFlags RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT = 2;
 const ChildSpaceFlags RF_CHILD_SPACE_ANIMATING_BIT = 4;
 const ChildSpaceFlags RF_CHILD_SPACE_ORIGIN_BIT = 8;
-const PartStateFlags RF_PART_STATE_SELECTED_BIT = 1;
-const PartStateFlags RF_PART_STATE_HOVER_BIT = 2;
-const PartStateFlags RF_PART_STATE_FOCUSED_BIT = 4;
-const PartStateFlags RF_PART_STATE_DISABLED_BIT = 8;
+const RegionStateFlags RF_REGION_STATE_SELECTED_BIT = 1;
+const RegionStateFlags RF_REGION_STATE_HOVER_BIT = 2;
+const RegionStateFlags RF_REGION_STATE_FOCUSED_BIT = 4;
+const RegionStateFlags RF_REGION_STATE_DISABLED_BIT = 8;
 const PropertyFieldFlags RF_PROPERTY_FIELD_READ_ONLY_BIT = 1;
 const PropertyFieldFlags RF_PROPERTY_FIELD_HIDDEN_BIT = 2;
 const PropertyFieldFlags RF_PROPERTY_FIELD_SLIDER_BIT = 4;
@@ -733,9 +733,9 @@ class Context {
     // The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call.
     string dumpAccessibility();
     // The parts inside a native widget as text, one line per part: kind#id "label" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call.
-    string dumpParts(Node node);
-    // Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setPart callback gets the change. rfGetLastError says why it failed.
-    void setPartProperty(Node node, const string &in path, const string &in name, const Value &in value);
+    string dumpRegions(Node node);
+    // Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed.
+    void setRegionProperty(Node node, const string &in path, const string &in name, const Value &in value);
     // Outline and label the hovered node (type, id, classes, size).
     void setDebugOverlay(bool enabled);
     // How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build.
@@ -1026,8 +1026,8 @@ class Widget {
     TextLayout@ layoutText(const string &in text, const TextStyle &in style, float maxWidth);
     // Shape text with the engine's fonts. The layout is valid until the callback returns.
     TextLayout@ layoutText(const string &in text, float maxWidth);
-    // In the setPart callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied.
-    void setPartError(const string &in message);
+    // In the setRegion callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied.
+    void setRegionError(const string &in message);
     // Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it.
     void fail(const string &in message);
 }
@@ -1118,10 +1118,10 @@ class InspectBuilder {
     // What a person reads for the part begun last (a column's title).
     void setLabel(const string &in label);
     // The states of the part begun last.
-    void setState(PartStateFlags state);
-    // A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setPart callback gets the change with a value of the same type.
+    void setState(RegionStateFlags state);
+    // A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setRegion callback gets the change with a value of the same type.
     void addProperty(const string &in name, const Value &in value, bool editable);
-    // A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setPart gets a STRING.
+    // A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setRegion gets a STRING.
     void addChoice(const string &in name, const string &in value, const string &in choices, bool editable);
     // A CSS variable that styles the part begun last ('--grid-row-height'). Tools show its value at the node; a variable that is not set there is left out.
     void addVariable(const string &in name);
@@ -2160,8 +2160,8 @@ interface NativeWidget {
     void layout(Widget@ widget, float width, float height, Children@ children);
     // Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. NULL: the parts are the accessibility nodes.
     void inspect(Widget@ widget, InspectBuilder@ builder);
-    // A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetPartError. NULL: no property can be changed (except values of accessibility nodes).
-    Result setPart(Widget@ widget, const string &in path, const string &in name, const Value &in value);
+    // A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. NULL: no property can be changed (except values of accessibility nodes).
+    Result setRegion(Widget@ widget, const string &in path, const string &in name, const Value &in value);
 }
 
 // Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works.

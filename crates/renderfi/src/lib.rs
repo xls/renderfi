@@ -58,7 +58,7 @@ pub mod locale;
 mod markup;
 mod material;
 pub mod native;
-pub mod parts;
+pub mod regions;
 mod query;
 pub mod scroll;
 pub mod scrollbar;
@@ -97,7 +97,7 @@ pub use rf_core::tree::dirty;
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
 pub use material::Material;
-pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState, Picked};
+pub use regions::{InspectBuilder, Region, RegionEdit, RegionPath, RegionProp, RegionSelector, RegionSet, RegionState, Picked};
 /// The clock: `Instant` that also works in a browser.
 pub use rf_util::time;
 /// Memory accounting: counters, usage, snapshots and diffs (see `Ui::memory_usage`).

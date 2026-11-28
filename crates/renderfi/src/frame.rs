@@ -1002,7 +1002,7 @@ pub(crate) struct DebugOverlay {
     pub fonts: Option<FontCollection>,
     /// How to draw it (`None`: an outline and a label).
     pub look: Option<Highlight>,
-    /// The label of a part (`Ui::highlight_part`) instead of the node's.
+    /// The label of a part (`Ui::highlight_region`) instead of the node's.
     pub label: Option<String>,
 }
 
@@ -1019,7 +1019,7 @@ pub struct Highlight {
     /// For a flex or grid container: outline its items and tint the room
     /// between them (gaps and free space).
     pub layout: bool,
-    /// A part inside the node (`Ui::highlight_part`): this window
+    /// A part inside the node (`Ui::highlight_region`): this window
     /// rectangle is marked instead of the node's box.
     pub part: Option<Rect>,
 }

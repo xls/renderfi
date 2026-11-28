@@ -44,7 +44,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | your own types | `rfRegisterType` (a widget type for markup, with new properties and defaults) |
 | frames | `rfUpdate`, `rfGetLayout`, `rfRenderToImage` |
 | input | `rfInput`, `rfNextAction`, `rfFocus`, `rfGetImeArea`, `rfAcceptDrop` |
-| debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfDumpParts`, `rfSetPartProperty`, `rfSetDebugOverlay`, `rfGetLastError` |
+| debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfDumpRegions`, `rfSetRegionProperty`, `rfSetDebugOverlay`, `rfGetLastError` |
 | threads | `rfBeginTransaction`, `rfCommitTransaction` |
 | apps and windows ([below](#a-windowed-app-from-c-c-python-and-swift)) | `rfCreateApp`, `rfDestroyApp`, `rfCreateWindow`, `rfDestroyWindow`, `rfGetWindowState`, `rfSetWindowTitle`, `rfSetWindowSize`, `rfSetWindowMinSize`, `rfSetWindowPosition`, `rfSetWindowVisible`, `rfFocusWindow`, `rfSetWindowFullscreen`, `rfSetWindowMaterial` |
 | the run loop | `rfRun` (a callback per turn), `rfPollEvents` and `rfRenderWindow` (for hosts with their own loop), `rfWakeApp`, `rfQuit`, `rfNextAppEvent` |
@@ -140,7 +140,7 @@ Actions come out of `rfNextAction` one by one (`RF_EMPTY` when done) as `RfActio
 |---|---|
 | `RfAction.name` | the next `rfInput` or `rfUpdate` |
 | the MIME type from `rfAcceptDrop` | the next `rfAcceptDrop` call |
-| text from `rfDumpTree`, `rfDumpAccessibility` and `rfDumpParts` | the next dump call |
+| text from `rfDumpTree`, `rfDumpAccessibility` and `rfDumpRegions` | the next dump call |
 | text from `rfGetLastError` | the next failing call |
 | text from `rfGetText` and `rfGetTextContent` | the next call of either |
 | `rfGetComputedValue` string data | the next `rfGetComputedValue` call |

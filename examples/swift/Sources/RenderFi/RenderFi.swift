@@ -491,13 +491,13 @@ public enum WidgetEventType: Int32 {
 }
 
 /// The states of a part (rfInspectSetState).
-public struct PartStateFlags: OptionSet {
+public struct RegionStateFlags: OptionSet {
     public let rawValue: UInt32
     public init(rawValue: UInt32) { self.rawValue = rawValue }
-    public static let selected = PartStateFlags(rawValue: 1)
-    public static let hover = PartStateFlags(rawValue: 2)
-    public static let focused = PartStateFlags(rawValue: 4)
-    public static let disabled = PartStateFlags(rawValue: 8)
+    public static let selected = RegionStateFlags(rawValue: 1)
+    public static let hover = RegionStateFlags(rawValue: 2)
+    public static let focused = RegionStateFlags(rawValue: 4)
+    public static let disabled = RegionStateFlags(rawValue: 8)
 }
 
 /// What a field of a property schema holds, and so which editor a property grid gives it.
@@ -1909,20 +1909,20 @@ public final class Context {
     }
 
     /// The parts inside a native widget as text, one line per part: kind#id "label" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call.
-    public func dumpParts(_ node: Node) throws -> String {
+    public func dumpRegions(_ node: Node) throws -> String {
         var pText_: UnsafePointer<CChar>? = nil
         var pText_n = 0
-        let res__ = try check(rfDumpParts(handle, node.handle, &pText_, &pText_n), "rfDumpParts")
+        let res__ = try check(rfDumpRegions(handle, node.handle, &pText_, &pText_n), "rfDumpRegions")
         _ = res__
         return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
     }
 
-    /// Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setPart callback gets the change. rfGetLastError says why it failed.
-    @discardableResult public func setPartProperty(_ node: Node, _ path: String, _ name: String, _ pValue: RfValue) throws -> Int32 {
+    /// Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed.
+    @discardableResult public func setRegionProperty(_ node: Node, _ path: String, _ name: String, _ pValue: RfValue) throws -> Int32 {
         let path_ = Array(path.utf8CString)
         let name_ = Array(name.utf8CString)
         var pValue_ = pValue
-        let res__ = try check(rfSetPartProperty(handle, node.handle, path_, path_.count - 1, name_, name_.count - 1, &pValue_), "rfSetPartProperty")
+        let res__ = try check(rfSetRegionProperty(handle, node.handle, path_, path_.count - 1, name_, name_.count - 1, &pValue_), "rfSetRegionProperty")
         return res__
     }
 

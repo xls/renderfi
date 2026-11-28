@@ -202,7 +202,7 @@ ui.registerWidget(info, "Meter");
 
 The methods are the callback fields of `RfNativeWidgetInfo` and
 `RfNativeWidgetInspectInfo` by name (`measure`, `paint`, `event`, `cursor`,
-`propsChanged`, `access`, `layout`, `inspect`, `setPart`); `as.predefined`
+`propsChanged`, `access`, `layout`, `inspect`, `setRegion`); `as.predefined`
 lists their exact signatures under `interface NativeWidget`. Each one is
 optional: a missing method is a NULL callback, so only a class with
 `layout` places its children itself. `void create(Widget@)` runs once for

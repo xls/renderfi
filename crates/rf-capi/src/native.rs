@@ -14,7 +14,7 @@
 
 use crate::generated::*;
 use crate::{drawing_from_c, fail, key_to_c, mods_to_c, str_arg, value_from_c, value_to_c};
-use renderfi::native::{AccessBuilder, Children, Event, Handled, InspectBuilder, NativeWidget, Painter, PartPath, Rect, Size, TextLayout, WidgetCx};
+use renderfi::native::{AccessBuilder, Children, Event, Handled, InspectBuilder, NativeWidget, Painter, RegionPath, Rect, Size, TextLayout, WidgetCx};
 use renderfi::style::{FontFamily, TextStyle};
 use renderfi::{Atom, PointerButton, TypeId, Ui, Value};
 use std::ffi::{c_char, c_void};
@@ -44,7 +44,7 @@ struct WidgetHandle {
     /// callback. Boxed, so the handles stay valid when the list grows.
     #[allow(clippy::vec_box)]
     layouts: Vec<Box<TextHandle>>,
-    /// What rfWidgetSetPartError said (the setPart callback).
+    /// What rfWidgetSetRegionError said (the setRegion callback).
     error: Option<String>,
     /// What rfWidgetFail said.
     failed: Option<String>,
@@ -178,7 +178,7 @@ impl CWidget {
         self.with_handle_error(cx, writable, what, f).0
     }
 
-    /// Like `with_handle`, and what the callback gave rfWidgetSetPartError.
+    /// Like `with_handle`, and what the callback gave rfWidgetSetRegionError.
     /// A failure (rfWidgetFail) and a callback over its owner's time budget
     /// become diagnostics.
     fn with_handle_error<R>(&self, cx: &WidgetCx, writable: bool, what: &str, f: impl FnOnce(RfWidget) -> R) -> (R, Option<String>) {
@@ -313,19 +313,19 @@ impl NativeWidget for CWidget {
         let Some(table) = self.table() else { return };
         let Some(f) = table.1.inspect else {
             // renderfi's default: the parts the access callback describes
-            return renderfi::native::access_parts(self, cx, builder);
+            return renderfi::native::access_regions(self, cx, builder);
         };
         let mut b = InspectHandle { magic: INSPECT_MAGIC, builder: std::ptr::from_mut(builder).cast::<InspectBuilder<'static>>() };
         self.with_handle(cx, false, "inspect", |handle| unsafe { f(self.instance, handle, &mut b as *mut InspectHandle as RfInspectBuilder) });
     }
 
-    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+    fn set_region(&mut self, cx: &mut WidgetCx, part: &RegionPath, name: &str, value: &Value) -> Result<(), String> {
         let Some(table) = self.table() else { return Err(format!("the widget failed: it does not change '{name}' of '{part}'")) };
-        let Some(f) = table.1.setPart else { return Err(format!("the widget has no setPart callback: it does not change '{name}' of '{part}'")) };
+        let Some(f) = table.1.setRegion else { return Err(format!("the widget has no setRegion callback: it does not change '{name}' of '{part}'")) };
         let path = part.to_string();
         let v = value_to_c(value);
-        let (r, error) = self.with_handle_error(cx, true, "setPart", |handle| unsafe { f(self.instance, handle, path.as_ptr() as *const c_char, path.len(), name.as_ptr() as *const c_char, name.len(), &v) });
-        if r >= 0 { Ok(()) } else { Err(error.unwrap_or_else(|| format!("setPart of '{name}' of '{part}' returned {r}"))) }
+        let (r, error) = self.with_handle_error(cx, true, "setRegion", |handle| unsafe { f(self.instance, handle, path.as_ptr() as *const c_char, path.len(), name.as_ptr() as *const c_char, name.len(), &v) });
+        if r >= 0 { Ok(()) } else { Err(error.unwrap_or_else(|| format!("setRegion of '{name}' of '{part}' returned {r}"))) }
     }
 }
 
@@ -373,7 +373,7 @@ pub(crate) fn make_native(c: &crate::CContext, ui: &mut Ui, ty: TypeId, name: &s
     if info.paint.is_none() {
         return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: RfNativeWidgetInfo needs a paint callback");
     }
-    let none = RfNativeWidgetInspectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO, pNext: std::ptr::null(), inspect: None, setPart: None };
+    let none = RfNativeWidgetInspectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO, pNext: std::ptr::null(), inspect: None, setRegion: None };
     let tools = unsafe { find_in_chain::<RfNativeWidgetInspectInfo>(info.pNext, RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO) }.unwrap_or(none);
     let table = Table(info, tools);
     let plugins = crate::owner::plugins(c);
@@ -1022,13 +1022,13 @@ pub unsafe extern "C" fn rfInspectSetLabel(builder: RfInspectBuilder, label: *co
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfInspectSetState(builder: RfInspectBuilder, state: RfPartStateFlags) -> RfResult {
+pub unsafe extern "C" fn rfInspectSetState(builder: RfInspectBuilder, state: RfRegionStateFlags) -> RfResult {
     unsafe {
         inspect(builder, |b| {
-            b.selected(state & RF_PART_STATE_SELECTED_BIT != 0);
-            b.hover(state & RF_PART_STATE_HOVER_BIT != 0);
-            b.focused(state & RF_PART_STATE_FOCUSED_BIT != 0);
-            b.disabled(state & RF_PART_STATE_DISABLED_BIT != 0);
+            b.selected(state & RF_REGION_STATE_SELECTED_BIT != 0);
+            b.hover(state & RF_REGION_STATE_HOVER_BIT != 0);
+            b.focused(state & RF_REGION_STATE_FOCUSED_BIT != 0);
+            b.disabled(state & RF_REGION_STATE_DISABLED_BIT != 0);
         })
     }
 }
@@ -1058,7 +1058,7 @@ pub unsafe extern "C" fn rfInspectSetAccessId(builder: RfInspectBuilder, accessI
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfWidgetSetPartError(widget_: RfWidget, message: *const c_char, messageLength: usize) -> RfResult {
+pub unsafe extern "C" fn rfWidgetSetRegionError(widget_: RfWidget, message: *const c_char, messageLength: usize) -> RfResult {
     let Some(message) = (unsafe { str_arg(message, messageLength) }) else { return crate::bad_text("message") };
     match unsafe { widget(widget_, false) } {
         Ok((h, _)) => {

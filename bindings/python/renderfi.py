@@ -616,7 +616,7 @@ class RfNativeWidgetInfo(_Struct):
     _stype_ = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO
 
 RfWidgetInspectFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, RfInspectBuilder)
-RfWidgetSetPartFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue))
+RfWidgetSetRegionFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue))
 
 class RfNativeWidgetInspectInfo(_Struct):
     """Chain it to RfNativeWidgetInfo.pNext to describe the parts inside the widget to tools. Without it (or with a NULL inspect) the parts are the nodes of the access callback."""
@@ -624,15 +624,15 @@ class RfNativeWidgetInspectInfo(_Struct):
         ("sType", RfStructureType),
         ("pNext", ctypes.c_void_p),
         ("inspect", RfWidgetInspectFn),
-        ("setPart", RfWidgetSetPartFn),
+        ("setRegion", RfWidgetSetRegionFn),
     ]
     _stype_ = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO
 
-RfPartStateFlags = ctypes.c_uint32
-RF_PART_STATE_SELECTED_BIT = 1
-RF_PART_STATE_HOVER_BIT = 2
-RF_PART_STATE_FOCUSED_BIT = 4
-RF_PART_STATE_DISABLED_BIT = 8
+RfRegionStateFlags = ctypes.c_uint32
+RF_REGION_STATE_SELECTED_BIT = 1
+RF_REGION_STATE_HOVER_BIT = 2
+RF_REGION_STATE_FOCUSED_BIT = 4
+RF_REGION_STATE_DISABLED_BIT = 8
 
 
 class RfRow(_Struct):
@@ -1647,12 +1647,12 @@ _SIGNATURES = {
     "rfInspectBegin": (RfResult, [RfInspectBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfRect)]),
     "rfInspectEnd": (RfResult, [RfInspectBuilder]),
     "rfInspectSetLabel": (RfResult, [RfInspectBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
-    "rfInspectSetState": (RfResult, [RfInspectBuilder, RfPartStateFlags]),
+    "rfInspectSetState": (RfResult, [RfInspectBuilder, RfRegionStateFlags]),
     "rfInspectAddProperty": (RfResult, [RfInspectBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue), RfBool32]),
     "rfInspectAddChoice": (RfResult, [RfInspectBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfBool32]),
     "rfInspectAddVariable": (RfResult, [RfInspectBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfInspectSetAccessId": (RfResult, [RfInspectBuilder, ctypes.c_uint64]),
-    "rfWidgetSetPartError": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfWidgetSetRegionError": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfFindType": (RfResult, [RfContext, RfAtom, ctypes.POINTER(RfTypeId)]),
     "rfGetTypeInfo": (RfResult, [RfContext, RfTypeId, ctypes.POINTER(RfTypeInfo)]),
     "rfGetPropertyInfo": (RfResult, [RfContext, RfTypeId, ctypes.c_uint32, ctypes.POINTER(RfPropertyInfo)]),
@@ -1709,8 +1709,8 @@ _SIGNATURES = {
     "rfGetImeArea": (RfResult, [RfContext, ctypes.POINTER(RfRect)]),
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfDumpAccessibility": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
-    "rfDumpParts": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
-    "rfSetPartProperty": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
+    "rfDumpRegions": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfSetRegionProperty": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfSetDebugOverlay": (RfResult, [RfContext, RfBool32]),
     "rfGetMode": (RfResult, [RfContext, ctypes.POINTER(RfMode)]),
     "rfSetMode": (RfResult, [RfContext, RfMode]),
@@ -2196,7 +2196,7 @@ class InspectBuilder:
         _check(self._lib.rfInspectSetLabel(self.handle, p, n), "rfInspectSetLabel")
 
     def state(self, selected=False, hover=False, focused=False, disabled=False):
-        flags = (RF_PART_STATE_SELECTED_BIT if selected else 0) | (RF_PART_STATE_HOVER_BIT if hover else 0) | (RF_PART_STATE_FOCUSED_BIT if focused else 0) | (RF_PART_STATE_DISABLED_BIT if disabled else 0)
+        flags = (RF_REGION_STATE_SELECTED_BIT if selected else 0) | (RF_REGION_STATE_HOVER_BIT if hover else 0) | (RF_REGION_STATE_FOCUSED_BIT if focused else 0) | (RF_REGION_STATE_DISABLED_BIT if disabled else 0)
         _check(self._lib.rfInspectSetState(self.handle, flags), "rfInspectSetState")
 
     def prop(self, name, value, editable=False):
@@ -2399,7 +2399,7 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
         if error is None:
             return RF_SUCCESS
         p, n = utf8(str(error))
-        lib.rfWidgetSetPartError(widget, p, n)
+        lib.rfWidgetSetRegionError(widget, p, n)
         return RF_ERROR_INVALID_ARGUMENT
 
     info = RfNativeWidgetInfo()
@@ -2426,7 +2426,7 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
     if overrides("inspect"):
         tools.inspect = RfWidgetInspectFn(inspect)
     if overrides("set_part"):
-        tools.setPart = RfWidgetSetPartFn(set_part)
+        tools.setRegion = RfWidgetSetRegionFn(set_part)
     if overrides("inspect") or overrides("set_part"):
         info.pNext = ctypes.cast(ctypes.pointer(tools), ctypes.c_void_p)
 

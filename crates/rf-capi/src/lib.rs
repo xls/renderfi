@@ -1979,13 +1979,13 @@ pub unsafe extern "C" fn rfDumpAccessibility(context: RfContext, pText: *mut *co
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfDumpParts(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
+pub unsafe extern "C" fn rfDumpRegions(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
     let mut found = false;
     let r = unsafe {
-        dump(context, pText, pLength, |ui| match ui.parts(NodeId(node)) {
+        dump(context, pText, pLength, |ui| match ui.regions(NodeId(node)) {
             Some(parts) => {
                 found = true;
-                renderfi::parts::parts_text(&parts)
+                renderfi::regions::regions_text(&parts)
             }
             None => String::new(),
         })
@@ -1994,7 +1994,7 @@ pub unsafe extern "C" fn rfDumpParts(context: RfContext, node: RfNode, pText: *m
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetPartProperty(context: RfContext, node: RfNode, path: *const c_char, pathLength: usize, name: *const c_char, nameLength: usize, pValue: *const RfValue) -> RfResult {
+pub unsafe extern "C" fn rfSetRegionProperty(context: RfContext, node: RfNode, path: *const c_char, pathLength: usize, name: *const c_char, nameLength: usize, pValue: *const RfValue) -> RfResult {
     guard(|| {
         let ui = match unsafe { owner_ui(context) } {
             Ok((_, ui)) => ui,
@@ -2002,9 +2002,9 @@ pub unsafe extern "C" fn rfSetPartProperty(context: RfContext, node: RfNode, pat
         };
         let (Some(path), Some(name)) = (unsafe { str_arg(path, pathLength) }, unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
         let Some(value) = unsafe { pValue.as_ref() }.and_then(value_from_c) else { return crate::bad_value("pValue") };
-        match ui.set_part_property(NodeId(node), path, name, value) {
-            Ok(renderfi::PartSet::Done) => RF_SUCCESS,
-            Ok(renderfi::PartSet::Queued) => RF_QUEUED,
+        match ui.set_region_property(NodeId(node), path, name, value) {
+            Ok(renderfi::RegionSet::Done) => RF_SUCCESS,
+            Ok(renderfi::RegionSet::Queued) => RF_QUEUED,
             Err(e) => fail(RF_ERROR_INVALID_ARGUMENT, e),
         }
     })

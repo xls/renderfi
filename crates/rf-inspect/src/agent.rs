@@ -214,7 +214,7 @@ pub struct Versions {
     pub pick: u64,
     /// The layout editor: its selection, its steps, whether it is on.
     pub edit: u64,
-    /// A part host gave new parts (`Ui::parts_version`).
+    /// A part host gave new parts (`Ui::regions_version`).
     pub parts: u64,
     /// A log line came (the number of the newest one, `logs::version`).
     pub log: u64,
@@ -546,7 +546,7 @@ impl Agent {
 
     /// What tools watch for changes (four numbers to compare).
     pub fn versions(&self, ui: &Ui) -> Versions {
-        Versions { tree: ui.context().structure_version(), props: ui.context().paint_version(), style: ui.style_version(), pick: self.pick_seq, edit: self.edit_version(), parts: ui.parts_version(), log: crate::logs::version() }
+        Versions { tree: ui.context().structure_version(), props: ui.context().paint_version(), style: ui.style_version(), pick: self.pick_seq, edit: self.edit_version(), parts: ui.regions_version(), log: crate::logs::version() }
     }
 
     /// Input that methods queued (`Input.*`, `Renderfi.click`...): feed it
@@ -589,7 +589,7 @@ impl Agent {
     /// Mark what is at a window point: the part of a widget there, else the node.
     fn mark_at(&mut self, ui: &mut Ui, node: Option<NodeId>, part: Option<&str>) {
         match (node, part) {
-            (Some(_), Some(id)) if self.highlight_part(ui, id).is_ok() => {}
+            (Some(_), Some(id)) if self.highlight_region(ui, id).is_ok() => {}
             (n, _) => ui.set_highlight(n.map(Highlight::new)),
         }
     }
@@ -906,7 +906,7 @@ impl Agent {
 
             "Overlay.highlightNode" => {
                 if let Some(id) = params.get("nodeId").as_str().or(p.opt_str("partId")) {
-                    return done(self.highlight_part(ui, id).map(|_| empty()));
+                    return done(self.highlight_region(ui, id).map(|_| empty()));
                 }
                 let node = p.node(ui)?;
                 let c = Params(params.get("highlightConfig"));
@@ -992,7 +992,7 @@ impl Agent {
                 let mut top = node;
                 while let Some(n) = cur {
                     let mut j = Json::obj([("nodeId", node_id(n))]);
-                    if let Some((owner, path)) = ui.part_holding(n) {
+                    if let Some((owner, path)) = ui.region_holding(n) {
                         j.set("partId", format!("{}/{path}", owner.0));
                     }
                     nodes.push(j);
@@ -1091,7 +1091,7 @@ impl Agent {
                     (Some(_), Some(id)) => {
                         let (owner, path) = crate::parts::split_id(ui, &id)?;
                         let parts = self.parts_of(ui, owner);
-                        parts.as_deref().and_then(|list| renderfi::Part::find(list, &path)).map(|part| Self::found_part_json(ui, owner, &path, part)).into_iter().collect()
+                        parts.as_deref().and_then(|list| renderfi::Region::find(list, &path)).map(|part| Self::found_part_json(ui, owner, &path, part)).into_iter().collect()
                     }
                     (Some(node), None) => self.found_nodes_json(ui, &rf_testkit::node(node).resolve(ui)),
                     _ => Vec::new(),
@@ -1166,7 +1166,7 @@ impl Agent {
         let (locator, state) = match &wait.what {
             Waiting::Element { locator, state } => (locator, *state),
             Waiting::Parts { method, params } => {
-                if self.parts_pending(ui) && Instant::now() < wait.deadline {
+                if self.regions_pending(ui) && Instant::now() < wait.deadline {
                     return None;
                 }
                 // the hosts gave their parts (or the time is up: the last ones they gave)
@@ -1266,7 +1266,7 @@ impl Agent {
         // the parts of a native widget come after its child nodes
         let parts = if with_parts { self.part_children(ui, node, depth - 1) } else { Vec::new() };
         let mut j = Json::obj([("nodeId", node_id(node)), ("nodeType", 1u32.into()), ("nodeName", name.as_str().into()), ("localName", name.as_str().into()), ("attributes", self.attributes(ui, node)), ("childNodeCount", (children.len() + parts.len()).into())]);
-        if ui.has_parts(node) {
+        if ui.has_regions(node) {
             j.set("hasParts", true);
         }
         if let Some(b) = ui.box_model(node) {

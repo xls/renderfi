@@ -656,26 +656,26 @@ typedef struct RfNativeWidgetInfo {
 /* Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. */
 typedef void (RF_CALL *RfWidgetInspectFn)(void* instance, RfWidget widget, RfInspectBuilder builder);
 
-/* A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetPartError. */
-typedef RfResult (RF_CALL *RfWidgetSetPartFn)(void* instance, RfWidget widget, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
+/* A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. */
+typedef RfResult (RF_CALL *RfWidgetSetRegionFn)(void* instance, RfWidget widget, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
 
 /* Chain it to RfNativeWidgetInfo.pNext to describe the parts inside the widget to tools. Without it (or with a NULL inspect) the parts are the nodes of the access callback. */
 typedef struct RfNativeWidgetInspectInfo {
     RfStructureType sType;
     const void* pNext;
     RfWidgetInspectFn inspect; /* NULL: the parts are the accessibility nodes. */
-    RfWidgetSetPartFn setPart; /* NULL: no property can be changed (except values of accessibility nodes). */
+    RfWidgetSetRegionFn setRegion; /* NULL: no property can be changed (except values of accessibility nodes). */
 } RfNativeWidgetInspectInfo;
 
 /* The states of a part (rfInspectSetState). */
-typedef enum RfPartStateFlagBits {
-    RF_PART_STATE_SELECTED_BIT = 0x00000001,
-    RF_PART_STATE_HOVER_BIT = 0x00000002,
-    RF_PART_STATE_FOCUSED_BIT = 0x00000004,
-    RF_PART_STATE_DISABLED_BIT = 0x00000008,
-    RF_PART_STATE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
-} RfPartStateFlagBits;
-typedef uint32_t RfPartStateFlags;
+typedef enum RfRegionStateFlagBits {
+    RF_REGION_STATE_SELECTED_BIT = 0x00000001,
+    RF_REGION_STATE_HOVER_BIT = 0x00000002,
+    RF_REGION_STATE_FOCUSED_BIT = 0x00000004,
+    RF_REGION_STATE_DISABLED_BIT = 0x00000008,
+    RF_REGION_STATE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfRegionStateFlagBits;
+typedef uint32_t RfRegionStateFlags;
 
 /* One row of a data list: a key unique in the list, and its fields. */
 typedef struct RfRow {
@@ -1661,12 +1661,12 @@ typedef RfResult (RF_CALL *PFN_rfAccessEnd)(RfAccessBuilder builder);
 typedef RfResult (RF_CALL *PFN_rfInspectBegin)(RfInspectBuilder builder, const char* kind, size_t kindLength, const char* id, size_t idLength, const RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfInspectEnd)(RfInspectBuilder builder);
 typedef RfResult (RF_CALL *PFN_rfInspectSetLabel)(RfInspectBuilder builder, const char* label, size_t labelLength);
-typedef RfResult (RF_CALL *PFN_rfInspectSetState)(RfInspectBuilder builder, RfPartStateFlags state);
+typedef RfResult (RF_CALL *PFN_rfInspectSetState)(RfInspectBuilder builder, RfRegionStateFlags state);
 typedef RfResult (RF_CALL *PFN_rfInspectAddProperty)(RfInspectBuilder builder, const char* name, size_t nameLength, const RfValue* pValue, RfBool32 editable);
 typedef RfResult (RF_CALL *PFN_rfInspectAddChoice)(RfInspectBuilder builder, const char* name, size_t nameLength, const char* value, size_t valueLength, const char* choices, size_t choicesLength, RfBool32 editable);
 typedef RfResult (RF_CALL *PFN_rfInspectAddVariable)(RfInspectBuilder builder, const char* name, size_t nameLength);
 typedef RfResult (RF_CALL *PFN_rfInspectSetAccessId)(RfInspectBuilder builder, uint64_t accessId);
-typedef RfResult (RF_CALL *PFN_rfWidgetSetPartError)(RfWidget widget, const char* message, size_t messageLength);
+typedef RfResult (RF_CALL *PFN_rfWidgetSetRegionError)(RfWidget widget, const char* message, size_t messageLength);
 typedef RfResult (RF_CALL *PFN_rfFindType)(RfContext context, RfAtom name, RfTypeId* pType);
 typedef RfResult (RF_CALL *PFN_rfGetTypeInfo)(RfContext context, RfTypeId type, RfTypeInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfGetPropertyInfo)(RfContext context, RfTypeId type, uint32_t index, RfPropertyInfo* pInfo);
@@ -1723,8 +1723,8 @@ typedef RfResult (RF_CALL *PFN_rfAcceptDrop)(RfContext context, const char** pMi
 typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfDumpAccessibility)(RfContext context, const char** pText, size_t* pLength);
-typedef RfResult (RF_CALL *PFN_rfDumpParts)(RfContext context, RfNode node, const char** pText, size_t* pLength);
-typedef RfResult (RF_CALL *PFN_rfSetPartProperty)(RfContext context, RfNode node, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfDumpRegions)(RfContext context, RfNode node, const char** pText, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfSetRegionProperty)(RfContext context, RfNode node, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
@@ -2130,14 +2130,14 @@ RF_API RfResult RF_CALL rfInspectEnd(RfInspectBuilder builder);
 RF_API RfResult RF_CALL rfInspectSetLabel(RfInspectBuilder builder, const char* label, size_t labelLength);
 
 /* The states of the part begun last. [thread: owner] */
-RF_API RfResult RF_CALL rfInspectSetState(RfInspectBuilder builder, RfPartStateFlags state);
+RF_API RfResult RF_CALL rfInspectSetState(RfInspectBuilder builder, RfRegionStateFlags state);
 
-/* A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setPart callback gets the change with a value of the same type. [thread: owner]
+/* A property of the part begun last (a key's time, a cell's text). Editable: a tool may change it, and the setRegion callback gets the change with a value of the same type. [thread: owner]
  * name (in, len=nameLength)
  */
 RF_API RfResult RF_CALL rfInspectAddProperty(RfInspectBuilder builder, const char* name, size_t nameLength, const RfValue* pValue, RfBool32 editable);
 
-/* A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setPart gets a STRING. [thread: owner]
+/* A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setRegion gets a STRING. [thread: owner]
  * name (in, len=nameLength)
  * value (in, len=valueLength): The word it is now.
  * choices (in, len=choicesLength): The words it may be, one per line.
@@ -2152,10 +2152,10 @@ RF_API RfResult RF_CALL rfInspectAddVariable(RfInspectBuilder builder, const cha
 /* The part begun last is the accessibility node with this id (rfAccessBegin). [thread: owner] */
 RF_API RfResult RF_CALL rfInspectSetAccessId(RfInspectBuilder builder, uint64_t accessId);
 
-/* In the setPart callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied. [thread: owner]
+/* In the setRegion callback: why the change cannot be done. The tool gets it with the error code the callback returns. The text is copied. [thread: owner]
  * message (in, len=messageLength)
  */
-RF_API RfResult RF_CALL rfWidgetSetPartError(RfWidget widget, const char* message, size_t messageLength);
+RF_API RfResult RF_CALL rfWidgetSetRegionError(RfWidget widget, const char* message, size_t messageLength);
 
 /* Look a type up by name. [thread: free, read]
  * pType (out)
@@ -2440,13 +2440,13 @@ RF_API RfResult RF_CALL rfDumpAccessibility(RfContext context, const char** pTex
  * pText (out, len=pLength)
  * pLength (out)
  */
-RF_API RfResult RF_CALL rfDumpParts(RfContext context, RfNode node, const char** pText, size_t* pLength);
+RF_API RfResult RF_CALL rfDumpRegions(RfContext context, RfNode node, const char** pText, size_t* pLength);
 
-/* Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setPart callback gets the change. rfGetLastError says why it failed. [thread: owner]
+/* Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed. [thread: owner]
  * path (in, len=pathLength)
  * name (in, len=nameLength)
  */
-RF_API RfResult RF_CALL rfSetPartProperty(RfContext context, RfNode node, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
+RF_API RfResult RF_CALL rfSetRegionProperty(RfContext context, RfNode node, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue);
 
 /* Outline and label the hovered node (type, id, classes, size). [thread: owner] */
 RF_API RfResult RF_CALL rfSetDebugOverlay(RfContext context, RfBool32 enabled);

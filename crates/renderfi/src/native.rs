@@ -54,8 +54,8 @@
 
 use crate::canvas::{Drawing, Prepared};
 use crate::frame::{NodeLayout, TextCache};
-use crate::parts::Part;
-pub use crate::parts::{InspectBuilder, PartPath};
+use crate::regions::Region;
+pub use crate::regions::{InspectBuilder, RegionPath};
 use crate::clipboard::EditEnv;
 use crate::{AccessNode, Action, ClipboardRequest, EditCommand, FontSet, Input, Key, Modifiers, PointerButton, Ui};
 use rf_core::style::{ComputedStyle, TextStyle};
@@ -177,13 +177,13 @@ pub trait NativeWidget: Any + Send {
     }
 
     /// Describe the parts inside the widget for tools: the inspector,
-    /// `rf-inspect` and tests (see [`crate::parts`]). Called only when a
+    /// `rf-inspect` and tests (see [`crate::regions`]). Called only when a
     /// tool asks, never in a frame. Rectangles are local, as for painting.
     /// Describe what is in view, not a million rows. The default gives the
     /// nodes of [`NativeWidget::access`] as parts, so a widget that
     /// describes itself for screen readers can be inspected at once.
     fn inspect(&self, cx: &WidgetCx, builder: &mut InspectBuilder) {
-        access_parts(self, cx, builder);
+        access_regions(self, cx, builder);
     }
 
     /// A tool changes a property that [`NativeWidget::inspect`] gave with
@@ -191,7 +191,7 @@ pub trait NativeWidget: Any + Send {
     /// the type the property was given with. Change the data the way the
     /// user would (send the same actions, so the app's undo sees it) and
     /// ask for a repaint. `Err` says why it cannot be done.
-    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+    fn set_region(&mut self, cx: &mut WidgetCx, part: &RegionPath, name: &str, value: &Value) -> Result<(), String> {
         let _ = (cx, value);
         Err(format!("the widget does not change '{name}' of '{part}'"))
     }
@@ -257,7 +257,7 @@ pub trait NativeWidget: Any + Send {
 
 /// The default of [`NativeWidget::inspect`]: the nodes the widget gives
 /// screen readers, as parts. An `inspect` of its own may call it too.
-pub fn access_parts<W: NativeWidget + ?Sized>(widget: &W, cx: &WidgetCx, builder: &mut InspectBuilder) {
+pub fn access_regions<W: NativeWidget + ?Sized>(widget: &W, cx: &WidgetCx, builder: &mut InspectBuilder) {
     let mut access = AccessBuilder { node: cx.node(), origin: (0.0, 0.0), open: Vec::new(), done: Vec::new() };
     widget.access(cx, &mut access);
     builder.add_access(&access.finish());
@@ -2448,26 +2448,26 @@ impl Ui {
     // ---- parts for tools (hook in parts.rs) ---------------------------------
 
     /// The parts inside the native widget `node`, in window coordinates.
-    pub(crate) fn native_parts(&self, node: NodeId) -> Option<Vec<Part>> {
+    pub(crate) fn native_regions(&self, node: NodeId) -> Option<Vec<Region>> {
         let (mut parts, to_screen) = self.native_read(node, |widget, cx, origin| {
             let vars = cx.vars.map(|v| &**v);
             let mut b = InspectBuilder::new(vars);
             widget.inspect(cx, &mut b);
             let mut parts = b.finish();
-            Ui::place_parts(&mut parts, &|r: Rect| Rect::new(r.x + origin.0, r.y + origin.1, r.width, r.height));
+            Ui::place_regions(&mut parts, &|r: Rect| Rect::new(r.x + origin.0, r.y + origin.1, r.width, r.height));
             parts
         })?;
         if let Some(slot) = self.native.borrow_mut().slot_mut(node) {
             slot.stats.inspects += 1;
         }
-        Ui::place_parts(&mut parts, &|r: Rect| rf_render::map_rect(&to_screen, &r));
+        Ui::place_regions(&mut parts, &|r: Rect| rf_render::map_rect(&to_screen, &r));
         Some(parts)
     }
 
     /// A tool changes a property of a part of the native widget `node`.
-    pub(crate) fn native_set_part(&mut self, node: NodeId, path: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+    pub(crate) fn native_set_region(&mut self, node: NodeId, path: &RegionPath, name: &str, value: &Value) -> Result<(), String> {
         self.native_sync();
-        self.native_call(node, |w, cx| w.set_part(cx, path, name, value)).unwrap_or_else(|| Err("the node is not a native widget".into()))
+        self.native_call(node, |w, cx| w.set_region(cx, path, name, value)).unwrap_or_else(|| Err("the node is not a native widget".into()))
     }
 
     /// Run `f` on the widget of `node` with a read-only context (for

@@ -309,7 +309,7 @@ To the node tree a view is one node. So the view also describes what it draws as
 
 `inspect` reuses what `paint` and `event` use: the same camera to project the object boxes (`Doc::object_bounds`), and `Gizmo::handles`, made from the geometry of `Gizmo::hit`. Nothing is kept for it in a frame.
 
-`set_part` changes the shared document with `doc.edit(label, ...)`, as the Properties panel does. So each change is one step on the undo stack ("Undo Transform"), and Ctrl+Z takes it back:
+`set_region` changes the shared document with `doc.edit(label, ...)`, as the Properties panel does. So each change is one step on the undo stack ("Undo Transform"), and Ctrl+Z takes it back:
 
 ```sh
 rf-inspect find 'viewport-3d#view-persp >> object'

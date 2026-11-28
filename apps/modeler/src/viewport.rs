@@ -26,7 +26,7 @@ use crate::shading::{self, Floor, GridPlane, Mark, Shading, Surface, ViewLook};
 use mesh::pick::View;
 use mesh::{SelectMode, Vec3};
 use mesh::ObjectId;
-use renderfi::native::{Event, Handled, InspectBuilder, NativeWidget, Painter, PartPath, Rect, WidgetCx, prop};
+use renderfi::native::{Event, Handled, InspectBuilder, NativeWidget, Painter, RegionPath, Rect, WidgetCx, prop};
 use renderfi::{Key, Kind as PropKind, Modifiers, PathVerb, PointerButton, Ui, Value};
 use rf_render::camera::Camera;
 use rf_render::scene3d::Scene3d;
@@ -1301,7 +1301,7 @@ impl NativeWidget for Viewport {
         }
     }
 
-    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+    fn set_region(&mut self, cx: &mut WidgetCx, part: &RegionPath, name: &str, value: &Value) -> Result<(), String> {
         match part.kind() {
             "camera" => self.set_camera(cx, name, value),
             "object" => {
