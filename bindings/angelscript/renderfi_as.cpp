@@ -664,11 +664,11 @@ inline void toC(const M_RfPropertyDesc& m, RfPropertyDesc& c, Scratch& s) {
     c.valueType = m.valueType;
     c.flags = m.flags;
     toC(m.defaultValue, c.defaultValue, s);
-    c.keywords = m.keywords.data();
+    c.keywords = m.keywords.empty() ? nullptr : m.keywords.data();
     c.keywordsLength = m.keywords.size();
     c.doc = m.doc.data();
     c.docLength = m.doc.size();
-    c.category = m.category.data();
+    c.category = m.category.empty() ? nullptr : m.category.data();
     c.categoryLength = m.category.size();
 }
 inline void fromC(const RfPropertyDesc& c, M_RfPropertyDesc& m) {
@@ -694,7 +694,7 @@ inline void toC(const M_RfEventDesc& m, RfEventDesc& c, Scratch& s) {
     c.pNext = nullptr;
     c.name = m.name.data();
     c.nameLength = m.name.size();
-    c.handler = m.handler.data();
+    c.handler = m.handler.empty() ? nullptr : m.handler.data();
     c.handlerLength = m.handler.size();
     c.payloadType = m.payloadType;
     c.doc = m.doc.data();
@@ -971,11 +971,11 @@ inline void toC(const M_RfPropertyField& m, RfPropertyField& c, Scratch& s) {
     c.idLength = m.id.size();
     c.label = m.label.data();
     c.labelLength = m.label.size();
-    c.labelKey = m.labelKey.data();
+    c.labelKey = m.labelKey.empty() ? nullptr : m.labelKey.data();
     c.labelKeyLength = m.labelKey.size();
     c.category = m.category.data();
     c.categoryLength = m.category.size();
-    c.parent = m.parent.data();
+    c.parent = m.parent.empty() ? nullptr : m.parent.data();
     c.parentLength = m.parent.size();
     c.kind = m.kind;
     c.flags = m.flags;
@@ -983,17 +983,17 @@ inline void toC(const M_RfPropertyField& m, RfPropertyField& c, Scratch& s) {
     c.maxValue = (double)(m.maxValue);
     c.step = (double)(m.step);
     c.precision = (int32_t)(m.precision);
-    c.unit = m.unit.data();
+    c.unit = m.unit.empty() ? nullptr : m.unit.data();
     c.unitLength = m.unit.size();
-    c.options = m.options.data();
+    c.options = m.options.empty() ? nullptr : m.options.data();
     c.optionsLength = m.options.size();
     toC(m.defaultValue, c.defaultValue, s);
-    c.visibleWhen = m.visibleWhen.data();
+    c.visibleWhen = m.visibleWhen.empty() ? nullptr : m.visibleWhen.data();
     c.visibleWhenLength = m.visibleWhen.size();
     toC(m.visibleValue, c.visibleValue, s);
-    c.doc = m.doc.data();
+    c.doc = m.doc.empty() ? nullptr : m.doc.data();
     c.docLength = m.doc.size();
-    c.editor = m.editor.data();
+    c.editor = m.editor.empty() ? nullptr : m.editor.data();
     c.editorLength = m.editor.size();
 }
 inline void fromC(const RfPropertyField& c, M_RfPropertyField& m) {
@@ -1177,13 +1177,13 @@ inline void toC(const M_RfNodeCreateInfo& m, RfNodeCreateInfo& c, Scratch& s) {
     c.parent = m.parent;
     c.hasInsertIndex = (RfBool32)((m.hasInsertIndex) ? 1 : 0);
     c.insertIndex = (uint32_t)(m.insertIndex);
-    c.id = m.id.data();
+    c.id = m.id.empty() ? nullptr : m.id.data();
     c.idLength = m.id.size();
-    c.classes = m.classes.data();
+    c.classes = m.classes.empty() ? nullptr : m.classes.data();
     c.classesLength = m.classes.size();
-    c.style = m.style.data();
+    c.style = m.style.empty() ? nullptr : m.style.data();
     c.styleLength = m.style.size();
-    c.text = m.text.data();
+    c.text = m.text.empty() ? nullptr : m.text.data();
     c.textLength = m.text.size();
     c.propertyCount = (uint32_t)(m.propertyCount);
 }
@@ -1751,7 +1751,7 @@ inline void toC(const M_RfCodeDiagnostic& m, RfCodeDiagnostic& c, Scratch& s) {
     c.severity = m.severity;
     c.message = m.message.data();
     c.messageLength = m.message.size();
-    c.source = m.source.data();
+    c.source = m.source.empty() ? nullptr : m.source.data();
     c.sourceLength = m.source.size();
 }
 inline void fromC(const RfCodeDiagnostic& c, M_RfCodeDiagnostic& m) {
@@ -1878,11 +1878,11 @@ inline void toC(const M_RfGridColumn& m, RfGridColumn& c, Scratch& s) {
     c.flags = m.flags;
     c.width = (float)(m.width);
     c.precision = (int32_t)(m.precision);
-    c.options = m.options.data();
+    c.options = m.options.empty() ? nullptr : m.options.data();
     c.optionsLength = m.options.size();
-    c.prefix = m.prefix.data();
+    c.prefix = m.prefix.empty() ? nullptr : m.prefix.data();
     c.prefixLength = m.prefix.size();
-    c.suffix = m.suffix.data();
+    c.suffix = m.suffix.empty() ? nullptr : m.suffix.data();
     c.suffixLength = m.suffix.size();
 }
 inline void fromC(const RfGridColumn& c, M_RfGridColumn& m) {
@@ -1976,9 +1976,9 @@ inline void toC(const M_RfUndoState& m, RfUndoState& c, Scratch& s) {
     c.canUndo = (RfBool32)((m.canUndo) ? 1 : 0);
     c.canRedo = (RfBool32)((m.canRedo) ? 1 : 0);
     c.clean = (RfBool32)((m.clean) ? 1 : 0);
-    c.undoLabel = m.undoLabel.data();
+    c.undoLabel = m.undoLabel.empty() ? nullptr : m.undoLabel.data();
     c.undoLabelLength = m.undoLabel.size();
-    c.redoLabel = m.redoLabel.data();
+    c.redoLabel = m.redoLabel.empty() ? nullptr : m.redoLabel.data();
     c.redoLabelLength = m.redoLabel.size();
     c.undoCount = (uint32_t)(m.undoCount);
     c.redoCount = (uint32_t)(m.redoCount);
@@ -2403,6 +2403,7 @@ int registerValueExtras(asIScriptEngine* e) {
 
 // ---- callback trampolines ----
 
+// called on thread=owner, may call the library: limited
 void RF_CALL t_RfNodesDestroyedFn(void* userData, const RfDestroyedNode* pNodes, uint32_t nodeCount) {
     Callback* cb = static_cast<Callback*>(userData);
     if (!cb) return;
@@ -2415,6 +2416,7 @@ void RF_CALL t_RfNodesDestroyedFn(void* userData, const RfDestroyedNode* pNodes,
     if (!call.run()) { callbackError(cb, call.ctx, "NodesDestroyedFn"); return; }
 }
 
+// called on thread=owner, may call the library: limited
 RfResult RF_CALL t_RfUndoFn(void* userData, RfBool32 redo) {
     Callback* cb = static_cast<Callback*>(userData);
     if (!cb) return RF_ERROR_INTERNAL;

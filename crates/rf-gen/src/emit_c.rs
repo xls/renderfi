@@ -1,7 +1,48 @@
 //! C header emitter.
 
-use crate::spec::{Dir, Item, Spec, flag_bits_name};
+use crate::spec::{Dir, Func, Handle, Item, Own, Spec, flag_bits_name};
 use std::fmt::Write;
+
+/// The doc of a handle with its `own=` mark, for every emitter.
+pub fn handle_doc(h: &Handle) -> String {
+    let own = match (h.own, &h.destroy) {
+        (Own::Caller, Some(d)) => format!("[own: caller, destroy: {d}]"),
+        (own, _) => format!("[own: {}]", own.name()),
+    };
+    if h.doc.is_empty() { own } else { format!("{} {own}", h.doc) }
+}
+
+/// The doc of a callback type with its thread and reentry, for every emitter.
+pub fn callback_doc(f: &Func) -> String {
+    let marks = format!("[thread: {}, reenter: {}]", f.thread, f.reenter.map_or("", |r| r.name()));
+    if f.doc.is_empty() { marks } else { format!("{} {marks}", f.doc) }
+}
+
+/// The marks of a function after its doc (the C header, the Rust FFI).
+pub fn fn_marks(f: &Func) -> String {
+    let mut d = format!("[thread: {}{}]", f.thread, if f.read { ", read" } else { "" });
+    if let Some(feature) = &f.feature {
+        let _ = write!(d, " [feature: {feature}]");
+    }
+    if f.empty {
+        d.push_str(" [may return RF_EMPTY]");
+    }
+    if f.ret_nullable == Some(true) {
+        d.push_str(" [returns nullable]");
+    }
+    if let Some(a) = &f.asyncop {
+        let (event, field, _) = a.channel.event_struct();
+        let _ = write!(d, " [async: the answer comes as an {event} whose {field} is");
+        if let Some(done) = &a.done {
+            let _ = write!(d, " {done}");
+        }
+        if let Some(fail) = &a.fail {
+            let _ = write!(d, "{} {fail} (failed)", if a.done.is_some() { " or" } else { "" });
+        }
+        let _ = write!(d, ", with {event}.{} = {}]", a.key_field, a.key_param);
+    }
+    d
+}
 
 pub fn header(spec: &Spec) -> String {
     let mut o = String::new();
@@ -33,8 +74,9 @@ pub fn header(spec: &Spec) -> String {
                 doc_line(&mut o, doc, "");
                 let _ = writeln!(o, "typedef {} {name};\n", ty.c());
             }
-            Item::Handle(crate::spec::Handle { name, dispatchable, doc, .. }) => {
-                doc_line(&mut o, doc, "");
+            Item::Handle(h) => {
+                let (name, dispatchable) = (&h.name, &h.dispatchable);
+                doc_line(&mut o, &handle_doc(h), "");
                 if *dispatchable {
                     let _ = writeln!(o, "typedef struct {name}_T* {name};\n");
                 } else {
@@ -70,15 +112,19 @@ pub fn header(spec: &Spec) -> String {
                 for f in &s.fields {
                     let arr = f.array.map(|n| format!("[{n}]")).unwrap_or_default();
                     let _ = write!(o, "    {} {}{arr};", f.ty.c(), f.name);
-                    if !f.doc.is_empty() {
-                        let _ = write!(o, " /* {} */", f.doc);
+                    match (f.doc.is_empty(), f.nullable) {
+                        (true, false) => {}
+                        (true, true) => o.push_str(" /* [nullable] */"),
+                        (false, n) => {
+                            let _ = write!(o, " /* {}{} */", f.doc, if n { " [nullable]" } else { "" });
+                        }
                     }
                     o.push('\n');
                 }
                 let _ = writeln!(o, "}} {};\n", s.name);
             }
             Item::Callback(f) => {
-                doc_line(&mut o, &f.doc, "");
+                doc_line(&mut o, &callback_doc(f), "");
                 let _ = writeln!(o, "typedef {} (RF_CALL *{})({});\n", f.ret.c(), f.name, params_c(f));
             }
             Item::Fn(_) | Item::Type(_) => {}
@@ -96,10 +142,7 @@ pub fn header(spec: &Spec) -> String {
         if !d.is_empty() {
             d.push(' ');
         }
-        let _ = write!(d, "[thread: {}{}]", f.thread, if f.read { ", read" } else { "" });
-        if let Some(feature) = &f.feature {
-            let _ = write!(d, " [feature: {feature}]");
-        }
+        d.push_str(&fn_marks(f));
         for p in &f.params {
             if !p.doc.is_empty() || p.len.is_some() || p.optional || p.dir != Dir::In {
                 let dir = match p.dir {
@@ -113,6 +156,15 @@ pub fn header(spec: &Spec) -> String {
                 }
                 if p.optional {
                     d.push_str(", optional");
+                }
+                if p.nullable {
+                    d.push_str(", nullable");
+                }
+                if let Some(life) = p.life {
+                    let _ = write!(d, ", life={}", life.name());
+                }
+                if let Some(destroy) = &p.destroy {
+                    let _ = write!(d, ", destroy={destroy}");
                 }
                 d.push(')');
                 if !p.doc.is_empty() {

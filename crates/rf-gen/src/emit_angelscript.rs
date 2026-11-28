@@ -65,28 +65,39 @@
 //!   spec function is neither bound nor skipped.
 
 use crate::emit_cpp::{common_prefix, member_name, method_name};
-use crate::spec::{Dir, Field, Func, Item, Param, Spec, Struct};
+use crate::model::{FieldShape, Model, Shape, Ty};
+use crate::spec::{Dir, Field, Func, Param, Spec, Struct};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 /// Functions that are not bound, and why. Everything else in the spec is
-/// bound by the rules (the coverage test checks it).
+/// bound by the rules (the coverage test checks it), or left out by a
+/// rule on its marks (see [`ruled_out`]).
 pub const SKIP: &[(&str, &str)] = &[
-    ("rfCreateContext", "host-owned: the host makes the context and gives it to scripts"),
-    ("rfDestroyContext", "host-owned: a script that destroyed the context would leave every handle of it dangling"),
-    ("rfCreateApp", "host-owned: one app per process, made by the host"),
-    ("rfDestroyApp", "host-owned: see rfCreateApp"),
     ("rfRun", "host-owned: the host runs the loop and calls scripts from it"),
     ("rfPollEvents", "host-owned: the host runs the loop"),
     ("rfNextAppEvent", "host-owned: the host's loop reads the app and window events"),
-    ("rfCreateWindow", "host-owned: windows are made and destroyed by the host (a destroyed window handle would dangle)"),
-    ("rfDestroyWindow", "host-owned: see rfCreateWindow"),
     ("rfGetProcAddress", "returns a C function pointer, which a script cannot call"),
     ("rfSetNodeUserData", "a void* is for native hosts; a script keeps its own map from Node to its data"),
     ("rfGetNodeUserData", "a void* is for native hosts"),
-    ("rfSetTargetRenderer", "the callback gets native GPU handles (Vulkan, Direct3D 12, Metal, WebGPU) that scripts cannot use; scripts fill targets with rfSetTargetScene"),
-    ("rfLanguageServerSetWakeCallback", "the callback comes on a language server thread, where a script must not run; the host wakes its own loop"),
 ];
+
+/// Functions left out by their marks, and why: the host makes and frees
+/// the handles that the caller owns (a script that freed one would leave
+/// every handle of it dangling), and a script runs only on the owner
+/// thread, so a callback that comes on another thread cannot call it.
+pub fn ruled_out(m: &Model, f: &Func) -> Option<String> {
+    let owned = |base: &str| m.handle(base).filter(|h| h.dispatchable).and_then(|h| h.destroy.as_deref());
+    if let Some(p) = f.params.iter().find(|p| p.dir == Dir::Out && p.destroy.is_some() && owned(&p.ty.base).is_some()) {
+        return Some(format!("host-owned: the host makes the {} and gives it to scripts", p.ty.base));
+    }
+    if let Some(h) = m.receiver(f).filter(|h| h.dispatchable && h.destroy.as_deref() == Some(f.name.as_str())) {
+        return Some(format!("host-owned: a script that freed the {} would leave its handles dangling", h.name));
+    }
+    f.params.iter().filter_map(|p| m.callback(&p.ty.base).filter(|_| p.ty.ptr == 0)).find(|cb| cb.thread != "owner").map(|cb| {
+        format!("its callback {} comes on thread={}, where a script must not run (scripts run on the owner thread)", cb.name, cb.thread)
+    })
+}
 
 /// The three generated files, and what was bound.
 pub struct Output {
@@ -96,6 +107,9 @@ pub struct Output {
     /// The C functions that have a script binding.
     #[cfg_attr(not(test), allow(dead_code))]
     pub bound: Vec<String>,
+    /// Functions left out by a rule on their marks ([`ruled_out`]), with the reason.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub ruled: Vec<(String, String)>,
     /// Functions that are neither bound nor in SKIP, with the reason.
     #[cfg_attr(not(test), allow(dead_code))]
     pub unbound: Vec<(String, String)>,
@@ -140,22 +154,10 @@ fn cstr(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// (script type, generic accessor suffix, C++ type of the script value)
+/// (script type, generic accessor suffix, C++ type of the script value),
+/// from the shared table of primitives.
 fn prim(base: &str) -> Option<(&'static str, &'static str, &'static str)> {
-    Some(match base {
-        "uint8_t" => ("uint8", "Byte", "uint8_t"),
-        "int8_t" => ("int8", "Byte", "int8_t"),
-        "uint16_t" => ("uint16", "Word", "uint16_t"),
-        "int16_t" => ("int16", "Word", "int16_t"),
-        "uint32_t" => ("uint", "DWord", "uint32_t"),
-        "int32_t" => ("int", "DWord", "int32_t"),
-        "uint64_t" => ("uint64", "QWord", "uint64_t"),
-        "int64_t" => ("int64", "QWord", "int64_t"),
-        "size_t" => ("uint64", "QWord", "uint64_t"),
-        "float" => ("float", "Float", "float"),
-        "double" => ("double", "Double", "double"),
-        _ => return None,
-    })
+    crate::model::prim(base).filter(|p| !p.script.is_empty()).map(|p| (p.script, p.as_sfx, p.as_store))
 }
 
 fn as_type(sfx: &str) -> &'static str {
@@ -186,42 +188,26 @@ enum Kind {
 }
 
 fn kind(spec: &Spec, base: &str) -> Kind {
-    if let Some((script, sfx, store)) = prim(base) {
-        return Kind::Prim { c: base.into(), script, sfx, store };
+    kind_of(Model::new(spec).ty(base), base)
+}
+
+/// What a type of the shared model is to the glue (`base`: its C name).
+fn kind_of(ty: Ty, base: &str) -> Kind {
+    let c = base.to_string();
+    match ty {
+        Ty::Prim(p) if p.c == "void" => Kind::Void,
+        Ty::Prim(p) if !p.script.is_empty() => Kind::Prim { c, script: p.script, sfx: p.as_sfx, store: p.as_store },
+        Ty::Bool => Kind::Bool,
+        Ty::Typedef(p) if !p.script.is_empty() => Kind::Int { c, sfx: p.as_sfx },
+        Ty::Flags(e) => Kind::Int { c, sfx: prim(&e.ty).map_or("DWord", |(_, sfx, _)| sfx) },
+        Ty::Enum(_) => Kind::Enum { c },
+        // a handle lent to a callback is checked on every call
+        Ty::Handle(h) if h.dispatchable => Kind::Handle { c, scoped: h.own == crate::spec::Own::Callback },
+        Ty::Handle(_) => Kind::U64 { c },
+        Ty::Struct(_) => Kind::Struct { c },
+        Ty::Callback(_) => Kind::Callback(c),
+        _ => Kind::Other,
     }
-    match base {
-        "RfBool32" => return Kind::Bool,
-        "void" => return Kind::Void,
-        _ => {}
-    }
-    for i in &spec.items {
-        match i {
-            Item::Typedef { name, ty, .. } if name == base && ty.ptr == 0 => {
-                if let Some((_, sfx, _)) = prim(&ty.base) {
-                    return Kind::Int { c: base.into(), sfx };
-                }
-            }
-            Item::Enum(e) if e.name == base => {
-                if e.is_flags {
-                    let (_, sfx, _) = prim(&e.ty).unwrap_or(("uint", "DWord", "uint32_t"));
-                    return Kind::Int { c: base.into(), sfx };
-                }
-                return Kind::Enum { c: base.into() };
-            }
-            Item::Handle(crate::spec::Handle { name, dispatchable, .. }) if name == base => {
-                return if *dispatchable {
-                    let made = spec.funcs().any(|f| f.name == format!("rfCreate{}", sname(base)));
-                    Kind::Handle { c: base.into(), scoped: !made }
-                } else {
-                    Kind::U64 { c: base.into() }
-                };
-            }
-            Item::Struct(s) if s.name == base => return Kind::Struct { c: base.into() },
-            Item::Callback(f) if f.name == base => return Kind::Callback(base.into()),
-            _ => {}
-        }
-    }
-    Kind::Other
 }
 
 impl Kind {
@@ -363,35 +349,36 @@ fn elem_ok(spec: &Spec, k: &Kind) -> bool {
     }
 }
 
-fn field_plans<'a>(spec: &Spec, s: &'a Struct) -> Vec<(&'a Field, FieldPlan)> {
-    let names: HashSet<&str> = s.fields.iter().map(|f| f.name.as_str()).collect();
-    let mut plans: Vec<(&Field, FieldPlan)> = s
-        .fields
-        .iter()
-        .map(|f| {
+fn field_plans<'a>(spec: &'a Spec, s: &'a Struct) -> Vec<(&'a Field, FieldPlan)> {
+    let m = Model::new(spec);
+    let mut plans: Vec<(&Field, FieldPlan)> = m
+        .fields(s)
+        .into_iter()
+        .zip(&s.fields)
+        .map(|(shape, f)| {
             let k = kind(spec, &f.ty.base);
-            let plan = if f.name == "sType" || f.name == "pNext" {
-                FieldPlan::Hidden
-            } else if f.ty.ptr == 0 && f.array.is_some() {
-                match k {
-                    Kind::Prim { .. } | Kind::Enum { .. } | Kind::Int { .. } => FieldPlan::Fixed(k, f.array.unwrap()),
+            let without_len = || FieldPlan::Skip(format!("a pointer to {} without len=", f.ty.base));
+            let plan = match shape {
+                _ if f.name == "sType" || f.name == "pNext" => FieldPlan::Hidden,
+                FieldShape::Header => FieldPlan::Hidden,
+                FieldShape::Fixed { elem, n } => match kind_of(elem, &f.ty.base) {
+                    k @ (Kind::Prim { .. } | Kind::Enum { .. } | Kind::Int { .. }) => FieldPlan::Fixed(k, n),
                     _ => FieldPlan::Skip(format!("fixed array of {}", f.ty.base)),
-                }
-            } else if f.ty.ptr == 0 {
-                match k {
-                    Kind::Struct { ref c } if find_struct(spec, c).is_some_and(|n| struct_ok(spec, n)) => FieldPlan::Nested(c.clone()),
-                    ref k if k.is_scalar() => FieldPlan::Scalar(k.clone()),
+                },
+                FieldShape::Nested(n) if struct_ok(spec, n) => FieldPlan::Nested(n.name.clone()),
+                // a count or a length is a number here; the pass below hides it
+                FieldShape::Nested(_) | FieldShape::Value | FieldShape::Callback | FieldShape::Partner => match k {
+                    k if k.is_scalar() => FieldPlan::Scalar(k),
                     _ => FieldPlan::Skip(format!("{} cannot be bound", f.ty.base)),
-                }
-            } else if f.ty.ptr == 1 && f.ty.base == "char" {
-                let len = format!("{}Length", f.name);
-                FieldPlan::Str(names.contains(len.as_str()).then_some(len))
-            } else if f.ty.ptr == 1 && f.len.is_some() && elem_ok(spec, &k) {
-                FieldPlan::Array { elem: k, count: f.len.clone().unwrap() }
-            } else if f.ty.ptr == 1 && f.ty.base == "void" {
-                FieldPlan::Skip("a void pointer is for native code".into())
-            } else {
-                FieldPlan::Skip(format!("a pointer to {} without len=", f.ty.base))
+                },
+                FieldShape::Str { len } => FieldPlan::Str(Some(len.name.clone())),
+                FieldShape::CStr => FieldPlan::Str(None),
+                FieldShape::Array { elem, count } => match kind_of(elem, &f.ty.base) {
+                    k if elem_ok(spec, &k) => FieldPlan::Array { elem: k, count: count.name.clone() },
+                    _ => without_len(),
+                },
+                FieldShape::Ptr if f.ty.ptr == 1 && f.ty.base == "void" => FieldPlan::Skip("a void pointer is for native code".into()),
+                FieldShape::Ptr => without_len(),
             };
             (f, plan)
         })
@@ -477,7 +464,7 @@ pub fn generate(spec: &Spec) -> Output {
         }
     }
     for i in &spec.items {
-        if let Item::Typedef { name, ty, .. } = i
+        if let crate::spec::Item::Typedef { name, ty, .. } = i
             && name != "RfBool32"
             && let Some((script, ..)) = prim(&ty.base)
         {
@@ -486,13 +473,14 @@ pub fn generate(spec: &Spec) -> Output {
     }
 
     // handles
-    for i in &spec.items {
-        if let Item::Handle(crate::spec::Handle { name, dispatchable, doc, .. }) = i {
+    for h in spec.handles() {
+        {
+            let (name, dispatchable) = (&h.name, &h.dispatchable);
             let s = sname(name);
             if *dispatchable {
-                regs.ref_types.push((s, one_line(doc)));
+                regs.ref_types.push((s, one_line(&crate::emit_c::handle_doc(h))));
             } else {
-                regs.value_types.push((s.clone(), name.clone(), "asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE".into(), one_line(doc)));
+                regs.value_types.push((s.clone(), name.clone(), "asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE".into(), one_line(&crate::emit_c::handle_doc(h))));
                 let b = |beh: &str, decl: &str, f: &str| (s.clone(), beh.to_string(), decl.to_string(), format!("{f}<{name}>"));
                 regs.behaviours.push(b("asBEHAVE_CONSTRUCT", "void f()", "u64Ctor"));
                 regs.behaviours.push(b("asBEHAVE_CONSTRUCT", "void f(uint64 id) explicit", "u64CtorValue"));
@@ -513,11 +501,17 @@ pub fn generate(spec: &Spec) -> Output {
     }
 
     // functions
+    let model = Model::new(spec);
     let skip: HashMap<&str, &str> = SKIP.iter().copied().collect();
     let mut used_callbacks: Vec<String> = Vec::new();
     let mut func_glue = String::new();
+    let mut ruled = Vec::new();
     for f in spec.funcs() {
         if skip.contains_key(f.name.as_str()) {
+            continue;
+        }
+        if let Some(why) = ruled_out(&model, f) {
+            ruled.push((f.name.clone(), why));
             continue;
         }
         match bind_fn(spec, f, &mut used_callbacks) {
@@ -549,6 +543,7 @@ pub fn generate(spec: &Spec) -> Output {
         let ret = plan.ret.as_ref().map_or("void".to_string(), Kind::script);
         regs.funcdefs.push((format!("{ret} {}({})", sname(&cb.name), plan.params.join(", ")), one_line(&cb.doc)));
         let fail = plan.ret.as_ref().map_or(String::new(), |k| format!(" {}", k.fail_value()));
+        let _ = writeln!(tramp, "// called on thread={}, may call the library: {}", cb.thread, cb.reenter.map_or("", |r| r.name()));
         let _ = writeln!(tramp, "{} RF_CALL t_{}({}) {{", cb.ret.c(), cb.name, c_params(cb));
         let _ = writeln!(tramp, "    Callback* cb = static_cast<Callback*>({});", plan.ud);
         let _ = writeln!(tramp, "    if (!cb) return{fail};");
@@ -568,7 +563,7 @@ pub fn generate(spec: &Spec) -> Output {
     let source = source(spec, &regs, &mirrors, &glue, &tramp, &func_glue, &widgets);
     let header = header(spec);
     let predefined = predefined(&regs);
-    Output { header, source, predefined, bound, unbound }
+    Output { header, source, predefined, bound, ruled, unbound }
 }
 
 fn c_params(cb: &Func) -> String {
@@ -632,13 +627,15 @@ fn mirror(spec: &Spec, s: &Struct, o: &mut String, glue: &mut String, regs: &mut
             }
             FieldPlan::Str(len) => {
                 let _ = writeln!(o, "    std::string {n};");
+                // a nullable field: an empty string is NULL (none)
+                let ptr = |v: String| if f.nullable { format!("m.{n}.empty() ? nullptr : {v}") } else { v };
                 match len {
                     Some(l) => {
-                        let _ = writeln!(to_c, "    c.{n} = m.{n}.data();\n    c.{l} = m.{n}.size();");
+                        let _ = writeln!(to_c, "    c.{n} = {};\n    c.{l} = m.{n}.size();", ptr(format!("m.{n}.data()")));
                         let _ = writeln!(from_c, "    m.{n}.assign(c.{n} ? c.{n} : \"\", c.{n} ? c.{l} : 0);");
                     }
                     None => {
-                        let _ = writeln!(to_c, "    c.{n} = m.{n}.c_str();");
+                        let _ = writeln!(to_c, "    c.{n} = {};", ptr(format!("m.{n}.c_str()")));
                         let _ = writeln!(from_c, "    m.{n} = c.{n} ? c.{n} : \"\";");
                     }
                 }
@@ -736,88 +733,60 @@ impl It<'_> {
     }
 }
 
-/// A free callback (`void (void* userData)`) that releases the user data of
-/// a callback given before it in the same function.
-fn is_free_callback(spec: &Spec, cb: &str) -> bool {
-    spec.callbacks().any(|c| c.name == cb && c.ret.is_void() && c.params.len() == 1 && c.params[0].ty.base == "void" && c.params[0].ty.ptr == 1)
-}
-
-fn classify<'a>(spec: &Spec, f: &'a Func, method: bool) -> Result<Vec<It<'a>>, String> {
-    let ps = &f.params;
-    let names: HashSet<&str> = ps.iter().map(|p| p.name.as_str()).collect();
-    let mut hidden: HashSet<&str> = HashSet::new();
-    for p in ps {
-        if let Some(l) = &p.len
-            && names.contains(l.as_str())
-        {
-            hidden.insert(l.as_str());
-        }
-    }
-    // the user data of each callback (a free callback shares the one before it)
-    let mut cb_ud: HashMap<&str, String> = HashMap::new();
-    let mut last_ud: Option<String> = None;
-    for (i, p) in ps.iter().enumerate() {
-        if p.ty.ptr != 0 || !matches!(kind(spec, &p.ty.base), Kind::Callback(_)) {
-            continue;
-        }
-        if is_free_callback(spec, &p.ty.base) && last_ud.is_some() {
-            continue;
-        }
-        let ud = ps[i + 1..].iter().find(|q| q.ty.base == "void" && q.ty.ptr == 1).ok_or("a callback without user data")?;
-        hidden.insert(ud.name.as_str());
-        cb_ud.insert(p.name.as_str(), ud.name.clone());
-        last_ud = Some(ud.name.clone());
-    }
+fn classify<'a>(spec: &'a Spec, f: &'a Func, method: bool) -> Result<Vec<It<'a>>, String> {
+    let m = Model::new(spec);
+    let args = m.args(f);
     let mut items = Vec::new();
-    for (i, p) in ps.iter().enumerate() {
+    for (i, a) in args.iter().enumerate() {
+        let p = a.p;
         if i == 0 && method {
             items.push(It::Self_);
             continue;
         }
-        if hidden.contains(p.name.as_str()) {
-            items.push(It::Hidden);
-            continue;
-        }
         let k = kind(spec, &p.ty.base);
-        let it = match p.dir {
-            Dir::In if p.ty.ptr == 1 && p.ty.base == "char" => It::StrIn { p, len: p.len.clone().ok_or("a string without len=")? },
-            Dir::In if p.ty.ptr == 1 && p.len.is_some() => {
+        let it = match a.shape {
+            // lengths, counts and user data: the glue fills them
+            Shape::Partner { .. } => It::Hidden,
+            Shape::StrIn { len } => It::StrIn { p, len: len.name.clone() },
+            Shape::ArrayIn { count, elem } => {
+                let k = kind_of(elem, &p.ty.base);
                 if !elem_ok(spec, &k) {
                     return Err(format!("an array of {}", p.ty.base));
                 }
-                It::ArrIn { p, len: p.len.clone().unwrap(), elem: k }
+                let len = match count {
+                    crate::model::Count::Param(c) => c.name.clone(),
+                    crate::model::Count::Fixed(n) => n.to_string(),
+                };
+                It::ArrIn { p, len, elem: k }
             }
-            Dir::In if p.ty.ptr == 1 => match &k {
-                Kind::Struct { c } if find_struct(spec, c).is_some_and(|s| struct_ok(spec, s)) => It::StructIn { p, c: c.clone() },
+            Shape::StructIn(s) if struct_ok(spec, s) => It::StructIn { p, c: s.name.clone() },
+            Shape::PtrIn | Shape::StructIn(_) => match &k {
                 Kind::Void => return Err(format!("{}: a void* is for native code", p.name)),
                 _ => return Err(format!("{}: a pointer to {} without len=", p.name, p.ty.base)),
             },
-            Dir::In if p.ty.ptr == 0 => match &k {
-                Kind::Callback(cb) => {
-                    if is_free_callback(spec, cb) && !cb_ud.contains_key(p.name.as_str()) {
-                        It::FreeCb { p }
-                    } else {
-                        cb_plan(spec, spec.callbacks().find(|c| &c.name == cb).unwrap()).map_err(|e| format!("callback {cb}: {e}"))?;
-                        It::Cb { p, cb: cb.clone(), ud: cb_ud[p.name.as_str()].clone() }
-                    }
-                }
-                k if k.is_scalar() => It::Scalar { p, k: k.clone() },
-                _ => return Err(format!("{}: {} cannot be passed", p.name, p.ty.base)),
-            },
-            Dir::Out if p.ty.ptr == 2 && p.ty.base == "char" => It::OutStr { p, len: p.len.clone().ok_or("a returned string without len=")? },
-            Dir::Out if p.ty.ptr == 2 && p.ty.base == "uint8_t" => It::OutBytes { p, len: p.len.clone().ok_or("returned bytes without len=")? },
-            Dir::Out if p.ty.ptr == 1 && p.len.is_some() => {
-                let l = p.len.clone().unwrap();
+            Shape::FreeCallback => It::FreeCb { p },
+            Shape::Callback { cb, user_data } => {
+                cb_plan(spec, cb).map_err(|e| format!("callback {}: {e}", cb.name))?;
+                It::Cb { p, cb: cb.name.clone(), ud: user_data.name.clone() }
+            }
+            Shape::Value(_) if matches!(k, Kind::Callback(_)) => return Err(format!("{}: a callback without user data", p.name)),
+            Shape::Value(_) if k.is_scalar() => It::Scalar { p, k },
+            Shape::Value(_) => return Err(format!("{}: {} cannot be passed", p.name, p.ty.base)),
+            Shape::StrOut { len } => It::OutStr { p, len: len.name.clone() },
+            Shape::BytesOut { len } if p.ty.base == "uint8_t" => It::OutBytes { p, len: len.name.clone() },
+            Shape::TwoCall { elem, count } | Shape::ArrayOut { elem, count: crate::model::Count::Param(count) } => {
+                let k = kind_of(elem, &p.ty.base);
                 if !elem_ok(spec, &k) {
                     return Err(format!("an array of {}", p.ty.base));
                 }
-                match ps.iter().find(|q| q.name == l).map(|q| q.dir) {
-                    Some(Dir::InOut) => It::OutVec { p, elem: k, count: l },
-                    Some(Dir::In) => It::OutSized { p, elem: k, count: l },
-                    _ => return Err(format!("{}: an out array with a fixed count", p.name)),
+                if count.dir == Dir::InOut {
+                    It::OutVec { p, elem: k, count: count.name.clone() }
+                } else {
+                    It::OutSized { p, elem: k, count: count.name.clone() }
                 }
             }
-            Dir::Out if p.ty.ptr == 1 => match &k {
+            Shape::ArrayOut { .. } => return Err(format!("{}: an out array with a fixed count", p.name)),
+            Shape::ValueOut(_) => match &k {
                 Kind::Struct { c } if find_struct(spec, c).is_some_and(|s| struct_ok(spec, s)) => It::OutVal { p, k: k.clone() },
                 k if k.is_scalar() => It::OutVal { p, k: k.clone() },
                 _ => return Err(format!("{}: {} cannot be returned", p.name, p.ty.c())),
@@ -846,7 +815,7 @@ fn bind_fn(spec: &Spec, f: &Func, used_callbacks: &mut Vec<String>) -> Result<Ve
         return Err(format!("returns {}", f.ret.c()));
     }
     let name = match &owner {
-        Some((h, _)) => member_name(spec, Some(h), f, &common_prefix(spec, h)),
+        Some((h, _)) => member_name(&Model::new(spec), Some(h), f, &common_prefix(spec, h)),
         None => method_name(f, "rf"),
     };
     let has_opt = items.iter().any(|i| matches!(i, It::StructIn { p, .. } if p.optional));
@@ -899,7 +868,7 @@ fn render(
             return Err("a returned value and out parameters".into());
         }
         Ret::Value(kind(spec, &f.ret.base))
-    } else if returns_result && f.doc.contains("RF_EMPTY") {
+    } else if f.empty {
         match outs.as_slice() {
             [o] if matches!(items[*o], It::OutStr { .. } | It::OutVal { k: Kind::U64 { .. }, .. }) => Ret::Out(*o),
             _ => Ret::Bool,
@@ -2095,8 +2064,11 @@ mod tests {
             "functions with no AngelScript binding (bind them by a rule in emit_angelscript.rs, or add them to SKIP with a reason):\n{}",
             missing.join("\n")
         );
-        assert_eq!(out.bound.len() + SKIP.len(), names.len());
-        eprintln!("angelscript: {} functions bound, {} skipped", out.bound.len(), SKIP.len());
+        for (n, why) in &out.ruled {
+            assert!(!SKIP.iter().any(|(s, _)| s == n), "{n} is in SKIP and left out by a rule ({why})");
+        }
+        assert_eq!(out.bound.len() + SKIP.len() + out.ruled.len(), names.len());
+        eprintln!("angelscript: {} functions bound, {} skipped, {} left out by their marks", out.bound.len(), SKIP.len(), out.ruled.len());
     }
 
     /// A function with `feature=` is registered only when rfGetFeatures

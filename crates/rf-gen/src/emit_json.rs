@@ -22,6 +22,10 @@ fn q(s: &str) -> String {
     o
 }
 
+fn opt(s: Option<&str>) -> String {
+    s.map_or("null".to_string(), q)
+}
+
 fn list(items: Vec<String>, indent: &str) -> String {
     if items.is_empty() {
         return "[]".into();
@@ -38,10 +42,13 @@ pub fn schema(spec: &Spec) -> String {
             Item::Typedef { name, ty, doc } => {
                 format!("{{\"kind\": \"typedef\", \"name\": {}, \"type\": {}, \"doc\": {}}}", q(name), q(&ty.c()), q(doc))
             }
-            Item::Handle(crate::spec::Handle { name, dispatchable, doc, .. }) => format!(
-                "{{\"kind\": \"handle\", \"name\": {}, \"dispatchable\": {dispatchable}, \"doc\": {}}}",
-                q(name),
-                q(doc)
+            Item::Handle(h) => format!(
+                "{{\"kind\": \"handle\", \"name\": {}, \"dispatchable\": {}, \"own\": {}, \"destroy\": {}, \"doc\": {}}}",
+                q(&h.name),
+                h.dispatchable,
+                q(h.own.name()),
+                opt(h.destroy.as_deref()),
+                q(&h.doc)
             ),
             Item::Enum(e) => {
                 let vals: Vec<String> = e
@@ -64,11 +71,12 @@ pub fn schema(spec: &Spec) -> String {
                     .iter()
                     .map(|f| {
                         format!(
-                            "{{\"name\": {}, \"type\": {}, \"array\": {}, \"len\": {}, \"doc\": {}}}",
+                            "{{\"name\": {}, \"type\": {}, \"array\": {}, \"len\": {}, \"nullable\": {}, \"doc\": {}}}",
                             q(&f.name),
                             q(&f.ty.c()),
                             f.array.map(|n| n.to_string()).unwrap_or("null".into()),
                             f.len.as_deref().map(q).unwrap_or("null".into()),
+                            f.nullable,
                             q(&f.doc)
                         )
                     })
@@ -92,29 +100,53 @@ pub fn schema(spec: &Spec) -> String {
                             Dir::InOut => "inout",
                         };
                         format!(
-                            "{{\"name\": {}, \"type\": {}, \"dir\": {}, \"len\": {}, \"optional\": {}, \"doc\": {}}}",
+                            "{{\"name\": {}, \"type\": {}, \"dir\": {}, \"len\": {}, \"optional\": {}, \"nullable\": {}, \"life\": {}, \"destroy\": {}, \"doc\": {}}}",
                             q(&p.name),
                             q(&p.ty.c()),
                             q(dir),
                             p.len.as_deref().map(q).unwrap_or("null".into()),
                             p.optional,
+                            p.nullable,
+                            opt(p.life.map(|l| l.name())),
+                            opt(p.destroy.as_deref()),
                             q(&p.doc)
                         )
                     })
                     .collect();
                 if matches!(item, Item::Callback(_)) {
-                    format!("{{\"kind\": \"callback\", \"name\": {}, \"returns\": {}, \"doc\": {}, \"params\": {}}}", q(&f.name), q(&f.ret.c()), q(&f.doc), list(params, "    "))
+                    format!(
+                        "{{\"kind\": \"callback\", \"name\": {}, \"returns\": {}, \"returnsNullable\": {}, \"thread\": {}, \"reenter\": {}, \"doc\": {}, \"params\": {}}}",
+                        q(&f.name),
+                        q(&f.ret.c()),
+                        f.ret_nullable.unwrap_or(false),
+                        q(&f.thread),
+                        opt(f.reenter.map(|r| r.name())),
+                        q(&f.doc),
+                        list(params, "    ")
+                    )
                 } else {
-                format!(
-                    "{{\"kind\": \"function\", \"name\": {}, \"returns\": {}, \"thread\": {}, \"read\": {}, \"feature\": {}, \"doc\": {}, \"params\": {}}}",
-                    q(&f.name),
-                    q(&f.ret.c()),
-                    q(&f.thread),
-                    f.read,
-                    f.feature.as_deref().map_or("null".to_string(), q),
-                    q(&f.doc),
-                    list(params, "    ")
-                )
+                    let asyncop = f.asyncop.as_ref().map_or("null".to_string(), |a| {
+                        format!(
+                            "{{\"channel\": {}, \"done\": {}, \"fail\": {}, \"keyParam\": {}, \"keyField\": {}}}",
+                            q(a.channel.name()),
+                            opt(a.done.as_deref()),
+                            opt(a.fail.as_deref()),
+                            q(&a.key_param),
+                            q(&a.key_field)
+                        )
+                    });
+                    format!(
+                        "{{\"kind\": \"function\", \"name\": {}, \"returns\": {}, \"returnsNullable\": {}, \"thread\": {}, \"read\": {}, \"empty\": {}, \"async\": {asyncop}, \"feature\": {}, \"doc\": {}, \"params\": {}}}",
+                        q(&f.name),
+                        q(&f.ret.c()),
+                        f.ret_nullable.unwrap_or(false),
+                        q(&f.thread),
+                        f.read,
+                        f.empty,
+                        f.feature.as_deref().map_or("null".to_string(), q),
+                        q(&f.doc),
+                        list(params, "    ")
+                    )
                 }
             }
             Item::Type(t) => {

@@ -34,7 +34,8 @@
 //!   becomes a returned `[UInt8]` (empty when the function gave none);
 //! - a function that does not fit the rules is left out: call the C function.
 
-use crate::spec::{CType, Dir, Field, Func, Item, Param, Spec, Struct};
+use crate::model::{FieldShape, Model, Shape, Ty};
+use crate::spec::{CType, Channel, Dir, Func, Own, Spec, Struct};
 use std::fmt::Write;
 
 const KEYWORDS: &[&str] = &[
@@ -93,25 +94,12 @@ fn shared_prefix(names: &[&str]) -> usize {
 }
 
 /// The Swift type of a C type as Swift imports it from the header.
-fn imported(t: &CType, spec: &Spec) -> Option<String> {
-    let base = match t.base.as_str() {
-        "void" => "Void",
-        "char" => "CChar",
-        "float" => "Float",
-        "double" => "Double",
-        "size_t" => "Int",
-        "int8_t" => "Int8",
-        "uint8_t" => "UInt8",
-        "int16_t" => "Int16",
-        "uint16_t" => "UInt16",
-        "int32_t" => "Int32",
-        "uint32_t" => "UInt32",
-        "int64_t" => "Int64",
-        "uint64_t" => "UInt64",
-        other => other,
-    }
-    .to_string();
-    let dispatchable = spec.items.iter().any(|i| matches!(i, Item::Handle(crate::spec::Handle { name, dispatchable: true, .. }) if *name == t.base));
+fn imported(t: &CType, m: &Model) -> Option<String> {
+    let base = match m.ty(&t.base) {
+        Ty::Prim(p) => p.swift.to_string(),
+        _ => t.base.clone(),
+    };
+    let dispatchable = m.dispatchable(&t.base);
     Some(match (t.ptr, t.base.as_str()) {
         (0, "void") => return None,
         (0, _) if dispatchable => "OpaquePointer?".into(),
@@ -123,25 +111,12 @@ fn imported(t: &CType, spec: &Spec) -> Option<String> {
     })
 }
 
-fn is_enum(spec: &Spec, n: &str) -> bool {
-    spec.enums().any(|e| e.name == n && !e.is_flags)
+fn is_enum(m: &Model, n: &str) -> bool {
+    matches!(m.ty(n), Ty::Enum(_))
 }
 
-fn is_struct(spec: &Spec, n: &str) -> bool {
-    spec.structs().any(|s| s.name == n)
-}
-
-fn stype_of(spec: &Spec, n: &str) -> Option<String> {
-    spec.structs().find(|s| s.name == n).and_then(|s| s.stype.clone())
-}
-
-/// True when field `i` is a string: `const char* x` followed by `size_t xLength`.
-fn string_field(fields: &[Field], i: usize) -> bool {
-    let f = &fields[i];
-    f.ty.base == "char"
-        && f.ty.ptr == 1
-        && f.array.is_none()
-        && fields.get(i + 1).is_some_and(|n| n.name == format!("{}Length", f.name) && n.ty.base == "size_t" && n.ty.ptr == 0)
+fn stype_of(m: &Model, n: &str) -> Option<String> {
+    m.struct_(n).and_then(|s| s.stype.clone())
 }
 
 /// One field of a Swift struct: its name, type, default, and the lines
@@ -159,9 +134,11 @@ struct SwiftField {
 /// The Swift struct of a C struct with an sType or a string, when every
 /// field fits the rules; with the fields (sType left out: the wrapper sets
 /// it).
-fn swift_struct(spec: &Spec, s: &Struct) -> Option<(String, Vec<SwiftField>)> {
+fn swift_struct(m: &Model, s: &Struct) -> Option<(String, Vec<SwiftField>)> {
+    let shapes = m.fields(s);
+    let string_field = |i: usize| matches!(shapes[i], FieldShape::Str { .. });
     // plain structs (RfRect) stay C structs: their own init is as good
-    if s.stype.is_none() && !(0..s.fields.len()).any(|i| string_field(&s.fields, i)) {
+    if s.stype.is_none() && !(0..s.fields.len()).any(string_field) {
         return None;
     }
     let mut out = Vec::new();
@@ -178,7 +155,24 @@ fn swift_struct(spec: &Spec, s: &Struct) -> Option<(String, Vec<SwiftField>)> {
             i += 1;
             continue;
         }
-        if string_field(&s.fields, i) {
+        if string_field(i) && f.nullable {
+            // NULL means none: nil
+            out.push(SwiftField {
+                name: name.clone(),
+                ty: "String?".into(),
+                default: "nil".into(),
+                doc,
+                copy: vec![
+                    format!("let $K{raw}_ = $V.{name}.map {{ copyString($0) }}"),
+                    format!("defer {{ $K{raw}_?.0.deallocate() }}"),
+                    format!("$C.{raw} = $K{raw}_.map {{ UnsafePointer($0.0) }}"),
+                    format!("$C.{raw}Length = $K{raw}_?.1 ?? 0"),
+                ],
+            });
+            i += 2;
+            continue;
+        }
+        if string_field(i) {
             out.push(SwiftField {
                 name: name.clone(),
                 ty: "String".into(),
@@ -199,18 +193,18 @@ fn swift_struct(spec: &Spec, s: &Struct) -> Option<(String, Vec<SwiftField>)> {
             ("Bool".to_string(), "false".to_string(), format!("$V.{name} ? 1 : 0"))
         } else if t.ptr == 0 && t.base == "RfNode" {
             ("Node".into(), "Node.null".into(), format!("$V.{name}.handle"))
-        } else if t.ptr == 0 && is_enum(spec, &t.base) {
-            let e = spec.enums().find(|e| e.name == t.base)?;
+        } else if t.ptr == 0 && is_enum(m, &t.base) {
+            let Ty::Enum(e) = m.ty(&t.base) else { return None };
             let (n, _, _) = e.values.iter().find(|(_, v, _)| *v == 0)?;
             let names: Vec<&str> = e.values.iter().map(|(n, _, _)| n.as_str()).collect();
             let case = ident(&camel(&n[shared_prefix(&names)..]));
             (enum_name(&t.base), format!(".{case}"), format!("$V.{name}.c"))
-        } else if t.ptr == 0 && spec.enums().any(|e| e.name == t.base && e.is_flags) {
+        } else if t.ptr == 0 && matches!(m.ty(&t.base), Ty::Flags(_)) {
             (enum_name(&t.base), "[]".into(), format!("$V.{name}.rawValue"))
         } else if t.ptr == 1 && t.base == "void" && t.is_const {
             ("UnsafeRawPointer?".into(), "nil".into(), format!("$V.{name}"))
-        } else if t.ptr == 0 && !spec.callbacks().any(|c| c.name == t.base) && !is_struct(spec, &t.base) {
-            let ty = imported(t, spec)?;
+        } else if t.ptr == 0 && !matches!(m.ty(&t.base), Ty::Callback(_) | Ty::Struct(_)) {
+            let ty = imported(t, m)?;
             let default = if ty.ends_with('?') { "nil" } else { "0" };
             (ty, default.to_string(), format!("$V.{name}"))
         } else {
@@ -223,10 +217,10 @@ fn swift_struct(spec: &Spec, s: &Struct) -> Option<(String, Vec<SwiftField>)> {
 }
 
 /// The Swift structs of the C structs that functions take by pointer.
-fn emit_structs(o: &mut String, spec: &Spec) {
-    for s in spec.structs() {
-        let taken = spec.funcs().any(|f| f.params.iter().any(|p| p.dir == Dir::In && p.ty.base == s.name && p.ty.ptr == 1 && p.ty.is_const && p.len.is_none()));
-        let Some((name, fields)) = taken.then(|| swift_struct(spec, s)).flatten() else { continue };
+fn emit_structs(o: &mut String, m: &Model) {
+    for s in m.spec.structs() {
+        let taken = m.spec.funcs().any(|f| f.params.iter().any(|p| p.dir == Dir::In && p.ty.base == s.name && p.ty.ptr == 1 && p.ty.is_const && p.len.is_none()));
+        let Some((name, fields)) = taken.then(|| swift_struct(m, s)).flatten() else { continue };
         let _ = writeln!(o, "/// {} (the Swift form of {}: sType is set by the functions that take it)\npublic struct {name} {{", s.doc.replace('\n', " "), s.name);
         for f in &fields {
             if !f.doc.is_empty() {
@@ -261,57 +255,48 @@ struct Arg {
 }
 
 /// The wrapper of a function by the rules, or None when it does not fit.
-fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
-    let ps: &[Param] = &f.params[skip_first as usize..];
+fn wrap(m: &Model, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
+    let all = m.args(f);
+    let ps = &all[skip_first as usize..];
     let mut args = Vec::new();
     let mut i = 0;
-    let count_of = |name: &str| ps.iter().find(|p| p.name == name);
-    let mut counts_used: Vec<String> = Vec::new();
     // in arrays: count name -> the array argument
     let mut arrays: Vec<(String, String)> = Vec::new();
     while i < ps.len() {
-        let p = &ps[i];
-        let next = ps.get(i + 1);
+        let (p, shape) = (ps[i].p, ps[i].shape);
+        let next = ps.get(i + 1).map(|a| a.p);
         let name = ident(&p.name);
         let local = format!("{}_", p.name);
         let mut a = Arg::default();
-        if counts_used.contains(&p.name) {
-            i += 1;
-            continue;
-        }
-        // string in
-        if p.dir == Dir::In && p.ty.base == "char" && p.ty.ptr == 1 && p.len.as_deref().is_some_and(|l| next.is_some_and(|n| n.name == l)) {
-            a.decl = Some(format!("_ {name}: String"));
-            a.pre.push(format!("let {local} = Array({name}.utf8CString)"));
-            a.pass = vec![local.clone(), format!("{local}.count - 1")];
-            args.push(a);
-            i += 2;
-            continue;
-        }
-        // array in with its count
-        if p.dir == Dir::In && p.ty.ptr == 1 && p.ty.is_const && p.ty.base != "void" && p.ty.base != "char" {
-            if let Some(l) = &p.len {
-                let c = count_of(l)?;
-                let elem = imported(&CType { is_const: false, base: p.ty.base.clone(), ptr: 0 }, spec)?;
-                a.decl = Some(format!("_ {name}: [{elem}]"));
-                let n = if c.ty.base == "size_t" { format!("{name}.count") } else { format!("{}(truncatingIfNeeded: {name}.count)", imported(&c.ty, spec)?) };
-                // the count goes where its parameter is
-                a.pass = vec![name.clone()];
-                counts_used.push(l.clone());
-                arrays.push((l.clone(), name.clone()));
+        match shape {
+            // string in
+            Shape::StrIn { .. } => {
+                a.decl = Some(format!("_ {name}: String"));
+                a.pre.push(format!("let {local} = Array({name}.utf8CString)"));
+                a.pass = vec![local.clone(), format!("{local}.count - 1")];
                 args.push(a);
-                // put the count argument in place
-                args.push(Arg { pass: vec![n], ..Default::default() });
-                i += 1;
-                // the count must follow the array right away
-                if next.map(|x| &x.name) != Some(l) {
-                    return None;
-                }
-                i += 1;
+                i += 2;
                 continue;
             }
-            if let Some(s) = spec.structs().find(|s| s.name == p.ty.base) {
-                match swift_struct(spec, s) {
+            // array in with its count, right after it
+            Shape::ArrayIn { count, .. } if p.ty.is_const && p.ty.base != "void" => {
+                let crate::model::Count::Param(c) = count else { return None };
+                let elem = imported(&CType { is_const: false, base: p.ty.base.clone(), ptr: 0 }, m)?;
+                a.decl = Some(format!("_ {name}: [{elem}]"));
+                let n = if c.ty.base == "size_t" { format!("{name}.count") } else { format!("{}(truncatingIfNeeded: {name}.count)", imported(&c.ty, m)?) };
+                a.pass = vec![name.clone()];
+                arrays.push((c.name.clone(), name.clone()));
+                args.push(a);
+                // the count argument in its place
+                args.push(Arg { pass: vec![n], ..Default::default() });
+                if next.map(|x| &x.name) != Some(&c.name) {
+                    return None;
+                }
+                i += 2;
+                continue;
+            }
+            Shape::StructIn(s) if p.ty.is_const => {
+                match swift_struct(m, s) {
                     // the Swift struct, copied into the C struct for the call
                     Some((swift, fields)) => {
                         a.decl = Some(format!("_ {name}: {swift}"));
@@ -335,59 +320,59 @@ fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
                 i += 1;
                 continue;
             }
-            return None;
-        }
-        // string out
-        if p.dir == Dir::Out && p.ty.base == "char" && p.ty.ptr == 2 && next.is_some_and(|n| n.dir == Dir::Out && n.ty.base == "size_t" && n.ty.ptr == 1) {
-            a.pre.push(format!("var {local}: UnsafePointer<CChar>? = nil"));
-            a.pre.push(format!("var {local}n = 0"));
-            a.pass = vec![format!("&{local}"), format!("&{local}n")];
-            a.ret = Some(("String".into(), format!("String(decoding: UnsafeRawBufferPointer(start: {local}, count: {local}n), as: UTF8.self)")));
-            args.push(a);
-            i += 2;
-            continue;
-        }
-        // optional byte array out: returned as an array
-        if p.dir == Dir::Out
-            && p.optional
-            && p.ty.ptr == 2
-            && p.ty.base == "uint8_t"
-            && next.is_some_and(|n| n.dir == Dir::Out && n.ty.base == "size_t" && n.ty.ptr == 1 && p.len.as_deref() == Some(n.name.as_str()))
-        {
-            a.pre.push(format!("var {local}: UnsafePointer<UInt8>? = nil"));
-            a.pre.push(format!("var {local}n = 0"));
-            a.pass = vec![format!("&{local}"), format!("&{local}n")];
-            a.ret = Some(("[UInt8]".into(), format!("{local} == nil ? [] : Array(UnsafeBufferPointer(start: {local}, count: {local}n))")));
-            args.push(a);
-            i += 2;
-            continue;
-        }
-        // the two-call idiom
-        if p.dir == Dir::InOut && p.ty.ptr == 1 && p.ty.base == "uint32_t" && next.is_some_and(|n| n.dir == Dir::Out && n.len.as_deref() == Some(p.name.as_str())) {
-            let n = next.unwrap();
-            let raw = imported(&CType { is_const: false, base: n.ty.base.clone(), ptr: 0 }, spec)?;
-            a.pre.push(format!("var {local}: UInt32 = 0"));
-            a.first_pass = Some(vec![format!("&{local}"), "nil".into()]);
-            a.pass = vec![format!("&{local}"), "&buf__".into()];
-            a.pre.push(String::new()); // the first call goes here (see emit)
-            let init = format!("{raw}()");
-            a.post.push(format!("var buf__ = [{raw}](repeating: {init}, count: Int({local}))"));
-            let ret = if n.ty.base == "RfNode" { ("[Node]".to_string(), format!("buf__.prefix(Int({local})).map {{ Node($0) }}")) } else { (format!("[{raw}]"), format!("Array(buf__.prefix(Int({local})))")) };
-            a.ret = Some(ret);
-            args.push(a);
-            i += 2;
-            continue;
-        }
-        // an out array sized by an in array's count
-        if let Some(l) = p.len.as_ref().filter(|_| p.dir == Dir::Out && p.ty.ptr == 1) {
-            let arr = arrays.iter().find(|(c, _)| c == l)?.1.clone();
-            let raw = imported(&CType { is_const: false, base: p.ty.base.clone(), ptr: 0 }, spec)?;
-            a.pre.push(format!("var {local} = [{raw}](repeating: {raw}(), count: {arr}.count)"));
-            a.pass = vec![format!("&{local}")];
-            a.ret = Some(if p.ty.base == "RfNode" { ("[Node]".into(), format!("{local}.map {{ Node($0) }}")) } else { (format!("[{raw}]"), local.clone()) });
-            args.push(a);
-            i += 1;
-            continue;
+            Shape::ArrayIn { .. } | Shape::PtrIn if p.ty.is_const && p.ty.base != "void" => return None,
+            // string out
+            Shape::StrOut { .. } => {
+                a.pre.push(format!("var {local}: UnsafePointer<CChar>? = nil"));
+                a.pre.push(format!("var {local}n = 0"));
+                a.pass = vec![format!("&{local}"), format!("&{local}n")];
+                a.ret = Some(("String".into(), format!("String(decoding: UnsafeRawBufferPointer(start: {local}, count: {local}n), as: UTF8.self)")));
+                args.push(a);
+                i += 2;
+                continue;
+            }
+            // optional byte array out: returned as an array
+            Shape::BytesOut { .. } if p.optional && p.ty.base == "uint8_t" => {
+                a.pre.push(format!("var {local}: UnsafePointer<UInt8>? = nil"));
+                a.pre.push(format!("var {local}n = 0"));
+                a.pass = vec![format!("&{local}"), format!("&{local}n")];
+                a.ret = Some(("[UInt8]".into(), format!("{local} == nil ? [] : Array(UnsafeBufferPointer(start: {local}, count: {local}n))")));
+                args.push(a);
+                i += 2;
+                continue;
+            }
+            // the two-call idiom: the count, then its array
+            Shape::Partner { of } if matches!(all[of].shape, Shape::TwoCall { .. }) => {
+                if p.ty.base != "uint32_t" {
+                    return None;
+                }
+                let n = all[of].p;
+                let raw = imported(&CType { is_const: false, base: n.ty.base.clone(), ptr: 0 }, m)?;
+                a.pre.push(format!("var {local}: UInt32 = 0"));
+                a.first_pass = Some(vec![format!("&{local}"), "nil".into()]);
+                a.pass = vec![format!("&{local}"), "&buf__".into()];
+                a.pre.push(String::new()); // the first call goes here (see emit)
+                let init = format!("{raw}()");
+                a.post.push(format!("var buf__ = [{raw}](repeating: {init}, count: Int({local}))"));
+                let ret = if n.ty.base == "RfNode" { ("[Node]".to_string(), format!("buf__.prefix(Int({local})).map {{ Node($0) }}")) } else { (format!("[{raw}]"), format!("Array(buf__.prefix(Int({local})))")) };
+                a.ret = Some(ret);
+                args.push(a);
+                i += 2;
+                continue;
+            }
+            // an out array sized by an in array's count
+            Shape::ArrayOut { count, .. } => {
+                let crate::model::Count::Param(c) = count else { return None };
+                let arr = arrays.iter().find(|(n, _)| *n == c.name)?.1.clone();
+                let raw = imported(&CType { is_const: false, base: p.ty.base.clone(), ptr: 0 }, m)?;
+                a.pre.push(format!("var {local} = [{raw}](repeating: {raw}(), count: {arr}.count)"));
+                a.pass = vec![format!("&{local}")];
+                a.ret = Some(if p.ty.base == "RfNode" { ("[Node]".into(), format!("{local}.map {{ Node($0) }}")) } else { (format!("[{raw}]"), local.clone()) });
+                args.push(a);
+                i += 1;
+                continue;
+            }
+            _ => {}
         }
         // one out value
         if p.dir == Dir::Out && !p.optional {
@@ -402,25 +387,30 @@ fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
             if p.ty.ptr != 1 {
                 return None;
             }
-            let raw = imported(&CType { is_const: false, base: p.ty.base.clone(), ptr: 0 }, spec)?;
+            let raw = imported(&CType { is_const: false, base: p.ty.base.clone(), ptr: 0 }, m)?;
             if raw.ends_with('?') {
                 return None; // handles of callbacks (rfWidgetLayoutText): use the C function
             }
             // a C enum comes into Swift without an empty init: start at 0
-            let init = if is_enum(spec, &p.ty.base) { format!("{raw}(rawValue: 0)") } else { format!("{raw}()") };
+            let init = if is_enum(m, &p.ty.base) { format!("{raw}(rawValue: 0)") } else { format!("{raw}()") };
             a.pre.push(format!("var {local} = {init}"));
-            if let Some(st) = stype_of(spec, &p.ty.base) {
+            if let Some(st) = stype_of(m, &p.ty.base) {
                 a.pre.push(format!("{local}.sType = {st}"));
             }
             a.pass = vec![format!("&{local}")];
-            a.ret = Some(if p.ty.base == "RfNode" { ("Node".into(), format!("Node({local})")) } else { (raw, local.clone()) });
+            a.ret = Some(match owned_id(m, &p.ty.base) {
+                // a u64 handle the caller owns: its class frees it
+                Some(class) if p.destroy.is_some() && skip_first && m.receiver(f).is_some_and(|h| h.name == "RfContext") => (class.clone(), format!("{class}({local}, context: self)")),
+                _ if p.ty.base == "RfNode" => ("Node".into(), format!("Node({local})")),
+                _ => (raw, local.clone()),
+            });
             args.push(a);
             i += 1;
             continue;
         }
         // a callback with its user data: a closure
-        if p.dir == Dir::In && p.ty.ptr == 0 && spec.callbacks().any(|c| c.name == p.ty.base) && next.is_some_and(|n| n.ty.base == "void" && n.ty.ptr == 1) {
-            let cb = spec.callbacks().find(|c| c.name == p.ty.base).unwrap();
+        if p.dir == Dir::In && p.ty.ptr == 0 && m.callback(&p.ty.base).is_some() && next.is_some_and(|n| n.ty.base == "void" && n.ty.ptr == 1) {
+            let cb = m.callback(&p.ty.base).unwrap();
             if cb.params.first().is_none_or(|u| u.ty.base != "void" || u.ty.ptr != 1) {
                 return None;
             }
@@ -449,12 +439,12 @@ fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
         if p.ty.base == "RfNode" && p.ty.ptr == 0 {
             a.decl = Some(format!("_ {name}: Node"));
             a.pass = vec![format!("{name}.handle")];
-        } else if p.ty.ptr == 0 && is_enum(spec, &p.ty.base) {
+        } else if p.ty.ptr == 0 && is_enum(m, &p.ty.base) {
             a.decl = Some(format!("_ {name}: {}", enum_name(&p.ty.base)));
             a.pass = vec![format!("{name}.c")];
         } else {
-            let t = imported(&p.ty, spec)?;
-            if spec.callbacks().any(|c| c.name == p.ty.base) || (p.ty.ptr == 1 && p.ty.base != "void") {
+            let t = imported(&p.ty, m)?;
+            if m.callback(&p.ty.base).is_some() || (p.ty.ptr == 1 && p.ty.base != "void") {
                 return None;
             }
             a.decl = Some(format!("_ {name}: {t}"));
@@ -469,40 +459,61 @@ fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
     Some(args)
 }
 
+/// The Swift class of a u64 handle the caller owns, freed with the context
+/// (`RfOwner` -> `Owner`).
+fn owned_id(m: &Model, ty: &str) -> Option<String> {
+    let h = m.handle(ty).filter(|h| !h.dispatchable && h.own == Own::Caller)?;
+    let destroy = m.spec.func(h.destroy.as_deref()?)?;
+    (destroy.params.len() == 2 && destroy.params[0].ty.base == "RfContext").then(|| h.name.strip_prefix("Rf").unwrap_or(&h.name).to_string())
+}
+
 fn handler_name(callback: &str) -> String {
     let n = callback.strip_prefix("Rf").unwrap_or(callback);
     format!("{}Handler", n.strip_suffix("Fn").unwrap_or(n))
 }
 
 /// One wrapper function. `ctx`: the context argument (or None for free functions).
-fn emit_fn(o: &mut String, spec: &Spec, f: &Func, ctx: Option<&str>, lead: &str) -> bool {
-    emit_method(o, spec, f, ctx, lead, None)
+fn emit_fn(o: &mut String, m: &Model, f: &Func, ctx: Option<&str>, lead: &str) -> bool {
+    emit_method(o, m, f, ctx, lead, None)
+}
+
+/// The Swift name of a function: without `rf` and, for a method of a class
+/// that owns its handle, without the class name (`rfSetWindowTitle` ->
+/// `window.setTitle`).
+fn swift_name(f: &Func, class: Option<&str>) -> String {
+    let n = f.name.strip_prefix("rf").unwrap_or(&f.name);
+    let short = class.map(|c| n.replacen(c, "", 1)).filter(|s| !s.is_empty());
+    let n = short.as_deref().unwrap_or(n);
+    let mut c = n.chars();
+    ident(&(c.next().map(|x| x.to_ascii_lowercase().to_string()).unwrap_or_default() + c.as_str()))
+}
+
+/// The channel whose events `f` takes (rfNextAction, rfNextAppEvent): its
+/// wrapper gives each event to the calls that wait for one.
+fn takes_events(f: &Func) -> Option<Channel> {
+    [Channel::AppEvent, Channel::Action].into_iter().find(|c| c.take_fn() == f.name)
 }
 
 /// [`emit_fn`] for a method of a class that owns its handle: the method
 /// name drops the class name (`rfSetWindowTitle` -> `window.setTitle`).
-fn emit_method(o: &mut String, spec: &Spec, f: &Func, ctx: Option<&str>, lead: &str, class: Option<&str>) -> bool {
-    let Some(args) = wrap(spec, f, ctx.is_some()) else {
+fn emit_method(o: &mut String, m: &Model, f: &Func, ctx: Option<&str>, lead: &str, class: Option<&str>) -> bool {
+    let Some(args) = wrap(m, f, ctx.is_some()) else {
         let _ = writeln!(o, "{lead}// {}: not wrapped by the rules, call the C function.", f.name);
         return false;
     };
     let returns_result = f.ret.base == "RfResult" && f.ret.ptr == 0;
-    let plain_ret = if returns_result || f.ret.is_void() { None } else { imported(&f.ret, spec) };
-    let callback_ret = spec.callbacks().any(|c| c.name == f.ret.base);
+    let plain_ret = if returns_result || f.ret.is_void() { None } else { imported(&f.ret, m) };
+    let callback_ret = m.callback(&f.ret.base).is_some();
     let ret_without_result = !returns_result && args.iter().any(|a| a.ret.is_some());
     if ret_without_result || callback_ret || (!returns_result && !f.ret.is_void() && plain_ret.as_deref().is_none_or(|t| t.ends_with('?'))) {
         let _ = writeln!(o, "{lead}// {}: not wrapped by the rules, call the C function.", f.name);
         return false;
     }
-    let name = {
-        let n = f.name.strip_prefix("rf").unwrap_or(&f.name);
-        let short = class.map(|c| n.replacen(c, "", 1)).filter(|s| !s.is_empty());
-        let n = short.as_deref().unwrap_or(n);
-        let mut c = n.chars();
-        ident(&(c.next().map(|x| x.to_ascii_lowercase().to_string()).unwrap_or_default() + c.as_str()))
-    };
+    let name = swift_name(f, class);
     let decls: Vec<String> = args.iter().filter_map(|a| a.decl.clone()).collect();
-    let ret = args.iter().find_map(|a| a.ret.clone());
+    // nothing to give back (RF_EMPTY): a struct comes back as nil
+    let optional = f.empty && args.iter().any(|a| a.ret.is_some()) && f.params.iter().any(|p| p.dir == Dir::Out && p.len.is_none() && m.struct_(&p.ty.base).is_some());
+    let ret = args.iter().find_map(|a| a.ret.clone()).map(|(t, v)| if optional { (format!("{t}?"), v) } else { (t, v) });
     let mut c_args: Vec<String> = ctx.map(|c| vec![c.to_string()]).unwrap_or_default();
     let mut first_args = c_args.clone();
     for a in &args {
@@ -558,6 +569,13 @@ fn emit_method(o: &mut String, spec: &Spec, f: &Func, ctx: Option<&str>, lead: &
         }
     }
     match (&ret, plain_ret.is_some(), returns_result) {
+        (Some((_, v)), _, _) if optional => {
+            let _ = writeln!(o, "{body}if res__ == Int32(RF_EMPTY.rawValue) {{ return nil }}");
+            if let Some(c) = takes_events(f) {
+                let _ = writeln!(o, "{body}{}.feed({v})", pending_of(c, class));
+            }
+            let _ = writeln!(o, "{body}return {v}");
+        }
         (Some((_, v)), _, _) => {
             let _ = writeln!(o, "{body}_ = res__");
             let _ = writeln!(o, "{body}return {v}");
@@ -571,10 +589,61 @@ fn emit_method(o: &mut String, spec: &Spec, f: &Func, ctx: Option<&str>, lead: &
         _ => {}
     }
     let _ = writeln!(o, "{lead}}}\n");
+    if let Some(a) = f.asyncop.as_ref().filter(|a| a.done.is_some()) {
+        emit_async(o, m, f, a, &name, &args, class, lead);
+    }
     true
 }
 
+/// Where the calls that wait for events of a channel are kept, from inside
+/// the class `class` (None: Context).
+fn pending_of(c: Channel, class: Option<&str>) -> &'static str {
+    match (c, class) {
+        (Channel::AppEvent, Some("Window")) => "app.pending",
+        _ => "pending",
+    }
+}
+
+/// `nameAsync(...) async throws -> XAnswer`: the sync wrapper, then a wait
+/// for the event that answers it.
+#[allow(clippy::too_many_arguments)]
+fn emit_async(o: &mut String, m: &Model, f: &Func, a: &crate::spec::Async, name: &str, args: &[Arg], class: Option<&str>, lead: &str) {
+    // app events are read by App, actions by Context
+    let fits = match a.channel {
+        Channel::AppEvent => matches!(class, Some("App" | "Window")),
+        Channel::Action => class.is_none() && m.receiver(f).is_some_and(|h| h.name == "RfContext"),
+    };
+    if !fits {
+        return;
+    }
+    let (event, field, _) = a.channel.event_struct();
+    let answer = format!("{}Answer", event.strip_prefix("Rf").unwrap_or(event));
+    let decls: Vec<String> = args.iter().filter_map(|x| x.decl.clone()).collect();
+    let forward: Vec<String> = decls.iter().map(|d| d.split(':').next().unwrap_or("").trim_start_matches("_ ").to_string()).collect();
+    let key_arg = m.args(f).into_iter().find(|x| x.p.name == a.key_param).expect("checked by the spec");
+    let key = if key_arg.index == 0 {
+        "keyBytes(handle)".to_string()
+    } else if key_arg.p.dir == Dir::Out {
+        "keyBytes(r)".to_string()
+    } else {
+        format!("keyBytes({})", ident(&a.key_param))
+    };
+    let counted = m.struct_(event).is_some_and(|s| s.fields.iter().any(|x| x.name == format!("{}Length", a.key_field)));
+    let kf = &a.key_field;
+    let event_key = if counted { format!("keyBytes(String(decoding: UnsafeRawBufferPointer(start: $0.{kf}, count: $0.{kf}Length), as: UTF8.self))") } else { format!("keyBytes($0.{kf})") };
+    let value = |v: &str| format!("Int32(truncatingIfNeeded: {v}.rawValue)");
+    let done = value(a.done.as_deref().unwrap_or_default());
+    let fail = a.fail.as_deref().map_or("-1".to_string(), value);
+    let _ = writeln!(o, "{lead}/// {} Waits for the {} event that answers it ({}.{field}).", f.doc.replace('\n', " "), a.done.as_deref().unwrap_or_default(), event);
+    let _ = writeln!(o, "{lead}@available(macOS 10.15, iOS 13.0, *)\n{lead}public func {name}Async({}) async throws -> {answer} {{", decls.join(", "));
+    let _ = writeln!(o, "{lead}    let r = try {name}({})", forward.join(", "));
+    let _ = writeln!(o, "{lead}    _ = r");
+    let _ = writeln!(o, "{lead}    return try await {}.wait(done: {done}, fail: {fail}, key: {key}) {{ {event_key} }}", pending_of(a.channel, class));
+    let _ = writeln!(o, "{lead}}}\n");
+}
+
 pub fn binding(spec: &Spec) -> String {
+    let m = &Model::new(spec);
     let (ma, mi, pa) = spec.version;
     let mut o = String::new();
     o.push_str("// RenderFi.swift: generated by rf-gen from spec/renderfi.rfspec. Do not edit.\n");
@@ -617,48 +686,69 @@ pub fn binding(spec: &Spec) -> String {
     }
 
     o.push_str(PRELUDE);
-    emit_structs(&mut o, spec);
+    emit_answers(&mut o, m);
+    emit_structs(&mut o, m);
 
     // closures for callbacks
     // (only those a function takes with its userData)
     let with_user_data = |name: &str| spec.funcs().any(|f| f.params.windows(2).any(|w| w[0].ty.base == name && w[0].ty.ptr == 0 && w[1].ty.base == "void" && w[1].ty.ptr == 1));
     for cb in spec.callbacks() {
         if with_user_data(&cb.name) && cb.params.first().is_some_and(|u| u.ty.base == "void" && u.ty.ptr == 1) {
-            let ps: Option<Vec<String>> = cb.params[1..].iter().map(|p| imported(&p.ty, spec)).collect();
-            let ret = if cb.ret.is_void() { Some("Void".to_string()) } else { imported(&cb.ret, spec) };
+            let ps: Option<Vec<String>> = cb.params[1..].iter().map(|p| imported(&p.ty, m)).collect();
+            let ret = if cb.ret.is_void() { Some("Void".to_string()) } else { imported(&cb.ret, m) };
             if let (Some(ps), Some(ret)) = (ps, ret) {
-                let _ = writeln!(o, "/// {}\npublic typealias {} = ({}) -> {ret}\n", cb.doc.replace('\n', " "), handler_name(&cb.name), ps.join(", "));
+                // a closure called off the owner thread must be safe to send there
+                let sendable = if cb.thread == "owner" { "" } else { "@Sendable " };
+                let _ = writeln!(o, "/// {}\npublic typealias {} = {sendable}({}) -> {ret}\n", crate::emit_c::callback_doc(cb).replace('\n', " "), handler_name(&cb.name), ps.join(", "));
             }
         }
     }
 
-    o.push_str("/// One UI runtime (an RfContext). Made on the thread that owns it.\npublic final class Context {\n    public let handle: OpaquePointer\n    /// Closures given to the C API, kept alive while it may call them.\n    var callbacks: [String: AnyObject] = [:]\n\n");
+    o.push_str("/// One UI runtime (an RfContext). Made on the thread that owns it.\npublic final class Context {\n    public let handle: OpaquePointer\n    /// Closures given to the C API, kept alive while it may call them.\n    var callbacks: [String: AnyObject] = [:]\n");
+    if m.async_fns().any(|(_, a)| a.channel == Channel::Action && a.done.is_some()) {
+        o.push_str("    /// Calls whose answer comes as an action (`...Async`); nextAction() gives them their answers.\n    let pending = Pending<RfAction>()\n");
+    }
+    o.push('\n');
     o.push_str("    public init(workerThreads: UInt32 = 0, loadDefaultFonts: Bool = true) throws {\n        var ci = RfContextCreateInfo()\n        ci.sType = RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO\n        ci.apiVersion = headerVersion\n        ci.workerThreads = workerThreads\n        ci.loadDefaultFonts = loadDefaultFonts ? 1 : 0\n        var h: OpaquePointer? = nil\n        _ = try RenderFi.check(nil, rfCreateContext(&ci, &h), \"rfCreateContext\")\n        handle = h!\n    }\n\n");
     o.push_str("    deinit {\n        rfDestroyContext(handle) // the destroy callback runs here: release the closures after\n        callbacks.removeAll()\n    }\n\n");
     o.push_str("    func check(_ r: RfResult, _ what: String) throws -> Int32 {\n        try RenderFi.check(handle, r, what)\n    }\n\n");
     for f in spec.funcs() {
         let first_ctx = f.params.first().is_some_and(|p| p.ty.base == "RfContext" && p.ty.ptr == 0);
         if first_ctx && f.name != "rfCreateContext" && f.name != "rfDestroyContext" {
-            emit_fn(&mut o, spec, f, Some("handle"), "    ");
+            emit_fn(&mut o, m, f, Some("handle"), "    ");
         }
     }
     o.push_str("}\n\n");
 
-    // classes for the handles made by an rfCreate function and freed by an
-    // rfDestroy one (RfApp, RfWindow): they own the handle
-    for item in &spec.items {
-        let Item::Handle(crate::spec::Handle { name, dispatchable: true, doc, .. }) = item else { continue };
-        let Some(stem) = name.strip_prefix("Rf").filter(|s| *s != "Context") else { continue };
-        let destroy = format!("rfDestroy{stem}");
-        if !spec.funcs().any(|f| f.name == destroy) || !spec.funcs().any(|f| f.name == format!("rfCreate{stem}")) {
-            continue;
-        }
-        let _ = writeln!(o, "/// {}", doc.replace('\n', " "));
+    // classes for the u64 handles the caller owns (RfOwner): freed with their context
+    for h in spec.handles() {
+        let Some(class) = owned_id(m, &h.name) else { continue };
+        let destroy = h.destroy.as_deref().unwrap_or_default();
+        let _ = writeln!(
+            o,
+            "/// {}\n/// Owns the handle: {destroy} frees it when this goes (the context stays alive until then).\npublic final class {class} {{\n    public let handle: {}\n    public let context: Context\n\n    init(_ handle: {}, context: Context) {{\n        self.handle = handle\n        self.context = context\n    }}\n\n    deinit {{\n        {destroy}(context.handle, handle)\n    }}\n}}\n",
+            h.doc.replace('\n', " "),
+            h.name,
+            h.name
+        );
+    }
+
+    // classes for the handles the caller owns (own=caller destroy=, RfApp,
+    // RfWindow): they free the handle
+    for h in spec.handles() {
+        let Some(destroy) = m.destroy_of(&h.name).filter(|_| h.dispatchable && h.name != "RfContext") else { continue };
+        let name = &h.name;
+        let stem = name.strip_prefix("Rf").unwrap_or(name);
+        let _ = writeln!(o, "/// {}", h.doc.replace('\n', " "));
         let _ = writeln!(o, "public final class {stem} {{\n    public let handle: OpaquePointer\n    /// Closures given to the C API, kept alive while it may call them.\n    var callbacks: [String: AnyObject] = [:]\n");
-        o.push_str(match stem {
-            "App" => APP_CLASS,
-            "Window" => WINDOW_CLASS,
-            _ => "",
+        let pending = stem == "App" && m.async_fns().any(|(_, a)| a.channel == Channel::AppEvent && a.done.is_some());
+        if pending {
+            o.push_str("    /// Calls whose answer comes as an app event (`...Async`); nextEvent() gives them their answers.\n    let pending = Pending<RfAppEvent>()\n\n");
+        }
+        o.push_str(&match stem {
+            "App" => APP_CLASS.replace("$FEED", if pending { "        pending.feed(e)\n" } else { "" }),
+            "Window" => WINDOW_CLASS.to_string(),
+            _ => String::new(),
         });
         let _ = writeln!(o, "    deinit {{\n        {destroy}(handle)\n    }}\n");
         o.push_str("    func check(_ r: RfResult, _ what: String) throws -> Int32 {\n        try RenderFi.check(nil, r, what)\n    }\n\n");
@@ -666,7 +756,7 @@ pub fn binding(spec: &Spec) -> String {
             let first = f.params.first().is_some_and(|p| p.ty.base == *name && p.ty.ptr == 0);
             // hand-written above: rfRun with a Swift closure, rfNextAppEvent as an optional
             if first && f.name != destroy && !HAND_WRITTEN.contains(&f.name.as_str()) {
-                emit_method(&mut o, spec, f, Some("handle"), "    ", Some(stem));
+                emit_method(&mut o, m, f, Some("handle"), "    ", Some(stem));
             }
         }
         o.push_str("}\n\n");
@@ -674,13 +764,41 @@ pub fn binding(spec: &Spec) -> String {
 
     o.push_str("/// The functions that take no handle.\nextension RenderFi {\n");
     for f in spec.funcs() {
-        let takes_handle = f.params.first().is_some_and(|p| p.ty.ptr == 0 && spec.items.iter().any(|i| matches!(i, Item::Handle(crate::spec::Handle { name, .. }) if *name == p.ty.base)));
-        if !takes_handle && f.name != "rfCreateContext" {
-            emit_fn(&mut o, spec, f, None, "    ");
+        if m.receiver(f).is_none() && f.name != "rfCreateContext" {
+            emit_fn(&mut o, m, f, None, "    ");
         }
     }
     o.push_str("}\n");
     o
+}
+
+/// The answer types of the async calls: the event and its strings, copied.
+fn emit_answers(o: &mut String, m: &Model) {
+    let mut done: Vec<Channel> = Vec::new();
+    for (_, a) in m.async_fns().filter(|(_, a)| a.done.is_some()) {
+        if done.contains(&a.channel) {
+            continue;
+        }
+        done.push(a.channel);
+        let (event, _, _) = a.channel.event_struct();
+        let answer = format!("{}Answer", event.strip_prefix("Rf").unwrap_or(event));
+        let strings = m.struct_(event).map(|s| m.string_fields(s)).unwrap_or_default();
+        let _ = writeln!(o, "/// The answer to a call whose result comes later: the {event} and its text, copied\n/// (the pointers in `event` are valid only until the next event is taken).\npublic struct {answer} {{\n    public let event: {event}");
+        for f in &strings {
+            let _ = writeln!(o, "    public let {}: String", ident(&f.name));
+        }
+        let _ = writeln!(o, "\n    init(_ e: {event}) {{\n        event = e");
+        for f in &strings {
+            let _ = writeln!(o, "        {0} = String(decoding: UnsafeRawBufferPointer(start: e.{1}, count: e.{1}Length), as: UTF8.self)", ident(&f.name), f.name);
+        }
+        o.push_str("    }\n}\n\n");
+        let (_, field, _) = a.channel.event_struct();
+        let text = strings.first().map_or("\"failed\"".to_string(), |f| format!("a.{}", ident(&f.name)));
+        let _ = writeln!(
+            o,
+            "extension Pending where Event == {event} {{\n    /// Settle the call this event answers, if one waits for it.\n    func feed(_ e: {event}) {{\n        let a = {answer}(e)\n        settle(e, kind: Int32(truncatingIfNeeded: e.{field}.rawValue), answer: a, failure: {text})\n    }}\n\n    @available(macOS 10.15, iOS 13.0, *)\n    func wait(done: Int32, fail: Int32, key: [UInt8], field: @escaping ({event}) -> [UInt8]) async throws -> {answer} {{\n        let any = try await waitAny(done: done, fail: fail, key: key, field: field)\n        return any as! {answer}\n    }}\n}}\n"
+        );
+    }
 }
 
 /// Hand-written once for all functions: errors, nodes, closures, values.
@@ -729,6 +847,41 @@ public enum RenderFi {
         throw RenderFiError(code: code, function: what, message: message)
     }
 }
+
+/// A call whose answer came as a failure event: its text says why.
+public struct AnswerFailure: Error {
+    public let text: String
+}
+
+/// The calls whose answer comes later (`async=` in the spec) wait here until
+/// the event that answers them is taken (App.nextEvent, Context.nextAction).
+final class Pending<Event> {
+    struct Wait {
+        let done: Int32
+        let fail: Int32
+        let key: [UInt8]
+        let field: (Event) -> [UInt8]
+        let resume: (Result<Any, Error>) -> Void
+    }
+    var waits: [Wait] = []
+
+    func settle(_ e: Event, kind: Int32, answer: Any, failure: String) {
+        guard let i = waits.firstIndex(where: { ($0.done == kind || $0.fail == kind) && $0.field(e) == $0.key }) else { return }
+        let w = waits.remove(at: i)
+        w.resume(kind == w.done ? .success(answer) : .failure(AnswerFailure(text: failure)))
+    }
+
+    @available(macOS 10.15, iOS 13.0, *)
+    func waitAny(done: Int32, fail: Int32, key: [UInt8], field: @escaping (Event) -> [UInt8]) async throws -> Any {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Any, Error>) in
+            waits.append(Wait(done: done, fail: fail, key: key, field: field, resume: { c.resume(with: $0) }))
+        }
+    }
+}
+
+/// The bytes of a key that ties an answer to its call.
+func keyBytes<T>(_ v: T) -> [UInt8] { withUnsafeBytes(of: v) { Array($0) } }
+func keyBytes(_ s: String) -> [UInt8] { Array(s.utf8) }
 
 extension Context {
     /// The atom of a name (types and properties are named by atoms).
@@ -823,7 +976,8 @@ const APP_CLASS: &str = r#"    /// Connect to the window system (rfCreateApp). O
         var e = RfAppEvent()
         e.sType = RF_STRUCTURE_TYPE_APP_EVENT
         let r = try check(rfNextAppEvent(handle, &e), "rfNextAppEvent")
-        return r == Int32(RF_EMPTY.rawValue) ? nil : e
+        if r == Int32(RF_EMPTY.rawValue) { return nil }
+$FEED        return e
     }
 
 "#;
@@ -866,7 +1020,12 @@ mod tests {
             "public func getText(_ node: Node) throws -> String {",
             "public func setNodesDestroyedCallback(_ callback: NodesDestroyedHandler?) throws -> Int32 {",
             "public func applyCommands(_ pCommands: [RfCommand]) throws -> [Node] {",
-            "public func getNodeBox(_ node: Node) throws -> RfNodeBox {",
+            "public func getNodeBox(_ node: Node) throws -> RfNodeBox? {",
+            "public func nextAction() throws -> RfAction? {",
+            "public func createOwner(_ name: String) throws -> Owner {",
+            "public func showFileDialogAsync(_ pInfo: FileDialogInfo) async throws -> AppEventAnswer {",
+            "public func setTimerAsync(",
+            "public typealias WakeHandler = @Sendable () -> Void",
             "pBox_.sType = RF_STRUCTURE_TYPE_NODE_BOX",
             "public func input(_ pEvent: InputEvent) throws -> Int32 {",
             "pEvent_.sType = RF_STRUCTURE_TYPE_INPUT_EVENT",

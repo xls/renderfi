@@ -74,20 +74,13 @@ pub enum Ty<'a> {
     /// `RfBool32`: 0 or 1 in a uint32_t.
     Bool,
     /// Another typedef of a number (`RfAtom`).
-    Typedef(&'a str, &'static Prim),
+    Typedef(&'static Prim),
     Enum(&'a Enum),
     Flags(&'a Enum),
     Handle(&'a Handle),
     Struct(&'a Struct),
     Callback(&'a Func),
     Unknown,
-}
-
-impl Ty<'_> {
-    /// A value passed by value: a number, bool, enum, flags, typedef or handle.
-    pub fn is_scalar(&self) -> bool {
-        matches!(self, Ty::Prim(p) if !p.script.is_empty()) || matches!(self, Ty::Bool | Ty::Typedef(..) | Ty::Enum(_) | Ty::Flags(_) | Ty::Handle(_))
-    }
 }
 
 /// The count of an array: another parameter (or field), or a fixed number (`len=6`).
@@ -117,7 +110,7 @@ pub enum Shape<'a> {
     /// A callback and its user data (the next `void* ...userData`).
     Callback { cb: &'a Func, user_data: &'a Param },
     /// A callback `void (void*)` that frees the user data of the callback before it.
-    FreeCallback(&'a Func),
+    FreeCallback,
     /// `out const char** p len=n` + `out size_t* n`: a string given back.
     StrOut { len: &'a Param },
     /// `out const uint8_t** p len=n` (or `void**`) + `out size_t* n`: bytes given back.
@@ -148,8 +141,8 @@ pub struct Arg<'a> {
 pub enum FieldShape<'a> {
     /// `sType` / `pNext` of an extensible struct: set by the binding.
     Header,
-    /// The length or count of the field at index `of`.
-    Partner { of: usize },
+    /// The length or count of another field.
+    Partner,
     /// `const char* x` + `size_t xLength`.
     Str { len: &'a Field },
     /// `const char* x` that its doc says is NUL terminated.
@@ -161,9 +154,9 @@ pub enum FieldShape<'a> {
     /// A struct inside the struct.
     Nested(&'a Struct),
     /// A value: a number, bool, enum, flags, typedef or handle.
-    Value(Ty<'a>),
+    Value,
     /// A callback (in a table of callbacks).
-    Callback(&'a Func),
+    Callback,
     /// Another pointer (`void*`, a pointer without len=).
     Ptr,
 }
@@ -185,7 +178,7 @@ impl<'a> Model<'a> {
                     types.insert(name, Ty::Bool);
                 }
                 Item::Typedef { name, ty, .. } => {
-                    types.insert(name, prim(&ty.base).map_or(Ty::Unknown, |p| Ty::Typedef(name, p)));
+                    types.insert(name, prim(&ty.base).map_or(Ty::Unknown, Ty::Typedef));
                 }
                 Item::Handle(h) => {
                     types.insert(&h.name, Ty::Handle(h));
@@ -245,11 +238,6 @@ impl<'a> Model<'a> {
         self.handle(handle).filter(|h| h.own == Own::Caller).and_then(|h| h.destroy.as_deref())
     }
 
-    /// Is the handle lent to a callback (valid only until it returns)?
-    pub fn lent(&self, handle: &str) -> bool {
-        self.handle(handle).is_some_and(|h| h.own == Own::Callback)
-    }
-
     /// The functions with an `async=` mark.
     pub fn async_fns(&self) -> impl Iterator<Item = (&'a Func, &'a Async)> {
         self.spec.funcs().filter_map(|f| f.asyncop.as_ref().map(|a| (f, a)))
@@ -300,7 +288,7 @@ impl<'a> Model<'a> {
                     _ => Shape::PtrIn,
                 },
                 (Dir::In, 0) => match ty {
-                    Ty::Callback(cb) if self.is_free_callback(cb) && user_data_seen => Shape::FreeCallback(cb),
+                    Ty::Callback(cb) if self.is_free_callback(cb) && user_data_seen => Shape::FreeCallback,
                     Ty::Callback(cb) => match ps[i + 1..].iter().position(is_user_data) {
                         Some(k) => {
                             shapes[i + 1 + k] = Some(Shape::Partner { of: i });
@@ -355,14 +343,14 @@ impl<'a> Model<'a> {
             } else if f.ty.ptr == 0 {
                 match ty {
                     Ty::Struct(n) => FieldShape::Nested(n),
-                    Ty::Callback(cb) => FieldShape::Callback(cb),
-                    _ => FieldShape::Value(ty),
+                    Ty::Callback(_) => FieldShape::Callback,
+                    _ => FieldShape::Value,
                 }
             } else if f.ty.ptr == 1 && f.ty.base == "char" {
                 let len = format!("{}Length", f.name);
                 match fs.get(i + 1).filter(|n| n.name == len && n.ty.base == "size_t" && n.ty.ptr == 0) {
                     Some(l) => {
-                        shapes[i + 1] = Some(FieldShape::Partner { of: i });
+                        shapes[i + 1] = Some(FieldShape::Partner);
                         FieldShape::Str { len: l }
                     }
                     None => FieldShape::CStr,
@@ -370,7 +358,7 @@ impl<'a> Model<'a> {
             } else if f.ty.ptr == 1
                 && let Some(c) = f.len.as_deref().and_then(|l| fs.iter().position(|g| g.name == l))
             {
-                shapes[c].get_or_insert(FieldShape::Partner { of: i });
+                shapes[c].get_or_insert(FieldShape::Partner);
                 FieldShape::Array { elem: ty, count: &fs[c] }
             } else {
                 FieldShape::Ptr

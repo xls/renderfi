@@ -102,6 +102,13 @@ impl Channel {
             Channel::Action => "action",
         }
     }
+    /// The function that takes the next event of the channel.
+    pub fn take_fn(self) -> &'static str {
+        match self {
+            Channel::AppEvent => "rfNextAppEvent",
+            Channel::Action => "rfNextAction",
+        }
+    }
     /// The struct the answer comes in, its field that says the kind, and
     /// the enum of that field.
     pub fn event_struct(self) -> (&'static str, &'static str, &'static str) {

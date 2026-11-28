@@ -5,22 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 fn rust_base(base: &str) -> &str {
-    match base {
-        "void" => "c_void",
-        "char" => "c_char",
-        "float" => "f32",
-        "double" => "f64",
-        "size_t" => "usize",
-        "int8_t" => "i8",
-        "uint8_t" => "u8",
-        "int16_t" => "i16",
-        "uint16_t" => "u16",
-        "int32_t" => "i32",
-        "uint32_t" => "u32",
-        "int64_t" => "i64",
-        "uint64_t" => "u64",
-        other => other,
-    }
+    crate::model::prim(base).map_or(base, |p| p.rust)
 }
 
 /// C type -> Rust type. `const T*` = *const T; `const char**` = *mut *const c_char.
@@ -57,8 +42,9 @@ pub fn capi(spec: &Spec) -> String {
                 doc_comment(&mut o, doc);
                 let _ = writeln!(o, "pub type {name} = {};\n", rust_ty(ty));
             }
-            Item::Handle(crate::spec::Handle { name, dispatchable, doc, .. }) => {
-                doc_comment(&mut o, doc);
+            Item::Handle(h) => {
+                let (name, dispatchable) = (&h.name, &h.dispatchable);
+                doc_comment(&mut o, &crate::emit_c::handle_doc(h));
                 if *dispatchable {
                     let _ = writeln!(o, "#[repr(C)]\npub struct {name}_T {{\n    _private: [u8; 0],\n}}");
                     let _ = writeln!(o, "pub type {name} = *mut {name}_T;\n");
@@ -94,7 +80,7 @@ pub fn capi(spec: &Spec) -> String {
                 o.push_str("}\n\n");
             }
             Item::Callback(f) => {
-                doc_comment(&mut o, &f.doc);
+                doc_comment(&mut o, &crate::emit_c::callback_doc(f));
                 // nullable, like a C function pointer
                 let params: Vec<String> = f.params.iter().map(|p| rust_ty(&p.ty)).collect();
                 let ret = if f.ret.is_void() { String::new() } else { format!(" -> {}", rust_ty(&f.ret)) };
