@@ -10,7 +10,7 @@ use renderfi::{Atom, NodeId, Op, Value};
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfApplyCommands(context: RfContext, pCommands: *const RfCommand, commandCount: u32, pNodes: *mut RfNode) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if pCommands.is_null() && commandCount > 0 {
             return RF_ERROR_INVALID_ARGUMENT;
         }

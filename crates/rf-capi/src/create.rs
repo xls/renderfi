@@ -40,7 +40,7 @@ pub unsafe extern "C" fn rfSetStyle(context: RfContext, node: RfNode, pCss: *con
         };
         let Some(css) = (unsafe { str_arg(pCss, cssLength) }) else { return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetStyle: the CSS must be UTF-8") };
         let id = NodeId(node);
-        let Some(ty) = node_type(c, id) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(ty) = node_type(c, id) else { return crate::no_node(id.0) };
         let plan = match style_plan(c, ty, css, "rfSetStyle") {
             Ok(p) => p,
             Err(r) => return r,
@@ -83,7 +83,7 @@ fn check_sets(c: &CContext, ty: TypeId, sets: &[(Atom, Value)], who: &str) -> Re
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetProperties(context: RfContext, node: RfNode, pValues: *const RfPropertyValue, count: u32) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         if pValues.is_null() && count > 0 {
             return RF_ERROR_INVALID_ARGUMENT;
         }
@@ -95,7 +95,7 @@ pub unsafe extern "C" fn rfSetProperties(context: RfContext, node: RfNode, pValu
         let id = NodeId(node);
         // the node's type is known here, so a bad value is found before any change
         if c.is_owner() && !c.is_busy() {
-            let Some(ty) = node_type(c, id) else { return RF_ERROR_INVALID_HANDLE };
+            let Some(ty) = node_type(c, id) else { return crate::no_node(id.0) };
             if let Err(r) = check_sets(c, ty, &sets, "rfSetProperties") {
                 return r;
             }
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn rfSetProperties(context: RfContext, node: RfNode, pValu
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCreateNode(context: RfContext, pCreateInfo: *const RfNodeCreateInfo, pNode: *mut RfNode) -> RfResult {
     guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return crate::bad_context() };
         let (Some(ci), false) = (unsafe { pCreateInfo.as_ref() }, pNode.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
         let bad = |what: &str| fail(RF_ERROR_INVALID_ARGUMENT, format!("rfCreateNode: {what}"));
         if ci.sType != RF_STRUCTURE_TYPE_NODE_CREATE_INFO {

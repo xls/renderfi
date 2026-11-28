@@ -119,7 +119,7 @@ pub struct FrameRecord {
 /// last one, never later.
 fn late_frames_allowed() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| !rf_util::env::choice("RF_FRAME_CLOCK") == Some("early"))
+    *ON.get_or_init(|| rf_util::env::choice("RF_FRAME_CLOCK") != Some("early"))
 }
 
 /// The clock of one window. See the module text.

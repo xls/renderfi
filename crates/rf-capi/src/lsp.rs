@@ -118,7 +118,7 @@ pub unsafe extern "C" fn rfLanguageServerSetWakeCallback(context: RfContext, cal
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorStartLanguageServer(context: RfContext, node: RfNode, path: *const c_char, pathLength: usize) -> RfResult {
-    let Some(path) = (unsafe { str_arg(path, pathLength) }).filter(|p| !p.is_empty()) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(path) = (unsafe { str_arg(path, pathLength) }).filter(|p| !p.is_empty()) else { return crate::bad_text("path") };
     with_editor(context, node, |ui, n| if with_client(context, |c| c.lsp.open(ui, n, Path::new(path))) { RF_SUCCESS } else { RF_EMPTY })
 }
 
@@ -136,7 +136,7 @@ pub unsafe extern "C" fn rfCodeEditorStopLanguageServer(context: RfContext, node
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorGetLanguageServerStatus(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
     if pText.is_null() || pLength.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
+        return crate::null_arg("pText or pLength");
     }
     with_editor(context, node, |_, n| {
         with_client(context, |c| {

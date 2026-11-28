@@ -31,7 +31,7 @@ unsafe fn with_node(context: RfContext, node: RfNode, f: impl FnOnce(&Ui, &Node)
 
 /// Shared body of the reads that answer with a node related to `node`.
 unsafe fn related(context: RfContext, node: RfNode, pOut: *mut RfNode, f: impl FnOnce(&Ui, &Node) -> Option<NodeId>) -> RfResult {
-    let Some(out) = (unsafe { pOut.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pOut.as_mut() }) else { return crate::null_arg("pOut") };
     unsafe { with_node(context, node, |ui, n| node_out(out, f(ui, n))) }
 }
 
@@ -83,7 +83,7 @@ pub unsafe extern "C" fn rfGetPreviousSibling(context: RfContext, node: RfNode, 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetChildCount(context: RfContext, node: RfNode, pCount: *mut u32) -> RfResult {
-    let Some(out) = (unsafe { pCount.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pCount.as_mut() }) else { return crate::null_arg("pCount") };
     unsafe {
         with_node(context, node, |_, n| {
             *out = n.children.len() as u32;
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn rfGetChildren(context: RfContext, node: RfNode, pCount:
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetNodeType(context: RfContext, node: RfNode, pType: *mut RfTypeId) -> RfResult {
-    let Some(out) = (unsafe { pType.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pType.as_mut() }) else { return crate::null_arg("pType") };
     unsafe {
         with_node(context, node, |_, n| {
             *out = n.ty.0;
@@ -127,7 +127,7 @@ unsafe fn select(context: RfContext, scope: RfNode, selectors: *const c_char, le
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(selectors) = (unsafe { str_arg(selectors, length) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(selectors) = (unsafe { str_arg(selectors, length) }) else { return crate::bad_text("selectors") };
         let scope = (scope != 0).then_some(NodeId(scope));
         if scope.is_some_and(|s| ui.context().node(s).is_none()) {
             return RF_ERROR_INVALID_HANDLE;
@@ -141,14 +141,14 @@ unsafe fn select(context: RfContext, scope: RfNode, selectors: *const c_char, le
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfQuerySelector(context: RfContext, scope: RfNode, selectors: *const c_char, selectorsLength: usize, pNode: *mut RfNode) -> RfResult {
-    let Some(out) = (unsafe { pNode.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pNode.as_mut() }) else { return crate::null_arg("pNode") };
     unsafe { select(context, scope, selectors, selectorsLength, 1, |found| node_out(out, found.first().copied())) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfQuerySelectorAll(context: RfContext, scope: RfNode, selectors: *const c_char, selectorsLength: usize, pCount: *mut u32, pNodes: *mut RfNode) -> RfResult {
     if pCount.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
+        return crate::null_arg("pCount");
     }
     // with an array, matching stops when it is full plus one (to tell RF_INCOMPLETE)
     let limit = if pNodes.is_null() { usize::MAX } else { (unsafe { *pCount }) as usize + 1 };
@@ -171,7 +171,7 @@ pub unsafe extern "C" fn rfHitTest(context: RfContext, x: f32, y: f32, pNode: *m
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetNodeBox(context: RfContext, node: RfNode, pBox: *mut RfNodeBox) -> RfResult {
-    let Some(out) = (unsafe { pBox.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pBox.as_mut() }) else { return crate::null_arg("pBox") };
     unsafe {
         with_node(context, node, |ui, n| {
             let (Some(l), Some(screen), Some(to_screen)) = (ui.layout(n.id), ui.screen_rect(n.id), ui.node_to_screen(n.id)) else { return RF_EMPTY };
@@ -191,16 +191,20 @@ pub unsafe extern "C" fn rfGetNodeBox(context: RfContext, node: RfNode, pBox: *m
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetComputedValue(context: RfContext, node: RfNode, property: RfAtom, pValue: *mut RfValue) -> RfResult {
-    let Some(out) = (unsafe { pValue.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pValue.as_mut() }) else { return crate::null_arg("pValue") };
     guard(|| {
         let (c, ui) = match unsafe { owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
         };
         let id = NodeId(node);
-        let Some(info) = ui.context().type_info(id) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(info) = ui.context().type_info(id) else { return crate::no_node(node) };
         if info.property(Atom(property)).is_none() {
-            return RF_ERROR_UNKNOWN_PROPERTY;
+            // (the core's own read makes the error that names the property)
+            return match ui.context().get(id, Atom(property)) {
+                Err(e) => crate::err(&e),
+                Ok(_) => RF_ERROR_UNKNOWN_PROPERTY,
+            };
         }
         let Some(name) = c.remote.atom_name(Atom(property)) else { return RF_ERROR_UNKNOWN_PROPERTY };
         let Some(v) = ui.computed(id, &name) else { return RF_EMPTY };

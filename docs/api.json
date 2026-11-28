@@ -270,6 +270,13 @@
       {"name": "RF_POINTER_KIND_PEN", "value": 1, "doc": "A pen on a tablet: pressure and tilt mean something."},
       {"name": "RF_POINTER_KIND_TOUCH", "value": 2, "doc": "A finger on a touch screen."}
     ]},
+    {"kind": "enum", "name": "RfPointerButton", "type": "int32_t", "doc": "A pointer button, with the numbers of the web's MouseEvent.button. A number of 5 and up is one more button of the device.", "values": [
+      {"name": "RF_POINTER_BUTTON_PRIMARY", "value": 0, "doc": "The main button: the left one of a right-handed mouse, a touch, a pen tip."},
+      {"name": "RF_POINTER_BUTTON_MIDDLE", "value": 1, "doc": "The wheel button."},
+      {"name": "RF_POINTER_BUTTON_SECONDARY", "value": 2, "doc": "The button of context menus: the right one of a right-handed mouse."},
+      {"name": "RF_POINTER_BUTTON_BACK", "value": 3, "doc": "The back button on the side of a mouse."},
+      {"name": "RF_POINTER_BUTTON_FORWARD", "value": 4, "doc": "The forward button on the side of a mouse."}
+    ]},
     {"kind": "struct", "name": "RfInputEvent", "sType": "RF_STRUCTURE_TYPE_INPUT_EVENT", "doc": "One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
       {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
@@ -278,7 +285,7 @@
       {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "dx", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "dy", "type": "float", "array": null, "len": null, "doc": ""},
-      {"name": "button", "type": "uint32_t", "array": null, "len": null, "doc": "0 = primary, 1 = secondary, 2 = middle."},
+      {"name": "button", "type": "RfPointerButton", "array": null, "len": null, "doc": "The button that went down or up."},
       {"name": "key", "type": "RfKey", "array": null, "len": null, "doc": ""},
       {"name": "character", "type": "uint32_t", "array": null, "len": null, "doc": "Unicode code point for RF_KEY_CHARACTER."},
       {"name": "modifiers", "type": "RfModifierFlags", "array": null, "len": null, "doc": "Modifier keys held (any event type may set it)."},
@@ -314,7 +321,7 @@
       {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "dx", "type": "float", "array": null, "len": null, "doc": "Offset from where the drag started (drag events), else 0."},
       {"name": "dy", "type": "float", "array": null, "len": null, "doc": ""},
-      {"name": "button", "type": "uint32_t", "array": null, "len": null, "doc": "Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle."},
+      {"name": "button", "type": "RfPointerButton", "array": null, "len": null, "doc": "The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus)."},
       {"name": "key", "type": "RfKey", "array": null, "len": null, "doc": "RF_ACTION_KEY: the key."},
       {"name": "character", "type": "uint32_t", "array": null, "len": null, "doc": "RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point."},
       {"name": "modifiers", "type": "RfModifierFlags", "array": null, "len": null, "doc": "Modifier keys held (key and pointer actions)."},
@@ -393,8 +400,8 @@
       {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "dx", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "dy", "type": "float", "array": null, "len": null, "doc": ""},
-      {"name": "button", "type": "uint32_t", "array": null, "len": null, "doc": "0 = primary, 1 = secondary, 2 = middle."},
-      {"name": "buttons", "type": "uint32_t", "array": null, "len": null, "doc": "Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle."},
+      {"name": "button", "type": "RfPointerButton", "array": null, "len": null, "doc": "The button that went down or up."},
+      {"name": "buttons", "type": "uint32_t", "array": null, "len": null, "doc": "Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle."},
       {"name": "key", "type": "RfKey", "array": null, "len": null, "doc": ""},
       {"name": "character", "type": "uint32_t", "array": null, "len": null, "doc": "Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION."},
       {"name": "modifiers", "type": "RfModifierFlags", "array": null, "len": null, "doc": ""},
@@ -1071,7 +1078,7 @@
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetLastError", "returns": "RfResult", "thread": "free", "read": true, "feature": null, "doc": "The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call.", "params": [
+    {"kind": "function", "name": "rfGetLastError", "returns": "RfResult", "thread": "free", "read": true, "feature": null, "doc": "The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pMessage", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
@@ -1380,7 +1387,7 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "mode", "type": "RfMode", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetPreferredColorScheme", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)", "params": [
+    {"kind": "function", "name": "rfSetPreferredColorScheme", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "scheme", "type": "RfPreferredColorScheme", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
@@ -1786,9 +1793,9 @@
       {"name": "RF_SKIN_SLATE", "value": 3, "doc": "Inspired by Windows 11."},
       {"name": "RF_SKIN_PLATFORM", "value": 4, "doc": "The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default."}
     ]},
-    {"kind": "enum", "name": "RfColorScheme", "type": "int32_t", "doc": "The dark or the light side of a skin.", "values": [
-      {"name": "RF_COLOR_SCHEME_DARK", "value": 0, "doc": "The dark side (what a skin shows without a class)."},
-      {"name": "RF_COLOR_SCHEME_LIGHT", "value": 1, "doc": ""}
+    {"kind": "enum", "name": "RfSkinScheme", "type": "int32_t", "doc": "The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)", "values": [
+      {"name": "RF_SKIN_SCHEME_DARK", "value": 0, "doc": "The dark side (what a skin shows without a class)."},
+      {"name": "RF_SKIN_SCHEME_LIGHT", "value": 1, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetSkin", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -1799,9 +1806,9 @@
       {"name": "css", "type": "const char*", "dir": "in", "len": "cssLength", "optional": false, "doc": ""},
       {"name": "cssLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetColorScheme", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.", "params": [
+    {"kind": "function", "name": "rfSetSkinScheme", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "scheme", "type": "RfColorScheme", "dir": "in", "len": null, "optional": false, "doc": ""}
+      {"name": "scheme", "type": "RfSkinScheme", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfDataGridSetColumnTemplate", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},

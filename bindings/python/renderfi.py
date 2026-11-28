@@ -333,6 +333,13 @@ RF_POINTER_KIND_MOUSE = 0
 RF_POINTER_KIND_PEN = 1
 RF_POINTER_KIND_TOUCH = 2
 
+RfPointerButton = ctypes.c_int32
+RF_POINTER_BUTTON_PRIMARY = 0
+RF_POINTER_BUTTON_MIDDLE = 1
+RF_POINTER_BUTTON_SECONDARY = 2
+RF_POINTER_BUTTON_BACK = 3
+RF_POINTER_BUTTON_FORWARD = 4
+
 
 class RfInputEvent(_Struct):
     """One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored."""
@@ -344,7 +351,7 @@ class RfInputEvent(_Struct):
         ("y", ctypes.c_float),
         ("dx", ctypes.c_float),
         ("dy", ctypes.c_float),
-        ("button", ctypes.c_uint32),
+        ("button", RfPointerButton),
         ("key", RfKey),
         ("character", ctypes.c_uint32),
         ("modifiers", RfModifierFlags),
@@ -392,7 +399,7 @@ class RfAction(_Struct):
         ("y", ctypes.c_float),
         ("dx", ctypes.c_float),
         ("dy", ctypes.c_float),
-        ("button", ctypes.c_uint32),
+        ("button", RfPointerButton),
         ("key", RfKey),
         ("character", ctypes.c_uint32),
         ("modifiers", RfModifierFlags),
@@ -505,7 +512,7 @@ class RfWidgetEvent(_Struct):
         ("y", ctypes.c_float),
         ("dx", ctypes.c_float),
         ("dy", ctypes.c_float),
-        ("button", ctypes.c_uint32),
+        ("button", RfPointerButton),
         ("buttons", ctypes.c_uint32),
         ("key", RfKey),
         ("character", ctypes.c_uint32),
@@ -1144,9 +1151,9 @@ RF_SKIN_MONO = 2
 RF_SKIN_SLATE = 3
 RF_SKIN_PLATFORM = 4
 
-RfColorScheme = ctypes.c_int32
-RF_COLOR_SCHEME_DARK = 0
-RF_COLOR_SCHEME_LIGHT = 1
+RfSkinScheme = ctypes.c_int32
+RF_SKIN_SCHEME_DARK = 0
+RF_SKIN_SCHEME_LIGHT = 1
 
 RfTreeEventType = ctypes.c_int32
 RF_TREE_EVENT_NONE = 0
@@ -1751,7 +1758,7 @@ _SIGNATURES = {
     "rfEnableWidgets": (RfResult, [RfContext]),
     "rfSetSkin": (RfResult, [RfContext, RfSkin]),
     "rfSetSkinCss": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
-    "rfSetColorScheme": (RfResult, [RfContext, RfColorScheme]),
+    "rfSetSkinScheme": (RfResult, [RfContext, RfSkinScheme]),
     "rfDataGridSetColumnTemplate": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfTreeClear": (RfResult, [RfContext, RfNode, ctypes.c_uint32]),
     "rfTreeAddItem": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint32)]),

@@ -497,7 +497,7 @@ struct M_RfInputEvent {
     float y{};
     float dx{};
     float dy{};
-    uint32_t button{};
+    RfPointerButton button{};
     RfKey key{};
     uint32_t character{};
     RfModifierFlags modifiers{};
@@ -519,7 +519,7 @@ inline void toC(const M_RfInputEvent& m, RfInputEvent& c, Scratch& s) {
     c.y = (float)(m.y);
     c.dx = (float)(m.dx);
     c.dy = (float)(m.dy);
-    c.button = (uint32_t)(m.button);
+    c.button = m.button;
     c.key = m.key;
     c.character = (uint32_t)(m.character);
     c.modifiers = m.modifiers;
@@ -538,7 +538,7 @@ inline void fromC(const RfInputEvent& c, M_RfInputEvent& m) {
     m.y = (float)(c.y);
     m.dx = (float)(c.dx);
     m.dy = (float)(c.dy);
-    m.button = (uint32_t)(c.button);
+    m.button = c.button;
     m.key = c.key;
     m.character = (uint32_t)(c.character);
     m.modifiers = c.modifiers;
@@ -587,7 +587,7 @@ struct M_RfAction {
     float y{};
     float dx{};
     float dy{};
-    uint32_t button{};
+    RfPointerButton button{};
     RfKey key{};
     uint32_t character{};
     RfModifierFlags modifiers{};
@@ -606,7 +606,7 @@ inline void toC(const M_RfAction& m, RfAction& c, Scratch& s) {
     c.y = (float)(m.y);
     c.dx = (float)(m.dx);
     c.dy = (float)(m.dy);
-    c.button = (uint32_t)(m.button);
+    c.button = m.button;
     c.key = m.key;
     c.character = (uint32_t)(m.character);
     c.modifiers = m.modifiers;
@@ -623,7 +623,7 @@ inline void fromC(const RfAction& c, M_RfAction& m) {
     m.y = (float)(c.y);
     m.dx = (float)(c.dx);
     m.dy = (float)(c.dy);
-    m.button = (uint32_t)(c.button);
+    m.button = c.button;
     m.key = c.key;
     m.character = (uint32_t)(c.character);
     m.modifiers = c.modifiers;
@@ -760,7 +760,7 @@ struct M_RfWidgetEvent {
     float y{};
     float dx{};
     float dy{};
-    uint32_t button{};
+    RfPointerButton button{};
     uint32_t buttons{};
     RfKey key{};
     uint32_t character{};
@@ -778,7 +778,7 @@ inline void toC(const M_RfWidgetEvent& m, RfWidgetEvent& c, Scratch& s) {
     c.y = (float)(m.y);
     c.dx = (float)(m.dx);
     c.dy = (float)(m.dy);
-    c.button = (uint32_t)(m.button);
+    c.button = m.button;
     c.buttons = (uint32_t)(m.buttons);
     c.key = m.key;
     c.character = (uint32_t)(m.character);
@@ -794,7 +794,7 @@ inline void fromC(const RfWidgetEvent& c, M_RfWidgetEvent& m) {
     m.y = (float)(c.y);
     m.dx = (float)(c.dx);
     m.dy = (float)(c.dy);
-    m.button = (uint32_t)(c.button);
+    m.button = c.button;
     m.buttons = (uint32_t)(c.buttons);
     m.key = c.key;
     m.character = (uint32_t)(c.character);
@@ -4098,11 +4098,11 @@ void g_rfSetSkinCss(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetSkinCss", r); return; }
 }
 
-void g_rfSetColorScheme(asIScriptGeneric* gen) {
+void g_rfSetSkinScheme(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfColorScheme v0 = (RfColorScheme)(int32_t)gen->GetArgDWord(0);
-    RfResult r = rfSetColorScheme(self, v0);
-    if (r < 0) { fail("rfSetColorScheme", r); return; }
+    RfSkinScheme v0 = (RfSkinScheme)(int32_t)gen->GetArgDWord(0);
+    RfResult r = rfSetSkinScheme(self, v0);
+    if (r < 0) { fail("rfSetSkinScheme", r); return; }
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
@@ -5138,6 +5138,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "PreferredColorScheme",
         "DrawVerb",
         "PointerKind",
+        "PointerButton",
         "WidgetEventType",
         "PropertyFieldKind",
         "ImageFormat",
@@ -5148,7 +5149,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "AppEventType",
         "FileDialogType",
         "Skin",
-        "ColorScheme",
+        "SkinScheme",
         "TreeEventType",
         "TreeDropPosition",
         "DockZone",
@@ -5346,6 +5347,11 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"PointerKind", "RF_POINTER_KIND_MOUSE", 0},
         {"PointerKind", "RF_POINTER_KIND_PEN", 1},
         {"PointerKind", "RF_POINTER_KIND_TOUCH", 2},
+        {"PointerButton", "RF_POINTER_BUTTON_PRIMARY", 0},
+        {"PointerButton", "RF_POINTER_BUTTON_MIDDLE", 1},
+        {"PointerButton", "RF_POINTER_BUTTON_SECONDARY", 2},
+        {"PointerButton", "RF_POINTER_BUTTON_BACK", 3},
+        {"PointerButton", "RF_POINTER_BUTTON_FORWARD", 4},
         {"WidgetEventType", "RF_WIDGET_EVENT_POINTER_DOWN", 0},
         {"WidgetEventType", "RF_WIDGET_EVENT_POINTER_MOVE", 1},
         {"WidgetEventType", "RF_WIDGET_EVENT_POINTER_UP", 2},
@@ -5416,8 +5422,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Skin", "RF_SKIN_MONO", 2},
         {"Skin", "RF_SKIN_SLATE", 3},
         {"Skin", "RF_SKIN_PLATFORM", 4},
-        {"ColorScheme", "RF_COLOR_SCHEME_DARK", 0},
-        {"ColorScheme", "RF_COLOR_SCHEME_LIGHT", 1},
+        {"SkinScheme", "RF_SKIN_SCHEME_DARK", 0},
+        {"SkinScheme", "RF_SKIN_SCHEME_LIGHT", 1},
         {"TreeEventType", "RF_TREE_EVENT_NONE", 0},
         {"TreeEventType", "RF_TREE_EVENT_SELECT", 1},
         {"TreeEventType", "RF_TREE_EVENT_EXPAND", 2},
@@ -5846,7 +5852,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InputEvent", "float y", asOFFSET(M_RfInputEvent, y)},
         {"InputEvent", "float dx", asOFFSET(M_RfInputEvent, dx)},
         {"InputEvent", "float dy", asOFFSET(M_RfInputEvent, dy)},
-        {"InputEvent", "uint button", asOFFSET(M_RfInputEvent, button)},
+        {"InputEvent", "PointerButton button", asOFFSET(M_RfInputEvent, button)},
         {"InputEvent", "Key key", asOFFSET(M_RfInputEvent, key)},
         {"InputEvent", "uint character", asOFFSET(M_RfInputEvent, character)},
         {"InputEvent", "ModifierFlags modifiers", asOFFSET(M_RfInputEvent, modifiers)},
@@ -5870,7 +5876,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Action", "float y", asOFFSET(M_RfAction, y)},
         {"Action", "float dx", asOFFSET(M_RfAction, dx)},
         {"Action", "float dy", asOFFSET(M_RfAction, dy)},
-        {"Action", "uint button", asOFFSET(M_RfAction, button)},
+        {"Action", "PointerButton button", asOFFSET(M_RfAction, button)},
         {"Action", "Key key", asOFFSET(M_RfAction, key)},
         {"Action", "uint character", asOFFSET(M_RfAction, character)},
         {"Action", "ModifierFlags modifiers", asOFFSET(M_RfAction, modifiers)},
@@ -5900,7 +5906,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WidgetEvent", "float y", asOFFSET(M_RfWidgetEvent, y)},
         {"WidgetEvent", "float dx", asOFFSET(M_RfWidgetEvent, dx)},
         {"WidgetEvent", "float dy", asOFFSET(M_RfWidgetEvent, dy)},
-        {"WidgetEvent", "uint button", asOFFSET(M_RfWidgetEvent, button)},
+        {"WidgetEvent", "PointerButton button", asOFFSET(M_RfWidgetEvent, button)},
         {"WidgetEvent", "uint buttons", asOFFSET(M_RfWidgetEvent, buttons)},
         {"WidgetEvent", "Key key", asOFFSET(M_RfWidgetEvent, key)},
         {"WidgetEvent", "uint character", asOFFSET(M_RfWidgetEvent, character)},
@@ -6420,7 +6426,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void enableWidgets()", g_rfEnableWidgets, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void setSkin(Skin skin)", g_rfSetSkin, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void setSkinCss(const string &in css)", g_rfSetSkinCss, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "bool setColorScheme(ColorScheme scheme)", g_rfSetColorScheme, RF_FEATURE_WIDGETS_BIT},
+        {"Context", "bool setSkinScheme(SkinScheme scheme)", g_rfSetSkinScheme, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void dataGridSetColumnTemplate(Node grid, uint column, const string &in type, const string &in props)", g_rfDataGridSetColumnTemplate, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void treeClear(Node tree, uint toggleCount)", g_rfTreeClear, RF_FEATURE_WIDGETS_BIT},
         {"Context", "uint treeAddItem(Node tree, uint parent, const string &in label)", g_rfTreeAddItem, RF_FEATURE_WIDGETS_BIT},

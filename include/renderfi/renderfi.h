@@ -399,6 +399,16 @@ typedef enum RfPointerKind {
     RF_POINTER_KIND_MAX_ENUM = 0x7FFFFFFF
 } RfPointerKind;
 
+/* A pointer button, with the numbers of the web's MouseEvent.button. A number of 5 and up is one more button of the device. */
+typedef enum RfPointerButton {
+    RF_POINTER_BUTTON_PRIMARY = 0, /* The main button: the left one of a right-handed mouse, a touch, a pen tip. */
+    RF_POINTER_BUTTON_MIDDLE = 1, /* The wheel button. */
+    RF_POINTER_BUTTON_SECONDARY = 2, /* The button of context menus: the right one of a right-handed mouse. */
+    RF_POINTER_BUTTON_BACK = 3, /* The back button on the side of a mouse. */
+    RF_POINTER_BUTTON_FORWARD = 4, /* The forward button on the side of a mouse. */
+    RF_POINTER_BUTTON_MAX_ENUM = 0x7FFFFFFF
+} RfPointerButton;
+
 /* One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored. */
 typedef struct RfInputEvent {
     RfStructureType sType;
@@ -408,7 +418,7 @@ typedef struct RfInputEvent {
     float y;
     float dx;
     float dy;
-    uint32_t button; /* 0 = primary, 1 = secondary, 2 = middle. */
+    RfPointerButton button; /* The button that went down or up. */
     RfKey key;
     uint32_t character; /* Unicode code point for RF_KEY_CHARACTER. */
     RfModifierFlags modifiers; /* Modifier keys held (any event type may set it). */
@@ -448,7 +458,7 @@ typedef struct RfAction {
     float y;
     float dx; /* Offset from where the drag started (drag events), else 0. */
     float dy;
-    uint32_t button; /* Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle. */
+    RfPointerButton button; /* The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus). */
     RfKey key; /* RF_ACTION_KEY: the key. */
     uint32_t character; /* RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point. */
     RfModifierFlags modifiers; /* Modifier keys held (key and pointer actions). */
@@ -540,8 +550,8 @@ typedef struct RfWidgetEvent {
     float y;
     float dx;
     float dy;
-    uint32_t button; /* 0 = primary, 1 = secondary, 2 = middle. */
-    uint32_t buttons; /* Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle. */
+    RfPointerButton button; /* The button that went down or up. */
+    uint32_t buttons; /* Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle. */
     RfKey key;
     uint32_t character; /* Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION. */
     RfModifierFlags modifiers;
@@ -1151,12 +1161,12 @@ typedef enum RfSkin {
     RF_SKIN_MAX_ENUM = 0x7FFFFFFF
 } RfSkin;
 
-/* The dark or the light side of a skin. */
-typedef enum RfColorScheme {
-    RF_COLOR_SCHEME_DARK = 0, /* The dark side (what a skin shows without a class). */
-    RF_COLOR_SCHEME_LIGHT = 1,
-    RF_COLOR_SCHEME_MAX_ENUM = 0x7FFFFFFF
-} RfColorScheme;
+/* The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.) */
+typedef enum RfSkinScheme {
+    RF_SKIN_SCHEME_DARK = 0, /* The dark side (what a skin shows without a class). */
+    RF_SKIN_SCHEME_LIGHT = 1,
+    RF_SKIN_SCHEME_MAX_ENUM = 0x7FFFFFFF
+} RfSkinScheme;
 
 /* What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */
 typedef enum RfTreeEventType {
@@ -1762,7 +1772,7 @@ typedef void (RF_CALL *PFN_rfDestroyApp)(RfApp app);
 typedef RfResult (RF_CALL *PFN_rfEnableWidgets)(RfContext context);
 typedef RfResult (RF_CALL *PFN_rfSetSkin)(RfContext context, RfSkin skin);
 typedef RfResult (RF_CALL *PFN_rfSetSkinCss)(RfContext context, const char* css, size_t cssLength);
-typedef RfResult (RF_CALL *PFN_rfSetColorScheme)(RfContext context, RfColorScheme scheme);
+typedef RfResult (RF_CALL *PFN_rfSetSkinScheme)(RfContext context, RfSkinScheme scheme);
 typedef RfResult (RF_CALL *PFN_rfDataGridSetColumnTemplate)(RfContext context, RfNode grid, uint32_t column, const char* type, size_t typeLength, const char* props, size_t propsLength);
 typedef RfResult (RF_CALL *PFN_rfTreeClear)(RfContext context, RfNode tree, uint32_t toggleCount);
 typedef RfResult (RF_CALL *PFN_rfTreeAddItem)(RfContext context, RfNode tree, uint32_t parent, const char* label, size_t labelLength, uint32_t* pItem);
@@ -2214,7 +2224,7 @@ RF_API RfResult RF_CALL rfUpdate(RfContext context, float width, float height);
  */
 RF_API RfResult RF_CALL rfGetLayout(RfContext context, RfNode node, RfRect* pRect);
 
-/* The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call. [thread: free, read]
+/* The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread. [thread: free, read]
  * pMessage (out, len=pLength)
  * pLength (out)
  */
@@ -2449,7 +2459,7 @@ RF_API RfResult RF_CALL rfGetMode(RfContext context, RfMode* pMode);
 /* Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once. [thread: owner] */
 RF_API RfResult RF_CALL rfSetMode(RfContext context, RfMode mode);
 
-/* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.) [thread: owner] */
+/* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.) [thread: owner] */
 RF_API RfResult RF_CALL rfSetPreferredColorScheme(RfContext context, RfPreferredColorScheme scheme);
 
 /* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
@@ -2659,7 +2669,7 @@ RF_API RfResult RF_CALL rfSetSkin(RfContext context, RfSkin skin);
 RF_API RfResult RF_CALL rfSetSkinCss(RfContext context, const char* css, size_t cssLength);
 
 /* Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. [thread: owner] [feature: widgets] */
-RF_API RfResult RF_CALL rfSetColorScheme(RfContext context, RfColorScheme scheme);
+RF_API RfResult RF_CALL rfSetSkinScheme(RfContext context, RfSkinScheme scheme);
 
 /* Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read. [thread: owner] [feature: widgets]
  * grid (in): A data-grid node.

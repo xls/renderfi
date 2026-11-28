@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 use renderfi::{Action, NodeId, Ui};
-use rf_widgets::nodegraph::{self, NodeGraph};
+use rf_widgets::nodegraph::NodeGraph;
 
 /// Register the widget, load the markup and make it the root.
 /// Returns the `node-graph` node. The markup comes from the Ui's assets

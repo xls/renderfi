@@ -639,7 +639,7 @@ impl Context {
             return if self.is_free_attribute(prop) { self.set_free(node, prop, value) } else { Err(self.unknown_property(ty, prop)) };
         };
         if pinfo.flags & flags::READ_ONLY != 0 {
-            return Err(Error::ReadOnly { property: self.atom_text(prop).into() });
+            return Err(Error::ReadOnly { property: (&*self.atom_text(prop)).into() });
         }
         let v = {
             let mut interner = self.shared.interner.write().unwrap();

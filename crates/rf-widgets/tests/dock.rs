@@ -3,7 +3,7 @@
 
 use renderfi::{Input, NodeId, PointerButton, Rect, Ui, Value};
 use rf_testkit::{TestApp, css};
-use rf_widgets::dock::{self, Dock, Zone};
+use rf_widgets::dock::{Dock, Zone};
 
 const W: f32 = 800.0;
 const H: f32 = 600.0;

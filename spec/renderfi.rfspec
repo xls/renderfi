@@ -36,6 +36,13 @@
 #   - spec/renderfi.abi records every size, offset, enum value and signature. Changing it
 #     needs a new version below and a `## <version>` note in spec/ABI-CHANGES.md.
 #
+# Error texts (rfGetLastError):
+#   - Every call that returns a negative RfResult leaves a text for this thread. The text
+#     says what was wrong, names the value and says what is allowed or what to do. A
+#     person or an agent that reads only the text must be able to fix the call.
+#   - In rf-capi every function body runs inside `guard`, which keeps the rule: a failure
+#     with no text of its own gets the text of its code.
+#
 # Thread annotations:
 #   free   callable from any thread at any time, never queued
 #   any    callable from any thread; off the owner thread the call is queued and
@@ -1272,7 +1279,7 @@ fn rfGetLayout -> RfResult thread=owner read "Border box of a node in viewport c
   out RfRect* pRect ""
 end
 
-fn rfGetLastError -> RfResult thread=free read "The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call."
+fn rfGetLastError -> RfResult thread=free read "The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread."
   in RfContext context ""
   out const char** pMessage len=pLength ""
   out size_t* pLength ""

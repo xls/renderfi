@@ -118,8 +118,8 @@ struct InputEvent {
     float y{};
     float dx{};
     float dy{};
-    /// 0 = primary, 1 = secondary, 2 = middle.
-    uint32_t button{};
+    /// The button that went down or up.
+    RfPointerButton button{};
     RfKey key{};
     /// Unicode code point for RF_KEY_CHARACTER.
     uint32_t character{};
@@ -215,8 +215,8 @@ struct Action {
     /// Offset from where the drag started (drag events), else 0.
     float dx{};
     float dy{};
-    /// Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle.
-    uint32_t button{};
+    /// The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus).
+    RfPointerButton button{};
     /// RF_ACTION_KEY: the key.
     RfKey key{};
     /// RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point.
@@ -376,9 +376,9 @@ struct WidgetEvent {
     float y{};
     float dx{};
     float dy{};
-    /// 0 = primary, 1 = secondary, 2 = middle.
-    uint32_t button{};
-    /// Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle.
+    /// The button that went down or up.
+    RfPointerButton button{};
+    /// Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle.
     uint32_t buttons{};
     RfKey key{};
     /// Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION.
@@ -1830,7 +1830,7 @@ public:
     RfResult update(float width, float height) { return check(ctx_, rfUpdate(ctx_, width, height), "rfUpdate"); }
     /// Border box of a node in viewport coordinates, from the last rfUpdate.
     RfRect getLayout(RfNode node) { RfRect pRect{}; check(ctx_, rfGetLayout(ctx_, node, &pRect), "rfGetLayout"); return pRect; }
-    /// The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call.
+    /// The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread.
     std::string_view getLastError() { const char* pMessage = nullptr; size_t pMessageLength = 0; check(ctx_, rfGetLastError(ctx_, &pMessage, &pMessageLength), "rfGetLastError"); return std::string_view(pMessage, pMessageLength); }
     /// Build markup into a new detached node tree. Its <style> blocks become a stylesheet.
     RfNode loadMarkup(std::string_view source) { RfNode pRoot{}; check(ctx_, rfLoadMarkup(ctx_, source.data(), source.size(), &pRoot), "rfLoadMarkup"); return pRoot; }
@@ -1921,7 +1921,7 @@ public:
     RfMode getMode() { RfMode pMode{}; check(ctx_, rfGetMode(ctx_, &pMode), "rfGetMode"); return pMode; }
     /// Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once.
     RfResult setMode(RfMode mode) { return check(ctx_, rfSetMode(ctx_, mode), "rfSetMode"); }
-    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)
+    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)
     RfResult setPreferredColorScheme(RfPreferredColorScheme scheme) { return check(ctx_, rfSetPreferredColorScheme(ctx_, scheme), "rfSetPreferredColorScheme"); }
     /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
     RfResult setSubpixelOrder(RfSubpixelOrder order) { return check(ctx_, rfSetSubpixelOrder(ctx_, order), "rfSetSubpixelOrder"); }
@@ -1987,7 +1987,7 @@ public:
     /// Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets.
     RfResult setSkinCss(std::string_view css) { return check(ctx_, rfSetSkinCss(ctx_, css.data(), css.size()), "rfSetSkinCss"); }
     /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
-    RfResult setColorScheme(RfColorScheme scheme) { return check(ctx_, rfSetColorScheme(ctx_, scheme), "rfSetColorScheme"); }
+    RfResult setSkinScheme(RfSkinScheme scheme) { return check(ctx_, rfSetSkinScheme(ctx_, scheme), "rfSetSkinScheme"); }
     /// Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read.
     RfResult dataGridSetColumnTemplate(RfNode grid, uint32_t column, std::string_view type, std::string_view props) { return check(ctx_, rfDataGridSetColumnTemplate(ctx_, grid, column, type.data(), type.size(), props.data(), props.size()), "rfDataGridSetColumnTemplate"); }
     /// Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust.

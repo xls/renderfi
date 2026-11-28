@@ -426,7 +426,7 @@ pub unsafe extern "C" fn rfWidgetFail(widget_: RfWidget, message: *const c_char,
         Ok((h, _)) => h,
         Err(r) => return r,
     };
-    let Some(message) = (unsafe { str_arg(message, messageLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(message) = (unsafe { str_arg(message, messageLength) }) else { return crate::bad_text("message") };
     h.failed = Some(message.to_string());
     RF_SUCCESS
 }
@@ -460,7 +460,7 @@ pub unsafe extern "C" fn rfWidgetGetState(widget_: RfWidget, pState: *mut RfWidg
         Ok(v) => v,
         Err(r) => return r,
     };
-    let Some(out) = (unsafe { pState.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pState.as_mut() }) else { return crate::null_arg("pState") };
     let (size, text) = (cx.size(), cx.text_style());
     *out = RfWidgetState {
         sType: RF_STRUCTURE_TYPE_WIDGET_STATE,
@@ -486,7 +486,7 @@ pub unsafe extern "C" fn rfWidgetGetProperty(widget_: RfWidget, property: RfAtom
         Ok(v) => v,
         Err(r) => return r,
     };
-    let Some(out) = (unsafe { pValue.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pValue.as_mut() }) else { return crate::null_arg("pValue") };
     match cx.context().get(cx.node(), Atom(property)) {
         Ok(v) => {
             *out = value_to_c(&v);
@@ -503,9 +503,9 @@ pub unsafe extern "C" fn rfWidgetGetVariable(widget_: RfWidget, name: *const c_c
         Ok(v) => v,
         Err(r) => return r,
     };
-    let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return crate::bad_text("name") };
     if pValue.is_null() || pLength.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
+        return crate::null_arg("pValue or pLength");
     }
     match cx.var(name) {
         Some(v) => {
@@ -525,9 +525,9 @@ pub unsafe extern "C" fn rfWidgetMeasureText(widget_: RfWidget, text: *const c_c
         Ok(v) => v,
         Err(r) => return r,
     };
-    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return crate::bad_text("text") };
     if pWidth.is_null() || pHeight.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
+        return crate::null_arg("pWidth or pHeight");
     }
     let style = match unsafe { style_arg(pStyle, cx.text_style()) } {
         Ok(s) => s,
@@ -547,7 +547,7 @@ pub unsafe extern "C" fn rfWidgetGetMode(widget_: RfWidget, pMode: *mut RfMode) 
         Ok(v) => v,
         Err(r) => return r,
     };
-    let Some(out) = (unsafe { pMode.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pMode.as_mut() }) else { return crate::null_arg("pMode") };
     *out = cx.mode() as RfMode;
     RF_SUCCESS
 }
@@ -579,13 +579,13 @@ pub unsafe extern "C" fn rfWidgetRequestTickAt(widget_: RfWidget, time: f64) -> 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfWidgetMoveChild(widget_: RfWidget, index: u32, pPlacement: *const RfChildPlacement) -> RfResult {
-    let Some(p) = (unsafe { pPlacement.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(p) = (unsafe { pPlacement.as_ref() }) else { return crate::null_arg("pPlacement") };
     unsafe { request(widget_, |cx| cx.move_child(index as usize, p.transform, p.opacity)) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfWidgetSetChildSpace(widget_: RfWidget, pSpace: *const RfChildSpace) -> RfResult {
-    let Some(s) = (unsafe { pSpace.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(s) = (unsafe { pSpace.as_ref() }) else { return crate::null_arg("pSpace") };
     unsafe { request(widget_, |cx| cx.set_child_space(child_space_from_c(s))) }
 }
 
@@ -609,7 +609,7 @@ pub unsafe extern "C" fn rfWidgetFocus(widget_: RfWidget) -> RfResult {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfWidgetEmit(widget_: RfWidget, name: *const c_char, nameLength: usize, pPayload: *const RfValue) -> RfResult {
-    let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return crate::bad_text("name") };
     let payload = match unsafe { pPayload.as_ref() } {
         Some(v) => match value_from_c(v) {
             Some(v) => v,
@@ -622,7 +622,7 @@ pub unsafe extern "C" fn rfWidgetEmit(widget_: RfWidget, name: *const c_char, na
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfWidgetSetProperty(widget_: RfWidget, property: RfAtom, pValue: *const RfValue) -> RfResult {
-    let Some(value) = unsafe { pValue.as_ref() }.and_then(value_from_c) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(value) = unsafe { pValue.as_ref() }.and_then(value_from_c) else { return crate::bad_value("pValue") };
     unsafe {
         request(widget_, |cx| {
             let name = cx.context().atom_name(Atom(property)).unwrap_or_default();
@@ -652,7 +652,7 @@ pub(crate) fn rect_to_c(r: Rect) -> RfRect {
 
 /// The two-call idiom: write the count, or as many items as fit.
 pub(crate) unsafe fn write_array<T>(items: impl ExactSizeIterator<Item = T>, pCount: *mut u32, pItems: *mut T) -> RfResult {
-    let Some(count) = (unsafe { pCount.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(count) = (unsafe { pCount.as_mut() }) else { return crate::null_arg("pCount") };
     let total = items.len() as u32;
     if pItems.is_null() {
         *count = total;
@@ -680,7 +680,7 @@ pub unsafe extern "C" fn rfWidgetMeasureChild(widget_: RfWidget, child: RfNode, 
         Ok(v) => v,
         Err(r) => return r,
     };
-    let Some(out) = (unsafe { pSize.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pSize.as_mut() }) else { return crate::null_arg("pSize") };
     let s = cx.measure_child(renderfi::NodeId(child), Size::new(availableWidth, availableHeight));
     *out = RfSize { width: s.width, height: s.height };
     RF_SUCCESS
@@ -718,7 +718,7 @@ pub unsafe extern "C" fn rfChildrenGetCount(children_: RfChildren, pCount: *mut 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfChildrenGetNode(children_: RfChildren, index: u32, pNode: *mut RfNode) -> RfResult {
-    let Some(out) = (unsafe { pNode.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pNode.as_mut() }) else { return crate::null_arg("pNode") };
     unsafe {
         child(children_, index, |list, i| {
             *out = list.node(i).0;
@@ -729,7 +729,7 @@ pub unsafe extern "C" fn rfChildrenGetNode(children_: RfChildren, index: u32, pN
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfChildrenMeasure(children_: RfChildren, index: u32, availableWidth: f32, availableHeight: f32, pSize: *mut RfSize) -> RfResult {
-    let Some(out) = (unsafe { pSize.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pSize.as_mut() }) else { return crate::null_arg("pSize") };
     unsafe {
         child(children_, index, |list, i| {
             let s = list.measure(i, Size::new(availableWidth, availableHeight));
@@ -741,7 +741,7 @@ pub unsafe extern "C" fn rfChildrenMeasure(children_: RfChildren, index: u32, av
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfChildrenPlace(children_: RfChildren, index: u32, pRect: *const RfRect) -> RfResult {
-    let Some(r) = (unsafe { pRect.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(r) = (unsafe { pRect.as_ref() }) else { return crate::null_arg("pRect") };
     unsafe {
         child(children_, index, |list, i| {
             list.place(i, rect_from_c(r));
@@ -779,7 +779,7 @@ unsafe fn text_layout<'a>(l: RfTextLayout) -> Result<&'a TextLayout, RfResult> {
 
 /// Answer a question about a layout into `*out`.
 unsafe fn text_query<T>(l: RfTextLayout, out: *mut T, f: impl FnOnce(&TextLayout) -> Option<T>) -> RfResult {
-    let Some(out) = (unsafe { out.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { out.as_mut() }) else { return crate::null_arg("out") };
     match unsafe { text_layout(l) }.map(f) {
         Ok(Some(v)) => {
             *out = v;
@@ -848,7 +848,7 @@ unsafe fn paint(p: RfPainter, f: impl FnOnce(&mut Painter, &TextStyle) -> RfResu
 
 /// Like `paint`, for functions that take a rectangle.
 unsafe fn paint_rect(p: RfPainter, rect: *const RfRect, f: impl FnOnce(&mut Painter, Rect)) -> RfResult {
-    let Some(r) = (unsafe { rect.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(r) = (unsafe { rect.as_ref() }) else { return crate::null_arg("rect") };
     unsafe {
         paint(p, |painter, _| {
             f(painter, rect_from_c(r));
@@ -874,7 +874,7 @@ pub unsafe extern "C" fn rfPaintBorder(painter: RfPainter, pRect: *const RfRect,
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfPaintText(painter: RfPainter, text: *const c_char, textLength: usize, pStyle: *const RfTextStyle, x: f32, y: f32) -> RfResult {
-    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return crate::bad_text("text") };
     unsafe {
         paint(painter, |p, base| {
             match style_arg(pStyle, *base) {
@@ -901,7 +901,7 @@ pub unsafe extern "C" fn rfPaintPath(painter: RfPainter, pCommands: *const RfDra
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfPaintImage(painter: RfPainter, name: *const c_char, nameLength: usize, pRect: *const RfRect) -> RfResult {
-    let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return crate::bad_text("name") };
     let mut found = false;
     let r = unsafe { paint_rect(painter, pRect, |p, r| found = p.image(name, r)) };
     if r == RF_SUCCESS && !found { RF_EMPTY } else { r }
@@ -925,7 +925,7 @@ pub unsafe extern "C" fn rfPaintPopClip(painter: RfPainter) -> RfResult {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfPaintPushTransform(painter: RfPainter, pMatrix: *const f32) -> RfResult {
     if pMatrix.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
+        return crate::null_arg("pMatrix");
     }
     let m = unsafe { *(pMatrix as *const [f32; 6]) };
     unsafe {
@@ -966,13 +966,13 @@ pub unsafe extern "C" fn rfAccessBegin(builder: RfAccessBuilder, id: u64, role: 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfAccessSetValue(builder: RfAccessBuilder, value: *const c_char, valueLength: usize) -> RfResult {
-    let Some(value) = (unsafe { str_arg(value, valueLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(value) = (unsafe { str_arg(value, valueLength) }) else { return crate::bad_text("value") };
     unsafe { access(builder, |b| b.value(value)) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfAccessAddAction(builder: RfAccessBuilder, action: *const c_char, actionLength: usize) -> RfResult {
-    let Some(action) = (unsafe { str_arg(action, actionLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(action) = (unsafe { str_arg(action, actionLength) }) else { return crate::bad_text("action") };
     unsafe { access(builder, |b| b.action(action)) }
 }
 
@@ -1017,7 +1017,7 @@ pub unsafe extern "C" fn rfInspectEnd(builder: RfInspectBuilder) -> RfResult {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfInspectSetLabel(builder: RfInspectBuilder, label: *const c_char, labelLength: usize) -> RfResult {
-    let Some(label) = (unsafe { str_arg(label, labelLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(label) = (unsafe { str_arg(label, labelLength) }) else { return crate::bad_text("label") };
     unsafe { inspect(builder, |b| b.label(label)) }
 }
 
@@ -1048,7 +1048,7 @@ pub unsafe extern "C" fn rfInspectAddChoice(builder: RfInspectBuilder, name: *co
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfInspectAddVariable(builder: RfInspectBuilder, name: *const c_char, nameLength: usize) -> RfResult {
-    let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(name) = (unsafe { str_arg(name, nameLength) }) else { return crate::bad_text("name") };
     unsafe { inspect(builder, |b| b.var(name)) }
 }
 
@@ -1059,7 +1059,7 @@ pub unsafe extern "C" fn rfInspectSetAccessId(builder: RfInspectBuilder, accessI
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfWidgetSetPartError(widget_: RfWidget, message: *const c_char, messageLength: usize) -> RfResult {
-    let Some(message) = (unsafe { str_arg(message, messageLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(message) = (unsafe { str_arg(message, messageLength) }) else { return crate::bad_text("message") };
     match unsafe { widget(widget_, false) } {
         Ok((h, _)) => {
             h.error = Some(message.to_string());
@@ -1071,7 +1071,7 @@ pub unsafe extern "C" fn rfWidgetSetPartError(widget_: RfWidget, message: *const
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfChildrenSetSpace(children_: RfChildren, pSpace: *const RfChildSpace) -> RfResult {
-    let Some(s) = (unsafe { pSpace.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(s) = (unsafe { pSpace.as_ref() }) else { return crate::null_arg("pSpace") };
     match unsafe { children(children_) } {
         Ok(list) => {
             list.set_space(child_space_from_c(s));

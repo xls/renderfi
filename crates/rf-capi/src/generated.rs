@@ -514,6 +514,19 @@ pub const RF_POINTER_KIND_PEN: RfPointerKind = 1;
 /// A finger on a touch screen.
 pub const RF_POINTER_KIND_TOUCH: RfPointerKind = 2;
 
+/// A pointer button, with the numbers of the web's MouseEvent.button. A number of 5 and up is one more button of the device.
+pub type RfPointerButton = i32;
+/// The main button: the left one of a right-handed mouse, a touch, a pen tip.
+pub const RF_POINTER_BUTTON_PRIMARY: RfPointerButton = 0;
+/// The wheel button.
+pub const RF_POINTER_BUTTON_MIDDLE: RfPointerButton = 1;
+/// The button of context menus: the right one of a right-handed mouse.
+pub const RF_POINTER_BUTTON_SECONDARY: RfPointerButton = 2;
+/// The back button on the side of a mouse.
+pub const RF_POINTER_BUTTON_BACK: RfPointerButton = 3;
+/// The forward button on the side of a mouse.
+pub const RF_POINTER_BUTTON_FORWARD: RfPointerButton = 4;
+
 /// One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -525,8 +538,8 @@ pub struct RfInputEvent {
     pub y: f32,
     pub dx: f32,
     pub dy: f32,
-    /// 0 = primary, 1 = secondary, 2 = middle.
-    pub button: u32,
+    /// The button that went down or up.
+    pub button: RfPointerButton,
     pub key: RfKey,
     /// Unicode code point for RF_KEY_CHARACTER.
     pub character: u32,
@@ -587,8 +600,8 @@ pub struct RfAction {
     /// Offset from where the drag started (drag events), else 0.
     pub dx: f32,
     pub dy: f32,
-    /// Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle.
-    pub button: u32,
+    /// The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus).
+    pub button: RfPointerButton,
     /// RF_ACTION_KEY: the key.
     pub key: RfKey,
     /// RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point.
@@ -718,9 +731,9 @@ pub struct RfWidgetEvent {
     pub y: f32,
     pub dx: f32,
     pub dy: f32,
-    /// 0 = primary, 1 = secondary, 2 = middle.
-    pub button: u32,
-    /// Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle.
+    /// The button that went down or up.
+    pub button: RfPointerButton,
+    /// Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle.
     pub buttons: u32,
     pub key: RfKey,
     /// Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION.
@@ -1595,11 +1608,11 @@ pub const RF_SKIN_SLATE: RfSkin = 3;
 /// The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default.
 pub const RF_SKIN_PLATFORM: RfSkin = 4;
 
-/// The dark or the light side of a skin.
-pub type RfColorScheme = i32;
+/// The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)
+pub type RfSkinScheme = i32;
 /// The dark side (what a skin shows without a class).
-pub const RF_COLOR_SCHEME_DARK: RfColorScheme = 0;
-pub const RF_COLOR_SCHEME_LIGHT: RfColorScheme = 1;
+pub const RF_SKIN_SCHEME_DARK: RfSkinScheme = 0;
+pub const RF_SKIN_SCHEME_LIGHT: RfSkinScheme = 1;
 
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
 pub type RfTreeEventType = i32;
@@ -2354,7 +2367,7 @@ pub type PFN_rfDestroyApp = unsafe extern "C" fn(RfApp);
 pub type PFN_rfEnableWidgets = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfSetSkin = unsafe extern "C" fn(RfContext, RfSkin) -> RfResult;
 pub type PFN_rfSetSkinCss = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
-pub type PFN_rfSetColorScheme = unsafe extern "C" fn(RfContext, RfColorScheme) -> RfResult;
+pub type PFN_rfSetSkinScheme = unsafe extern "C" fn(RfContext, RfSkinScheme) -> RfResult;
 pub type PFN_rfDataGridSetColumnTemplate = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfTreeClear = unsafe extern "C" fn(RfContext, RfNode, u32) -> RfResult;
 pub type PFN_rfTreeAddItem = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *mut u32) -> RfResult;
@@ -2530,7 +2543,7 @@ pub unsafe extern "C" fn rfSetSkinCss(_: RfContext, _: *const c_char, _: usize) 
 /// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetColorScheme(_: RfContext, _: RfColorScheme) -> RfResult {
+pub unsafe extern "C" fn rfSetSkinScheme(_: RfContext, _: RfSkinScheme) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -3028,7 +3041,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfEnableWidgets = rfEnableWidgets;
         const _: $crate::generated::PFN_rfSetSkin = rfSetSkin;
         const _: $crate::generated::PFN_rfSetSkinCss = rfSetSkinCss;
-        const _: $crate::generated::PFN_rfSetColorScheme = rfSetColorScheme;
+        const _: $crate::generated::PFN_rfSetSkinScheme = rfSetSkinScheme;
         const _: $crate::generated::PFN_rfDataGridSetColumnTemplate = rfDataGridSetColumnTemplate;
         const _: $crate::generated::PFN_rfTreeClear = rfTreeClear;
         const _: $crate::generated::PFN_rfTreeAddItem = rfTreeAddItem;
@@ -3300,7 +3313,6 @@ macro_rules! rf_proc_table {
             ("rfSetAssetDirectory", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetDirectory, unsafe extern "C" fn()>(rfSetAssetDirectory) })),
             ("rfSetClipboardKeys", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardKeys, unsafe extern "C" fn()>(rfSetClipboardKeys) })),
             ("rfSetClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardText, unsafe extern "C" fn()>(rfSetClipboardText) })),
-            ("rfSetColorScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetColorScheme, unsafe extern "C" fn()>(rfSetColorScheme) })),
             ("rfSetCurrentOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCurrentOwner, unsafe extern "C" fn()>(rfSetCurrentOwner) })),
             ("rfSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetData, unsafe extern "C" fn()>(rfSetData) })),
             ("rfSetDebugOverlay", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDebugOverlay, unsafe extern "C" fn()>(rfSetDebugOverlay) })),
@@ -3321,6 +3333,7 @@ macro_rules! rf_proc_table {
             ("rfSetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetRoot, unsafe extern "C" fn()>(rfSetRoot) })),
             ("rfSetSkin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkin, unsafe extern "C" fn()>(rfSetSkin) })),
             ("rfSetSkinCss", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinCss, unsafe extern "C" fn()>(rfSetSkinCss) })),
+            ("rfSetSkinScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinScheme, unsafe extern "C" fn()>(rfSetSkinScheme) })),
             ("rfSetStyle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStyle, unsafe extern "C" fn()>(rfSetStyle) })),
             ("rfSetStylesheet", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheet, unsafe extern "C" fn()>(rfSetStylesheet) })),
             ("rfSetStylesheetFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheetFile, unsafe extern "C" fn()>(rfSetStylesheetFile) })),
@@ -3564,7 +3577,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfEnableWidgets", "owner"),
     ("rfSetSkin", "owner"),
     ("rfSetSkinCss", "owner"),
-    ("rfSetColorScheme", "owner"),
+    ("rfSetSkinScheme", "owner"),
     ("rfDataGridSetColumnTemplate", "owner"),
     ("rfTreeClear", "owner"),
     ("rfTreeAddItem", "owner"),

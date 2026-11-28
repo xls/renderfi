@@ -233,6 +233,15 @@ enum PointerKind {
     RF_POINTER_KIND_TOUCH = 2,
 }
 
+// A pointer button, with the numbers of the web's MouseEvent.button. A number of 5 and up is one more button of the device.
+enum PointerButton {
+    RF_POINTER_BUTTON_PRIMARY = 0,
+    RF_POINTER_BUTTON_MIDDLE = 1,
+    RF_POINTER_BUTTON_SECONDARY = 2,
+    RF_POINTER_BUTTON_BACK = 3,
+    RF_POINTER_BUTTON_FORWARD = 4,
+}
+
 // Kind of an RfWidgetEvent.
 enum WidgetEventType {
     RF_WIDGET_EVENT_POINTER_DOWN = 0,
@@ -343,10 +352,10 @@ enum Skin {
     RF_SKIN_PLATFORM = 4,
 }
 
-// The dark or the light side of a skin.
-enum ColorScheme {
-    RF_COLOR_SCHEME_DARK = 0,
-    RF_COLOR_SCHEME_LIGHT = 1,
+// The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)
+enum SkinScheme {
+    RF_SKIN_SCHEME_DARK = 0,
+    RF_SKIN_SCHEME_LIGHT = 1,
 }
 
 // What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
@@ -643,7 +652,7 @@ class Context {
     void update(float width, float height);
     // Border box of a node in viewport coordinates, from the last rfUpdate.
     Rect getLayout(Node node);
-    // The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call.
+    // The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread.
     string getLastError();
     // Build markup into a new detached node tree. Its <style> blocks become a stylesheet.
     Node loadMarkup(const string &in source);
@@ -733,7 +742,7 @@ class Context {
     Mode getMode();
     // Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once.
     void setMode(Mode mode);
-    // Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)
+    // Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)
     void setPreferredColorScheme(PreferredColorScheme scheme);
     // Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
     void setSubpixelOrder(SubpixelOrder order);
@@ -796,7 +805,7 @@ class Context {
     // Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets.
     void setSkinCss(const string &in css);
     // Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
-    bool setColorScheme(ColorScheme scheme);
+    bool setSkinScheme(SkinScheme scheme);
     // Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read.
     void dataGridSetColumnTemplate(Node grid, uint column, const string &in type, const string &in props);
     // Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust.
@@ -1215,8 +1224,8 @@ class InputEvent {
     float y;
     float dx;
     float dy;
-    // 0 = primary, 1 = secondary, 2 = middle.
-    uint button;
+    // The button that went down or up.
+    PointerButton button;
     Key key;
     // Unicode code point for RF_KEY_CHARACTER.
     uint character;
@@ -1268,8 +1277,8 @@ class Action {
     // Offset from where the drag started (drag events), else 0.
     float dx;
     float dy;
-    // Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle.
-    uint button;
+    // The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus).
+    PointerButton button;
     // RF_ACTION_KEY: the key.
     Key key;
     // RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point.
@@ -1354,9 +1363,9 @@ class WidgetEvent {
     float y;
     float dx;
     float dy;
-    // 0 = primary, 1 = secondary, 2 = middle.
-    uint button;
-    // Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle.
+    // The button that went down or up.
+    PointerButton button;
+    // Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle.
     uint buttons;
     Key key;
     // Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION.

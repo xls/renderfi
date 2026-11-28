@@ -262,7 +262,6 @@ fn app_ui() -> Ui {
     rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     rf_timeline::register(&mut ui).unwrap();
     rf_app_kit::register(&mut ui).unwrap();
-    rf_widgets::nodegraph::register(&mut ui).unwrap();
     rf_charts::register(&mut ui).unwrap();
     rf_markdown::Markdown::register(&mut ui).unwrap();
     rf_math::register(&mut ui).unwrap();

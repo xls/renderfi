@@ -448,7 +448,7 @@ pub unsafe extern "C" fn rfSetSkinCss(context: RfContext, css: *const c_char, cs
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(css) = (unsafe { crate::str_arg(css, cssLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(css) = (unsafe { crate::str_arg(css, cssLength) }) else { return crate::bad_text("css") };
         skin_result("rfSetSkinCss", rf_widgets::skin::set_css(ui, css))
     })
 }
@@ -493,7 +493,7 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             return fail(RF_ERROR_WRONG_THREAD, "rfCreateWindow: the context must be owned by the app's thread");
         }
         if c.is_busy() {
-            return RF_ERROR_BUSY;
+            return crate::busy();
         }
         if !c.window.get().is_null() {
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfCreateWindow: a window shows this context already (one window per context)");
@@ -604,7 +604,7 @@ pub unsafe extern "C" fn rfDestroyWindow(window: RfWindow) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindowState) -> RfResult {
-    let Some(out) = (unsafe { pState.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(out) = (unsafe { pState.as_mut() }) else { return crate::null_arg("pState") };
     with_window(window, |aw, _| {
         let (width, height, scale) = aw.window.size();
         let pos = aw.window.position();
@@ -630,7 +630,7 @@ pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindo
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetWindowTitle(window: RfWindow, title: *const c_char, titleLength: usize) -> RfResult {
-    let Some(title) = text_of(title, titleLength) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(title) = text_of(title, titleLength) else { return crate::bad_text("title") };
     with_window(window, |aw, _| {
         aw.window.set_title(&title);
         aw.title = title; // what screen readers say
@@ -699,7 +699,7 @@ pub unsafe extern "C" fn rfSetWindowMaterial(window: RfWindow, material: RfWindo
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetClipboardText(window: RfWindow, text: *const c_char, textLength: usize) -> RfResult {
-    let Some(text) = text_of(text, textLength) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(text) = text_of(text, textLength) else { return crate::bad_text("text") };
     with_window(window, |aw, _| {
         aw.window.set_clipboard(&text);
         RF_SUCCESS
@@ -786,7 +786,7 @@ pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> 
             Ok(a) => a,
             Err(r) => return r,
         };
-        let Some(out) = (unsafe { pEvent.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(out) = (unsafe { pEvent.as_mut() }) else { return crate::null_arg("pEvent") };
         let st = a.st();
         let Some(e) = st.events.pop_front() else { return RF_EMPTY };
         *out = RfAppEvent {
