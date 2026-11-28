@@ -14,66 +14,66 @@ pub type RfAtom = u32;
 /// Reflected node type. 0 means none.
 pub type RfTypeId = u32;
 
-/// One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it.
+/// One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it. [own: caller, destroy: rfDestroyContext]
 #[repr(C)]
 pub struct RfContext_T {
     _private: [u8; 0],
 }
 pub type RfContext = *mut RfContext_T;
 
-/// Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever.
+/// Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever. [own: weak]
 pub type RfNode = u64;
 
-/// Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap).
+/// Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap). [own: callback]
 #[repr(C)]
 pub struct RfTextLayout_T {
     _private: [u8; 0],
 }
 pub type RfTextLayout = *mut RfTextLayout_T;
 
-/// The child nodes of a native widget during the layout callback. Valid only until the callback returns.
+/// The child nodes of a native widget during the layout callback. Valid only until the callback returns. [own: callback]
 #[repr(C)]
 pub struct RfChildren_T {
     _private: [u8; 0],
 }
 pub type RfChildren = *mut RfChildren_T;
 
-/// A native widget's view of its node during one callback. Valid only until the callback returns.
+/// A native widget's view of its node during one callback. Valid only until the callback returns. [own: callback]
 #[repr(C)]
 pub struct RfWidget_T {
     _private: [u8; 0],
 }
 pub type RfWidget = *mut RfWidget_T;
 
-/// Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback.
+/// Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback. [own: callback]
 #[repr(C)]
 pub struct RfPainter_T {
     _private: [u8; 0],
 }
 pub type RfPainter = *mut RfPainter_T;
 
-/// Builds the accessibility nodes inside a native widget. Valid only during the access callback.
+/// Builds the accessibility nodes inside a native widget. Valid only during the access callback. [own: callback]
 #[repr(C)]
 pub struct RfAccessBuilder_T {
     _private: [u8; 0],
 }
 pub type RfAccessBuilder = *mut RfAccessBuilder_T;
 
-/// A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread).
+/// A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread). [own: caller, destroy: rfDestroyApp]
 #[repr(C)]
 pub struct RfApp_T {
     _private: [u8; 0],
 }
 pub type RfApp = *mut RfApp_T;
 
-/// A native window that shows one context. Owned by the app's thread.
+/// A native window that shows one context. Owned by the app's thread. [own: caller, destroy: rfDestroyWindow]
 #[repr(C)]
 pub struct RfWindow_T {
     _private: [u8; 0],
 }
 pub type RfWindow = *mut RfWindow_T;
 
-/// Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback.
+/// Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback. [own: callback]
 #[repr(C)]
 pub struct RfInspectBuilder_T {
     _private: [u8; 0],
@@ -827,31 +827,31 @@ pub struct RfTextLine {
     pub width: f32,
 }
 
-/// A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks).
+/// A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks). [thread: owner, reenter: limited]
 pub type RfWidgetCreateFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget) -> *mut c_void>;
 
-/// The node was destroyed: free the instance.
+/// The node was destroyed: free the instance. [thread: owner, reenter: limited]
 pub type RfWidgetDestroyFn = Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>;
 
-/// The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout.
+/// The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout. [thread: owner, reenter: limited]
 pub type RfWidgetMeasureFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, f32, f32, *mut f32, *mut f32) -> RfBool32>;
 
-/// Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed.
+/// Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. [thread: owner, reenter: limited]
 pub type RfWidgetPaintFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfPainter)>;
 
-/// Input for the widget. Return 1 when the event was used.
+/// Input for the widget. Return 1 when the event was used. [thread: owner, reenter: limited]
 pub type RfWidgetEventFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const RfWidgetEvent) -> RfBool32>;
 
-/// The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property.
+/// The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. [thread: owner, reenter: limited]
 pub type RfWidgetCursorFn = Option<unsafe extern "C" fn(*mut c_void, f32, f32) -> RfAtom>;
 
-/// Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this.
+/// Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this. [thread: owner, reenter: limited]
 pub type RfWidgetPropsChangedFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const RfAtom, u32)>;
 
-/// Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions.
+/// Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. [thread: owner, reenter: limited]
 pub type RfWidgetAccessFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfAccessBuilder)>;
 
-/// Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild).
+/// Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). [thread: owner, reenter: limited]
 pub type RfWidgetLayoutFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, f32, f32, RfChildren)>;
 
 /// Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL.
@@ -875,10 +875,10 @@ pub struct RfNativeWidgetInfo {
     pub layout: RfWidgetLayoutFn,
 }
 
-/// Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here.
+/// Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. [thread: owner, reenter: limited]
 pub type RfWidgetInspectFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfInspectBuilder)>;
 
-/// A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError.
+/// A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. [thread: owner, reenter: limited]
 pub type RfWidgetSetRegionFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const c_char, usize, *const c_char, usize, *const RfValue) -> RfResult>;
 
 /// Chain it to RfNativeWidgetInfo.pNext to describe the parts inside the widget to tools. Without it (or with a NULL inspect) the parts are the nodes of the access callback.
@@ -1284,7 +1284,7 @@ pub struct RfDestroyedNode {
     pub userData: *mut c_void,
 }
 
-/// Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call.
+/// Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call. [thread: owner, reenter: limited]
 pub type RfNodesDestroyedFn = Option<unsafe extern "C" fn(*mut c_void, *const RfDestroyedNode, u32)>;
 
 /// What one RfCommand does.
@@ -1329,7 +1329,7 @@ pub struct RfCommand {
     pub value: RfValue,
 }
 
-/// A function of the API as rfGetProcAddress returns it: cast it to its PFN_ type to call it.
+/// A function of the API as rfGetProcAddress returns it: cast it to its PFN_ type to call it. [thread: owner, reenter: all]
 pub type RfVoidFunction = Option<unsafe extern "C" fn()>;
 
 /// An extension the library has.
@@ -1599,7 +1599,7 @@ pub struct RfFileDialogInfo {
     pub acceptLabelLength: usize,
 }
 
-/// Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun.
+/// Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun. [thread: owner, reenter: limited]
 pub type RfFrameFn = Option<unsafe extern "C" fn(*mut c_void, RfApp) -> RfBool32>;
 
 /// A built-in skin: a whole look for every widget (docs/guide/skinning.md).
@@ -1643,7 +1643,7 @@ pub const RF_TREE_EVENT_LOAD: RfTreeEventType = 7;
 pub const RF_TREE_EVENT_CONTEXT_MENU: RfTreeEventType = 8;
 /// The user changed a widget in a template row of item.
 pub const RF_TREE_EVENT_EDIT: RfTreeEventType = 9;
-/// A click on column number index; on: descending. Nothing is sorted yet.
+/// A click on column number index; on: descending. The view has sorted the items by the column's sort key already.
 pub const RF_TREE_EVENT_SORT: RfTreeEventType = 10;
 
 /// Where dropped items go, next to the target item.
@@ -1895,7 +1895,7 @@ pub struct RfCodeEvent {
     pub textLength: usize,
 }
 
-/// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it.
+/// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it. [thread: any, reenter: none]
 pub type RfWakeFn = Option<unsafe extern "C" fn(*mut c_void)>;
 
 /// What a data-grid column holds: how its cells are drawn and edited.
@@ -2019,10 +2019,10 @@ pub struct RfGridRange {
     pub column1: u32,
 }
 
-/// Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked.
+/// Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked. [thread: owner, reenter: limited]
 pub type RfUndoFn = Option<unsafe extern "C" fn(*mut c_void, RfBool32) -> RfResult>;
 
-/// The undo step is dropped (by a limit, by a new change after undo, by rfUndoClear, or with the context): free userData.
+/// The undo step is dropped (by a limit, by a new change after undo, by rfUndoClear, or with the context): free userData. [thread: owner, reenter: limited]
 pub type RfUndoFreeFn = Option<unsafe extern "C" fn(*mut c_void)>;
 
 /// What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'.
@@ -2045,7 +2045,7 @@ pub struct RfUndoState {
     pub redoCount: u32,
 }
 
-/// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed.
+/// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. [own: caller, destroy: rfDestroyOwner]
 pub type RfOwner = u64;
 
 /// How bad a diagnostic is.
@@ -2204,17 +2204,17 @@ pub struct RfTargetPass {
     pub framesInFlight: u32,
 }
 
-/// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it.
+/// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it. [thread: worker, reenter: none]
 pub type RfTargetRenderFn = Option<unsafe extern "C" fn(*mut c_void, *const RfTargetPass)>;
 
-/// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread.
+/// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore]
 #[repr(C)]
 pub struct RfStore_T {
     _private: [u8; 0],
 }
 pub type RfStore = *mut RfStore_T;
 
-/// A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread.
+/// A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread. [own: caller, destroy: rfDestroyStoreQuery]
 #[repr(C)]
 pub struct RfStoreQuery_T {
     _private: [u8; 0],
@@ -2635,6 +2635,7 @@ pub type PFN_rfTreeGetEvent = unsafe extern "C" fn(RfContext, RfNode, *mut RfTre
 pub type PFN_rfTreeGetSelection = unsafe extern "C" fn(RfContext, RfNode, *mut u32, *mut u32) -> RfResult;
 pub type PFN_rfTreeGetMovedItems = unsafe extern "C" fn(RfContext, RfNode, *mut u32, *mut u32) -> RfResult;
 pub type PFN_rfTreeApplyMove = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfTreeSetSort = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize, RfBool32, RfBool32) -> RfResult;
 pub type PFN_rfDockAttach = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfDockSaveLayout = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfDockRestoreLayout = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
@@ -2877,6 +2878,13 @@ pub unsafe extern "C" fn rfTreeGetMovedItems(_: RfContext, _: RfNode, _: *mut u3
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTreeApplyMove(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeSetSort(_: RfContext, _: RfNode, _: *const c_char, _: usize, _: RfBool32, _: RfBool32) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -3405,6 +3413,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfTreeGetSelection = rfTreeGetSelection;
         const _: $crate::generated::PFN_rfTreeGetMovedItems = rfTreeGetMovedItems;
         const _: $crate::generated::PFN_rfTreeApplyMove = rfTreeApplyMove;
+        const _: $crate::generated::PFN_rfTreeSetSort = rfTreeSetSort;
         const _: $crate::generated::PFN_rfDockAttach = rfDockAttach;
         const _: $crate::generated::PFN_rfDockSaveLayout = rfDockSaveLayout;
         const _: $crate::generated::PFN_rfDockRestoreLayout = rfDockRestoreLayout;
@@ -3748,6 +3757,7 @@ macro_rules! rf_proc_table {
             ("rfTreeGetSelection", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeGetSelection, unsafe extern "C" fn()>(rfTreeGetSelection) })),
             ("rfTreeRemoveItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeRemoveItem, unsafe extern "C" fn()>(rfTreeRemoveItem) })),
             ("rfTreeSetItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeSetItem, unsafe extern "C" fn()>(rfTreeSetItem) })),
+            ("rfTreeSetSort", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeSetSort, unsafe extern "C" fn()>(rfTreeSetSort) })),
             ("rfUndo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndo, unsafe extern "C" fn()>(rfUndo) })),
             ("rfUndoBeginGroup", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoBeginGroup, unsafe extern "C" fn()>(rfUndoBeginGroup) })),
             ("rfUndoClear", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoClear, unsafe extern "C" fn()>(rfUndoClear) })),
@@ -3965,6 +3975,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfTreeGetSelection", "owner"),
     ("rfTreeGetMovedItems", "owner"),
     ("rfTreeApplyMove", "owner"),
+    ("rfTreeSetSort", "owner"),
     ("rfDockAttach", "owner"),
     ("rfDockSaveLayout", "owner"),
     ("rfDockRestoreLayout", "owner"),

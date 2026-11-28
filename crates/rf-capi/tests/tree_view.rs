@@ -1,5 +1,5 @@
 //! The tree-view from C: a model built with rfTreeAddItem and rfTreeSetItem,
-//! the selection, the event of the last action, and moves.
+//! the selection, the event of the last action, moves and sorting.
 #![allow(non_snake_case)]
 
 use renderfi_c::generated::*;
@@ -62,6 +62,23 @@ fn a_tree_model_from_c() {
         assert_eq!(rfTreeGetEvent(ctx, tree, &mut e), RF_SUCCESS);
         assert_eq!((e.r#type, e.item), (RF_TREE_EVENT_NONE, u32::MAX));
         assert_eq!(rfTreeApplyMove(ctx, tree), RF_ERROR_INVALID_ARGUMENT);
+        // sort by a number field, both ways: the selection follows the order
+        assert_eq!(set(ctx, tree, cube, "bytes", int(5000, RF_VALUE_TYPE_INT)), RF_SUCCESS);
+        assert_eq!(set(ctx, tree, light, "bytes", int(200, RF_VALUE_TYPE_INT)), RF_SUCCESS);
+        let selection = || {
+            let mut items = [0u32; 2];
+            let mut count = 2u32;
+            assert_eq!(rfTreeGetSelection(ctx, tree, &mut count, items.as_mut_ptr()), RF_SUCCESS);
+            items
+        };
+        let key = "bytes";
+        assert_eq!(rfTreeSetSort(ctx, tree, key.as_ptr() as *const c_char, key.len(), 0, 1), RF_SUCCESS);
+        assert_eq!(rfUpdate(ctx, 300.0, 200.0), RF_SUCCESS);
+        assert_eq!(selection(), [light, cube]);
+        assert_eq!(rfTreeSetSort(ctx, tree, key.as_ptr() as *const c_char, key.len(), 1, 1), RF_SUCCESS);
+        assert_eq!(selection(), [cube, light]);
+        assert_eq!(rfTreeSetSort(ctx, tree, std::ptr::null(), 0, 0, 0), RF_SUCCESS, "no key: no order");
+        assert_eq!(rfTreeSetSort(ctx, text, key.as_ptr() as *const c_char, key.len(), 0, 0), RF_ERROR_INVALID_HANDLE);
         assert_eq!(rfTreeRemoveItem(ctx, tree, light), RF_SUCCESS);
         assert_eq!(rfUpdate(ctx, 300.0, 200.0), RF_SUCCESS);
         assert_eq!(rfTreeGetSelection(ctx, tree, &mut count, std::ptr::null_mut()), RF_SUCCESS);

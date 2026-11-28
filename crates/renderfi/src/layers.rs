@@ -44,8 +44,10 @@ pub(crate) struct Chunk {
     pub recorded: u64,
     /// The paint that used it last.
     pub used: u64,
-    /// Boxes inside were snapped to the pixel grid of this scale (0: not snapped).
-    pub grid: f32,
+    /// Boxes inside were snapped to the pixel grid of this scale. None:
+    /// not snapped (the node moves or grows: its text is not hinted). A
+    /// scale of 0 is still "on the grid": the text is hinted.
+    pub grid: Option<f32>,
     /// How far the node's true corner was from the snapped one it was
     /// recorded at. Another distance snaps the boxes inside to other
     /// pixels, so the picture is recorded again (not while the node's

@@ -159,6 +159,27 @@ impl Node {
     }
 }
 
+/// What a child was when it was taken out of its parent (see
+/// [`Tree::removed_children`]): what a selector could see of it.
+#[derive(Clone, Debug)]
+pub struct RemovedChild {
+    pub parent: NodeId,
+    /// Its place among the parent's children then.
+    pub index: u32,
+    pub ty: TypeId,
+    /// Its `id` and `class` values (null: not set).
+    pub id: Value,
+    pub class: Value,
+    /// It had children.
+    pub deep: bool,
+    /// A property that selectors look at had changed since the last
+    /// `clear_dirty`: the last frame may have seen another id or class.
+    pub changed: bool,
+}
+
+/// `Tree::removed_children` lists this many children at most.
+const REMOVED_MAX: usize = 64;
+
 #[derive(Debug, Default)]
 pub struct Tree {
     slots: Vec<Option<Node>>,
@@ -168,6 +189,10 @@ pub struct Tree {
     changed: Vec<NodeId>,
     /// Nodes taken out of their parent or destroyed since `clear_dirty`.
     detached: Vec<NodeId>,
+    /// The children taken out of a parent since `clear_dirty`, the first
+    /// `REMOVED_MAX` of them; `removed_more`: there were more.
+    removed_children: Vec<RemovedChild>,
+    removed_more: bool,
     /// Changes of properties that selectors look at since `clear_dirty`:
     /// (node, property, the value before). See `dirty::ATTRS`.
     selector_changes: Vec<(NodeId, Atom, Value)>,
@@ -267,6 +292,16 @@ impl Tree {
     pub fn detach(&mut self, id: NodeId) -> Result<(), Error> {
         let parent = self.get(id).ok_or(Error::InvalidHandle { node: id })?.parent;
         if let Some(p) = parent {
+            if self.removed_children.len() < REMOVED_MAX {
+                use crate::builtin::atoms;
+                let n = self.get(id).unwrap();
+                let value = |a| n.get_set(a).cloned().unwrap_or_default();
+                let index = self.get(p).and_then(|pn| pn.children.iter().position(|&c| c == id)).unwrap_or(0) as u32;
+                let child = RemovedChild { parent: p, index, ty: n.ty, id: value(atoms::ID), class: value(atoms::CLASS), deep: !n.children.is_empty(), changed: n.dirty & dirty::ATTRS != 0 };
+                self.removed_children.push(child);
+            } else {
+                self.removed_more = true;
+            }
             if let Some(pn) = self.get_mut(p) {
                 pn.children.retain(|&c| c != id);
             }
@@ -335,6 +370,13 @@ impl Tree {
         &self.detached
     }
 
+    /// The children taken out of their parents (removed, or moved away)
+    /// since the last `clear_dirty`, as they were then. None when there
+    /// were too many to list: then any child may have been removed.
+    pub fn removed_children(&self) -> Option<&[RemovedChild]> {
+        (!self.removed_more).then_some(&self.removed_children[..])
+    }
+
     /// Note that property `prop` of `node`, which selectors look at, had
     /// the value `old` and was changed (marks the node `ATTRS`).
     pub fn note_selector_change(&mut self, node: NodeId, prop: Atom, old: Value) {
@@ -358,6 +400,8 @@ impl Tree {
             }
         }
         self.detached.clear();
+        self.removed_children.clear();
+        self.removed_more = false;
         // (a frame after a big change must not keep the list's memory)
         self.selector_changes = Vec::new();
     }

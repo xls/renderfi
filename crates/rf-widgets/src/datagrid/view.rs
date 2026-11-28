@@ -301,6 +301,10 @@ pub struct DataGrid {
     edit_request: Option<Option<String>>,
     /// The cell that has an editor node over it.
     editing: Option<(usize, usize)>,
+    /// What that cell is in the source: the key of its row
+    /// (`GridSource::row_key`) and its source column. The edit follows
+    /// them when the rows or columns get another order.
+    edit_of: (Option<u64>, usize),
     events: Vec<GridEvent>,
     buf: String,
     prop_atoms: [Atom; 5],
@@ -356,6 +360,7 @@ impl DataGrid {
             last_click: None,
             edit_request: None,
             editing: None,
+            edit_of: (None, 0),
             events: Vec::new(),
             buf: String::new(),
             prop_atoms: ["row-height", "header-height", "row-headers", "frozen-columns", "footer"].map(|n| cx.atom(n)),
@@ -464,6 +469,7 @@ impl DataGrid {
         self.hdr_w = if self.row_headers { (digits as f32 * 7.5 + 18.0).max(36.0) } else { 0.0 };
         self.totals_stale = true;
         self.layout_columns();
+        self.follow_edit(false);
         self.clamp_selection();
         self.clamp_scroll();
         self.changed(cx);
@@ -1006,13 +1012,17 @@ impl DataGrid {
         if from >= self.ncols() || to > self.ncols() || to == from || to == from + 1 {
             return false;
         }
+        let active = self.order.get(self.active.1).copied();
         let col = self.order.remove(from);
         let at = if to > from { to - 1 } else { to };
         self.order.insert(at, col);
         self.layout_columns();
+        self.follow_edit(false);
         // the selection is in positions: keep only the active cell, on its column
-        let active_col = if self.active.1 == from { at } else { self.active.1 };
-        self.active.1 = active_col;
+        // (every column between the two places moved by one)
+        if let Some(p) = self.order.iter().position(|&c| Some(c) == active) {
+            self.active.1 = p;
+        }
         self.anchor = self.active;
         self.extra.clear();
         self.changed(cx);
@@ -1029,6 +1039,7 @@ impl DataGrid {
         self.sort = sort;
         if self.source.as_mut().is_some_and(|s| s.sort(sort)) {
             self.refresh(cx);
+            self.follow_edit(true);
         }
         self.data_version += 1;
         if tell {
@@ -1155,8 +1166,47 @@ impl DataGrid {
             },
         }
         self.editing = Some((r, c));
+        self.edit_of = (self.source.as_ref()?.row_key(row), col);
         self.changed(cx);
         Some(EditStart { rect: self.cell_rect(r, c), column: self.cols[col].clone(), value, text, typed: is_typed })
+    }
+
+    /// The rows or the columns may have another order now: find the cell
+    /// of the open editor again, by the key of its row and by its source
+    /// column. The edit ends without a commit when the cell is gone. It
+    /// also ends when the rows moved (`rows_moved`) and the source gives
+    /// its rows no keys: the typed text must not go into another record.
+    fn follow_edit(&mut self, rows_moved: bool) {
+        let Some((r, _)) = self.editing else { return };
+        let (key, col) = self.edit_of;
+        let is_data = |r: usize| r < self.rows.total && matches!(self.rows.at(r), RowRef::Data(_));
+        let row = match (key, &self.source) {
+            (Some(key), Some(src)) => {
+                // most often the row is where it was
+                let here = is_data(r) && matches!(self.rows.at(r), RowRef::Data(row) if src.row_key(row) == Some(key));
+                if here { Some(r) } else { (0..src.row_count()).find(|&row| src.row_key(row) == Some(key)).and_then(|row| self.rows.shown_of(row)) }
+            }
+            _ => (!rows_moved && is_data(r)).then_some(r),
+        };
+        match (row, self.order.iter().position(|&x| x == col)) {
+            (Some(r), Some(c)) if self.editing == Some((r, c)) => {}
+            (Some(r), Some(c)) => {
+                // the active cell is the edited one
+                self.editing = Some((r, c));
+                (self.active, self.anchor) = ((r, c), (r, c));
+                self.extra.clear();
+            }
+            _ => self.editing = None,
+        }
+    }
+
+    /// What names the record of a row: its key, or the row number for a
+    /// source without keys.
+    pub(crate) fn record_of(&self, row: usize) -> (Option<u64>, usize) {
+        match self.source.as_ref().and_then(|s| s.row_key(row)) {
+            Some(key) => (Some(key), 0),
+            None => (None, row),
+        }
     }
 
     /// Where the editor belongs now (the grid may have scrolled).

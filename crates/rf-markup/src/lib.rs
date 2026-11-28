@@ -33,7 +33,7 @@ pub use shorthand::{ANIMATION_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand 
 
 pub use media::{ColorScheme, Contrast, Media, Pointer};
 
-pub use invalidation::{AncestorFilter, Change, HasReach, Invalidation, Targets};
+pub use invalidation::{AncestorFilter, Change, HasRule, Invalidation, Targets};
 
 pub use rf_util::{Material, MaterialQuery, Mode};
 
@@ -1221,6 +1221,56 @@ pub struct Reach {
     pub placeholder: bool,
 }
 
+/// What the stable rules of a [`StyleIndex`] read of an element, besides
+/// what they always read: the tag, the id, the classes, the state bits of
+/// [`StyleIndex::state_bits`], [`Element::scope`], [`Element::type_scope`],
+/// [`Element::outer_rules`], and whether the element is the root.
+///
+/// Two elements match the same stable rules when they agree on all of
+/// this, and so do their parents, their parents' parents, and so on up to
+/// the root. So an engine can match the stable rules once for many alike
+/// elements (the rows of a list, the insides of the instances of a
+/// component) and keep the result: see
+/// [`StyleIndex::matching_stable_into`]. The other rules
+/// ([`StyleIndex::add_volatile`]) look at siblings, children, sizes or
+/// text, and are matched for every element.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StableInputs {
+    /// The attributes some stable selector reads (with `dir` and `lang`
+    /// for `:dir()` and `:lang()`).
+    pub attrs: Vec<String>,
+    /// `:first-child`, `:last-child` or `:only-child` is used: whether
+    /// the element is the first and the last child counts.
+    pub edges: bool,
+    /// `:empty` is used: whether the element has children counts.
+    pub empty: bool,
+}
+
+impl StableInputs {
+    /// Note what `sel` (a stable selector) reads.
+    pub(crate) fn note(&mut self, sel: &Selector) {
+        let add = |name: &str, attrs: &mut Vec<String>| {
+            if !attrs.iter().any(|a| a == name) {
+                attrs.push(name.to_string());
+            }
+        };
+        sel.visit(&mut |c| {
+            for a in &c.attrs {
+                add(a.name(), &mut self.attrs);
+            }
+            for p in &c.pseudo {
+                match p {
+                    PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::OnlyChild => self.edges = true,
+                    PseudoClass::Empty => self.empty = true,
+                    PseudoClass::Dir(_) => add("dir", &mut self.attrs),
+                    PseudoClass::Lang(_) => add("lang", &mut self.attrs),
+                    _ => {}
+                }
+            }
+        });
+    }
+}
+
 /// One rule that matches an element ([`StyleIndex::matched_rules`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MatchedRule {
@@ -1343,6 +1393,14 @@ impl StyleIndex {
         self.inner.is_has_subject(element)
     }
 
+    /// Every `:has()` argument of the rules. [`Invalidation::has`] names
+    /// them by their place in this list. After a child list change, ask
+    /// each one whether a child that was added or removed can match it
+    /// ([`HasRule::could_match`]).
+    pub fn has_rules(&self) -> &[HasRule] {
+        &self.inner.sets.has_rules
+    }
+
     /// True if some rule has a compound with a state (`:hover` ...) left
     /// of a `+` or `~` that fits `element` (the state not looked at): a
     /// state change of the element can change the style of the siblings
@@ -1396,6 +1454,25 @@ impl StyleIndex {
     /// at once.
     pub fn matching_into<E: Element>(&self, element: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, matched: &mut Vec<(u64, u32)>) {
         self.inner.matching_into(element, viewport, filter, matched)
+    }
+
+    /// [`StyleIndex::matching_into`] for the stable rules only: the
+    /// result depends only on what [`StyleIndex::stable_inputs`] says, so
+    /// it can be kept and used for alike elements. Add the other rules
+    /// with [`StyleIndex::add_volatile`] (for every element).
+    pub fn matching_stable_into<E: Element>(&self, element: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, matched: &mut Vec<(u64, u32)>) {
+        self.inner.matching_stable_into(element, viewport, filter, matched)
+    }
+
+    /// Add the rules that [`StyleIndex::matching_stable_into`] leaves out
+    /// and that match `element` to `matched`, which stays in cascade order.
+    pub fn add_volatile<E: Element>(&self, element: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, matched: &mut Vec<(u64, u32)>) {
+        self.inner.add_volatile(element, viewport, filter, matched)
+    }
+
+    /// What the stable rules read of an element (see [`StableInputs`]).
+    pub fn stable_inputs(&self) -> &StableInputs {
+        &self.inner.inputs
     }
 
     /// The rest of [`StyleIndex::cascade_into`] for the rules found by

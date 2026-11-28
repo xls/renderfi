@@ -277,7 +277,7 @@ const TABLE: &str = r#"
 <box id="root" style="padding: 10; flex-direction: column; align-items: flex-start">
   <tree-view id="tree" style="width: 420; height: 200" row-height="24" on-sort="sort" on-edit="edit">
     <tree-columns>
-      <tree-column id="c-name" sort="name">Name</tree-column>
+      <tree-column id="c-name" sort="label">Name</tree-column>
       <tree-column id="c-vis" width="60">Visible</tree-column>
       <tree-column id="c-size" width="100" sort="size">Size</tree-column>
     </tree-columns>
@@ -365,29 +365,34 @@ fn cells_are_as_wide_as_their_columns() {
 }
 
 #[test]
-fn a_click_on_a_column_asks_the_app_to_sort() {
+fn a_click_on_a_column_sorts_the_rows() {
     let (mut t, tree, _) = table(20);
     let (name, vis, size) = (t.by_id("c-name"), t.by_id("c-vis"), t.by_id("c-size"));
     let order = |t: &Test, n: NodeId| t.ui.get(n, "order").unwrap().as_str().unwrap().to_string();
+    let sizes = |t: &Test| -> Vec<f64> { t.app.tree_visible(tree).iter().take(5).map(|&i| number::value(&t.ui, part(t, tree, i, "number-field"))).collect() };
     let at = t.center_of(size);
     let actions = t.click(at);
     assert_eq!(Test::names(&actions), ["sort/sort"]);
     assert_eq!(actions[0].payload, Value::from("size"));
     assert_eq!(t.app.tree_event(tree), Some(&TreeEvent::Sort { column: 2, key: "size".into(), descending: false }));
     assert_eq!((order(&t, name).as_str(), order(&t, size).as_str()), ("", "asc"));
-    // the app sorts its model
-    let size_of = |i: &rf_widgets::tree_view::Item| i.field("size").and_then(Value::as_f32);
-    t.app.tree_model_mut(tree).unwrap().sort_by(|a, b| size_of(a).partial_cmp(&size_of(b)).unwrap());
-    t.update();
-    let sizes: Vec<f64> = t.app.tree_visible(tree).iter().take(5).map(|&i| number::value(&t.ui, part(&t, tree, i, "number-field"))).collect();
-    assert_eq!(sizes, [0.0, 1.0, 2.0, 3.0, 4.0]);
-    // again: descending; another column: ascending, and the first loses its arrow
-    t.click(at);
-    assert_eq!(t.app.tree_event(tree), Some(&TreeEvent::Sort { column: 2, key: "size".into(), descending: true }));
-    assert_eq!(order(&t, size), "desc");
+    // the view sorted the model by the field, as numbers
+    assert_eq!(sizes(&t), [0.0, 1.0, 2.0, 3.0, 4.0]);
+    // again: descending, and again: ascending; every click works
+    for (k, want) in [(1, [19.0, 18.0, 17.0, 16.0, 15.0]), (2, [0.0, 1.0, 2.0, 3.0, 4.0]), (3, [19.0, 18.0, 17.0, 16.0, 15.0])] {
+        t.click(at);
+        let descending = k % 2 == 1;
+        assert_eq!(t.app.tree_event(tree), Some(&TreeEvent::Sort { column: 2, key: "size".into(), descending }));
+        assert_eq!(order(&t, size), if descending { "desc" } else { "asc" });
+        assert_eq!(sizes(&t), want, "click {k}");
+    }
+    // another column: ascending, and the first loses its arrow
     let at = t.center_of(name);
     t.click(at);
     assert_eq!((order(&t, name).as_str(), order(&t, size).as_str()), ("asc", ""));
+    let model = t.app.tree_model(tree).unwrap();
+    let labels: Vec<&str> = t.app.tree_visible(tree).iter().map(|&i| model.item(i).label.as_str()).collect();
+    assert_eq!(labels[..3], ["Item 000", "Item 001", "Item 002"], "{labels:?}");
     // a column without a sort key does nothing
     let at = t.center_of(vis);
     assert!(t.click(at).is_empty());
