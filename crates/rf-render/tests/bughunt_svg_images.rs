@@ -59,7 +59,6 @@ fn base64(data: &[u8]) -> String {
 /// asks for 6400 GB. A document's limits `image_pixels` and
 /// `decoded_bytes` do not see it either.
 #[test]
-#[ignore = "bug: an SVG multiplies an embedded image without a memory limit"]
 fn use_cannot_multiply_an_embedded_image_without_end() {
     let (w, h) = (128u32, 128u32);
     let img = ImageBuf::new(w, h, vec![0xFF20_4060; (w * h) as usize]).unwrap();

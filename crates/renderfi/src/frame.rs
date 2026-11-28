@@ -3784,7 +3784,10 @@ impl FrameState {
         // CSS: a transform above a fixed node is its containing block; it
         // is then placed and drawn like an absolute node (the walk up is
         // for fixed nodes only)
-        if declared_fixed && self.under_transform(ctx, id) {
+        // The same holds inside a sandboxed document: a fixed node is
+        // drawn from the window's corner, above the page and past every
+        // clip, so it would leave the document's container.
+        if declared_fixed && (self.under_transform(ctx, id) || self.in_contained(ctx, id)) {
             cs.layout.position = L::Position::Absolute;
         }
         let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
@@ -4495,6 +4498,11 @@ impl FrameState {
             }
         }
         shift
+    }
+
+    /// Is `id` inside the container of a sandboxed document?
+    fn in_contained(&self, ctx: &Context, id: NodeId) -> bool {
+        !self.contained.is_empty() && std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).any(|p| self.contained.contains_key(&p))
     }
 
     /// Is there a node with a transform above `id`?

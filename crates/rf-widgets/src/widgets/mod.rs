@@ -738,6 +738,24 @@ impl Widgets {
     /// the actions for the app: the ones no widget took, and the widgets'
     /// own (value changes, chosen menu items).
     pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        let mut out = self.input_unfiltered(ui, event);
+        // the actions the widgets made for nodes of a sandboxed document
+        // (a checkbox's `on-change`) go through the document's allowlist,
+        // like the actions the core makes
+        ui.filter_document_actions(&mut out);
+        self.clean_out(ui);
+        out
+    }
+
+    /// Drop from the waiting actions what a sandboxed document may not
+    /// send (nothing to do, and no cost, while no document is loaded).
+    fn clean_out(&mut self, ui: &mut Ui) {
+        if !self.out.is_empty() {
+            ui.filter_document_actions(&mut self.out);
+        }
+    }
+
+    fn input_unfiltered(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
         rf_trace::zone!("widgets.input");
         // data-grid: Escape and Tab in a cell editor
         if let Some(out) = self.grid_pre_input(ui, &event) {
@@ -901,6 +919,7 @@ impl Widgets {
     pub fn handle_all(&mut self, ui: &mut Ui, actions: Vec<Action>) -> Vec<Action> {
         let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle(ui, a)).collect();
         rest.append(&mut self.out);
+        ui.filter_document_actions(&mut rest); // (see `input`)
         rest
     }
 
@@ -972,6 +991,7 @@ impl Widgets {
             _ => self.composite_action(ui, a),
         };
         debug_assert!(r.is_ok(), "widget action {}/{}: {r:?}", a.name, a.event);
+        self.clean_out(ui); // (see `input`)
         true
     }
 
@@ -1087,6 +1107,12 @@ impl Widgets {
     /// layout of the size before put them (after a resize, a frame with
     /// such parts in the wrong place looks like a ghost).
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
+        let changed = self.frame_steps(ui);
+        self.clean_out(ui); // (see `input`)
+        changed
+    }
+
+    fn frame_steps(&mut self, ui: &mut Ui) -> bool {
         rf_trace::zone!("widgets.frame");
         let start = ui.context().paint_version();
         let mut changed = false;
@@ -1328,6 +1354,9 @@ impl Widgets {
         // a widget of a sandboxed document keeps its popup inside the
         // document's container, unless the policy lets popups out
         let node = ui.add(Some(ui.document_popup_scope(owner).or(ui.modal_scope()).unwrap_or(root)), "popup", "")?;
+        // a popup that the policy lets out of the container is still the
+        // document's: its actions go through the document's allowlist
+        ui.adopt_into_document(node, owner);
         ui.set(node, atoms::CLASS, class)?;
         ui.set(node, atoms::ROLE, role)?;
         // a first guess; `place_popup` fixes it once the size is known

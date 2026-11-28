@@ -1971,7 +1971,16 @@ impl Ui {
         {
             s.ime = area;
         }
-        self.input.pending.extend(out.actions);
+        if self.sandbox.active() {
+            // (a widget in a sandboxed document: the policy decides now,
+            // while the node is known to be the document's)
+            for a in out.actions {
+                let doc = self.document_for(a.node);
+                self.queue_action_of(doc, a);
+            }
+        } else {
+            self.input.pending.extend(out.actions);
+        }
         self.input.clip.requests.extend(out.clipboard);
         if out.selection_changed {
             self.input.clip.native_changes += 1;

@@ -777,9 +777,13 @@ impl Ui {
 
     /// Register an SVG under `name`, for `<svg src="name"/>`.
     pub fn add_svg(&mut self, name: &str, source: &str) -> Result<(), rf_svg::Error> {
-        self.vectors.add(name, VectorImage::parse(source)?);
-        self.frame.invalidate();
+        self.add_vector(name, VectorImage::parse(source)?);
         Ok(())
+    }
+
+    pub(crate) fn add_vector(&mut self, name: &str, image: VectorImage) {
+        self.vectors.add(name, image);
+        self.frame.invalidate();
     }
 
     // ---- images -----------------------------------------------------------

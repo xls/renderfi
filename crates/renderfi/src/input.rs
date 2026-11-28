@@ -637,7 +637,9 @@ impl Ui {
         for (nodes, other, event) in [(&old, &new, "leave"), (&new, &old, "enter")] {
             for &n in nodes.iter().filter(|n| !other.contains(n)) {
                 if let Some(name) = self.handler_of(n, atoms::ON_HOVER) {
-                    self.input.pending.push(Action { name, event, node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null });
+                    // (the action waits for `take_actions`: for a node of a sandboxed document the policy decides now)
+                    let doc = self.document_for(n);
+                    self.queue_action_of(doc, Action { name, event, node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null });
                 }
             }
         }
