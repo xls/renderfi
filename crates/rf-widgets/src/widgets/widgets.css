@@ -5,13 +5,14 @@
 /* Icon slots. Every icon of a widget is a square box of --icon-size (by
    default 1em: the font size where the icon is). The picture is fitted
    inside it, so a large SVG never makes a control larger and is never cut.
-   A skin sets --icon-size on :root or on one widget. The widgets that set
-   their own below (toolbar, toast, tree rows) keep theirs: set it there. */
+   A skin sets --icon-size on :root or on one widget. The parts that set
+   their own below (toolbar buttons, tree rows, toasts) keep theirs: set it
+   there. */
 .select-arrow, .popup-check, .popup-icon, .check-mark, number-arrow > svg, tree-twirl, tree-icon, tree-toggle, .tree-column-arrow,
 toolbar-overflow > svg, tab-scroll > svg, tab-button > svg, accordion-arrow, segment > svg, crumb-separator, search-icon,
 search-clear > svg, password-toggle > svg, .toast-icon, .prop-twirl, carousel-arrow svg, button > svg, dialog-button > svg,
 menu-item > svg, crumb > svg { width: var(--icon-size, 1em); height: var(--icon-size, 1em); flex-shrink: 0 }
-toolbar, tree-row { --icon-size: 16 }
+toolbar > button, tree-row { --icon-size: 16 }
 toast { --icon-size: 18 }
 
 /* select */
