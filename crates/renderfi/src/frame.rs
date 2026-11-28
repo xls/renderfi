@@ -430,6 +430,8 @@ pub(crate) struct EditView {
     pub preedit: usize,
     /// The caret is at the end of a wrapped line, not at the start of the next.
     pub upstream: bool,
+    /// The caret is drawn (a `readonly` field shows only its selection).
+    pub caret_shown: bool,
 }
 
 /// The custom properties the sheets register with `@property`.
@@ -1837,7 +1839,8 @@ fn selector_change(index: &StyleIndex, el: El, prop: Atom, old: &Value, now: Opt
             }
         }
         atoms::CHECKED => index.invalidation(el, Change::State(rf_markup::state::CHECKED), inv),
-        atoms::DISABLED => index.invalidation(el, Change::State(rf_markup::state::DISABLED), inv),
+        atoms::DISABLED => index.invalidation(el, Change::State(rf_markup::state::DISABLED | rf_markup::state::READ_WRITE), inv),
+        atoms::READONLY => index.invalidation(el, Change::State(rf_markup::state::READ_WRITE), inv),
         atoms::VALIDITY => {
             use rf_markup::state::{INVALID, USER_INVALID, VALID};
             index.invalidation(el, Change::State(VALID | INVALID | USER_INVALID), inv);
@@ -2041,6 +2044,14 @@ impl Element for El<'_> {
         if self.node().get_set(atoms::CHECKED) == Some(&Value::Bool(true)) {
             s |= rf_markup::state::CHECKED;
         }
+        // :read-write: a text field that is not readonly and not disabled
+        if s & rf_markup::state::DISABLED == 0
+            && self.node().get_set(atoms::READONLY) != Some(&Value::Bool(true))
+            && let Some(input) = self.ctx.registry().find(atoms::INPUT)
+            && self.ctx.registry().is_a(self.node().ty, input)
+        {
+            s |= rf_markup::state::READ_WRITE;
+        }
         if let Some(Value::Atom(v)) = self.node().get_set(atoms::VALIDITY) {
             use rf_markup::state::{INVALID, USER_INVALID, VALID};
             s |= match *v {
@@ -2062,6 +2073,8 @@ struct Adapter<'a> {
     font_set: Option<FontSet>,
     types: TextTypes,
     svg_type: Option<TypeId>,
+    /// The `image` type (asked for every leaf the layout meets).
+    image_type: Option<TypeId>,
     language: Option<&'a HashMap<String, String>>,
     ime: Ime<'a>,
     vectors: &'a VectorStore,
@@ -2113,6 +2126,7 @@ impl<'a> Adapter<'a> {
             font_set,
             types,
             svg_type: ctx.registry().find(atoms::SVG),
+            image_type: ctx.registry().find(atoms::IMAGE),
             language: inputs.language,
             ime: inputs.ime,
             vectors: inputs.vectors,
@@ -2461,10 +2475,19 @@ impl Adapter<'_> {
     /// `measure` for a text node.
     fn measure_text(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>, set: FontSet, ts: &TextStyle) -> Option<L::Size<f32>> {
         let p = self.pieces(node);
+        if is_kind(self.ctx, node, self.types.input) {
+            // an input does not grow with its text either (it scrolls), as
+            // in CSS: 10 em wide whatever is typed, one line high. Else a
+            // field in a row grows and shrinks while one types in it.
+            let h = self.paragraph(&set, &p, ts, Widths::wrap(None)).height;
+            return Some(L::Size { width: known.width.unwrap_or((ts.font_size * 10.0).ceil()), height: known.height.unwrap_or(h.ceil()) });
+        }
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
-            (Some(w), _) => Some(w),
+            // (the wrap width of the drawn text, see `final_widths`: the box
+            // gets the height of the lines it shows)
+            (Some(w), _) => Some(w + 0.5),
             (None, L::AvailableSpace::Definite(w)) => Some(w),
             (None, L::AvailableSpace::MaxContent) => None,
             (None, L::AvailableSpace::MinContent) => {
@@ -2516,7 +2539,20 @@ impl L::LayoutTree for &Adapter<'_> {
         is_kind(self.ctx, node, self.types.text)
             || is_kind(self.ctx, node, self.svg_type)
             || self.native.as_ref().is_some_and(|n| n.store.borrow().has(node))
-            || is_kind(self.ctx, node, self.ctx.registry().find(atoms::IMAGE))
+            || is_kind(self.ctx, node, self.image_type)
+    }
+
+    /// Start-aligned plain text with nothing rare in it: wrapped at the
+    /// width of its longest line it keeps its lines (the text cache even
+    /// gives back the layout made without a wrap width).
+    fn keeps_height_at_max_width(&self, node: NodeId) -> bool {
+        if !is_kind(self.ctx, node, self.types.text) || is_kind(self.ctx, node, self.types.textarea) || is_kind(self.ctx, node, self.types.input) {
+            return false;
+        }
+        let Some(cs) = self.computed(node) else { return false };
+        let ts = &cs.text;
+        let rules = ts.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::KEEP_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
+        !needs_width(ts) && ts.rare == 0 && rules == 0 && self.ctx.node(node).is_some_and(|n| n.children.is_empty())
     }
 
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
@@ -2759,6 +2795,16 @@ impl FrameState {
     /// size changed): only that node, up to the next relayout boundary.
     pub(crate) fn invalidate_layout_of(&mut self, node: NodeId) {
         self.layout_dirty.push(node);
+    }
+
+    /// A picture arrived for the `image` node `node`, and the node's size
+    /// does not depend on it: the node shows it without a new layout.
+    /// False when the node has no layout (then it needs one).
+    pub(crate) fn show_image(&mut self, node: NodeId, image: Arc<rf_render::Image>) -> bool {
+        let Some(l) = node.index().and_then(|i| self.layouts.get_mut(i)).and_then(Option::as_mut).filter(|l| l.id == node) else { return false };
+        l.edit_rare(false, |r| r.image = Some(Graphic::Pixels(image)));
+        self.kept.touch(node);
+        true
     }
 
     pub(crate) fn text_cache(&self) -> &RefCell<TextCache> {
@@ -4142,7 +4188,7 @@ impl FrameState {
             any_running: false,
             matched: 0,
         };
-        let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::DEFAULT, pointer: 0, inert: false };
+        let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::AUTO, pointer: 0, inert: false };
         if all {
             pass.marks.insert(root, MATCH_ALL);
             self.style_walk(ctx, &mut pass, root, top);
@@ -5503,7 +5549,8 @@ impl FrameState {
                 let mut child_off = off;
                 if ps.clip {
                     // (corners that differ: a layer with the shape as its mask)
-                    let _layered = dl.push_clip_radii(r, &crate::deco::radii(ps, &r));
+                    let (clip, radii) = crate::deco::child_clip(ps, &r);
+                    let _layered = dl.push_clip_radii(clip, &radii);
                     leave |= POP_CLIP;
                     if let Some(s) = scroll.get(&id) {
                         child_off = (off.0 + s.0, off.1 + s.1);

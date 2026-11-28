@@ -583,6 +583,8 @@ impl Ui {
     }
 
     /// The mouse cursor for the hovered node (`cursor` property, inherited).
+    /// `auto` (the default) is the text cursor over a text field and over
+    /// text the user can select, else the arrow, as in browsers.
     pub fn cursor(&self) -> Atom {
         // the arrow over a scroll container's bar (scrollbar.rs)
         if self.bar_active() {
@@ -596,7 +598,12 @@ impl Ui {
         if let Some(c) = self.native_cursor() {
             return c;
         }
-        self.input.hovered.and_then(|n| self.frame.layout(n)).map_or(atoms::DEFAULT, |l| l.cursor)
+        let Some((n, c)) = self.input.hovered.and_then(|n| Some((n, self.frame.layout(n)?.cursor))) else { return atoms::DEFAULT };
+        match c {
+            atoms::AUTO if self.is_input(n) || self.text_selectable(n) => atoms::TEXT,
+            atoms::AUTO => atoms::DEFAULT,
+            c => c,
+        }
     }
 
     /// Goes up by one for each input a user means: keys, typed text,

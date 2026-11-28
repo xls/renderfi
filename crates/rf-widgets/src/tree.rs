@@ -208,10 +208,35 @@ pub(crate) fn rules(required: &str) -> Vec<PropDesc> {
 /// change them. The engine reads type defaults everywhere (cursor, role,
 /// handlers, ...), so a widget sets them once here, not on every node.
 /// `props` are new properties.
+///
+/// The types in [`NO_TEXT_SELECT`] also get `user-select: none`.
 pub fn add_type(ctx: &mut Context, name: &str, base: &str, doc: &str, defaults: &[(&str, &str)], props: Vec<PropDesc>) -> Result<TypeId, Error> {
-    let defaults: Vec<(&str, Value)> = defaults.iter().map(|&(p, v)| (p, Value::from(v))).collect();
+    let mut defaults: Vec<(&str, Value)> = defaults.iter().map(|&(p, v)| (p, Value::from(v))).collect();
+    if NO_TEXT_SELECT.contains(&name) && !defaults.iter().any(|(p, _)| *p == "user-select") {
+        defaults.push(("user-select", Value::from("none")));
+    }
     ctx.add_type(name, base, doc, &defaults, props)
 }
+
+/// Widget chrome: the user cannot select its text with the mouse, as in
+/// browsers (a drag on a button, a menu or a tab does not select its text,
+/// and a selection that runs over it leaves its text out). Plain text,
+/// labels, read-only values and messages stay selectable. These types get
+/// `user-select: none` as a default, so a stylesheet can still set `text`.
+pub const NO_TEXT_SELECT: &[&str] = &[
+    // buttons and the like
+    "button", "dialog-button", "toast-action", "search-clear", "password-toggle", "crumb", "crumb-more", "carousel-arrow", "carousel-dots",
+    // choices: the label inside the control belongs to it
+    "select", "checkbox", "toggle", "radio", "segmented", "slider", "number-field", "color-picker", "time-picker",
+    // menus, popups and tooltips
+    "menu-bar", "menu", "menu-item", "context-menu", "popup", "tooltip",
+    // tabs, toolbars, headers: rows that are clicked or dragged
+    "tab-strip", "toolbar", "accordion-header", "prop-category", "dialog-header", "dock-tabs", "dock-handle",
+    // rows: a press there selects the row
+    "tree-columns", "tree-row",
+    // the calendar and the time ruler
+    "calendar-day", "calendar-nav", "calendar-today", "time-ruler",
+];
 
 /// Look up a type id by name.
 pub fn type_id(ui: &Ui, name: &str) -> Result<TypeId, Error> {

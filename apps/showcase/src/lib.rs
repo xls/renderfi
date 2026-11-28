@@ -593,7 +593,8 @@ impl Showcase {
         p.idle = false;
         let span = (p.frames[n - 1] - p.frames[0]).as_secs_f64().max(1e-6);
         let last = (p.frames[n - 1] - p.frames[n - 2]).as_secs_f64() * 1e3;
-        let line = format!("{:.0} fps  {last:.1} ms  {}  {} nodes", (n - 1) as f64 / span, plural(self.count, "copy", "copies"), self.count * self.nodes_per_copy);
+        // (fixed widths: the numbers change, the line keeps its length)
+        let line = format!("{:>3.0} fps {last:>5.1} ms  {}  {:>5} nodes", (n - 1) as f64 / span, plural(self.count, "copy", "copies"), self.count * self.nodes_per_copy);
         ui.set_data("perf.line", line);
     }
 

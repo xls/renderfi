@@ -2,7 +2,7 @@
 
 A node with `overflow: scroll` is a **scroll container**: its children can be larger than it, and the user scrolls them with the wheel, a touchpad, a finger or keys. renderfi gives every scroll container the feel of a native app:
 
-- **Wheel notches glide.** Each notch moves the view smoothly to its target in about 120 ms. A notch that comes while the view still moves adds to the target, and quick notches in a row go further each time.
+- **Wheel notches glide.** Each notch moves the view smoothly to its target in about 150 ms. A notch that comes while the view still moves adds to the target, and the view goes on at the speed it has, so a quick spin of the wheel scrolls evenly. Every notch goes the same distance (48 px), as in browsers. With reduced motion (`ScrollConfig::reduced_motion`, from the system) a notch jumps; `ScrollConfig::smooth_wheel: false` makes notches jump too.
 - **Touchpads follow the fingers exactly.** When the fingers leave, the view **flings** on with the speed they had and slows down. A new touch stops it.
 - **Rubber band.** A touchpad can pull the view a little past its edge; it springs back when the fingers leave. A fling that hits an edge bounces. This is on by default on macOS and off elsewhere.
 - **Snapping.** A container can come to rest where an item lines up (photos, pages, rows).
@@ -198,7 +198,7 @@ pub fn fling(ui: &mut Ui, strip: NodeId) {
 
 ```rust
 // from: crates/renderfi/examples/guide_scroll.rs#notches
-/// Wheel notches glide; quick notches in a row go further each time.
+/// Wheel notches glide; a notch during a glide adds to its target.
 pub fn notches(ui: &mut Ui, strip: NodeId) {
     let list = ui.find("list").unwrap();
     ui.input(Input::PointerMove { x: 100.0, y: 200.0 });
