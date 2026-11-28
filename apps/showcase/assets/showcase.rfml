@@ -14,7 +14,9 @@
     #bar .grow, #status .grow { flex-grow: 1; min-width: 0 }
     #bar .muted, #side .muted, #tools .muted { color: var(--muted) }
     #bar .small, #side .small, #tools .small { font-size: 11 }
-    #perf { font-family: mono; font-size: 11; color: var(--muted); font-variant-numeric: tabular-nums }
+    /* a fixed box: a frame rate that changes length must never move or wrap the header */
+    #perf { font-family: mono; font-size: 11; color: var(--muted); font-variant-numeric: tabular-nums;
+            width: 240; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
     #body { flex-direction: row; flex-grow: 1; min-height: 0 }
 
     /* the list of demos */
