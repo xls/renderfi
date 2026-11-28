@@ -30,6 +30,12 @@
 //!   `effect` (or `mode`, the same) on the node wins over it. The 3D effects take the eye
 //!   distance from CSS `perspective` on the carousel.
 //! - `arrows`, `dots`: show the arrows and the dots (both on by default).
+//! - `indicator`: how the dots show where the slides are. `dots`: the dot
+//!   of the current slide lights up, and while the slides move the light
+//!   goes over to the next dot. `worm` (or `blob`): one lit blob stretches
+//!   from the current dot to the next one like a drop of liquid, then
+//!   pulls its tail after it. Empty: the CSS variable `--carousel-indicator`
+//!   decides (`dots` when it is not set).
 //! - `lazy`: how many slides on each side of the current one have a
 //!   place. Slides further away are hidden, so their images are not
 //!   loaded or decoded until they come this near. 1 by default.
@@ -40,11 +46,24 @@
 //!
 //! The arrows and the dots are child nodes ([`sync`] makes them; with
 //! [`crate::Widgets`] that happens by itself): `carousel-arrow` with the
-//! class `prev` or `next`, and `carousel-dots` with one `carousel-dot` per
-//! slide (the current one has the class `selected`). Style them with CSS
-//! (`carousel::part(arrow)`, `carousel-dot.selected`). The carousel puts
-//! the arrows at the middle of its left and right edge and the dots at the
-//! bottom. Every other child is a slide.
+//! class `prev` or `next`, `carousel-dots` with one `carousel-dot` per
+//! slide (the current one has the class `selected`), and three
+//! `carousel-blob` nodes (the classes `tail`, `bridge` and `head`) that
+//! draw the lit dot. Style them with CSS (`carousel::part(arrow)`,
+//! `carousel-dot.selected`) and the variables `--carousel-dot-size`,
+//! `--carousel-dot-gap`, `--carousel-dot-color` and
+//! `--carousel-dot-active-color`. The carousel puts the arrows at the
+//! middle of its left and right edge and the dots at the bottom. Every
+//! other child is a slide.
+//!
+//! # The lit dot
+//!
+//! The lit dot follows the track in the same frame: a drag, a fling, a
+//! glide, a key or a change from code moves it at once, not when the
+//! slides come to rest. The blobs are placed like the slides (a transform
+//! and an opacity), so a frame of motion moves three kept pictures and
+//! does no style and no layout work. When the user asks for less motion
+//! the lit dot jumps to the nearest dot and does not stretch.
 //!
 //! # Keys and screen readers
 //!
@@ -138,6 +157,120 @@ pub fn slide_placement(effect: Effect, d: f32, width: f32) -> Option<(Matrix, f3
     }
 }
 
+/// How the dots show where the track is (`--carousel-indicator`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Indicator {
+    /// The light goes from one dot over to the next one.
+    Dots,
+    /// One blob stretches from dot to dot like a drop of liquid.
+    Worm,
+}
+
+impl Indicator {
+    fn parse(s: &str) -> Indicator {
+        match s.trim() {
+            "worm" | "blob" => Indicator::Worm,
+            _ => Indicator::Dots,
+        }
+    }
+
+    /// The name in CSS and markup.
+    pub fn name(self) -> &'static str {
+        match self {
+            Indicator::Dots => "dots",
+            Indicator::Worm => "worm",
+        }
+    }
+}
+
+/// One piece of the lit dot: a `carousel-blob` node. `x` is the middle of
+/// the piece, in pixels from the middle of the first dot. `width` and
+/// `height` are its size in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blob {
+    pub x: f32,
+    pub width: f32,
+    pub height: f32,
+    pub opacity: f32,
+}
+
+/// The tail, the bridge and the head of the lit dot.
+pub type Shape = [Blob; 3];
+
+/// With `indicator: dots`, how much smaller a dot is that only starts
+/// to light up (it grows to full size as it gets lit).
+const DOT_GROW: f32 = 0.25;
+/// How much thinner the middle of the worm is when it is fully stretched.
+const NECK: f32 = 0.45;
+/// How much smaller the ends of the worm are when it is fully stretched.
+const SHRINK: f32 = 0.12;
+
+/// Where the track is on the dots: 2.37 is a bit past the third dot.
+/// From 0 to `count` (a looping carousel: past the last dot comes the
+/// first one) or from 0 to `count - 1`.
+pub fn dot_progress(pos: f32, count: usize, looping: bool) -> f32 {
+    if count == 0 {
+        return 0.0;
+    }
+    let n = count as f32;
+    if looping { pos.rem_euclid(n) } else { pos.clamp(0.0, n - 1.0) }
+}
+
+/// The lit dot when the track is at `pos` (in slides). `dot` is the size
+/// of a dot and `pitch` the distance from one dot to the next, in pixels.
+/// `reduced`: the user asked for less motion: the nearest dot is lit and
+/// nothing stretches.
+///
+/// The worm: in the first half of the way the head moves to the next dot
+/// and the tail stays; in the second half the tail follows. Fully
+/// stretched, the ends are a bit smaller and the middle is thinner, so it
+/// looks like two drops that flow into each other. From the last dot to
+/// the first one (a carousel that loops) the light fades over instead.
+pub fn indicator_shape(kind: Indicator, pos: f32, count: usize, looping: bool, reduced: bool, dot: f32, pitch: f32) -> Shape {
+    let mut p = dot_progress(pos, count, looping);
+    let n = count.max(1) as f32;
+    if reduced {
+        p = p.round();
+    }
+    let mut a = p.floor();
+    let mut f = p - a;
+    // a hair from a dot is on the dot
+    if f < 1e-4 {
+        f = 0.0;
+    } else if f > 1.0 - 1e-4 {
+        a += 1.0;
+        f = 0.0;
+    }
+    if a >= n {
+        a -= n;
+    }
+    let at = |i: f32, scale: f32, opacity: f32| Blob { x: i * pitch, width: dot * scale, height: dot * scale, opacity };
+    let off = at(a, 1.0, 0.0);
+    let grow = if kind == Indicator::Dots { DOT_GROW } else { 0.0 };
+    if f == 0.0 {
+        return [at(a, 1.0, 1.0), off, off];
+    }
+    let b = if a + 1.0 >= n { 0.0 } else { a + 1.0 };
+    if kind == Indicator::Dots || b < a {
+        // the light goes over from one dot to the next
+        return [at(a, 1.0 - grow * f, 1.0 - f), off, at(b, 1.0 - grow * (1.0 - f), f)];
+    }
+    let ease = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let (lead, trail) = (ease(2.0 * f), ease(2.0 * f - 1.0));
+    let stretch = lead - trail;
+    let end = 1.0 - SHRINK * stretch;
+    let (left, right) = ((a + trail) * pitch, (a + lead) * pitch);
+    let bridge = if right - left > 0.01 {
+        Blob { x: (left + right) / 2.0, width: right - left, height: dot * (1.0 - NECK * stretch), opacity: 1.0 }
+    } else {
+        off
+    };
+    [Blob { x: left, width: dot * end, height: dot * end, opacity: 1.0 }, bridge, Blob { x: right, width: dot * end, height: dot * end, opacity: 1.0 }]
+}
+
 /// What a child of the carousel is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
@@ -146,6 +279,8 @@ enum Part {
     Prev,
     Next,
     Dots,
+    /// A piece of the lit dot: 0 tail, 1 bridge, 2 head.
+    Blob(usize),
 }
 
 /// The node types of the parts.
@@ -153,7 +288,14 @@ enum Part {
 struct Types {
     arrow: Option<TypeId>,
     dots: Option<TypeId>,
+    blob: Option<TypeId>,
 }
+
+/// The names of the blobs by their place in a [`Shape`].
+const BLOB_CLASSES: [&str; 3] = ["tail", "bridge", "head"];
+
+/// The CSS variables of the dots.
+const DOT_VARS: [&str; 6] = ["--carousel-indicator", "--carousel-dot-size", "--carousel-dot-gap", "--carousel-dot-color", "--carousel-dot-active-color", "--carousel-dots"];
 
 struct Drag {
     start: f32,
@@ -199,6 +341,12 @@ pub struct Carousel {
     parts: Vec<(Part, Rect)>,
     /// The slides that have a place (by slide number).
     near: Vec<bool>,
+    indicator: Indicator,
+    /// The size of a dot and the distance from one dot to the next (px).
+    dot: f32,
+    pitch: f32,
+    /// The middle of the first dot, from the last layout. `None`: no dots.
+    first_dot: Option<(f32, f32)>,
 }
 
 /// The distance from `from` to slide `i` in slides, the short way around
@@ -216,7 +364,7 @@ impl Carousel {
     fn new(cx: &mut WidgetCx) -> Carousel {
         let find = |name: &str| cx.context().registry().find(cx.atom(name));
         let mut c = Carousel {
-            types: Types { arrow: find("carousel-arrow"), dots: find("carousel-dots") },
+            types: Types { arrow: find("carousel-arrow"), dots: find("carousel-dots"), blob: find("carousel-blob") },
             pos: 0.0,
             step: 0.0,
             kinetic: Kinetic::default(),
@@ -234,6 +382,10 @@ impl Carousel {
             paused: false,
             parts: Vec::new(),
             near: Vec::new(),
+            indicator: Indicator::Dots,
+            dot: 8.0,
+            pitch: 14.0,
+            first_dot: None,
         };
         c.read_props(cx);
         c.index = int_prop(cx, "index");
@@ -253,7 +405,18 @@ impl Carousel {
         Effect::parse(if attr.is_empty() { cx.var("--carousel-effect").unwrap_or("") } else { &attr })
     }
 
+    /// The kind of indicator (the `indicator` attribute, else the CSS
+    /// variable), the size of a dot and the distance between two dots.
+    fn indicator_of(cx: &WidgetCx) -> (Indicator, f32, f32) {
+        let attr = cx.prop_string("indicator");
+        let kind = Indicator::parse(if attr.is_empty() { cx.var("--carousel-indicator").unwrap_or("") } else { &attr });
+        let px = |name: &str, default: f32| cx.var(name).and_then(|v| v.trim().trim_end_matches("px").trim().parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default);
+        let dot = px("--carousel-dot-size", 8.0);
+        (kind, dot, dot + px("--carousel-dot-gap", 6.0))
+    }
+
     fn read_props(&mut self, cx: &WidgetCx) {
+        (self.indicator, self.dot, self.pitch) = Carousel::indicator_of(cx);
         self.effect = Carousel::effect_of(cx);
         self.looping = cx.prop_bool("loop");
         self.lazy = int_prop(cx, "lazy").max(1);
@@ -273,6 +436,12 @@ impl Carousel {
                     if next { Part::Next } else { Part::Prev }
                 } else if ty.is_some() && ty == self.types.dots {
                     Part::Dots
+                } else if ty.is_some() && ty == self.types.blob {
+                    let class = match ctx.get_set(c, atoms::CLASS) {
+                        Some(Value::String(s)) => s.to_string(),
+                        _ => String::new(),
+                    };
+                    Part::Blob(BLOB_CLASSES.iter().position(|b| class.split_whitespace().any(|w| w == *b)).unwrap_or(0))
                 } else {
                     slide += 1;
                     Part::Slide(slide - 1)
@@ -309,11 +478,49 @@ impl Carousel {
         slide_placement(self.effect, d, self.step).unwrap_or((matrix::IDENTITY, 0.0))
     }
 
+    /// Where the track is on the dots (see [`dot_progress`]).
+    pub fn progress(&self) -> f32 {
+        dot_progress(self.pos, self.count, self.looping)
+    }
+
+    /// The lit dot now.
+    fn shape(&self, cx: &WidgetCx) -> Shape {
+        indicator_shape(self.indicator, self.pos, self.count, self.looping, cx.reduced_motion(), self.dot, self.pitch)
+    }
+
+    /// The box a blob is placed in (on the first dot), and how it is
+    /// drawn for `blob`.
+    fn blob_placing(&self, first: (f32, f32), blob: &Blob) -> (Rect, Matrix, f32) {
+        let d = self.dot.max(0.01);
+        let rect = Rect::new(first.0 - d / 2.0, first.1 - d / 2.0, d, d);
+        let m = matrix::mul(&matrix::translate(blob.x, 0.0, 0.0), &matrix::scale(blob.width / d, blob.height / d, 1.0));
+        (rect, m, blob.opacity)
+    }
+
+    /// Where a blob is drawn, in local coordinates.
+    fn blob_rect(first: (f32, f32), blob: &Blob) -> Rect {
+        Rect::new(first.0 + blob.x - blob.width / 2.0, first.1 - blob.height / 2.0, blob.width, blob.height)
+    }
+
+    /// Move the blobs of the lit dot to where the track is.
+    fn move_indicator(&self, cx: &mut WidgetCx) {
+        let Some(first) = self.first_dot else { return };
+        let shape = self.shape(cx);
+        for (child, (part, _)) in self.parts.iter().enumerate() {
+            if let Part::Blob(k) = part {
+                let (_, m, opacity) = self.blob_placing(first, &shape[*k]);
+                cx.move_child(child, m, opacity);
+            }
+        }
+    }
+
     /// The eye, the paint order and "moving" for the placed children.
     fn space(&self, cx: &WidgetCx) -> ChildSpace {
-        // slides from the furthest to the one in front, then the parts
+        // slides from the furthest to the one in front, then the parts,
+        // and the lit dot on top
         let mut slides: Vec<(f32, usize)> = Vec::new();
         let mut order_parts = Vec::new();
+        let mut blobs = Vec::new();
         for (child, (part, _)) in self.parts.iter().enumerate() {
             match part {
                 Part::Slide(i) => {
@@ -321,6 +528,7 @@ impl Carousel {
                     // fade: the slide that comes in is on top
                     slides.push((if self.effect == Effect::Fade { -d } else { d.abs() }, child));
                 }
+                Part::Blob(_) => blobs.push(child),
                 _ => order_parts.push(child),
             }
         }
@@ -332,6 +540,7 @@ impl Carousel {
         let shared = self.effect == Effect::Coverflow;
         let mut order: Vec<usize> = if shared { Vec::new() } else { slides.into_iter().map(|s| s.1).collect() };
         order.extend(order_parts);
+        order.extend(blobs);
         let css = cx.style().and_then(|s| s.paint.transform.as_ref()).map_or(0.0, |t| t.perspective);
         let eye = if self.effect.perspective(self.step) == 0.0 {
             0.0
@@ -350,14 +559,14 @@ impl Carousel {
         }
     }
 
-    /// Show the slides where the track is now, without a layout. A slide
-    /// that comes near gets its place first (a layout).
+    /// Show the slides and the lit dot where the track is now, without a
+    /// layout. A slide that comes near gets its place in a layout; what
+    /// has a place already moves now, so it never waits for that layout.
     fn show(&mut self, cx: &mut WidgetCx) {
         if self.near_set() != self.near {
-            // the layout places every slide anew
             cx.request_layout();
-            return;
         }
+        self.move_indicator(cx);
         for (child, (part, _)) in self.parts.iter().enumerate() {
             if let Part::Slide(i) = part
                 && self.near.get(*i) == Some(&true)
@@ -587,6 +796,7 @@ impl NativeWidget for Carousel {
             self.pos = self.pos.clamp(-0.4, self.count.saturating_sub(1) as f32 + 0.4);
         }
         self.near = self.near_set();
+        self.first_dot = None;
         let slide = Rect::new(((size.width - step) / 2.0).round(), 0.0, step, size.height);
         let margin = 8.0;
         self.parts.clear();
@@ -610,10 +820,25 @@ impl NativeWidget for Carousel {
                     let s = children.measure(child, Size::new(size.width, size.height));
                     let r = Rect::new(((size.width - s.width) / 2.0).round(), size.height - s.height - margin, s.width, s.height);
                     children.place(child, r);
+                    // the dots sit in the middle of the row
+                    let row = self.count.saturating_sub(1) as f32 * self.pitch;
+                    self.first_dot = Some((r.x + r.width / 2.0 - row / 2.0, r.y + r.height / 2.0));
                     r
                 }
+                // placed below, when the dots have their place
+                Part::Blob(_) => Rect::default(),
             };
             self.parts.push((*kind, rect));
+        }
+        if let Some(first) = self.first_dot {
+            let shape = self.shape(cx);
+            for (child, kind) in kinds.iter().enumerate() {
+                if let Part::Blob(k) = kind {
+                    let (rect, m, opacity) = self.blob_placing(first, &shape[*k]);
+                    children.place_with(child, rect, m, opacity);
+                    self.parts[child].1 = rect;
+                }
+            }
         }
         children.set_space(self.space(cx));
     }
@@ -621,16 +846,20 @@ impl NativeWidget for Carousel {
     fn paint(&mut self, cx: &mut WidgetCx, _painter: &mut Painter) {
         // the carousel draws nothing itself. It is painted again when the
         // CSS variables change: a new `--carousel-effect` needs a layout
-        if Carousel::effect_of(cx) != self.effect {
+        if Carousel::effect_of(cx) != self.effect || Carousel::indicator_of(cx) != (self.indicator, self.dot, self.pitch) {
             cx.request_layout();
         }
     }
 
     fn props_changed(&mut self, cx: &mut WidgetCx, changed: &[renderfi::Atom]) {
         let was = (self.effect, self.looping, self.lazy, self.autoplay);
+        let indicator = self.indicator;
         self.read_props(cx);
         if (self.effect, self.looping, self.lazy) != (was.0, was.1, was.2) {
             cx.request_layout();
+        }
+        if self.indicator != indicator {
+            self.move_indicator(cx);
         }
         if self.autoplay != was.3 {
             self.restart_autoplay(cx);
@@ -756,6 +985,36 @@ impl NativeWidget for Carousel {
         }
         b.end();
     }
+
+    /// The parts for screen readers, then the lit dot: the part
+    /// `indicator` with its `progress` and one `blob` part per piece.
+    fn inspect(&self, cx: &WidgetCx, b: &mut InspectBuilder) {
+        access_parts(self, cx, b);
+        let Some(first) = self.first_dot else { return };
+        let shape = self.shape(cx);
+        let rects = shape.map(|s| Carousel::blob_rect(first, &s));
+        let shown: Vec<&Rect> = rects.iter().zip(&shape).filter(|(_, s)| s.opacity > 0.0).map(|(r, _)| r).collect();
+        let (x0, x1) = shown.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, z), r| (a.min(r.x), z.max(r.x + r.width)));
+        let (y0, y1) = shown.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, z), r| (a.min(r.y), z.max(r.y + r.height)));
+        let all = if shown.is_empty() { Rect::default() } else { Rect::new(x0, y0, x1 - x0, y1 - y0) };
+        b.begin("indicator", "", all);
+        b.label("Page indicator");
+        b.prop("progress", self.progress() as f64);
+        b.choice("indicator", self.indicator.name(), &["dots", "worm"], false);
+        b.vars(&DOT_VARS);
+        let nodes = cx.children();
+        for (child, (part, _)) in self.parts.iter().enumerate() {
+            if let Part::Blob(k) = part {
+                b.begin("blob", BLOB_CLASSES[*k], rects[*k]);
+                b.prop("opacity", shape[*k].opacity as f64);
+                if let Some(&node) = nodes.get(child) {
+                    b.node(node);
+                }
+                b.end();
+            }
+        }
+        b.end();
+    }
 }
 
 const ACCESS_PREV: u64 = 1;
@@ -775,6 +1034,7 @@ pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
     tree::add_type(ui.context_mut(), "carousel-arrow", "box", "An arrow of a carousel (class prev or next). Made by the carousel.", &hidden, vec![])?;
     tree::add_type(ui.context_mut(), "carousel-dots", "box", "The row of dots of a carousel, one carousel-dot per slide. Made by the carousel.", &[("role", "none"), ("flex-direction", "row"), ("flex-shrink", "0")], vec![])?;
     tree::add_type(ui.context_mut(), "carousel-dot", "box", "A dot of a carousel. The current slide's dot has the class selected.", &hidden, vec![])?;
+    tree::add_type(ui.context_mut(), "carousel-blob", "box", "A piece of the lit dot of a carousel (class tail, bridge or head). Made by the carousel, which also moves it.", &hidden, vec![])?;
     let props = vec![
         prop("index", Kind::Int, 0i64),
         prop("loop", Kind::Bool, false),
@@ -783,6 +1043,7 @@ pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
         prop("mode", Kind::String, ""),
         prop("arrows", Kind::Bool, true),
         prop("dots", Kind::Bool, true),
+        prop("indicator", Kind::String, ""),
         prop("lazy", Kind::Int, 1i64),
         prop("on-change", Kind::String, ""),
     ];
@@ -791,16 +1052,17 @@ pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
     ui.register_native("carousel", "box", props, &defaults, |cx| Box::new(Carousel::new(cx)))
 }
 
-/// Make the arrows and the dots of a carousel (and take them away when
-/// `arrows` or `dots` is false), mark the current dot and name the slides
-/// for screen readers. [`crate::Widgets`] calls it when something changed;
+/// Make the arrows, the dots and the blobs of the lit dot of a carousel
+/// (and hide them when `arrows` or `dots` is false), mark the current dot
+/// and name the slides for screen readers. [`crate::Widgets`] calls it when something changed;
 /// an app without `Widgets` calls it after it made or changed a carousel.
 pub fn sync(ui: &mut Ui, node: NodeId) -> Result<(), Error> {
-    let (arrow, dots_ty) = (tree::type_id(ui, "carousel-arrow")?, tree::type_id(ui, "carousel-dots")?);
+    let (arrow, dots_ty, blob_ty) = (tree::type_id(ui, "carousel-arrow")?, tree::type_id(ui, "carousel-dots")?, tree::type_id(ui, "carousel-blob")?);
     let children: Vec<NodeId> = tree::children(ui, node).to_vec();
     let arrows: Vec<NodeId> = children.iter().copied().filter(|&c| tree::is(ui, c, arrow)).collect();
     let dots: Vec<NodeId> = children.iter().copied().filter(|&c| tree::is(ui, c, dots_ty)).collect();
-    let slides: Vec<NodeId> = children.iter().copied().filter(|c| !arrows.contains(c) && !dots.contains(c)).collect();
+    let blobs: Vec<NodeId> = children.iter().copied().filter(|&c| tree::is(ui, c, blob_ty)).collect();
+    let slides: Vec<NodeId> = children.iter().copied().filter(|c| !arrows.contains(c) && !dots.contains(c) && !blobs.contains(c)).collect();
     let flag = |ui: &Ui, name: &str| ui.get(node, name) == Ok(Value::Bool(true));
     let (want_arrows, want_dots) = (flag(ui, "arrows") && slides.len() > 1, flag(ui, "dots") && slides.len() > 1);
     // arrows
@@ -850,6 +1112,19 @@ pub fn sync(ui: &mut Ui, node: NodeId) -> Result<(), Error> {
             }
         }
     }
+    // the lit dot: the carousel places and moves the blobs, over the dots
+    if blobs.is_empty() && want_dots {
+        for class in BLOB_CLASSES {
+            let at = tree::children(ui, node).len();
+            tree::add(ui, node, at, "carousel-blob", class)?;
+        }
+    }
+    for &b in &blobs {
+        let shown = ui.get(b, atoms::DISPLAY) != Ok(Value::Atom(atoms::NONE));
+        if shown != want_dots {
+            tree::show(ui, b, want_dots)?;
+        }
+    }
     // the slides, for screen readers: a group "Slide 2 of 5", unless the
     // app gave the slide a name of its own
     for (i, &s) in slides.iter().enumerate() {
@@ -889,6 +1164,18 @@ pub fn previous(ui: &mut Ui, node: NodeId) -> bool {
 /// 2 to 3), and whether the slides move.
 pub fn position(ui: &mut Ui, node: NodeId) -> Option<(f32, bool)> {
     ui.with_native::<Carousel, _>(node, |c, _| (c.position(), c.is_moving()))
+}
+
+/// The lit dot of a carousel now: where the track is on the dots (see
+/// [`dot_progress`]), and the tail, bridge and head in local coordinates
+/// with their opacity. `None`: not a carousel, or it has no dots.
+pub fn indicator(ui: &mut Ui, node: NodeId) -> Option<(f32, [(Rect, f32); 3])> {
+    ui.with_native::<Carousel, _>(node, |c, cx| {
+        let first = c.first_dot?;
+        let shape = c.shape(cx);
+        Some((c.progress(), shape.map(|b| (Carousel::blob_rect(first, &b), b.opacity))))
+    })
+    .flatten()
 }
 
 #[cfg(test)]

@@ -2,31 +2,31 @@ box [0 0 800x600] flex-direction=column height=600px padding=10 10 10 10 width=8
   data-grid #grid [10 10 520x230] height=230px width=520px
     checkbox .grid-cell [196 38 55x23] checked=true
       check-box [216.5 42.5 14x14] part="box"
-        svg .check-mark [217.5 43.5 12x12] part="mark" src="rf-check"
+        svg .check-mark [217 43 13x13] part="mark" src="rf-check"
       check-label [196 38 0x0] display=none part="label"
     checkbox .grid-cell [196 62 55x23] checked=false
       check-box [216.5 66.5 14x14] part="box"
-        svg .check-mark [217.5 67.5 12x12] part="mark" src="rf-check"
+        svg .check-mark [217 67 13x13] part="mark" src="rf-check"
       check-label [196 62 0x0] display=none part="label"
     checkbox .grid-cell [196 86 55x23] checked=false
       check-box [216.5 90.5 14x14] part="box"
-        svg .check-mark [217.5 91.5 12x12] part="mark" src="rf-check"
+        svg .check-mark [217 91 13x13] part="mark" src="rf-check"
       check-label [196 86 0x0] display=none part="label"
     checkbox .grid-cell [196 110 55x23] checked=true
       check-box [216.5 114.5 14x14] part="box"
-        svg .check-mark [217.5 115.5 12x12] part="mark" src="rf-check"
+        svg .check-mark [217 115 13x13] part="mark" src="rf-check"
       check-label [196 110 0x0] display=none part="label"
     checkbox .grid-cell [196 134 55x23] checked=false
       check-box [216.5 138.5 14x14] part="box"
-        svg .check-mark [217.5 139.5 12x12] part="mark" src="rf-check"
+        svg .check-mark [217 139 13x13] part="mark" src="rf-check"
       check-label [196 134 0x0] display=none part="label"
     checkbox .grid-cell [196 158 55x23] checked=false
       check-box [216.5 162.5 14x14] part="box"
-        svg .check-mark [217.5 163.5 12x12] part="mark" src="rf-check"
+        svg .check-mark [217 163 13x13] part="mark" src="rf-check"
       check-label [196 158 0x0] display=none part="label"
     checkbox .grid-cell [196 182 55x23] checked=false
       check-box [216.5 186.5 14x14] part="box"
-        svg .check-mark [217.5 187.5 12x12] part="mark" src="rf-check"
+        svg .check-mark [217 187 13x13] part="mark" src="rf-check"
       check-label [196 182 0x0] display=none part="label"
     task-progress .grid-cell [252 38 199x23] value=100
       progress [258 46.5 147x6] max=100 value=100 value-text="100%"

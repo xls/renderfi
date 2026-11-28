@@ -9,16 +9,16 @@
 //! selection (edit.rs), whatever `user-select` says.
 //!
 //! `user-select` is inherited. `auto` (the default) takes the value from
-//! above; at the top it means "not selectable", so apps do not change: a
-//! page selects text only where a sheet says `text`, `all` or `contain`.
+//! above; at the top it means `text`, as in browsers: plain text can be
+//! selected unless a node above says `none`. Widget chrome (buttons, menus,
+//! tabs, rows ...) sets `none` as a default of its node type (rf-widgets).
 //! `none` stops it below (a child can set `text` again). `all` selects the
 //! whole box with one click, and a selection that reaches into the box
 //! takes all of it. A selection that starts inside a `contain` box stays
 //! inside it.
 //!
-//! Nothing here runs for pages that select no text: a press looks up the
-//! values of the pressed node and the nodes above it, and only a selection
-//! walks the text nodes.
+//! A press on text looks up the values of the pressed node and the nodes
+//! above it; only a selection walks the text nodes.
 
 use crate::input::{DOUBLE_CLICK_TIME, DRAG_THRESHOLD, Modifiers};
 use crate::{NodeId, Ui, atoms};
@@ -39,7 +39,7 @@ pub(crate) struct TextSelection {
     /// Where the drag is now.
     focus: Point,
     /// `user-select: contain`: the selection stays inside this node.
-    within: Option<NodeId>,
+    pub within: Option<NodeId>,
     /// The mouse button is down: moves extend the selection.
     pub dragging: bool,
 }
@@ -47,8 +47,8 @@ pub(crate) struct TextSelection {
 /// What `user-select` gives a node, with what it inherits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rule {
-    /// The value in effect: `auto` (nothing set here or above), `text`,
-    /// `none`, `all` or `contain`.
+    /// The value in effect: `auto` (nothing set here or above: selectable),
+    /// `text`, `none`, `all` or `contain`.
     value: Atom,
     /// The outermost node with `all` at or above the node.
     all: Option<NodeId>,
@@ -77,17 +77,55 @@ impl Rule {
     }
 
     fn selectable(&self) -> bool {
-        matches!(self.value, atoms::TEXT | atoms::ALL | atoms::CONTAIN)
+        self.value != atoms::NONE
     }
 }
 
 impl Ui {
-    /// The `user-select` set on `node` or given to it by a sheet.
+    /// The `user-select` set on `node`, given to it by a sheet, or a
+    /// default of its node type (widget chrome says `none`).
     fn own_user_select(&self, node: NodeId) -> Option<Atom> {
         match self.ctx.get_set(node, atoms::USER_SELECT).or_else(|| self.frame.sheet_value(node, atoms::USER_SELECT)) {
             Some(Value::Atom(a)) => Some(*a),
-            _ => None,
+            Some(_) => None,
+            None => match self.ctx.type_default(node, atoms::USER_SELECT) {
+                Some(Value::Atom(a)) => Some(a),
+                _ => None,
+            },
         }
+    }
+
+    /// True when the user can select the text of `node` with the mouse:
+    /// a plain text node whose `user-select` is not `none`, and no
+    /// `on-drag` above it (a press there starts a drag). The mouse cursor
+    /// `auto` is the text cursor over such text.
+    pub(crate) fn text_selectable(&self, node: NodeId) -> bool {
+        if self.plain_text(node).is_none() || self.press_drags(node) {
+            return false;
+        }
+        // the nearest value that is not `auto` decides (no list needed)
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            match self.own_user_select(n) {
+                None | Some(atoms::AUTO) => {}
+                Some(v) => return v != atoms::NONE,
+            }
+            cur = self.ctx.node(n).and_then(|x| x.parent);
+        }
+        true
+    }
+
+    /// A press on `node` starts a drag: it or a node above it has `on-drag`
+    /// or `draggable` (HTML). Such a press does not select text.
+    fn press_drags(&self, node: NodeId) -> bool {
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            if self.handler_of(n, atoms::ON_DRAG).is_some() || self.ctx.get_set(n, atoms::DRAGGABLE) == Some(&Value::Bool(true)) {
+                return true;
+            }
+            cur = self.ctx.node(n).and_then(|x| x.parent);
+        }
+        false
     }
 
     /// The rule of `node`, from the values on it and above it.
@@ -153,7 +191,7 @@ impl Ui {
         let old = self.input.text_sel.take();
         // a press that can start an `on-drag` drag or a drag scroll
         // (`scroll-drag: mouse`) does not select
-        let start = hit.filter(|&n| self.plain_text(n).is_some() && self.find_handler(n, atoms::ON_DRAG).is_none() && !self.drag_scroll_armed()).map(|n| (n, self.user_select_rule(n))).filter(|(_, r)| r.selectable());
+        let start = hit.filter(|&n| self.plain_text(n).is_some() && !self.press_drags(n) && !self.drag_scroll_armed()).map(|n| (n, self.user_select_rule(n))).filter(|(_, r)| r.selectable());
         let Some((n, rule)) = start else {
             if old.is_some() {
                 self.apply_text_selection();
@@ -194,6 +232,26 @@ impl Ui {
             self.input.text_sel = Some(TextSelection { focus, ..s });
             self.apply_text_selection();
         }
+    }
+
+    /// The text node at the window point (x, y) when the user can select
+    /// its text (see the module documentation). rf-widgets opens its edit
+    /// menu (Copy, Select All) over it.
+    pub fn selectable_text_at(&self, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test(x, y).filter(|&n| self.text_selectable(n))
+    }
+
+    /// Select all plain text the user can select, as a browser's Select
+    /// All: inside the nearest `user-select: contain` box around `near`,
+    /// else in the whole UI. Text fields keep their own selection.
+    pub fn select_all_text(&mut self, near: Option<NodeId>) {
+        let within = near.and_then(|n| self.user_select_rule(n).contain);
+        let Some(top) = within.or(self.ctx.root()) else { return };
+        let list = self.text_nodes(top);
+        let (Some(first), Some(last)) = (list.iter().find(|e| e.1.selectable()), list.iter().rfind(|e| e.1.selectable())) else { return };
+        let start = (first.0, 0);
+        self.input.text_sel = Some(TextSelection { first: (start, start), focus: (last.0, last.2), within, dragging: false });
+        self.apply_text_selection();
     }
 
     /// Drop the selection of plain text.

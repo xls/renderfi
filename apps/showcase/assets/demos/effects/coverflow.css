@@ -1,6 +1,6 @@
 /* Cover flow: the <carousel> widget places its children on a 3D arc,
    turned and faded, and glides between them. */
-.e-cover carousel { width: 600; height: 240; perspective: 900px }
+.e-cover carousel { width: 600; height: 240; perspective: 900px; --carousel-indicator: worm }
 .e-cover .cover { width: 160; height: 160; border-radius: 10; align-items: center; justify-content: center }
 .e-cover .cover text { color: #ffffff; font-size: 30; font-weight: bold }
 .e-cover .c1 { background-color: #4a8cff } .e-cover .c2 { background-color: #3fb950 }

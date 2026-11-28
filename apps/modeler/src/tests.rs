@@ -927,3 +927,47 @@ fn a_tool_moves_an_object_and_undo_puts_it_back() {
     let parts = t.ui.parts(node).unwrap();
     assert_eq!(find(&parts, "camera:0").prop("view").unwrap().value.as_str(), Some("front"));
 }
+
+#[test]
+fn read_only_values_and_the_status_bar_select_and_copy() {
+    let mut t = T::new();
+    t.ui.set_edit_keys(renderfi::EditKeys::Pc);
+    let cube = t.at("view-persp", CUBE);
+    t.click(cube, NONE);
+    let middle = |ui: &Ui, n: NodeId| {
+        let r = ui.screen_rect(n).unwrap();
+        (r.x + r.width * 0.5, r.y + r.height * 0.5)
+    };
+    let copied = |t: &mut T| t.ui.take_clipboard_requests().into_iter().find_map(|r| if let renderfi::ClipboardRequest::Set { clip, primary: false } = r { Some(clip.text) } else { None });
+    // the vertex count in the Properties panel: a readonly field, as in a
+    // browser it can be selected and copied, not changed
+    let verts = t.ui.select("property-grid .prop-input").unwrap().into_iter().find(|&n| t.ui.get(n, "text") == Ok(Value::from("8"))).expect("the vertex count");
+    assert_eq!(t.ui.get(verts, "readonly"), Ok(Value::Bool(true)));
+    let at = middle(&t.ui, verts);
+    t.move_to(at);
+    for _ in 0..2 {
+        t.press(at, PointerButton::Primary, NONE);
+        t.release(at, PointerButton::Primary);
+    }
+    assert_eq!(t.ui.selected_text().as_deref(), Some("8"));
+    t.key(Key::Char('c'), CTRL);
+    assert_eq!(copied(&mut t).as_deref(), Some("8"));
+    t.input(Input::Text("9".into()));
+    assert_eq!(t.ui.get(verts, "text"), Ok(Value::from("8")), "typing does not change it");
+    // the status bar: plain text, selected with a drag and copied
+    let status = t.ui.select(".statusbar > text").unwrap()[0];
+    let shown = t.ui.shown_text(status);
+    let r = t.ui.screen_rect(status).unwrap();
+    t.drag((r.x + 1.0, r.y + r.height * 0.5), (r.x + r.width - 1.0, r.y + r.height * 0.5), PointerButton::Primary, NONE);
+    assert_eq!(t.ui.selected_text().as_deref(), Some(shown.as_str()));
+    t.key(Key::Char('c'), CTRL);
+    assert_eq!(copied(&mut t), Some(shown));
+    // a toolbar button and a menu title do not select
+    for sel in [".toolbar button", "menu-bar menu"] {
+        let n = t.ui.select(sel).unwrap()[0];
+        let r = t.ui.screen_rect(n).unwrap();
+        t.drag((r.x + 2.0, r.y + r.height * 0.5), (r.x + r.width - 2.0, r.y + r.height * 0.5), PointerButton::Primary, NONE);
+        t.key(Key::Escape, NONE);
+        assert!(t.ui.text_selection().is_empty(), "{sel}: {:?}", t.ui.selected_text());
+    }
+}

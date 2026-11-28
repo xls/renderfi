@@ -148,6 +148,22 @@ fn text_matches() {
 }
 
 #[test]
+fn weights_made_by_drawing_match() {
+    // a face drawn heavier or lighter (FontId::WEIGHT): the same outlines on both
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 400.0, 250.0), 0.0, Fill::Solid(0xFFF4_F4F4));
+    for (i, weight) in [-300, -200, -100, 100, 200, 300, 500].into_iter().enumerate() {
+        let id = font.with_synth_weight(weight);
+        let y = 24.0 + i as f32 * 32.0;
+        dl.glyphs(0xFF10_1010, text(&fonts, id, &format!("{} Hamburgefonstiv", 400 + weight), 8.0, y, if i % 2 == 0 { 22.0 } else { 13.0 }));
+    }
+    let limits = Limits { exact: 2, edge_fraction: 0.08, worst: 40 };
+    compare(&mut gpu, "synthetic-weights", &dl, &fonts, 400, 250, 1.0, limits);
+}
+
+#[test]
 fn text_at_whole_pixels_matches_closely() {
     // At a whole-pixel pen position the sprite is exactly what fatmap draws.
     let Some(mut gpu) = renderer() else { return };

@@ -719,3 +719,55 @@ fn mask_repeat_space_and_round() {
     let mut ui = boxed(&format!("{mask}; mask-repeat: spaced"));
     assert!(ui.take_warnings().iter().any(|w| w.contains("mask-repeat") && w.contains("space, round")));
 }
+
+/// A rounded card with a border and `overflow: hidden`: its children are
+/// clipped at the padding box (inside the border) with the inner radii, as
+/// in CSS. A clip at the border box let a dark child cover the border where
+/// it curves: that corner looked darker than the others. So the pixels of
+/// the border and outside it are the same with and without a dark child,
+/// and the four corners are mirror images, at scale 1, 2 and 3, on the
+/// plain path and on the path of corners and sides that differ.
+#[test]
+fn a_clipped_card_keeps_its_border_at_every_corner() {
+    let card = |extra: &str, child: bool| {
+        let kid = if child { r#"<box style="flex-grow: 1; background-color: #000000"/>"# } else { "" };
+        let markup = format!(
+            r#"<box style="width: 400; height: 300; padding: 20; background-color: #202020; align-items: flex-start">
+                 <box id="c" style="width: 120; height: 80; border-radius: 12; border-width: 2; border-color: #c0c0c0;
+                                    background-color: #404040; overflow: hidden; {extra}">{kid}</box>
+               </box>"#
+        );
+        ui_with("", &markup)
+    };
+    // the plain path, and the styled one (a corner and a side of their own)
+    for extra in ["", "border-top-left-radius: 12; border-left-color: #c0c0c0"] {
+        for scale in [1.0f32, 2.0, 3.0] {
+            let mut with = card(extra, true);
+            let mut without = card(extra, false);
+            assert_eq!(with.layout(node(&with, "c")).unwrap().style.paint.deco.is_some(), !extra.is_empty());
+            let r = with.layout(node(&with, "c")).unwrap().rect;
+            let (a, b) = (with.render(400, 300, scale), without.render(400, 300, scale));
+            // the card in device pixels, and its padding box with the inner radii
+            let (x0, y0, w, h) = ((r.x * scale) as u32, (r.y * scale) as u32, (r.width * scale) as u32, (r.height * scale) as u32);
+            let inner = [(r.x + 2.0) * scale, (r.y + 2.0) * scale, (r.x + r.width - 2.0) * scale, (r.y + r.height - 2.0) * scale];
+            let inner_radii = Radii::uniform(10.0 * scale);
+            let corner = (14.0 * scale) as u32;
+            let close = |p: u32, q: u32| (0..4).all(|i| ((p >> (i * 8)) & 0xFF).abs_diff((q >> (i * 8)) & 0xFF) <= 2);
+            for dy in 0..corner {
+                for dx in 0..corner {
+                    // the same pixel in each corner: top left, top right, bottom right, bottom left
+                    let at = [(x0 + dx, y0 + dy), (x0 + w - 1 - dx, y0 + dy), (x0 + w - 1 - dx, y0 + h - 1 - dy), (x0 + dx, y0 + h - 1 - dy)];
+                    let first = a.pixel(at[0].0, at[0].1);
+                    for (i, &(x, y)) in at.iter().enumerate() {
+                        let p = a.pixel(x, y);
+                        assert!(close(p, first), "{extra:?} scale {scale}: corner {i} differs at {dx},{dy}: {p:08x} and {first:08x}");
+                        if rf_render::styled::coverage(x as f32 + 0.5, y as f32 + 0.5, inner, &inner_radii) == 0.0 {
+                            let q = b.pixel(x, y);
+                            assert!(close(p, q), "{extra:?} scale {scale}: the child shows on the border of corner {i} at {x},{y}: {p:08x}, {q:08x} without it");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
