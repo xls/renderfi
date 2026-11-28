@@ -50,7 +50,7 @@ pub mod words;
 pub use color::{BitmapGlyph, Brush, ColorPainter, ColorStop, CompositeMode, Extend, GlyphKind};
 pub use bytes::FontBytes;
 pub use bidi::Direction;
-pub use collection::{FaceDesc, FontCollection};
+pub use collection::{FaceDesc, FontCollection, quantize_weight};
 pub use hint::{Fit, Zone, Zones};
 pub use math::{Math, MathConstant, MathCorner, MathPart};
 pub use var::Axis;
@@ -65,6 +65,8 @@ pub struct GlyphId(pub u16);
 /// - [`FontId::SYSTEM`]: a system font (loaded on first use);
 /// - [`FontId::BOLD`], [`FontId::OBLIQUE`]: make the face bolder or slanted
 ///   when drawing (the font has no such face);
+/// - [`FontId::WEIGHT`]: draw the face at another weight (heavier or
+///   lighter), in steps of [`WEIGHT_STEP`] (see [`FontId::synth_weight`]);
 /// - [`FontId::COLOR`]: this glyph is a colour glyph (drawn from the font's
 ///   colour tables, not as an outline in the text colour).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -77,7 +79,10 @@ impl FontId {
     pub const COLOR: u32 = 1 << 28;
     /// An instance of a variable font ([`FontCollection::instance`]).
     pub const INSTANCE: u32 = 1 << 27;
-    pub(crate) const STYLE: u32 = Self::BOLD | Self::OBLIQUE | Self::COLOR;
+    /// Bits 20 to 26: how many [`WEIGHT_STEP`]s heavier (lighter, when
+    /// negative) the face is drawn. 0: the weight of [`FontId::BOLD`].
+    pub const WEIGHT: u32 = 0x7F << 20;
+    pub(crate) const STYLE: u32 = Self::BOLD | Self::OBLIQUE | Self::COLOR | Self::WEIGHT;
 
     /// The font without the drawing flags.
     #[inline]
@@ -93,9 +98,36 @@ impl FontId {
         // (without colour glyphs no id is a colour one: the code that draws them is left out)
         cfg!(feature = "color-emoji") && self.0 & Self::COLOR != 0
     }
+    /// Drawn heavier than the face is ([`FontId::synth_weight`] above 0).
     #[inline]
     pub fn synth_bold(self) -> bool {
         self.0 & Self::BOLD != 0
+    }
+    /// How much heavier the face is drawn, in `font-weight` units (below 0:
+    /// lighter). The steps of [`FontId::WEIGHT`]; without them 300 for
+    /// [`FontId::BOLD`] (regular made bold) and 0 for none.
+    #[inline]
+    pub fn synth_weight(self) -> i32 {
+        // (bits 20..26 as a signed number)
+        let steps = ((self.0 << 5) as i32) >> 25;
+        if steps != 0 {
+            steps * WEIGHT_STEP
+        } else if self.synth_bold() {
+            300
+        } else {
+            0
+        }
+    }
+    /// The face drawn `delta` `font-weight` units heavier (lighter below
+    /// 0), rounded to [`WEIGHT_STEP`]s. Replaces the weight the id had.
+    pub fn with_synth_weight(self, delta: i32) -> FontId {
+        let steps = ((delta as f32 / WEIGHT_STEP as f32).round() as i32).clamp(-63, 63);
+        let face = self.0 & !(Self::BOLD | Self::WEIGHT);
+        FontId(match steps {
+            0 => face,
+            _ if steps * WEIGHT_STEP == 300 => face | Self::BOLD,
+            _ => face | (((steps as u32) << 20) & Self::WEIGHT) | if steps > 0 { Self::BOLD } else { 0 },
+        })
     }
     #[inline]
     pub fn synth_oblique(self) -> bool {
@@ -104,8 +136,36 @@ impl FontId {
 }
 
 /// How much bolder a synthetic bold face is, in em (the stroke grows by
-/// this much in total).
-pub const SYNTH_BOLD_EM: f32 = 1.0 / 28.0;
+/// this much in total): a face drawn 300 `font-weight` units heavier
+/// (regular 400 made bold 700). Other weights grow in proportion. Tuned on
+/// Noto Sans so that its regular face drawn as 700 has about as much ink
+/// as its real bold face at 13 to 40 pixels (within 5%; a little more at
+/// small sizes, a little less at big ones). Its stems grow more, from
+/// 0.088 em to 0.151 em, but other strokes grow less than that.
+pub const SYNTH_BOLD_EM: f32 = 1.0 / 20.0;
+/// How much thinner a face drawn 300 `font-weight` units lighter is, in em
+/// (regular 400 made thin 100, or bold 700 drawn lighter). Tuned the same
+/// way, and so that the weights on both sides of a change of face (500
+/// drawn from regular, 525 drawn from bold) keep getting darker.
+/// Thinning slows down near [`SYNTH_THIN_MAX`].
+pub const SYNTH_LIGHT_EM: f32 = 1.0 / 20.0;
+/// Thinning takes away less than this part of the font's horizontal stems
+/// (sideways; up and down it is [`SYNTH_Y_RATIO`] of that), so glyphs
+/// never break apart.
+pub const SYNTH_THIN_MAX: f32 = 0.8;
+/// Horizontal strokes grow by this part of what vertical stems grow (real
+/// bold faces make bars thicker by less than stems: Noto Sans 0.074 em to
+/// 0.115 em, against 0.088 em to 0.151 em).
+pub const SYNTH_Y_RATIO: f32 = 0.65;
+/// The part of the stroke growth that the advance grows by, when the
+/// family has no real face to take advances from (see
+/// [`FontCollection::weight_partner`]). Noto Sans glyphs are 0.031 em
+/// wider at 700 than at 400, and 0.039 em narrower at 100.
+pub const SYNTH_ADVANCE_RATIO: f32 = 0.65;
+/// Weights made by drawing are rounded to this many `font-weight` units.
+/// Glyph caches keep one entry per step, so an animated weight makes a
+/// few dozen entries per glyph, not one per frame.
+pub const WEIGHT_STEP: i32 = 25;
 /// How far a synthetic oblique face leans: x moves by this times y.
 pub const SYNTH_OBLIQUE_SKEW: f32 = 0.2;
 
@@ -343,15 +403,52 @@ impl Font {
         hint::outline_fitted(self, glyph, fit, sink)
     }
     /// Like [`Font::outline_fitted`], with the faces a font lacks made from
-    /// this one: `bold` widens every stroke by [`SYNTH_BOLD_EM`], `oblique`
-    /// leans the glyph by [`SYNTH_OBLIQUE_SKEW`]. Advances do not change.
-    pub fn outline_styled(&self, glyph: GlyphId, fit: &Fit, bold: bool, oblique: bool, sink: &mut dyn OutlineSink) -> bool {
-        let bold = if bold { SYNTH_BOLD_EM } else { 0.0 };
+    /// this one: `weight` (in `font-weight` units, see
+    /// [`FontId::synth_weight`]) makes every stroke wider or thinner (see
+    /// [`Font::synth_stroke`]), `oblique` leans the glyph by
+    /// [`SYNTH_OBLIQUE_SKEW`]. When the advance grows
+    /// ([`Font::synth_advance`]) the glyph moves right by half of that, so
+    /// it stays in the middle of its advance.
+    pub fn outline_styled(&self, glyph: GlyphId, fit: &Fit, weight: i32, oblique: bool, sink: &mut dyn OutlineSink) -> bool {
+        let stroke = self.synth_stroke(weight);
+        let shift = self.synth_advance(weight) * 0.5;
         if oblique {
-            hint::outline_styled(self, glyph, fit, bold, &mut Lean(sink))
+            hint::outline_styled(self, glyph, fit, stroke, shift, &mut Lean(sink))
         } else {
-            hint::outline_styled(self, glyph, fit, bold, sink)
+            hint::outline_styled(self, glyph, fit, stroke, shift, sink)
         }
+    }
+    /// How much wider every stroke gets, in em, when the face is drawn
+    /// `weight` `font-weight` units heavier (below 0: lighter, and the
+    /// result is below 0). Linear in `weight`: [`SYNTH_BOLD_EM`] per 300
+    /// heavier and [`SYNTH_LIGHT_EM`] per 300 lighter, so the size of the
+    /// text scales it. Thinning slows down as it nears [`SYNTH_THIN_MAX`]
+    /// of the font's stems and never gets there, so glyphs never break
+    /// apart and every lighter step is still a little thinner.
+    pub fn synth_stroke(&self, weight: i32) -> f32 {
+        if weight >= 0 {
+            return weight as f32 * (SYNTH_BOLD_EM / 300.0);
+        }
+        let upem = self.metrics().units_per_em.max(1) as f32;
+        // (stems that are not known: a usual regular stem)
+        let stem = match self.zones().stem {
+            s if s > 0.0 => s / upem,
+            _ => 0.07,
+        };
+        // (tanh: the same as the straight line for small amounts, and
+        // never past the limit)
+        let limit = SYNTH_THIN_MAX * stem;
+        limit * (weight as f32 * (SYNTH_LIGHT_EM / 300.0) / limit).tanh()
+    }
+    /// How much the advance of every glyph grows, in em, when the face is
+    /// drawn `weight` units heavier (see [`Font::synth_stroke`]): by
+    /// [`SYNTH_ADVANCE_RATIO`] of its strokes, as in real bold faces. 0
+    /// for a monospace font (its columns stay).
+    pub fn synth_advance(&self, weight: i32) -> f32 {
+        if weight == 0 || self.info.style.monospace {
+            return 0.0;
+        }
+        self.synth_stroke(weight) * SYNTH_ADVANCE_RATIO
     }
     /// The heights that hinting aligns to. Measured from the outlines on
     /// first use, then kept.

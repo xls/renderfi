@@ -145,6 +145,61 @@ fn golden_gallery_per_skin_dark_and_light() {
     }
 }
 
+/// The gallery laid out at `width` (and the gallery's height).
+fn at_width(ui: &mut Ui, g: &mut Gallery, width: f32, height: f32) {
+    for _ in 0..4 {
+        ui.update(width, height);
+        g.frame(ui);
+    }
+    ui.update(width, height);
+}
+
+/// The layout of the page in a narrow and in a wide window, as text: the
+/// fields keep two columns of the same width, and nothing jumps to the
+/// other side when the window grows.
+#[test]
+fn golden_layout_narrow_and_wide() {
+    for width in [960.0, 1800.0] {
+        let (mut ui, mut g) = open(Skin::Default, Scheme::Dark);
+        at_width(&mut ui, &mut g, width, SIZE.1);
+        golden().check(&format!("skins-layout-{width}")).text("txt", &ui.dump_tree()).finish();
+        // the two columns of the Fields card: same width, same left edges row by row
+        let rect = |id: &str| ui.screen_rect(node(&ui, id)).unwrap();
+        let (name, number, slider, date) = (rect("name"), rect("number"), rect("slider"), rect("date"));
+        for r in [number, slider, date] {
+            assert_eq!((r.x, r.width), (name.x, name.width), "at {width}: the first column lines up");
+        }
+        let password = ui.screen_rect(descendant(&ui, ui.context().root().unwrap(), "password-field")).unwrap();
+        assert!((password.width - name.width).abs() < 0.5, "at {width}: the columns have the same width: {password:?} {name:?}");
+        assert!(password.x > name.x + name.width, "at {width}: the password field is right of the name");
+    }
+}
+
+/// A window smaller than the cards need: the page scrolls both ways (the
+/// cards keep a smallest size), and its scroll bars show.
+#[test]
+fn a_small_window_scrolls_the_page_with_bars() {
+    let (mut ui, mut g) = open(Skin::Default, Scheme::Dark);
+    let (w, h) = (640.0, 420.0);
+    at_width(&mut ui, &mut g, w, h);
+    let page = node(&ui, "page");
+    let l = ui.layout(page).unwrap();
+    let (over_x, over_y) = (l.content_size.0 - l.rect.width, l.content_size.1 - l.rect.height);
+    assert!(over_x > 100.0 && over_y > 100.0, "the page scrolls: {over_x} x {over_y}");
+    // the thumbs: lighter than the page next to them, at the right and at the bottom
+    let r = ui.screen_rect(page).unwrap();
+    let s = ui.render(w as u32, h as u32, 1.0);
+    let light = |x: f32, y: f32| {
+        let p = s.pixel(x as u32, y as u32);
+        ((p >> 16) & 0xFF) + ((p >> 8) & 0xFF) + (p & 0xFF)
+    };
+    let bg = light(r.x + r.width - 30.0, r.y + 5.0).min(light(r.x + 5.0, r.y + 5.0));
+    let right = (0..30).map(|i| light(r.x + r.width - 5.0, r.y + 4.0 + i as f32)).max().unwrap();
+    let bottom = (0..30).map(|i| light(r.x + 4.0 + i as f32, r.y + r.height - 5.0)).max().unwrap();
+    assert!(right > bg + 30 && bottom > bg + 30, "the bars show: {right} and {bottom} over {bg}");
+    no_warnings(&mut ui, "a small window");
+}
+
 #[test]
 fn a_skin_switches_at_run_time_and_keeps_the_page() {
     let (mut ui, mut g) = open(Skin::Default, Scheme::Dark);
