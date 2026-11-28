@@ -58,6 +58,7 @@ rf-inspect (tools)      the inspection and automation protocol: agent, socket se
 rf-tool, rf-inspector   what tools in an app share; the inspector panel (rf-profiler is the other tool)
 rf-capi         the C ABI (generated signatures, checked at compile time)
 rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
+rf-shadergen    GLSL UI shaders → HLSL, MSL, WGSL (our own small translator)
 ```
 
 ### 2.1 Retained engine, immediate-style API on top
@@ -2047,9 +2048,14 @@ and rf-gen refuses a changed manifest without a new version and a note in
   drawn with SDF in the shader), glyph and path atlases (rasterized by
   fatmap, uploaded), and clips. A backend only uploads and draws. UI shaders
   are written once in GLSL, compiled to SPIR-V offline (`.spv` files are
-  checked in), and translated by hand to MSL for Metal (`shaders/msl/`) and
-  to HLSL for D3D12 (`shaders/hlsl/`). A translation keeps the functions of
-  the GLSL; the list is at the head of each translated file.
+  checked in), and translated to HLSL for D3D12 (`shaders/hlsl/`), MSL for
+  Metal (`shaders/msl/`) and WGSL for WebGPU (`shaders/wgsl/`) by our own
+  small translator, rf-shadergen (`cargo run -p rf-shadergen`; the
+  generated files are checked in too). It reads a part of GLSL and keeps
+  every expression as it is, so each backend computes the same operations
+  in the same order. The 3D shaders (mesh3d) are still translated by hand;
+  such a translation keeps the functions of the GLSL, and the list is at
+  the head of each translated file.
 
   What does not touch a GPU API is shared too (`rf-render::gpu`): the
   numbers of a frame, frame pacing, which pipeline and textures a batch
@@ -4002,7 +4008,10 @@ others do no style or layout work.
   (section 6.5); run it before a release. `scripts/check_features.sh size`
   also builds the size table of docs/guide/slim-builds.md.
 - `scripts/compile_shaders.sh` rebuilds the SPIR-V after a shader change (the
-  `.spv` files are checked in).
+  `.spv` files are checked in). After a change to `shaders/ui.vert` or
+  `shaders/ui.frag` also run `cargo run -p rf-shadergen`: it makes the HLSL,
+  MSL and WGSL UI shaders from them (`cargo test -p rf-shadergen` fails
+  when they are not current).
 - Vulkan tests with the validation layer and its synchronization checks:
   `RF_VULKAN_VALIDATION=1 VK_LAYER_VALIDATE_SYNC=1
   VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1 cargo test --release -p rf-vulkan`.

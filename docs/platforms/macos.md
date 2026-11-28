@@ -487,9 +487,10 @@ every Objective-C program calls methods.
   texture. The multisampled images are kept per target size.
 - **Custom renderers** get the `MTLDevice`, the frame's `MTLCommandBuffer`
   and the target's `MTLTexture` (`rf_metal::TargetPass`).
-- **Shaders:** `shaders/msl/ui.metal` and `mesh3d.metal`, translated by hand
-  from the GLSL with the same functions (the list is at the head of each
-  file). They are compiled when the renderer starts and kept per device.
+- **Shaders:** `shaders/msl/ui.metal` is made from the GLSL UI shaders by
+  rf-shadergen (`cargo run -p rf-shadergen`; do not edit it). `mesh3d.metal`
+  is still translated by hand from the GLSL, with the same functions. They
+  are compiled when the renderer starts and kept per device.
   `scripts/compile_metal_shaders.sh` makes `.metallib` files on a Mac; when
   they exist, the next build puts them into the program and nothing is
   compiled at run time.

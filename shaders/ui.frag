@@ -2,10 +2,11 @@
 // The UI fragment shader: rectangles from analytic coverage (no geometry for
 // corners or borders), sprites from the atlas, all cut by the clip. The output is premultiplied alpha.
 //
-// Translated by hand to MSL in shaders/msl/ui.metal, to HLSL in shaders/hlsl
-// and to WGSL in shaders/wgsl: keep the functions there in sync with this file
-// (the lists are at their heads; crates/rf-d3d12/tests/shader_sync.rs checks
-// the HLSL and the WGSL).
+// This file is the source of the UI fragment shader in every language: the
+// HLSL (shaders/hlsl/ui.ps.hlsl), MSL (shaders/msl/ui.metal) and WGSL
+// (shaders/wgsl/ui.frag.wgsl) are made from it by rf-shadergen
+// (`cargo run -p rf-shadergen`). It uses only the part of GLSL that
+// rf-shadergen knows: see crates/rf-shadergen/src/lib.rs.
 
 layout(set = 1, binding = 0) uniform sampler2D u_mask;  // R8: coverage
 layout(set = 2, binding = 0) uniform sampler2D u_color; // BGRA8: premultiplied color
@@ -26,6 +27,12 @@ layout(location = 9) flat in ivec2 v_texel;
 // instances (layers, filters: rf-render/src/gpu/layers.rs). The transform
 // code is never run for other instances, but its mere presence makes every
 // pixel slower. EFFECTS includes TRANSFORMS.
+//
+// LCD adds the LCD text code and the second output for dual-source
+// blending. scripts/compile_shaders.sh always defines it: rf-vulkan uses
+// the same shader for batches with and without LCD text. The other
+// languages build a variant without it for the pipelines that do not blend
+// per channel.
 #ifdef EFFECTS
 #define TRANSFORMS
 #endif
@@ -33,7 +40,7 @@ layout(location = 9) flat in ivec2 v_texel;
 // The clip table (see ui.vert). Only read for instances with a transform.
 struct Clip {
     vec4 bounds;
-    vec4 round;
+    vec4 round_rect;
     vec4 local;
     vec4 transform;
     vec4 rest;        // w: i of the transform (1 in 2D)
@@ -50,7 +57,9 @@ layout(std430, set = 0, binding = 0) readonly buffer Clips {
 // channel, which is plain premultiplied source-over. Only the pipeline for
 // batches with LCD text blends this way; the others ignore out_blend.
 layout(location = 0, index = 0) out vec4 out_color;
+#ifdef LCD
 layout(location = 0, index = 1) out vec4 out_blend;
+#endif
 
 const uint KIND_RECT = 0u;
 const uint KIND_MASK = 1u;
@@ -72,6 +81,7 @@ float text_coverage(float coverage, float gamma) {
     return gamma > 0.0 ? pow(coverage, gamma) : coverage;
 }
 
+#ifdef LCD
 // LCD text: the color page holds the coverage of each color channel. It is
 // never inside a transform (the stripes of the screen do not turn with it).
 void lcd_text(ivec2 texel, vec4 tint, float gamma, out vec4 color, out vec4 blend) {
@@ -83,6 +93,7 @@ void lcd_text(ivec2 texel, vec4 tint, float gamma, out vec4 color, out vec4 blen
     color = tint * coverage.rgbg;
     blend = tint.a * coverage.rgbg;
 }
+#endif
 
 // Part of the pixel at center `p` that is inside the rectangle `r`. Exact.
 float box_coverage(vec2 p, vec4 r) {
@@ -109,14 +120,14 @@ float half_plane_coverage(vec2 n, float inside) {
 // The same for a rounded rectangle. Exact on straight edges. In a corner the
 // arc is treated as a straight edge through the pixel, which is very close.
 float round_coverage(vec2 p, vec4 r, float radius) {
-    float box = box_coverage(p, r);
+    float whole = box_coverage(p, r);
     // position relative to the center of the nearest corner circle
     vec2 q = abs(p - (r.xy + r.zw) * 0.5) - (r.zw - r.xy) * 0.5 + radius;
     if (radius <= 0.0 || q.x <= 0.0 || q.y <= 0.0) {
-        return box;
+        return whole;
     }
     float dist = length(q);
-    return min(box, half_plane_coverage(q / dist, radius - dist));
+    return min(whole, half_plane_coverage(q / dist, radius - dist));
 }
 
 // Blurred rounded box (CSS box-shadow), the same formula as rf-render/src/shadow.rs.
@@ -145,12 +156,12 @@ float shadow_alpha(vec2 p, vec4 r, float radius, float sigma) {
     float low = q.y - half_size.y, high = q.y + half_size.y;
     float start = clamp(-3.0 * sigma, low, high);
     float end = clamp(3.0 * sigma, low, high);
-    float step = (end - start) / 4.0;
-    float t = start + step * 0.5;
+    float row_step = (end - start) / 4.0;
+    float t = start + row_step * 0.5;
     float value = 0.0;
     for (int i = 0; i < 4; i++) {
-        value += shadow_row(q.x, q.y - t, sigma, corner, half_size) * gaussian(t, sigma) * step;
-        t += step;
+        value += shadow_row(q.x, q.y - t, sigma, corner, half_size) * gaussian(t, sigma) * row_step;
+        t += row_step;
     }
     return clamp(value, 0.0, 1.0);
 }
@@ -202,13 +213,13 @@ float local_slab(vec2 n, float half_size, float d) {
 float local_round_coverage(vec2 q, vec4 r, float radius) {
     vec2 half_size = (r.zw - r.xy) * 0.5;
     vec2 d = q - (r.xy + r.zw) * 0.5;
-    float box = local_slab(vec2(1.0, 0.0), half_size.x, d.x) * local_slab(vec2(0.0, 1.0), half_size.y, d.y);
+    float whole = local_slab(vec2(1.0, 0.0), half_size.x, d.x) * local_slab(vec2(0.0, 1.0), half_size.y, d.y);
     vec2 c = abs(d) - half_size + radius; // relative to the center of the nearest corner circle
     if (radius <= 0.0 || c.x <= 0.0 || c.y <= 0.0) {
-        return box;
+        return whole;
     }
     float dist = length(c);
-    return min(box, local_half_plane(c / dist * sign(d), radius - dist));
+    return min(whole, local_half_plane(c / dist * sign(d), radius - dist));
 }
 
 // A sprite read at a local position with bilinear filtering. Texels outside
@@ -281,18 +292,18 @@ float transformed_clip(vec2 p, vec2 q, Clip clip) {
     // after it does not change them: look at the clip from there, so its
     // corners stay round at any angle.
     vec4 space = clip.round_space;
-    vec2 from = p;
+    vec2 seen_from = p;
     float radius = v_clip_radius;
     if (radius < 0.0) {
         // The clip was pushed inside a transform with perspective: its
         // pixels are reached from the local ones (see `Clip::radius`).
-        from = q;
+        seen_from = q;
         radius = -radius;
         inverse = vec4(space.xy * inverse.x + space.zw * inverse.y, space.xy * inverse.z + space.zw * inverse.w);
     } else {
         inverse = space;
     }
-    vec2 in_round = space.xy * from.x + space.zw * from.y + clip.round_rest.xy;
+    vec2 in_round = space.xy * seen_from.x + space.zw * seen_from.y + clip.round_rest.xy;
     inside = min(inside, local_round_coverage(in_round, v_clip_round, radius));
     return min(inside, box_coverage(p, v_clip_bounds));
 }
@@ -328,8 +339,12 @@ vec4 transformed(vec2 p) {
     } else if (kind == KIND_SHADOW) {
         float sigma = v_shape.y;
         float reach = 3.0 * sigma + 1.0;
-        vec4 box = v_rect + vec4(reach, reach, -reach, -reach);
-        color = v_color0 * (sigma < 0.01 ? local_round_coverage(q, box, v_shape.x) : shadow_alpha(q, box, v_shape.x, sigma));
+        vec4 shadow_box = v_rect + vec4(reach, reach, -reach, -reach);
+        if (sigma < 0.01) {
+            color = v_color0 * local_round_coverage(q, shadow_box, v_shape.x);
+        } else {
+            color = v_color0 * shadow_alpha(q, shadow_box, v_shape.x, sigma);
+        }
     } else if (kind == KIND_TARGET) {
         color = target_color(q, inverse.xy, inverse.zw) * local_round_coverage(q, v_rect, 0.0);
     } else {
@@ -397,7 +412,7 @@ vec4 blur_pass(ivec2 texel, uint flags) {
 // (bounds, round, local, transform) and the four constants (rest).
 vec4 color_matrix(vec4 c, Clip m) {
     vec4 s = vec4(c.a > 0.0 ? min(c.rgb / c.a, 1.0) : vec3(0.0), c.a);
-    vec4 o = clamp(vec4(dot(m.bounds, s), dot(m.round, s), dot(m.local, s), dot(m.transform, s)) + m.rest, 0.0, 1.0);
+    vec4 o = clamp(vec4(dot(m.bounds, s), dot(m.round_rect, s), dot(m.local, s), dot(m.transform, s)) + m.rest, 0.0, 1.0);
     return vec4(o.rgb * o.a, o.a);
 }
 
@@ -488,7 +503,7 @@ float radii_coverage(vec2 q, vec4 r, vec4 rx, vec4 ry) {
         return 0.0;
     }
     vec2 d = q - (r.xy + r.zw) * 0.5;
-    float box = local_slab(vec2(1.0, 0.0), half_size.x, d.x) * local_slab(vec2(0.0, 1.0), half_size.y, d.y);
+    float whole = local_slab(vec2(1.0, 0.0), half_size.x, d.x) * local_slab(vec2(0.0, 1.0), half_size.y, d.y);
     for (int i = 0; i < 4; i++) {
         vec2 rad = vec2(rx[i], ry[i]);
         // which way the corner points, and the pixel seen from the center of its ellipse
@@ -500,10 +515,10 @@ float radii_coverage(vec2 q, vec4 r, vec4 rx, vec4 ry) {
             vec2 g = k / rad;
             float len = length(k);
             float dist = (len - 1.0) * len / length(g); // to the ellipse, positive outside
-            return min(box, local_half_plane(normalize(g) * dir, -dist));
+            return min(whole, local_half_plane(normalize(g) * dir, -dist));
         }
     }
-    return box;
+    return whole;
 }
 
 // The premultiplied color of stop `i` of a gradient. Five stops sit in
@@ -511,7 +526,7 @@ float radii_coverage(vec2 q, vec4 r, vec4 rx, vec4 ry) {
 vec4 box_stop(uint base, int i) {
     Clip s = clips[base + uint(i / 5)];
     int k = i - (i / 5) * 5;
-    return k == 0 ? s.bounds : (k == 1 ? s.round : (k == 2 ? s.local : (k == 3 ? s.transform : s.round_space)));
+    return k == 0 ? s.bounds : (k == 1 ? s.round_rect : (k == 2 ? s.local : (k == 3 ? s.transform : s.round_space)));
 }
 
 // The position of stop `i` of a gradient.
@@ -628,7 +643,7 @@ vec4 box_border(vec2 q, vec4 r, vec4 w, Clip e, uint index, uint flags) {
         vec4 color = v_border;
         if ((flags & BOX_SIDE_COLORS) != 0u) {
             Clip colors = clips[index + 1u];
-            color = side == 0 ? colors.bounds : (side == 1 ? colors.round : (side == 2 ? colors.local : colors.transform));
+            color = side == 0 ? colors.bounds : (side == 1 ? colors.round_rect : (side == 2 ? colors.local : colors.transform));
         }
         float style = e.round_space[side];
         if (style > 0.5) {
@@ -645,13 +660,13 @@ vec4 styled_box(vec2 p, uint flags) {
     Clip e = clips[index];
     vec2 q = box_space(p);
     vec4 r = e.bounds;
-    float outer = radii_coverage(q, r, e.round, e.local);
+    float outer = radii_coverage(q, r, e.round_rect, e.local);
     uint base = index + ((flags & BOX_SIDE_COLORS) != 0u ? 2u : 1u);
     vec4 color = box_fill(q, e, base, flags) * outer;
     if ((flags & BOX_BORDER) != 0u) {
         vec4 w = e.transform;
         vec4 inside = vec4(r.xy + w.wx, r.zw - w.yz);
-        float inner = min(outer, radii_coverage(q, inside, max(e.round - w.wyyw, 0.0), max(e.local - w.xxzz, 0.0)));
+        float inner = min(outer, radii_coverage(q, inside, max(e.round_rect - w.wyyw, 0.0), max(e.local - w.xxzz, 0.0)));
         vec4 border = box_border(q, r, w, e, index, flags) * (outer - inner);
         color = border + color * (1.0 - border.a); // border over fill
     }
@@ -716,7 +731,7 @@ float radii_shadow(vec2 q, vec4 r, vec4 rx, vec4 ry, float sigma) {
 vec4 box_shadow(vec2 p, uint flags) {
     Clip e = clips[uint(v_texel.x)];
     vec2 q = box_space(p);
-    float alpha = radii_shadow(q, e.bounds, e.round, e.local, e.round_rest.x);
+    float alpha = radii_shadow(q, e.bounds, e.round_rect, e.local, e.round_rest.x);
     if ((flags & (SHADOW_INSIDE | SHADOW_OUTSIDE)) != 0u) {
         float cut = radii_coverage(q, e.transform, e.rest, e.round_space);
         alpha = (flags & SHADOW_INSIDE) != 0u ? (1.0 - alpha) * cut : alpha * (1.0 - cut);
@@ -747,7 +762,11 @@ vec4 effect(vec2 p) {
     if ((v_kind & KIND_LOCAL) != 0u) {
         Clip clip = clips[v_kind >> CLIP_SHIFT];
         vec2 q = to_local(p, clip);
-        cover = corners ? radii_coverage(q, v_rect, e.rest, e.round_space) : local_round_coverage(q, v_rect, v_shape.x);
+        if (corners) {
+            cover = radii_coverage(q, v_rect, e.rest, e.round_space);
+        } else {
+            cover = local_round_coverage(q, v_rect, v_shape.x);
+        }
         cover *= transformed_clip(p, q, clip);
         at = (flags & FLAG_DEVICE) != 0u ? p : q;
     } else {
@@ -759,7 +778,7 @@ vec4 effect(vec2 p) {
         }
         cover *= min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
     }
-    vec4 color = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round, (flags & FLAG_CLAMP) != 0u);
+    vec4 color = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, (flags & FLAG_CLAMP) != 0u);
     if ((flags & FLAG_MATRIX) != 0u) {
         color = color_matrix(color, clips[index + 1u]);
     }
@@ -788,19 +807,33 @@ void main() {
 #ifdef EFFECTS
     if ((v_kind & 0xFFu) >= KIND_LAYER) {
         out_color = effect(p);
+#ifdef LCD
         out_blend = out_color.aaaa;
+#endif
         return;
     }
 #endif
 #ifdef TRANSFORMS
     if (v_kind >= KIND_LOCAL) {
         out_color = transformed(p);
+#ifdef LCD
         out_blend = out_color.aaaa;
+#endif
+        return;
+    }
+#endif
+#ifdef LCD
+    if (v_kind == KIND_LCD) {
+        vec4 color;
+        vec4 blend;
+        lcd_text(ivec2(p) + v_texel, v_color0, v_shape.x, color, blend);
+        float lcd_clip = min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
+        out_color = color * lcd_clip;
+        out_blend = blend * lcd_clip;
         return;
     }
 #endif
     vec4 color;
-    vec4 blend;
     if (v_kind == KIND_RECT) {
         float radius = v_shape.x;
         float width = v_shape.y;
@@ -816,8 +849,6 @@ void main() {
         color = border + fill * (1.0 - border.a); // border over fill
     } else if (v_kind == KIND_MASK) {
         color = v_color0 * text_coverage(texelFetch(u_mask, ivec2(p) + v_texel, 0).r, v_shape.x);
-    } else if (v_kind == KIND_LCD) {
-        lcd_text(ivec2(p) + v_texel, v_color0, v_shape.x, color, blend);
     } else if (v_kind == KIND_SHADOW) {
         float sigma = v_shape.y;
         float reach = 3.0 * sigma + 1.0;
@@ -828,9 +859,8 @@ void main() {
         color = texelFetch(u_color, ivec2(p) + v_texel, 0) * v_color0; // the tint: white with the opacity
     }
     float clip = min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
-    if (v_kind != KIND_LCD) {
-        blend = color.aaaa;
-    }
     out_color = color * clip;
-    out_blend = blend * clip;
+#ifdef LCD
+    out_blend = color.aaaa * clip;
+#endif
 }
