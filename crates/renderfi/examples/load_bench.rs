@@ -372,6 +372,7 @@ fn view_case(title: &str, reps: usize, load: &dyn Fn(&mut App, &mut Run) -> Node
     let base_nodes = app.nodes();
     let mut runs = Vec::new();
     let mut collector = rf_trace::enabled().then(|| rf_trace::Collector::new(60.0));
+    let mut memory = None;
     for rep in 0..reps {
         if rep == 1
             && let Some(c) = collector.as_mut()
@@ -386,11 +387,22 @@ fn view_case(title: &str, reps: usize, load: &dyn Fn(&mut App, &mut Run) -> Node
         app.frame(&mut run);
         run.peak = PEAK.load(Ordering::Relaxed) - base;
         run.nodes = app.nodes() - base_nodes;
+        if rep == reps - 1 {
+            memory = Some(app.ui.memory_usage());
+        }
         run.time("close: destroy", || app.ui.destroy(view).unwrap());
         app.close_frame(&mut run);
         runs.push(run);
     }
     report(title, &runs);
+    if let Some(u) = memory {
+        // what the Ui holds with the view loaded (the shell's share too)
+        let nodes = runs[0].nodes.max(1) as f64;
+        let mut big: Vec<_> = u.entries.iter().filter(|e| e.bytes >= 64 << 10).collect();
+        big.sort_by_key(|e| std::cmp::Reverse(e.bytes));
+        let parts: Vec<String> = big.iter().take(6).map(|e| format!("{} {:.0} KB ({} entries)", e.category, e.bytes as f64 / 1024.0, e.count)).collect();
+        println!("  memory with the view (Ui::memory_usage): {:.0} KB, {:.0} B/node; {}", u.total() as f64 / 1024.0, u.total() as f64 / nodes, parts.join(", "));
+    }
     if let Some(c) = collector.as_mut() {
         print_zones(c, reps - 1);
     }

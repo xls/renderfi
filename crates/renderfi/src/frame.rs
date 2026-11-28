@@ -1272,6 +1272,8 @@ fn text_direction(para: &TextStyle) -> (rf_text::Direction, bool) {
 #[derive(Default)]
 pub(crate) struct TextCache {
     map: FastMap<u64, Vec<CachedText>>,
+    /// The widest word of a text (`widest_word`), by key.
+    words: FastMap<u64, Vec<(Box<[u8]>, f32)>>,
     entries: usize,
     /// The key being built (kept to reuse its allocation).
     key: Vec<u8>,
@@ -1284,7 +1286,10 @@ impl TextCache {
     /// For memory reports: the bytes of the entries (keys and layouts),
     /// and how many there are. The layouts' addresses go into `seen`.
     fn memory(&self, seen: &mut FastSet<usize>) -> (usize, usize) {
-        let mut bytes = rf_util::mem::map_bytes(&self.map) + self.key.capacity();
+        let mut bytes = rf_util::mem::map_bytes(&self.map) + rf_util::mem::map_bytes(&self.words) + self.key.capacity();
+        for (key, _) in self.words.values().flatten() {
+            bytes += key.len() + size_of::<(Box<[u8]>, f32)>();
+        }
         for (key, layout) in self.map.values().flatten() {
             bytes += key.len() + size_of::<CachedText>();
             if seen.insert(Arc::as_ptr(layout) as usize) {
@@ -1294,15 +1299,10 @@ impl TextCache {
         (bytes, self.entries)
     }
 
-    fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> Arc<TextLayout> {
-        use std::hash::Hasher as _;
-        // Start-aligned text does not depend on the width it is aligned
-        // in: measuring and the final layout of `nowrap` text share one entry.
-        let w = if needs_width(para) { w } else { Widths { align: None, ..w } };
-        // The full key as bytes (numbers as raw bytes: no formatting, as
-        // this runs for every text node in every layout); its hash finds
-        // the bucket. Each piece has a fixed-size header with its length,
-        // so text and numbers cannot be mistaken for each other.
+    /// The full key of a layout as bytes (numbers as raw bytes: no
+    /// formatting, as this runs for every text node in every layout), and
+    /// whether rare things (breaking rules, an indent) are in it.
+    fn sign(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> (Vec<u8>, bool) {
         let mut sig = std::mem::take(&mut self.key);
         sig.clear();
         sig.push(para.align as u8);
@@ -1349,6 +1349,59 @@ impl TextCache {
             sig.push(kind);
             sig.extend_from_slice(&up.to_bits().to_le_bytes());
         }
+        (sig, extra)
+    }
+
+    /// The width of the widest word of `pieces`, each word laid out alone
+    /// as `para`: the min-content width of a text without boxes. One
+    /// number is kept per text, not a layout per word.
+    fn widest_word(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &TextStyle) -> f32 {
+        use std::hash::Hasher as _;
+        let (mut sig, _) = self.sign(fonts, set, pieces, &[], para, Widths::default());
+        // (no alignment has this number: the key is not a layout's)
+        sig[0] = u8::MAX;
+        let mut h = rf_util::FastHasher::default();
+        h.write(&sig);
+        let hash = h.finish();
+        if let Some(&(_, w)) = self.words.get(&hash).and_then(|b| b.iter().find(|(k, _)| **k == *sig)) {
+            self.key = sig;
+            return w;
+        }
+        let w = pieces
+            .iter()
+            .flat_map(|p| p.text.split_whitespace().map(move |word| (word, p)))
+            .map(|(word, p)| {
+                let one = [Piece { text: Cow::Borrowed(word), style: p.style, node: p.node }];
+                text_layout(fonts, set, &one, &[], para, Widths::default()).width
+            })
+            .fold(0.0f32, f32::max);
+        self.words.entry(hash).or_default().push((sig.as_slice().into(), w));
+        self.key = sig;
+        self.added();
+        w
+    }
+
+    /// An entry was added: keep the cache bounded.
+    fn added(&mut self) {
+        self.entries += 1;
+        if self.entries > 8192 {
+            // simple bound: start over (the visible text is laid out again once)
+            self.map.clear();
+            self.words.clear();
+            self.entries = 0;
+        }
+    }
+
+    fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> Arc<TextLayout> {
+        use std::hash::Hasher as _;
+        // Start-aligned text does not depend on the width it is aligned
+        // in: measuring and the final layout of `nowrap` text share one entry.
+        let w = if needs_width(para) { w } else { Widths { align: None, ..w } };
+        // The full key as bytes (numbers as raw bytes: no formatting, as
+        // this runs for every text node in every layout); its hash finds
+        // the bucket. Each piece has a fixed-size header with its length,
+        // so text and numbers cannot be mistaken for each other.
+        let (mut sig, extra) = self.sign(fonts, set, pieces, boxes, para, w);
         let mut h = rf_util::FastHasher::default();
         h.write(&sig);
         let hash = h.finish();
@@ -1377,12 +1430,7 @@ impl TextCache {
         let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, w));
         bucket.push((sig.as_slice().into(), tl.clone()));
         self.key = sig;
-        self.entries += 1;
-        if self.entries > 8192 {
-            // simple bound: start over (the visible text is laid out again once)
-            self.map.clear();
-            self.entries = 0;
-        }
+        self.added();
         tl
     }
 }
@@ -2247,16 +2295,8 @@ impl Adapter<'_> {
             (None, L::AvailableSpace::MaxContent) => None,
             (None, L::AvailableSpace::MinContent) => {
                 // min-content: the widest word or box
-                let w = p
-                    .list
-                    .iter()
-                    .flat_map(|p| p.text.split_whitespace().map(move |word| (word, p)))
-                    .map(|(word, p)| {
-                        let one = [Piece { text: Cow::Borrowed(word), style: p.style, node: p.node }];
-                        self.text_cache.borrow_mut().layout(self.fonts, &set, &one, &[], ts, Widths::default()).width
-                    })
-                    .chain(p.inlines.iter().map(|&(_, c)| self.inline_child(c, None, ts.font_size).bx.width))
-                    .fold(0.0f32, f32::max);
+                let words = self.text_cache.borrow_mut().widest_word(self.fonts, &set, &p.list, ts);
+                let w = p.inlines.iter().map(|&(_, c)| self.inline_child(c, None, ts.font_size).bx.width).fold(words, f32::max);
                 let h = self.paragraph(&set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
                 return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
             }
