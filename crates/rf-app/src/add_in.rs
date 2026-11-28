@@ -236,6 +236,14 @@ impl Host {
     }
 
     fn input(&mut self, ui: &mut Ui, input: &Input) -> bool {
+        // a shortcut goes to its add-in first, even while another one has
+        // the keyboard (Ctrl+Shift+P while the inspector's field has it)
+        if let Input::Key { key, pressed: true, mods } = input
+            && let Some(a) = self.add_ins.iter_mut().find(|a| a.claims().keys.iter().any(|(k, m)| m == mods && same_key(k, key)))
+            && a.event(ui, input)
+        {
+            return true;
+        }
         self.add_ins.iter_mut().any(|a| a.event(ui, input))
     }
 

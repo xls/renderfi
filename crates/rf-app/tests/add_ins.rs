@@ -139,7 +139,7 @@ fn one_line_gives_the_profiler_and_the_inspector_on_their_keys() {
     app.turns(3);
     assert!(app.inspector_open(), "Ctrl+Shift+I opens the inspector");
     app.actions.clear();
-    app.click(W as f32 - 30.0, 60.0);
+    app.click(W as f32 - 40.0, 200.0); // (below its toolbar: the Pick button would start a pick)
     app.turns(2);
     assert!(app.actions.is_empty(), "a click over the inspector reached the app: {:?}", app.actions);
 
