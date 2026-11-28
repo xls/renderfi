@@ -77,7 +77,7 @@ Five seconds without input, two runs each. "Switches" are voluntary context swit
 | form, Vulkan | 0.8 | 0 | 5 | 47.5 | 24.8 | 12.8 |
 | modeler, Vulkan | 20.4 (see the note) | 2 to 6 | 6 | 59.2 | 36.4 | 21.9 |
 | modeler, CPU renderer | 20.6 (see the note) | 2 to 4 | 35 | 90.0 | 83.5 | 69.5 |
-| showcase, Vulkan (a demo animates) | 480 | 36 | 6 | 56.8 | 34.1 | 19.5 |
+| showcase, Vulkan (it draws every display frame, see finding 12) | 480 | 36 | 6 | 56.8 | 34.1 | 19.5 |
 | game HUD, Vulkan (a game) | 240 | 24 | 4 | 44.9 | 22.3 | 11.8 |
 
 Note: the 20 switches per second of the modeler are the test itself. With `RF_AUTOCLOSE_MS` the app polls the clock every 50 ms (`apps/modeler/src/main.rs:194`). Without that variable this timer does not exist.
@@ -424,9 +424,11 @@ All numbers are from section 2.7. None of them is in `docs/guide/slim-builds.md`
 
 **Gain.** About 0.5 MB of 4.46 MB for a slim app that uses no effects, no SVG and one window system.
 
-### 12. Animations run at the display's rate, and each frame updates twice [M, R]
+### 12. Animations run at the display's rate, and each frame updates twice [M, S, R]
 
-**What.** The showcase with one animated demo on screen makes 480 context switches per second and uses 36 ms of CPU per second: 150 microseconds per frame, 240 times a second. On a 60 Hz display the same demo would use a quarter of that.
+**What.** The showcase, left alone after its start, makes 480 context switches per second and uses 36 ms of CPU per second: 150 microseconds per frame, 240 times a second. On a 60 Hz display the same screen would use a quarter of that.
+
+Sampling the showcase for 3.5 seconds (90 samples inside `AppWindow::draw`) [S]: 53% of the CPU time is the GPU builder (25% of all is `glyph`: one lookup per glyph of a page with much text), 22% is `ioctl` in the Vulkan submit, 3% is `Ui::update` with its style walk. [I] So a small animation runs on the first demo (I did not check which one), the UI work for it is almost nothing, and the frame costs what it costs because the builder and the driver do the whole window again.
 
 **Where.** `crates/rf-app/src/frame_clock.rs:286` (asks the display for the next frame while `is_animating`), `crates/rf-platform/src/backend/mod.rs:96` to `:103` (`RF_MAX_FPS`, used on macOS only), `crates/rf-app/src/lib.rs:435` and `:1057`.
 
@@ -436,7 +438,7 @@ All numbers are from section 2.7. None of them is in `docs/guide/slim-builds.md`
 
 **Fix.** A frame rate cap for animations in the frame clock on every platform (`AppOptions::max_animation_fps`, and `RF_MAX_FPS` everywhere), which input does not obey: a drag still gets every frame. Let `prepare_frame` skip its update when `needs_render` just ran for the same size and time.
 
-**Gain.** An animated idle screen at 240 Hz costs a quarter (at 60) or a half (at 120). One update less per animated frame.
+**Gain.** An animated screen at 240 Hz costs a quarter (capped at 60) or a half (at 120). One update less per animated frame.
 
 **Size** S. **Risk** low.
 
@@ -488,7 +490,7 @@ These were on the list to measure. They need no work now.
 
 - **Idle.** No timer runs when nothing is animated. A focused text field does not wake the loop. Measured on Wayland only. [R] The Wayland loop sleeps in one `poll` with the caller's timeout and three timers of its own (key repeat, a data transfer, the frame clock), each `None` when not in use (`crates/rf-platform/src/backend/wayland/mod.rs:2892`). The X11 loop (`x11/mod.rs:1402`) and the Windows loop (`windows/mod.rs:277`, `MsgWaitForMultipleObjectsEx`) also wait in one call with that timeout. I found no fixed poll interval in them. The X11, Windows and macOS loops were not run.
 - **GPU submission.** One render pass. One draw call for the form and for the modeler (batches split only by atlas page pair, LCD text, transforms and effects). Three descriptor sets are bound per draw (`crates/rf-vulkan/src/lib.rs:670`). No atlas upload in a steady frame. The instance and clip buffers are written in full each drawn frame: 26 to 32 KB for the form, 74 to 79 KB for the modeler. At 240 Hz that is 19 MB per second of `memcpy`, which is nothing.
-- **The GPU builder.** It rebuilds everything each frame (architecture pass, 6.6), and that costs 19 to 26 microseconds for 600 instances and about 51 for 1,446. It makes no allocations. Caching instances per kept piece is not worth doing before findings 1 to 9.
+- **The GPU builder.** It rebuilds everything each frame (architecture pass, 6.6), and that costs 19 to 26 microseconds for 600 instances and about 51 for 1,446. It makes no allocations. In the showcase it is about half of the 150 microseconds of an animated frame (finding 12), so keeping the instances of kept pieces would halve the CPU cost of a small animation in a window with much text. That is worth doing, but after findings 1 to 9: it saves tens of microseconds, and they save hundreds.
 - **Driver choice.** Leaving out the NVIDIA driver saves 130 to 160 ms on this machine, and master does it.
 - **The mixer.** 256 busy tracks use 15% of the callback budget.
 - **wasm compile.** 13 to 19 ms for the first compile. The download is the cost, not the compile.
