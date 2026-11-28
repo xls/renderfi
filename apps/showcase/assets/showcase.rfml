@@ -11,6 +11,9 @@
     #bar { flex-direction: row; align-items: center; gap: 10; padding: 6 10; flex-shrink: 0;
            background-color: var(--header); border-width: 0 }
     #bar .title, #tools .title { font-weight: bold }
+    /* the header is one line: the title never wraps, the tagline shrinks and ends in an ellipsis */
+    #bar .title { flex-shrink: 0; white-space: nowrap }
+    #tagline { flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
     #bar .grow, #status .grow { flex-grow: 1; min-width: 0 }
     #bar .muted, #side .muted, #tools .muted { color: var(--muted) }
     #bar .small, #side .small, #tools .small { font-size: 11 }
@@ -66,7 +69,7 @@
 
   <box id="bar">
     <text class="title">renderfi Showcase</text>
-    <text class="muted small">CSS animations, effects, every widget and skinning. Edit the CSS below: it applies as you type.</text>
+    <text id="tagline" class="muted small">CSS animations, effects, every widget and skinning. Edit the CSS below: it applies as you type.</text>
     <box class="grow"/>
     <text id="perf" text={perf.line}>-</text>
     <segmented id="skin" value="default" on-change="app.skin">
