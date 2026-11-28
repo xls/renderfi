@@ -175,7 +175,7 @@ impl rf_app::App for App {
 }
 
 fn main() -> Result<(), Error> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "shots", not(target_arch = "wasm32")))]
     {
         let args: Vec<String> = std::env::args().collect();
         if let [_, flag, dir] = &args[..]
@@ -209,8 +209,8 @@ fn pointer(hud: &Hud, action: &renderfi::Action, game: &mut Game) -> bool {
     true
 }
 
-// (the CPU renderer: not in the web build)
-#[cfg(not(target_arch = "wasm32"))]
+// (the feature `shots`: the CPU renderer, not in the web build)
+#[cfg(all(feature = "shots", not(target_arch = "wasm32")))]
 /// What happens in a screenshot run, at a time in seconds.
 enum Step {
     Shoot(bool),
@@ -219,13 +219,13 @@ enum Step {
     Key(pf::Key),
 }
 
-// (the CPU renderer: not in the web build)
-#[cfg(not(target_arch = "wasm32"))]
+// (the feature `shots`: the CPU renderer, not in the web build)
+#[cfg(all(feature = "shots", not(target_arch = "wasm32")))]
 /// A screenshot run: steps at times in seconds.
 type Script<'a> = &'a [(f64, Step)];
 
-// (the CPU renderer: not in the web build)
-#[cfg(not(target_arch = "wasm32"))]
+// (the feature `shots`: the CPU renderer, not in the web build)
+#[cfg(all(feature = "shots", not(target_arch = "wasm32")))]
 /// `--shots DIR`: play short scripted scenes on a fixed clock and save the
 /// last frame of each as a PNG (CPU renderer, no window), at 1280 x 720
 /// and 1920 x 1080. For looking at the HUD without running the game.

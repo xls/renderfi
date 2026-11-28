@@ -550,6 +550,7 @@ const FeatureFlags RF_FEATURE_QOI_BIT = 2097152;
 const FeatureFlags RF_FEATURE_PSD_BIT = 4194304;
 const FeatureFlags RF_FEATURE_HDR_BIT = 8388608;
 const FeatureFlags RF_FEATURE_DDS_BIT = 16777216;
+const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT = 33554432;
 const AppFlags RF_APP_PROFILER_BIT = 1;
 const AppFlags RF_APP_INSPECTOR_BIT = 2;
 const AppFlags RF_APP_HEADLESS_BIT = 4;
@@ -898,7 +899,7 @@ class Context {
     void createMesh(const string &in name, const array<MeshVertex>@+ vertices, const array<uint>@+ indices);
     // Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.
     bool destroyMesh(const string &in name);
-    // Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes.
+    // Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes.
     void setTargetScene(const string &in name, const Scene3d &in scene, const array<Draw3d>@+ draws);
     // The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
     void markTargetDirty(const string &in name);

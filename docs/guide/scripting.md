@@ -78,6 +78,32 @@ Today 14 of the spec's functions are skipped:
 Struct fields that cannot be bound (a `void*`, a pointer without `len=`) are
 left out of the script type and stay zero; the generated `.cpp` names each.
 
+### Functions of optional parts
+
+A slim C library leaves parts out (its Cargo features, see
+[slim-builds.md](slim-builds.md)): the widgets, the code editor, the
+sandbox, the CPU renderer and more. In the spec each function of such a
+part has a `feature=` tag that names the Cargo feature of rf-capi
+(`fn rfEnableWidgets ... feature=widgets`), and a struct that only those
+functions use has one too. rf-gen checks the tags: the name must be a
+feature in `crates/rf-capi/Cargo.toml`, it must have a bit in
+`RfFeatureFlags` (the bit whose doc says "feature <name>"), and a function
+without the tag must not use a struct with one.
+
+`rfas::registerApi(engine)` registers a function of a part only when
+`rfGetFeatures` says the library has that part. A script that calls a
+function of a part that is left out then does not compile, and the
+compiler names the function. A tool that checks scripts for every build
+of the library registers everything:
+
+```cpp
+rfas::registerApi(engine, rfas::Features::All);
+```
+
+Then a call of a function whose part is left out throws a script exception
+(`RF_ERROR_FEATURE_NOT_PRESENT`). Types (structs, enums, flags) are always
+registered. `as.predefined` declares every function, for editors.
+
 ### Errors
 
 Errors are script exceptions, not return codes: a call that fails stops the

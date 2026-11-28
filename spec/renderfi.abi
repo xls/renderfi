@@ -832,6 +832,7 @@ flags RfFeatureFlags
   RF_FEATURE_PSD_BIT 4194304
   RF_FEATURE_HDR_BIT 8388608
   RF_FEATURE_DDS_BIT 16777216
+  RF_FEATURE_CPU_RENDERER_BIT 33554432
 fn rfGetFeatures(RfFeatureFlags*) -> RfResult
 fn rfEnumerateExtensions(uint32_t*, RfExtensionProperties*) -> RfResult
 enum RfRendererPreference

@@ -20,7 +20,7 @@ use crate::GlyphInstance;
 use crate::glyph::{GlyphMask, round_i32};
 use rf_text::{Font, FontCollection, FontId, GlyphId, GlyphKind};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 #[path = "color_glyph_vector.rs"]
 mod vector;
 
@@ -59,13 +59,14 @@ pub fn rasterize(fonts: &FontCollection, key: &ColorGlyphKey, max_size: u32) -> 
     let foreground = key.color | 0xFF00_0000;
     let mut mask = match font.glyph_kind(key.glyph) {
         GlyphKind::Outline => None,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
         GlyphKind::Layers => vector::layers(font, key.glyph, ppem, foreground, max_size),
         GlyphKind::Bitmap => picture(font, key.glyph, ppem, max_size),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
         GlyphKind::Svg => vector::svg_glyph(font, key.glyph, ppem, foreground, max_size),
-        // vector colour glyphs need fatmap, which the web build does not have
-        #[cfg(target_arch = "wasm32")]
+        // vector colour glyphs need fatmap, which the web build and builds
+        // without the feature `cpu-renderer` do not have
+        #[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]
         GlyphKind::Layers | GlyphKind::Svg => {
             let _ = foreground;
             None

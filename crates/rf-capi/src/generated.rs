@@ -1322,7 +1322,7 @@ pub const RF_FEATURE_BIDI_BIT: RfFeatureFlags = 1024;
 pub const RF_FEATURE_COLOR_EMOJI_BIT: RfFeatureFlags = 2048;
 /// The fonts installed on the system (feature system-fonts).
 pub const RF_FEATURE_SYSTEM_FONTS_BIT: RfFeatureFlags = 4096;
-/// The bundled Noto Sans fonts (feature default-fonts).
+/// The bundled Noto Sans fonts (feature default-fonts, or font-sans alone: then bold is made by drawing).
 pub const RF_FEATURE_DEFAULT_FONTS_BIT: RfFeatureFlags = 8192;
 /// JPEG images. PNG is always in.
 pub const RF_FEATURE_JPEG_BIT: RfFeatureFlags = 16384;
@@ -1346,6 +1346,8 @@ pub const RF_FEATURE_PSD_BIT: RfFeatureFlags = 4194304;
 pub const RF_FEATURE_HDR_BIT: RfFeatureFlags = 8388608;
 /// DDS textures.
 pub const RF_FEATURE_DDS_BIT: RfFeatureFlags = 16777216;
+/// The CPU renderer (fatmap, feature cpu-renderer): rfRenderToPng, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail.
+pub const RF_FEATURE_CPU_RENDERER_BIT: RfFeatureFlags = 33554432;
 
 /// Which renderer the windows of an app use.
 pub type RfRendererPreference = i32;
@@ -1353,7 +1355,7 @@ pub type RfRendererPreference = i32;
 pub const RF_RENDERER_PREFERENCE_AUTO: RfRendererPreference = 0;
 /// The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr).
 pub const RF_RENDERER_PREFERENCE_GPU: RfRendererPreference = 1;
-/// The CPU renderer (fatmap): the same pixels everywhere, no GPU needed.
+/// The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. rfCreateApp returns RF_ERROR_FEATURE_NOT_PRESENT when the library has no CPU renderer (RF_FEATURE_CPU_RENDERER_BIT).
 pub const RF_RENDERER_PREFERENCE_CPU: RfRendererPreference = 2;
 
 /// Options of an app.
@@ -2431,6 +2433,13 @@ pub unsafe extern "C" fn rfEnumerateComponents(_: RfContext, _: *mut u32, _: *mu
 #[cfg(not(feature = "accessibility"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDumpAccessibility(_: RfContext, _: *mut *const c_char, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `cpu-renderer` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "cpu-renderer"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfRenderToPng(_: RfContext, _: *const RfRenderToPngInfo) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 

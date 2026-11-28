@@ -984,6 +984,7 @@ pub unsafe extern "C" fn rfGetLayout(context: RfContext, node: RfNode, pRect: *m
     })
 }
 
+#[cfg(feature = "cpu-renderer")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfRenderToPng(context: RfContext, pInfo: *const RfRenderToPngInfo) -> RfResult {
     guard(|| {
@@ -2171,6 +2172,7 @@ fn features() -> RfFeatureFlags {
         (cfg!(feature = "accessibility"), RF_FEATURE_ACCESSIBILITY_BIT),
         (cfg!(feature = "sandbox"), RF_FEATURE_SANDBOX_BIT),
         (cfg!(feature = "components"), RF_FEATURE_COMPONENTS_BIT),
+        (cfg!(feature = "cpu-renderer"), RF_FEATURE_CPU_RENDERER_BIT),
     ];
     let core = [
         ("html-preset", RF_FEATURE_HTML_PRESET_BIT),
@@ -2179,7 +2181,7 @@ fn features() -> RfFeatureFlags {
         ("bidi", RF_FEATURE_BIDI_BIT),
         ("color-emoji", RF_FEATURE_COLOR_EMOJI_BIT),
         ("system-fonts", RF_FEATURE_SYSTEM_FONTS_BIT),
-        ("default-fonts", RF_FEATURE_DEFAULT_FONTS_BIT),
+        ("font-sans", RF_FEATURE_DEFAULT_FONTS_BIT),
     ];
     let images = [
         ("jpeg", RF_FEATURE_JPEG_BIT),

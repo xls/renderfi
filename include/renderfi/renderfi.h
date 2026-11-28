@@ -954,7 +954,7 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_BIDI_BIT = 0x00000400, /* Right-to-left and mixed text, Arabic joining (feature bidi). Without it text is left to right. */
     RF_FEATURE_COLOR_EMOJI_BIT = 0x00000800, /* Colour glyphs (feature color-emoji). Without it colour fonts draw in one colour. */
     RF_FEATURE_SYSTEM_FONTS_BIT = 0x00001000, /* The fonts installed on the system (feature system-fonts). */
-    RF_FEATURE_DEFAULT_FONTS_BIT = 0x00002000, /* The bundled Noto Sans fonts (feature default-fonts). */
+    RF_FEATURE_DEFAULT_FONTS_BIT = 0x00002000, /* The bundled Noto Sans fonts (feature default-fonts, or font-sans alone: then bold is made by drawing). */
     RF_FEATURE_JPEG_BIT = 0x00004000, /* JPEG images. PNG is always in. */
     RF_FEATURE_WEBP_BIT = 0x00008000, /* WebP images. */
     RF_FEATURE_GIF_BIT = 0x00010000, /* GIF images. */
@@ -966,6 +966,7 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_PSD_BIT = 0x00400000, /* PSD images. */
     RF_FEATURE_HDR_BIT = 0x00800000, /* Radiance HDR images. */
     RF_FEATURE_DDS_BIT = 0x01000000, /* DDS textures. */
+    RF_FEATURE_CPU_RENDERER_BIT = 0x02000000, /* The CPU renderer (fatmap, feature cpu-renderer): rfRenderToPng, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail. */
     RF_FEATURE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
 } RfFeatureFlagBits;
 typedef uint32_t RfFeatureFlags;
@@ -974,7 +975,7 @@ typedef uint32_t RfFeatureFlags;
 typedef enum RfRendererPreference {
     RF_RENDERER_PREFERENCE_AUTO = 0, /* The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one. */
     RF_RENDERER_PREFERENCE_GPU = 1, /* The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr). */
-    RF_RENDERER_PREFERENCE_CPU = 2, /* The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. */
+    RF_RENDERER_PREFERENCE_CPU = 2, /* The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. rfCreateApp returns RF_ERROR_FEATURE_NOT_PRESENT when the library has no CPU renderer (RF_FEATURE_CPU_RENDERER_BIT). */
     RF_RENDERER_PREFERENCE_MAX_ENUM = 0x7FFFFFFF
 } RfRendererPreference;
 
@@ -2414,7 +2415,7 @@ RF_API RfResult RF_CALL rfFocus(RfContext context, RfNode node);
  */
 RF_API RfResult RF_CALL rfNextAction(RfContext context, RfAction* pAction);
 
-/* Update and render the root headlessly (CPU backend) into a PNG. [thread: owner] */
+/* Update and render the root headlessly (CPU backend) into a PNG. [thread: owner] [feature: cpu-renderer] */
 RF_API RfResult RF_CALL rfRenderToPng(RfContext context, const RfRenderToPngInfo* pInfo);
 
 /* Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing. [thread: free] */
@@ -3011,7 +3012,7 @@ RF_API RfResult RF_CALL rfCreateMesh(RfContext context, const char* name, size_t
  */
 RF_API RfResult RF_CALL rfDestroyMesh(RfContext context, const char* name, size_t nameLength);
 
-/* Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes. [thread: owner]
+/* Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes. [thread: owner]
  * name (in, len=nameLength): A target made with rfCreateTarget.
  * pDraws (in, len=drawCount)
  */

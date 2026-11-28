@@ -12,12 +12,25 @@
 
 namespace rfas {
 
+/// Which functions registerApi registers.
+enum class Features {
+    /// Only the functions of the parts this library has (rfGetFeatures): a
+    /// script that calls a function of a part that is left out (a slim
+    /// library without the widgets, say) does not compile, and says which
+    /// function is missing.
+    Present,
+    /// Every function. One of a part that is left out throws a script
+    /// exception (RF_ERROR_FEATURE_NOT_PRESENT) when it is called. For
+    /// tools that check scripts for every build of the library.
+    All,
+};
+
 /// Register the API in an engine: the enums, flags, handles, structs,
 /// callback types and functions of the spec, and Context.registerWidget.
 /// Register `string` (RegisterStdString) and `array` (RegisterScriptArray)
 /// first. Returns a negative AngelScript code when a registration failed
 /// (the engine's message callback says which).
-int registerApi(asIScriptEngine* engine);
+int registerApi(asIScriptEngine* engine, Features features = Features::Present);
 
 /// Release what the bindings keep for an engine: the callbacks given to the
 /// library and the classes of script widgets. Call it after the contexts

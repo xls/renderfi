@@ -18,9 +18,20 @@ and degrades in a clear way:
 - Without `bidi` all text is laid out left to right; without `color-emoji`
   colour fonts draw in the text colour; without `system-fonts` only the
   app's fonts are used.
+- Without `cpu-renderer` (the CPU renderer, fatmap) a window draws with
+  the GPU only. When no GPU renderer can start, rf-app says so on stderr
+  ("no usable GPU, and this build has no CPU renderer ...") and each frame
+  fails with that error. `Ui::render`, `render_to_png` and the CPU 3D
+  renderer (`Soft3d`) are not there; vector colour glyphs (COLR, SVG
+  fonts) draw in one colour, as on the web.
+- Without `font-sans-bold` bold text is the regular face made bold by
+  drawing (as browsers do); without `font-mono` mono text uses the sans
+  face. With no bundled font, `system-fonts` gives the installed
+  `sans-serif` and `monospace` faces.
 - The C library exports every function in every build. A function of a part
   that is off returns `RF_ERROR_FEATURE_NOT_PRESENT`, and `rfGetFeatures`
-  says what is in.
+  says what is in. The script bindings register only the functions of the
+  parts that are in (see "Feature tags for bindings" below).
 
 ## Sizes
 
@@ -62,7 +73,11 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 
 | feature | what it gives |
 |---|---|
-| `default-fonts` | the bundled Noto Sans fonts, so text works with no setup |
+| `cpu-renderer` | the CPU renderer (fatmap, C code): the fallback when no GPU works, `RF_RENDERER=cpu`, `Ui::render`, `render_to_png`, `render_into`, the CPU 3D renderer. Without it fatmap is not built or linked. Never on the web |
+| `default-fonts` | the three bundled Noto Sans fonts (about 1.8 MB), so text works with no setup: `font-sans`, `font-sans-bold` and `font-mono` |
+| `font-sans` | Noto Sans Regular (0.6 MB), for all sans text; without `font-sans-bold` bold is made by drawing |
+| `font-sans-bold` | Noto Sans Bold (0.6 MB) |
+| `font-mono` | Noto Sans Mono (0.6 MB); without it mono text uses the sans face |
 | `bidi` | right-to-left and mixed text (UAX #9) and Arabic joining forms; without it text is left to right |
 | `color-emoji` | colour glyphs (COLR, CBDT, sbix, SVG fonts); without it colour fonts draw in one colour |
 | `system-fonts` | the fonts installed on the system, for fallback and `font-family` names |
@@ -100,20 +115,25 @@ widgets use the same ones.
 
 | crate | feature | what it gives |
 |---|---|---|
+| rf-app | `cpu-renderer` | the CPU renderer as the fallback of windows (renderfi's `cpu-renderer`) |
 | rf-app | `tools` | the profiler, the inspector, the layout editor, the inspection protocol (`ToolHost`) and the frame rate line (`RF_SHOW_FPS`) |
 | rf-app | `accessibility` | the screen reader bridge of the OS (rf-access); without it `accessibility()` gives a bridge that does nothing |
 | rf-image | one per decoder | as renderfi's image features (renderfi forwards them) |
 | rf-text | `bidi`, `color-emoji`, `system-fonts` | as renderfi's (renderfi forwards them) |
+| rf-render | `cpu-renderer` | as renderfi's (renderfi forwards it); crates that only need the display list or the GPU builder take rf-render with `default-features = false` |
 | rf-access | `bridge` | the OS bridge itself |
 
 ### rf-capi (the C library)
 
-The C library has the same names: `widgets`, `code-editor`, `lsp`, `tools`,
-`accessibility`, `sandbox`, `components`, and renderfi's features. A slim
-`librenderfi_c`:
+The C library has the same names: `cpu-renderer`, `widgets`,
+`code-editor`, `lsp`, `tools`, `accessibility`, `sandbox`, `components`,
+and renderfi's features. Without `cpu-renderer`, `rfRenderToPng` returns
+`RF_ERROR_FEATURE_NOT_PRESENT`, so does `rfCreateApp` with
+`RF_RENDERER_PREFERENCE_CPU`, and `rfSetTargetScene` when no GPU draws the
+window. A slim `librenderfi_c`:
 
 ```sh
-cargo build --profile dist -p rf-capi --no-default-features --features default-fonts,animations
+cargo build --profile slim -p rf-capi --no-default-features --features font-sans,animations
 ```
 
 ```c
@@ -137,27 +157,31 @@ rf-widgets = { path = "../renderfi/crates/rf-widgets" }
 rf-app = { path = "../renderfi/crates/rf-app" }
 ```
 
-**Slim** (forms and dialogs, no developer tools, PNG and JPEG):
+**Slim** (forms and dialogs, the GPU renderer only, no developer tools,
+one font, PNG and JPEG):
 
 ```toml
 [dependencies]
-renderfi = { path = "../renderfi/crates/renderfi", default-features = false, features = ["default-fonts", "jpeg"] }
+renderfi = { path = "../renderfi/crates/renderfi", default-features = false, features = ["font-sans", "jpeg"] }
 rf-widgets = { path = "../renderfi/crates/rf-widgets", default-features = false, features = ["basic"] }
 rf-app = { path = "../renderfi/crates/rf-app", default-features = false }
 ```
 
-**Game** (CSS, images and your own widgets; no rf-widgets, no tools):
+**Game** (CSS, images and your own widgets; the GPU renderer only; no
+rf-widgets, no tools):
 
 ```toml
 [dependencies]
-renderfi = { path = "../renderfi/crates/renderfi", default-features = false, features = ["default-fonts", "animations"] }
+renderfi = { path = "../renderfi/crates/renderfi", default-features = false, features = ["font-sans", "animations"] }
 rf-app = { path = "../renderfi/crates/rf-app", default-features = false }
 rf-platform = { path = "../renderfi/crates/rf-platform" }
 ```
 
 Turn a part on again by adding its feature: a slim app with the tree view
 is `features = ["basic", "tree-view"]`; a game that wants its tools in
-debug builds can list `rf-app/tools` behind a feature of its own.
+debug builds can list `rf-app/tools` behind a feature of its own; an app
+that must also run on machines without a working GPU adds
+`rf-app/cpu-renderer` (about 1 MB).
 
 Features are unified per build: when two crates of one build ask for the
 same crate with different features, it gets all of them. Build a slim app
@@ -191,6 +215,42 @@ cargo run --release -p game-hud -- --shots out/game_hud   # PNGs of four scenes,
 scripts/build_c_example.sh game_hud
 ```
 
+## The `slim` profile
+
+`cargo build --profile slim` is the `dist` profile (LTO, one codegen
+unit, no symbols) optimized for size, and with `panic = "abort"`:
+
+```toml
+[profile.slim]
+inherits = "dist"
+opt-level = "z"
+panic = "abort"
+```
+
+What `panic = "abort"` changes: a panic ends the program at once. There
+are no unwinding tables and no code to clean up while unwinding, which is
+a large part of the savings. But a panic can no longer be caught: the C
+library's functions return `RF_ERROR_INTERNAL` for a panic only when it
+unwinds, so with this profile a bug in the library (or in a Rust callback)
+ends the host program instead. A thread that panics also ends the whole
+program, and `Drop` code does not run. Use `dist` when the program must
+live through a panic (a plugin host, a long running service).
+
+`opt-level = "z"` makes the smallest code; it is a little slower than
+`"s"` or `3` in hot loops. The sizes of both are in the table above.
+
+## Feature tags for bindings
+
+Every function of the C API that belongs to an optional Cargo feature of
+rf-capi has a `feature=` tag in `spec/renderfi.rfspec`
+(`fn rfEnableWidgets ... feature=widgets`), and so does a struct that only
+those functions use. rf-gen checks that each tag names a feature of
+`crates/rf-capi/Cargo.toml` and has its bit in `RfFeatureFlags`, writes the
+stubs that return `RF_ERROR_FEATURE_NOT_PRESENT`, and makes the AngelScript
+registration ask `rfGetFeatures`: a script host registers only the
+functions of the parts the library has (`rfas::Features::All` registers
+all of them). See [scripting.md](scripting.md).
+
 ## Before a release
 
 `scripts/check_features.sh` builds the important combinations with
@@ -198,4 +258,15 @@ scripts/build_c_example.sh game_hud
 the slim and the game presets, and everything. It is not part of
 `cargo test`; run it before a release, and after a change that adds a
 `cfg(feature = ...)`. `scripts/check_features.sh size` also makes the size
-table above.
+table above, and fails when hello, slim or the game HUD is over its size
+limit (the limits are at the top of the script, a little above the sizes
+in the table).
+
+`scripts/bloat.py BINARY` shows where the bytes of a program go: bytes
+per crate, generic functions with the number of copies the compiler made
+of each, and the biggest functions. Build with symbols for it:
+
+```sh
+CARGO_PROFILE_SLIM_STRIP=none cargo build --profile slim -p slim-builds
+scripts/bloat.py target/slim/slim --top 30
+```

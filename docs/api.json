@@ -1382,7 +1382,7 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pAction", "type": "RfAction*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfRenderToPng", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Update and render the root headlessly (CPU backend) into a PNG.", "params": [
+    {"kind": "function", "name": "rfRenderToPng", "returns": "RfResult", "thread": "owner", "read": false, "feature": "cpu-renderer", "doc": "Update and render the root headlessly (CPU backend) into a PNG.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pInfo", "type": "const RfRenderToPngInfo*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
@@ -1603,7 +1603,7 @@
       {"name": "RF_FEATURE_BIDI_BIT", "value": 1024, "doc": "Right-to-left and mixed text, Arabic joining (feature bidi). Without it text is left to right."},
       {"name": "RF_FEATURE_COLOR_EMOJI_BIT", "value": 2048, "doc": "Colour glyphs (feature color-emoji). Without it colour fonts draw in one colour."},
       {"name": "RF_FEATURE_SYSTEM_FONTS_BIT", "value": 4096, "doc": "The fonts installed on the system (feature system-fonts)."},
-      {"name": "RF_FEATURE_DEFAULT_FONTS_BIT", "value": 8192, "doc": "The bundled Noto Sans fonts (feature default-fonts)."},
+      {"name": "RF_FEATURE_DEFAULT_FONTS_BIT", "value": 8192, "doc": "The bundled Noto Sans fonts (feature default-fonts, or font-sans alone: then bold is made by drawing)."},
       {"name": "RF_FEATURE_JPEG_BIT", "value": 16384, "doc": "JPEG images. PNG is always in."},
       {"name": "RF_FEATURE_WEBP_BIT", "value": 32768, "doc": "WebP images."},
       {"name": "RF_FEATURE_GIF_BIT", "value": 65536, "doc": "GIF images."},
@@ -1614,7 +1614,8 @@
       {"name": "RF_FEATURE_QOI_BIT", "value": 2097152, "doc": "QOI images."},
       {"name": "RF_FEATURE_PSD_BIT", "value": 4194304, "doc": "PSD images."},
       {"name": "RF_FEATURE_HDR_BIT", "value": 8388608, "doc": "Radiance HDR images."},
-      {"name": "RF_FEATURE_DDS_BIT", "value": 16777216, "doc": "DDS textures."}
+      {"name": "RF_FEATURE_DDS_BIT", "value": 16777216, "doc": "DDS textures."},
+      {"name": "RF_FEATURE_CPU_RENDERER_BIT", "value": 33554432, "doc": "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToPng, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."}
     ]},
     {"kind": "function", "name": "rfGetFeatures", "returns": "RfResult", "thread": "free", "read": true, "feature": null, "doc": "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.", "params": [
       {"name": "pFeatures", "type": "RfFeatureFlags*", "dir": "out", "len": null, "optional": false, "doc": ""}
@@ -1626,7 +1627,7 @@
     {"kind": "enum", "name": "RfRendererPreference", "type": "int32_t", "doc": "Which renderer the windows of an app use.", "values": [
       {"name": "RF_RENDERER_PREFERENCE_AUTO", "value": 0, "doc": "The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one."},
       {"name": "RF_RENDERER_PREFERENCE_GPU", "value": 1, "doc": "The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr)."},
-      {"name": "RF_RENDERER_PREFERENCE_CPU", "value": 2, "doc": "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed."}
+      {"name": "RF_RENDERER_PREFERENCE_CPU", "value": 2, "doc": "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. rfCreateApp returns RF_ERROR_FEATURE_NOT_PRESENT when the library has no CPU renderer (RF_FEATURE_CPU_RENDERER_BIT)."}
     ]},
     {"kind": "flags", "name": "RfAppFlags", "type": "uint32_t", "doc": "Options of an app.", "values": [
       {"name": "RF_APP_PROFILER_BIT", "value": 1, "doc": "The profiler (rf-profiler) over the first window: Ctrl+Shift+P opens it."},
@@ -2537,7 +2538,7 @@
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetTargetScene", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes.", "params": [
+    {"kind": "function", "name": "rfSetTargetScene", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": "A target made with rfCreateTarget."},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},

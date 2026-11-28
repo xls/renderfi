@@ -519,7 +519,12 @@ impl Context {
     /// (see [`crate::types::coerce`]). `Value::Null` resets to the default.
     pub fn set(&mut self, node: NodeId, prop: impl IntoAtom, value: impl Into<Value>) -> Result<(), Error> {
         let prop = prop.into_atom(&self.shared.interner);
-        let value = value.into();
+        self.set_atom(node, prop, value.into())
+    }
+
+    /// [`Context::set`] after the conversions: one copy of the code for
+    /// all the types `set` is called with.
+    fn set_atom(&mut self, node: NodeId, prop: Atom, value: Value) -> Result<(), Error> {
         let ty = self.tree.get(node).ok_or(Error::InvalidHandle)?.ty;
         let tinfo = self.registry.get(ty).ok_or(Error::UnknownType)?;
         let pinfo = tinfo.property(prop).ok_or(Error::UnknownProperty)?;

@@ -5,15 +5,25 @@
 # (it is not part of `cargo test`). See docs/guide/slim-builds.md.
 #
 # Usage:
-#   scripts/check_features.sh          # the checks
-#   scripts/check_features.sh size     # also the size table: dist builds of
-#                                      # hello, game-hud, slim and the modeler,
-#                                      # with their size and resident memory
+#   scripts/check_features.sh           # the checks
+#   scripts/check_features.sh size      # the checks, then the size table:
+#                                       # hello, game HUD and slim with the
+#                                       # `slim` profile, the modeler and the
+#                                       # C library with `dist`; it fails
+#                                       # when a build is over its limit
 #   scripts/check_features.sh size-only # the size table without the checks
 #
 # CARGO_BUILD_JOBS limits the parallel jobs, as for any cargo command.
 set -eu
 cd "$(dirname "$0")/.."
+
+# The size limits (bytes) of `size`: a little above the sizes of
+# docs/guide/slim-builds.md. A change that makes a small build bigger
+# fails here: make it smaller, or put the feature behind a Cargo feature,
+# or (when the growth is worth it) raise the limit and update the table.
+HELLO_LIMIT=2400000
+SLIM_LIMIT=2900000
+GAME_HUD_LIMIT=2500000
 
 failed=0
 check() {
@@ -39,17 +49,19 @@ check_crate() {
 if [ "${1:-}" != size-only ]; then
 check_crate rf-image jpeg webp gif tiff bmp ico tga qoi psd hdr dds
 check_crate rf-text bidi color-emoji system-fonts
-check_crate renderfi default-fonts bidi color-emoji system-fonts components sandbox html-preset inspect accessibility animations images jpeg
+check_crate rf-render cpu-renderer
+check_crate renderfi cpu-renderer default-fonts font-sans font-sans-bold font-mono bidi color-emoji system-fonts components sandbox html-preset inspect accessibility animations images jpeg
 check_crate rf-widgets basic tree-view data-grid property-grid dock pickers code-editor node-graph skins
 check_crate rf-access bridge
-check_crate rf-app tools accessibility
-check_crate rf-capi widgets code-editor lsp tools accessibility images
+check_crate rf-app cpu-renderer tools accessibility
+check_crate rf-capi cpu-renderer widgets code-editor lsp tools accessibility images font-sans
 
 # the presets of the guide
-check -p slim-builds                     # core + basic widgets, no tools, PNG and JPEG
-check -p game-hud                        # core only, no widgets, no tools
-check -p rf-capi --no-default-features --features default-fonts,animations   # the slimmest C library
-check --workspace --all-targets          # everything
+check -p slim-builds                          # core + basic widgets, no tools, no CPU renderer, PNG and JPEG
+check -p game-hud --no-default-features       # core only, no widgets, no tools, no CPU renderer
+check -p game-hud                             # ... with its screenshots (the CPU renderer)
+check -p rf-capi --no-default-features --features font-sans,animations   # the slimmest C library
+check --workspace --all-targets               # everything
 
 if [ "$failed" != 0 ]; then
     echo "some feature combinations do not build"
@@ -61,26 +73,50 @@ fi
 case "${1:-}" in size | size-only) ;; *) exit 0 ;; esac
 
 # ---- the size table ---------------------------------------------------------
-# Release builds with the `dist` profile (LTO, one codegen unit, no
-# symbols), each package by itself (so its features are its own). Resident
-# memory is the peak (VmHWM, Linux) while the app shows its first frames on
-# the headless platform, so no window opens on the screen.
-cargo build -q --profile dist -p slim-builds
-cargo build -q --profile dist -p game-hud
+# Each package by itself (so its features are its own). The small builds
+# use the `slim` profile (dist, optimized for size, panic = "abort"); the
+# modeler and the C library `dist`. Resident memory is the peak (VmHWM,
+# Linux) while the app runs for two seconds on the headless platform, so
+# no window opens on the screen. (A build without the CPU renderer draws
+# no pixels there: its frames fail, which costs nothing.)
+target=${CARGO_TARGET_DIR:-target}
+cargo build -q --profile slim -p slim-builds
+cargo build -q --profile slim -p game-hud --no-default-features
 cargo build -q --profile dist -p modeler
 row() {
-    bin=target/dist/$2
+    bin=$target/$2
     RF_PLATFORM=headless RF_AUTOCLOSE_MS=2500 "$bin" >/dev/null 2>&1 &
     pid=$!
     sleep 2
     rss=$(awk '/VmHWM/ { print $2 }' "/proc/$pid/status" 2>/dev/null || echo 0)
     wait "$pid" || true
     awk -v name="$1" -v size="$(wc -c <"$bin")" -v rss="${rss:-0}" \
-        'BEGIN { printf "| %-8s | %6.1f MB | %6.1f MB |\n", name, size / 1048576, rss / 1024 }'
+        'BEGIN { printf "| %-8s | %6.2f MB | %6.1f MB |\n", name, size / 1048576, rss / 1024 }'
 }
 echo "| build    |  binary   | resident  |"
 echo "|----------|-----------|-----------|"
-row hello hello
-row game-hud game-hud
-row slim slim
-row full modeler
+row hello slim/hello
+row game-hud slim/game-hud
+row slim slim/slim
+row full dist/modeler
+
+cargo build -q --profile dist -p rf-capi
+full=$(wc -c <"$target/dist/librenderfi_c.so")
+cargo build -q --profile slim -p rf-capi --no-default-features --features font-sans,animations
+slim=$(wc -c <"$target/slim/librenderfi_c.so")
+awk -v full="$full" -v slim="$slim" 'BEGIN { printf "librenderfi_c.so: %.2f MB with every feature (dist), %.2f MB with font-sans,animations (slim)\n", full / 1048576, slim / 1048576 }'
+
+# ---- the limits ---------------------------------------------------------------
+over=0
+limit() {
+    size=$(wc -c <"$target/$1")
+    if [ "$size" -gt "$2" ]; then
+        echo "FAILED: $1 is $size bytes, over its limit of $2 (see the top of $0)"
+        over=1
+    fi
+}
+limit slim/hello "$HELLO_LIMIT"
+limit slim/slim "$SLIM_LIMIT"
+limit slim/game-hud "$GAME_HUD_LIMIT"
+[ "$over" = 0 ] || exit 1
+echo "all builds are within their size limits"
