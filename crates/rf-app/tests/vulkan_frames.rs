@@ -54,7 +54,7 @@ fn run(options: AppOptions, run_for: Duration) -> Option<(u64, u64)> {
         eprintln!("skipped: no Vulkan renderer with the validation layer here ({})", app.renderer.name());
         return None;
     }
-    let before = rf_vulkan::VulkanRenderer::validation_message_count();
+    let before = rf_vulkan::validation_message_count();
     let started = Instant::now();
     let mut resized = false;
     while started.elapsed() < run_for {
@@ -70,7 +70,7 @@ fn run(options: AppOptions, run_for: Duration) -> Option<(u64, u64)> {
     }
     let frames = app.clock.stats().frames;
     drop(app); // the swapchain and the device go: their messages count too
-    Some((frames, rf_vulkan::VulkanRenderer::validation_message_count() - before))
+    Some((frames, rf_vulkan::validation_message_count() - before))
 }
 
 fn check(render_thread: bool, mode: PresentMode) {
