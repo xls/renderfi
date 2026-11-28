@@ -92,7 +92,7 @@ pub use add_in::{AddIn, Claims, FrameContext, add_in, add_in_names, claim_add_in
 pub use clipboard::{ClipboardHost, clipboard_actions};
 pub use frame_clock::{FrameClock, FrameStats};
 pub use html_files::{FILE_ACTION, HtmlFiles, accept_patterns, dialog_for};
-pub use run::{App, Flow, run, run_on};
+pub use run::{App, Flow, run, run_on, turn};
 #[cfg(feature = "tools")]
 pub use rf_inspect;
 pub use rf_render::gpu::PresentMode;
