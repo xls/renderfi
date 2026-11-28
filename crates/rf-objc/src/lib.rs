@@ -174,6 +174,36 @@ unsafe extern "C" {
     fn class_getInstanceVariable(cls: Class, name: *const c_char) -> *mut c_void;
     fn ivar_getOffset(ivar: *mut c_void) -> isize;
     fn object_getClass(obj: Id) -> Class;
+    fn objc_getAssociatedObject(object: Id, key: *const c_void) -> Id;
+    fn objc_setAssociatedObject(object: Id, key: *const c_void, value: Id, policy: usize);
+}
+
+/// The key of the accessibility root on a view: the address of the
+/// selector `rfAccessibilityRoot` (the same pointer for every caller).
+fn access_root_key() -> *const c_void {
+    sel!("rfAccessibilityRoot")
+}
+
+/// The root element of a window's accessibility tree that a screen reader
+/// bridge (rf-access) hung on its content view, or nil. rf-platform's
+/// `RfView` gives it as its accessibility child.
+///
+/// # Safety
+/// `view` is a live object.
+pub unsafe fn accessibility_root(view: Id) -> Id {
+    // SAFETY: a live object (the caller says so); the key lives forever.
+    unsafe { objc_getAssociatedObject(view, access_root_key()) }
+}
+
+/// Hangs `root` on `view` (retained by the view), or takes it away (nil).
+///
+/// # Safety
+/// `view` is a live object, `root` nil or a live object.
+pub unsafe fn set_accessibility_root(view: Id, root: Id) {
+    // `OBJC_ASSOCIATION_RETAIN_NONATOMIC`
+    const RETAIN_NONATOMIC: usize = 1;
+    // SAFETY: live objects (the caller says so); the key lives forever.
+    unsafe { objc_setAssociatedObject(view, access_root_key(), root, RETAIN_NONATOMIC) }
 }
 
 // Foundation holds NSString and friends; linking it here means every user

@@ -11,9 +11,16 @@
 //!   (`org.a11y.Status` `IsEnabled` or `ScreenReaderEnabled`), or when the
 //!   app asks with [`Options::force`] or `RF_ACCESSIBILITY=1`. It starts
 //!   later when a screen reader is turned on while the app runs.
-//! - Other OSes: not yet; the bridge stays off. UIA (Windows) and
-//!   NSAccessibility (macOS) will be backends of the same shape: see
-//!   `backend/mod.rs` and `docs/DESIGN.md` (2.4.4).
+//! - Windows: UI Automation (Narrator, NVDA, JAWS). The window answers
+//!   `WM_GETOBJECT`; the bridge turns on at the first request of a client.
+//! - macOS: NSAccessibility (VoiceOver), in the process, through the
+//!   window's content view; the bridge turns on at the first question.
+//! - Web: a hidden copy of the tree in the page, with ARIA roles, that
+//!   the browser gives to the screen reader. It is built only after the
+//!   page turns it on (see `web/renderfi.js`).
+//!
+//! The OS window of each bridge window comes with [`Window::set_native`]
+//! (rf-app does it). See `backend/mod.rs` and `docs/DESIGN.md` (2.4.4).
 //!
 //! # Cost
 //!
@@ -45,8 +52,8 @@
 //! Environment: `RF_ACCESSIBILITY=1` starts the bridge even when no screen
 //! reader runs, `RF_ACCESSIBILITY=0` (or `NO_AT_BRIDGE=1`) keeps it off.
 
-// Only the Linux backend uses the link to the UI thread so far.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+// An OS without a backend does not use the link to the UI thread.
+#![cfg_attr(not(any(target_os = "linux", target_os = "windows", target_os = "macos", target_arch = "wasm32")), allow(dead_code))]
 
 mod backend;
 pub mod text;
@@ -55,10 +62,11 @@ pub mod tree;
 use renderfi::{Action, Input, Key, Modifiers, NodeId, Ui, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use rf_util::time::Instant;
+use std::time::Duration;
 
 pub use text::TextGeometry;
-pub use tree::{AccessId, Caret, Change, Item, Range, RelationKind, Snapshot, Table, diff};
+pub use tree::{AccessId, Caret, Change, Item, Live, Range, RelationKind, Snapshot, Table, diff};
 
 /// The app's own name for one of its windows (rf-app uses the platform's
 /// window id). The window of [`Bridge::update`] and the other short calls
@@ -79,6 +87,13 @@ pub const CLIPBOARD: &str = "access:clipboard";
 /// `on-key` handler (rf-widgets handles it), or else its `on-change`
 /// handler, with the number in `payload`.
 pub const SET_VALUE: &str = "set-value";
+
+/// The `event` of the action a screen reader's "open" of a tree item
+/// makes ([`Request::Expand`]): it goes to the item's `on-click` handler
+/// (the rf-widgets tree-view handles it). Closing is [`COLLAPSE`].
+pub const EXPAND: &str = "expand";
+/// See [`EXPAND`].
+pub const COLLAPSE: &str = "collapse";
 
 /// How to start a bridge.
 #[derive(Clone, Debug, Default)]
@@ -123,6 +138,24 @@ impl ClipboardOp {
     }
 }
 
+/// The OS window behind a window of the bridge. The backends that answer
+/// in the process need it: UIA answers `WM_GETOBJECT` of the `HWND`,
+/// NSAccessibility answers through the window's content view. rf-app
+/// gives it from rf-platform's `RawHandle` ([`Window::set_native`]).
+/// Pointers are kept as numbers so the bridge stays `Send`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Native {
+    /// Not known (Linux needs none).
+    #[default]
+    None,
+    /// Windows: the window (`HWND`).
+    Win32 { hwnd: usize },
+    /// macOS: the content view (`NSView*`) and its `NSWindow*`.
+    AppKit { view: usize, window: usize },
+    /// The canvas of a web page (one per page).
+    Web,
+}
+
 /// What a screen reader asked the app to do. Text offsets are characters.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
@@ -145,14 +178,25 @@ pub enum Request {
     /// Copy or cut characters `start..end`, or paste at `start` (see
     /// [`CLIPBOARD`]).
     Clipboard(AccessId, ClipboardOp, usize, usize),
+    /// Scroll every container around the node so that it shows.
+    ScrollIntoView(AccessId),
+    /// One step up (true) or down (false) of a slider or spin button, as
+    /// the arrow keys do. (A scroll bar takes a new value instead.)
+    Step(AccessId, bool),
+    /// Open (true) or close (false) a tree item, a combo box, an
+    /// accordion section.
+    Expand(AccessId, bool),
 }
 
 /// What the UI thread sends to a backend.
 // Only an OS with a backend reads the fields.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Debug)]
 pub(crate) enum Update {
     Snapshot(WindowKey, Snapshot),
+    /// The OS window behind a window of the bridge.
+    // (AT-SPI on Linux needs no OS window)
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    Native(WindowKey, Native),
     Window { key: WindowKey, title: String, focused: bool },
     /// Where the window is: its top left corner on the screen in device
     /// pixels when the window system tells (X11), and its scale.
@@ -162,7 +206,6 @@ pub(crate) enum Update {
 }
 
 /// The link between the UI thread and a backend's threads.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone)]
 pub(crate) struct Link {
     /// A screen reader listens: the UI sends snapshots.
@@ -174,7 +217,6 @@ pub(crate) struct Link {
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl Link {
     fn new(wake: Arc<dyn Fn() + Send + Sync>) -> (Link, mpsc::Receiver<(WindowKey, Request)>) {
         let (tx, rx) = mpsc::channel();
@@ -195,6 +237,21 @@ impl Link {
             self.fresh.fetch_add(1, Ordering::AcqRel);
             (self.wake)();
         }
+    }
+
+    /// True while snapshots are on. (Some backends use this and
+    /// `refresh`, others do not.)
+    #[allow(dead_code)]
+    pub(crate) fn is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    /// Asks for a snapshot of every window soon, even if no frame is
+    /// drawn (a backend that has no copy of the tree yet).
+    #[allow(dead_code)]
+    pub(crate) fn refresh(&self) {
+        self.fresh.fetch_add(1, Ordering::AcqRel);
+        (self.wake)();
     }
 }
 
@@ -236,6 +293,7 @@ struct WindowState {
     title: String,
     focused: bool,
     geometry: (Option<(i32, i32)>, f32),
+    native: Native,
     /// The title and focus were sent to the backend.
     told: bool,
     /// The last `fresh` generation this window answered.
@@ -315,7 +373,7 @@ impl Bridge {
             Some(i) => i,
             None => {
                 let title = self.app_name.clone();
-                self.windows.push(WindowState { key, title, focused: key == MAIN, geometry: (None, 1.0), told: false, fresh_seen: 0, input_seen: 0, asked: false, held: false, last_sent: None });
+                self.windows.push(WindowState { key, title, focused: key == MAIN, geometry: (None, 1.0), native: Native::None, told: false, fresh_seen: 0, input_seen: 0, asked: false, held: false, last_sent: None });
                 self.windows.len() - 1
             }
         };
@@ -337,6 +395,11 @@ impl Bridge {
     /// [`Window::set_geometry`] of the main window.
     pub fn set_geometry(&mut self, origin: Option<(i32, i32)>, scale: f32) {
         self.window(MAIN).set_geometry(origin, scale);
+    }
+
+    /// [`Window::set_native`] of the main window.
+    pub fn set_native(&mut self, native: Native) {
+        self.window(MAIN).set_native(native);
     }
 
     /// The requests for the main window that came since the last call.
@@ -440,6 +503,20 @@ impl Window<'_> {
         self.bridge.post(Update::Geometry { key, origin, scale });
     }
 
+    /// The OS window behind this window (rf-app gives it from
+    /// rf-platform's `RawHandle`). Windows and macOS need it before a
+    /// screen reader can ask anything: call it while the window lives,
+    /// also while no screen reader runs. Cheap: sends only changes.
+    pub fn set_native(&mut self, native: Native) {
+        let w = self.state();
+        if w.native == native {
+            return;
+        }
+        w.native = native;
+        let key = w.key;
+        self.bridge.post(Update::Native(key, native));
+    }
+
     /// The requests for this window that came since the last call.
     pub fn requests(&mut self) -> Vec<Request> {
         let key = self.state().key;
@@ -476,13 +553,7 @@ impl Window<'_> {
 pub fn apply(ui: &mut Ui, request: Request) -> Vec<Action> {
     match request {
         // a native widget's part acts through the widget, which may make actions
-        Request::Part(id, action) => {
-            if ui.access_action(id.node, id.part, action) {
-                ui.take_actions()
-            } else {
-                Vec::new()
-            }
-        }
+        Request::Part(id, action) => part_action(ui, id, action),
         Request::Click(id) => ui.activate(id.node),
         Request::Focus(id) => {
             ui.focus(Some(id.node));
@@ -531,7 +602,64 @@ pub fn apply(ui: &mut Ui, request: Request) -> Vec<Action> {
             }
             vec![action(Arc::from(CLIPBOARD), op.event(), id.node, Value::Null)]
         }
+        Request::ScrollIntoView(id) => {
+            ui.scroll_into_view(id.node, renderfi::ScrollIntoView::default());
+            Vec::new()
+        }
+        // a native widget's part steps itself
+        Request::Step(id, up) if id.part != 0 => part_action(ui, id, if up { "increment" } else { "decrement" }),
+        // as the arrow keys do: the node takes the focus and the key
+        Request::Step(id, up) => {
+            focus_for_keys(ui, id.node);
+            press(ui, if up { Key::Up } else { Key::Down })
+        }
+        Request::Expand(id, open) if id.part != 0 => part_action(ui, id, if open { "expand" } else { "collapse" }),
+        Request::Expand(id, open) => {
+            let word = |p: &str| match ui.get(id.node, p) {
+                Ok(Value::Atom(a)) => ui.context().atom_name(a).map(|n| n.to_string()),
+                Ok(Value::String(s)) => Some(s.to_string()),
+                Ok(Value::Bool(b)) => Some(b.to_string()),
+                _ => None,
+            };
+            if word("expanded").as_deref() == Some(if open { "true" } else { "false" }) {
+                return Vec::new();
+            }
+            // a tree item: an `expand` or `collapse` action for its
+            // `on-click` handler (the rf-widgets tree-view takes it); other
+            // nodes (a combo box, an accordion header) open with a click
+            let handler = ui.get(id.node, "on-click").ok().and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(Arc::<str>::from));
+            match handler {
+                Some(name) if word("role").as_deref() == Some("treeitem") => vec![action(name, if open { EXPAND } else { COLLAPSE }, id.node, Value::Null)],
+                _ => ui.activate(id.node),
+            }
+        }
     }
+}
+
+/// An action of a native widget's part (`Ui::access_action`).
+fn part_action(ui: &mut Ui, id: AccessId, name: &str) -> Vec<Action> {
+    if ui.access_action(id.node, id.part, name) { ui.take_actions() } else { Vec::new() }
+}
+
+/// Gives `node` the keyboard focus for a key a request sends: the node
+/// itself when it can take it, else the nearest one above that can.
+fn focus_for_keys(ui: &mut Ui, node: NodeId) {
+    if ui.focused() == Some(node) || ui.editing() == Some(node) {
+        return;
+    }
+    ui.focus(Some(node));
+    if ui.focused() != Some(node) && ui.editing() != Some(node) {
+        // (activate gives the focus to the nearest node that takes it)
+        let _ = ui.activate(node);
+    }
+}
+
+/// A key press and release to the focused node.
+fn press(ui: &mut Ui, key: Key) -> Vec<Action> {
+    let mods = Modifiers::default();
+    let mut out = ui.input(Input::Key { key: key.clone(), pressed: true, mods });
+    out.extend(ui.input(Input::Key { key, pressed: false, mods }));
+    out
 }
 
 /// Selects characters `a..b` of a field (it gets the focus). False when
