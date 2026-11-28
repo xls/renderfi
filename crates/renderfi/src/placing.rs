@@ -17,6 +17,7 @@
 //! A node that no widget placed this way pays one test of an empty field.
 
 use crate::frame::{FrameState, NodeLayout, Placement};
+use crate::space3d::ChildOrder;
 use crate::native::{ChildSpace, Placing};
 use rf_core::transform3d as m3;
 use rf_core::{Context, NodeId};
@@ -87,16 +88,24 @@ impl FrameState {
     /// The children of a widget with a `ChildSpace` in paint order, back
     /// to front. `None`: tree order.
     #[cold]
-    pub(crate) fn placed_order(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> Option<Vec<NodeId>> {
+    pub(crate) fn placed_order(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> Option<ChildOrder> {
         let space = l.child_space()?;
         let children = &ctx.node(id)?.children;
-        if let Some(order) = &space.order {
-            let listed: Vec<NodeId> = order.iter().filter_map(|&i| children.get(i).copied()).collect();
-            let mut out: Vec<NodeId> = children.iter().copied().filter(|c| !listed.contains(c)).collect();
-            out.extend(listed);
-            return Some(out);
+        // the children the widget listed come last, in its order
+        let listed: Vec<NodeId> = space.order.iter().flatten().filter_map(|&i| children.get(i).copied()).collect();
+        let mut rest: Vec<NodeId> = if listed.is_empty() { children.clone() } else { children.iter().copied().filter(|c| !listed.contains(c)).collect() };
+        // the others: in one 3D space from back to front, else in tree order
+        let mut sorted = None;
+        if space.shared && rest.len() > 1 {
+            let found = self.depth_order(ctx, scroll, id, &rest, &fx::IDENTITY3D, off);
+            rest = found.order.iter().map(|&i| rest[i as usize]).collect();
+            sorted = Some(found);
+        } else if space.order.is_none() {
+            return None;
         }
-        (space.shared && children.len() > 1).then(|| self.depth_order(ctx, scroll, id, &fx::IDENTITY3D, off))
+        let count = if sorted.is_some() { rest.len() } else { 0 };
+        rest.extend(listed);
+        Some(ChildOrder { order: rest, sorted: count, space: sorted, placed: true })
     }
 
     /// `WidgetCx::move_child` and `set_child_space`: new transforms and

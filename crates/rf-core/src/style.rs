@@ -2348,7 +2348,7 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
             },
             a::MASK_REPEAT => match crate::deco::parse_repeat(&text.to_ascii_lowercase()) {
                 Some((x, y)) => (e.mask_place.repeat_x, e.mask_place.repeat_y) = (x, y),
-                None => warnings.push(format!("mask-repeat: '{text}' is not repeat, no-repeat, repeat-x or repeat-y")),
+                None => warnings.push(format!("mask-repeat: '{text}' is not {}", crate::deco::REPEAT_VALUES)),
             },
             a::CLIP_PATH => read(ClipPath::parse(text).map(|c| e.clip_path = c)),
             a::WILL_CHANGE => e.will_change = NodeEffects::parse_will_change(text),

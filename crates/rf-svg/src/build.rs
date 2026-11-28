@@ -1001,6 +1001,10 @@ impl<'a> Builder<'a> {
     /// A clip path as a mask of white shapes. `bb` is the geometry box of
     /// the element in its user space.
     fn clip(&mut self, id: &str, m: M, bb: Option<[f64; 4]>, depth: usize) -> Option<Mask> {
+        // (a chain of clip paths that name each other is one call per link)
+        if depth > MAX_DEPTH {
+            return None;
+        }
         let el = self.ids.get(id).copied().filter(|e| e.name == "clipPath")?;
         if !self.enter(el) {
             return None;

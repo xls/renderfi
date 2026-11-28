@@ -752,6 +752,7 @@ pub fn mipmap_quads(width: u32, height: u32) -> (Vec<Instance>, Clip) {
         round_space: [1.0, 0.0, 0.0, 1.0],
         round_offset: [0.0; 2],
         perspective: [0.0; 2],
+        cut: [0.0; 4],
     };
     ((1..crate::mip::level_count(width, height)).map(quad).collect(), clip)
 }

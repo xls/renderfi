@@ -73,6 +73,7 @@ pub use anchor::Anchor3d;
 pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use image_cache::ImageStats;
+pub use targets::MAX_TARGET_SIDE;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use hook::UiHook;
@@ -1277,6 +1278,9 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod incremental_tests;
+// bug hunt 2026-11-28: more random differential tests (tests only)
+#[cfg(test)]
+mod bughunt_tests;
 #[cfg(test)]
 mod columns_tests;
 #[cfg(test)]

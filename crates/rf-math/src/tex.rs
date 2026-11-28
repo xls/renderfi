@@ -132,7 +132,16 @@ const NEGATED: [(&str, &str); 14] = [
 struct Parser<'a> {
     src: &'a str,
     pos: usize,
+    /// How many lists and atoms are open around `pos`.
+    depth: usize,
 }
+
+/// How deep a formula can be nested: groups in groups, fractions in
+/// fractions. The parser, the layout and the writers call themselves once
+/// per level, so a formula from outside must not choose the depth. A
+/// group counts twice (the atom and its list): about 100 levels of
+/// braces fit.
+pub const MAX_DEPTH: usize = 200;
 
 type Res<T> = Result<T, ParseError>;
 
@@ -151,7 +160,7 @@ impl From<Node> for Atom {
 
 /// Parse TeX math (the part between the dollar signs).
 pub fn parse(src: &str) -> Result<Node, ParseError> {
-    let mut p = Parser { src, pos: 0 };
+    let mut p = Parser { src, pos: 0, depth: 0 };
     let list = p.list(None)?;
     match p.next() {
         Tok::Eof => Ok(Node::row(list)),
@@ -172,10 +181,16 @@ impl<'a> Parser<'a> {
 
     /// The next token and the position after it.
     fn scan(&self) -> (Tok<'a>, usize) {
-        let rest = self.rest();
-        let skipped = rest.len() - rest.trim_start().len();
-        let rest = &rest[skipped..];
-        let at = self.pos + skipped;
+        // white space and comments (`%` to the end of the line) first
+        let mut at = self.pos;
+        let rest = loop {
+            let rest = self.src[at..].trim_start();
+            at = self.src.len() - rest.len();
+            if !rest.starts_with('%') {
+                break rest;
+            }
+            at = rest.find('\n').map_or(self.src.len(), |n| at + n);
+        };
         let mut chars = rest.chars();
         let Some(c) = chars.next() else { return (Tok::Eof, at) };
         let len = c.len_utf8();
@@ -185,11 +200,6 @@ impl<'a> Parser<'a> {
             '^' => (Tok::Sup, at + 1),
             '_' => (Tok::Sub, at + 1),
             '&' => (Tok::Amp, at + 1),
-            '%' => {
-                // a comment to the end of the line
-                let end = rest.find('\n').map_or(self.src.len(), |n| at + n);
-                Parser { src: self.src, pos: end }.scan()
-            }
             '\\' => {
                 let name = &rest[1..];
                 let n = name.chars().take_while(char::is_ascii_alphabetic).count();
@@ -217,9 +227,21 @@ impl<'a> Parser<'a> {
     /// A list of atoms up to something that ends it (not consumed).
     /// `before`: the class of what stands before the list (for spacing).
     fn list(&mut self, before: Option<Class>) -> Res<Vec<Node>> {
+        self.enter()?;
         let mut list = self.raw_list()?;
+        self.depth -= 1;
         fix_spacing(&mut list, before);
         Ok(list)
+    }
+
+    /// One level deeper, or an error at the limit. (After an error the
+    /// parse ends, so only the good path counts back.)
+    fn enter(&mut self) -> Res<()> {
+        if self.depth >= MAX_DEPTH {
+            return self.fail("the formula is nested too deep");
+        }
+        self.depth += 1;
+        Ok(())
     }
 
     fn raw_list(&mut self) -> Res<Vec<Node>> {
@@ -397,6 +419,13 @@ impl<'a> Parser<'a> {
 
     /// One atom. `single`: an argument, so `12` is the digit 1 only.
     fn atom(&mut self, single: bool) -> Res<Atom> {
+        self.enter()?;
+        let atom = self.atom_inner(single)?;
+        self.depth -= 1;
+        Ok(atom)
+    }
+
+    fn atom_inner(&mut self, single: bool) -> Res<Atom> {
         let start = self.pos;
         match self.next() {
             Tok::Open => {

@@ -60,7 +60,21 @@ struct CssParser<'a> {
     record: bool,
     /// The engine's check of `@property` initial values.
     values: Option<crate::ValueCheck>,
+    /// How many `{` blocks are open around the cursor.
+    depth: usize,
+    /// How deep the brackets of the last [`CssParser::scan`] went.
+    scan_depth: usize,
 }
+
+/// How deep `{}` blocks can be inside each other (nested rules and
+/// at-rules). The parser calls itself once per level. Deeper blocks are
+/// skipped with an error.
+const MAX_BLOCK_DEPTH: usize = 32;
+
+/// The longest selector text that CSS nesting may build. Each level can
+/// write the parent's selectors more than once (`& &`), so the text can
+/// double per level.
+const MAX_NESTED_SELECTOR: usize = 64 * 1024;
 
 /// What stopped a scan of balanced CSS text.
 #[derive(PartialEq)]
@@ -71,7 +85,7 @@ enum Stop {
 
 impl<'a> CssParser<'a> {
     fn new(src: &'a str, base: Pos) -> CssParser<'a> {
-        CssParser { layers: Vec::new(), properties: Vec::new(), font_faces: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false, values: None }
+        CssParser { layers: Vec::new(), properties: Vec::new(), font_faces: Vec::new(), c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new(), spans: None, offset: 0, record: false, values: None, depth: 0, scan_depth: 0 }
     }
 
     /// A span of the file from two byte offsets of the source text.
@@ -139,6 +153,7 @@ impl<'a> CssParser<'a> {
         let mut out = String::new();
         let mut depth: Vec<(char, Pos)> = Vec::new();
         let mut ok = true;
+        self.scan_depth = 0;
         loop {
             if self.c.starts_with("/*") {
                 self.skip_comment();
@@ -163,7 +178,10 @@ impl<'a> CssParser<'a> {
                     out.push_str(&self.c.src[start..self.c.i]);
                     continue;
                 }
-                '(' | '[' | '{' => depth.push((ch, pos)),
+                '(' | '[' | '{' => {
+                    depth.push((ch, pos));
+                    self.scan_depth = self.scan_depth.max(depth.len());
+                }
                 ')' | ']' | '}' => match depth.last() {
                     Some(&(open, _)) if closer(open) == ch => {
                         depth.pop();
@@ -287,6 +305,26 @@ impl<'a> CssParser<'a> {
     /// rule starts and the span of its selectors (none for the block of an
     /// at-rule nested in a rule).
     fn rule_body(&mut self, scope: &Scope, selectors: &[Selector], head: Option<(usize, Span)>, pos: Pos, open: Pos, out: &mut Vec<Rule>) {
+        if self.too_deep(open) {
+            return;
+        }
+        self.depth += 1;
+        self.rule_body_inner(scope, selectors, head, pos, open, out);
+        self.depth -= 1;
+    }
+
+    /// At the block depth limit: report it, skip the block (its `{` is
+    /// consumed) and return true.
+    fn too_deep(&mut self, open: Pos) -> bool {
+        if self.depth < MAX_BLOCK_DEPTH {
+            return false;
+        }
+        self.error(open, format!("blocks are nested more than {MAX_BLOCK_DEPTH} deep; the block was skipped"));
+        self.skip_block(open);
+        true
+    }
+
+    fn rule_body_inner(&mut self, scope: &Scope, selectors: &[Selector], head: Option<(usize, Span)>, pos: Pos, open: Pos, out: &mut Vec<Rule>) {
         let block_start = self.c.i;
         let mut decls = Vec::new();
         // the rule of the declarations before the first nested rule
@@ -397,7 +435,8 @@ impl<'a> CssParser<'a> {
             Some(p) => format!("{p}.{n}"),
             None => n.to_string(),
         };
-        let valid = |n: &str| !n.is_empty() && n.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'));
+        // (at most 16 parts: every part is one layer inside the one before)
+        let valid = |n: &str| !n.is_empty() && n.split('.').count() <= 16 && n.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'));
         match (name, block) {
             // `@layer reset, base;` says the order
             ("layer", None) => {
@@ -586,7 +625,14 @@ impl<'a> CssParser<'a> {
     fn group_block(&mut self, scope: &Scope, parent: Option<&[Selector]>, pos: Pos, open: Pos, out: &mut Vec<Rule>) {
         match parent {
             Some(selectors) => self.rule_body(scope, selectors, None, pos, open, out),
-            None => self.parse_rules(scope, Some(open), out),
+            None => {
+                if self.too_deep(open) {
+                    return;
+                }
+                self.depth += 1;
+                self.parse_rules(scope, Some(open), out);
+                self.depth -= 1;
+            }
         }
     }
 
@@ -703,6 +749,11 @@ impl<'a> CssParser<'a> {
         let value_end = self.c.i;
         if !ok {
             return; // already reported; the scan stopped at the next ';'
+        }
+        // (the value parsers call themselves once per bracket level)
+        if self.scan_depth > rf_util::text::MAX_NESTING {
+            self.error(pos, format!("the value of '{raw_name}' is nested more than {} deep; the declaration was skipped", rf_util::text::MAX_NESTING));
+            return;
         }
         let name = if custom { raw_name.to_string() } else { raw_name.to_ascii_lowercase() };
         let (value, important) = match split_important(&raw_value, custom) {
@@ -840,6 +891,9 @@ pub(crate) fn nested_selectors(parent: &[Selector], prelude: &str, pos: Pos) -> 
             vec![replace_at(&item, &amps, |_| format!(":is({list})"))]
         };
         for text in written {
+            if text.len() > MAX_NESTED_SELECTOR {
+                return Err(diag(pos, "the nested selector is too long: the rules are nested too deep with '&' in them"));
+            }
             for mut sel in parse_selector_list(&text, pos)? {
                 sel.specificity = spec;
                 out.push(sel);
