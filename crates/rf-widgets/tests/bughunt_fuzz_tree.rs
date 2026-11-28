@@ -282,7 +282,7 @@ impl Fuzz {
                 if let (Some((a, x0, y0)), Some((b, _, y1))) = (self.row_point(), self.row_point()) {
                     let dy = *self.rng.pick(&[-8.0, -3.0, 0.0, 3.0, 8.0, 300.0]);
                     self.note(format!("drag {a:?} to {b:?} {dy}"));
-                    let x0 = x0.max(130.0).min(200.0);
+                    let x0 = x0.clamp(130.0, 200.0);
                     self.send(Input::PointerMove { x: x0, y: y0 });
                     self.send(Input::PointerDown { x: x0, y: y0, button: PointerButton::Primary, mods: mods(false, false) });
                     for k in 1..=4 {

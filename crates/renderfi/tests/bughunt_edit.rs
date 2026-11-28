@@ -267,7 +267,6 @@ fn step(p: &mut Page, r: &mut Rng) {
 }
 
 #[test]
-#[ignore = "not run yet: this file was never built (the build queue was too long)"]
 fn fuzz_fields() {
     fuzz(0..1500, |seed| {
         let mut r = Rng::new(seed);

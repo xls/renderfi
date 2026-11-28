@@ -286,7 +286,7 @@ fn fuzz_regex() {
                 n += 1;
                 assert!(n <= t.len() + 2, "/{pat}/ on {t:?}: find_iter does not end");
             }
-            let _ = re.replace_all(&t, *r.pick(&["", "$0", "$1$2", "${1}", "${", "$", "$$", "${x}", "$9", "é$0é"]));
+            let _ = re.replace_all(&t, r.pick(&["", "$0", "$1$2", "${1}", "${", "$", "$$", "${x}", "$9", "é$0é"]));
             // from every character boundary
             for at in (0..=t.len()).filter(|&i| t.is_char_boundary(i)) {
                 if let Some((a, b)) = re.find_at(&mut cache, &t, at) {

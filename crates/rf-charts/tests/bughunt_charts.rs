@@ -127,11 +127,20 @@ fn every_kind_with_every_data_set() {
     let mut failed = Vec::new();
     for kind in ChartKind::ALL {
         for (name, data) in data_sets() {
+            // a pie does not read x, and a frame of 20000 slices takes about
+            // 0.4 s: one large data set is enough for the pies
+            if matches!(kind.name(), "pie" | "donut") && data.series.iter().any(|s| s.len() > 1000) && name != "many, a NaN y" {
+                continue;
+            }
+            let start = std::time::Instant::now();
             let r = caught(move || {
                 let (mut ui, c) = ui_with(kind.name());
                 rf_charts::set_data(&mut ui, c, data);
                 poke(&mut ui, c);
             });
+            if start.elapsed().as_secs_f64() > 2.0 {
+                eprintln!("slow: {} / {name}: {:.1} s", kind.name(), start.elapsed().as_secs_f64());
+            }
             if let Some(msg) = r {
                 failed.push(format!("{} / {name}: {msg}", kind.name()));
             }

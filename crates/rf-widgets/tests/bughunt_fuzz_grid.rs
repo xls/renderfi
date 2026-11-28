@@ -69,7 +69,7 @@ impl Table {
         vec![
             format!("r{i}").into(),
             CellValue::Number(((i * 7) % 10) as f64),
-            (i % 3 == 0).into(),
+            i.is_multiple_of(3).into(),
             ["bolt", "nut", "gear"][i % 3].into(),
             CellValue::Color(0xFF00_0000 | (i as u32 * 0x10_2030)),
             CellValue::Number(i as f64 * 1.5),

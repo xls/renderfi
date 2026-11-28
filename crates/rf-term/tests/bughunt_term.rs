@@ -258,7 +258,7 @@ fn cursor_report_in_origin_mode_after_restore() {
     t.feed(b"\x1b[6n");
     let answer = String::from_utf8(t.screen.take_responses()).unwrap();
     let row: u64 = answer.trim_start_matches("\x1b[").split(';').next().unwrap().parse().unwrap();
-    assert!(row >= 1 && row <= 24, "reported row {row}");
+    assert!((1..=24).contains(&row), "reported row {row}");
 }
 
 /// Bug: the kitty graphics source rectangle (`x`, `w` keys, each up to

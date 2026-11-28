@@ -319,7 +319,10 @@ fn seek(x: &[f64], from: usize, end: usize, target: f64) -> usize {
 /// The result is point indices in order.
 pub fn downsample(s: &Series, from: f64, to: f64, width: usize, out: &mut Vec<u32>) {
     out.clear();
-    if s.is_empty() || width == 0 || to <= from {
+    // (a range to infinity is the range to the value limit: the column
+    // edges stay finite. A NaN bound is no range.)
+    let (from, to) = (from.max(-VALUE_LIMIT), to.min(VALUE_LIMIT));
+    if s.is_empty() || width == 0 || to.is_nan() || from.is_nan() || to <= from {
         return;
     }
     let all = s.index_range(from, to);

@@ -979,7 +979,7 @@ unsafe fn rough_widget(widget: RfWidget, kind: &'static str) {
                     let (mut w, mut h) = (0.0, 0.0);
                     rfWidgetMeasureText(widget, p, n, if chance(3) { std::ptr::null() } else { &style }, wf(), &mut w, &mut h);
                 }
-                3 | 4 | 5 => {
+                3..=5 => {
                     let (p, n) = wstr();
                     let (style, _) = rough_style();
                     let mut layout: RfTextLayout = std::ptr::null_mut();

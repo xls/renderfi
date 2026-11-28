@@ -267,10 +267,10 @@ fn many_closers_time() {
 #[test]
 fn deep_inline_nesting() {
     let mut bad = Vec::new();
-    for k in 0..INLINE_OPENERS.len() {
+    for (k, opener) in INLINE_OPENERS.iter().enumerate() {
         let (ok, how) = child(&format!("child_inline_nesting_{k}"));
         if !ok {
-            bad.push(format!("{:?} nested 5000 deep: {how}", INLINE_OPENERS[k]));
+            bad.push(format!("{opener:?} nested 5000 deep: {how}"));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
