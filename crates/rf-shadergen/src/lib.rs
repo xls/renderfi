@@ -81,8 +81,9 @@
 //!   ([`ui_config`] says where each input is). Metal has no global
 //!   variables, so a function gets the globals it needs (also through the
 //!   functions it calls) as parameters: the varyings (`Varyings in`), the
-//!   textures, the buffers, and the invocation's globals by reference
-//!   (`thread float4& inverse`). `out` parameters are references too.
+//!   textures, the buffers, the push constants (`constant Push& push`), and
+//!   the invocation's globals by reference (`thread float4& inverse`).
+//!   `out` parameters are references too.
 //! - WGSL (WebGPU): no preprocessor, so the parts of the variants
 //!   TRANSFORMS and EFFECTS sit between `// #ifdef X` and `// #endif`
 //!   lines that rf-webgpu cuts (`rf_webgpu::shaders::variant`). Parts for

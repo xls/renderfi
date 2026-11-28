@@ -93,7 +93,7 @@ static float4 premultiply(float4 c) {
 // the GPU cuts what is behind the eye. `local` is the corner in local
 // pixels and `out_dir` (-1 or 1 each way) says which corner it is: every
 // edge is pushed out by one pixel on screen, as without perspective.
-static float4 perspective_corner(Push push, float2 local, float2 out_dir, Clip clip) {
+static float4 perspective_corner(constant Push& push, float2 local, float2 out_dir, Clip clip) {
     float2 ax = clip.transform.xy;
     float2 ay = clip.transform.zw;
     float2 persp = clip.round_rest.zw;

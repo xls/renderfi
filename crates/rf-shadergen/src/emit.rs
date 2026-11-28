@@ -1067,7 +1067,8 @@ impl<'a> Emitter<'a> {
                 Type::Array(e) => format!("const device {}* {g}", self.ty(e)),
                 _ => return Err("a buffer that is not an array".into()),
             },
-            GlobalKind::Push => format!("{} {g}", self.ty(&global.ty)),
+            // as the entry point has it: a reference to constant memory
+            GlobalKind::Push => format!("constant {}& {g}", self.ty(&global.ty)),
             GlobalKind::Private => format!("thread {}& {g}", self.ty(&global.ty)),
             _ => return Err(format!("{g} cannot be a parameter")),
         })
