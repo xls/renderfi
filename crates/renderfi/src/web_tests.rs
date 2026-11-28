@@ -982,9 +982,14 @@ fn drag_text(ui: &mut Ui, from: (NodeId, f32), to: (NodeId, f32), shift: bool) {
 
 #[test]
 fn user_select_text_none_and_auto() {
-    let (mut ui, t) = texts(".off { user-select: none }", 400.0, &[("alpha beta", ""), ("gamma", ""), ("delta epsilon", "")]);
-    // auto at the top is text, as in browsers: a drag selects from the
+    // nothing set anywhere: selection is opt-in, a drag selects nothing
+    let (mut ui, t) = texts("", 400.0, &[("alpha beta", ""), ("gamma", "")]);
+    drag_text(&mut ui, (t[0], 0.0), (t[1], 1.0), false);
+    assert!(ui.text_selection().is_empty(), "auto at the top is none");
+    assert_eq!(ui.selectable_text_at(text_at(&ui, t[0], 0.5).0, text_at(&ui, t[0], 0.5).1), None);
+    // text on :root (what the HTML preset sets): a drag selects from the
     // press to the pointer, over the nodes between
+    let (mut ui, t) = texts(":root { user-select: text } .off { user-select: none }", 400.0, &[("alpha beta", ""), ("gamma", ""), ("delta epsilon", "")]);
     drag_text(&mut ui, (t[0], 0.6), (t[2], 0.0), false);
     let sel = ui.text_selection();
     assert_eq!(sel.iter().map(|s| s.0).collect::<Vec<_>>(), [t[0], t[1]], "{sel:?}");
@@ -1022,7 +1027,7 @@ fn user_select_text_none_and_auto() {
 
 #[test]
 fn user_select_none_above_and_text_below() {
-    let (mut ui, _, k) = page(".chrome { user-select: none } .again { user-select: text }", "display: block; font-size: 20px; color: #ffffff", &[("box", "class: chrome"), ("box", "")]);
+    let (mut ui, _, k) = page(":root { user-select: text } .chrome { user-select: none } .again { user-select: text }", "display: block; font-size: 20px; color: #ffffff", &[("box", "class: chrome"), ("box", "")]);
     let off = ui.add_text(k[0], "no select", "").unwrap();
     let back = ui.add_text(k[0], "back on", "class: again").unwrap();
     let plain = ui.add_text(k[1], "plain text", "").unwrap();
@@ -1039,7 +1044,7 @@ fn user_select_none_above_and_text_below() {
 
 #[test]
 fn cursor_auto_is_the_text_cursor_over_selectable_text() {
-    let (mut ui, _, k) = page(".off { user-select: none } .hand { cursor: pointer } .arrow { cursor: default }", "display: block; font-size: 20px", &[("box", ""), ("box", "class: off"), ("box", "class: hand"), ("box", "class: arrow"), ("input", "width: 100px; height: 24px"), ("box", "height: 30px")]);
+    let (mut ui, _, k) = page(":root { user-select: text } .off { user-select: none } .hand { cursor: pointer } .arrow { cursor: default }", "display: block; font-size: 20px", &[("box", ""), ("box", "class: off"), ("box", "class: hand"), ("box", "class: arrow"), ("input", "width: 100px; height: 24px"), ("box", "height: 30px")]);
     let texts: Vec<NodeId> = k[..4].iter().map(|&b| ui.add_text(b, "words here", "").unwrap()).collect();
     ui.update(400.0, 400.0);
     let pts: Vec<(f32, f32)> = texts.iter().map(|&n| text_at(&ui, n, 0.5)).collect();
@@ -1070,7 +1075,7 @@ fn cursor_auto_is_the_text_cursor_over_selectable_text() {
 
 #[test]
 fn select_all_text_and_copy_menu_command() {
-    let (mut ui, _, k) = page(".off { user-select: none } .card { user-select: contain }", "display: block; font-size: 20px", &[("box", ""), ("box", "class: off"), ("box", "class: card")]);
+    let (mut ui, _, k) = page(":root { user-select: text } .off { user-select: none } .card { user-select: contain }", "display: block; font-size: 20px", &[("box", ""), ("box", "class: off"), ("box", "class: card")]);
     let a = ui.add_text(k[0], "one", "").unwrap();
     ui.add_text(k[1], "chrome", "").unwrap();
     let c = ui.add_text(k[2], "inside", "").unwrap();
@@ -1149,7 +1154,7 @@ fn contenteditable_says_what_to_use() {
 
 #[test]
 fn selection_color_and_caret_color() {
-    let (mut ui, t) = texts("::selection { color: #ff0000; background-color: #0000ff }", 400.0, &[("alpha", "")]);
+    let (mut ui, t) = texts(":root { user-select: text } ::selection { color: #ff0000; background-color: #0000ff }", 400.0, &[("alpha", "")]);
     let glyph_colors = |ui: &mut Ui| ui.display_list().cmds.iter().filter_map(|c| if let rf_render::Cmd::Glyphs { color, .. } = c { Some(*color) } else { None }).collect::<Vec<_>>();
     assert_eq!(glyph_colors(&mut ui), [0xFFFF_FFFF]);
     drag_text(&mut ui, (t[0], 0.0), (t[0], 0.5), false);

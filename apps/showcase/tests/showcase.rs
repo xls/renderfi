@@ -735,3 +735,214 @@ fn frame_costs() {
         eprintln!("showcase {id}: {:.1} us per frame", v[v.len() / 2]);
     }
 }
+
+/// The tree demo: its three columns show with their cells under them, a
+/// click on Name sorts one way and then the other at every click, and
+/// Size sorts by the number of bytes, not by the text "12 kB".
+#[test]
+fn the_tree_demo_shows_its_columns_and_sorts() {
+    let mut t = open_app();
+    open_demo(&mut t, "layout/tree");
+    t.advance(0.5);
+    let tree = t.ui.select(".l-tree tree-view").unwrap()[0];
+    let cols = t.ui.select(".l-tree tree-column").unwrap();
+    assert_eq!(cols.len(), 3);
+    let view = t.ui.screen_rect(tree).unwrap();
+    let check_columns = |t: &TestApp<App>| {
+        let rects: Vec<_> = cols.iter().map(|&c| t.ui.screen_rect(c).unwrap()).collect();
+        for r in &rects {
+            assert!(r.width > 20.0 && r.x >= view.x && r.x + r.width <= view.x + view.width + 0.5, "{r:?} in {view:?}");
+        }
+        let w = &t.app.0.widgets;
+        let rows: Vec<_> = w.tree_visible(tree).into_iter().filter_map(|i| w.tree_row(tree, i)).collect();
+        assert!(rows.len() > 5);
+        for row in rows {
+            let cells = t.ui.context().node(row).unwrap().children.clone();
+            assert_eq!(cells.len(), 3);
+            for (cell, col) in cells.iter().zip(&rects) {
+                let c = t.ui.screen_rect(*cell).unwrap();
+                assert!((c.x - col.x).abs() < 0.5 && (c.width - col.width).abs() < 0.5, "cell {c:?} under {col:?}");
+            }
+        }
+    };
+    check_columns(&t);
+    // the files of src, in the order of the model
+    let src_files = |t: &TestApp<App>| {
+        let m = t.app.0.widgets.tree_model(tree).unwrap();
+        let src = m.preorder().into_iter().find(|&i| m.item(i).label == "src").unwrap();
+        m.item(src).children().iter().map(|&i| m.item(i).label.clone()).filter(|l| l.ends_with(".rs")).collect::<Vec<_>>()
+    };
+    let center = |t: &TestApp<App>, k: usize| {
+        let r = t.ui.screen_rect(cols[k]).unwrap();
+        (r.x + r.width / 2.0, r.y + r.height / 2.0)
+    };
+    for k in 0..4 {
+        let at = center(&t, 0);
+        t.click(at);
+        t.advance(0.1);
+        let want = if k % 2 == 0 { ["lib.rs", "main.rs", "tree_view.rs"] } else { ["tree_view.rs", "main.rs", "lib.rs"] };
+        assert_eq!(src_files(&t), want, "click {k} on Name");
+        check_columns(&t);
+    }
+    // Size: 12 kB, 48 kB, 96 kB up; down the other way
+    let at = center(&t, 2);
+    t.click(at);
+    t.advance(0.1);
+    assert_eq!(src_files(&t), ["main.rs", "lib.rs", "tree_view.rs"]);
+    t.click(at);
+    t.advance(0.1);
+    assert_eq!(src_files(&t), ["tree_view.rs", "lib.rs", "main.rs"]);
+    check_columns(&t);
+}
+
+// ---- 3D demos, frame by frame, on every renderer ---------------------------------
+
+/// Draws every frame of a demo three ways and compares them: the CPU
+/// renderer on an empty surface, the CPU renderer on a surface it keeps
+/// (it draws only what changed) and Vulkan (it keeps its textures from
+/// frame to frame). Without a Vulkan device that part is left out.
+struct Renderers {
+    size: (u32, u32),
+    /// The CPU renderer that draws in steps, and the surface that keeps
+    /// its last frame.
+    steps: rf_render::FatmapRenderer,
+    kept: renderfi::Surface,
+    gpu: Option<rf_vulkan::VulkanRenderer>,
+    /// The largest part of a frame (0 to 1) where Vulkan and the CPU differ a lot.
+    worst: f64,
+    /// Frames with a plane drawn in parts (planes that cross).
+    in_parts: usize,
+    frames: usize,
+}
+
+impl Renderers {
+    fn new(t: &mut TestApp<App>) -> Renderers {
+        let size = (showcase::SIZE.0 as u32, showcase::SIZE.1 as u32);
+        let mut steps = rf_render::FatmapRenderer::new(0);
+        let mut kept = renderfi::Surface::new(size.0, size.1);
+        let (list, fonts) = t.ui.prepare_frame(size.0 as f32, size.1 as f32);
+        steps.render(list, fonts, &mut kept, 1.0, 0xFF00_0000);
+        let gpu = match rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()) {
+            Ok(gpu) => Some(gpu),
+            Err(e) => {
+                eprintln!("SKIPPED: no Vulkan device ({e})");
+                None
+            }
+        };
+        Renderers { size, steps, kept, gpu, worst: 0.0, in_parts: 0, frames: 0 }
+    }
+
+    /// Draw the frame the UI shows now. `marks`: pixels that must have the
+    /// colour (0xRRGGBB) in every picture. Returns the CPU's picture.
+    #[track_caller]
+    fn frame(&mut self, t: &mut TestApp<App>, what: &str, marks: &[((u32, u32), u32)]) -> renderfi::Surface {
+        let (w, h) = self.size;
+        // (one list for all three: a widget moves on with every list that is made)
+        let (list, fonts) = t.ui.prepare_frame(w as f32, h as f32);
+        self.steps.render_changes(list, fonts, &mut self.kept, 1.0, 0xFF00_0000);
+        fn parts(cmds: &[rf_render::Cmd]) -> usize {
+            cmds.iter().map(|c| matches!(c, rf_render::Cmd::PushTransform3d { cut: Some(_), .. }) as usize + if let rf_render::Cmd::List { list, .. } = c { parts(&list.cmds) } else { 0 }).sum()
+        }
+        self.in_parts += (parts(&list.cmds) > 0) as usize;
+        self.frames += 1;
+        let mut whole = renderfi::Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(list, fonts, &mut whole, 1.0, 0xFF00_0000);
+        let gpu = self.gpu.as_mut().map(|gpu| gpu.render_to_surface(list, fonts, w, h, 1.0, 0xFF00_0000).expect("Vulkan renders"));
+        let channel = |p: u32, q: u32, shift: u32| ((p >> shift) & 0xFF).abs_diff((q >> shift) & 0xFF);
+        let far = |p: u32, q: u32, by: u32| (0..3).any(|c| channel(p, q, c * 8) > by);
+        // drawn in steps: the very same pixels
+        let differ = whole.rows().zip(self.kept.rows()).flat_map(|(a, b)| a.iter().zip(b)).filter(|(p, q)| p != q).count();
+        assert_eq!(differ, 0, "{what}: the frame drawn in steps differs from the frame drawn whole in {differ} pixels");
+        for (name, picture) in [("CPU", Some(&whole)), ("Vulkan", gpu.as_ref())] {
+            let Some(picture) = picture else { continue };
+            for &((x, y), color) in marks {
+                assert!(!far(picture.pixel(x, y), color, 10), "{what}, {name}: pixel {x} {y} is {:06x}, not {color:06x}", picture.pixel(x, y) & 0xFF_FFFF);
+            }
+        }
+        if let Some(gpu) = &gpu {
+            let off = whole.rows().zip(gpu.rows()).flat_map(|(a, b)| a.iter().zip(b)).filter(|(p, q)| far(**p, **q, 64)).count();
+            let part = off as f64 / (w * h) as f64;
+            self.worst = self.worst.max(part);
+            assert!(part < GPU_FAR, "{what}: Vulkan differs a lot from the CPU in {off} pixels");
+        }
+        whole
+    }
+}
+
+/// The largest part of a frame where Vulkan may differ a lot from the CPU:
+/// edges and text inside 3D transforms. One slide of the cover flow is 2 %
+/// of the window.
+const GPU_FAR: f64 = 0.006;
+
+/// The arrows, the dots and the lit blob of the cover flow were not drawn
+/// in the frames where two slides cross (the slides are then drawn in
+/// parts, and what the carousel paints after its 3D space was dropped).
+/// Here the arrows and the row of dots get a colour of their own, and
+/// every frame of an animated page change and of a drag must show it.
+#[test]
+fn the_cover_flow_shows_its_arrows_and_dots_in_every_frame() {
+    let mut t = open_app();
+    open_demo(&mut t, "effects/coverflow");
+    let (pink, cyan) = (0xFF_00FF, 0x00_FFFF);
+    let mut marks = Vec::new();
+    for (selector, color, count) in [(".copy carousel-arrow", pink, 2), (".copy carousel-dots", cyan, 1)] {
+        let nodes = t.ui.select(selector).unwrap();
+        assert_eq!(nodes.len(), count, "{selector}");
+        for node in nodes {
+            t.ui.set_style(node, &format!("background-color: #{color:06x}")).unwrap();
+            t.frame();
+            let r = t.ui.screen_rect(node).unwrap();
+            // at the left edge, half way down: beside the arrow and the dots
+            marks.push((((r.x + 3.0) as u32, (r.y + r.height / 2.0) as u32), color));
+        }
+    }
+    let mut r = Renderers::new(&mut t);
+    r.frame(&mut t, "at rest", &marks);
+    // the demo goes to the next slide by itself every 1.5 s: two page changes
+    for i in 0..240 {
+        t.advance(1.0 / 60.0);
+        r.frame(&mut t, &format!("autoplay, frame {i}"), &marks);
+    }
+    // (a page change is fast: the slides cross in a frame or two of it)
+    assert!(r.in_parts >= 2, "slides cross on the way: {} frames with parts", r.in_parts);
+    // a drag across a slide and a half, 3 pixels at a time
+    let c = t.rect(&css(".copy carousel"));
+    let (x, y) = (c.x + c.width / 2.0 + 60.0, c.y + c.height / 2.0);
+    let before = r.in_parts;
+    t.send(Input::PointerMove { x, y });
+    t.send(Input::PointerDown { x, y, button: renderfi::PointerButton::Primary, mods: renderfi::Modifiers::default() });
+    for i in 1..=80 {
+        t.send(Input::PointerMove { x: x - 3.0 * i as f32, y });
+        t.advance(1.0 / 120.0);
+        r.frame(&mut t, &format!("drag, step {i}"), &marks);
+    }
+    t.send(Input::PointerUp { x: x - 240.0, y, button: renderfi::PointerButton::Primary });
+    for i in 0..60 {
+        t.advance(1.0 / 60.0);
+        r.frame(&mut t, &format!("after the drag, frame {i}"), &marks);
+    }
+    assert!(r.in_parts > before, "slides cross in the drag");
+    eprintln!("coverflow: {} frames, {} with parts, Vulkan far from the CPU in at most {:.4} of a frame", r.frames, r.in_parts, r.worst);
+}
+
+/// The cube and the card that flips: every frame is the same drawn whole
+/// and drawn in steps, and Vulkan shows what the CPU shows.
+#[test]
+fn the_cube_and_the_flip_card_are_the_same_on_every_renderer() {
+    for id in ["effects/cube", "effects/flip"] {
+        let mut t = open_app();
+        open_demo(&mut t, id);
+        let mut r = Renderers::new(&mut t);
+        let first = r.frame(&mut t, id, &[]).hash();
+        let mut pictures = HashSet::from([first]);
+        if let Some(button) = try_node(&t) {
+            t.click(rf_testkit::node(button));
+        }
+        for i in 0..150 {
+            t.advance(1.0 / 60.0);
+            pictures.insert(r.frame(&mut t, &format!("{id}, frame {i}"), &[]).hash());
+        }
+        assert!(pictures.len() > 20, "{id} moves: {} pictures", pictures.len());
+        eprintln!("{id}: {} frames, {} with parts, Vulkan far from the CPU in at most {:.4} of a frame", r.frames, r.in_parts, r.worst);
+    }
+}

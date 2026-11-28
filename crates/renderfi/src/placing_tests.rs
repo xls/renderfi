@@ -343,3 +343,42 @@ fn a_widget_can_see_the_pointer_over_its_children() {
     // its own coordinates; over itself it goes on; outside it is left
     assert_eq!(seen, [("enter", 0.0), ("move", 40.0), ("down", 40.0), ("move", 250.0), ("leave", 0.0)]);
 }
+
+/// A widget with a shared 3D space and a child it lists in its paint
+/// order (the arrows of a carousel). When two children of the space cross
+/// they are drawn in parts. The listed child was dropped from the list in
+/// those frames: nothing of it was drawn.
+#[test]
+fn a_listed_child_is_drawn_after_children_that_cross() {
+    let three = r#"<fan id="fan" style="width: 300; height: 100">
+        <box id="a" style="background-color: #ff0000"/>
+        <box id="b" style="background-color: #0000ff"/>
+        <box id="c" style="background-color: #00ff00"/>
+      </fan>"#;
+    let mut m = made(three);
+    let (red, blue, green) = (0xFFFF_0000, 0xFF00_00FF, 0xFF00_FF00);
+    let faces = |list: &DisplayList| solid_rects(&list.flatten()).iter().map(|r| r.1).filter(|c| [red, blue, green].contains(c)).collect::<Vec<u32>>();
+    let parts = |list: &DisplayList| list.flatten().cmds.iter().filter(|c| matches!(c, Cmd::PushTransform3d { cut: Some(_), .. })).count();
+    let space = ChildSpace { perspective: Some(500.0), shared: true, order: Some(vec![2]), ..ChildSpace::default() };
+    // `b` is moved onto `a`. Turned to the same side they do not cross.
+    let onto = |degrees: f32| matrix::mul(&matrix::translate(-100.0, 0.0, 0.0), &matrix::rotate(0.0, 1.0, 0.0, degrees));
+    place(&mut m.ui, vec![(matrix::rotate(0.0, 1.0, 0.0, 40.0), 1.0), (onto(40.0), 1.0)], space.clone());
+    let list = frame(&mut m.ui);
+    assert_eq!((parts(&list), faces(&list).last().copied(), faces(&list).len()), (0, Some(green), 3));
+    // turned to opposite sides they go through each other: one of them is
+    // in two parts, and the listed child is still there, after them
+    place(&mut m.ui, vec![(matrix::rotate(0.0, 1.0, 0.0, 40.0), 1.0), (onto(-40.0), 1.0)], space.clone());
+    let list = frame(&mut m.ui);
+    assert_eq!(parts(&list), 2);
+    let drawn = faces(&list);
+    assert!(drawn == [red, blue, red, green] || drawn == [blue, red, blue, green], "{drawn:x?}");
+    let c = m.ui.find("c").unwrap();
+    assert_eq!(m.ui.render(400, 300, 1.0).pixel(250, 50), green);
+    assert_eq!(m.ui.hit_test(250.0, 50.0), Some(c));
+    // a listed child that lies over the space is on top of every part
+    place(&mut m.ui, vec![(matrix::rotate(0.0, 1.0, 0.0, 40.0), 1.0), (onto(-40.0), 1.0), (matrix::translate(-200.0, 0.0, 0.0), 1.0)], space);
+    let list = frame(&mut m.ui);
+    assert_eq!((parts(&list), faces(&list).last().copied()), (2, Some(green)));
+    assert_eq!(m.ui.render(400, 300, 1.0).pixel(50, 50), green);
+    assert_eq!(m.ui.hit_test(50.0, 50.0), Some(c));
+}

@@ -169,7 +169,19 @@ fn sync_cells(ui: &mut Ui, grid: NodeId, cells: &mut Cells) -> Option<Vec<NodeId
     }
     cells.filled = Some((window, version));
     // 3. rows and props, inside the grid (it has the source)
-    let pending = ui.with_native::<DataGrid, _>(grid, |g, _| assign(g, cells, window))?;
+    // The cell that holds the keyboard focus: when it shows another record
+    // after this, the focus goes back to the grid. Else a key would change
+    // a row the user did not pick.
+    let held = ui.focused().and_then(|f| crate::tree::ancestors(ui, f).find_map(|n| cells.index.get(&n).copied()));
+    let (pending, left) = ui.with_native::<DataGrid, _>(grid, |g, _| {
+        let record = |cells: &Cells| held.map(|(p, s)| cells.pools[p].slots[s].shown.map(|(_, row)| g.record_of(row)));
+        let before = record(cells);
+        let pending = assign(g, cells, window);
+        (pending, before != record(cells))
+    })?;
+    if left {
+        ui.focus(Some(grid));
+    }
     // 4. set the props that differ
     for (p, s, name, value) in pending {
         let slot = &mut cells.pools[p].slots[s];

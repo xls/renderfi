@@ -9,8 +9,9 @@
 //! selection (edit.rs), whatever `user-select` says.
 //!
 //! `user-select` is inherited. `auto` (the default) takes the value from
-//! above; at the top it means `text`, as in browsers: plain text can be
-//! selected unless a node above says `none`. Widget chrome (buttons, menus,
+//! above; at the top it means `none`: selection is opt-in, and a node (or
+//! a node above it) sets `text`, `all` or `contain` to allow it. The HTML
+//! preset sets `text` on `:root`, so a ported page selects as in a browser. Widget chrome (buttons, menus,
 //! tabs, rows ...) sets `none` as a default of its node type (rf-widgets).
 //! `none` stops it below (a child can set `text` again). `all` selects the
 //! whole box with one click, and a selection that reaches into the box
@@ -47,7 +48,9 @@ pub(crate) struct TextSelection {
 /// What `user-select` gives a node, with what it inherits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rule {
-    /// The value in effect: `auto` (nothing set here or above: selectable),
+    /// The value in effect: `auto` (nothing set here or above: not
+    /// selectable, selection is opt-in; the HTML preset sets `text` on
+    /// `:root` as browsers do),
     /// `text`, `none`, `all` or `contain`.
     value: Atom,
     /// The outermost node with `all` at or above the node.
@@ -77,7 +80,7 @@ impl Rule {
     }
 
     fn selectable(&self) -> bool {
-        self.value != atoms::NONE
+        self.value != atoms::NONE && self.value != atoms::AUTO
     }
 }
 
@@ -112,7 +115,8 @@ impl Ui {
             }
             cur = self.ctx.node(n).and_then(|x| x.parent);
         }
-        true
+        // nothing set anywhere: selection is opt-in
+        false
     }
 
     /// A press on `node` starts a drag: it or a node above it has `on-drag`

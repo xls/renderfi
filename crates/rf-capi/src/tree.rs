@@ -6,7 +6,7 @@ use crate::native::write_array;
 use crate::{CContext, fail, guard, owner_ui, str_arg, value_from_c};
 use renderfi::{NodeId, Ui, Value};
 use rf_widgets::Widgets;
-use rf_widgets::tree_view::{DropPosition, ItemId, Toggle, TreeEvent, TreeModel};
+use rf_widgets::tree_view::{DropPosition, ItemId, Toggle, TreeEvent, TreeModel, TreeSort};
 use std::ffi::c_char;
 
 /// "No item" in the C API.
@@ -210,4 +210,16 @@ pub unsafe extern "C" fn rfTreeApplyMove(context: RfContext, tree: RfNode) -> Rf
             None => fail(RF_ERROR_INVALID_HANDLE, "not a tree-view node"),
         }
     })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeSetSort(context: RfContext, tree: RfNode, key: *const c_char, keyLength: usize, descending: RfBool32, foldersFirst: RfBool32) -> RfResult {
+    let Some(key) = (unsafe { str_arg(key, keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let key = key.trim();
+    unsafe {
+        with_model(context, tree, |m| {
+            m.set_sort((!key.is_empty()).then(|| TreeSort { key: key.into(), descending: descending != 0, folders_first: foldersFirst != 0 }));
+            RF_SUCCESS
+        })
+    }
 }

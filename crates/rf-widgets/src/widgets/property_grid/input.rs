@@ -15,6 +15,8 @@ const MAX_EVENTS: usize = 4096;
 /// field. Its commit is sent when it ends.
 pub(crate) struct Pending {
     grid: NodeId,
+    /// The schema the row is in (`PropertyGrid::schema_count`).
+    schema: u32,
     row: u32,
     component: Option<usize>,
     editor: NodeId,
@@ -258,7 +260,7 @@ impl Widgets {
         }
         let old_of = |old: &(Option<PropValue>, u8)| if old.1 == 0 { old.0.clone() } else { None };
         if typing || self.gesture.pointer_down {
-            let p = self.gesture.pending.get_or_insert(Pending { grid, row: r as u32, component, editor, old: before, typing });
+            let p = self.gesture.pending.get_or_insert(Pending { grid, schema: g.schema_count, row: r as u32, component, editor, old: before, typing });
             g.push_change(r, component, old_of(&p.old), false);
         } else {
             g.push_change(r, component, old_of(&before), true);
@@ -272,7 +274,8 @@ impl Widgets {
         let Some(gi) = self.prop_index(p.grid) else { return };
         let g = &mut self.prop_grids[gi];
         let r = p.row as usize;
-        if r >= g.rows.len() {
+        // (the grid got another schema meanwhile: the field of the change is gone)
+        if p.schema != g.schema_count || r >= g.rows.len() {
             return;
         }
         let old = if p.old.1 == 0 { p.old.0.clone() } else { None };

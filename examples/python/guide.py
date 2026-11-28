@@ -7,6 +7,7 @@ import ctypes
 import os
 import sys
 import threading
+import time
 
 root_dir = os.path.join(os.path.dirname(__file__), "..", "..")
 sys.path.insert(0, os.path.join(root_dir, "bindings", "python"))
@@ -107,6 +108,23 @@ def click(ctx, node):
     while lib.rfNextAction(ctx, ctypes.byref(a)) == rf.RF_SUCCESS:  # RF_EMPTY when done
         names.append(ctypes.string_at(a.name, a.nameLength).decode())  # copy: valid until the next input or update
     return names
+# endregion
+
+# region: py-marks
+def marks():
+    """The helpers made from the spec's marks: a context freed by `with`, None
+    for RF_EMPTY, and a future for an answer that comes later."""
+    info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, loadDefaultFonts=0)
+    with rf.create_context(lib, info) as ctx:  # rfDestroyContext at the end of the block
+        assert rf.get_root(lib, ctx) is None  # no root yet: RF_EMPTY
+        pending = rf.Pending()
+        due = pending.set_timer(lib, ctx, "tick", 1, 0)  # no asyncio loop runs: a concurrent future
+        while not due.done():
+            time.sleep(0.005)
+            check(lib.rfUpdate(ctx, 100.0, 100.0))  # rfUpdate queues the timer's action
+            while (action := rf.next_action(lib, ctx)) is not None:
+                pending.feed(action)  # the answer completes the future
+        return due.result().texts["name"]
 # endregion
 
 # region: py-bulk
@@ -226,6 +244,7 @@ check(lib.rfDestroyNode(ctx, button))
 check(lib.rfUpdate(ctx, 480.0, 300.0))  # the destroy callback runs here
 assert not wrappers, "the wrapper of the destroyed button was dropped"
 add_from_thread(ctx, root)
+assert marks() == "tick"
 
 os.makedirs(os.path.join(root_dir, "out"), exist_ok=True)
 out = os.path.join(root_dir, "out", "guide_python.png")

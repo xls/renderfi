@@ -238,8 +238,10 @@ fn scrolling_inside_a_kept_layer_records_it_again_and_moving_the_layer_does_not(
     let after = frame(&mut ui);
     assert!(!Arc::ptr_eq(&chunk(&before), &chunk(&after)), "scrolled content is drawn again");
     // a transform set from code, frame after frame: the same picture
+    // (from step 1: with no transform at all the boxes are on the pixel
+    // grid and the text is hinted, which is another picture)
     let mut kept = None;
-    for step in 0..4 {
+    for step in 1..5 {
         ui.set_time(1.0 + step as f64 * 0.016);
         ui.set_style(panel, &format!("transform: translate({}px, 0) rotate({}deg)", step * 3, step * 2)).unwrap();
         let list = frame(&mut ui);
