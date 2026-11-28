@@ -310,6 +310,7 @@ scripts/build_cpp_example.sh                                           # C++
 cargo build --release -p rf-capi && python3 examples/python/hello.py   # Python
 scripts/build_angelscript_example.sh                                   # AngelScript host (fetches AngelScript)
 cargo run -p rf-gen                                                    # regenerate the bindings from the spec
+cargo run -p rf-shadergen                                              # regenerate the HLSL, MSL, WGSL UI shaders from the GLSL
 ```
 
 To use renderfi in your own app, add path dependencies; the

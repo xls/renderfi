@@ -140,3 +140,24 @@ fn the_edit_menu_speaks_the_language_and_shows_the_keys() {
     let shortcuts: Vec<String> = items.iter().filter_map(|&i| t.ui.get(i, "shortcut").ok()).filter_map(|v| v.as_str().map(str::to_string)).collect();
     assert!(shortcuts.contains(&"Cmd+C".to_string()), "{shortcuts:?}");
 }
+
+#[test]
+fn a_readonly_field_has_copy_and_select_all_only() {
+    let mut t = Test::open(r#"<box id="root" style="padding: 10; align-items: flex-start"><input id="ro" readonly="true" text="fixed text" style="width: 200"/></box>"#);
+    t.ui.set_edit_keys(EditKeys::Pc);
+    let ro = t.by_id("ro");
+    t.right_click(t.at("ro"));
+    assert_eq!(t.row_texts(), ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"]);
+    let off = |t: &Test, label: &str| {
+        let row = t.rows().into_iter().find(|&r| t.row_text(r) == label).unwrap();
+        t.ui.get(row, "disabled") == Ok(Value::Bool(true))
+    };
+    assert!(off(&t, "Undo") && off(&t, "Redo") && off(&t, "Cut") && off(&t, "Paste") && !off(&t, "Select All"));
+    choose(&mut t, "Select All");
+    assert_eq!(t.ui.selection(), Some((ro, 0, 10)));
+    t.right_click(t.at("ro"));
+    assert!(!off(&t, "Copy") && off(&t, "Cut"));
+    choose(&mut t, "Copy");
+    assert_eq!(t.ui.take_clipboard_requests(), [copy("fixed text")]);
+    assert_eq!(t.ui.get(ro, "text"), Ok(Value::from("fixed text")));
+}

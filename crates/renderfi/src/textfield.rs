@@ -323,10 +323,16 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
     let own_placeholder = l.placeholder && l.style.text.rare != 0 && l.style.text.rare().placeholder_color >> 24 != 0;
     let op = if l.placeholder && !own_placeholder { op * 0.45 } else { op };
     // what is behind selected text (::selection), else the text color at 30%
+    let rare = if l.style.text.rare != 0 { l.style.text.rare() } else { Default::default() };
     let selection = |color: u32| {
-        let own = if l.style.text.rare != 0 { l.style.text.rare().selection_background } else { 0 };
+        let own = rare.selection_background;
         if own >> 24 != 0 { Fill::Solid(with_opacity(own, op)) } else { Fill::Solid(with_opacity(color, 0.3 * op)) }
     };
+    // the color of selected text (::selection { color }), when it has one
+    let selected_color = (rare.selection_color >> 24 != 0).then(|| with_opacity(rare.selection_color, op));
+    let render = |color: u32| frame.text_render(&l.style.text, color, moving);
+    // the selected parts, to draw their text again in `selected_color`
+    let mut sel_rects = Vec::new();
     let Some(b) = &l.field else {
         if let Some(t) = &l.text {
             // selected plain text (select.rs): behind the glyphs, like a field's selection
@@ -335,10 +341,20 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
             {
                 let fill = selection(l.style.text.color);
                 for (i, ln) in t.lines.iter().enumerate().filter(|(_, ln)| a < ln.end.max(ln.start + 1) && z > ln.start) {
-                    t.line_range(i, a.max(ln.start), z.min(ln.end), &mut |x0, x1| dl.rect(Rect::new(cx + x0, cy + ln.top, x1 - x0, ln.height), 0.0, fill));
+                    t.line_range(i, a.max(ln.start), z.min(ln.end), &mut |x0, x1| {
+                        let r = Rect::new(cx + x0, cy + ln.top, x1 - x0, ln.height);
+                        dl.rect(r, 0.0, fill);
+                        if selected_color.is_some() {
+                            sel_rects.push(r);
+                        }
+                    });
                 }
             }
             paint_glyphs(frame, dl, l, &t.glyphs, (cx, cy), 0, false, op, moving);
+            if let Some(c) = selected_color {
+                let all: Vec<GlyphInstance> = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: cx + g.x, y: cy + g.y, size: g.size }).collect();
+                paint_in(dl, &sel_rects, c, &all, render(c));
+            }
             if let Some(lines) = &l.decorations {
                 paint_decorations(frame, dl, l, lines, (cx, cy), op);
             }
@@ -362,6 +378,9 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
             let shift = |i: usize| if i > e.caret { i + e.preedit } else { i };
             let full = sx + l.content.width;
             paint_range(dl, b, (shift(a), shift(z)), (top, bottom), (ox, oy), Some(full), selection(color), |r| r);
+            if selected_color.is_some() {
+                range_rects(b, (shift(a), shift(z)), (top, bottom), None, |r| sel_rects.push(Rect::new(ox + r.x, oy + r.y, r.width, r.height)));
+            }
         }
     }
     for p in b.visible(top, bottom) {
@@ -379,6 +398,10 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
             continue;
         }
         paint_glyphs(frame, dl, l, glyphs, (ox, oy + p.top), p.start, b.colored, op, moving);
+        if let Some(c) = selected_color.filter(|_| !sel_rects.is_empty()) {
+            let all: Vec<GlyphInstance> = glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: ox + g.x, y: oy + p.top + g.y, size: g.size }).collect();
+            paint_in(dl, &sel_rects, c, &all, render(c));
+        }
     }
     if b.colored && !l.placeholder
         && let Some(doc) = frame.fields.doc_of(l.id)
@@ -391,10 +414,24 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
             let fill = Fill::Solid(with_opacity(color, op));
             paint_range(dl, b, (e.caret, e.caret + e.preedit), (top, bottom), (ox, oy), None, fill, |r| Rect::new(r.x, r.y + r.height - 2.0, r.width, 1.0));
         }
-        let (x, ct, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret_at(e.caret + e.preedit, e.upstream && e.preedit == 0) };
-        dl.rect(Rect::new((ox + x).round() - 0.5, oy + ct, 1.5, h), 0.0, Fill::Solid(with_opacity(color, op)));
+        // caret-color: its own color, or the text color; transparent hides it
+        let caret = rare.caret(color);
+        if caret >> 24 != 0 && e.caret_shown {
+            let (x, ct, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret_at(e.caret + e.preedit, e.upstream && e.preedit == 0) };
+            dl.rect(Rect::new((ox + x).round() - 0.5, oy + ct, 1.5, h), 0.0, Fill::Solid(with_opacity(caret, op)));
+        }
     }
     if clip {
+        dl.pop_clip();
+    }
+}
+
+/// Draw `glyphs` in `color` inside each of `rects` only: the selected
+/// text in the color of `::selection`, over the text drawn before.
+fn paint_in(dl: &mut DisplayList, rects: &[Rect], color: u32, glyphs: &[GlyphInstance], render: rf_render::TextRender) {
+    for r in rects {
+        dl.push_clip(*r, 0.0);
+        dl.glyphs_with(color, glyphs.to_vec(), render);
         dl.pop_clip();
     }
 }

@@ -778,6 +778,7 @@ impl Ui {
     /// Register an SVG under `name`, for `<svg src="name"/>`.
     pub fn add_svg(&mut self, name: &str, source: &str) -> Result<(), rf_svg::Error> {
         self.vectors.add(name, VectorImage::parse(source)?);
+        self.assets.registered += 1;
         self.frame.invalidate();
         Ok(())
     }
@@ -799,7 +800,9 @@ impl Ui {
             None => rf_render::Image::new(width, height, pixels),
         };
         let size_changed = self.images.get(name).is_none_or(|o| o.natural_size() != (width, height));
-        self.images.insert(name.to_string(), std::sync::Arc::new(img));
+        if self.images.insert(name.to_string(), std::sync::Arc::new(img)).is_none() {
+            self.assets.registered += 1;
+        }
         if size_changed {
             self.frame.invalidate(); // the natural size may change the layout
         } else {
@@ -810,7 +813,10 @@ impl Ui {
     /// Put pixels that stand for a picture of size `natural` under a name
     /// (the image cache: a copy at the size it is shown at, or a preview).
     /// A new picture, or one of a new natural size, lays out only the nodes
-    /// that show it; new pixels of the same picture only repaint.
+    /// that show it and take their size from it; new pixels of the same
+    /// picture only repaint. (A node with a width and a height in pixels,
+    /// such as a thumbnail, has the same size with any picture: a picture
+    /// that arrives while a long list scrolls lays nothing out.)
     pub(crate) fn store_sized(&mut self, name: &str, width: u32, height: u32, pixels: Vec<u32>, natural: (u32, u32)) {
         let old = self.images.get(name);
         let fresh = old.is_none_or(|o| o.natural_size() != natural);
@@ -818,10 +824,16 @@ impl Ui {
             Some(old) => old.next(width, height, pixels),
             None => rf_render::Image::new(width, height, pixels),
         };
-        self.images.insert(name.to_string(), std::sync::Arc::new(img.with_natural_size(natural.0, natural.1)));
+        let img = std::sync::Arc::new(img.with_natural_size(natural.0, natural.1));
+        // (a picture of the cache: its load ends right after, so this does
+        // not count as `assets.registered`)
+        self.images.insert(name.to_string(), img.clone());
         if fresh {
             for n in self.nodes_showing(name) {
-                self.frame.invalidate_layout_of(n);
+                let sized = self.frame.layout(n).is_some_and(|l| sized_by_style(&l.style.layout));
+                if !(sized && self.frame.show_image(n, img.clone())) {
+                    self.frame.invalidate_layout_of(n);
+                }
             }
         }
         self.frame.repaint_outside();
@@ -920,13 +932,22 @@ impl Ui {
             self.memory_log_tick();
         }
         rf_trace::zone!(apply = "ui.apply");
-        self.ctx.apply_pending();
-        self.apply_sent_data();
+        {
+            rf_trace::zone!("ui.apply.pending");
+            self.ctx.apply_pending();
+            self.apply_sent_data();
+        }
         if self.sandbox.active() {
             self.sandbox_before_update(); // documents whose container is gone
         }
-        self.assets_before_update(); // files that arrived or changed (assets/)
-        self.apply_loaded_images();
+        {
+            rf_trace::zone!("ui.apply.assets");
+            self.assets_before_update(); // files that arrived or changed (assets/)
+        }
+        {
+            rf_trace::zone!("ui.apply.images");
+            self.apply_loaded_images();
+        }
         self.prune_sources(); // of destroyed nodes (inspect.rs)
         self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
@@ -1137,13 +1158,15 @@ impl Ui {
 
     fn edit_view(&self) -> Option<frame::EditView> {
         let e = self.input.edit?;
+        // a readonly field shows its selection, no caret (as Chromium)
+        let readonly = self.ctx.get_set(e.node, atoms::READONLY) == Some(&Value::Bool(true));
         if self.is_password(e.node) {
             // the layout holds one dot per character
             let text = self.ctx.get_set(e.node, atoms::TEXT).and_then(Value::as_str).unwrap_or("");
             let at = |i| frame::mask_offset(text, i);
-            return Some(frame::EditView { node: e.node, caret: at(e.caret), anchor: at(e.anchor), preedit: 0, upstream: false });
+            return Some(frame::EditView { node: e.node, caret: at(e.caret), anchor: at(e.anchor), preedit: 0, upstream: false, caret_shown: !readonly });
         }
-        Some(frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len(), upstream: e.upstream })
+        Some(frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len(), upstream: e.upstream, caret_shown: !readonly })
     }
 
     /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).
@@ -1296,4 +1319,15 @@ impl DeclTarget for NodeDecls<'_> {
     fn takes(&self, prop: Atom, value: &Value) -> Result<(), Error> {
         self.ctx.convert(self.node, prop, value).map(drop)
     }
+}
+
+/// A box whose size does not depend on what it shows (the natural size of
+/// a picture): its width and height are set in pixels, and as a flex item
+/// it cannot shrink below them to its content (`flex-shrink: 0`, or set
+/// minimum sizes; a flex item's automatic minimum size is the content's).
+fn sized_by_style(style: &rf_layout::Style) -> bool {
+    use rf_layout::Dimension::{Auto, Px};
+    matches!((style.size.width, style.size.height), (Px(_), Px(_)))
+        && matches!(style.flex_basis, Auto | Px(_))
+        && (style.flex_shrink == 0.0 || (style.min_size.width != Auto && style.min_size.height != Auto))
 }

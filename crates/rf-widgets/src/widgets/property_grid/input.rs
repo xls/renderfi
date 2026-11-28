@@ -3,8 +3,9 @@
 
 use super::{FieldKind, PropValue, PropertyChange, PropertyEvent, PropertyGrid, set_targets};
 use crate::tree::{ancestors, is, screen_rect, string};
+use crate::widgets::edit_menu::EditTarget;
 use crate::widgets::{Anchor, Widgets, action, action_for, check, color, number, select};
-use renderfi::{Action, Error, Key, NodeId, Ui, atoms};
+use renderfi::{Action, EditCommand, Error, Key, NodeId, Ui, atoms};
 
 /// More unread events than this: the oldest are dropped (an app that
 /// never reads them must not grow without end).
@@ -164,6 +165,14 @@ impl Widgets {
         let grid = self.prop_grids[gi].node;
         match &*a.name {
             action::PROP_SEARCH => return ui.set(grid, self.n.grid.filter, string(ui, a.node, atoms::TEXT)),
+            // Copy and Select All of the menu: on the text that was clicked
+            action::PROP_TEXT_COPY | action::PROP_TEXT_SELECT_ALL => {
+                let command = if &*a.name == action::PROP_TEXT_COPY { EditCommand::Copy } else { EditCommand::SelectAll };
+                if let Some(t) = self.edit_menu.target.take() {
+                    self.edit_run(ui, t, command);
+                }
+                return Ok(());
+            }
             action::PROP_COPY | action::PROP_PASTE | action::PROP_RESET => {
                 let g = &mut self.prop_grids[gi];
                 let Some(r) = g.menu_row.map(|r| r as usize).filter(|&r| r < g.rows.len()) else { return Ok(()) };
@@ -353,26 +362,44 @@ impl Widgets {
         let Some(gi) = self.prop_of(ui, hit) else { return Ok(()) };
         let g = &mut self.prop_grids[gi];
         let Some(r) = g.row_of(ui, hit).filter(|&r| g.rows[r].field.kind != FieldKind::Group) else { return Ok(()) };
+        // a value that is text (a read-only value, a text field): the menu
+        // starts with Copy (the selection) and Select All, as the edit menu.
+        // (Not on the row's label: there the menu is the row's.)
+        let on_label = crate::tree::type_id(ui, "prop-label").is_ok_and(|label| ui.context().node(hit).is_some_and(|n| n.ty == label));
+        let text = if on_label { None } else { EditTarget::at(ui, x, y) };
+        let g = &mut self.prop_grids[gi];
         let menu = match g.menu {
             Some(m) => m,
             None => {
                 let m = ui.add(Some(g.node), "context-menu", "")?;
-                for (name, text, key) in [(action::PROP_COPY, "Copy value", "property.copy"), (action::PROP_PASTE, "Paste value", "property.paste"), (action::PROP_RESET, "Reset to default", "property.reset")] {
-                    let item = ui.add(Some(m), "menu-item", "")?;
-                    ui.set(item, atoms::ON_CLICK, name)?;
-                    ui.set(item, atoms::TEXT, text)?;
-                    ui.set(item, atoms::TEXT_KEY, key)?;
-                }
                 g.menu = Some(m);
                 m
             }
         };
-        g.menu_row = Some(r as u32);
+        for c in crate::tree::children(ui, menu).to_vec() {
+            ui.destroy(c)?;
+        }
+        let keys = ui.edit_keys();
+        if let Some(t) = &text {
+            for (name, command) in [(action::PROP_TEXT_COPY, EditCommand::Copy), (action::PROP_TEXT_SELECT_ALL, EditCommand::SelectAll)] {
+                let item = crate::widgets::edit_menu::add_item(ui, menu, command)?;
+                ui.set(item, atoms::ON_CLICK, name)?;
+                ui.set(item, self.n.shortcut, crate::widgets::edit_menu::shortcut(keys, command))?;
+                ui.set(item, atoms::DISABLED, !t.can(ui, command))?;
+            }
+            ui.add(Some(menu), "menu-separator", "")?;
+        }
         let row = &g.rows[r];
         let can = [row.value.is_some() && row.mixed == 0, !row.field.read_only, !row.field.read_only && row.field.default.is_some()];
-        for (&item, can) in crate::tree::children(ui, menu).to_vec().iter().zip(can) {
+        for ((name, label, key), can) in [(action::PROP_COPY, "Copy value", "property.copy"), (action::PROP_PASTE, "Paste value", "property.paste"), (action::PROP_RESET, "Reset to default", "property.reset")].into_iter().zip(can) {
+            let item = ui.add(Some(menu), "menu-item", "")?;
+            ui.set(item, atoms::ON_CLICK, name)?;
+            ui.set(item, atoms::TEXT, label)?;
+            ui.set(item, atoms::TEXT_KEY, key)?;
             ui.set(item, atoms::DISABLED, !can)?;
         }
+        g.menu_row = Some(r as u32);
+        self.edit_menu.target = text;
         self.open_menu_at(ui, menu, Anchor::Point(x, y))
     }
 
