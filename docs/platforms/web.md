@@ -307,7 +307,7 @@ program, so a new build of the app does not download it again.
 | `fetch` | `crates/rf-http/src/web.rs`, `HttpAssets` |
 | The app runner | `crates/rf-app/src/run.rs` |
 | The WebGPU renderer | `crates/rf-webgpu` (`js.rs`: the calls; `renderer.rs`, `targets.rs`) |
-| The shaders | `shaders/wgsl/ui.vert.wgsl`, `ui.frag.wgsl` |
+| The shaders | `shaders/wgsl/ui.vert.wgsl`, `ui.frag.wgsl` (made from the GLSL by rf-shadergen) |
 | The sprite rasterizer | `crates/rf-render/src/raster.rs` |
 | The loader | `web/renderfi.js`, `web/index.html` |
 
@@ -374,8 +374,10 @@ What no test covers: the rest of the DOM side of `renderfi.js` in a real
 browser (the browser's own events, `navigator.clipboard`, the canvas's
 WebGPU context), and a real screen reader on the copy. It needs a browser.
 
-`cargo test -p rf-d3d12 --test shader_sync` checks that the WGSL shaders
-have the functions and constants of the GLSL ones, with the same
+The WGSL shaders are made from the GLSL ones by rf-shadergen
+(`cargo run -p rf-shadergen`; `cargo test -p rf-shadergen` fails when they
+are not current). `cargo test -p rf-d3d12 --test shader_sync` checks that
+they have the functions and constants of the GLSL ones, with the same
 TRANSFORMS and EFFECTS parts. The scripts skip, with
 a note, on a machine without the target, Node or Deno.
 

@@ -9,29 +9,29 @@ box.copies 220 113 1060x402 o1.00
             box.widget-state 251 195 160x44 o1.00
               text.label 251 195 160x14 o1.00
               select.try 251 217 160x22 o1.00
-                select-text. 260 220 128x17 o1.00
-                svg.select-arrow 392 221 14x14 o1.00
+                select-text. 260 220 129x17 o1.00
+                svg.select-arrow 393 222 13x13 o1.00
                 option. 251 217 0x0 o1.00
                 option. 251 217 0x0 o1.00
                 option. 251 217 0x0 o1.00
             box.widget-state 429 195 160x44 o1.00
               text.label 429 195 160x14 o1.00
               select. 429 217 160x22 o1.00
-                select-text. 438 220 128x17 o1.00
-                svg.select-arrow 570 221 14x14 o1.00
+                select-text. 438 220 129x17 o1.00
+                svg.select-arrow 571 222 13x13 o1.00
                 option. 429 217 0x0 o1.00
                 option. 429 217 0x0 o1.00
             box.widget-state 607 195 160x44 o1.00
               text.label 607 195 160x14 o1.00
               select. 607 217 160x22 o1.00
-                select-text. 616 220 128x17 o1.00
-                svg.select-arrow 748 221 14x14 o1.00
+                select-text. 616 220 129x17 o1.00
+                svg.select-arrow 749 222 13x13 o1.00
                 option. 607 217 0x0 o1.00
             box.widget-state 785 195 160x44 o1.00
               text.label 785 195 160x14 o1.00
               select. 785 217 160x22 o1.00
-                select-text. 794 220 128x17 o1.00
-                svg.select-arrow 926 221 14x14 o1.00
+                select-text. 794 220 129x17 o1.00
+                svg.select-arrow 927 222 13x13 o1.00
                 option. 785 217 0x0 o1.00
                 option. 785 217 0x0 o1.00
         box.widget-card 238 266 1024x92 o1.00

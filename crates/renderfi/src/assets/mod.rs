@@ -528,6 +528,15 @@ pub(crate) struct Assets {
     next_ticket: u64,
     cache: Cache,
     images: HashMap<String, ImageLoad>,
+    /// The load each node waits for (its src then), to find the nodes
+    /// that left a load (`prune_image_loads`).
+    load_of: HashMap<NodeId, String>,
+    /// Grows when an image or an svg gets a new name (it may be one that
+    /// a load waits for).
+    pub(crate) registered: u64,
+    /// The tree's structure version and `registered` when the loads were
+    /// last looked at in full.
+    pruned: Option<(u64, u64)>,
     /// srcs that failed: not tried again (until `set_assets`).
     failed: HashSet<String>,
     /// Image nodes that show `:broken`.
@@ -890,15 +899,19 @@ impl Ui {
     /// assets are in use.
     pub(crate) fn assets_before_update(&mut self) {
         if !self.assets.pending.is_empty() {
+            rf_trace::zone!("assets.arrived");
             self.apply_arrived();
         }
         if !self.assets.images.is_empty() {
+            rf_trace::zone!("assets.prune");
             self.prune_image_loads();
         }
         if !self.assets.broken.is_empty() {
+            rf_trace::zone!("assets.broken");
             self.check_broken();
         }
         if self.assets.watch.is_dirty() {
+            rf_trace::zone!("assets.check");
             self.check_assets();
         }
     }
@@ -992,6 +1005,7 @@ impl Ui {
         if let Some(l) = self.assets.images.get_mut(src) {
             if !l.nodes.contains(&node) {
                 l.nodes.push(node);
+                self.assets.load_of.insert(node, src.to_string());
                 self.set_loading(node, true);
             }
             return false;
@@ -1033,6 +1047,7 @@ impl Ui {
             None => (self.remote_referrer(node).map(|r| crate::sandbox::same_origin_check(&r)), self.assets.max_image_pixels),
         };
         self.assets.images.insert(src.to_string(), ImageLoad { nodes: vec![node], svg, path: path.clone(), max_pixels });
+        self.assets.load_of.insert(node, src.to_string());
         self.set_loading(node, true);
         if !svg && self.assets.is_sync(&path) && doc.is_none() {
             // read and decode on a worker, at the size and in the order the
@@ -1113,7 +1128,32 @@ impl Ui {
 
     /// Drop loads whose nodes went away or show something else now; cancel
     /// requests nobody wants. Runs only while images load.
+    /// End the loads whose nodes all went (destroyed, or another src) and
+    /// the ones whose image got registered meanwhile. Each frame, so it
+    /// costs little: only when nodes were destroyed or images registered
+    /// does it look at every load (a gallery of thousands of pictures
+    /// waits for most of them); else only at the nodes that changed.
     fn prune_image_loads(&mut self) {
+        let key = (self.ctx.structure_version(), self.assets.registered);
+        if self.assets.pruned == Some(key) {
+            let mut dead = Vec::new();
+            for &n in self.ctx.tree().changed() {
+                let Some(old) = self.assets.load_of.get(&n) else { continue };
+                if self.ctx.get_set(n, atoms::SRC).and_then(Value::as_str) == Some(old.as_str()) {
+                    continue;
+                }
+                let old = self.assets.load_of.remove(&n).unwrap_or_default();
+                if let Some(l) = self.assets.images.get_mut(&old) {
+                    l.nodes.retain(|&m| m != n);
+                    if l.nodes.is_empty() {
+                        dead.push(old);
+                    }
+                }
+            }
+            self.end_image_loads(dead);
+            return;
+        }
+        self.assets.pruned = Some(key);
         let mut dead = Vec::new();
         for (src, l) in self.assets.images.iter_mut() {
             let ctx = &self.ctx;
@@ -1123,6 +1163,13 @@ impl Ui {
                 dead.push(src.clone());
             }
         }
+        let images = &self.assets.images;
+        self.assets.load_of.retain(|n, src| images.get(src).is_some_and(|l| l.nodes.contains(n)));
+        self.end_image_loads(dead);
+    }
+
+    /// Stop the loads of `dead`: their nodes are no longer `:loading`.
+    fn end_image_loads(&mut self, dead: Vec<String>) {
         for src in dead {
             let Some(l) = self.assets.images.remove(&src) else { continue };
             for n in l.nodes {
