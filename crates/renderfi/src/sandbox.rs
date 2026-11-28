@@ -646,6 +646,15 @@ impl Ui {
         self.sandbox.docs.get(&c).map(|d| d.policy.capabilities.as_slice())
     }
 
+    /// For script hosts and network code (rf-net): the check that a
+    /// request made for `node` must pass, from the `OriginPolicy` of the
+    /// sandboxed document it is in. It sees every URL (the redirects too)
+    /// and every address. None: the node is the app's own.
+    pub fn network_check(&self, node: NodeId) -> Option<FetchCheck> {
+        let c = self.document_of(node)?;
+        self.document_fetch_check(c, RefKind::Image)
+    }
+
     /// The node with this `id` inside the document of `container`.
     /// (`Ui::find` never returns a node of a document.)
     pub fn find_in_document(&self, container: NodeId, id: &str) -> Option<NodeId> {

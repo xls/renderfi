@@ -1,0 +1,16 @@
+[package]
+name = "net-demo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A small REST client on rf-net: a list from a JSON API, a detail view, a form that posts, and a live WebSocket feed, against a local test server it starts itself"
+publish = false
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }
+rf-net = { path = "../../crates/rf-net" }
+rf-util = { path = "../../crates/rf-util" }
+# the local test server (shared with rf-net's tests) encodes gzip bodies
+rf-image = { path = "../../crates/rf-image", default-features = false }

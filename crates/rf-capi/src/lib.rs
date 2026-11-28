@@ -26,6 +26,11 @@ mod dock;
 mod kit;
 pub mod generated;
 mod lifecycle;
+#[cfg(feature = "net")]
+mod net;
+#[cfg(not(feature = "net"))]
+#[path = "no_net.rs"]
+mod net;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(not(feature = "lsp"))]
@@ -481,6 +486,8 @@ fn after_update(c: &CContext, ui: &mut Ui) -> bool {
     // actions made by the update (on-load / on-error of asset files)
     queue.extend(ui.take_actions());
     owner::plugins(c).fire_timers(ui.now(), queue);
+    // finished requests and socket messages (rf-net)
+    net::update(c as *const CContext as RfContext, ui, queue);
     lifecycle::deliver(c, ui);
     changed
 }
@@ -566,6 +573,7 @@ pub unsafe extern "C" fn rfDestroyContext(context: RfContext) {
         app::context_destroyed(c); // its window closes
         lifecycle::deliver_all(c, unsafe { c.ui() }); // hosts drop what they keep for the nodes
         lsp::forget(context);
+        net::forget(context);
         let p = context as *mut CContext;
         unsafe {
             (*p).magic = 0;
@@ -823,6 +831,7 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
         "drop-leave" => RF_ACTION_DROP_LEAVE,
         "drop" => RF_ACTION_DROP,
         "timer" => RF_ACTION_TIMER,
+        "net" => RF_ACTION_NET,
         _ => RF_ACTION_EMIT,
     }
 }
@@ -2228,6 +2237,7 @@ fn features() -> RfFeatureFlags {
         (cfg!(feature = "widgets"), RF_FEATURE_WIDGETS_BIT),
         (cfg!(feature = "code-editor"), RF_FEATURE_CODE_EDITOR_BIT),
         (cfg!(feature = "lsp"), RF_FEATURE_LANGUAGE_SERVER_BIT),
+        (cfg!(feature = "net"), RF_FEATURE_NET_BIT),
         (cfg!(feature = "tools"), RF_FEATURE_TOOLS_BIT),
         // (these gate functions of the library, so its own features count)
         (cfg!(feature = "accessibility"), RF_FEATURE_ACCESSIBILITY_BIT),
@@ -2297,6 +2307,11 @@ pub use code::*;
 pub use grid::*;
 #[cfg(feature = "widgets")]
 pub use tree::*;
+#[cfg(feature = "net")]
+pub use net::{
+    rfFetch, rfFetchCancel, rfFetchGetBody, rfFetchGetData, rfFetchGetHeader, rfFetchGetState, rfFetchRelease, rfSocketClose, rfSocketGetData, rfSocketGetState, rfSocketNextEvent, rfSocketOpen, rfSocketPing,
+    rfSocketRelease, rfSocketSend, rfStorageClear, rfStorageGetCount, rfStorageGetItem, rfStorageGetKey, rfStorageOpen, rfStorageRemoveItem, rfStorageSetItem,
+};
 #[cfg(feature = "lsp")]
 pub use lsp::{rfCodeEditorGetLanguageServerStatus, rfCodeEditorStartLanguageServer, rfCodeEditorStopLanguageServer, rfLanguageServerConfigure, rfLanguageServerSetWakeCallback};
 pub use native::*;

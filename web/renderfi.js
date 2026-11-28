@@ -14,9 +14,10 @@
 //   </script>
 //
 // The names: the program imports `env.rf_*` (Rust asks the page) and
-// exports `rf_web_*` and `rf_http_*` (the page tells Rust). The Rust side is
-// crates/rf-platform/src/backend/web, crates/rf-webgpu/src/js.rs,
-// crates/rf-http/src/web.rs and crates/rf-util/src/time.rs.
+// exports `rf_web_*`, `rf_http_*` and `rf_net_*` (the page tells Rust). The
+// Rust side is crates/rf-platform/src/backend/web, crates/rf-webgpu/src/js.rs,
+// crates/rf-http/src/web.rs, crates/rf-net/src/web.rs and
+// crates/rf-util/src/time.rs.
 //
 // Two layers, so tests can run a program without a browser:
 // - `instantiate(wasm, host)`: the program with a *host*, an object with
@@ -119,6 +120,9 @@ export async function instantiate(wasm, host) {
         });
     },
 
+    // rf-net (crates/rf-net/src/web.rs): fetch, WebSocket, localStorage
+    ...netImports({ memory, text, give, giveText, exports: () => exports, host }),
+
     // WebGPU (crates/rf-webgpu/src/js.rs)
     rf_gpu_create: (kind, ptr, len) => keep(makers[kind](JSON.parse(text(ptr, len), revive))),
     rf_gpu_destroy: (id) => {
@@ -194,6 +198,129 @@ export async function instantiate(wasm, host) {
     /** Start the program: its `main`. It returns at once; the page's events drive it from here. */
     run() {
       exports.main(0, 0);
+    },
+  };
+}
+
+/**
+ * The imports of rf-net (crates/rf-net/src/web.rs). A host may give its own
+ * `netFetch`, `WebSocket`, `setTimer` and `localStorage` (tests); else the
+ * page's are used. Answers go back through the exports `rf_net_*`.
+ */
+function netImports({ memory, text, give, giveText, exports, host }) {
+  const fetches = new Map();
+  const sockets = new Map();
+  const storage = () => host.localStorage ?? globalThis.localStorage;
+  /** Bytes into the program's memory; nothing for no bytes. */
+  const giveBytes = (bytes) => (bytes.length ? give(bytes) : [0, 0]);
+  /** (pointer, length) of a string into `out` (two u32). */
+  const writeOut = (out, s) => {
+    const [p, n] = giveText(s);
+    new DataView(memory().buffer).setUint32(out, p, true);
+    new DataView(memory().buffer).setUint32(out + 4, n, true);
+    return 1;
+  };
+  const wsEvent = (id, kind, code, bytes) => {
+    const [p, n] = giveBytes(bytes);
+    exports().rf_net_ws_event(id, kind, code, p, n);
+  };
+  const encode = (s) => new TextEncoder().encode(s ?? "");
+  return {
+    rf_net_fetch: (id, sp, sl, bp, bl, hasBody) => {
+      const spec = JSON.parse(text(sp, sl));
+      const body = hasBody ? memory().slice(bp, bp + bl) : undefined;
+      const controller = new AbortController();
+      fetches.set(id, controller);
+      const timer = spec.timeout ? setTimeout(() => controller.abort("timeout"), spec.timeout) : 0;
+      const done = (ok, why) => {
+        clearTimeout(timer);
+        fetches.delete(id);
+        const [p, n] = giveBytes(encode(why));
+        exports().rf_net_fetch_done(id, ok, p, n);
+      };
+      const run = host.netFetch ?? globalThis.fetch;
+      run(spec.url, { method: spec.method, headers: spec.headers, body, redirect: spec.redirect, credentials: spec.credentials, signal: controller.signal })
+        .then(async (r) => {
+          const head = { statusText: r.statusText, url: r.url, redirected: r.redirected, headers: [...r.headers] };
+          const [hp, hl] = giveText(JSON.stringify(head));
+          exports().rf_net_fetch_head(id, r.status, hp, hl);
+          if (r.body?.getReader) {
+            const reader = r.body.getReader();
+            for (;;) {
+              const { done: end, value } = await reader.read();
+              if (end) break;
+              const [p, n] = giveBytes(value);
+              if (n) exports().rf_net_fetch_data(id, p, n);
+            }
+          } else {
+            const [p, n] = giveBytes(new Uint8Array(await r.arrayBuffer()));
+            if (n) exports().rf_net_fetch_data(id, p, n);
+          }
+          done(1, "");
+        })
+        .catch((e) => {
+          const reason = controller.signal.aborted ? (controller.signal.reason === "timeout" ? "timeout" : "abort") : String(e?.message ?? e);
+          done(0, reason);
+        });
+    },
+    rf_net_fetch_abort: (id) => fetches.get(id)?.abort("abort"),
+
+    rf_net_ws_open: (id, up, ul, pp, pl) => {
+      const protocols = text(pp, pl).split(",").filter((p) => p);
+      let ws;
+      try {
+        ws = new (host.WebSocket ?? globalThis.WebSocket)(text(up, ul), protocols);
+      } catch (e) {
+        wsEvent(id, 3, 0, encode(String(e?.message ?? e)));
+        wsEvent(id, 5, 1006, encode(""));
+        return;
+      }
+      ws.binaryType = "arraybuffer";
+      // messages sent while it connects wait here
+      const waiting = [];
+      sockets.set(id, { ws, waiting });
+      ws.onopen = () => {
+        for (const m of waiting) ws.send(m);
+        waiting.length = 0;
+        wsEvent(id, 0, 0, encode(ws.protocol));
+      };
+      ws.onmessage = (m) => (typeof m.data === "string" ? wsEvent(id, 1, 0, encode(m.data)) : wsEvent(id, 2, 0, new Uint8Array(m.data)));
+      ws.onerror = () => wsEvent(id, 3, 0, encode("the WebSocket failed"));
+      ws.onclose = (c) => {
+        sockets.delete(id);
+        wsEvent(id, c.wasClean ? 4 : 5, c.code, encode(c.reason));
+      };
+    },
+    rf_net_ws_send: (id, binary, p, n) => {
+      const s = sockets.get(id);
+      if (!s || s.ws.readyState > 1) return 0;
+      const data = binary ? memory().slice(p, p + n) : text(p, n);
+      if (s.ws.readyState === 0) s.waiting.push(data);
+      else s.ws.send(data);
+      return 1;
+    },
+    rf_net_ws_close: (id, code, p, n) => sockets.get(id)?.ws.close(code, text(p, n)),
+
+    rf_net_timer: (id, ms) => (host.setTimer ?? ((t, f) => setTimeout(f, t)))(ms, () => exports().rf_net_timer_due(id)),
+
+    rf_net_storage_get: (kp, kl, out) => {
+      const v = storage()?.getItem(text(kp, kl));
+      return v == null ? 0 : writeOut(out, v);
+    },
+    rf_net_storage_set: (kp, kl, vp, vl) => {
+      try {
+        storage().setItem(text(kp, kl), text(vp, vl));
+        return 1;
+      } catch {
+        return 0; // full, or no storage
+      }
+    },
+    rf_net_storage_remove: (kp, kl) => storage()?.removeItem(text(kp, kl)),
+    rf_net_storage_clear: () => storage()?.clear(),
+    rf_net_storage_len: () => storage()?.length ?? 0,
+    rf_net_storage_key: (i, out) => {
+      const k = storage()?.key(i);
+      return k == null ? 0 : writeOut(out, k);
     },
   };
 }
