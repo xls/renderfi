@@ -1,0 +1,7 @@
+/* The tooltip is a tooltip node with a text, made by the widgets at the
+   end of the root. --tooltip-delay and --tooltip-gap are read at the
+   widget the pointer rests on, so a part of the app can have its own. */
+.w-tooltip slider { width: 140 }
+.w-tooltip .fast { --tooltip-delay: 100ms; --tooltip-gap: 10 }
+/* every tooltip, while this demo is open */
+tooltip { background-color: #f2c94c; color: #222222; border-radius: 6 }

@@ -1,0 +1,22 @@
+<box class="demo w-check">
+  <text class="hint">Click, or Tab to one and press Space. `checked` is the state; on-change sends an action.</text>
+  <box class="widget-card">
+    <text class="label">checkbox</text>
+    <box class="widget-states">
+      <box class="widget-state"><text class="label">On</text><checkbox class="try" checked>Shadows</checkbox></box>
+      <box class="widget-state"><text class="label">Off</text><checkbox>Reflections</checkbox></box>
+      <box class="widget-state"><text class="label">Mixed (class="mixed")</text><checkbox class="mixed">Some selected</checkbox></box>
+      <box class="widget-state"><text class="label">Disabled</text><checkbox checked disabled>Locked</checkbox></box>
+      <box class="widget-state"><text class="label">Invalid (required)</text><checkbox required validity="user-invalid">I agree to the terms</checkbox></box>
+    </box>
+  </box>
+  <box class="widget-card">
+    <text class="label">toggle</text>
+    <box class="widget-states">
+      <box class="widget-state"><text class="label">On</text><toggle checked>Wi-Fi</toggle></box>
+      <box class="widget-state"><text class="label">Off</text><toggle>Bluetooth</toggle></box>
+      <box class="widget-state"><text class="label">Disabled</text><toggle disabled>Airplane mode</toggle></box>
+      <box class="widget-state"><text class="label">No label</text><toggle checked label="Dark mode"/></box>
+    </box>
+  </box>
+</box>

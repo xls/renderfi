@@ -566,7 +566,7 @@ impl Conn {
             && lock.raw
         {
             lock.moved = true;
-            self.events.push(Event::PointerDelta { window: lock.window, dx, dy });
+            super::push_event(&mut self.events, Event::PointerDelta { window: lock.window, dx, dy });
         }
     }
 
@@ -661,17 +661,17 @@ impl Conn {
                                 && let Some((dx, dy)) = lock.warp.motion(m.x, m.y)
                             {
                                 lock.moved = true;
-                                self.events.push(Event::PointerDelta { window, dx: dx as f32 / s, dy: dy as f32 / s });
+                                super::push_event(&mut self.events, Event::PointerDelta { window, dx: dx as f32 / s, dy: dy as f32 / s });
                             }
                         }
-                        _ => self.events.push(Event::PointerMoved { window, x: m.x as f32 / s, y: m.y as f32 / s }),
+                        _ => super::push_event(&mut self.events, Event::PointerMoved { window, x: m.x as f32 / s, y: m.y as f32 / s }),
                     }
                 }
                 // (the grab of a lock may make crossing events: the pointer
                 // did not really enter or leave)
                 ENTER_NOTIFY if !self.pointer_locked(window) => {
                     let c = ev.crossing;
-                    self.events.push(Event::PointerMoved { window, x: c.x as f32 / s, y: c.y as f32 / s });
+                    super::push_event(&mut self.events, Event::PointerMoved { window, x: c.x as f32 / s, y: c.y as f32 / s });
                 }
                 LEAVE_NOTIFY if !self.pointer_locked(window) => self.events.push(Event::PointerLeft { window }),
                 FOCUS_IN | FOCUS_OUT => {

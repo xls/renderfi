@@ -1,0 +1,14 @@
+/* splitter is a core node: a bar that changes the size of the node its
+   resizes attribute names. A box with overflow: auto scrolls; its bars
+   are drawn by the engine and styled with --scrollbar-* variables. */
+.w-split .panes { flex-direction: row; height: 300; border-radius: 8; border-width: 1; border-color: var(--line);
+                  overflow: hidden; background-color: var(--panel) }
+.w-split .left { flex-direction: column; gap: 6; width: 220; flex-shrink: 0; padding: 10 }
+.w-split .right { flex-direction: column; gap: 6; flex-grow: 1; min-width: 0; padding: 10 }
+.w-split .bar { width: 5; flex-shrink: 0; background-color: var(--line); cursor: ew-resize }
+.w-split .bar:hover { background-color: var(--accent) }
+.w-split .list { flex-direction: column; flex-grow: 1; min-height: 0; overflow: auto; gap: 2;
+                 --scrollbar-size: 6; --scrollbar-hover-size: 10; --scrollbar-color: #8890a080;
+                 --scrollbar-hover-color: var(--accent); --scrollbar-track-color: #8890a020 }
+.w-split .item { padding: 6 8; border-radius: 4; background-color: var(--bg) }
+.w-split .muted-text { color: var(--muted) }

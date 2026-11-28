@@ -271,6 +271,9 @@ impl Ui {
         }
         let mut out = self.input_event(event);
         self.route_component_actions(&mut out); // `@name` actions of components (component.rs)
+        if self.html.is_some() {
+            self.html_actions(&mut out); // links, details, dialogs and forms of the HTML preset (html_forms.rs)
+        }
         self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }
@@ -389,6 +392,9 @@ impl Ui {
                     {
                         // a click: released over the pressed node or one of its children
                         self.bubble(p, atoms::ON_CLICK, "click", (x, y), &mut actions);
+                        if self.html.is_some() {
+                            self.html_label_click(t, &mut actions); // a label works its control (html_forms.rs)
+                        }
                         let now = self.now();
                         let double = self.input.last_click.is_some_and(|(n, at, (lx, ly))| {
                             n == p && now - at <= DOUBLE_CLICK_TIME && (x - lx).hypot(y - ly) <= DRAG_THRESHOLD
@@ -422,6 +428,12 @@ impl Ui {
                 if self.input.clip.env.clipboard && self.edit_command_of(&key, mods) == Some(crate::EditCommand::Copy) && !self.frame.selected.is_empty() =>
             {
                 self.copy_plain_text();
+            }
+            // the HTML preset: Enter clicks a focused button or link, Space a button (html_forms.rs)
+            Input::Key { key, pressed: true, mods } if self.html.is_some() && self.html_activates(&key, mods).is_some() => {
+                if let Some(f) = self.html_activates(&key, mods) {
+                    actions.extend(self.activate(f));
+                }
             }
             Input::Key { key, pressed: true, mods } => {
                 // keys never reach inert nodes; with no focus they go to the focus scope
@@ -675,6 +687,9 @@ impl Ui {
         }
         let mut out = std::mem::take(&mut self.input.pending);
         self.bubble(node, atoms::ON_CLICK, "click", center, &mut out);
+        if self.html.is_some() {
+            self.html_actions(&mut out); // (html_forms.rs)
+        }
         self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }
@@ -725,7 +740,8 @@ impl Ui {
     }
 
     fn is_focusable(&self, n: NodeId) -> bool {
-        let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.style.text.hidden && !l.ignores_pointer && !l.is_span) && self.in_scope(n);
+        // (a piece of text that takes the pointer, a link, can have the focus)
+        let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.style.text.hidden && !l.ignores_pointer) && self.in_scope(n);
         // `focusable` set on the node or by its type wins (false opts out)
         visible
             && match self.ctx.get_set(n, atoms::FOCUSABLE).cloned().or_else(|| self.ctx.type_default(n, atoms::FOCUSABLE)) {

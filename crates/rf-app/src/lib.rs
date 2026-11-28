@@ -77,6 +77,7 @@ mod clipboard;
 #[cfg(feature = "tools")]
 mod fps;
 mod frame_clock;
+mod html_files;
 pub mod render_thread;
 mod run;
 #[cfg(feature = "tools")]
@@ -90,6 +91,7 @@ use tools::fps;
 pub use add_in::{AddIn, Claims, FrameContext, add_in, add_in_names, claim_add_in_event, remove_add_in, with_add_in};
 pub use clipboard::{ClipboardHost, clipboard_actions};
 pub use frame_clock::{FrameClock, FrameStats};
+pub use html_files::{FILE_ACTION, HtmlFiles, accept_patterns, dialog_for};
 pub use run::{App, Flow, run, run_on};
 #[cfg(feature = "tools")]
 pub use rf_inspect;

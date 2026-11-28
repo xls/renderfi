@@ -1,0 +1,44 @@
+/* A skin from nothing: a loud retro look with hard shadows and thick
+   lines. A skin is only CSS: variables, then rules for the parts of each
+   widget (their names are in the skinning guide). Here every rule starts
+   with .retro, so it styles only the right card. */
+.s-custom .top { align-items: flex-start }
+.s-custom .side { width: 280 }
+.s-custom radio-group.across { flex-direction: row; gap: 14 }
+
+/* 1. variables: what the default look and the widgets' code read */
+.s-custom .widget-card.retro { --accent: #ff4f9a; --accent-fg: #111111; --field: #fff6d6; --line: #111111; --fg: #111111;
+         --muted: #5a4a3a; --button: #ffd23f; --button-hover: #ffe27a; --popup: #fff6d6;
+         background-color: #8ae3d0; border-color: #111111; border-width: 3; border-radius: 0;
+         color: #111111; font-family: mono }
+.retro .label { color: #111111; font-weight: bold }
+
+/* 2. buttons: thick lines and a hard shadow that a press takes away */
+.retro button { height: 30; padding: 0 14; border-width: 2; border-color: #111111; border-radius: 0;
+                background-color: var(--button); color: #111111; box-shadow: 3px 3px 0 #111111 }
+.retro button:hover { background-color: var(--button-hover) }
+.retro button:active { box-shadow: 0 0 0 #111111; transform: translate(3px, 3px) }
+.retro button.primary { background-color: var(--accent) }
+.retro button:focus-visible { border-color: #3a3aff }
+
+/* 3. the parts of each widget */
+.retro check-box { width: 18; height: 18; border-width: 2; border-color: #111111; border-radius: 0; background-color: #ffffff }
+.retro checkbox:checked check-box { background-color: var(--accent) }
+.retro .check-mark { color: #111111 }
+.retro toggle toggle-track { width: 40; height: 20; border-width: 2; border-color: #111111; border-radius: 0; background-color: #ffffff }
+.retro toggle toggle-knob { width: 20; height: 20; border-radius: 0; background-color: #111111 }
+.retro toggle:checked toggle-track { background-color: var(--accent) }
+.retro toggle:checked toggle-knob { left: 20 }
+.retro radio-circle { border-width: 2; border-color: #111111; background-color: #ffffff }
+.retro radio-dot { background-color: #111111 }
+.retro slider { height: 22 }
+.retro slider-track { height: 8; border-width: 2; border-color: #111111; border-radius: 0; background-color: #ffffff }
+.retro slider-fill { border-radius: 0; background-color: var(--accent) }
+.retro slider-thumb { width: 14; border-width: 2; border-color: #111111; border-radius: 0; background-color: var(--button) }
+.retro slider-rail { right: 14 }
+.retro progress { height: 14; border-width: 2; border-color: #111111; border-radius: 0; background-color: #ffffff }
+.retro progress-fill { border-radius: 0; background-color: var(--accent) }
+.retro select, .retro input { height: 30; border-width: 2; border-color: #111111; border-radius: 0;
+                              background-color: var(--field); color: #111111; box-shadow: 3px 3px 0 #111111 }
+.retro segmented { border-width: 2; border-color: #111111; border-radius: 0; background-color: #ffffff }
+.retro segmented-thumb { border-radius: 0; background-color: var(--button) }

@@ -240,8 +240,16 @@ impl Game {
         }
     }
 
-    /// A key went down. False: quit.
-    pub fn key(&mut self, key: &Key) -> bool {
+    /// A key went down (`repeat`: the system repeats a held key). False:
+    /// quit. A held key repeats only where that helps (moving in the
+    /// menus, firing): Escape, Tab, I and Enter open, close or choose once
+    /// per press. Else a held Escape would pause and resume many times a
+    /// second, and the game would look as if it did not take the key.
+    pub fn key(&mut self, key: &Key, repeat: bool) -> bool {
+        let toggles = matches!(key, Key::Escape | Key::Tab | Key::Enter | Key::Char('i' | 'q' | 'e' | 'r')) || (self.paused && *key == Key::Space);
+        if repeat && toggles {
+            return true;
+        }
         if self.paused {
             match key {
                 Key::Escape => self.paused = false,
@@ -284,5 +292,29 @@ impl Game {
             _ => {}
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_key_toggles_once() {
+        let mut game = Game::new();
+        assert!(game.key(&Key::Escape, false));
+        for _ in 0..7 {
+            game.key(&Key::Escape, true);
+        }
+        assert!(game.paused);
+        // moving in the menu repeats
+        for _ in 0..3 {
+            game.key(&Key::Down, true);
+        }
+        assert_eq!(game.menu, 3);
+        game.key(&Key::Escape, false);
+        game.key(&Key::Tab, false);
+        game.key(&Key::Tab, true);
+        assert!(!game.paused && game.inventory);
     }
 }

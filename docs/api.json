@@ -2897,7 +2897,9 @@
       {"name": "pattern", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: the whole text must match this pattern (a small regex subset, see the guide)."},
       {"name": "min", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: the text must be a number, at least this one. Empty: no limit."},
       {"name": "max", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: the text must be a number, at most this one. Empty: no limit."},
-      {"name": "validate", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: names of validators the app registered, separated by spaces."}
+      {"name": "validate", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: names of validators the app registered, separated by spaces."},
+      {"name": "readonly", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "", "doc": "The text can be selected and copied but not changed by the user (typing, pasting, cutting, undo). Code can still set it."},
+      {"name": "step", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: a number field's text must be min (or 0) plus a whole number of steps. Empty or any: no step."}
     ], "events": [
       {"name": "change", "handler": "on-change", "payload": "none", "doc": "The text was edited (read it with rfGetText)."},
       {"name": "submit", "handler": "on-submit", "payload": "none", "doc": "Enter was pressed (Ctrl+Enter in a textarea)."}

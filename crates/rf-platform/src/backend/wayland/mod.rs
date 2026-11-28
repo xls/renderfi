@@ -100,7 +100,10 @@
 
 mod acks;
 mod data_device;
+#[cfg(test)]
+mod fake_compositor;
 mod ffi;
+mod io_log;
 mod keyboard;
 mod protocol;
 mod transfer;
@@ -118,6 +121,7 @@ use std::time::Duration;
 use self::acks::Acks;
 use self::data_device::{DragOut, DropIn, Offer, Proto, Source};
 use self::ffi::*;
+use self::io_log::IoLog;
 use self::keyboard::Keyboard;
 use self::protocol as p;
 use self::transfer::{Step, Transfer};
@@ -792,6 +796,8 @@ struct Conn {
     transfers: Vec<Transfer>,
     /// Reused for every `poll`.
     poll_set: Vec<PollFd>,
+    /// `RF_PLATFORM_LOG`: how the socket is read (see `io_log.rs`).
+    io: IoLog,
     ime: TextInput,
     /// The connection broke. Nothing works any more, but nothing crashes.
     dead: bool,
@@ -976,8 +982,14 @@ impl Conn {
             let flushed = unsafe { (self.wl.wl_display_flush)(self.display) };
             if flushed < 0 {
                 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock {
-                    // The socket is full. Wait until it can take more.
+                    // The socket is full: the compositor has not read our
+                    // requests yet. Wait until it can take more, and read
+                    // meanwhile (POLLIN stays on): a compositor that waits
+                    // for us to read its events before it reads ours must
+                    // not wait for ever. libwayland keeps the requests that
+                    // did not fit and sends them with the next flush.
                     display.events |= POLLOUT;
+                    self.io.full();
                 } else {
                     // SAFETY: matches the prepare_read above.
                     unsafe { (self.wl.wl_display_cancel_read)(self.display) };
@@ -1004,6 +1016,7 @@ impl Conn {
                     if (self.wl.wl_display_read_events)(self.display) < 0 {
                         self.connection_lost();
                     }
+                    self.io.read(Instant::now());
                 } else {
                     (self.wl.wl_display_cancel_read)(self.display);
                     if display & (POLLERR | POLLHUP) != 0 {
@@ -1255,7 +1268,7 @@ impl Conn {
                 if let (p::zwp_relative_pointer_v1::EV_RELATIVE_MOTION, [_, _, _, _, Arg::Fixed(dx), Arg::Fixed(dy)]) = (raw.opcode, raw.args.as_slice())
                     && let Some(lock) = self.lock.as_ref().filter(|l| l.active && l.relative == raw.proxy)
                 {
-                    self.events.push(Event::PointerDelta { window: lock.window, dx: *dx, dy: *dy });
+                    super::push_event(&mut self.events, Event::PointerDelta { window: lock.window, dx: *dx, dy: *dy });
                 }
             }
         }
@@ -1671,7 +1684,7 @@ impl Conn {
                 self.pointer_focus = self.win_by(|w| w.surface, *surface).map(|i| self.windows[i].id);
                 if let Some(window) = self.pointer_focus {
                     self.apply_cursor(window);
-                    self.events.push(Event::PointerMoved { window, x: *x, y: *y });
+                    super::push_event(&mut self.events, Event::PointerMoved { window, x: *x, y: *y });
                 }
             }
             (ev::EV_LEAVE, _) => {
@@ -1684,7 +1697,7 @@ impl Conn {
             (ev::EV_MOTION, [Arg::Uint(_time), Arg::Fixed(x), Arg::Fixed(y)]) => {
                 self.pointer_pos = (*x, *y);
                 if let Some(window) = self.pointer_focus {
-                    self.events.push(Event::PointerMoved { window, x: *x, y: *y });
+                    super::push_event(&mut self.events, Event::PointerMoved { window, x: *x, y: *y });
                 }
             }
             (ev::EV_BUTTON, [Arg::Uint(serial), Arg::Uint(_time), Arg::Uint(button), Arg::Uint(state)]) => {
@@ -2690,6 +2703,18 @@ pub struct WaylandBackend {
 
 impl WaylandBackend {
     pub fn connect() -> Result<WaylandBackend, Error> {
+        WaylandBackend::connect_to(None)
+    }
+
+    /// Connects over `socket` (one end of a socket pair) instead of the
+    /// compositor of `WAYLAND_DISPLAY`: for the tests with a fake
+    /// compositor (`fake_compositor.rs`).
+    #[cfg(test)]
+    fn connect_fd(socket: OwnedFd) -> Result<WaylandBackend, Error> {
+        WaylandBackend::connect_to(Some(socket))
+    }
+
+    fn connect_to(socket: Option<OwnedFd>) -> Result<WaylandBackend, Error> {
         let wl = WaylandLib::load(&["libwayland-client.so.0", "libwayland-client.so"])?;
         let xkb = Keyboard::new()?;
         let table = |name: &CStr| wl.lib.symbol(name).map(|p| p as *const wl_interface);
@@ -2711,8 +2736,14 @@ impl WaylandBackend {
             region: table(c"wl_region_interface")?,
         };
         let wake = WakeFd::new()?;
-        // SAFETY: null means "use WAYLAND_DISPLAY / WAYLAND_SOCKET".
-        let display = unsafe { (wl.wl_display_connect)(ptr::null()) };
+        // SAFETY: null means "use WAYLAND_DISPLAY / WAYLAND_SOCKET". A
+        // socket's fd belongs to libwayland from here on.
+        let display = unsafe {
+            match socket {
+                None => (wl.wl_display_connect)(ptr::null()),
+                Some(fd) => (wl.wl_display_connect_to_fd)(std::os::fd::IntoRawFd::into_raw_fd(fd)),
+            }
+        };
         if display.is_null() {
             let name = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
             return Err(Error(format!(
@@ -2775,6 +2806,7 @@ impl WaylandBackend {
             drag_out: None,
             transfers: Vec::new(),
             poll_set: Vec::new(),
+            io: IoLog::default(),
             ime: TextInput::default(),
             dead: false,
             wake: wake.clone(),
@@ -2842,10 +2874,17 @@ impl BackendImpl for WaylandBackend {
             let now = Instant::now();
             conn.fire_repeat(now);
             conn.fire_frame_timers(now);
-            if !conn.events.is_empty() || woken {
+            // Events wait (made by the app with `inject`, by a timer, or
+            // read earlier): the socket is still read once, without
+            // waiting, before they go. Else an app that always has events
+            // would never read it, and the compositor's queue to us would
+            // fill up: no frame callbacks, no answer to its pings, input
+            // that stays in the socket.
+            let ready = !conn.events.is_empty() || woken;
+            if ready && polled {
                 break;
             }
-            let mut wait = deadline.map(|d| d.saturating_duration_since(now));
+            let mut wait = if ready { Some(Duration::ZERO) } else { deadline.map(|d| d.saturating_duration_since(now)) };
             if polled && wait.is_some_and(|w| w.is_zero()) {
                 break;
             }
@@ -2855,10 +2894,16 @@ impl BackendImpl for WaylandBackend {
                 let until = until.saturating_duration_since(now);
                 wait = Some(wait.map_or(until, |w| w.min(until)));
             }
-            woken = conn.poll(wait);
+            woken |= conn.poll(wait);
             polled = true;
         }
-        std::mem::take(&mut conn.events)
+        let events = std::mem::take(&mut conn.events);
+        if super::log_enabled()
+            && let Some(line) = conn.io.turn(events.len(), Instant::now())
+        {
+            trace!("{line}");
+        }
+        events
     }
 
     fn inject(&mut self, event: Event) {

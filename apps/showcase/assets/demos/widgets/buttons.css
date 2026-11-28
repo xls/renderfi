@@ -1,0 +1,13 @@
+/* The button: a clickable box. The skin gives it its look (try the skin
+   switch); a class of your own adds a variant. :hover, :active,
+   :focus-visible, :disabled and :checked (in a group) are its states. */
+.w-buttons button > svg { width: 14; height: 14 }
+.w-buttons button.icon { width: 30; padding: 0; justify-content: center }
+
+/* your own variants */
+.w-buttons button.danger { background-color: var(--danger, #e5534b); color: #ffffff; border-color: transparent }
+.w-buttons button.danger:hover { background-color: #f06a62 }
+.w-buttons button.pill { border-radius: 14; padding: 0 18 }
+.w-buttons button.link { background-color: transparent; border-color: transparent; box-shadow: none;
+                         color: var(--accent); text-decoration: underline }
+.w-buttons button.link:hover { color: var(--fg) }

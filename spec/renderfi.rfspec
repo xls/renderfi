@@ -3431,6 +3431,8 @@ type input : text "A single-line text field. The typed text is its text property
   prop min string "" flags= "Form validation: the text must be a number, at least this one. Empty: no limit."
   prop max string "" flags= "Form validation: the text must be a number, at most this one. Empty: no limit."
   prop validate string "" flags= "Form validation: names of validators the app registered, separated by spaces."
+  prop readonly bool false flags= "The text can be selected and copied but not changed by the user (typing, pasting, cutting, undo). Code can still set it."
+  prop step string "" flags= "Form validation: a number field's text must be min (or 0) plus a whole number of steps. Empty or any: no step."
   event change handler=on-change "The text was edited (read it with rfGetText)."
   event submit handler=on-submit "Enter was pressed (Ctrl+Enter in a textarea)."
 end

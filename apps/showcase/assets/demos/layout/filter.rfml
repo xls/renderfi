@@ -1,5 +1,5 @@
 <box class="demo l-filter">
-  <text class="hint">Pick a colour: the other cards fade out, then the rest glide to their new places.</text>
+  <text class="hint">Pick a colour: the other cards fade out where they are while the rest glide to their new places. Click quickly: they turn around where they are.</text>
   <box class="chips">
     <button class="chip on" on-click="pick"><text>All</text></button>
     <button class="chip r try" on-click="pick"><text>Red</text></button>

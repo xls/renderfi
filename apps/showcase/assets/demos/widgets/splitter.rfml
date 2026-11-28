@@ -1,0 +1,20 @@
+<box class="demo w-split">
+  <text class="hint">Drag the bar between the two panes. Scroll the list: its bar grows under the pointer (the --scrollbar-* variables).</text>
+  <box class="panes">
+    <box id="split-left" class="left">
+      <text class="label">overflow: auto</text>
+      <box class="list try">
+        <text class="item">Row 1</text><text class="item">Row 2</text><text class="item">Row 3</text>
+        <text class="item">Row 4</text><text class="item">Row 5</text><text class="item">Row 6</text>
+        <text class="item">Row 7</text><text class="item">Row 8</text><text class="item">Row 9</text>
+        <text class="item">Row 10</text><text class="item">Row 11</text><text class="item">Row 12</text>
+        <text class="item">Row 13</text><text class="item">Row 14</text><text class="item">Row 15</text>
+      </box>
+    </box>
+    <splitter class="bar" resizes="split-left"/>
+    <box class="right">
+      <text class="label">The other pane</text>
+      <text class="muted-text">The splitter changes the width of the node whose id it names (resizes="split-left"). axis="vertical" changes a height.</text>
+    </box>
+  </box>
+</box>

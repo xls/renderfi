@@ -1,0 +1,17 @@
+<box class="demo w-charts">
+  <text class="hint">Simple data can come from markup (data and categories). The wheel zooms a line chart, a drag pans it, a click on a legend entry hides a series.</text>
+  <box class="grid">
+    <box class="widget-card"><text class="label">kind="line"</text>
+      <chart class="try" kind="line" data="CPU: 0.2 0.5 0.4 0.7 0.6 0.8 0.5; GPU: 0.1 0.2 0.6 0.5 0.3 0.4 0.7"/></box>
+    <box class="widget-card"><text class="label">kind="bar"</text>
+      <chart kind="bar" data="2025: 3 5 2 8; 2026: 4 6 3 9" categories="Q1, Q2, Q3, Q4"/></box>
+    <box class="widget-card"><text class="label">kind="area"</text>
+      <chart kind="area" data="Visits: 12 19 14 22 17 25 21 30"/></box>
+    <box class="widget-card"><text class="label">kind="donut"</text>
+      <chart kind="donut" data="Time: 5.2 3.1 1.4 0.8" categories="Layout, Paint, Text, Input"/></box>
+  </box>
+  <box class="row">
+    <text class="label">kind="sparkline"</text>
+    <chart class="spark" kind="sparkline" data="Load: 3 4 2 6 5 7 4 8 6 9"/>
+  </box>
+</box>

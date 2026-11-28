@@ -48,14 +48,13 @@ pub fn button_needs_widgets() {
 
 ### unknown attribute
 
-Attribute names are property names. There is no `data-*`, `hidden`, `tabindex`, `href` or `onclick`. Use `display: none`, `focusable`, and `on-click="action.name"`.
+Attribute names are property names. There is no `hidden`, `tabindex`, `href` or `onclick` (the HTML preset maps the first three: see [porting from the web](porting-from-the-web.md#attributes)). Use `display: none`, `focusable`, and `on-click="action.name"`. `data-*` and `aria-*` attributes are free: any node keeps them.
 
 ```html bad
 <box data-id="7" hidden onclick="save()"/>
 ```
 
 ```text
-1:6: unknown attribute 'data-id'
 1:18: unknown attribute 'hidden'
 1:25: unknown attribute 'onclick'; did you mean 'on-click'?
 ```
@@ -285,6 +284,8 @@ The built-in fonts cover Latin, Greek and Cyrillic. Everything else comes from t
 | letters are typed twice, or shortcuts type text | send `Text` only to a text field (`ui.editing().is_some()`), and shortcuts as `Key` only when no field is edited |
 | a click does not focus | only nodes with `on-click`, `on-key`, `focusable`, or inputs take focus |
 | a hidden dialog closes things | a node with `on-dismiss` gets an action for every outside press even when hidden. Create it when it opens, destroy it when it closes |
+| a window stops taking keys and the mouse, or the system says the app does not respond (Linux) | the loop did not read its connection to the window system: it stopped calling `wait_events`, or a call in the turn blocks. Run with `RF_PLATFORM_LOG=1` and see the part "When a window stops taking input" of [Linux](../platforms/linux.md) |
+| Escape or Tab opens and closes a menu many times when held | the system repeats a held key (`Event::Key { repeat: true }`); ignore repeats for keys that open or close something |
 
 ## Errors in code
 

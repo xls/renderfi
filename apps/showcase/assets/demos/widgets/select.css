@@ -1,0 +1,8 @@
+/* select: select-text and .select-arrow; its list is a popup with
+   popup-item rows. combo-box: combo-input and combo-arrow. */
+.w-select select, .w-select combo-box { width: 160 }
+.w-select select:user-invalid { border-color: var(--danger, #e5534b) }
+.w-select select:user-invalid select-text { color: var(--danger, #e5534b) }
+/* the open list: rows of the popup. A popup lies at the end of the root,
+   not in the demo, so this rule has no .w-select in front. */
+popup-item.highlight { border-radius: 4 }

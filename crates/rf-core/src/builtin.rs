@@ -474,6 +474,8 @@ pub const ATOMS: &[&str] = &[
     "min",
     "max",
     "validate",
+    "readonly",
+    "step",
     "change",
     "submit",
     "textarea",
@@ -968,28 +970,30 @@ pub mod atoms {
     pub const MIN: Atom = Atom(465);
     pub const MAX: Atom = Atom(466);
     pub const VALIDATE: Atom = Atom(467);
-    pub const CHANGE: Atom = Atom(468);
-    pub const SUBMIT: Atom = Atom(469);
-    pub const TEXTAREA: Atom = Atom(470);
-    pub const TAB_INSERTS: Atom = Atom(471);
-    pub const RESIZES: Atom = Atom(472);
-    pub const AXIS: Atom = Atom(473);
-    pub const HORIZONTAL: Atom = Atom(474);
-    pub const VERTICAL: Atom = Atom(475);
-    pub const INVERT: Atom = Atom(476);
-    pub const SPAN: Atom = Atom(477);
-    pub const B: Atom = Atom(478);
-    pub const CODE: Atom = Atom(479);
-    pub const I: Atom = Atom(480);
-    pub const REPEAT: Atom = Atom(481);
-    pub const ROW_HEIGHT: Atom = Atom(482);
-    pub const FIT: Atom = Atom(483);
-    pub const COVER: Atom = Atom(484);
-    pub const FILL: Atom = Atom(485);
-    pub const PLAYING: Atom = Atom(486);
-    pub const INCLUDE: Atom = Atom(487);
-    pub const CANVAS: Atom = Atom(488);
-    pub const CURRENTCOLOR: Atom = Atom(489);
+    pub const READONLY: Atom = Atom(468);
+    pub const STEP: Atom = Atom(469);
+    pub const CHANGE: Atom = Atom(470);
+    pub const SUBMIT: Atom = Atom(471);
+    pub const TEXTAREA: Atom = Atom(472);
+    pub const TAB_INSERTS: Atom = Atom(473);
+    pub const RESIZES: Atom = Atom(474);
+    pub const AXIS: Atom = Atom(475);
+    pub const HORIZONTAL: Atom = Atom(476);
+    pub const VERTICAL: Atom = Atom(477);
+    pub const INVERT: Atom = Atom(478);
+    pub const SPAN: Atom = Atom(479);
+    pub const B: Atom = Atom(480);
+    pub const CODE: Atom = Atom(481);
+    pub const I: Atom = Atom(482);
+    pub const REPEAT: Atom = Atom(483);
+    pub const ROW_HEIGHT: Atom = Atom(484);
+    pub const FIT: Atom = Atom(485);
+    pub const COVER: Atom = Atom(486);
+    pub const FILL: Atom = Atom(487);
+    pub const PLAYING: Atom = Atom(488);
+    pub const INCLUDE: Atom = Atom(489);
+    pub const CANVAS: Atom = Atom(490);
+    pub const CURRENTCOLOR: Atom = Atom(491);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -1292,6 +1296,8 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "min", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the text must be a number, at least this one. Empty: no limit." },
             BuiltinProp { name: "max", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the text must be a number, at most this one. Empty: no limit." },
             BuiltinProp { name: "validate", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: names of validators the app registered, separated by spaces." },
+            BuiltinProp { name: "readonly", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "The text can be selected and copied but not changed by the user (typing, pasting, cutting, undo). Code can still set it." },
+            BuiltinProp { name: "step", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: a number field's text must be min (or 0) plus a whole number of steps. Empty or any: no step." },
         ],
         events: &[
             BuiltinEvent { name: "change", handler: "on-change", payload: None, doc: "The text was edited (read it with rfGetText)." },

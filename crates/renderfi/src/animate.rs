@@ -1840,7 +1840,14 @@ pub(crate) fn layout_glide(specs: &[Transition]) -> Option<GlideSpec> {
 ///   does not glide: there is nothing to see at the old place.
 /// - A move during a glide starts a new glide from where the node is
 ///   drawn now, with no second delay.
-/// - With reduced motion (`Ui::set_reduced_motion`) nodes jump.
+/// - A node that leaves the flow (it becomes `position: absolute` or
+///   `fixed`) stays drawn where it was, while the others glide into its
+///   space: an item that a filter takes away fades out in place. It stays
+///   there until it comes back into the flow. Then it glides from there to
+///   its new place if it left less than its glide time ago (a quick change
+///   back), else it appears at its new place.
+/// - With reduced motion (`Ui::set_reduced_motion`) nodes jump (a node
+///   that leaves the flow still stays where it was: that is no motion).
 ///
 /// Only nodes with a `layout` transition are in the maps: for all other
 /// nodes this costs one check of an empty map.
@@ -1851,6 +1858,17 @@ pub(crate) struct Glides {
     nodes: FastMap<NodeId, (GlideSpec, Option<[f32; 4]>)>,
     /// The glides that run now.
     runs: FastMap<NodeId, Glide>,
+    /// The nodes out of the flow that stay where they were drawn.
+    pins: FastMap<NodeId, Pin>,
+}
+
+/// A node that left the flow: where it stays, and since when.
+struct Pin {
+    /// Its place in the parent, as drawn when it left.
+    at: (f32, f32),
+    since: f64,
+    /// How far it is drawn from its place in the layout now.
+    offset: (f32, f32),
 }
 
 /// One running glide.
@@ -1890,17 +1908,48 @@ impl Glides {
                 self.nodes.entry(node).and_modify(|n| n.0 = spec).or_insert((spec, None));
                 false
             }
-            None if !self.nodes.is_empty() => self.nodes.remove(&node).is_some() && self.runs.remove(&node).is_some(),
+            None if !self.nodes.is_empty() => {
+                let pinned = self.pins.remove(&node).is_some();
+                (self.nodes.remove(&node).is_some() && self.runs.remove(&node).is_some()) || pinned
+            }
             None => false,
         }
     }
 
     /// The layout gave `node` the box `local` in its parent (x, y, width,
-    /// height). True when the node's drawing changed: a glide started or
-    /// stopped.
-    pub fn moved(&mut self, node: NodeId, local: [f32; 4], now: f64, reduced: bool) -> bool {
+    /// height); `flow`: it is in the flow (not `position: absolute` or
+    /// `fixed`). True when the node's drawing changed: a glide started or
+    /// stopped, or it stays where it was while its layout box moved.
+    pub fn moved(&mut self, node: NodeId, local: [f32; 4], flow: bool, now: f64, reduced: bool) -> bool {
         let Some((spec, last)) = self.nodes.get_mut(&node) else { return false };
         let Some(last) = last.replace(local) else { return false };
+        if !flow {
+            // out of the flow: it stays where it is drawn now
+            let pin = match self.pins.get_mut(&node) {
+                Some(pin) => pin,
+                None => {
+                    let shown = self.runs.remove(&node).map_or((0.0, 0.0), |g| g.at(now).0);
+                    self.pins.entry(node).or_insert(Pin { at: (last[0] + shown.0, last[1] + shown.1), since: now, offset: (0.0, 0.0) })
+                }
+            };
+            let offset = (pin.at.0 - local[0], pin.at.1 - local[1]);
+            let changed = offset != pin.offset;
+            pin.offset = offset;
+            return changed;
+        }
+        if let Some(pin) = self.pins.remove(&node) {
+            // back in the flow: from where it stayed, when it left a moment
+            // ago; else it appears at its place
+            self.runs.remove(&node);
+            if reduced || now - pin.since > spec.delay + spec.duration {
+                return pin.offset != (0.0, 0.0);
+            }
+            let from = (pin.at.0 - local[0], pin.at.1 - local[1]);
+            if from != (0.0, 0.0) {
+                self.runs.insert(node, Glide { from, start: now - spec.delay, spec: *spec, now: from });
+            }
+            return true;
+        }
         if (last[0], last[1]) == (local[0], local[1]) {
             return false;
         }
@@ -1935,10 +1984,13 @@ impl Glides {
     }
 
     /// How far `node` is drawn from its place in the layout (None: it
-    /// does not glide now).
+    /// does not glide now and stays nowhere else).
     #[inline]
     pub fn offset(&self, node: NodeId) -> Option<(f32, f32)> {
-        if self.runs.is_empty() { None } else { self.runs.get(&node).map(|g| g.now) }
+        if self.runs.is_empty() && self.pins.is_empty() {
+            return None;
+        }
+        self.runs.get(&node).map(|g| g.now).or_else(|| self.pins.get(&node).map(|p| p.offset).filter(|o| *o != (0.0, 0.0)))
     }
 
     /// `node` has no place any more: when it gets one again it does not
@@ -1947,6 +1999,7 @@ impl Glides {
         if let Some(n) = self.nodes.get_mut(&node) {
             n.1 = None;
             self.runs.remove(&node);
+            self.pins.remove(&node);
         }
     }
 
@@ -1955,12 +2008,14 @@ impl Glides {
         if !self.nodes.is_empty() {
             self.nodes.remove(&node);
             self.runs.remove(&node);
+            self.pins.remove(&node);
         }
     }
 
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.runs.clear();
+        self.pins.clear();
     }
 }
 

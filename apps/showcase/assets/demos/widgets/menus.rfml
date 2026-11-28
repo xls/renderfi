@@ -1,0 +1,36 @@
+<box class="demo w-menus">
+  <text class="hint">Click a menu title, then move along the bar. A context-menu opens where the app asks: here the button opens it.</text>
+  <box class="widget-card">
+    <text class="label">menu-bar, menu, menu-item and menu-separator</text>
+    <menu-bar>
+      <menu class="try" title="File">
+        <menu-item on-click="toast:info" shortcut="Ctrl+N">New</menu-item>
+        <menu-item on-click="toast:info" shortcut="Ctrl+O">Open...</menu-item>
+        <menu-separator/>
+        <menu-item on-click="toast:success" shortcut="Ctrl+S">Save</menu-item>
+        <menu-item on-click="toast:info" disabled>Export (disabled)</menu-item>
+      </menu>
+      <menu title="Edit">
+        <menu-item on-click="toast:info" shortcut="Ctrl+Z">Undo</menu-item>
+        <menu-item on-click="toast:info" shortcut="Ctrl+Shift+Z">Redo</menu-item>
+      </menu>
+      <menu title="View">
+        <menu-item on-click="toast:info" checked>Show grid</menu-item>
+        <menu-item on-click="toast:info">Zoom to fit</menu-item>
+      </menu>
+    </menu-bar>
+  </box>
+  <box class="widget-card">
+    <text class="label">context-menu: hidden until the app opens it (Widgets::open_context_menu)</text>
+    <box class="row">
+      <button on-click="menu:.edit-menu"><text>Open the context menu</text></button>
+    </box>
+    <context-menu class="edit-menu">
+      <menu-item on-click="toast:info" shortcut="Ctrl+X">Cut</menu-item>
+      <menu-item on-click="toast:info" shortcut="Ctrl+C">Copy</menu-item>
+      <menu-item on-click="toast:info" shortcut="Ctrl+V">Paste</menu-item>
+      <menu-separator/>
+      <menu-item on-click="toast:error">Delete</menu-item>
+    </context-menu>
+  </box>
+</box>

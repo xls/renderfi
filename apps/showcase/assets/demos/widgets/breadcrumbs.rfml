@@ -1,0 +1,23 @@
+<box class="demo w-crumbs">
+  <text class="hint">The last crumb is the current place. Crumbs that do not fit go into a menu (the "..." crumb).</text>
+  <box class="widget-card">
+    <text class="label">breadcrumbs and crumb</text>
+    <breadcrumbs class="wide">
+      <crumb class="try" on-click="toast:info" value="/">Home</crumb>
+      <crumb on-click="toast:info" value="/projects">Projects</crumb>
+      <crumb on-click="toast:info" value="/projects/renderfi">renderfi</crumb>
+      <crumb>widgets.css</crumb>
+    </breadcrumbs>
+  </box>
+  <box class="widget-card">
+    <text class="label">Too narrow: the first ones go into the menu</text>
+    <breadcrumbs class="narrow">
+      <crumb on-click="toast:info">Home</crumb>
+      <crumb on-click="toast:info">Projects</crumb>
+      <crumb on-click="toast:info">renderfi</crumb>
+      <crumb on-click="toast:info">crates</crumb>
+      <crumb on-click="toast:info">rf-widgets</crumb>
+      <crumb>skins</crumb>
+    </breadcrumbs>
+  </box>
+</box>

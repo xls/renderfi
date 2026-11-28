@@ -1,0 +1,8 @@
+/* date-picker: date-input and date-button; its calendar is a popup with
+   calendar-nav, calendar-day and calendar-today. time-picker: a
+   time-segment per part. color-picker: a color-swatch; its popup has
+   color-sv, color-hue and color-hex. */
+.w-pickers date-picker { width: 140 }
+.w-pickers color-picker { width: 54 }
+/* a widget made of parts carries the state: style the part inside */
+.w-pickers date-picker:user-invalid date-input { border-color: var(--danger, #e5534b); color: var(--danger, #e5534b) }

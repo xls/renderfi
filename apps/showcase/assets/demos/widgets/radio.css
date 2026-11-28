@@ -1,0 +1,6 @@
+/* radio-group holds radio nodes (parts: radio-circle, radio-dot,
+   radio-label); segmented holds segment nodes and a segmented-thumb. */
+.w-radio radio-group { gap: 6 }
+.w-radio radio-group.across { flex-direction: row; gap: 14 }
+.w-radio radio-group:user-invalid radio-circle { border-color: var(--danger, #e5534b) }
+.w-radio segment > svg { width: 14; height: 14 }

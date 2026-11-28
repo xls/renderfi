@@ -1,0 +1,27 @@
+<box class="demo s-icons">
+  <text class="hint">Every icon of a widget is an svg part. The CSS property icon gives it another picture: inline SVG, a registered name or a file. Its colour is the part's color, its size width and height.</text>
+  <box class="row top">
+    <box class="widget-card">
+      <text class="label">The skin's icons</text>
+      <box class="col">
+        <checkbox checked>Checked</checkbox>
+        <select value="a"><option value="a">Solid</option><option value="b">Wire</option></select>
+        <search-field value="lamp" placeholder="Search"/>
+        <date-picker value="2026-11-27"/>
+        <accordion><accordion-section title="Section" open><text>Body</text></accordion-section></accordion>
+        <spinner/>
+      </box>
+    </box>
+    <box class="widget-card new-icons">
+      <text class="label">New icons from CSS</text>
+      <box class="col">
+        <checkbox class="try" checked>Checked</checkbox>
+        <select value="a"><option value="a">Solid</option><option value="b">Wire</option></select>
+        <search-field value="lamp" placeholder="Search"/>
+        <date-picker value="2026-11-27"/>
+        <accordion><accordion-section title="Section" open><text>Body</text></accordion-section></accordion>
+        <spinner/>
+      </box>
+    </box>
+  </box>
+</box>
