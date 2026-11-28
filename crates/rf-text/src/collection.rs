@@ -12,8 +12,22 @@ use crate::{Fit, Font, FontBytes, FontId, GlyphId, GlyphKind, OutlineSink};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
-/// A face made bold or slanted by drawing (the font has no such face).
-const SYNTH: u32 = FontId::BOLD | FontId::OBLIQUE;
+/// A face made bolder, lighter or slanted by drawing (the font has no such face).
+const SYNTH: u32 = FontId::BOLD | FontId::OBLIQUE | FontId::WEIGHT;
+
+/// How much of `id` is made by drawing: (slanted, how far the weight is
+/// from the face's own). Less is better.
+fn made(id: FontId) -> (bool, u32) {
+    (id.synth_oblique(), id.synth_weight().unsigned_abs())
+}
+
+/// A `font-weight` rounded to [`crate::WEIGHT_STEP`] (1 to 1000): the
+/// weights that are made by drawing come in these steps, so an animated
+/// weight finds few different faces.
+pub fn quantize_weight(weight: u16) -> u16 {
+    let step = crate::WEIGHT_STEP as u16;
+    ((weight.saturating_add(step / 2) / step) * step).clamp(1, 1000)
+}
 
 /// The installed fonts, shared by the clones of a collection.
 struct System {
@@ -93,6 +107,8 @@ struct Memo {
     families: HashMap<(u32, u16, bool), FontId>,
     /// `styled_weight` so far: (font, weight, italic) -> face.
     weighted: HashMap<(u32, u16, bool), FontId>,
+    /// `weight_partner` so far.
+    partners: HashMap<u32, Option<(FontId, f32)>>,
 }
 
 /// What `@font-face` says about a face ([`FontCollection::add_face`]).
@@ -325,12 +341,13 @@ impl FontCollection {
         }
         let traits = self.traits(base);
         let weight = if bold { traits.weight.max(700) } else { traits.weight };
-        let flags = if bold && traits.weight < 600 { FontId::BOLD } else { 0 } | if italic && !traits.italic { FontId::OBLIQUE } else { 0 };
-        let made = base.with(flags);
+        // (bold: 300 heavier than the face)
+        let heavier = if bold && traits.weight < 600 { 300 } else { 0 };
+        let own = base.with_synth_weight(base.synth_weight() + heavier).with(if italic && !traits.italic { FontId::OBLIQUE } else { 0 });
         let id = match self.names.get(base.face().0 as usize).filter(|n| !n.is_empty() && base.0 & FontId::SYSTEM == 0) {
             // a real face of the family, when that needs less making up
-            Some(name) => self.match_family(name, weight, italic || traits.italic).filter(|id| (id.0 & SYNTH).count_ones() < flags.count_ones()).unwrap_or(made),
-            None => made,
+            Some(name) => self.match_family(name, weight, italic || traits.italic).filter(|id| made(*id) < made(own)).unwrap_or(own),
+            None => own,
         };
         if let Ok(mut m) = self.memo.write() {
             m.styled.insert(key, id);
@@ -348,6 +365,7 @@ impl FontCollection {
     /// font counts as one face with its default weight (its `wght` axis is
     /// not read). Remembered, so cheap to call often.
     pub fn styled_weight(&self, base: FontId, weight: u16, italic: bool) -> FontId {
+        let weight = quantize_weight(weight);
         let key = (base.0, weight, italic);
         if let Some(id) = self.memo.read().ok().and_then(|m| m.weighted.get(&key).copied()) {
             return id;
@@ -365,19 +383,17 @@ impl FontCollection {
             return id;
         }
         let traits = self.get(face).map(Font::traits).unwrap_or_default();
-        // the base itself, made bold or slanted as far as it must be
-        let flags = if weight >= 600 && traits.weight < 600 { FontId::BOLD } else { 0 } | if italic && !traits.italic { FontId::OBLIQUE } else { 0 };
-        let made = face.with(flags);
+        // the base itself, drawn at the weight and slanted as far as it must be
+        let own = face.with_synth_weight(weight as i32 - traits.weight as i32).with(if italic && !traits.italic { FontId::OBLIQUE } else { 0 });
         let named = self.names.get(face.face().0 as usize).filter(|n| !n.is_empty() && base.0 & FontId::SYSTEM == 0);
         let id = match named.and_then(|name| self.match_family(name, weight, italic)) {
             // another face of the family: when it is nearer to the wanted weight, or needs less making up
             Some(other) => {
                 let other_weight = self.get(other).map_or(400, |f| f.traits().weight);
                 let nearer = weight_distance(other_weight, weight) < weight_distance(traits.weight, weight);
-                let less_made = (other.0 & SYNTH).count_ones() < flags.count_ones();
-                if nearer || less_made { other } else { made }
+                if nearer || made(other) < made(own) { other } else { own }
             }
-            None => made,
+            None => own,
         };
         if let Ok(mut m) = self.memo.write() {
             m.weighted.insert(key, id);
@@ -432,6 +448,7 @@ impl FontCollection {
     /// [`FontCollection::match_css_weight`]), remembered under `key` (a
     /// number the caller picks for the list, like the id of an interned string).
     pub fn family(&self, key: u32, weight: u16, italic: bool, list: impl FnOnce() -> Option<(String, FontId, FontId)>) -> Option<FontId> {
+        let weight = quantize_weight(weight);
         let k = (key, weight, italic);
         if let Some(id) = self.memo.read().ok().and_then(|m| m.families.get(&k).copied()) {
             return Some(id);
@@ -461,16 +478,53 @@ impl FontCollection {
         if id.0 & SYNTH == 0 {
             return font.outline_fitted(glyph, fit, sink);
         }
-        font.outline_styled(glyph, fit, id.synth_bold(), id.synth_oblique(), sink)
+        font.outline_styled(glyph, fit, id.synth_weight(), id.synth_oblique(), sink)
+    }
+
+    /// For a face drawn at another weight ([`FontId::synth_weight`]): the
+    /// real face of its family on the way to that weight (the bold face
+    /// for a regular face drawn heavier), and how far the weight is
+    /// towards it (0 to 1). Layout mixes the advances of both faces by
+    /// that much, so the width of a line grows smoothly and has no jump
+    /// where the face changes. `None`: no such face (an added font
+    /// without family, a system font, or no face on that side).
+    /// Remembered, so cheap to call often.
+    pub fn weight_partner(&self, id: FontId) -> Option<(FontId, f32)> {
+        let delta = id.synth_weight();
+        if delta == 0 || id.0 & (FontId::SYSTEM | FontId::INSTANCE) != 0 {
+            return None;
+        }
+        if let Some(p) = self.memo.read().ok().and_then(|m| m.partners.get(&id.0).copied()) {
+            return p;
+        }
+        let face = id.face();
+        let i = face.0 as usize;
+        let name = self.names.get(i).filter(|n| !n.is_empty());
+        let found = name.and_then(|name| {
+            let (italic, lo, hi) = self.face_style(i);
+            let own = if delta > 0 { hi } else { lo } as i32;
+            // the nearest real face on that side, of the same slant
+            (0..self.fonts.len())
+                .filter(|&k| k != i && &self.names[k] == name && !self.fonts[k].has_axis(*b"wght"))
+                .filter_map(|k| {
+                    let (it, klo, khi) = self.face_style(k);
+                    let w = if delta > 0 { klo } else { khi } as i32;
+                    (it == italic && (w - own) * delta.signum() > 0).then_some((k, w))
+                })
+                .min_by_key(|&(_, w)| (w - own).abs())
+                .map(|(k, w)| (FontId(k as u32), (delta as f32 / (w - own) as f32).clamp(0.0, 1.0)))
+        });
+        if let Ok(mut m) = self.memo.write() {
+            m.partners.insert(id.0, found);
+        }
+        found
     }
 
     /// What kind of face `id` stands for: the font's own weight and style,
     /// made bold or italic by the drawing flags of `id`.
     pub fn traits(&self, id: FontId) -> Want {
         let mut want = self.get(id).map(Font::traits).unwrap_or_default();
-        if id.synth_bold() {
-            want.weight = want.weight.max(700);
-        }
+        want.weight = (want.weight as i32 + id.synth_weight()).clamp(1, 1000) as u16;
         want.italic |= id.synth_oblique();
         want
     }
@@ -488,9 +542,7 @@ impl FontCollection {
         if let Some(info) = self.system_index().and_then(|i| i.faces().get(face as usize))
             && !info.color
         {
-            if want.weight >= 600 && info.weight < 600 {
-                id.0 |= FontId::BOLD;
-            }
+            id = id.with_synth_weight(want.weight as i32 - info.weight as i32);
             if want.italic && !info.italic {
                 id.0 |= FontId::OBLIQUE;
             }
@@ -645,11 +697,11 @@ impl FontCollection {
             (it != italic, if (lo..=hi).contains(&weight) { 0 } else { weight_distance(if weight < lo { lo } else { hi }, weight) })
         });
         let own = own.map(|i| {
-            let (it, _, hi) = self.face_style(i);
+            let (it, lo, hi) = self.face_style(i);
             let font = &self.fonts[i];
             let mut id = FontId(i as u32);
-            if weight >= 600 && hi < 600 && !font.has_axis(*b"wght") {
-                id.0 |= FontId::BOLD;
+            if !font.has_axis(*b"wght") {
+                id = id.with_synth_weight(weight as i32 - weight.clamp(lo, hi.max(lo)) as i32);
             }
             if italic && !it && !font.has_axis(*b"ital") && !font.has_axis(*b"slnt") {
                 id.0 |= FontId::OBLIQUE;
@@ -665,8 +717,8 @@ impl FontCollection {
         let installed = self.system_index().and_then(|index| {
             let m = index.match_family(&name, &want).or_else(|| if own.is_none() { index.match_generic(&name, &want) } else { None })?;
             let mut id = FontId(FontId::SYSTEM | m.face as u32);
-            if m.synth_bold {
-                id.0 |= FontId::BOLD;
+            if !self.get(id).is_some_and(|f| f.has_axis(*b"wght")) {
+                id = id.with_synth_weight(weight as i32 - index.faces()[m.face].weight as i32);
             }
             if m.synth_oblique {
                 id.0 |= FontId::OBLIQUE;
@@ -674,7 +726,7 @@ impl FontCollection {
             Some(self.vary(id, weight, italic))
         });
         match (own, installed) {
-            (Some(own), Some(sys)) => Some(if (sys.0 & SYNTH).count_ones() < (own.0 & SYNTH).count_ones() { sys } else { own }),
+            (Some(own), Some(sys)) => Some(if made(sys) < made(own) { sys } else { own }),
             (own, sys) => own.or(sys),
         }
     }

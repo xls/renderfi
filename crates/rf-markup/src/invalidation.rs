@@ -552,6 +552,8 @@ impl Sets {
                     | PseudoClass::FocusWithin
                     | PseudoClass::Disabled
                     | PseudoClass::Enabled
+                    | PseudoClass::ReadWrite
+                    | PseudoClass::ReadOnly
                     | PseudoClass::Checked
                     | PseudoClass::DropTarget
                     | PseudoClass::Valid

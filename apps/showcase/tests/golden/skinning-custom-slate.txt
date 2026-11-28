@@ -37,8 +37,8 @@ box.copies 220 119 1060x422 o1.00
               progress. 251 376 254x3 o1.00
                 progress-fill. 251 376 114x3 o1.00
               select. 251 387 254x28 o1.00
-                select-text. 263 392 213x17 o1.00
-                svg.select-arrow 482 394 14x14 o1.00
+                select-text. 263 392 214x17 o1.00
+                svg.select-arrow 483 394 13x13 o1.00
                 option. 251 387 0x0 o1.00
                 option. 251 387 0x0 o1.00
               input. 251 423 254x28 o1.00
@@ -81,8 +81,8 @@ box.copies 220 119 1060x422 o1.00
               progress. 545 382 250x14 o1.00
                 progress-fill. 547 384 111x10 o1.00
               select. 545 404 250x30 o1.00
-                select-text. 558 410 207x17 o1.00
-                svg.select-arrow 771 412 14x14 o1.00
+                select-text. 558 410 208x17 o1.00
+                svg.select-arrow 772 412 13x13 o1.00
                 option. 545 404 0x0 o1.00
                 option. 545 404 0x0 o1.00
               input. 545 442 250x30 o1.00

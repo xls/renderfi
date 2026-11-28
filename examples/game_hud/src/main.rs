@@ -263,6 +263,10 @@ fn print_times(times: &[(u32, u32)], (w, h): (u32, u32)) {
         render.0,
         render.1
     );
+    let mut v: Vec<u32> = times.iter().map(|t| t.1).collect();
+    v.sort_unstable();
+    let at = |per_cent: usize| v[(v.len() * per_cent / 100).min(v.len() - 1)] as f64 / 1000.0;
+    eprintln!("game-hud: renderer ms: 50%: {:.2}, 95%: {:.2}, 99%: {:.2}, slowest: {:.2}", at(50), at(95), at(99), v[v.len() - 1] as f64 / 1000.0);
 }
 
 fn main() -> Result<(), Error> {

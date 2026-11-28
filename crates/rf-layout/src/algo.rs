@@ -690,15 +690,48 @@ struct Ctx<'t, T: LayoutTree> {
     frags: Vec<(T::NodeId, Vec<Fragment>)>,
     /// Where the layouts of the node being laid out start in `out`.
     out_from: usize,
+    /// New content sizes of relayout boundaries laid out again (their
+    /// rects stay): (node, content size, the place in `out` it goes to).
+    contents: Vec<(T::NodeId, Size<f32>, usize)>,
+    /// Lists for flex layouts, one set per level of nesting.
+    flex_bufs: Vec<FlexBufs<T::NodeId>>,
+}
+
+/// The lists one flex layout works with (see `Ctx::flex`).
+struct FlexBufs<N> {
+    items: Vec<Item<N>>,
+    lines: Vec<(usize, usize)>,
+    line_cross: Vec<f32>,
+    line_base: Vec<f32>,
+    line_pos: Vec<f32>,
+}
+
+impl<N> Default for FlexBufs<N> {
+    fn default() -> Self {
+        FlexBufs { items: Vec::new(), lines: Vec::new(), line_cross: Vec::new(), line_base: Vec::new(), line_pos: Vec::new() }
+    }
 }
 
 /// Run `f` on a computation over `tree` with `cache`, then write the layouts back.
 fn run<T: LayoutTree>(tree: &mut T, cache: &mut LayoutCache<T::NodeId>, f: impl FnOnce(&mut Ctx<T>)) {
-    let mut ctx = Ctx { tree: &*tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0 };
+    let mut ctx = Ctx { tree: &*tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0, contents: Vec::new(), flex_bufs: Vec::new() };
     f(&mut ctx);
-    let (out, frags) = (std::mem::take(&mut ctx.out), std::mem::take(&mut ctx.frags));
-    for (node, layout) in out {
+    let (out, frags, contents) = (std::mem::take(&mut ctx.out), std::mem::take(&mut ctx.frags), std::mem::take(&mut ctx.contents));
+    // (a content size goes on the rect the node has at that point: written
+    // before it, a new one may come after it)
+    let mut contents = contents.into_iter().peekable();
+    for (i, (node, layout)) in out.into_iter().enumerate() {
+        while let Some((n, content_size)) = contents.next_if(|c| c.2 <= i).map(|c| (c.0, c.1)) {
+            if let Some(l) = tree.layout(n) {
+                tree.set_layout(n, Layout { content_size, ..l });
+            }
+        }
         tree.set_layout(node, layout);
+    }
+    for (n, content_size, _) in contents {
+        if let Some(l) = tree.layout(n) {
+            tree.set_layout(n, Layout { content_size, ..l });
+        }
     }
     for (node, list) in frags {
         tree.set_fragments(node, &list);
@@ -720,8 +753,11 @@ pub(crate) fn compute_root<T: LayoutTree>(
     let roots = std::mem::take(&mut cache.roots);
     run(tree, cache, |ctx| {
         ctx.root(root, san_size(available));
-        for r in roots {
-            ctx.boundary(r);
+        // (a boundary may add its parent: see `Ctx::boundary`)
+        let (mut roots, mut i) = (roots, 0);
+        while let Some(&r) = roots.get(i) {
+            roots.extend(ctx.boundary(r));
+            i += 1;
         }
     });
 }
@@ -759,7 +795,7 @@ pub(crate) fn measure_node<T: LayoutTree>(
     }
     let available = san_size(available);
     let parent = Size { width: definite(available.width), height: definite(available.height) };
-    let mut ctx = Ctx { tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0 };
+    let mut ctx = Ctx { tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0, contents: Vec::new(), flex_bufs: Vec::new() };
     let size = ctx.compute(node, Inputs::measure(NONE, parent, available)).size;
     Size { width: san(size.width).max(0.0), height: san(size.height).max(0.0) }
 }
@@ -796,15 +832,31 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     }
 
     /// Lay out a relayout boundary again (see `algo/cache.rs`): something
-    /// below it changed, its own constraints and size did not.
-    fn boundary(&mut self, node: T::NodeId) {
+    /// below it changed, its own constraints and size did not. Returns the
+    /// parent when it must be laid out again too: what sticks out of the
+    /// node changed, and the parent's content has that in it (see
+    /// [`Ctx::place`]).
+    fn boundary(&mut self, node: T::NodeId) -> Option<T::NodeId> {
         // not stale any more: the layout from the root already came by
-        let Some((inp, old)) = self.cache.stale(self.tree.index(node)) else { return };
+        let (inp, old) = self.cache.stale(self.tree.index(node))?;
         let out = self.compute(node, inp);
         debug_assert!(out.size == old.size, "a relayout boundary changed its size");
-        if let Some(l) = self.tree.layout(node) {
-            self.out.push((node, Layout { content_size: content_size(out.content), ..l }));
+        // (its rect may be new in `out` already: a parent laid out from the
+        // root placed it again; its content size goes on top afterwards)
+        self.contents.push((node, content_size(out.content), self.out.len()));
+        let sticks_out = |o: &Output| o.content.width > o.size.width || o.content.height > o.size.height;
+        if out.content == old.content || self.tree.style(node).overflow != Overflow::Visible || !(sticks_out(&out) || sticks_out(&old)) {
+            return None;
         }
+        // (a box with `display: contents` keeps no layout: its parent lays
+        // out its children, unless it is the root)
+        let mut parent = self.tree.parent(node)?;
+        while self.tree.style(parent).display == Display::Contents
+            && let Some(up) = self.tree.parent(parent)
+        {
+            parent = up;
+        }
+        self.cache.restale(self.tree.index(parent)).then_some(parent)
     }
 
     fn set(&mut self, node: T::NodeId, x: f32, y: f32, size: Size<f32>, content: Size<f32>) {
@@ -822,6 +874,18 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     fn place(&mut self, node: T::NodeId, x: f32, y: f32, out: Output, margin_end: (f32, f32), ext: &mut Extent) {
         self.set(node, x, y, out.size, out.content);
         ext.add(x, y, out.size, margin_end.0, margin_end.1);
+        // What sticks out of a child that does not clip it is part of our
+        // content too (CSS scrollable overflow): a scroll container far up
+        // can scroll to it. (`content` counts from the padding box and has
+        // the trailing padding in it; a padding in percent counts as 0 here.)
+        if out.content.width > out.size.width || out.content.height > out.size.height {
+            let cs = self.tree.style(node);
+            if cs.overflow == Overflow::Visible {
+                let b = box_edges(cs, None);
+                let inside = Size { width: out.content.width - b.pad.right, height: out.content.height - b.pad.bottom };
+                ext.add(x + b.bor.left, y + b.bor.top, inside, 0.0, 0.0);
+            }
+        }
     }
 
     /// display: none -> zero layout for the whole subtree.
@@ -981,6 +1045,14 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // start a new block formatting context.
         // (a box with columns starts a context of its own)
         inp.collapse &= !leaf && style.display == Display::Block && style.overflow == Overflow::Visible && !style.columns.any();
+        if leaf {
+            // (no children that a definite size is given to; with an auto
+            // size of its own there is nothing to ignore: more cache hits)
+            inp.indefinite = 0;
+            if style.size.width == Dimension::Auto && style.size.height == Dimension::Auto && ratio(style).is_none() && !has_content_limits(style) {
+                inp.ignore_size = 0;
+            }
+        }
 
         // a leaf with no content of its own: a few sums, cheaper than the cache
         if leaf && inp.mode == Mode::Measure && !self.tree.has_content(node) {
@@ -994,6 +1066,19 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             Mode::Layout => self.cache.laid_out(idx, &key),
         };
         if let Some(out) = hit {
+            return out;
+        }
+        if leaf
+            && inp.mode == Mode::Measure
+            && let Some(out) = self.at_max_width(node, idx, style, &inp)
+        {
+            // (the tests check that measuring again gives the same)
+            #[cfg(test)]
+            {
+                let again = self.leaf(node, style, inp, true);
+                assert!(again.size == out.size && again.baseline == out.baseline, "at its max-content width: {:?} {} again, {:?} {} before", again.size, again.baseline, out.size, out.baseline);
+            }
+            self.cache.set_measured(idx, key, out);
             return out;
         }
 
@@ -1031,6 +1116,20 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
         }
         out
+    }
+
+    /// A leaf measured at the width it asked for at max-content, when the
+    /// tree says that keeps its height ([`LayoutTree::keeps_height_at_max_width`]):
+    /// the answer of then.
+    fn at_max_width(&mut self, node: T::NodeId, idx: usize, style: &Style, inp: &Inputs) -> Option<Output> {
+        let w = inp.known.width.filter(|_| inp.known.height.is_none())?;
+        // (no min or max width that could have cut the width it asked for)
+        if style.min_size.width != Dimension::Auto || style.max_size.width != Dimension::Auto || ratio(style).is_some() || has_content_limits(style) {
+            return None;
+        }
+        let asked = Inputs { known: NONE, avail: Size { width: MaxContent, height: inp.avail.height }, ..*inp };
+        let found = self.cache.measured(idx, &cache::key(&asked)).filter(|o| o.size.width.to_bits() == w.to_bits())?;
+        self.tree.keeps_height_at_max_width(node).then_some(found)
     }
 
     /// The sizes of a node with `MinContent`, `MaxContent` or `FitContent`
@@ -1266,6 +1365,21 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     }
 
     fn flex(&mut self, node: T::NodeId, style: &Style, inp: Inputs) -> Output {
+        // (the lists of a flex layout are kept for the next one: no
+        // allocations for most of them)
+        let mut bufs = self.flex_bufs.pop().unwrap_or_default();
+        let out = self.flex_in(node, style, inp, &mut bufs);
+        self.flex_bufs.push(bufs);
+        out
+    }
+
+    fn flex_in(&mut self, node: T::NodeId, style: &Style, inp: Inputs, bufs: &mut FlexBufs<T::NodeId>) -> Output {
+        let FlexBufs { items, lines, line_cross, line_base, line_pos } = bufs;
+        items.clear();
+        lines.clear();
+        line_cross.clear();
+        line_base.clear();
+        line_pos.clear();
         let row = matches!(style.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
         // a row starts at the right when the direction is right to left
         let rev = matches!(style.flex_direction, FlexDirection::RowReverse | FlexDirection::ColumnReverse) ^ (row && style.rtl);
@@ -1284,7 +1398,6 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let (gap_m, gap_c) = if row { (gw, gh) } else { (gh, gw) };
 
         // --- Collect children -------------------------------------------------
-        let mut items: Vec<Item<T::NodeId>> = Vec::with_capacity(self.tree.child_count(node));
         // (some item has an `order`; some item sits on a baseline)
         let (mut ordered, mut any_baseline) = (false, false);
         let (abs, hidden) = self.split(node, |c, cs| {
@@ -1367,7 +1480,6 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
 
         // --- Collect lines (9.3) -----------------------------------------------
-        let mut lines: Vec<(usize, usize)> = Vec::new();
         if !items.is_empty() {
             if !wrap {
                 lines.push((0, items.len()));
@@ -1417,7 +1529,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         };
 
         // --- Resolve flexible lengths (9.7) ------------------------------------
-        for &(a, b) in &lines {
+        for &(a, b) in lines.iter() {
             self.resolve_flexible(&mut items[a..b], &fc, inner_main, gap_m);
         }
         if main(row, inner_known).is_none() {
@@ -1430,7 +1542,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
 
         // --- Main-axis alignment (9.5) -----------------------------------------
-        for &(a, b) in &lines {
+        for &(a, b) in lines.iter() {
             let line = &mut items[a..b];
             let used = line_len(line, &|it| it.target + it.margin_m());
             let mut free = inner_main - used;
@@ -1475,13 +1587,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             };
         }
 
-        let mut line_cross: Vec<f32> = lines
-            .iter()
-            .map(|&(a, b)| items[a..b].iter().map(|it| it.hypo_c + it.margin_c()).fold(0.0, f32::max))
-            .collect();
+        line_cross.extend(lines.iter().map(|&(a, b)| items[a..b].iter().map(|it| it.hypo_c + it.margin_c()).fold(0.0, f32::max)));
         // --- Baselines (9.4 step 8): per line, how far the shared baseline
         //     is below the line's cross start ---------------------------------
-        let mut line_base: Vec<f32> = Vec::new();
         if any_baseline {
             for it in items.iter_mut().filter(|it| it.on_baseline()) {
                 let known = from_mc(row, Some(it.target), Some(it.hypo_c));
@@ -1505,7 +1613,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 cross(row, max_inner),
             ),
         };
-        let mut line_pos = vec![0.0f32; nl];
+        line_pos.resize(nl, 0.0);
         if !wrap {
             if let Some(lc) = line_cross.first_mut() {
                 *lc = inner_cross; // single-line container: the line fills it

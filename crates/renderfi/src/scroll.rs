@@ -3,8 +3,10 @@
 //! and scrolling with keys.
 //!
 //! - **Wheel notches** glide to their target in [`WHEEL_TIME`]. A notch that
-//!   comes while the view still glides adds to the target, and quick notches
-//!   in a row go further each time.
+//!   comes while the view still glides adds to the target, and the glide
+//!   to the new target starts at the speed the view has: a quick spin of
+//!   the wheel scrolls at an even speed, without a jolt at each notch (as
+//!   browsers do). Every notch goes the same distance.
 //! - **Touchpads** (and fingers on a touch screen) move the view by exactly
 //!   their deltas. When the fingers leave ([`ScrollPhase::Ended`]) the view
 //!   flings on with the speed of the last [`SAMPLE_TIME`] and slows down
@@ -135,15 +137,11 @@ impl Default for ScrollConfig {
     }
 }
 
-/// How long a wheel notch glides (seconds).
-pub const WHEEL_TIME: f64 = 0.12;
-/// A notch within this time of the last one (same direction) goes further:
-/// a burst. A burst ends, and the view snaps, this long after its last event.
-pub const BURST_GAP: f64 = 0.15;
-/// The furthest a notch in a quick burst goes, as a multiple of one notch.
-const MAX_BOOST: f32 = 3.0;
-/// How much further each quick notch goes.
-const BOOST_STEP: f32 = 0.25;
+/// How long a wheel notch glides (seconds). Browsers take 0.1 to 0.2 s.
+pub const WHEEL_TIME: f64 = 0.15;
+/// A burst of wheel notches ends, and the view snaps, this long after its
+/// last event (after the glide of its last notch).
+pub const BURST_GAP: f64 = 0.2;
 /// The fling speed is measured over the touchpad moves of this last time (seconds).
 pub const SAMPLE_TIME: f64 = 0.1;
 /// A fling slows down as e^(-t / FLING_TAU): it travels speed * FLING_TAU.
@@ -169,8 +167,11 @@ const SETTLED: f32 = 0.5;
 enum Curve {
     #[default]
     Still,
-    /// Ease-out (cubic) from `from` to `to` in `time` seconds.
-    Glide { from: f32, to: f32, start: f64, time: f64 },
+    /// From `from` to `to` in `time` seconds: a cubic that starts with the
+    /// slope `lead` (px per `time`) and ends at rest. `lead` = 3 (to - from)
+    /// is the plain ease-out, `lead` = to - from starts at the mean speed;
+    /// a glide that takes over a moving one starts at that one's speed.
+    Glide { from: f32, to: f32, lead: f32, start: f64, time: f64 },
     /// A fling that rests at `to`: to - speed * TAU * e^(-t / TAU). It
     /// starts at to - speed * TAU.
     Fling { to: f32, speed: f32, start: f64 },
@@ -184,11 +185,16 @@ impl Curve {
     fn at(&self, now: f64) -> Option<(f32, f32, bool)> {
         Some(match *self {
             Curve::Still => return None,
-            Curve::Glide { from, to, start, time } => {
-                let s = ((now - start) / time).clamp(0.0, 1.0);
-                let r = 1.0 - s as f32;
-                let speed = 3.0 * r * r * (to - from) / time as f32;
-                if s >= 1.0 { (to, 0.0, true) } else { (from + (to - from) * ease_out(s) as f32, speed, false) }
+            Curve::Glide { from, to, lead, start, time } => {
+                let s = ((now - start) / time).clamp(0.0, 1.0) as f32;
+                if s >= 1.0 {
+                    return Some((to, 0.0, true));
+                }
+                // cubic Hermite: from with slope `lead` to `to` with slope 0
+                let (d, r) = (to - from, 1.0 - s);
+                let pos = from + d * s * s * (3.0 - 2.0 * s) + lead * s * r * r;
+                let speed = (6.0 * d * s * r + lead * r * (1.0 - 3.0 * s)) / time as f32;
+                (pos, speed, false)
             }
             Curve::Fling { to, speed, start } => {
                 let e = (-(now - start).max(0.0) as f32 / FLING_TAU as f32).exp();
@@ -211,6 +217,22 @@ impl Curve {
             Curve::Still => None,
             Curve::Glide { to, .. } | Curve::Spring { to, .. } | Curve::Fling { to, .. } => Some(to),
         }
+    }
+
+    /// An ease-out glide from `from` to `to` in `time` seconds.
+    fn glide(from: f32, to: f32, start: f64, time: f64) -> Curve {
+        Curve::Glide { from, to, lead: 3.0 * (to - from), start, time }
+    }
+
+    /// A glide of a scroll container (a wheel notch, a key, `scroll_to`)
+    /// that takes over from a curve moving at `speed` (px/s, 0 at rest).
+    /// It starts at that speed, so the motion has no jolt when a notch
+    /// comes during a glide; but at least at the mean speed of the glide
+    /// (from rest it starts at once), and at most at the plain ease-out's
+    /// start speed (so it never goes past `to`).
+    fn glide_on(from: f32, to: f32, speed: f32, start: f64, time: f64) -> Curve {
+        let (least, most) = (to - from, 3.0 * (to - from));
+        Curve::Glide { from, to, lead: (speed * time as f32).clamp(least.min(most), least.max(most)), start, time }
     }
 
     /// A fling from `from` at `speed` (px/s), slowing down.
@@ -277,7 +299,7 @@ impl Kinetic {
     /// code). With `reduced` nothing moves: jump to `to`.
     pub fn glide(&mut self, now: f64, pos: f32, to: f32, reduced: bool) {
         self.samples.clear();
-        self.curve = if reduced || (to - pos).abs() < SETTLED { Curve::Still } else { Curve::Glide { from: pos, to, start: now, time: glide_time((to - pos).abs()) } };
+        self.curve = if reduced || (to - pos).abs() < SETTLED { Curve::Still } else { Curve::glide(pos, to, now, glide_time((to - pos).abs())) };
     }
 
     /// The position at `now` and whether the motion has ended (then the
@@ -366,10 +388,6 @@ pub(crate) struct Physics {
     mouse: Option<MouseDrag>,
     /// Touchpad (or mouse drag) moves of the last `SAMPLE_TIME`: (time, dx, dy).
     samples: VecDeque<(f64, f32, f32)>,
-    /// The last wheel notch: its time and direction (signs of dx, dy).
-    last_notch: Option<(f64, (i8, i8))>,
-    /// How many quick notches came in a row.
-    boost: u32,
 }
 
 impl Physics {
@@ -389,16 +407,6 @@ enum Pick {
     /// None can move, the innermost one that could take a rubber band.
     Edge(NodeId),
     None,
-}
-
-fn sign(v: f32) -> i8 {
-    if v > 0.0 {
-        1
-    } else if v < 0.0 {
-        -1
-    } else {
-        0
-    }
 }
 
 /// The ease-out curve of glides (cubic): 0 at `s` = 0, 1 at `s` = 1.
@@ -580,13 +588,6 @@ impl Ui {
 
     /// A notch: glide the container to a target that adds up.
     fn wheel_notch(&mut self, start: NodeId, dx: f32, dy: f32, now: f64) {
-        let p = &mut self.input.physics;
-        let dir = (sign(dx), sign(dy));
-        let quick = p.last_notch.is_some_and(|(t, d)| now - t < BURST_GAP && d == dir);
-        p.boost = if quick { p.boost + 1 } else { 0 };
-        p.last_notch = Some((now, dir));
-        let f = (1.0 + BOOST_STEP * p.boost as f32).min(MAX_BOOST);
-        let (dx, dy) = (dx * f, dy * f);
         let Pick::Move(n) = self.pick(start, dx, dy, true) else { return };
         let (px, py) = self.scroll_target(n);
         let (mx, my) = self.frame.max_scroll(n);
@@ -1000,15 +1001,23 @@ impl Ui {
     /// motion). `snap_at`: snap when the glide ends, not before this time.
     fn glide(&mut self, node: NodeId, to: (f32, f32), time: f64, snap_at: Option<f64>) {
         let now = self.now();
-        let cur = self.scroll_offset(node);
         let time = if self.input.physics.config.reduced_motion { 0.0 } else { time };
         let snaps = self.scroller(node).is_some_and(|l| l.style.scroll.snap_x || l.style.scroll.snap_y);
+        let shown = self.scroll_offset(node);
         let p = &mut self.input.physics;
-        // a burst keeps the place where it started, for the snap direction
-        let origin = p.motions.iter().find(|m| m.node == node).map_or([cur.0, cur.1], |m| m.origin);
+        // A motion that runs goes on from where it is now (not from where
+        // the last frame showed it: that would stop the view for a frame at
+        // each notch) and at the speed it has. A burst keeps the place where
+        // it started, for the snap direction.
+        let old = p.motions.iter().find(|m| m.node == node);
+        let now_at = [0, 1].map(|i| old.and_then(|m| m.axes[i].at(now)));
+        let cur = (now_at[0].map_or(shown.0, |a| a.0), now_at[1].map_or(shown.1, |a| a.0));
+        let speed = now_at.map(|a| a.map_or(0.0, |a| a.1));
+        let origin = old.map_or([cur.0, cur.1], |m| m.origin);
         p.motions.retain(|m| m.node != node);
-        let curve = |from: f32, to: f32| if time > 0.0 && (to - from).abs() >= SETTLED { Curve::Glide { from, to, start: now, time } } else { Curve::Still };
-        let m = Motion { node, axes: [curve(cur.0, to.0), curve(cur.1, to.1)], snap: snaps && snap_at.is_some(), snap_at: snap_at.unwrap_or(now), origin, bounce: false };
+        let curve = |from: f32, to: f32, speed: f32| if time > 0.0 && (to - from).abs() >= SETTLED { Curve::glide_on(from, to, speed, now, time) } else { Curve::Still };
+        let axes = [curve(cur.0, to.0, speed[0]), curve(cur.1, to.1, speed[1])];
+        let m = Motion { node, axes, snap: snaps && snap_at.is_some(), snap_at: snap_at.unwrap_or(now), origin, bounce: false };
         if !m.curves_run() {
             self.place(node, to);
             self.rehover();
