@@ -35,28 +35,59 @@ and degrades in a clear way:
 
 ## Sizes
 
-Release builds with the `dist` profile (`cargo build --profile dist`: LTO,
-one codegen unit, no symbols), Linux x86-64. "Resident" is the peak memory
-of the app when it shows its first frames on the headless platform (CPU
-renderer) and quits. `scripts/check_features.sh size` makes this table.
+Linux x86-64, 2026-11-28. The small builds use the `slim` profile
+(`cargo build --profile slim`: LTO, one codegen unit, no symbols,
+`opt-level = "z"`, `panic = "abort"`), the modeler and the full C library
+the `dist` profile. "Resident" is the peak memory of the app in its first
+two seconds on the headless platform. `scripts/check_features.sh size`
+makes this table, and fails when hello, slim or the game HUD grows over
+its limit.
 
 | build | what is in | binary | resident |
 |---|---|---|---|
-| hello | core only: `default-fonts`, PNG; rf-app without tools | 5.9 MB | 12 MB |
-| game HUD | core only: `default-fonts`, `animations`, PNG; rf-app without tools; its own native widget | 5.9 MB | 53 MB |
-| slim | core with `default-fonts`, PNG and JPEG; rf-widgets `basic`; rf-app without tools | 6.3 MB | 16 MB |
-| full | the modeler: every feature, every widget, the tools | 11.0 MB | 125 MB |
+| hello | core only: `font-sans`, PNG; rf-app without tools, GPU renderer only | 3.88 MB | 6 MB |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 3.86 MB | 7 MB |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 4.19 MB | 10 MB |
+| full | the modeler: every feature, every widget, the tools (`dist`) | 12.95 MB | 77 MB |
 
-The C library: `librenderfi_c.so` is 11.2 MB with every feature and
-7.0 MB with `--no-default-features --features default-fonts,animations`.
+The C library: `librenderfi_c.so` is 13.8 MB with every feature (`dist`)
+and 7.9 MB with `--no-default-features --features font-sans,animations`
+(`slim`).
+
+The headless platform has no GPU, so the builds without the CPU renderer
+draw no pixels there: their resident memory is without a frame buffer.
+
+Where the bytes of the slim build went (from 7.53 MB with the `dist`
+profile, the CPU renderer and the three fonts, before these features
+existed):
+
+| change | saves |
+|---|---|
+| no CPU renderer (fatmap and rf-render's CPU code) | 0.6 MB |
+| one bundled font instead of three | 1.2 MB |
+| the `slim` profile: `panic = "abort"` | 0.5 MB |
+| the `slim` profile: `opt-level = "z"` (`"s"` is 0.3 MB larger) | 1.3 MB |
+
+What is left in the slim build (4.19 MB): about 2.3 MB of code (renderfi
+0.47 MB, the Rust standard library with its hash maps and sorting 0.5 MB,
+the window backends 0.15 MB, PNG and JPEG 0.15 MB, the widgets 0.12 MB,
+SVG 0.1 MB), the Noto Sans font (0.6 MB), the Vulkan shaders (0.25 MB),
+unwinding tables (0.4 MB, which Rust keeps for backtraces also with
+`panic = "abort"`) and the backtrace printer of the standard library
+(about 0.15 MB, which a stable Rust cannot leave out). Code generic over
+many types (hash maps, sorting, drop code) is about 10% of the code and
+spread thinly: no single generic function has more than 40 KB in all its
+copies. `-C relocation-model=static` in `RUSTFLAGS` saves another 0.16 MB
+(no position independent code).
 
 Every build has a window and the GPU renderer (rf-app, Vulkan here). The
-game HUD keeps a render target the size of its window for its scene, which
-is most of its memory. The bundled fonts (Noto Sans, about 1.8 MB) are a
-large part of the smallest builds: an app that brings its own fonts turns
-off `default-fonts` too. A build without rf-app's `tools` has none of the
-profiler, inspector, editor or protocol code: `nm` on a release build of
-the game HUD finds no symbol of those crates.
+game HUD keeps a render target the size of its window for its scene. A
+build without rf-app's `tools` has none of the profiler, inspector, editor
+or protocol code: `nm` on a release build of the game HUD finds no symbol
+of those crates. A build with the CPU renderer links only the parts of
+fatmap it calls (fatmap is compiled with one section per function): a UI
+that does not draw 3D on the CPU has none of fatmap's 3D code but the 3D
+kernels its dispatch tables name (about 0.15 MB).
 
 ## The web
 

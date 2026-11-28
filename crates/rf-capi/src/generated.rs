@@ -1378,7 +1378,7 @@ pub const RF_FEATURE_PSD_BIT: RfFeatureFlags = 4194304;
 pub const RF_FEATURE_HDR_BIT: RfFeatureFlags = 8388608;
 /// DDS textures.
 pub const RF_FEATURE_DDS_BIT: RfFeatureFlags = 16777216;
-/// The CPU renderer (fatmap, feature cpu-renderer): rfRenderToPng, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail.
+/// The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail.
 pub const RF_FEATURE_CPU_RENDERER_BIT: RfFeatureFlags = 33554432;
 
 /// Which renderer the windows of an app use.
@@ -2472,7 +2472,7 @@ pub unsafe extern "C" fn rfDumpAccessibility(_: RfContext, _: *mut *const c_char
 /// Without the `cpu-renderer` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
 #[cfg(not(feature = "cpu-renderer"))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfRenderToPng(_: RfContext, _: *const RfRenderToPngInfo) -> RfResult {
+pub unsafe extern "C" fn rfRenderToImage(_: RfContext, _: *const RfRenderToImageInfo, _: *mut *const u8, _: *mut usize) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 

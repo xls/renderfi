@@ -94,13 +94,8 @@ without the tag must not use a struct with one.
 `rfGetFeatures` says the library has that part. A script that calls a
 function of a part that is left out then does not compile, and the
 compiler names the function. A tool that checks scripts for every build
-of the library registers everything:
-
-```cpp
-rfas::registerApi(engine, rfas::Features::All);
-```
-
-Then a call of a function whose part is left out throws a script exception
+of the library registers everything with
+`rfas::registerApi(engine, rfas::Features::All)`. Then a call of a function whose part is left out throws a script exception
 (`RF_ERROR_FEATURE_NOT_PRESENT`). Types (structs, enums, flags) are always
 registered. `as.predefined` declares every function, for editors.
 
