@@ -48,6 +48,7 @@ struct Clip {
     float4 rest; // x y = e f of the transform, z = corner radius of `round_rect`, w = i of the transform (1 in 2D), 0 without one
     float4 round_space; // device pixels to the pixels of `round_rect`: a b c d
     float4 round_rest; // x y = e f of `round_space`, z w = g h of the transform (perspective, 0 in 2D)
+    float4 cut; // x = the entry with the lines that cut the group, 0 for none (see ui.frag)
 };
 
 // One instance of the instance buffer: the vertex shader reads it itself (no vertex attributes).
@@ -489,6 +490,26 @@ static float4 transformed(Varyings in, texture2d<float> u_mask, texture2d<float>
         color = filtered(in, u_color, q) * in.v_color0;
     }
     return color * transformed_clip(in, inverse, p, q, clip);
+}
+
+// 1 when the pixel is part of its group, 0 when the group's cut takes it
+// away (a plane of a 3D space drawn in parts: rf-render/src/bsp.rs). The
+// entry `cut.x` holds four lines of device pixels (a b c: the kept side is
+// a x + b y + c >= 0) in `bounds`, `round_rect`, `local` and `transform`.
+// The middle of the pixel is in or out. Two parts of one plane have the
+// same line with opposite signs, so they meet with no gap.
+static float cut_keeps(Varyings in, const device Clip* clips, float2 p) {
+    if ((in.v_kind & KIND_TRANSFORMED) == 0u) {
+        return 1.0;
+    }
+    Clip clip = clips[in.v_kind >> CLIP_SHIFT];
+    if (clip.cut.x == 0.0) {
+        return 1.0;
+    }
+    Clip lines = clips[uint(clip.cut.x)];
+    float3 at = float3(p, 1.0);
+    float side = min(min(dot(lines.bounds.xyz, at), dot(lines.round_rect.xyz, at)), min(dot(lines.local.xyz, at), dot(lines.transform.xyz, at)));
+    return side >= 0.0 ? 1.0 : 0.0;
 }
 #endif
 
@@ -955,6 +976,10 @@ fragment FragmentOut ui_fragment(
     float2 p = in.position.xy; // the pixel center
 #ifdef EFFECTS
     if ((in.v_kind & 0xFFu) >= KIND_LAYER) {
+        // (some effect instances are drawn with the blend off: no pixel is written)
+        if (cut_keeps(in, clips, p) == 0.0) {
+            discard_fragment();
+        }
         out.out_color = effect(in, u_mask, u_color, clips, inverse, p);
 #ifdef LCD
         out.out_blend = out.out_color.aaaa;
@@ -964,7 +989,7 @@ fragment FragmentOut ui_fragment(
 #endif
 #ifdef TRANSFORMS
     if (in.v_kind >= KIND_LOCAL) {
-        out.out_color = transformed(in, u_mask, u_color, clips, inverse, p);
+        out.out_color = transformed(in, u_mask, u_color, clips, inverse, p) * cut_keeps(in, clips, p);
 #ifdef LCD
         out.out_blend = out.out_color.aaaa;
 #endif

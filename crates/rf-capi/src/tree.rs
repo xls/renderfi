@@ -6,7 +6,7 @@ use crate::native::write_array;
 use crate::{CContext, fail, guard, owner_ui, str_arg, value_from_c};
 use renderfi::{NodeId, Ui, Value};
 use rf_widgets::Widgets;
-use rf_widgets::tree_view::{DropPosition, ItemId, Toggle, TreeEvent, TreeModel};
+use rf_widgets::tree_view::{DropPosition, ItemId, Toggle, TreeEvent, TreeModel, TreeSort};
 use std::ffi::c_char;
 
 /// "No item" in the C API.
@@ -52,7 +52,7 @@ pub unsafe extern "C" fn rfTreeClear(context: RfContext, tree: RfNode, toggleCou
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTreeAddItem(context: RfContext, tree: RfNode, parent: u32, label: *const c_char, labelLength: usize, pItem: *mut u32) -> RfResult {
-    let Some(label) = (unsafe { str_arg(label, labelLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let Some(label) = (unsafe { str_arg(label, labelLength) }) else { return crate::bad_text("label") };
     unsafe {
         with_model(context, tree, |m| {
             let parent = (parent != NO_ITEM).then_some(ItemId(parent));
@@ -152,7 +152,7 @@ pub unsafe extern "C" fn rfTreeGetEvent(context: RfContext, tree: RfNode, pEvent
             Ok(v) => v,
             Err(r) => return r,
         };
-        let Some(out) = (unsafe { pEvent.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(out) = (unsafe { pEvent.as_mut() }) else { return crate::null_arg("pEvent") };
         if w.tree_model(NodeId(tree)).is_none() {
             return fail(RF_ERROR_INVALID_HANDLE, "not a tree-view node");
         }
@@ -204,4 +204,16 @@ pub unsafe extern "C" fn rfTreeApplyMove(context: RfContext, tree: RfNode) -> Rf
             None => fail(RF_ERROR_INVALID_HANDLE, "not a tree-view node"),
         }
     })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeSetSort(context: RfContext, tree: RfNode, key: *const c_char, keyLength: usize, descending: RfBool32, foldersFirst: RfBool32) -> RfResult {
+    let Some(key) = (unsafe { str_arg(key, keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let key = key.trim();
+    unsafe {
+        with_model(context, tree, |m| {
+            m.set_sort((!key.is_empty()).then(|| TreeSort { key: key.into(), descending: descending != 0, folders_first: foldersFirst != 0 }));
+            RF_SUCCESS
+        })
+    }
 }

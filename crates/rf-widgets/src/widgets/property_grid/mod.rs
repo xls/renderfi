@@ -290,6 +290,9 @@ pub struct PropertyGrid {
     view_key: (u64, f32, f32, f32),
     /// The row the open context menu is for.
     menu_row: Option<u32>,
+    /// Counts the schemas the grid got. A change in progress belongs to
+    /// the schema it began in: its row number means nothing in the next.
+    pub(crate) schema_count: u32,
 }
 
 impl PropertyGrid {
@@ -320,6 +323,7 @@ impl PropertyGrid {
             read_at: u64::MAX,
             view_key: (u64::MAX, 0.0, 0.0, 0.0),
             menu_row: None,
+            schema_count: 0,
         })
     }
 
@@ -334,6 +338,7 @@ impl PropertyGrid {
         self.index.clear();
         self.dirty.clear();
         self.menu_row = None;
+        self.schema_count = self.schema_count.wrapping_add(1);
         self.rows.reserve(schema.categories.iter().map(|c| c.fields.len()).sum());
         for (ci, c) in schema.categories.into_iter().enumerate() {
             self.cats.push(Cat { id: c.id, title: c.title, title_key: c.title_key, header: NodeId::default(), body: NodeId::default(), closed: c.collapsed, stale: false });
@@ -560,7 +565,7 @@ impl PropertyGrid {
             let row = &self.rows[r];
             let (group, hidden) = (row.field.kind == FieldKind::Group, row.hide != 0);
             let parent = match row.parent {
-                Some(p) => self.rows[p as usize].group.ok_or(Error::InvalidHandle)?,
+                Some(p) => self.rows[p as usize].group.ok_or(Error::NO_NODE)?,
                 None => self.cats[row.cat as usize].body,
             };
             let ctx = ui.context_mut();
@@ -1024,7 +1029,7 @@ impl Widgets {
             return Err(Error::InvalidArgument("not a property-grid node"));
         }
         self.find_prop_grids(ui, &[node]);
-        self.prop_index(node).ok_or(Error::InvalidHandle)
+        self.prop_index(node).ok_or(Error::NO_NODE)
     }
 
     /// Make a PropertyGrid for every new property-grid node; drop those of dead nodes.

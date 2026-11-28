@@ -43,11 +43,11 @@ fn clip() -> Arc<Clip> {
     Arc::new(Clip::from_planar(44_100, &[&l, &r]))
 }
 
-fn build(tracks: usize, scene: Scene, level: Option<Level>) -> (Mixer, Processor, Vec<NodeId>) {
+fn build(tracks: usize, scene: Scene, level: Option<Level>) -> (Mixer, Processor, Vec<ChannelId>) {
     let (mut m, p) = Mixer::new(MixerConfig { sample_rate: RATE, max_frames: FRAMES as u32, max_nodes: 4096, simd: level, ..MixerConfig::default() });
     let c = clip();
-    let buses: Vec<NodeId> = (0..4).map(|i| m.add_bus(&format!("fx{i}")).unwrap()).collect();
-    let groups: Vec<NodeId> = (0..8).map(|i| m.add_bus(&format!("group{i}")).unwrap()).collect();
+    let buses: Vec<ChannelId> = (0..4).map(|i| m.add_bus(&format!("fx{i}")).unwrap()).collect();
+    let groups: Vec<ChannelId> = (0..8).map(|i| m.add_bus(&format!("group{i}")).unwrap()).collect();
     let mut ids = Vec::new();
     for i in 0..tracks {
         let src = match scene {
@@ -77,7 +77,7 @@ fn build(tracks: usize, scene: Scene, level: Option<Level>) -> (Mixer, Processor
 }
 
 /// Keeps a ramp going on every track (busy scene).
-fn keep_moving(m: &mut Mixer, ids: &[NodeId], round: u64) {
+fn keep_moving(m: &mut Mixer, ids: &[ChannelId], round: u64) {
     let now = m.position();
     for (i, &t) in ids.iter().enumerate() {
         let v = if (round + i as u64).is_multiple_of(2) { 0.2 } else { 0.8 };

@@ -59,6 +59,17 @@ impl std::error::Error for Error {}
 /// refused instead of filling the memory).
 const MAX_INSTS: usize = 100_000;
 
+/// How deep groups can be inside each other, and how many repeats can
+/// follow one atom (`a*?+...`). The parser and the compiler call
+/// themselves once per level, so a pattern from outside (the find field)
+/// must not choose the depth.
+const MAX_GROUP_DEPTH: u32 = 50;
+const MAX_REPEATS: u32 = 16;
+
+/// Most syntax nodes the compiler visits. A repeat visits its body once
+/// per count, also when the body makes no instruction (`(?:){1000000}`).
+const MAX_COMPILE_STEPS: usize = 10 * MAX_INSTS;
+
 // ---- syntax tree -------------------------------------------------------------
 
 /// An assertion: a place that must hold, of no width.
@@ -146,6 +157,8 @@ struct Parser<'a> {
     src: &'a str,
     pos: usize,
     groups: u32,
+    /// How many groups are open around `pos`.
+    depth: u32,
     opts: Options,
 }
 
@@ -206,6 +219,7 @@ impl Parser<'_> {
     }
 
     fn repeat(&mut self, mut node: Node) -> Result<Node, Error> {
+        let mut repeats = 0;
         loop {
             let (min, max) = match self.peek() {
                 Some('*') => (0, None),
@@ -232,6 +246,10 @@ impl Parser<'_> {
             };
             if matches!(node, Node::Look(_) | Node::Empty) {
                 return self.err("nothing to repeat");
+            }
+            repeats += 1;
+            if repeats > MAX_REPEATS {
+                return self.err("too many repeats in a row");
             }
             self.bump();
             let greedy = !self.eat('?');
@@ -266,7 +284,12 @@ impl Parser<'_> {
                     self.groups += 1;
                     Some(self.groups)
                 };
+                if self.depth >= MAX_GROUP_DEPTH {
+                    return self.err("groups are nested too deep");
+                }
+                self.depth += 1;
                 let inner = self.alt()?;
+                self.depth -= 1;
                 if !self.eat(')') {
                     return self.err("missing ')'");
                 }
@@ -385,7 +408,7 @@ enum Esc {
 }
 
 fn parse(pattern: &str, opts: Options) -> Result<(Node, u32), Error> {
-    let mut p = Parser { src: pattern, pos: 0, groups: 0, opts };
+    let mut p = Parser { src: pattern, pos: 0, groups: 0, depth: 0, opts };
     let n = p.alt()?;
     if p.pos < pattern.len() {
         return p.err("unmatched ')'");
@@ -437,6 +460,8 @@ pub struct Prog {
 
 struct Compiler {
     insts: Vec<Inst>,
+    /// Syntax nodes visited so far.
+    steps: usize,
 }
 
 impl Compiler {
@@ -453,6 +478,10 @@ impl Compiler {
     }
 
     fn node(&mut self, n: &Node) -> Result<(), Error> {
+        self.steps += 1;
+        if self.steps > MAX_COMPILE_STEPS {
+            return Err(Error { pos: 0, msg: "pattern too large".into() });
+        }
         match n {
             Node::Empty => {}
             Node::Lit(c) => {
@@ -541,7 +570,7 @@ impl Prog {
     }
 
     fn build(nodes: &[Node], groups: u32) -> Result<Prog, Error> {
-        let mut c = Compiler { insts: Vec::new() };
+        let mut c = Compiler { insts: Vec::new(), steps: 0 };
         let mut ends = Vec::new();
         for (i, n) in nodes.iter().enumerate() {
             let split = if i + 1 < nodes.len() { Some(c.push(Inst::Split(0, 0))?) } else { None };

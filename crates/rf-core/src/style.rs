@@ -1322,6 +1322,14 @@ pub fn compute(ctx: &Context, node: NodeId, parent_text: &TextStyle) -> Computed
 /// defaults (made once per type, see [`StyleBase`]) and only the values of
 /// the sheet and of the node are applied on top.
 pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], env: &LenEnv, warnings: &mut Vec<String>) -> ComputedStyle {
+    compute_layered_own(ctx, node, parent_text, sheet, env, warnings, &mut |_, _| {})
+}
+
+/// [`compute_layered`], and `own` is told of each value set on the node
+/// itself whether it is a style property (false: it changed nothing, like
+/// `text` or `class`). An engine can learn from it which set values a style
+/// depends on, and share one style between nodes that differ only in others.
+pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], env: &LenEnv, warnings: &mut Vec<String>, own: &mut dyn FnMut(Atom, bool)) -> ComputedStyle {
     let base = ctx.type_info(node).map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
     let mut late = Late::default();
     let mut cs = match base {
@@ -1342,9 +1350,9 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
     // font-weight) uses that default instead of the parent's value, the way a
     // browser's built-in stylesheet does.
     let inherited = base.map_or(&[][..], |b| &b.text);
-    let own = ctx.node(node).map_or(&[][..], |n| &n.props);
+    let set = ctx.node(node).map_or(&[][..], |n| &n.props);
     // later values win: type defaults, then the sheet, then the node
-    let all = || inherited.iter().chain(sheet).chain(own);
+    let all = || inherited.iter().chain(sheet).chain(set);
     // The font size and the text color first: `em` lengths and
     // `currentColor` in the other values read them.
     let is_root = env.rem.is_nan();
@@ -1354,17 +1362,27 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
     for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR)) {
         match value {
             Value::Null => inherit_text(&mut cs.text, parent_text, *name),
-            _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
+            _ => {
+                apply(ctx, &mut cs, &mut late, &local, *name, value);
+            }
         }
     }
     local.em = cs.text.font_size;
     if is_root {
         local.rem = cs.text.font_size;
     }
-    for (name, value) in all().filter(|(name, _)| !matches!(*name, a::FONT_SIZE | a::COLOR)) {
-        match value {
-            Value::Null => inherit_text(&mut cs.text, parent_text, *name),
+    let first = inherited.len() + sheet.len();
+    for (i, (name, value)) in all().enumerate() {
+        let used = match value {
+            _ if matches!(*name, a::FONT_SIZE | a::COLOR) => true,
+            Value::Null => {
+                inherit_text(&mut cs.text, parent_text, *name);
+                true
+            }
             _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
+        };
+        if i >= first {
+            own(*name, used);
         }
     }
     env.used.set(env.used.get() | local.used.get());
@@ -1483,7 +1501,9 @@ impl StyleBase {
                 // no gradient (the blank style has none): the default color,
                 // transparent, would be a gradient to transparent
                 a::BACKGROUND_GRADIENT_TO if !declared => {}
-                _ => apply(ctx, &mut style, &mut late, &LenEnv::default(), p.name, &p.default),
+                _ => {
+                    apply(ctx, &mut style, &mut late, &LenEnv::default(), p.name, &p.default);
+                }
             }
         }
         StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own }
@@ -1560,7 +1580,8 @@ fn blank(text: TextStyle) -> ComputedStyle {
 
 /// Apply one declared value (already of the property's kind) to a style.
 /// Properties that are not style properties do nothing.
-fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &LenEnv, name: Atom, value: &'v Value) {
+/// Apply one value. False when `name` is no style property (it changes nothing).
+fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &LenEnv, name: Atom, value: &'v Value) -> bool {
     let current = cs.text.color;
     let s = &mut cs.layout;
     let v = || value.clone();
@@ -1783,7 +1804,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         // effects: text values, read in `finish` (nearly never set)
         name if is_effect(name) => {
             if late.own.contains(&name) {
-                return;
+                return true;
             }
             let set = match value {
                 Value::String(text) => !text.is_empty(),
@@ -2100,8 +2121,9 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::SCROLL_SNAP_ALIGN => cs.scroll.snap_align = ScrollStyle::parse_snap_align(text()).unwrap_or_default(),
         a::SCROLL_PADDING => cs.scroll.padding = edges(v()).map(|e| e.max(0.0)),
         a::SCROLL_DRAG => cs.scroll.mouse_drag = atom(v()) == a::MOUSE,
-        _ => {}
+        _ => return false,
     }
+    true
 }
 
 /// What depends on several values: grid properties count on a grid only,
@@ -2348,7 +2370,7 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
             },
             a::MASK_REPEAT => match crate::deco::parse_repeat(&text.to_ascii_lowercase()) {
                 Some((x, y)) => (e.mask_place.repeat_x, e.mask_place.repeat_y) = (x, y),
-                None => warnings.push(format!("mask-repeat: '{text}' is not repeat, no-repeat, repeat-x or repeat-y")),
+                None => warnings.push(format!("mask-repeat: '{text}' is not {}", crate::deco::REPEAT_VALUES)),
             },
             a::CLIP_PATH => read(ClipPath::parse(text).map(|c| e.clip_path = c)),
             a::WILL_CHANGE => e.will_change = NodeEffects::parse_will_change(text),

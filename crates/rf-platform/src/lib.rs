@@ -846,7 +846,7 @@ impl Window {
     /// another screen, so ask again when drawing.
     pub fn subpixel(&self) -> Subpixel {
         static FORCED: std::sync::OnceLock<Option<Subpixel>> = std::sync::OnceLock::new();
-        FORCED.get_or_init(|| std::env::var("RF_SUBPIXEL").ok().and_then(|v| Subpixel::parse(&v))).unwrap_or_else(|| self.imp.subpixel())
+        FORCED.get_or_init(|| rf_util::env::parsed("RF_SUBPIXEL", Subpixel::parse)).unwrap_or_else(|| self.imp.subpixel())
     }
     /// The buffer size to present right now: [`physical_size`] of the
     /// logical size, or the exact size in device pixels where the window

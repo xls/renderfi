@@ -51,14 +51,14 @@ static int click(rf::Context& ui, RfNode node, std::string_view expect) {
     RfRect r = ui.getLayout(node);  // out parameters became return values
     float x = r.x + r.width / 2, y = r.y + r.height / 2;
     ui.input({.type = RF_INPUT_POINTER_MOVE, .x = x, .y = y});
-    ui.input({.type = RF_INPUT_POINTER_DOWN, .x = x, .y = y, .button = 0});
+    ui.input({.type = RF_INPUT_POINTER_DOWN, .x = x, .y = y, .button = RF_POINTER_BUTTON_PRIMARY});
     ui.input({.type = RF_INPUT_POINTER_UP, .x = x, .y = y});
 
     int found = 0;
     for (;;) {
-        RfAction a = ui.nextAction();
-        if (!a.name) break;  // the queue is empty (RF_EMPTY leaves the struct as it was)
-        std::string_view name(a.name, a.nameLength);  // valid until the next input or update
+        std::optional<RfAction> a = ui.nextAction();
+        if (!a) break;  // the queue is empty (RF_EMPTY: nothing to give back)
+        std::string_view name(a->name, a->nameLength);  // valid until the next input or update
         std::printf("action %.*s\n", (int)name.size(), name.data());
         if (name == expect) found++;
     }
@@ -87,7 +87,7 @@ static size_t read_tree(rf::Context& ui) {
     std::vector<RfNode> rows = ui.querySelectorAll(0, "repeat > text");  // 0: the whole tree
     for (RfNode row : rows) {
         std::string_view text = ui.getText(row);
-        RfNodeBox box = ui.getNodeBox(row);
+        RfNodeBox box = ui.getNodeBox(row).value();  // no value (RF_EMPTY) for a node that is not laid out
         std::printf("%.*s at %.0f,%.0f\n", (int)text.size(), text.data(), box.borderBox.x, box.borderBox.y);
     }
     RfNode list = ui.getParent(rows.at(0));

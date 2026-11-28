@@ -44,8 +44,10 @@ pub(crate) struct Chunk {
     pub recorded: u64,
     /// The paint that used it last.
     pub used: u64,
-    /// Boxes inside were snapped to the pixel grid of this scale (0: not snapped).
-    pub grid: f32,
+    /// Boxes inside were snapped to the pixel grid of this scale. None:
+    /// not snapped (the node moves or grows: its text is not hinted). A
+    /// scale of 0 is still "on the grid": the text is hinted.
+    pub grid: Option<f32>,
     /// How far the node's true corner was from the snapped one it was
     /// recorded at. Another distance snaps the boxes inside to other
     /// pixels, so the picture is recorded again (not while the node's
@@ -162,16 +164,13 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
     };
     let p = &key.place;
     let area = Rect::new(0.0, 0.0, w, h);
-    let tile = crate::deco::tile_of(p.size, p.x, p.y, &area, own);
-    if tile.width > 0.0 && tile.height > 0.0 {
-        let range = |repeat: bool, from: f32, size: f32, end: f32| if repeat { (((0.0 - from) / size).floor() as i64, ((end - from) / size).ceil() as i64) } else { (0, 1) };
-        let (x0, x1) = range(p.repeat_x, tile.x, tile.width, w);
-        let (y0, y1) = range(p.repeat_y, tile.y, tile.height, h);
+    let tiles = crate::deco::tiles_of(p.size, p.x, p.y, (p.repeat_x, p.repeat_y), &area, own);
+    if tiles.tile.width > 0.0 && tiles.tile.height > 0.0 {
+        let ((x0, x1), (y0, y1)) = tiles.range(&area);
         if (x1 - x0) * (y1 - y0) <= 1024 {
             for ty in y0..y1 {
                 for tx in x0..x1 {
-                    let r = Rect::new(tile.x + tile.width * tx as f32, tile.y + tile.height * ty as f32, tile.width, tile.height);
-                    mask_tile(&mut dl, image, r, images);
+                    mask_tile(&mut dl, image, tiles.at(tx, ty), images);
                 }
             }
         }

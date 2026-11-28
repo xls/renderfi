@@ -490,7 +490,7 @@ fn blend_state(lcd: bool) -> VkPipelineColorBlendAttachmentState {
     }
 }
 
-const _: () = assert!(size_of::<Clip>() == 112, "the clip table layout in shaders/ui.vert");
+const _: () = assert!(size_of::<Clip>() == 128, "the clip table layout in shaders/ui.vert");
 
 impl Drop for VulkanDevice {
     fn drop(&mut self) {
@@ -553,7 +553,7 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
     const UPLOAD_ALIGN: (usize, usize) = (1, 4);
 
     fn new(options: &VulkanOptions) -> Result<VulkanDevice, Error> {
-        let validation = options.validation.unwrap_or_else(|| std::env::var("RF_VULKAN_VALIDATION").is_ok_and(|v| v == "1"));
+        let validation = options.validation.unwrap_or_else(|| rf_util::env::on("RF_VULKAN_VALIDATION"));
         let gpu = {
             let _start = rf_trace::startup::span("vulkan: load, instance, device");
             Arc::new(Gpu::new(validation, options.lcd_text.unwrap_or(true))?)

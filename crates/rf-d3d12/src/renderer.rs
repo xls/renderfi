@@ -318,7 +318,7 @@ fn page_format(format: PageFormat) -> i32 {
     }
 }
 
-const _: () = assert!(size_of::<Clip>() == 112, "the clip table layout in shaders/hlsl/ui.vs.hlsl");
+const _: () = assert!(size_of::<Clip>() == 128, "the clip table layout in shaders/hlsl/ui.vs.hlsl");
 
 impl Drop for D3d12Device {
     fn drop(&mut self) {
@@ -351,7 +351,7 @@ unsafe impl rf_render::gpu::Device for D3d12Device {
     const READ_ROW_ALIGN: usize = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
 
     fn new(options: &D3d12Options) -> Result<D3d12Device, Error> {
-        let debug = options.debug.unwrap_or_else(|| std::env::var("RF_D3D12_DEBUG").is_ok_and(|v| v == "1"));
+        let debug = options.debug.unwrap_or_else(|| rf_util::env::on("RF_D3D12_DEBUG"));
         Self::with_gpu(Arc::new(Gpu::new(debug)?), options)
     }
 

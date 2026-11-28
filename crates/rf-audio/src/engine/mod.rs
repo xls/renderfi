@@ -40,13 +40,13 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// A node of the mixer: a track, a bus, a send or the master.
+/// A channel of the mixer: a track, a bus, a send or the master.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct NodeId(u32);
+pub struct ChannelId(u32);
 
-impl NodeId {
+impl ChannelId {
     /// The master bus. Always there.
-    pub const MASTER: NodeId = NodeId(0);
+    pub const MASTER: ChannelId = ChannelId(0);
 
     /// The slot number (also the index of its meter).
     pub fn index(self) -> u32 {
@@ -344,8 +344,8 @@ impl Mixer {
         &self.cfg
     }
 
-    pub fn master(&self) -> NodeId {
-        NodeId::MASTER
+    pub fn master(&self) -> ChannelId {
+        ChannelId::MASTER
     }
 
     fn take_slot(&mut self) -> Result<u32, MixError> {
@@ -355,7 +355,7 @@ impl Mixer {
     }
 
     /// Adds a track that feeds the master.
-    pub fn add_track(&mut self, name: &str, source: Source) -> Result<NodeId, MixError> {
+    pub fn add_track(&mut self, name: &str, source: Source) -> Result<ChannelId, MixError> {
         let slot = self.take_slot()?;
         let mut values = [1.0, 0.0, 1.0, 440.0, 1.0, 1.0];
         if let SourceKind::Tone { freq, level, .. } = source.kind {
@@ -366,23 +366,23 @@ impl Mixer {
         self.nodes[slot as usize] = Some(NodeModel::Track(t));
         self.dirty = true;
         self.solve_solo();
-        Ok(NodeId(slot))
+        Ok(ChannelId(slot))
     }
 
     /// Adds a bus (a group or an effect return) that feeds the master.
-    pub fn add_bus(&mut self, name: &str) -> Result<NodeId, MixError> {
+    pub fn add_bus(&mut self, name: &str) -> Result<ChannelId, MixError> {
         let slot = self.take_slot()?;
         self.nodes[slot as usize] = Some(NodeModel::Bus(BusModel { name: name.into(), values: [1.0, 0.0, 1.0], mute: false, output: 0, lanes: Default::default() }));
         self.dirty = true;
-        Ok(NodeId(slot))
+        Ok(ChannelId(slot))
     }
 
     /// Adds a send from a track or bus to a bus. The send is a node too: its
     /// gain is [`Param::Gain`] of the returned id.
-    pub fn add_send(&mut self, from: NodeId, to: NodeId, gain: f32, point: SendPoint) -> Result<NodeId, MixError> {
+    pub fn add_send(&mut self, from: ChannelId, to: ChannelId, gain: f32, point: SendPoint) -> Result<ChannelId, MixError> {
         match self.node(from)? {
             NodeModel::Track(_) => {}
-            NodeModel::Bus(_) if from != NodeId::MASTER => {}
+            NodeModel::Bus(_) if from != ChannelId::MASTER => {}
             _ => return Err(MixError::WrongKind),
         }
         if !matches!(self.node(to)?, NodeModel::Bus(_)) || to == from {
@@ -394,14 +394,14 @@ impl Mixer {
         let slot = self.take_slot()?;
         self.nodes[slot as usize] = Some(NodeModel::Send(SendModel { from: from.0, to: to.0, gain, point, lane: None }));
         self.dirty = true;
-        Ok(NodeId(slot))
+        Ok(ChannelId(slot))
     }
 
     /// Removes a node. Sends from and to it go too; tracks and buses that
     /// fed a removed bus feed the master. The master stays.
-    pub fn remove(&mut self, node: NodeId) -> Result<(), MixError> {
+    pub fn remove(&mut self, node: ChannelId) -> Result<(), MixError> {
         self.node(node)?;
-        if node == NodeId::MASTER {
+        if node == ChannelId::MASTER {
             return Err(MixError::WrongKind);
         }
         let mut gone = vec![node.0];
@@ -429,11 +429,11 @@ impl Mixer {
     }
 
     /// Routes a track or bus into a bus (or the master).
-    pub fn set_output(&mut self, node: NodeId, bus: NodeId) -> Result<(), MixError> {
+    pub fn set_output(&mut self, node: ChannelId, bus: ChannelId) -> Result<(), MixError> {
         if !matches!(self.node(bus)?, NodeModel::Bus(_)) || node == bus {
             return Err(MixError::WrongKind);
         }
-        if node == NodeId::MASTER {
+        if node == ChannelId::MASTER {
             return Err(MixError::WrongKind);
         }
         if self.feeds(bus.0, node.0) {
@@ -449,7 +449,7 @@ impl Mixer {
     }
 
     /// Changes what a track plays (the play position starts over).
-    pub fn set_source(&mut self, track: NodeId, source: Source) -> Result<(), MixError> {
+    pub fn set_source(&mut self, track: ChannelId, source: Source) -> Result<(), MixError> {
         let NodeModel::Track(t) = self.node_mut(track)? else { return Err(MixError::WrongKind) };
         if let SourceKind::Tone { freq, level, .. } = source.kind {
             t.values[TONE_FREQ] = freq;
@@ -462,7 +462,7 @@ impl Mixer {
     }
 
     /// Sets a parameter, smoothly (over [`MixerConfig::smoothing_ms`]).
-    pub fn set(&mut self, node: NodeId, param: Param, value: f32) -> Result<(), MixError> {
+    pub fn set(&mut self, node: ChannelId, param: Param, value: f32) -> Result<(), MixError> {
         let v = self.check_value(node, param, value)?;
         let i = param.index();
         self.store_value(node, i, v)?;
@@ -475,7 +475,7 @@ impl Mixer {
     /// Sends a timed change of a parameter (exact to the sample). At most
     /// [`QUEUE`](crate::dsp::param::QUEUE) wait per parameter; use
     /// [`Mixer::set_lane`] for long automation.
-    pub fn schedule(&mut self, node: NodeId, param: Param, event: ParamEvent) -> Result<(), MixError> {
+    pub fn schedule(&mut self, node: ChannelId, param: Param, event: ParamEvent) -> Result<(), MixError> {
         self.check_value(node, param, 0.0)?;
         let event = match event {
             ParamEvent::Set { time, value } => ParamEvent::Set { time, value: self.check_value(node, param, value)? },
@@ -492,7 +492,7 @@ impl Mixer {
 
     /// Gives a parameter an automation lane (`None` removes it). While a
     /// lane is set it gives the values; times are engine frames.
-    pub fn set_lane(&mut self, node: NodeId, param: Param, lane: Option<Lane>) -> Result<(), MixError> {
+    pub fn set_lane(&mut self, node: ChannelId, param: Param, lane: Option<Lane>) -> Result<(), MixError> {
         self.check_value(node, param, 0.0)?;
         let lane = lane.map(Arc::new);
         let i = param.index();
@@ -506,22 +506,22 @@ impl Mixer {
     }
 
     /// The gain of a track, bus, send or the master (linear).
-    pub fn set_gain(&mut self, node: NodeId, gain: f32) -> Result<(), MixError> {
+    pub fn set_gain(&mut self, node: ChannelId, gain: f32) -> Result<(), MixError> {
         self.set(node, Param::Gain, gain)
     }
 
     /// The gain in dB.
-    pub fn set_gain_db(&mut self, node: NodeId, db: f32) -> Result<(), MixError> {
+    pub fn set_gain_db(&mut self, node: ChannelId, db: f32) -> Result<(), MixError> {
         self.set(node, Param::Gain, crate::dsp::meter::from_db(db))
     }
 
     /// The pan of a track or bus (-1 to 1).
-    pub fn set_pan(&mut self, node: NodeId, pan: f32) -> Result<(), MixError> {
+    pub fn set_pan(&mut self, node: ChannelId, pan: f32) -> Result<(), MixError> {
         self.set(node, Param::Pan, pan)
     }
 
     /// The pan law of a track (for mono sources; stereo ones use balance).
-    pub fn set_pan_law(&mut self, track: NodeId, law: PanLaw) -> Result<(), MixError> {
+    pub fn set_pan_law(&mut self, track: ChannelId, law: PanLaw) -> Result<(), MixError> {
         let NodeModel::Track(t) = self.node_mut(track)? else { return Err(MixError::WrongKind) };
         t.law = law;
         self.dirty = true;
@@ -529,7 +529,7 @@ impl Mixer {
     }
 
     /// Mutes a track or bus (smoothly).
-    pub fn set_mute(&mut self, node: NodeId, mute: bool) -> Result<(), MixError> {
+    pub fn set_mute(&mut self, node: ChannelId, mute: bool) -> Result<(), MixError> {
         match self.node_mut(node)? {
             NodeModel::Track(t) => t.mute = mute,
             NodeModel::Bus(b) => {
@@ -547,7 +547,7 @@ impl Mixer {
     }
 
     /// Solos a track: while any track is soloed, only soloed tracks play.
-    pub fn set_solo(&mut self, track: NodeId, solo: bool) -> Result<(), MixError> {
+    pub fn set_solo(&mut self, track: ChannelId, solo: bool) -> Result<(), MixError> {
         let NodeModel::Track(t) = self.node_mut(track)? else { return Err(MixError::WrongKind) };
         t.solo = solo;
         self.solve_solo();
@@ -555,7 +555,7 @@ impl Mixer {
     }
 
     /// Mute and solo of a track or bus.
-    pub fn mute_solo(&self, node: NodeId) -> Option<(bool, bool)> {
+    pub fn mute_solo(&self, node: ChannelId) -> Option<(bool, bool)> {
         match self.node(node).ok()? {
             NodeModel::Track(t) => Some((t.mute, t.solo)),
             NodeModel::Bus(b) => Some((b.mute, false)),
@@ -585,7 +585,7 @@ impl Mixer {
 
     /// Loops a clip player between two frames of its clip (`None`: plays
     /// once to the end).
-    pub fn set_loop(&mut self, track: NodeId, range: Option<(u64, u64)>) -> Result<(), MixError> {
+    pub fn set_loop(&mut self, track: ChannelId, range: Option<(u64, u64)>) -> Result<(), MixError> {
         let NodeModel::Track(t) = self.node_mut(track)? else { return Err(MixError::WrongKind) };
         t.loop_range = range;
         self.dirty = true;
@@ -594,14 +594,14 @@ impl Mixer {
 
     /// Starts a clip player at engine frame `at` (`None`: at once), from
     /// frame `from` of its clip.
-    pub fn play(&mut self, track: NodeId, at: Option<u64>, from: u64) -> Result<(), MixError> {
+    pub fn play(&mut self, track: ChannelId, at: Option<u64>, from: u64) -> Result<(), MixError> {
         let NodeModel::Track(_) = self.node(track)? else { return Err(MixError::WrongKind) };
         self.send(Cmd::Play { slot: track.0, at: at.unwrap_or(0), from: from << 32 });
         Ok(())
     }
 
     /// Stops a clip player at engine frame `at` (`None`: at once).
-    pub fn stop(&mut self, track: NodeId, at: Option<u64>) -> Result<(), MixError> {
+    pub fn stop(&mut self, track: ChannelId, at: Option<u64>) -> Result<(), MixError> {
         let NodeModel::Track(_) = self.node(track)? else { return Err(MixError::WrongKind) };
         self.send(Cmd::Stop { slot: track.0, at: at.unwrap_or(0) });
         Ok(())
@@ -621,8 +621,12 @@ impl Mixer {
         if self.dirty {
             self.dirty = false;
             let g = self.compile();
-            // the new graph goes before every change made since the last commit
-            self.pending.push_front(Cmd::Swap(g));
+            // The new graph goes before every change made since the last
+            // commit, but after the graphs that still wait (the queue was
+            // full): each graph takes its state from the one before it, so
+            // the audio thread must get them in the order they were made.
+            let at = self.pending.iter().take_while(|c| matches!(c, Cmd::Swap(_))).count();
+            self.pending.insert(at, Cmd::Swap(g));
             self.free.append(&mut self.freed);
         }
         while let Some(c) = self.pending.pop_front() {
@@ -643,7 +647,7 @@ impl Mixer {
     }
 
     /// The meter of a node since the last call (peaks reset on read).
-    pub fn meter(&self, node: NodeId) -> MeterReading {
+    pub fn meter(&self, node: ChannelId) -> MeterReading {
         self.meters.slots.get(node.0 as usize).map(|s| s.take()).unwrap_or_default()
     }
 
@@ -686,12 +690,12 @@ impl Mixer {
     }
 
     /// Every track, in slot order.
-    pub fn tracks(&self) -> Vec<NodeId> {
-        self.nodes.iter().enumerate().filter(|(_, n)| matches!(n, Some(NodeModel::Track(_)))).map(|(i, _)| NodeId(i as u32)).collect()
+    pub fn tracks(&self) -> Vec<ChannelId> {
+        self.nodes.iter().enumerate().filter(|(_, n)| matches!(n, Some(NodeModel::Track(_)))).map(|(i, _)| ChannelId(i as u32)).collect()
     }
 
     /// The name of a track or bus.
-    pub fn name(&self, node: NodeId) -> Option<&str> {
+    pub fn name(&self, node: ChannelId) -> Option<&str> {
         match self.node(node).ok()? {
             NodeModel::Track(t) => Some(&t.name),
             NodeModel::Bus(b) => Some(&b.name),
@@ -700,7 +704,7 @@ impl Mixer {
     }
 
     /// The value a parameter goes to (the last one set).
-    pub fn value(&self, node: NodeId, param: Param) -> Option<f32> {
+    pub fn value(&self, node: ChannelId, param: Param) -> Option<f32> {
         let i = param.index();
         match self.node(node).ok()? {
             NodeModel::Track(t) => Some(t.values[i]),
@@ -709,16 +713,16 @@ impl Mixer {
         }
     }
 
-    fn node(&self, n: NodeId) -> Result<&NodeModel, MixError> {
+    fn node(&self, n: ChannelId) -> Result<&NodeModel, MixError> {
         self.nodes.get(n.0 as usize).and_then(|n| n.as_ref()).ok_or(MixError::NoNode)
     }
 
-    fn node_mut(&mut self, n: NodeId) -> Result<&mut NodeModel, MixError> {
+    fn node_mut(&mut self, n: ChannelId) -> Result<&mut NodeModel, MixError> {
         self.nodes.get_mut(n.0 as usize).and_then(|n| n.as_mut()).ok_or(MixError::NoNode)
     }
 
     /// Checks that a node has a parameter and clamps the value.
-    fn check_value(&self, node: NodeId, param: Param, v: f32) -> Result<f32, MixError> {
+    fn check_value(&self, node: ChannelId, param: Param, v: f32) -> Result<f32, MixError> {
         let ok = matches!((self.node(node)?, param), (NodeModel::Track(_), _) | (NodeModel::Bus(_), Param::Gain | Param::Pan) | (NodeModel::Send(_), Param::Gain));
         if !ok || !v.is_finite() {
             return Err(MixError::WrongKind);
@@ -731,7 +735,7 @@ impl Mixer {
         })
     }
 
-    fn store_value(&mut self, node: NodeId, i: usize, v: f32) -> Result<(), MixError> {
+    fn store_value(&mut self, node: ChannelId, i: usize, v: f32) -> Result<(), MixError> {
         match self.node_mut(node)? {
             NodeModel::Track(t) => t.values[i] = v,
             NodeModel::Bus(b) => b.values[i] = v,

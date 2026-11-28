@@ -257,7 +257,11 @@ impl Doc {
         let multi = needle.contains('\n');
         let start = self.pos(from);
         let n = self.line_count();
-        let check = |line_start: usize, col: usize| !multi || self.slice(line_start + col, (line_start + col + needle.len()).min(self.len())) == needle;
+        // (the end of a match is on a character: a place inside one cannot match)
+        let check = |line_start: usize, col: usize| {
+            let (a, b) = (line_start + col, line_start + col + needle.len());
+            !multi || (b <= self.len() && self.fit(b) == b && self.slice(a, b) == needle)
+        };
         let scan = |lines: std::ops::Range<usize>, min_col: usize| -> Option<usize> {
             for (i, (ls, p)) in self.buf.paragraphs_from(lines.start).take(lines.len()).enumerate() {
                 let t = &p.text;

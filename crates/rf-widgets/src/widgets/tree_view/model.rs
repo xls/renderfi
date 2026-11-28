@@ -2,8 +2,12 @@
 //! icon, and expanded / selected state. Plain Rust, no UI: an app builds
 //! it, changes it and gives it to the view.
 
+use crate::sort::value_cmp;
 use renderfi::Value;
+use std::cmp::Ordering;
 use std::sync::Arc;
+
+pub use crate::sort::natural_cmp;
 
 /// An item of a [`TreeModel`]. Ids are given by [`TreeModel::add`] and stay
 /// valid until the item is removed (they are never used again).
@@ -119,6 +123,47 @@ pub struct TreeMove {
     pub position: DropPosition,
 }
 
+/// How a [`TreeModel`] keeps its items sorted (see [`TreeModel::set_sort`]).
+/// The children of each item are sorted among themselves: the tree
+/// stays a tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeSort {
+    /// What to sort by: `label` (the item's label) or the name of a field
+    /// ([`Item::fields`]). Fields compare by type: numbers by value, text
+    /// with [`natural_cmp`] ("file 9" before "file 10"), false before
+    /// true. Items without the field come last.
+    pub key: Arc<str>,
+    pub descending: bool,
+    /// Folders come before the other items, in both directions. A folder
+    /// is an item with children, a lazy item or one of kind `folder`.
+    pub folders_first: bool,
+}
+
+impl TreeSort {
+    /// Sort by `key`, ascending, folders not first.
+    pub fn by(key: &str) -> TreeSort {
+        TreeSort { key: key.into(), descending: false, folders_first: false }
+    }
+
+    /// Compare two items in this order.
+    pub fn compare(&self, a: &Item, b: &Item) -> Ordering {
+        let folder = |i: &Item| !i.children.is_empty() || i.lazy || &*i.kind == "folder";
+        let by_kind = if self.folders_first { folder(b).cmp(&folder(a)) } else { Ordering::Equal };
+        by_kind.then_with(|| {
+            let o = if &*self.key == "label" {
+                natural_cmp(&a.label, &b.label)
+            } else {
+                match (a.field(&self.key).filter(|v| **v != Value::Null), b.field(&self.key).filter(|v| **v != Value::Null)) {
+                    (Some(x), Some(y)) => value_cmp(x, y),
+                    // items without a value last, in both directions
+                    (x, y) => return x.is_none().cmp(&y.is_none()),
+                }
+            };
+            if self.descending { o.reverse() } else { o }
+        })
+    }
+}
+
 /// A tree of items.
 #[derive(Clone, Debug, Default)]
 pub struct TreeModel {
@@ -130,6 +175,12 @@ pub struct TreeModel {
     active: Option<ItemId>,
     /// The selected items, in no order (so clearing costs only what is selected).
     selection: Vec<ItemId>,
+    /// The order the items are kept in (see [`TreeModel::set_sort`]),
+    /// a count of its changes, and whether items came or moved since
+    /// the last sort.
+    sort: Option<TreeSort>,
+    sort_version: u32,
+    unsorted: bool,
 }
 
 impl TreeModel {
@@ -150,12 +201,14 @@ impl TreeModel {
             Some(p) => self.items[p.index()].children.push(id),
             None => self.roots.push(id),
         }
+        self.unsorted = true;
         id
     }
 
     /// Set a field of an item, for row templates (see [`Item::fields`]).
     pub fn set_field(&mut self, id: ItemId, name: &str, value: impl Into<Value>) {
         self.item_mut(id).set_field(name, value);
+        self.unsorted |= self.sort.as_ref().is_some_and(|s| &*s.key == name);
     }
 
     /// Like [`TreeModel::add`], with a kind (see [`Item::kind`]).
@@ -208,29 +261,65 @@ impl TreeModel {
         }
     }
 
-    /// Sort the children of every item, and the roots, with `compare`
-    /// (for a click on a column of a tree table). Stable: equal items
-    /// keep their order.
-    pub fn sort_by(&mut self, mut compare: impl FnMut(&Item, &Item) -> std::cmp::Ordering) {
+    /// Sort the children of every item, and the roots, with `compare`,
+    /// once. Stable: equal items keep their order. It ends the order of
+    /// [`TreeModel::set_sort`]: items added later are not sorted (the
+    /// sort arrow of the tree-view stays).
+    pub fn sort_by(&mut self, compare: impl FnMut(&Item, &Item) -> Ordering) {
+        self.sort = None;
+        self.sort_lists(compare);
+    }
+
+    fn sort_lists(&mut self, mut compare: impl FnMut(&Item, &Item) -> Ordering) {
         let mut lists = std::mem::take(&mut self.roots);
         lists.sort_by(|a, b| compare(&self.items[a.index()], &self.items[b.index()]));
         self.roots = lists;
         for i in 0..self.items.len() {
+            if self.items[i].children.len() < 2 {
+                continue;
+            }
             let mut kids = std::mem::take(&mut self.items[i].children);
             kids.sort_by(|a, b| compare(&self.items[a.index()], &self.items[b.index()]));
             self.items[i].children = kids;
         }
+        self.unsorted = false;
     }
 
-    /// Sort by label (any case, numbers by value: "Item 9" before "Item 10"),
-    /// folders (items with children or lazy ones) first when `folders_first`.
-    pub fn sort_by_label(&mut self, descending: bool, folders_first: bool) {
-        self.sort_by(|a, b| {
-            let folder = |i: &Item| !(i.children.is_empty() && !i.lazy);
-            let by_kind = if folders_first { folder(b).cmp(&folder(a)) } else { std::cmp::Ordering::Equal };
-            let by_label = natural_cmp(&a.label, &b.label);
-            by_kind.then(if descending { by_label.reverse() } else { by_label })
-        });
+    /// Sort the items now and keep them in this order: items that are
+    /// added or moved later, and items whose sort field
+    /// [`TreeModel::set_field`] changes, are put in place before the
+    /// tree-view shows them. None: no order (the items stay where they
+    /// are). A tree-view shows the order as the arrow of the column with
+    /// the same `sort` key. A click on a column header calls this.
+    /// After changing labels or fields through [`TreeModel::item_mut`],
+    /// call it again.
+    pub fn set_sort(&mut self, sort: Option<TreeSort>) {
+        self.sort = sort;
+        self.sort_version = self.sort_version.wrapping_add(1);
+        self.unsorted = true;
+        self.keep_sorted();
+    }
+
+    /// The order of [`TreeModel::set_sort`], if any.
+    pub fn sorting(&self) -> Option<&TreeSort> {
+        self.sort.as_ref()
+    }
+
+    /// Changes with every [`TreeModel::set_sort`] (so a view sees a new order).
+    pub(crate) fn sort_version(&self) -> u32 {
+        self.sort_version
+    }
+
+    /// Sort again if items came or moved since the last sort. Returns
+    /// true if it sorted.
+    pub(crate) fn keep_sorted(&mut self) -> bool {
+        if !std::mem::take(&mut self.unsorted) {
+            return false;
+        }
+        let Some(sort) = self.sort.take() else { return false };
+        self.sort_lists(|a, b| sort.compare(a, b));
+        self.sort = Some(sort);
+        true
     }
 
     /// True if `id` is an item of this model (not removed).
@@ -429,6 +518,7 @@ impl TreeModel {
             None => &mut self.roots,
         };
         list.splice(at..at, items);
+        self.unsorted = true;
         true
     }
 
@@ -460,54 +550,9 @@ impl TreeModel {
     }
 }
 
-/// Compare labels as people read them: any case, and runs of digits by
-/// their value ("Item 9" before "Item 10").
-pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, _) => return Ordering::Less,
-            (_, None) => return Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let number = |it: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut digits = String::new();
-                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
-                        digits.push(c);
-                        it.next();
-                    }
-                    digits
-                };
-                let (m, n) = (number(&mut x), number(&mut y));
-                let (m, n) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
-                let o = m.len().cmp(&n.len()).then_with(|| m.cmp(n));
-                if o != Ordering::Equal {
-                    return o;
-                }
-            }
-            (Some(c), Some(d)) => {
-                let o = c.to_lowercase().cmp(d.to_lowercase());
-                if o != Ordering::Equal {
-                    return o;
-                }
-                x.next();
-                y.next();
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn natural_order() {
-        let mut v = vec!["item 10", "Item 9", "apple", "Banana", "item 9b"];
-        v.sort_by(|a, b| natural_cmp(a, b));
-        assert_eq!(v, ["apple", "Banana", "Item 9", "item 9b", "item 10"]);
-    }
 
     fn labels(m: &TreeModel, ids: &[ItemId]) -> Vec<String> {
         ids.iter().map(|&i| m.item(i).label.clone()).collect()

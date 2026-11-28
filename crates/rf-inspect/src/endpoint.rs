@@ -40,8 +40,8 @@ pub struct Endpoint {
 /// temp directory (on Windows `%LOCALAPPDATA%\renderfi\inspect`).
 pub fn dir() -> PathBuf {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(d) = var("RF_INSPECT_DIR") {
-        return d;
+    if let Some(d) = rf_util::env::text("RF_INSPECT_DIR") {
+        return d.into();
     }
     if cfg!(windows) {
         if let Some(d) = var("LOCALAPPDATA") {
@@ -57,20 +57,36 @@ pub fn dir() -> PathBuf {
 /// Make the folder, for the user only where the system can say so.
 #[cfg(feature = "agent")]
 pub(crate) fn make_dir(dir: &Path) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        // a new folder is closed to others from the start
+        match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        // it was there: look before any change. Through a link the change
+        // of the permissions would land on another folder.
+        if !std::fs::symlink_metadata(dir)?.file_type().is_dir() {
+            return Err(io::Error::other(format!("{}: the inspection folder is a link or not a folder", dir.display())));
+        }
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir)?;
     Ok(())
 }
 
 /// The folder holds the token: it must be a real folder of this user that
 /// nobody else can look into. A folder in a shared temp directory could
 /// have been made by somebody else first (also as a link to another place).
-#[cfg(all(feature = "agent", unix))]
-pub(crate) fn check_dir(dir: &Path) -> io::Result<()> {
+/// Returns the user id of the folder's owner (this user).
+#[cfg(unix)]
+pub(crate) fn check_dir(dir: &Path) -> io::Result<u32> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let refuse = |why: &str| Err(io::Error::other(format!("{}: {why}", dir.display())));
     let meta = std::fs::symlink_metadata(dir)?;
@@ -88,12 +104,48 @@ pub(crate) fn check_dir(dir: &Path) -> io::Result<()> {
     if mine? != meta.uid() {
         return refuse("the inspection folder belongs to another user");
     }
-    Ok(())
+    Ok(meta.uid())
 }
 
-#[cfg(all(feature = "agent", not(unix)))]
-pub(crate) fn check_dir(_: &Path) -> io::Result<()> {
-    Ok(()) // (%LOCALAPPDATA% is the user's own on Windows)
+#[cfg(not(unix))]
+pub(crate) fn check_dir(_: &Path) -> io::Result<u32> {
+    Ok(0) // (%LOCALAPPDATA% is the user's own on Windows)
+}
+
+/// Is `path` a plain file (no link) of user `owner`, the kind of file an
+/// app writes for its endpoint?
+fn is_own_file(path: &Path, owner: u32) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        meta.file_type().is_file() && meta.uid() == owner
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = owner;
+        meta.file_type().is_file()
+    }
+}
+
+/// Is `path` a socket that an app made in the inspection folder `dir`: a
+/// Unix socket (no link, no other kind of file), directly in the folder,
+/// of user `owner`? Only such a file is ever removed besides the endpoint
+/// files themselves.
+#[cfg(unix)]
+fn is_own_socket(path: &Path, dir: &Path, owner: u32) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let Some(name) = path.file_name() else { return false };
+    // (compare the place by its parts: no `..`, no other folder)
+    if path != dir.join(name) {
+        return false;
+    }
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket() && m.uid() == owner)
+}
+
+#[cfg(not(unix))]
+fn is_own_socket(_: &Path, _: &Path, _: u32) -> bool {
+    false
 }
 
 impl Endpoint {
@@ -148,16 +200,31 @@ impl Endpoint {
 
 /// The apps that serve the protocol now, by process id. Files of apps that
 /// no longer answer are removed.
+///
+/// The folder must be a real folder of this user that is closed to other
+/// users (the same check as the app side makes). From any other folder
+/// nothing is read and nothing is removed: its files could come from
+/// somebody else. Only two kinds of file are ever removed, both made by an
+/// app of this user in this folder: an endpoint file (a plain `.json`
+/// file) and its Unix socket. A path that an endpoint file names is never
+/// removed because the file names it: it must be a socket, directly in
+/// the folder, of this user.
 pub fn list(dir: &Path) -> Vec<Endpoint> {
+    let Ok(owner) = check_dir(dir) else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out = Vec::new();
     for path in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")) {
+        if !is_own_file(&path, owner) {
+            continue;
+        }
         let Some(endpoint) = Endpoint::read(&path) else { continue };
         if endpoint.open().is_ok() {
             out.push(endpoint);
         } else {
             let _ = std::fs::remove_file(&path);
-            if let Address::Unix(socket) = &endpoint.address {
+            if let Address::Unix(socket) = &endpoint.address
+                && is_own_socket(socket, dir, owner)
+            {
                 let _ = std::fs::remove_file(socket);
             }
         }

@@ -103,8 +103,7 @@ fn nodes(ui: &Ui) -> usize {
 fn main() {
     std::fs::create_dir_all("out").unwrap();
     let mut ui = Ui::with_threads(0);
-    rf_widgets::register(&mut ui).unwrap();
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     ui.set_stylesheet("theme", THEME_DARK).unwrap();
     ui.set_stylesheet("base", BASE_CSS).unwrap();
     ui.set_time(0.0);

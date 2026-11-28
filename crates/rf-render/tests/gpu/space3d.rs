@@ -11,7 +11,7 @@
 
 mod common;
 
-use common::{CLEAR, Limits, compare, renderer};
+use common::{CLEAR, Limits, compare, cpu, renderer};
 use rf_render::effect::{self, FilterOp, Homography, Layer, Matrix3d, filter};
 use rf_render::{DisplayList, Fill, GlyphInstance, Image, Radii, Rect, Surface};
 use rf_text::{Font, FontCollection, FontId};
@@ -421,4 +421,140 @@ fn an_animating_perspective_keeps_its_sprites() {
     }
     // the glyphs are drawn once, upright, and read through every matrix
     assert_eq!(sprites[1..], [0, 0], "sprites drawn per frame: {sprites:?}");
+}
+
+// ---- planes of one 3D space that cross (rf_render::bsp) ---------------------------
+
+/// One opaque box in a 3D space: its matrix, the box and its colour.
+type Plane = (Matrix3d, Rect, u32);
+
+/// A display list for boxes in one 3D space. The planes are painted in
+/// the order of `rf_render::bsp::paint_order`. A part of a plane is drawn
+/// the way the UI does it: the plane inside a push with the part's cut
+/// and no transform of its own.
+fn space_list(planes: &[Plane]) -> (DisplayList, rf_render::bsp::Order) {
+    use rf_render::bsp::{Quad, paint_order};
+    let quads: Vec<Quad> = planes.iter().map(|(m, r, _)| Quad { matrix: *m, rect: [r.x, r.y, r.width, r.height] }).collect();
+    let order = paint_order(&quads, effect::MAX_CUT);
+    let mut dl = DisplayList::new();
+    for part in &order.parts {
+        let (m, r, color) = &planes[part.plane as usize];
+        if part.cut.is_some() {
+            dl.cmds.push(rf_render::Cmd::PushTransform3d { matrix: effect::IDENTITY3D, flatten: true, backface_hidden: false, animating: false, cut: part.cut.clone() });
+        }
+        draw(&mut dl, m, part.cut.is_none(), |dl| dl.rect(*r, 0.0, Fill::Solid(*color)));
+        if part.cut.is_some() {
+            dl.pop_transform();
+        }
+    }
+    (dl, order)
+}
+
+/// The plane that is nearest to the eye at the middle of the pixel (x, y).
+/// `None`: the pixel is on an edge or on a line where two planes meet
+/// (another plane, or none, is the nearest less than `room` pixels away).
+fn nearest_plane(planes: &[Plane], x: u32, y: u32, room: f32) -> Option<Option<usize>> {
+    let at = |x: f32, y: f32| {
+        let mut best: Option<(f32, usize)> = None;
+        for (i, (m, r, _)) in planes.iter().enumerate() {
+            if let Some((depth, (lx, ly))) = rf_render::bsp::depth_under(m, x, y)
+                && lx > r.x
+                && ly > r.y
+                && lx < r.x + r.width
+                && ly < r.y + r.height
+                && best.is_none_or(|b| depth > b.0)
+            {
+                best = Some((depth, i));
+            }
+        }
+        best.map(|b| b.1)
+    };
+    let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let here = at(cx, cy);
+    let steps = [-room, 0.0, room];
+    steps.iter().all(|dx| steps.iter().all(|dy| at(cx + dx, cy + dy) == here)).then_some(here)
+}
+
+/// Every pixel of `picture` that is clear of edges shows the plane that is
+/// nearest to the eye there. Returns how many pixels showed each plane.
+fn shows_the_nearest(name: &str, picture: &Surface, planes: &[Plane]) -> Vec<usize> {
+    let mut shown = vec![0; planes.len()];
+    for y in 0..picture.height() {
+        for x in 0..picture.width() {
+            let Some(nearest) = nearest_plane(planes, x, y, 2.5) else { continue };
+            let want = nearest.map_or(CLEAR, |i| planes[i].2);
+            assert!(close(rgba(picture, x, y), want, 3), "{name}: pixel {x} {y} is {:?}, the nearest plane there is {nearest:?}", rgba(picture, x, y));
+            if let Some(i) = nearest {
+                shown[i] += 1;
+            }
+        }
+    }
+    shown
+}
+
+/// Hard edges on the lines where planes meet: the two renderers may put a
+/// pixel on different sides there, and fatmap's outer edges are soft.
+const CROSSING: Limits = Limits { exact: 3, edge_fraction: 0.05, worst: 255 };
+
+#[test]
+fn planes_that_cross_are_drawn_in_parts_from_back_to_front() {
+    let (red, blue, green) = (0xFFD0_3030, 0xFF30_50D0, 0xFF30_B050);
+    let card = Rect::new(60.0, 40.0, 120.0, 120.0);
+    let turn = |eye: f32, m: Matrix3d| around(120.0, 100.0, eye, &m);
+    // two planes at several angles, with and without perspective, around
+    // both axes, and three planes at once
+    let mut cases: Vec<(String, Vec<Plane>)> = Vec::new();
+    for (a, b) in [(20.0, -20.0), (45.0, -45.0), (70.0, -70.0), (10.0, -60.0), (35.0, 0.0)] {
+        for eye in [400.0, 0.0] {
+            cases.push((format!("cross-y-{a}-{b}-eye{eye}"), vec![(turn(eye, rotate_y(a)), card, red), (turn(eye, rotate_y(b)), card, blue)]));
+        }
+    }
+    cases.push(("cross-x".into(), vec![(turn(500.0, rotate_x(40.0)), card, red), (turn(500.0, rotate_x(-25.0)), card, blue)]));
+    cases.push(("cross-xy".into(), vec![(turn(500.0, rotate_x(50.0)), card, red), (turn(500.0, rotate_y(-50.0)), card, blue)]));
+    let tilted = effect::mul3d(&effect::translate3d(15.0, 10.0, 0.0), &effect::rotate3d(1.0, 0.4, 0.0, 55.0));
+    cases.push(("cross-three".into(), vec![(turn(500.0, rotate_y(40.0)), card, red), (turn(500.0, rotate_y(-40.0)), card, blue), (turn(500.0, tilted), card, green)]));
+    let mut gpu = renderer();
+    for (name, planes) in &cases {
+        let (list, order) = space_list(planes);
+        assert!(order.crossing && order.parts.len() > planes.len(), "{name}: {:?}", order.parts);
+        // the CPU: each side of every line shows the plane that is nearer
+        let want = cpu(&list, 240, 200);
+        let shown = shows_the_nearest(&format!("{name} (cpu)"), &want, planes);
+        assert!(shown.iter().all(|n| *n > 150), "{name}: every plane shows: {shown:?}");
+        // the GPU: the same, and close to the CPU's picture
+        let Some(gpu) = gpu.as_mut() else { continue };
+        let got = gpu.render_to_surface(&list, &FontCollection::new(), 240, 200, 1.0, CLEAR).expect("the GPU renders");
+        assert_eq!(shows_the_nearest(&format!("{name} (gpu)"), &got, planes), shown);
+        common::compare_surfaces(name, &want, &got, CROSSING);
+    }
+}
+
+#[test]
+fn the_parts_of_a_plane_meet_with_no_gap() {
+    // A plane that lets the ground show through is cut in two by a plane
+    // that draws nothing. Every pixel of the cut plane is drawn once, so
+    // the picture is the one of the plane alone. A gap, or a pixel drawn
+    // twice, would show as a line.
+    let card = Rect::new(60.0, 40.0, 120.0, 120.0);
+    let half = 0x8030_50D0;
+    let mut gpu = renderer();
+    for (i, (a, b)) in [(33.0, -41.0), (12.0, -67.0), (58.0, 3.0)].into_iter().enumerate() {
+        let (plane, knife) = (around(120.0, 100.0, 450.0, &rotate_y(a)), around(120.0, 100.0, 450.0, &effect::mul3d(&rotate_x(20.0), &rotate_y(b))));
+        // (of two planes that cut each other, the first one stays whole)
+        let planes = [(knife, card, 0x0000_0000), (plane, card, half)];
+        let (list, order) = space_list(&planes);
+        assert_eq!(order.parts.iter().filter(|p| p.plane == 1).count(), 2, "the plane is in two parts: {:?}", order.parts);
+        // the plane alone, drawn the same way, with a cut that keeps all of it
+        let mut alone = DisplayList::new();
+        let all = Box::new([[1.0, 0.0, 1.0e6], effect::NO_CUT, effect::NO_CUT, effect::NO_CUT]);
+        alone.cmds.push(rf_render::Cmd::PushTransform3d { matrix: effect::IDENTITY3D, flatten: true, backface_hidden: false, animating: false, cut: Some(all) });
+        draw(&mut alone, &plane, false, |dl| dl.rect(card, 0.0, Fill::Solid(half)));
+        alone.pop_transform();
+        let (cut, whole) = (cpu(&list, 240, 200), cpu(&alone, 240, 200));
+        assert!(cut.rows().zip(whole.rows()).all(|(a, b)| a == b), "case {i}: the CPU draws every pixel of the two parts once");
+        let Some(gpu) = gpu.as_mut() else { continue };
+        let mut render = |list: &DisplayList| gpu.render_to_surface(list, &FontCollection::new(), 240, 200, 1.0, CLEAR).expect("the GPU renders");
+        let (cut, whole) = (render(&list), render(&alone));
+        assert!(cut.rows().zip(whole.rows()).all(|(a, b)| a == b), "case {i}: the GPU draws every pixel of the two parts once");
+    }
 }

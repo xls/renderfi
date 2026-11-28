@@ -89,7 +89,7 @@ fn decode_at_size_matches_full_decode_scaled_down() {
         }
     }
     let path = format!("{}/tests/golden/decode_at_size.txt", env!("CARGO_MANIFEST_DIR"));
-    if std::env::var_os("RF_BLESS").is_some() {
+    if rf_util::env::on("RF_BLESS") {
         std::fs::write(&path, &golden).unwrap();
         return;
     }

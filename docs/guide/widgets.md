@@ -5,25 +5,24 @@ You can write widgets like these in your own crate.
 
 ## Wiring
 
-Five steps. Do them in this order.
+One call puts the widgets into a UI: `Widgets::install`. It adds the node types and the default look, and returns the `Widgets` that runs them.
 
 ```rust
 // from: crates/renderfi/examples/guide_widgets.rs#widgets-wiring
-/// What an app does with widgets, in order. `events` are the `Input`s of one frame.
+/// What an app does with widgets. `events` are the `Input`s of one frame.
 pub fn wiring(events: Vec<Input>) -> Vec<String> {
     let mut ui = Ui::new();
-    rf_widgets::register(&mut ui).unwrap(); // 1. the widget types, before any markup that uses them
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap(); // 2. the default look, before your own sheets
+    // one call: the widget types, the default look and the widgets' behaviour
+    let mut widgets = Widgets::install(&mut ui, &WidgetsInfo::default()).unwrap();
     let root = ui.load_markup(r#"<box><slider id="volume" max="100" step="1" value="50" on-change="volume" style="width: 200"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
-    let mut widgets = Widgets::new(&mut ui).unwrap(); // 3. builds the parts of the widgets that are in the tree
-    ui.update(400.0, 100.0); // the parts need a layout before the first input
+    ui.update(400.0, 100.0); // the widgets need a layout before the first input
     widgets.frame(&mut ui);
 
     let mut app_actions = Vec::new();
     for event in events {
-        // 4. Widgets::input is Ui::input plus the widgets' behavior. It returns the actions for the app:
-        //    value changes and chosen menu items, but not the widgets' own internal actions.
+        // Widgets::input is Ui::input plus the widgets' behavior. It returns the actions for the app:
+        // value changes and chosen menu items, but not the widgets' own internal actions.
         for action in widgets.input(&mut ui, event) {
             if &*action.name == "volume" {
                 app_actions.push(format!("volume = {}", slider::value(&ui, action.node)));
@@ -31,21 +30,58 @@ pub fn wiring(events: Vec<Input>) -> Vec<String> {
         }
     }
     ui.update(400.0, 100.0);
-    widgets.frame(&mut ui); // 5. after every update: new widgets, popups, tooltips. true = draw again
+    widgets.frame(&mut ui); // after every update: new widgets, popups, tooltips. true = draw again
     app_actions
 }
 ```
 
-- `rf_widgets::register(&mut ui)` adds the node types. `rf_widgets::dock::register(&mut ui)` adds the dock types.
-- `rf_widgets::STYLE` is a default look that reads theme variables with fallbacks. Load it before your own sheets so they can change it.
-- `Widgets::new` must come **after** the markup is loaded. Widgets added later are built in the next `widgets.frame`.
-- Use `widgets.input(&mut ui, event)` instead of `ui.input(event)`. It returns the actions for your app: value changes, chosen menu items, and every action that is not a widget's own (those start with `widget:`).
+- `Widgets::install(&mut ui, &WidgetsInfo::default())` adds the node types of every widget group (the form widgets, the dock, the data grid, the code editor, the node graph) and the default look. `WidgetsInfo` has one switch per group and one for the look (`style`). Call it before you load markup that uses the widgets. Load your own stylesheets after it, so that they can change the look.
+- The node types must be there before the markup. The `Widgets` object may come before or after it (`Widgets::new`). Widgets that are in the tree get their parts at once. Widgets that come later get them at the next update.
+- Code that only draws (a test, a renderer) needs no `Widgets`: `rf_widgets::install(&mut ui, &info)` adds the types and the look. `Widgets::new(&mut ui)` makes the `Widgets` for a UI that has them.
+- Give the input to `widgets.input(&mut ui, event)`. It returns the actions for your app: value changes, chosen menu items, and every action that is not a widget's own (those start with `widget:`).
+- A call to `ui.input(event)` does not break the widgets. The widgets' own actions are kept, and the widgets take them at the next `widgets.handle` or `widgets.frame`. But `widgets.input` is the direct way: it also takes the keys that a widget needs first (Escape in a field, menu shortcuts).
 - Call `widgets.frame(&mut ui)` after each `ui.update`. It builds parts, follows property changes, places popups and tooltips, and returns true when another frame is needed. Parts that follow the layout (a tab indicator, tab scroll arrows, toolbar items that move into the overflow menu, a segmented control's thumb) are placed in the same call: when they move, `frame` lays the UI out again at the size of the last update. So the next frame never shows them where the size before put them.
 - Widgets take part in the core's focus: a click or Tab focuses them, and keys reach them.
 
+### The widgets inside the UI
+
+`widgets.attach(&mut ui)` moves the widgets into the UI. Then the app calls only `ui.input` and `ui.update`:
+
+```rust
+// from: crates/renderfi/examples/guide_widgets.rs#widgets-attached
+/// The same app with the widgets inside the UI: `Ui::input` and `Ui::update` are all it calls.
+pub fn wiring_attached(events: Vec<Input>) -> Vec<String> {
+    let mut ui = Ui::new();
+    Widgets::install(&mut ui, &WidgetsInfo::default()).unwrap().attach(&mut ui);
+    let root = ui.load_markup(r#"<box><slider id="volume" max="100" step="1" value="50" on-change="volume" style="width: 200"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 100.0);
+
+    let mut app_actions = Vec::new();
+    for event in events {
+        for action in ui.input(event) {
+            if &*action.name == "volume" {
+                app_actions.push(format!("volume = {}", slider::value(&ui, action.node)));
+            }
+        }
+    }
+    ui.update(400.0, 100.0);
+    // a call that needs the widgets themselves
+    let popup_open = Widgets::with(&mut ui, |widgets, _ui| widgets.popup_open());
+    assert_eq!(popup_open, Some(false));
+    app_actions
+}
+```
+
+- `ui.input` runs the widgets and returns the actions for the app, as `widgets.input` does.
+- `ui.update` ends with the widgets' frame work. When the widgets need one more frame, the UI asks for a redraw. Actions that time made (a search field's late change) come from `ui.take_actions()`.
+- `Widgets::with(&mut ui, |widgets, ui| ...)` reaches the widgets for the calls in the table below. `Widgets::detach(&mut ui)` takes them out again.
+- The widgets are a hook of the UI (`renderfi::UiHook`). A UI has a short list of hooks. The developer tools of rf-app are another hook, in front: they see the input first.
+
 | `Widgets` function | what it does |
 |---|---|
-| `Widgets::new(&mut ui)` | look up the types, build the parts of widgets in the tree |
+| `Widgets::install(&mut ui, &info)` | add the node types and the default look, and make the `Widgets` |
+| `attach(self, &mut ui)`, `Widgets::with(&mut ui, f)`, `Widgets::detach(&mut ui)` | [the widgets inside the UI](#the-widgets-inside-the-ui) |
 | `input(&mut ui, Input) -> Vec<Action>` | `Ui::input` plus widget behavior |
 | `handle(&mut ui, &Action) -> bool` | for one action from `Ui::input`: true if it was a widget action (use it when you call `Ui::input` yourself) |
 | `frame(&mut ui) -> bool` | per frame, after the update |
@@ -512,7 +548,7 @@ An item can have several, separated by commas: `shortcut="Shift+Ctrl+Z, Ctrl+Y"`
 Modifiers are `Ctrl`, `Shift`, `Alt`, `Cmd` (also `Super`, `Meta`). Keys are one character or `Enter`, `Tab`, `Space`, `Backspace`, `Delete`, `Escape`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown`, `F1` to `F24`.
 Shortcuts work while no text is typed and no popup is open. Disabled items are skipped. `rf_widgets::widgets::shortcut::parse(text)` shows how a text is read.
 
-**Context menus.** Put `on-press` on the area. When the action has `button == 1` (right click), call `widgets.open_context_menu(&mut ui, menu, a.x, a.y)`. See [the cookbook](cookbook.md#a-context-menu).
+**Context menus.** Put `on-press` on the area. When the action has `button == PointerButton::Secondary` (right click), call `widgets.open_context_menu(&mut ui, menu, a.x, a.y)`. See [the cookbook](cookbook.md#a-context-menu).
 
 ### The edit menu
 
@@ -520,7 +556,7 @@ A right click on a text field (`input`), a text area (`textarea`, rich or plain)
 
 It opens only when the app does not take the right click itself:
 
-- an `on-press` on the field or around it that gets the right click (`button == 1`) is the app's menu, so the edit menu stays closed;
+- an `on-press` on the field or around it that gets the right click (`PointerButton::Secondary`) is the app's menu, so the edit menu stays closed;
 - a widget that opens its own menu (a property grid) wins;
 - `widgets.set_edit_menu(false)` turns it off for an app with menus of its own.
 
@@ -586,7 +622,7 @@ A whole timeline editor in the style of After Effects and Final Cut Pro, from th
 The node is empty in markup. `TimelineView::new` fills it and shows a `Timeline` (the data: tracks, properties, keyframes; it has no UI types):
 
 ```text
-rf_widgets::register(&mut ui)?;
+let mut widgets = Widgets::install(&mut ui, &WidgetsInfo::default())?;
 rf_timeline::register(&mut ui)?;                              // the node types and icons
 ui.set_stylesheet("timeline", rf_timeline::STYLE)?;           // after the widgets' style
 let mut model = rf_timeline::demo::timeline();                // or your own Timeline
@@ -632,6 +668,7 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `indent` | 16 | indent per level |
 | `filter` | empty | show only items whose label contains this text (any case), with their parents. The matching part of each label is a `tree-match` span |
 | `guides` | `false` | draw indentation guides: one `tree-guide` line per level |
+| `folders-first` | `false` | a click on a column puts folders before the other items, in both directions (below) |
 | `loading-text` | `Loading…` | the text of the loading row of a lazy item |
 | `on-change` | | action when the selection or the active item changes (`change`) |
 | `on-expand` | | the user opened (`expand`) or closed (`collapse`) an item; the payload is the item id |
@@ -642,7 +679,7 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `on-move` | | items were dropped (`move`). The app applies the move |
 | `on-context-menu` | | a right click (`context-menu`): open a menu at the action's `x`, `y` |
 | `on-edit` | | the user changed a widget in a template row (`edit`); the payload is the item id |
-| `on-sort` | | the user clicked a column with a `sort` key (`sort`); the payload is the key. The app sorts |
+| `on-sort` | | the user clicked a column with a `sort` key (`sort`); the payload is the key. The view has sorted the model already |
 
 **The model.** The items live in a `TreeModel` that you own and give to the view with `widgets.set_tree_model(&mut ui, tree, model)`. Change it later through `widgets.tree_model_mut(tree)`: the view follows at the next `widgets.frame`. `tree_model(tree)` reads it, `tree_visible(tree)` lists the rows in order.
 
@@ -655,7 +692,8 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `remove(id)` | remove an item and everything inside it |
 | `item(id)`, `item_mut(id)` | read it, or change `label`, `icon`, `expanded`, `flags` and `data` (a number of yours, like an object id) |
 | `set_field(id, name, value)`, `item(id).field(name)` | named values of an item, for the bindings of a row template (below) |
-| `sort_by(\|a, b\| ...)`, `sort_by_label(descending, folders_first)` | sort the children of every item (for a click on a column). `sort_by_label` compares as people read: any case, "Item 9" before "Item 10" (`natural_cmp`) |
+| `set_sort(Some(TreeSort { key, descending, folders_first }))`, `set_sort(None)`, `sorting()` | sort the children of every item by `label` or a field, and keep them so (below). A click on a column header calls it |
+| `sort_by(\|a, b\| ...)` | sort the children of every item once with your own order. It ends the order of `set_sort` |
 | `roots()`, `children_of(parent)`, `parent(id)`, `depth(id)`, `preorder()`, `len()` | read the structure |
 | `set_expanded(id, on)`, `set_expanded_all(id, on)` | open or close one item, or a whole subtree |
 | `selected()`, `is_selected(id)`, `set_selected(id, on)`, `select_only(id)`, `clear_selection()`, `active()`, `set_active(id)` | the selection and the active item |
@@ -693,7 +731,7 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `Move(TreeMove)` | items were dropped (`items`, `target`, `position`: `Before`, `After` or `Into`). **Nothing changed yet**: call `model.apply_move(&m)` |
 | `ContextMenu { item }` | a right click, on an item (now selected) or on empty space |
 | `Edit { item, field }` | a widget in a template row was changed: `field` of `item` has the new value |
-| `Sort { column, key, descending }` | a click on column number `column`. **Nothing is sorted yet**: sort the model, for example with `sort_by` |
+| `Sort { column, key, descending }` | a click on column number `column`. The model is sorted already; sort it again with `sort_by` for another order |
 
 Style it with CSS (each part is also `tree-view::part(name)`, for example `tree-view::part(twirl)`):
 
@@ -844,12 +882,8 @@ pub fn layer_action(widgets: &mut Widgets, tree: NodeId, a: &Action) -> Option<S
             Some(format!("{}: {field} = {value}", item.label))
         }
         ("layer.sort", Some(TreeEvent::Sort { key, descending, .. })) => {
-            // the view only asks: sort the model the way your data needs
-            let number = |i: &rf_widgets::tree_view::Item| i.field(&key).and_then(Value::as_f32).unwrap_or(0.0);
-            widgets.tree_model_mut(tree)?.sort_by(|a, b| {
-                let order = if &*key == "label" { a.label.cmp(&b.label) } else { number(a).total_cmp(&number(b)) };
-                if descending { order.reverse() } else { order }
-            });
+            // the view has sorted the model by the field already: numbers
+            // by value, text as people read it
             Some(format!("sort by {key}, descending: {descending}"))
         }
         _ => None,
@@ -864,15 +898,24 @@ pub fn layer_action(widgets: &mut Widgets, tree: NodeId, a: &Action) -> Option<S
 - **Keys.** With the focus on the tree-view the arrow keys move between rows as before. Tab goes into the widgets of the active item's row, then through them; Tab after the last one leaves the tree-view, Shift+Tab before the first one goes back to it. Escape in a row widget also goes back to the tree-view. Keys in a row widget are the widget's: typing in a field does not search items. Do not put an `id` on nodes in a template (it would be there once per row).
 - **Popups.** A select or color picker opened from a row closes when the tree-view scrolls. When a row node gets another item (a far scroll, a changed model), a popup from it closes and the focus goes from its widgets to the tree-view.
 
-**Columns.** A `tree-columns` child is a header that stays at the top while the rows scroll. Each `tree-column` in it sizes one `tree-cell` of every row: the k-th cell is as wide as the k-th column. A column with a `width` has that width; one without takes the room that is left. The user drags the right edge of a column to resize it (your code may also set `width`). A click on a column with a `sort` key sets its `order` to `asc`, then `desc` (an arrow shows it; other columns lose theirs) and sends `on-sort`: the view sorts nothing itself, so sort the model in your handler.
+**Columns.** A `tree-columns` child is a header that stays at the top while the rows scroll. Each `tree-column` in it sizes one `tree-cell` of every row: the k-th cell is as wide as the k-th column. A column with a `width` has that width; one without takes the room that is left. The user drags the right edge of a column to resize it (your code may also set `width`). 
+
+**Sorting.** A click on a column with a `sort` key sorts the rows by that key: ascending at the first click, then the other way at each click. An arrow in the header shows the order (`order` becomes `asc` or `desc`; the other columns lose theirs). Then the view sends `on-sort`.
+
+- The key is `label` (the item's label) or the name of a field of the items. Values compare by their type: numbers by value, text as people read it (any case, "file 9" before "file 10"), false before true. Items without the field come last, in both directions. To sort sizes shown as "12 kB", keep the number in a second field (`bytes`) and sort by it: `<tree-column sort="bytes">Size</tree-column>`.
+- The children of each item are sorted among themselves, so the tree stays a tree. Open items stay open, the selection and the active item stay, and the view keeps its scroll position.
+- With `folders-first="true"` on the tree-view, folders come before the other items in both directions. A folder is an item with children, a lazy item or an item of kind `folder`.
+- The model keeps the order: items that you add or move later, and items whose sort field you change with `set_field`, go to their place before the view shows them (lazy children too). A user's edits and renames stay where they are until the next sort. After changes through `item_mut`, call `set_sort` again.
+- From code: `model.set_sort(Some(TreeSort::by("bytes")))` sorts and shows the arrow on the column with that key; `set_sort(None)` ends it. A column with `order="asc"` in markup sorts each new model it gets.
+- Your own order: sort again in the `on-sort` handler with `sort_by(|a, b| ...)`. `TreeSort::compare`, `rf_widgets::sort::value_cmp` and `natural_cmp` help. The data grid compares text the same way.
 
 | | attribute | meaning |
 |---|---|---|
 | `tree-column` | `width` | pixels. Not set: the room that is left |
-| | `sort` | the key sent with `on-sort`. Empty: a click does nothing |
-| | `order` | `asc` or `desc` while the rows are sorted by this column. Set by the view on a click |
+| | `sort` | what a click sorts by: `label` or a field name. Empty: a click does nothing |
+| | `order` | `asc` or `desc` while the rows are sorted by this column. The view sets it from the model's order. Set in markup, it sorts a new model |
 
-Style them with CSS: `tree-columns`, `tree-column`, `.tree-column-arrow`, `tree-column-grip`, `tree-cell`, and `tree-template` (never shown). Give `tree-columns` the padding and gap of `tree-row` so the header lines up with the cells; the default look does.
+Style them with CSS: `tree-columns`, `tree-column` (class `asc` or `desc` while it sorts: `tree-column.desc .tree-column-arrow { icon: '<svg ...>' }` gives another arrow), `.tree-column-arrow`, `tree-column-grip`, `tree-cell`, and `tree-template` (never shown). Give `tree-columns` the padding and gap of `tree-row` so the header lines up with the cells; the default look does.
 
 **A template per kind.** Give `tree-template` a `kind` to build the rows of items of that `Item::kind` from it; the template without a kind builds the other rows (with no such template they get the built-in row). `kind="loading"` builds the loading row of lazy items. Each kind has its own pooled rows, so a folder row with a checkbox and a file row with a size and a progress bar can sit in one tree. Templates can hold any widget or component (`<component>` from `ui.load_components`, with slots).
 

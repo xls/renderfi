@@ -13,12 +13,51 @@ use rf_util::uri::same_mime;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A button of a pointing device, named by what it does (the primary
+/// button is the left one for a right-handed mouse).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PointerButton {
+    #[default]
     Primary,
-    Secondary,
+    /// The wheel button.
     Middle,
+    /// The button of context menus (a right click).
+    Secondary,
+    /// Any other button, with the number the platform gives it (8 is
+    /// back and 9 is forward, as on X11).
     Other(u16),
+}
+
+impl PointerButton {
+    pub const BACK: PointerButton = PointerButton::Other(8);
+    pub const FORWARD: PointerButton = PointerButton::Other(9);
+
+    /// The button as a number, as the web's `MouseEvent.button` counts:
+    /// 0 primary, 1 middle, 2 secondary, 3 back, 4 forward. Other
+    /// buttons are 5 and up. The C API and the bindings use this number
+    /// (`RfPointerButton`).
+    pub fn index(self) -> u32 {
+        match self {
+            PointerButton::Primary => 0,
+            PointerButton::Middle => 1,
+            PointerButton::Secondary => 2,
+            PointerButton::Other(8) => 3,
+            PointerButton::Other(9) => 4,
+            PointerButton::Other(n) => 5 + n as u32,
+        }
+    }
+
+    /// The button of a number from [`PointerButton::index`].
+    pub fn from_index(index: u32) -> PointerButton {
+        match index {
+            0 => PointerButton::Primary,
+            1 => PointerButton::Middle,
+            2 => PointerButton::Secondary,
+            3 => PointerButton::BACK,
+            4 => PointerButton::FORWARD,
+            n => PointerButton::Other((n - 5).min(u16::MAX as u32) as u16),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -142,24 +181,16 @@ pub struct Action {
     /// Offset from where the drag started (drag events), else 0.
     pub dx: f32,
     pub dy: f32,
-    /// Pointer button of press, release and click: 0 primary, 1 secondary
-    /// (right-click: context menus), 2 middle.
-    pub button: u32,
+    /// The pointer button of press, release and click
+    /// ([`PointerButton::Secondary`] is a right click: context menus).
+    /// Other actions have `Primary`.
+    pub button: PointerButton,
     /// The key of a "key" action.
     pub key: Option<Key>,
     /// Modifier keys held when it happened (keys, presses, clicks and drags).
     pub mods: Modifiers,
     /// What a native widget sent with `WidgetCx::emit` ("emit" actions), else null.
     pub payload: Value,
-}
-
-fn button_index(b: PointerButton) -> u32 {
-    match b {
-        PointerButton::Primary => 0,
-        PointerButton::Secondary => 1,
-        PointerButton::Middle => 2,
-        PointerButton::Other(n) => 3 + n as u32,
-    }
 }
 
 #[derive(Default)]
@@ -171,6 +202,12 @@ pub(crate) struct InputState {
     pub hovered: Option<NodeId>,
     pub pressed: Option<NodeId>,
     pub focused: Option<NodeId>,
+    /// The nodes that have :hover (the hovered node and the nodes above
+    /// it when it got the state) and the nodes that have :active. Kept as
+    /// lists: a walk up from a node that was destroyed or moved since
+    /// does not find the nodes that must lose the state.
+    pub hover_chain: Vec<NodeId>,
+    pub active_chain: Vec<NodeId>,
     /// The focused node and the nodes above it: they have :focus-within.
     pub focus_chain: Vec<NodeId>,
     /// The node with :focus-visible.
@@ -264,10 +301,12 @@ pub(crate) struct SplitDrag {
 impl Ui {
     /// Feed one input event. Returns the actions it triggered.
     /// Call [`Ui::update`] (or render) at least once before, so there is a layout to hit.
-    /// The UI's hook ([`Ui::set_hook`]) sees the event first and can keep it.
+    /// The UI's hooks ([`Ui::add_hook`]) see the event first and can take it.
     pub fn input(&mut self, event: Input) -> Vec<Action> {
-        if self.has_hook() && self.hook_input(&event) {
-            return Vec::new();
+        if self.has_hooks()
+            && let Some(actions) = self.hook_input(&event)
+        {
+            return actions;
         }
         let mut out = self.input_event(event);
         self.route_component_actions(&mut out); // `@name` actions of components (component.rs)
@@ -311,7 +350,7 @@ impl Ui {
                 let was = self.drag_scrolling();
                 if self.drag_scroll_move(x, y) && !was {
                     // the drag took the press: nothing looks pressed
-                    self.set_state_chain(self.input.pressed, None, state::ACTIVE);
+                    self.set_state_chain(None, state::ACTIVE);
                 }
                 let hit = self.hit_test(x, y);
                 self.set_hovered(hit);
@@ -339,7 +378,7 @@ impl Ui {
                     // (before the text selection: a drag scroll does not select)
                     self.drag_scroll_press(hit, x, y);
                     let active = hit.filter(|_| !self.drag_scrolling());
-                    self.set_state_chain(self.input.pressed, active, state::ACTIVE);
+                    self.set_state_chain(active, state::ACTIVE);
                     if let Some(a) = active {
                         // `--press-x` and `--press-y` for the nodes an `:active` rule styles
                         self.frame.press_point(&self.ctx, &self.input.scroll, a, x, y);
@@ -362,7 +401,7 @@ impl Ui {
                 if let Some(t) = hit.filter(|_| !bar_took) {
                     self.bubble(t, atoms::ON_PRESS, "press", (x, y), &mut actions);
                     if let Some(a) = actions.last_mut().filter(|a| a.event == "press") {
-                        a.button = button_index(button);
+                        a.button = button;
                     }
                 }
             }
@@ -371,21 +410,21 @@ impl Ui {
                 if let Some(t) = hit {
                     self.bubble(t, atoms::ON_RELEASE, "release", (x, y), &mut actions);
                     if let Some(a) = actions.last_mut().filter(|a| a.event == "release") {
-                        a.button = button_index(button);
+                        a.button = button;
                     }
                 }
                 if button == PointerButton::Primary {
                     self.edit_pointer_up();
                     self.input.split = None;
                     let pressed = self.input.pressed.take();
-                    self.set_state_chain(pressed, None, state::ACTIVE);
+                    self.set_state_chain(None, state::ACTIVE);
                     let start = self.input.press_pos.take();
                     // a drag scroll flings on and is not a click
                     let scrolled = self.drag_scroll_release(true);
                     if let Some((node, name)) = self.input.drag.take() {
                         // a drag ends instead of clicking
                         let (dx, dy) = start.map_or((0.0, 0.0), |(sx, sy)| (x - sx, y - sy));
-                        actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
+                        actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null });
                     } else if !scrolled
                         && let (Some(p), Some(t)) = (pressed, hit)
                         && self.ctx.tree().is_ancestor(p, t)
@@ -416,7 +455,7 @@ impl Ui {
                 let (node, name) = self.input.drag.take().unwrap();
                 let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
                 self.input.press_pos = None;
-                actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
+                actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null });
             }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.input.edit.is_none() && self.dismiss_last(&mut actions) => {}
             // a textarea with tab-inserts types the tab
@@ -452,7 +491,7 @@ impl Ui {
                 }
                 if let (Some(f), Some((node, name))) = (from, handler) {
                     let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
-                    actions.push(Action { name, event: "key", node, target: f, x, y, dx: 0.0, dy: 0.0, button: 0, key: Some(key), mods, payload: Value::Null });
+                    actions.push(Action { name, event: "key", node, target: f, x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: Some(key), mods, payload: Value::Null });
                 }
             }
             Input::Key { .. } => {}
@@ -635,21 +674,57 @@ impl Ui {
     }
 
     pub(crate) fn set_hovered(&mut self, hit: Option<NodeId>) {
-        if hit == self.input.hovered {
-            return;
+        if hit != self.input.hovered {
+            self.hover_to(hit);
         }
-        let (old, new) = (self.chain(self.input.hovered), self.chain(hit));
+    }
+
+    /// Give :hover to `hit` and the nodes above it, and take it from the
+    /// nodes that had it.
+    fn hover_to(&mut self, hit: Option<NodeId>) {
+        let new = self.chain(hit);
         // on-hover: leave for nodes the pointer left, enter for nodes it entered
         let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
+        let old = self.input.hover_chain.clone();
         for (nodes, other, event) in [(&old, &new, "leave"), (&new, &old, "enter")] {
             for &n in nodes.iter().filter(|n| !other.contains(n)) {
                 if let Some(name) = self.handler_of(n, atoms::ON_HOVER) {
-                    self.input.pending.push(Action { name, event, node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null });
+                    // (the action waits for `take_actions`: for a node of a sandboxed document the policy decides now)
+                    let doc = self.document_for(n);
+                    self.queue_action_of(doc, Action { name, event, node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null });
                 }
             }
         }
-        self.set_state_chain(self.input.hovered, hit, state::HOVER);
+        self.set_state_chain(hit, state::HOVER);
         self.input.hovered = hit;
+    }
+
+    /// The tree changed (a node was destroyed, taken out or moved): take
+    /// :hover and :active from nodes that are no longer at or above the
+    /// hovered or pressed node. When that node is gone, the nearest node
+    /// above it that is left takes its place until the pointer moves.
+    pub(crate) fn sync_pointer_states(&mut self) {
+        if !self.is_chain(&self.input.hover_chain) {
+            let hit = self.input.hover_chain.iter().copied().find(|&n| self.ctx.node(n).is_some());
+            self.hover_to(hit);
+        }
+        if !self.is_chain(&self.input.active_chain) {
+            let top = self.input.active_chain.iter().copied().find(|&n| self.ctx.node(n).is_some());
+            self.set_state_chain(top, state::ACTIVE);
+        }
+    }
+
+    /// Is `chain` still a node and the nodes above it, in order?
+    fn is_chain(&self, chain: &[NodeId]) -> bool {
+        let mut cur = chain.first().copied();
+        for &n in chain {
+            if cur != Some(n) {
+                return false;
+            }
+            let Some(node) = self.ctx.node(n) else { return false };
+            cur = node.parent;
+        }
+        cur.is_none()
     }
 
     /// Tell the UI which modifier keys are down. Key and press events do this
@@ -814,10 +889,13 @@ impl Ui {
         self.input.states.iter().find(|(_, s)| **s & rf_markup::state::TARGET != 0).map(|(n, _)| *n)
     }
 
-    /// Move a state bit from `old` and its ancestors to `new` and its ancestors
-    /// (like :hover and :active in CSS).
-    fn set_state_chain(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
-        let changed = self.update_bits(self.chain(old), self.chain(new), bit);
+    /// Move the :hover or :active bit from the nodes that have it to `new`
+    /// and its ancestors (as in CSS).
+    fn set_state_chain(&mut self, new: Option<NodeId>, bit: u32) {
+        let new = self.chain(new);
+        let kept = if bit == state::HOVER { &mut self.input.hover_chain } else { &mut self.input.active_chain };
+        let old = std::mem::replace(kept, new.clone());
+        let changed = self.update_bits(old, new, bit);
         self.restyle(&changed, bit);
     }
 
@@ -902,7 +980,7 @@ impl Ui {
     fn split_drag(&mut self, x: f32, y: f32) {
         let Some(d) = self.input.split else { return };
         let delta = if d.vertical { y } else { x } - d.start_pointer;
-        let size = (d.start_size + if d.invert { -delta } else { delta }).clamp(d.min, d.max.max(d.min)).round();
+        let size = (d.start_size + if d.invert { -delta } else { delta }).min(d.max).max(d.min).round();
         let _ = self.ctx.set(d.target, if d.vertical { atoms::HEIGHT } else { atoms::WIDTH }, size);
     }
 
@@ -929,7 +1007,7 @@ impl Ui {
         for (n, name) in self.dismissable() {
             let inside = hit.is_some_and(|h| self.ctx.tree().is_ancestor(n, h));
             if !inside {
-                out.push(Action { name, event: "dismiss", node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null });
+                out.push(Action { name, event: "dismiss", node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null });
             }
         }
     }
@@ -938,7 +1016,7 @@ impl Ui {
     fn dismiss_last(&mut self, out: &mut Vec<Action>) -> bool {
         match self.dismissable().pop() {
             Some((n, name)) => {
-                out.push(Action { name, event: "dismiss", node: n, target: n, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null });
+                out.push(Action { name, event: "dismiss", node: n, target: n, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null });
                 true
             }
             None => false,
@@ -950,7 +1028,7 @@ impl Ui {
         let Some((sx, sy)) = self.input.press_pos else { return };
         let (dx, dy) = (x - sx, y - sy);
         if let Some((node, name)) = self.input.drag.clone() {
-            out.push(Action { name, event: "drag", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
+            out.push(Action { name, event: "drag", node, target: hit.unwrap_or(node), x, y, dx, dy, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null });
             return;
         }
         // text selection and splitters own their drags
@@ -960,7 +1038,7 @@ impl Ui {
         }
         if let Some((node, name)) = self.input.pressed.and_then(|p| self.find_handler(p, atoms::ON_DRAG)) {
             self.input.drag = Some((node, name.clone()));
-            out.push(Action { name, event: "drag-start", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
+            out.push(Action { name, event: "drag-start", node, target: hit.unwrap_or(node), x, y, dx, dy, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null });
         }
     }
 
@@ -974,8 +1052,8 @@ impl Ui {
         self.edit_pointer_up();
         self.drag_scroll_release(false);
         self.input.split = None;
-        let pressed = self.input.pressed.take();
-        self.set_state_chain(pressed, None, state::ACTIVE);
+        self.input.pressed = None;
+        self.set_state_chain(None, state::ACTIVE);
         self.input.press_pos = None;
         if let Some((node, name)) = self.input.drag.take() {
             let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
@@ -1105,7 +1183,7 @@ impl Ui {
     /// Send the action of the nearest handler at or above `node`.
     fn bubble(&self, node: NodeId, prop: Atom, event: &'static str, (x, y): (f32, f32), out: &mut Vec<Action>) {
         if let Some((n, name)) = self.find_handler(node, prop) {
-            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
+            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: self.input.mods, payload: Value::Null });
         }
     }
 }

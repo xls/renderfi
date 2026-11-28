@@ -163,7 +163,8 @@ impl Ui {
         let atom = self.ctx.intern(prop);
         // check the property exists on this node
         if self.ctx.type_info(node).and_then(|t| t.property(atom)).is_none() {
-            return Err(if self.ctx.node(node).is_none() { Error::InvalidHandle } else { Error::UnknownProperty });
+            // (reading the property makes the error that names it)
+            return Err(self.ctx.get(node, atom).err().unwrap_or(Error::InvalidHandle { node }));
         }
         let list = self.data.bindings.entry(path.to_string()).or_default();
         if !list.contains(&(node, atom)) {

@@ -9,7 +9,7 @@ use common::{Harness, base_ui};
 use renderfi::{Input, Key, Kind, Modifiers, PointerButton, PropDesc, Row, Ui, Value, flags};
 use rf_widgets::dock::{Dock, Zone};
 use rf_widgets::widgets::shortcut;
-use rf_widgets::{Widgets, check, color, number, select, slider};
+use rf_widgets::{Widgets, WidgetsInfo, check, color, number, select, slider};
 
 pub fn main() {
     wiring_demo();
@@ -21,21 +21,20 @@ pub fn main() {
 }
 
 // region: widgets-wiring
-/// What an app does with widgets, in order. `events` are the `Input`s of one frame.
+/// What an app does with widgets. `events` are the `Input`s of one frame.
 pub fn wiring(events: Vec<Input>) -> Vec<String> {
     let mut ui = Ui::new();
-    rf_widgets::register(&mut ui).unwrap(); // 1. the widget types, before any markup that uses them
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap(); // 2. the default look, before your own sheets
+    // one call: the widget types, the default look and the widgets' behaviour
+    let mut widgets = Widgets::install(&mut ui, &WidgetsInfo::default()).unwrap();
     let root = ui.load_markup(r#"<box><slider id="volume" max="100" step="1" value="50" on-change="volume" style="width: 200"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
-    let mut widgets = Widgets::new(&mut ui).unwrap(); // 3. builds the parts of the widgets that are in the tree
-    ui.update(400.0, 100.0); // the parts need a layout before the first input
+    ui.update(400.0, 100.0); // the widgets need a layout before the first input
     widgets.frame(&mut ui);
 
     let mut app_actions = Vec::new();
     for event in events {
-        // 4. Widgets::input is Ui::input plus the widgets' behavior. It returns the actions for the app:
-        //    value changes and chosen menu items, but not the widgets' own internal actions.
+        // Widgets::input is Ui::input plus the widgets' behavior. It returns the actions for the app:
+        // value changes and chosen menu items, but not the widgets' own internal actions.
         for action in widgets.input(&mut ui, event) {
             if &*action.name == "volume" {
                 app_actions.push(format!("volume = {}", slider::value(&ui, action.node)));
@@ -43,7 +42,32 @@ pub fn wiring(events: Vec<Input>) -> Vec<String> {
         }
     }
     ui.update(400.0, 100.0);
-    widgets.frame(&mut ui); // 5. after every update: new widgets, popups, tooltips. true = draw again
+    widgets.frame(&mut ui); // after every update: new widgets, popups, tooltips. true = draw again
+    app_actions
+}
+// endregion
+
+// region: widgets-attached
+/// The same app with the widgets inside the UI: `Ui::input` and `Ui::update` are all it calls.
+pub fn wiring_attached(events: Vec<Input>) -> Vec<String> {
+    let mut ui = Ui::new();
+    Widgets::install(&mut ui, &WidgetsInfo::default()).unwrap().attach(&mut ui);
+    let root = ui.load_markup(r#"<box><slider id="volume" max="100" step="1" value="50" on-change="volume" style="width: 200"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 100.0);
+
+    let mut app_actions = Vec::new();
+    for event in events {
+        for action in ui.input(event) {
+            if &*action.name == "volume" {
+                app_actions.push(format!("volume = {}", slider::value(&ui, action.node)));
+            }
+        }
+    }
+    ui.update(400.0, 100.0);
+    // a call that needs the widgets themselves
+    let popup_open = Widgets::with(&mut ui, |widgets, _ui| widgets.popup_open());
+    assert_eq!(popup_open, Some(false));
     app_actions
 }
 // endregion
@@ -52,6 +76,7 @@ fn wiring_demo() {
     let click = |x| [Input::PointerMove { x, y: 7.0 }, Input::PointerDown { x, y: 7.0, button: PointerButton::Primary, mods: Modifiers::default() }, Input::PointerUp { x, y: 7.0, button: PointerButton::Primary }];
     let actions = wiring(click(150.0).to_vec());
     assert_eq!(actions, ["volume = 77"], "a press at three quarters of the track, snapped to step");
+    assert_eq!(wiring_attached(click(150.0).to_vec()), actions, "the widgets in the UI do the same");
 }
 
 // region: widget-values

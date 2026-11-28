@@ -3,6 +3,7 @@
 //! Also hit testing, because it walks the same tree in the same order.
 
 use crate::FontSet;
+use crate::match_memo::{MatchMemo, NO_CHAIN, TOP};
 use crate::animate::Animator;
 use crate::scrollbar::{Axis, BarGeom, ContainerBar, Scrollbar, ScrollbarStyle};
 use crate::vectors::{Graphic, VectorStore, fit_rect};
@@ -40,6 +41,9 @@ pub struct FrameStats {
     /// Of those, the nodes whose selectors were matched again (the others
     /// reused what the stylesheets gave them before).
     pub matched: usize,
+    /// Of the matched nodes, those whose stable rules came from the match
+    /// memo: alike nodes matched before (see match_memo.rs).
+    pub memo_hits: usize,
 }
 
 /// Layout result of one node.
@@ -227,14 +231,14 @@ fn wave_path(r: Rect) -> rf_render::Path {
     let mut top = Vec::with_capacity((last - first + 1).max(0) as usize);
     let mut bottom = Vec::with_capacity(top.capacity());
     for i in first..=last {
-        let x = (i as f32 * step).clamp(x0, x1);
+        let x = (i as f32 * step).max(x0).min(x1);
         let (sin, cos) = (k * x).sin_cos();
         let (y, slope) = (mid + amp * sin, amp * k * cos);
         // the normal of the line, times half the thickness
         let n = half / (1.0 + slope * slope).sqrt();
         let (nx, ny) = (-slope * n, n);
-        top.push(((x - nx).clamp(x0, x1), y - ny));
-        bottom.push(((x + nx).clamp(x0, x1), y + ny));
+        top.push(((x - nx).max(x0).min(x1), y - ny));
+        bottom.push(((x + nx).max(x0).min(x1), y + ny));
     }
     let mut verbs = Vec::with_capacity(top.len() * 2 + 1);
     verbs.extend(top.iter().enumerate().map(|(i, &(x, y))| if i == 0 { MoveTo(x, y) } else { LineTo(x, y) }));
@@ -329,7 +333,8 @@ struct Lifted {
     /// `position: fixed`: drawn from the window's corner, with none of the
     /// clips, scroll offsets and transforms of the nodes above it.
     fixed: bool,
-    /// For a fixed node: the opacity of the nodes above it, multiplied.
+    /// For a fixed node: the opacity of the nodes above it and below the
+    /// root, multiplied.
     opacity: f32,
 }
 
@@ -400,8 +405,57 @@ fn outside(ink: Bounds, off: (f32, f32), clip: Bounds) -> bool {
     ink[0] - off.0 - CULL_MARGIN >= clip[2] || ink[2] - off.0 + CULL_MARGIN <= clip[0] || ink[1] - off.1 - CULL_MARGIN >= clip[3] || ink[3] - off.1 + CULL_MARGIN <= clip[1]
 }
 
-const POP_CLIP: u8 = 1;
-const POP_TRANSFORM: u8 = 2;
+/// A node whose children are drawn in parts (they cross in 3D,
+/// space3d.rs), while the display list is built. Every child is recorded
+/// once, one after the other. Then `close` puts the parts in paint order.
+struct Parted {
+    /// The children in the order they are recorded.
+    children: Vec<NodeId>,
+    /// Where the commands of each child start in the list, as far as the
+    /// children are recorded.
+    starts: Vec<usize>,
+    /// The parts in paint order: the child (an index into `children`) and
+    /// the lines that cut the part out of it (`None`: all of it).
+    parts: Vec<(usize, Option<Box<rf_render::effect::Cut>>)>,
+}
+
+impl Parted {
+    /// All children are recorded at the end of `dl`: put their parts there
+    /// instead, in paint order. A child with one part keeps its commands
+    /// as they are. A child with more parts becomes a list of its own, and
+    /// each part is that list inside a `PushTransform3d` with the part's
+    /// cut and no transform of its own.
+    fn close(self, dl: &mut DisplayList) {
+        let Some(&first) = self.starts.first() else { return };
+        let mut rest: Vec<rf_render::Cmd> = dl.cmds.drain(first..).collect();
+        // the commands of each child: taken from the back
+        let mut own: Vec<Vec<rf_render::Cmd>> = vec![Vec::new(); self.children.len()];
+        for (child, start) in self.starts.iter().enumerate().rev() {
+            own[child] = rest.split_off(start - first);
+        }
+        let mut uses = vec![0u32; self.children.len()];
+        for (child, _) in &self.parts {
+            uses[*child] += 1;
+        }
+        let mut shared: Vec<Option<Arc<DisplayList>>> = vec![None; self.children.len()];
+        for (child, cut) in self.parts {
+            if own[child].is_empty() && shared[child].is_none() {
+                continue; // it draws nothing
+            }
+            if uses[child] < 2 {
+                dl.cmds.append(&mut own[child]);
+                continue;
+            }
+            let list = shared[child].get_or_insert_with(|| Arc::new(DisplayList { cmds: std::mem::take(&mut own[child]) })).clone();
+            dl.cmds.push(rf_render::Cmd::PushTransform3d { matrix: rf_render::effect::IDENTITY3D, flatten: false, backface_hidden: false, animating: false, cut });
+            dl.cmds.push(rf_render::Cmd::List { list, offset: (0.0, 0.0) });
+            dl.cmds.push(rf_render::Cmd::PopTransform);
+        }
+    }
+}
+
+const POP_CLIP: u16 = 1;
+const POP_TRANSFORM: u16 = 2;
 
 /// A layer node whose subtree is being recorded (see layers.rs).
 struct OpenChunk {
@@ -415,20 +469,23 @@ struct OpenChunk {
     opacity: f32,
 }
 /// The clip a native widget gave a child it placed (`NodeLayout::clip`).
-const POP_OWN_CLIP: u8 = 4;
+const POP_OWN_CLIP: u16 = 4;
 /// Close the node's recording and add its layer (see layers.rs).
-const POP_LAYER: u8 = 8;
+const POP_LAYER: u16 = 8;
 /// Pop the rounded clip of a `clip-path: inset()` or `circle()`.
-const POP_SHAPE: u8 = 16;
+const POP_SHAPE: u16 = 16;
 /// The five bits above: an entry with one of them leaves a node.
-const POPS: u8 = 31;
+const POPS: u16 = 31;
 /// Entering a node on the way to a lifted one (`Visit::Toward`), and
 /// leaving such a node: nothing of its own is drawn.
-const PASS: u8 = 32;
+const PASS: u16 = 32;
 /// Entering a lifted node from its layer (`Visit::Lifted`).
-const LIFTED: u8 = 64;
+const LIFTED: u16 = 64;
 /// The node's commands may become a kept piece (`Kept::close`).
-const CLOSE_KEPT: u8 = 128;
+const CLOSE_KEPT: u16 = 128;
+/// An entry of its own, right after the children of a node whose children
+/// are drawn in parts (space3d.rs): put the parts in paint order.
+const CLOSE_PARTS: u16 = 256;
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -510,6 +567,14 @@ pub(crate) struct FrameState {
     /// Style and place of every node, by node index. Kept between updates:
     /// an update only touches the nodes that changed.
     layouts: Vec<Option<NodeLayout>>,
+    /// The layouts from before `invalidate`, while the nodes are styled
+    /// again: what was on screen. A transition starts from it (the size
+    /// of a node that was `auto`, the transform the app moved). Empty at
+    /// all other times.
+    before: Vec<Option<NodeLayout>>,
+    /// The boxes of the nodes in their parents from before `invalidate`
+    /// (as `before`): where a node that asks for layout glides was.
+    before_rects: Vec<Option<L::Layout>>,
     /// The selected bytes of plain text nodes (select.rs), for painting.
     pub(crate) selected: FastMap<NodeId, (usize, usize)>,
     /// Each node's box relative to its parent, as rf-layout wrote it.
@@ -600,6 +665,10 @@ pub(crate) struct FrameState {
     /// Some node was `transform-style: preserve-3d` (it stays set): a
     /// transformed node then looks at its parent (space3d.rs).
     pub(crate) spaces: bool,
+    /// The paint order of the children of each 3D space, kept while their
+    /// planes stay the same: (node, planes, order). See
+    /// `FrameState::depth_order`.
+    pub(crate) space_orders: RefCell<Vec<crate::space3d::KeptOrder>>,
     /// What each subtree can draw, for culling and hit tests (see `ink_of`).
     ink: RefCell<Ink>,
     /// The hit test visits every node, as it would without ink bounds.
@@ -641,6 +710,11 @@ pub(crate) struct FrameState {
     sheet_cache_len: usize,
     /// The last style made per node type and sheet (`share_style`).
     style_cache: FastMap<(TypeId, usize), Arc<ComputedStyle>>,
+    /// The stable rules matched per chain of alike ancestors (see
+    /// match_memo.rs). Emptied with `sheet_cache`.
+    memo: MatchMemo,
+    /// Styles computed once for alike nodes (see `ComputeCache`).
+    computed: ComputeCache,
     /// Kept for its memory between updates.
     filter: AncestorFilter,
     /// The nodes with a `container-type`.
@@ -859,6 +933,71 @@ struct Sheet {
     vars: Arc<Vars>,
 }
 
+/// The last style computed per node type and sheet, with what it was
+/// computed from: a node of that type with that sheet, the same inherited
+/// text and the same units (`rem`, viewport, container) gets the same
+/// style when nothing set on the node itself is a style property. Such
+/// nodes share the style without computing or comparing it again.
+#[derive(Default)]
+struct ComputeCache {
+    styles: FastMap<(TypeId, usize), Computed>,
+    /// By atom number: 1 = a style property, 2 = not one (it changes no
+    /// style: `text`, `class`...), 0 = not known yet. Learned from
+    /// `style::compute_layered_own`.
+    kinds: Vec<u8>,
+}
+
+struct Computed {
+    /// (kept so that its address names no other sheet)
+    _sheet: Option<Arc<Sheet>>,
+    parent_text: TextStyle,
+    /// `rem`, viewport and container sizes, as bits.
+    units: [u32; 5],
+    /// The units the style used (`LenEnv::used`).
+    used: u8,
+    style: Arc<ComputedStyle>,
+}
+
+impl ComputeCache {
+    fn clear(&mut self) {
+        self.styles.clear();
+    }
+
+    fn learn(&mut self, a: Atom, style: bool) {
+        let i = a.0 as usize;
+        if self.kinds.len() <= i {
+            self.kinds.resize(i + 1, 0);
+        }
+        self.kinds[i] = if style { 1 } else { 2 };
+    }
+
+    /// None of `props` (set on a node) is known to be a style property.
+    fn plain(&self, props: &[(Atom, Value)]) -> bool {
+        props.iter().all(|(a, _)| self.kinds.get(a.0 as usize) == Some(&2))
+    }
+
+    fn units(env: &rf_core::LenEnv) -> [u32; 5] {
+        [env.rem.to_bits(), env.viewport.0.to_bits(), env.viewport.1.to_bits(), env.container.0.to_bits(), env.container.1.to_bits()]
+    }
+
+    fn key(ty: TypeId, sheet: Option<&Arc<Sheet>>) -> (TypeId, usize) {
+        (ty, sheet.map_or(0, |s| Arc::as_ptr(s) as usize))
+    }
+
+    fn get(&self, ty: TypeId, sheet: Option<&Arc<Sheet>>, parent_text: &TextStyle, env: &rf_core::LenEnv) -> Option<(Arc<ComputedStyle>, u8)> {
+        let c = self.styles.get(&Self::key(ty, sheet))?;
+        (c.units == Self::units(env) && c.parent_text == *parent_text).then(|| (c.style.clone(), c.used))
+    }
+
+    fn put(&mut self, ty: TypeId, sheet: Option<&Arc<Sheet>>, parent_text: &TextStyle, env: &rf_core::LenEnv, style: &Arc<ComputedStyle>) {
+        if self.styles.len() >= SHEET_CACHE_MAX {
+            self.styles.clear();
+        }
+        let c = Computed { _sheet: sheet.cloned(), parent_text: *parent_text, units: Self::units(env), used: env.used.get(), style: style.clone() };
+        self.styles.insert(Self::key(ty, sheet), c);
+    }
+}
+
 /// Shared sheets are dropped when there are more than this (and the nodes
 /// keep theirs).
 const SHEET_CACHE_MAX: usize = 1 << 14;
@@ -910,6 +1049,11 @@ struct StylePass<'a, 'i> {
     /// The nodes in `filter`, from the root down: the ancestors of the
     /// walk's first node (the first `base`), then the walk's path.
     chain: Vec<NodeId>,
+    /// The chain numbers (`MatchMemo::chain`) of the nodes in `chain`.
+    chain_ids: Vec<u32>,
+    /// The node `cascade` matched last, and its chain number.
+    last_chain: (NodeId, u32),
+    memo: MatchMemo,
     base: usize,
     /// Scratch for the cascade.
     decls: Vec<(&'a str, Cow<'a, str>)>,
@@ -922,6 +1066,8 @@ struct StylePass<'a, 'i> {
     any_running: bool,
     /// How many nodes had their selectors matched.
     matched: usize,
+    /// Of those, how many took their stable rules from the memo.
+    memo_hits: usize,
 }
 
 /// What placing a node needs besides the frame's own state.
@@ -1020,7 +1166,7 @@ pub(crate) struct DebugOverlay {
     pub fonts: Option<FontCollection>,
     /// How to draw it (`None`: an outline and a label).
     pub look: Option<Highlight>,
-    /// The label of a part (`Ui::highlight_part`) instead of the node's.
+    /// The label of a part (`Ui::highlight_region`) instead of the node's.
     pub label: Option<String>,
 }
 
@@ -1037,7 +1183,7 @@ pub struct Highlight {
     /// For a flex or grid container: outline its items and tint the room
     /// between them (gaps and free space).
     pub layout: bool,
-    /// A part inside the node (`Ui::highlight_part`): this window
+    /// A part inside the node (`Ui::highlight_region`): this window
     /// rectangle is marked instead of the node's box.
     pub part: Option<Rect>,
 }
@@ -1210,6 +1356,10 @@ struct InlineChild {
     bx: InlineBox,
     /// Left and top margin: where the border box starts in the margin box.
     margin: (f32, f32),
+    /// Left plus right margin. (Kept as it is: the margin box width minus
+    /// the border box width is not the same number in floats, and a limit
+    /// made from that changes a little with every layout.)
+    across: f32,
     /// Width of the border box when it has all the room it wants.
     natural: f32,
     /// Width limit of the layout that is in `Adapter::out` now.
@@ -1669,7 +1819,9 @@ fn pieces<'a>(
         if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty() && !hidden && !is_kind(ctx, node, types.textarea)) {
             // the composition sits at the caret until the IME commits it
             let base = if placeholder { "" } else { &text };
-            let at = caret.min(base.len());
+            // (the app can set another text during a composition: the caret
+            // is then past the end or inside a character)
+            let at = base.floor_char_boundary(caret);
             text = Cow::Owned(format!("{}{pre}{}", &base[..at], &base[at..]));
             placeholder = false;
         }
@@ -1844,21 +1996,37 @@ fn type_names(ctx: &Context) -> Vec<Arc<str>> {
         .collect()
 }
 
+/// (tests) What selectors can see of `el` and of the nodes above it.
+#[cfg(test)]
+fn describe_chain(el: El) -> String {
+    let mut out = String::new();
+    let mut cur = Some(el);
+    while let Some(e) = cur {
+        let n = e.node();
+        out.push_str(&format!(" <{} {:?} pos={:?} state={} scope={} ts={} outer={} empty={} props={:?}>", e.tag(), n.id, e.sibling_position(), e.state(), e.scope(), e.type_scope(), e.outer_rules(), e.first_child().is_none(), n.props));
+        cur = e.parent();
+    }
+    out
+}
+
 /// One copy of a style for the nodes that have it: a node with the `key`
 /// (its type and its sheet) gets the style the last such node got, when it
 /// is the same (siblings that match the same rules nearly always are).
-fn share_style(cache: &mut FastMap<(TypeId, usize), Arc<ComputedStyle>>, key: (TypeId, usize), cs: ComputedStyle) -> Arc<ComputedStyle> {
+/// `shared`: `cs` is shared already (from `ComputeCache`): keep it.
+fn share_style(cache: &mut FastMap<(TypeId, usize), Arc<ComputedStyle>>, key: (TypeId, usize), cs: Arc<ComputedStyle>, shared: bool) -> Arc<ComputedStyle> {
+    if shared {
+        return cs;
+    }
     if let Some(c) = cache.get(&key)
-        && **c == cs
+        && (Arc::ptr_eq(c, &cs) || **c == *cs)
     {
         return c.clone();
     }
     if cache.len() >= SHEET_CACHE_MAX {
         cache.clear();
     }
-    let c = Arc::new(cs);
-    cache.insert(key, c.clone());
-    c
+    cache.insert(key, cs.clone());
+    cs
 }
 
 /// Being the first child (1) and the last (2), as bits.
@@ -1962,13 +2130,13 @@ fn css_wide(v: &str) -> Option<u8> {
 }
 
 impl<'a> El<'a> {
-    fn node(&self) -> &'a rf_core::Node {
+    pub(crate) fn node(&self) -> &'a rf_core::Node {
         self.ctx.node(self.id).expect("live node")
     }
 
     /// `id` is a `::before` or `::after` node (see `ElEnv::generated`).
     #[inline]
-    fn is_generated(&self, id: NodeId) -> bool {
+    pub(crate) fn is_generated(&self, id: NodeId) -> bool {
         self.env.generated != 0 && self.ctx.node(id).is_some_and(|n| n.ty.0.wrapping_sub(self.env.generated) < 2)
     }
 }
@@ -2251,7 +2419,7 @@ impl<'a> Adapter<'a> {
     fn inline_child(&self, child: NodeId, room: Option<f32>, em: f32) -> InlineChild {
         let cached = self.inline.borrow().get(&child).copied();
         let c = cached.unwrap_or_else(|| self.lay_inline(child, None, None, em));
-        let margins = c.bx.width - self.rect(child).map_or(0.0, |r| r.width);
+        let margins = c.across;
         // whole pixels (this also drops the half pixel of slack in the final wrap width)
         let limit = room.map(|r| (r.floor() - margins).max(0.0)).filter(|&r| c.natural > r + 0.01);
         if c.limit == limit { c } else { self.lay_inline(child, limit, Some(c.natural), em) }
@@ -2280,7 +2448,7 @@ impl<'a> Adapter<'a> {
             raised => InlineAlign::Baseline(self.first_baseline(child).map_or(h, |b| px(m.top) + b) + raised.raise(em, 1.25)),
         };
         let bx = InlineBox { offset: 0, width: w, height: h, align };
-        let c = InlineChild { bx, margin: (px(m.left), px(m.top)), natural: natural.unwrap_or(r.width), limit };
+        let c = InlineChild { bx, margin: (px(m.left), px(m.top)), across: px(m.left) + px(m.right), natural: natural.unwrap_or(r.width), limit };
         self.inline.borrow_mut().insert(child, c);
         c
     }
@@ -2794,7 +2962,7 @@ impl FrameState {
     /// one piece, with nothing kept from the frame before: for measuring,
     /// and for telling whether a wrong picture comes from a kept piece.
     pub(crate) fn new() -> FrameState {
-        let mut frame = FrameState { flat: std::env::var_os("RF_PAINT_FLAT").is_some_and(|v| v != "0"), ..Default::default() };
+        let mut frame = FrameState { flat: rf_util::env::on("RF_PAINT_FLAT"), ..Default::default() };
         if frame.flat {
             // nothing is kept: no need to note what changed
             frame.kept.drop_all();
@@ -2821,6 +2989,8 @@ impl FrameState {
     pub(crate) fn new_style_index(&mut self) {
         self.sheet_cache.clear();
         self.sheet_cache_len = 0;
+        self.memo.clear();
+        self.computed.clear();
     }
 
     /// True when no change waits for the next update: only the tree, the
@@ -3006,6 +3176,8 @@ impl FrameState {
         self.sheets.clear();
         self.sheet_cache.clear();
         self.sheet_cache_len = 0;
+        self.memo.clear();
+        self.computed.clear();
         self.style_cache.clear();
         self.vars.clear();
         self.styled_at.clear();
@@ -3137,6 +3309,7 @@ impl FrameState {
                 pass.path.pop();
                 if pass.synced {
                     pass.chain.pop();
+                    pass.chain_ids.pop();
                     pass.filter.pop();
                 }
             }
@@ -3153,8 +3326,14 @@ impl FrameState {
             if all_children || (!self.inheriting.is_empty() && n.children.iter().any(|c| self.inheriting.contains(c))) {
                 pass.path.push(id);
                 if pass.synced {
+                    let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
+                    let chain_id = match pass.last_chain {
+                        (n, c) if n == id => c,
+                        _ => pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP)),
+                    };
                     pass.chain.push(id);
-                    pass.filter.push(El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } });
+                    pass.chain_ids.push(chain_id);
+                    pass.filter.push(el);
                 }
                 for &c in n.children.iter().rev().filter(|c| all_children || self.inheriting.contains(c)) {
                     stack.push((c, below.clone(), all, depth + 1));
@@ -3165,6 +3344,7 @@ impl FrameState {
         if pass.synced {
             while pass.chain.len() > pass.base {
                 pass.chain.pop();
+                pass.chain_ids.pop();
                 pass.filter.pop();
             }
         }
@@ -3182,11 +3362,15 @@ impl FrameState {
         let keep = pass.chain.iter().zip(&want).take_while(|(a, b)| a == b).count();
         while pass.chain.len() > keep {
             pass.chain.pop();
+            pass.chain_ids.pop();
             pass.filter.pop();
         }
         let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated };
         for &a in &want[keep..] {
-            pass.filter.push(El { ctx, id: a, env: &env });
+            let el = El { ctx, id: a, env: &env };
+            let chain_id = pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP));
+            pass.chain_ids.push(chain_id);
+            pass.filter.push(el);
         }
         pass.chain = want;
         pass.synced = true;
@@ -3207,6 +3391,7 @@ impl FrameState {
         let index = pass.inputs.index;
         // what each node's changes restyle
         let mut invs: FastMap<NodeId, Invalidation> = FastMap::default();
+        let mut fits: Vec<bool> = Vec::new();
         for &id in ctx.tree().changed() {
             let Some(n) = ctx.node(id).filter(|n| n.dirty != 0) else { continue };
             if n.dirty & SELECTORS != 0 {
@@ -3214,10 +3399,30 @@ impl FrameState {
             } else {
                 pass.todo.push(id);
             }
+            // A span that got or lost children: its text node has boxes
+            // inside now, or has none any more (`boxed` in `style_node`).
+            if n.dirty & CHILDREN != 0
+                && is_kind(ctx, id, pass.types.span)
+                && let Some(p) = n.parent
+            {
+                pass.todo.push(p);
+            }
             if n.dirty & CHILDREN != 0
                 && let Some(index) = index
             {
                 index.invalidation(el(id), Change::Children, invs.entry(id).or_default());
+                // `:has()`: the arguments a child that came or went can match.
+                // (A node that is restyled whole under a parent whose child
+                // list changed too: that parent looks at all the nodes
+                // below it, so here only the removed children count.)
+                let rules = index.has_rules();
+                if !rules.is_empty() {
+                    let covered = n.dirty & SELECTORS != 0 && n.parent.and_then(|p| ctx.node(p)).is_some_and(|p| p.dirty & CHILDREN != 0);
+                    self.has_rules_of_children(ctx, &env, rules, id, !covered, &mut fits);
+                    for (rule, _) in rules.iter().zip(&fits).filter(|(_, fit)| **fit) {
+                        self.mark_has(ctx, index, &env, &mut pass.marks, id, rule, true);
+                    }
+                }
             }
         }
         if let Some(index) = index {
@@ -3314,6 +3519,43 @@ impl FrameState {
             if let Some(subtrees) = inv.all_children {
                 n.children.iter().for_each(|&c| mark(c, subtree_bits(subtrees)));
             }
+            // `+` and `~`: the children after the ones that came or went
+            if let Some(t) = &inv.later_children {
+                use rf_core::tree::dirty::SELECTORS;
+                // (`::before` and `::after` nodes are nobody's siblings)
+                let counted = |ty: TypeId| self.generated == 0 || ty.0.wrapping_sub(self.generated) >= 2;
+                let is_new = |c: NodeId| ctx.node(c).is_some_and(|c| c.dirty & SELECTORS != 0);
+                // the first place that changed, and how many changes
+                let (mut start, mut changes, mut added) = (usize::MAX, 0usize, false);
+                for (i, &c) in n.children.iter().enumerate() {
+                    if ctx.node(c).is_some_and(|c| c.dirty & SELECTORS != 0 && counted(c.ty)) {
+                        (start, changes, added) = (start.min(i), changes + 1, true);
+                    }
+                }
+                match ctx.tree().removed_children() {
+                    None => (start, changes) = (0, 2),
+                    Some(list) => {
+                        for r in list.iter().filter(|r| r.parent == node && counted(r.ty)) {
+                            (start, changes, added) = (start.min(r.index as usize), changes + 1, false);
+                        }
+                    }
+                }
+                if changes > 0 {
+                    // one change: the next ones only, as far as `+` reaches
+                    let (from, count) = match changes {
+                        1 => (start + added as usize, inv.later_reach as usize),
+                        _ => (start, usize::MAX),
+                    };
+                    for &c in n.children.iter().skip(from).take(count).filter(|c| !is_new(**c)) {
+                        if t.matches(el(c)) {
+                            mark(c, MATCH);
+                        }
+                        if t.depth > 0 {
+                            below(c, t, t.depth, &mut mark);
+                        }
+                    }
+                }
+            }
             if inv.first_child.is_some() || inv.last_child.is_some() {
                 let (first, last) = self.edge_children(n, ctx);
                 let bits = |subtrees: Option<bool>| subtrees.map_or(0, subtree_bits);
@@ -3327,39 +3569,111 @@ impl FrameState {
                 }
             }
         }
-        // `:has()`: the nodes above (and before, with `+` or `~` inside it)
-        // whose `:has()` compound fits; a bounded walk up the tree
-        if let Some(h) = inv.has {
-            let mut subject = |s: NodeId| {
-                if index.is_has_subject(el(s)) {
-                    mark(s, subtree_bits(h.subtree));
-                    if h.subtree
-                        && let Some(p) = ctx.node(s).and_then(|n| n.parent).and_then(|p| ctx.node(p))
-                    {
-                        // (its new style can show in the siblings after it)
-                        p.children.iter().skip_while(|&&c| c != s).skip(1).for_each(|&c| mark(c, MATCH_ALL));
+        // `:has()`: the subjects of the arguments that can see the change
+        for &r in &inv.has {
+            if let Some(rule) = index.has_rules().get(r as usize) {
+                self.mark_has(ctx, index, env, marks, node, rule, false);
+            }
+        }
+    }
+
+    /// A change at `node` that the `:has()` argument `rule` can see: find
+    /// the subjects, the nodes above (and before, with `+` or `~` in the
+    /// argument) that the compound with the `:has()` fits, as far up as the
+    /// argument reaches. Each one restyles what its rule reaches from it.
+    /// `children`: the child list of `node` changed (else `node` itself).
+    #[allow(clippy::too_many_arguments)]
+    fn mark_has(&self, ctx: &Context, index: &StyleIndex, env: &ElEnv, marks: &mut FastMap<NodeId, u8>, node: NodeId, rule: &rf_markup::HasRule, children: bool) {
+        let el = |id: NodeId| El { ctx, id, env };
+        let mut subjects: Vec<NodeId> = Vec::new();
+        let mut subject = |s: NodeId| {
+            if rule.is_subject(el(s)) {
+                subjects.push(s);
+            }
+        };
+        let mut up = rule.up;
+        if children {
+            // the parent itself, and its children (one before the new
+            // child can have `:has(+ ...)`)
+            subject(node);
+            if rule.siblings {
+                ctx.node(node).iter().flat_map(|n| n.children.iter()).for_each(|&c| subject(c));
+            }
+            up = rule.up_from_parent();
+        }
+        // the levels above, `up` at most
+        let (mut level, mut i) = (node, 0u32);
+        loop {
+            if rule.siblings
+                && let Some(p) = ctx.node(level).and_then(|n| n.parent).and_then(|p| ctx.node(p))
+            {
+                p.children.iter().take_while(|&&c| c != level).for_each(|&c| subject(c));
+            }
+            if i >= up || i as usize >= rf_markup::MAX_DEPTH * 4 {
+                break;
+            }
+            let Some(p) = ctx.node(level).and_then(|n| n.parent) else { break };
+            subject(p);
+            level = p;
+            i += 1;
+        }
+        for s in subjects {
+            self.mark_invalidation(ctx, index, env, marks, s, &rule.at_subject);
+        }
+    }
+
+    /// The child list of `parent` changed: which `:has()` arguments
+    /// (`rules`) can a child that was added or removed match? Only those
+    /// can make a subject start or stop matching. `added`: look at the new
+    /// children too (else only at the removed ones).
+    fn has_rules_of_children(&self, ctx: &Context, env: &ElEnv, rules: &[rf_markup::HasRule], parent: NodeId, added: bool, fits: &mut Vec<bool>) {
+        use rf_core::tree::dirty::SELECTORS;
+        fits.clear();
+        fits.resize(rules.len(), false);
+        // the children taken out, as they were
+        match ctx.tree().removed_children() {
+            None => fits.fill(true),
+            Some(list) => {
+                for c in list.iter().filter(|c| c.parent == parent && (self.generated == 0 || c.ty.0.wrapping_sub(self.generated) >= 2)) {
+                    let tag = env.type_names.get(c.ty.0 as usize).map_or("", |s| &**s);
+                    for (rule, fit) in rules.iter().zip(fits.iter_mut()) {
+                        // (below a child that had children could be anything)
+                        *fit = *fit || c.changed || (c.deep && !rule.shallow) || rule.could_match(tag, c.id.as_str(), c.class.as_str());
                     }
                 }
-            };
-            // a child list change: the parent itself, and its children
-            // (one before the new child can have `:has(+ ...)`)
-            if inv.has.is_some() && ctx.tree().get(node).is_some_and(|n| n.dirty & rf_core::tree::dirty::CHILDREN != 0) {
-                subject(node);
-                if h.siblings {
-                    ctx.node(node).iter().flat_map(|n| n.children.iter()).for_each(|&c| subject(c));
-                }
             }
-            let mut level = node;
-            for _ in 0..rf_markup::MAX_DEPTH * 4 {
-                if h.siblings
-                    && let Some(p) = ctx.node(level).and_then(|n| n.parent).and_then(|p| ctx.node(p))
-                {
-                    p.children.iter().take_while(|&&c| c != level).for_each(|&c| subject(c));
-                }
-                let Some(p) = ctx.node(level).and_then(|n| n.parent) else { break };
-                subject(p);
-                level = p;
+        }
+        if !added {
+            return;
+        }
+        // the new children
+        let test = |id: NodeId, top: bool, fits: &mut Vec<bool>| {
+            let e = El { ctx, id, env };
+            for (rule, fit) in rules.iter().zip(fits.iter_mut()) {
+                *fit = *fit || ((top || !rule.shallow) && rule.could_match(e.tag(), e.id(), e.attr("class")));
             }
+        };
+        let mut stack: Vec<NodeId> = Vec::new();
+        for &c in ctx.node(parent).iter().flat_map(|n| n.children.iter()) {
+            if let Some(n) = ctx.node(c).filter(|n| n.dirty & SELECTORS != 0 && (self.generated == 0 || n.ty.0.wrapping_sub(self.generated) >= 2)) {
+                test(c, true, fits);
+                stack.extend(n.children.iter().copied());
+            }
+        }
+        // what is below them: some nodes of it (when there are more, any
+        // of them may match)
+        let mut budget = 64;
+        while let Some(id) = stack.pop() {
+            if rules.iter().zip(fits.iter()).all(|(rule, fit)| *fit || rule.shallow) {
+                return;
+            }
+            if budget == 0 {
+                rules.iter().zip(fits.iter_mut()).for_each(|(rule, fit)| *fit |= !rule.shallow);
+                return;
+            }
+            budget -= 1;
+            test(id, false, fits);
+            stack.extend(ctx.node(id).iter().flat_map(|n| n.children.iter()));
         }
     }
 
@@ -3374,7 +3688,38 @@ impl FrameState {
         let ty = ctx.node(node).map_or(TypeId(0), |n| n.ty);
         let filter = pass.synced.then_some(&pass.filter);
         let mut matched = std::mem::take(&mut pass.rules);
-        index.matching_into(el, pass.viewport, filter, &mut matched);
+        {
+            // (the stable rules once per chain of alike ancestors, see match_memo.rs)
+            let chain = match pass.synced {
+                true => pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP)),
+                false => NO_CHAIN,
+            };
+            pass.last_chain = (node, chain);
+            match pass.memo.get(chain) {
+                Some(rules) => {
+                    pass.memo_hits += 1;
+                    matched.clear();
+                    matched.extend_from_slice(rules);
+                    #[cfg(test)]
+                    {
+                        let mut fresh = Vec::new();
+                        index.matching_stable_into(el, pass.viewport, filter, &mut fresh);
+                        if fresh != matched {
+                            panic!("match memo: another result for node {node:?} chain {chain}: fresh {fresh:?} kept {matched:?}\n now: {}\n kept: {}", describe_chain(el), pass.memo.origin(chain));
+                        }
+                    }
+                }
+                None => {
+                    index.matching_stable_into(el, pass.viewport, filter, &mut matched);
+                    if chain != NO_CHAIN {
+                        pass.memo.put(chain, &matched);
+                        #[cfg(test)]
+                        pass.memo.note_origin(chain, describe_chain(el));
+                    }
+                }
+            }
+            index.add_volatile(el, pass.viewport, filter, &mut matched);
+        }
         let key = {
             use std::hash::Hasher;
             let mut h = rf_util::FastHasher::default();
@@ -3457,7 +3802,7 @@ impl FrameState {
             None => {
                 let v = match ctx.convert(node, a, &Value::from(value.as_ref())) {
                     Ok(v) => Some(Converted::One(v)),
-                    Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
+                    Err(rf_core::Error::UnknownProperty { .. }) => None, // fine: the rule also matched other node types
                     // a shorthand with a value its own property cannot hold: its longhands
                     Err(e) => match split_shorthand(ctx, node, name, &value) {
                         Some(parts) => Some(Converted::Many(parts)),
@@ -3741,7 +4086,35 @@ impl FrameState {
         if !self.containers.is_empty() && pass.inputs.index.is_some_and(|i| i.has_container_queries()) {
             env.container = self.container_of(ctx, id).unwrap_or(pass.viewport);
         }
-        let mut cs = style::compute_layered(ctx, id, &parent.text, values, &env, &mut pass.warnings);
+        // Alike nodes (the same type and sheet, the same inherited text, no
+        // style property set on the node itself) get one shared style: it
+        // is computed once (see `ComputeCache`).
+        let alike = moved.is_none() && transition.is_none() && animation.is_none() && id != pass.root && (self.contained.is_empty() || !self.contained.contains_key(&id));
+        let found = match alike && self.computed.plain(node_props) {
+            true => self.computed.get(ty, sheet.as_ref(), &parent.text, &env),
+            false => None,
+        };
+        let hit = found.is_some();
+        let mut cs = match found {
+            Some((style, used)) => {
+                env.used.set(used);
+                style
+            }
+            None => {
+                let warned = pass.warnings.len();
+                let computed = &mut self.computed;
+                let mut cs = Arc::new(style::compute_layered_own(ctx, id, &parent.text, values, &env, &mut pass.warnings, &mut |a, used| computed.learn(a, used)));
+                // (the first node of a kind teaches which of its values are style properties)
+                if alike && pass.warnings.len() == warned && self.computed.plain(node_props) {
+                    // (one copy: the style the last node of this kind got, when it is the same)
+                    if let Some(c) = self.style_cache.get(&ComputeCache::key(ty, sheet.as_ref())).filter(|c| ***c == *cs) {
+                        cs = c.clone();
+                    }
+                    self.computed.put(ty, sheet.as_ref(), &parent.text, &env, &cs);
+                }
+                cs
+            }
+        };
         self.units_used |= env.used.get();
         if id == pass.root {
             // A new `rem`: a node that uses it may sit below a node whose
@@ -3755,13 +4128,14 @@ impl FrameState {
         if !self.contained.is_empty() && self.contained.contains_key(&id) {
             // the container of a sandboxed document: nothing of it is
             // drawn or hit outside this box, whatever the styles say
-            cs.paint.clip = true;
+            Arc::make_mut(&mut cs).paint.clip = true;
         }
         if let Some(set) = &pass.font_set {
             remember_family(ctx, pass.fonts, set, &cs.text);
         }
         if id == pass.root {
             // the root fills the viewport unless sized explicitly (like html, body { height: 100% })
+            let cs = Arc::make_mut(&mut cs);
             if cs.layout.size.width == L::Dimension::Auto {
                 cs.layout.size.width = L::Dimension::Px(pass.viewport.0);
             }
@@ -3777,18 +4151,28 @@ impl FrameState {
         match &transition {
             Some(t) => {
                 let specs = self.animator.specs(t, &mut pass.warnings);
-                let last = self.layout(id).map(|l| (l.rect.width, l.rect.height));
-                let r = self.animator.apply(id, &mut cs, &specs, now, last);
+                let last = self.layout(id).or_else(|| self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed)).map(|l| (l.rect.width, l.rect.height));
+                let r = self.animator.apply(id, Arc::make_mut(&mut cs), &specs, now, last);
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
                 layout_animating |= r.layout;
-                if self.glides.set(id, crate::animate::layout_glide(&specs)) {
+                let glide = crate::animate::layout_glide(&specs);
+                // (the box a placed node has in its parent now)
+                let placed = || {
+                    let r = match self.layouts[i].as_ref() {
+                        Some(l) => self.local.borrow().rects.get(i).copied().flatten().filter(|_| l.id == id && l.placed)?.rect,
+                        // (styled again after `invalidate`: where it was before)
+                        None => self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed).and(self.before_rects.get(i).copied().flatten())?.rect,
+                    };
+                    Some([r.x, r.y, r.width, r.height])
+                };
+                if self.glides.set(id, glide, placed) {
                     self.kept.touch(id);
                 }
             }
             _ => {
                 self.animator.clear(id);
-                if self.glides.set(id, None) {
+                if self.glides.set(id, None, || None) {
                     self.kept.touch(id);
                 }
             }
@@ -3799,7 +4183,7 @@ impl FrameState {
                 let node_env = rf_core::LenEnv::new(cs.text.font_size, self.root_font, pass.viewport);
                 let font_env = rf_core::LenEnv::new(parent.text.font_size, self.root_font, pass.viewport);
                 let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env };
-                let r = self.animator.animate(id, &mut cs, a, pass.inputs.keyframes, now, env, &mut pass.warnings);
+                let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
                 self.units_used |= node_env.used.get() | font_env.used.get();
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
@@ -3811,14 +4195,16 @@ impl FrameState {
         if cs.paint.transform.as_ref().is_some_and(|t| t.preserve_3d) {
             self.spaces = true;
         }
-        if no_transform && !origin_animated && let Some(t) = &mut cs.paint.transform {
+        if no_transform && !origin_animated && cs.paint.transform.is_some()
+            && let Some(t) = &mut Arc::make_mut(&mut cs).paint.transform
+        {
             // an animation brought a transform: now its origin matters
             // (unless the keyframes set the origin too)
             t.origin = style::transform_origin(explicit(atoms::TRANSFORM_ORIGIN), &mut pass.warnings);
         }
         if !transform_animating {
             // no CSS animation moves it: does the app, frame after frame?
-            let before = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| &l.style.paint.transform);
+            let before = self.layouts[i].as_ref().or_else(|| self.before.get(i)?.as_ref()).filter(|l| l.id == id).map(|l| &l.style.paint.transform);
             transform_animating = match before {
                 Some(before) if *before != cs.paint.transform => self.code_moves.changed(id, now),
                 _ => !self.code_moves.is_empty() && self.code_moves.is_moving(id, now),
@@ -3881,8 +4267,11 @@ impl FrameState {
         // CSS: a transform above a fixed node is its containing block; it
         // is then placed and drawn like an absolute node (the walk up is
         // for fixed nodes only)
-        if declared_fixed && self.under_transform(ctx, id) {
-            cs.layout.position = L::Position::Absolute;
+        // The same holds inside a sandboxed document: a fixed node is
+        // drawn from the window's corner, above the page and past every
+        // clip, so it would leave the document's container.
+        if declared_fixed && (self.under_transform(ctx, id) || self.in_contained(ctx, id)) {
+            Arc::make_mut(&mut cs).layout.position = L::Position::Absolute;
         }
         let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
         let has_transform = cs.paint.transform.is_some();
@@ -3943,7 +4332,7 @@ impl FrameState {
                     let (old, shown) = (&l.style, l.transform_animating == transform_animating && same_look);
                     let content = old.paint.same_content(&cs.paint) && old.layout == cs.layout && old.text == cs.text && old.vertical_align == cs.vertical_align && (old.z_index, old.sticky, &old.column_rule) == (cs.z_index, cs.sticky, &cs.column_rule);
                     let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look;
-                    (own || dirty != 0 || !shown || **old != cs).then_some(own)
+                    (own || dirty != 0 || !shown || **old != *cs).then_some(own)
                 }
             };
         }
@@ -3954,7 +4343,8 @@ impl FrameState {
                 // list reads: a node styled again to the same values (below
                 // a hovered node, say) keeps its kept piece (kept.rs).
                 let same_vars = self.vars[i].as_ref().is_some_and(|v| Arc::ptr_eq(v, &vars));
-                if !(same_vars && *l.style == cs && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
+                let equal = Arc::ptr_eq(&l.style, &cs) || *l.style == *cs;
+                if !(same_vars && equal && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
                     self.kept.touch(id);
                 }
                 l.edit_rare(bar == ScrollbarStyle::DEFAULT, |r| r.bar = bar);
@@ -3970,17 +4360,12 @@ impl FrameState {
                 (l.inert, l.modal) = (inert, modal);
                 l.transform_animating = transform_animating;
                 l.layout_animating = layout_animating;
-                let equal = *l.style == cs;
                 let same = equal || same_layout(&l.style, &cs, whole_text);
                 if !equal {
-                    match self.style_cache.get(&key).filter(|c| ***c == cs) {
+                    match self.style_cache.get(&key).filter(|c| Arc::ptr_eq(c, &cs) || ***c == *cs) {
                         // the style of the last node like it
                         Some(c) => l.style = c.clone(),
-                        None => match Arc::get_mut(&mut l.style) {
-                            // no other node has the old one: change it in place
-                            Some(s) => *s = cs,
-                            None => l.style = Arc::new(cs),
-                        },
+                        None => l.style = cs,
                     }
                 }
                 Some(same)
@@ -3994,7 +4379,7 @@ impl FrameState {
                     rect: zero,
                     content: zero,
                     content_size: (0.0, 0.0),
-                    style: share_style(&mut self.style_cache, key, cs),
+                    style: share_style(&mut self.style_cache, key, cs, hit),
                     text: None,
                     cursor,
                     ignores_pointer: ignores,
@@ -4131,7 +4516,21 @@ impl FrameState {
         // `invalidate` or another root: start over
         let fresh = self.force || self.root != root || root.is_none();
         if fresh {
+            // `invalidate` asks for every style and box to be made again.
+            // It does not ask for another picture: what moves goes on from
+            // where it is. So keep what the transitions, the layout glides
+            // and the `@container` rules know from the last frame.
+            let again = (root.is_some() && self.root == root).then(|| (std::mem::take(&mut self.layouts), std::mem::take(&mut self.local.get_mut().rects), std::mem::take(&mut self.containers), std::mem::take(&mut self.glides)));
             self.forget();
+            if let Some((before, rects, containers, glides)) = again {
+                (self.before, self.before_rects, self.containers, self.glides) = (before, rects, containers, glides);
+                // (the nodes that left the tree since: nothing else forgets
+                // them now, their kept layouts are gone)
+                if !self.glides.is_empty() {
+                    let under_root = |n: NodeId| std::iter::successors(Some(n), |&n| ctx.node(n)?.parent).last() == root && ctx.node(n).is_some();
+                    self.glides.keep(under_root);
+                }
+            }
         }
         // New stylesheets, or a new window size that changes what a media
         // query says, restyle every node. Else only the dirty ones: nodes
@@ -4152,6 +4551,8 @@ impl FrameState {
             self.type_defaults.clear();
             self.sheet_cache.clear();
             self.sheet_cache_len = 0;
+            self.memo.clear();
+            self.computed.clear();
             // (the sheets may be new: what the containers' sizes fit is asked again)
             if let Some(index) = inputs.index.filter(|_| !self.containers.is_empty()) {
                 for c in self.containers.values_mut() {
@@ -4223,6 +4624,9 @@ impl FrameState {
             synced: false,
             path: Vec::new(),
             chain: Vec::new(),
+            chain_ids: Vec::new(),
+            last_chain: (NodeId::NULL, NO_CHAIN),
+            memo: std::mem::take(&mut self.memo),
             base: 0,
             decls: Vec::new(),
             rules: Vec::new(),
@@ -4230,7 +4634,11 @@ impl FrameState {
             restyled: Vec::new(),
             any_running: false,
             matched: 0,
+            memo_hits: 0,
         };
+        if let Some(index) = inputs.index {
+            pass.memo.prepare(ctx, index, pass.viewport);
+        }
         let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::AUTO, pointer: 0, inert: false };
         if all {
             pass.marks.insert(root, MATCH_ALL);
@@ -4259,7 +4667,8 @@ impl FrameState {
         }
         pass.filter.clear();
         self.filter = std::mem::take(&mut pass.filter);
-        let StylePass { warnings, restyled, any_running, types, matched, .. } = pass;
+        self.memo = std::mem::take(&mut pass.memo);
+        let StylePass { warnings, restyled, any_running, types, matched, memo_hits, .. } = pass;
         for w in warnings {
             self.warn(w);
         }
@@ -4327,6 +4736,10 @@ impl FrameState {
             self.styled_nodes.extend(restyled.iter().map(|r| r.0));
         }
         drop(restyled);
+        // (every node has its style: the frame before is not looked at again)
+        if !self.before.is_empty() {
+            (self.before, self.before_rects) = (Vec::new(), Vec::new());
+        }
         let t_style = t0.elapsed().as_micros();
         if relaid.is_empty() && same_size {
             // only paint changed: every box stays where it is
@@ -4335,7 +4748,7 @@ impl FrameState {
             }
             self.step_glides(inputs.now);
             ctx.clear_dirty();
-            self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, ..Default::default() };
+            self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, memo_hits, ..Default::default() };
             return self.stats;
         }
 
@@ -4398,7 +4811,9 @@ impl FrameState {
                 // because this can change the layout inside a box.
                 let resized = |seeds: &mut FastSet<NodeId>| seeds.extend(self.local.borrow().changed.iter().filter(|c| c.1 && owner(&c.0)).map(|c| c.0));
                 let inside = |seeds: &FastSet<NodeId>, n: &NodeId| std::iter::successors(Some(*n), |&n| parent(n)).any(|n| seeds.contains(&n));
-                seeds.extend(adapter.inline.borrow().keys().filter_map(|&c| parent(c)));
+                // (the text node of a box is not always its parent: the box
+                // can be inside a span, or a span in a span)
+                seeds.extend(adapter.inline.borrow().keys().filter_map(|&c| std::iter::successors(parent(c), |&n| parent(n)).find(|n| boxed.contains(n))));
                 resized(&mut seeds);
                 redo = by_depth(ctx, boxed.iter().copied().filter(|n| inside(&seeds, n)));
                 for &t in &redo {
@@ -4514,14 +4929,22 @@ impl FrameState {
             rf_trace::startup::add("layout", us(total - t_style), us(t_flex - t_style));
             rf_trace::startup::add("text and places", us(total - t_flex), us(total - t_flex));
         }
-        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, ..Default::default() };
+        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, ..Default::default() };
         self.stats
     }
 
     /// Move the layout glides on to `now` (paint only: nothing is laid out).
     fn step_glides(&mut self, now: f64) {
-        let kept = &mut self.kept;
-        self.animating |= self.glides.step(now, |n| kept.touch(n));
+        let (kept, mut moved) = (&mut self.kept, false);
+        self.animating |= self.glides.step(now, |n| {
+            kept.touch(n);
+            moved = true;
+        });
+        if moved {
+            // (a node that glides is drawn at another place inside the
+            // kept picture of a layer above it)
+            self.layers_stale();
+        }
     }
 
     /// The lifted nodes of every stacking context, in paint order. A node
@@ -4553,7 +4976,11 @@ impl FrameState {
                 };
                 if fixed {
                     // nothing above a fixed node holds it, but it fades and hides with them
-                    opacity *= pl.paint.opacity;
+                    // (the root's opacity is applied where the node is drawn:
+                    // by the root's layer when it has one, else there)
+                    if p != root {
+                        opacity *= pl.paint.opacity;
+                    }
                     shown &= pl.layout.display != L::Display::None;
                 } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) {
                     context = p;
@@ -4592,6 +5019,11 @@ impl FrameState {
             }
         }
         shift
+    }
+
+    /// Is `id` inside the container of a sandboxed document?
+    fn in_contained(&self, ctx: &Context, id: NodeId) -> bool {
+        !self.contained.is_empty() && std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).any(|p| self.contained.contains_key(&p))
     }
 
     /// Is there a node with a transform above `id`?
@@ -5337,6 +5769,9 @@ impl FrameState {
         // the open `preserve-3d` nodes with their matrix in the 3D space
         // (space3d.rs). Empty in a frame without one.
         let mut spaces: Vec<(NodeId, rf_render::Matrix3d)> = Vec::new();
+        // the open nodes whose children are drawn in parts (space3d.rs):
+        // nearly always empty
+        let mut parted: Vec<Parted> = Vec::new();
         // The frame's list is built from kept pieces (kept.rs); the list of
         // a subtree (a render target) is not.
         let mut keep = self.paint_root.is_none() && !self.flat;
@@ -5379,6 +5814,17 @@ impl FrameState {
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
             let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view)];
             while let Some((id, parent_opacity, mut off, leave, mut snapping, target, mut quiet, clip)) = stack.pop() {
+                if let Some(p) = parted.last_mut() {
+                    if leave == CLOSE_PARTS {
+                        // all children of `id` are in the list: now their parts, in paint order
+                        parted.pop().expect("it is the last one").close(&mut dl);
+                        continue;
+                    }
+                    // a child of the node is entered: its commands start here
+                    if leave == 0 && p.children.get(p.starts.len()) == Some(&id) {
+                        p.starts.push(dl.cmds.len());
+                    }
+                }
                 if leave == 0 && clip != ALL && outside(self.ink_of(ctx, &mut ink, id), off, clip) {
                     continue;
                 }
@@ -5427,7 +5873,7 @@ impl FrameState {
                                 (key, list)
                             }));
                             versions += 1;
-                            let grid = if snapping { self.pixel_scale } else { 0.0 };
+                            let grid = snapping.then_some(self.pixel_scale);
                             let chunk = crate::layers::Chunk { list: Arc::new(list), bounds, mask, version: versions, recorded: clock, used: clock, grid, phase };
                             crate::layers::emit(&mut dl, id, &chunk, at, ps, opacity);
                             chunks.insert(id, chunk);
@@ -5548,7 +5994,7 @@ impl FrameState {
                     // (a child its widget moves: the kept picture is moved)
                     if group || moving || ps.effects.as_deref().is_some_and(|e| crate::layers::effect_layer(e, None)) {
                         let at = (r.x, r.y);
-                        let grid = if snapping { self.pixel_scale } else { 0.0 };
+                        let grid = snapping.then_some(self.pixel_scale);
                         // where the node's true corner is inside its pixel
                         let phase = (l.rect.x - off.0 - at.0, l.rect.y - off.1 - at.1);
                         let same_phase = |c: &crate::layers::Chunk| animating || ((c.phase.0 - phase.0).abs() < 1e-3 && (c.phase.1 - phase.1).abs() < 1e-3);
@@ -5703,14 +6149,21 @@ impl FrameState {
                 let Some(n) = ctx.node(id) else { continue };
                 let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
                 // (the stack gives back the last entry first)
-                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity, origin, LIFTED, true, NodeId::NULL, quiet, ALL) } else { toward(e.node) };
+                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity * op, origin, LIFTED, true, NodeId::NULL, quiet, ALL) } else { toward(e.node) };
                 if let Some(layer) = layer {
                     stack.extend(layer.iter().rev().filter(|e| e.z >= 0).map(lifted));
                 }
                 // the order of the children: the one their widget asked for,
                 // in a 3D space from back to front, else the tree's
                 let ordered = self.paint_order(ctx, scroll, id, l, child_off, spaces.last().filter(|(node, _)| *node == id).map(|(_, m)| m));
-                for &c in ordered.as_deref().unwrap_or(&n.children).iter().rev() {
+                if let Some(parts) = ordered.as_ref().and_then(|o| o.parts()) {
+                    // Children that cross in 3D: each child is recorded
+                    // once, and the entry below puts the parts in order.
+                    let children = ordered.as_ref().map_or(&[][..], |o| &o.order[..]);
+                    parted.push(Parted { children: children.to_vec(), starts: Vec::with_capacity(children.len()), parts: parts.map(|(child, cut)| (child, cut.map(|c| Box::new(*c)))).collect() });
+                    stack.push((id, op, child_off, CLOSE_PARTS, snapping, NodeId::NULL, quiet, ALL));
+                }
+                for &c in ordered.as_ref().map_or(&n.children, |o| &o.order).iter().rev() {
                     stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet, clip));
                 }
                 if let Some(layer) = layer {
@@ -5756,11 +6209,16 @@ impl FrameState {
         if step <= 0.0 || color >> 24 == 0 {
             return;
         }
-        // one row of columns: (top, bottom, the last column with content)
-        let mut row: Option<(f32, f32, usize)> = None;
-        let mut flush = |row: &mut Option<(f32, f32, usize)>| {
-            let Some((top, bottom, last)) = row.take() else { return };
-            for k in 1..=last {
+        // one row of columns: (top, bottom, the last column with content,
+        // the number of pieces in the row). Each column holds at least one
+        // piece (a child, or a part of a broken leaf), so a row has no more
+        // columns than pieces. The x position alone is no bound: a child
+        // with a large margin is far to the side of its column.
+        let local = self.local.borrow();
+        let mut row: Option<(f32, f32, usize, usize)> = None;
+        let mut flush = |row: &mut Option<(f32, f32, usize, usize)>| {
+            let Some((top, bottom, last, pieces)) = row.take() else { return };
+            for k in 1..=last.min(pieces - 1) {
                 // the middle of the gap before column k (from the right with rtl)
                 let middle = k as f32 * step - gap * 0.5;
                 let x = if s.rtl { l.content.x + l.content.width - middle } else { l.content.x + middle };
@@ -5780,9 +6238,10 @@ impl FrameState {
             let from_start = if s.rtl { l.content.x + l.content.width - (cl.rect.x + cl.rect.width) } else { cl.rect.x - l.content.x };
             let column = ((from_start + 0.5) / step).floor().max(0.0) as usize;
             let (top, bottom) = (cl.rect.y, cl.rect.y + cl.rect.height);
+            let pieces = 1 + local.frags.get(&c).map_or(0, |f| f.len());
             row = Some(match row {
-                Some((t, b, last)) => (t.min(top), b.max(bottom), last.max(column)),
-                None => (top, bottom, column),
+                Some((t, b, last, n)) => (t.min(top), b.max(bottom), last.max(column), n + pieces),
+                None => (top, bottom, column, pieces),
             });
         }
         flush(&mut row);
@@ -6004,14 +6463,15 @@ impl FrameState {
     /// the order the widget that placed them asked for, or in a 3D space
     /// from back to front (`space`: the node's matrix in that space).
     #[inline]
-    fn paint_order(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32), space: Option<&rf_render::Matrix3d>) -> Option<Vec<NodeId>> {
+    fn paint_order(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32), space: Option<&rf_render::Matrix3d>) -> Option<crate::space3d::ChildOrder> {
         if l.child_space().is_some()
             && let Some(order) = self.placed_order(ctx, scroll, id, l, off)
         {
             return Some(order);
         }
-        let space = space.filter(|_| ctx.node(id).is_some_and(|n| n.children.len() > 1))?;
-        Some(self.depth_order(ctx, scroll, id, space, off))
+        let children = &ctx.node(id).filter(|n| n.children.len() > 1)?.children;
+        let found = self.depth_order(ctx, scroll, id, children, space?, off);
+        Some(crate::space3d::ChildOrder { order: found.order.iter().map(|&i| children[i as usize]).collect(), sorted: children.len(), space: Some(found), placed: false })
     }
 
     /// `all`: nodes that ignore the pointer count too. The walk is the
@@ -6124,13 +6584,17 @@ impl FrameState {
         // children paint after their parent, so the last child is on top
         // (the order: their widget's, in a 3D space the front child last)
         let ordered = self.paint_order(ctx, scroll, id, l, child_off, inner.as_ref().map(|s| &s.matrix));
+        let children = ordered.as_ref().map_or(&ctx.node(id)?.children[..], |o| &o.order[..]);
+        // Children that cross in 3D have no one order: under the pointer
+        // the one nearest to the eye is hit (after the ones painted over them).
+        let crossing = ordered.as_ref().filter(|o| o.crossing()).map_or(0, |o| o.sorted);
         // A child whose subtree draws nowhere near the point is not
         // visited (the ink bounds are in layout coordinates). Not with
         // nodes drawn out of tree order or 3D, as in the display list, and
         // not while a change waits for `ink_sync`.
         let prune = !layered && !self.spaces && self.kept.ink_clean() && self.tree_fresh(ctx) && self.hit_prunes();
         let at = (x + child_off.0, y + child_off.1);
-        for &c in ordered.as_deref().unwrap_or(&ctx.node(id)?.children).iter().rev() {
+        for &c in children[crossing..].iter().rev() {
             if prune && {
                 let b = self.ink_of(ctx, &mut self.ink.borrow_mut().at, c);
                 at.0 < b[0] - CULL_MARGIN || at.0 > b[2] + CULL_MARGIN || at.1 < b[1] - CULL_MARGIN || at.1 > b[3] + CULL_MARGIN
@@ -6138,6 +6602,23 @@ impl FrameState {
                 continue;
             }
             if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, Visit::Tree, inner.as_ref()) {
+                return Some(h);
+            }
+        }
+        if crossing > 0 {
+            // the 3D space of the children, and the pointer in it
+            let (space, point) = inner.as_ref().filter(|_| !ordered.as_ref().is_some_and(|o| o.placed)).map_or((rf_render::effect::IDENTITY3D, (x, y)), |s| (s.matrix, s.point));
+            let mut nearest: Option<(f32, NodeId)> = None;
+            for &c in &children[..crossing] {
+                if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, Visit::Tree, inner.as_ref()) {
+                    let depth = self.depth_under(ctx, scroll, c, &space, child_off, point);
+                    // (at the same depth the one painted later)
+                    if nearest.is_none_or(|n| depth >= n.0) {
+                        nearest = Some((depth, h));
+                    }
+                }
+            }
+            if let Some((_, h)) = nearest {
                 return Some(h);
             }
         }

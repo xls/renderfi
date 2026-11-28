@@ -11,7 +11,7 @@
 use super::super::model::{EditKind, Metrics, Sel, TextEdit};
 use super::{CodeEditor, MINIMAP_W, POPUP_ROWS};
 use renderfi::native::{Rect, WidgetCx};
-use renderfi::{InspectBuilder, PartPath, Value};
+use renderfi::{InspectBuilder, RegionPath, Value};
 
 const GUTTER_VARS: &[&str] = &["--code-gutter", "--code-line-number", "--code-line-number-active", "--code-marker-width", "--code-fold-width", "--code-change-width"];
 const LINE_VARS: &[&str] = &["--code-bg", "--code-fg", "--code-current-line", "--code-indent-guide", "--code-folded"];
@@ -29,7 +29,7 @@ fn word(v: impl std::fmt::Debug) -> String {
 
 impl CodeEditor {
     /// Describe the parts (see the module docs).
-    pub(super) fn parts(&self, cx: &WidgetCx, b: &mut InspectBuilder) {
+    pub(super) fn regions(&self, cx: &WidgetCx, b: &mut InspectBuilder) {
         let (w, h) = (self.size.width, self.size.height);
         let (r0, r1) = self.rows_in_view();
         let gw = self.gutter_w();
@@ -198,7 +198,7 @@ impl CodeEditor {
 
     /// A tool changes a property, as the user would: the document's undo
     /// keeps text changes, and the same events follow.
-    pub(super) fn set_part_value(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+    pub(super) fn set_part_value(&mut self, cx: &mut WidgetCx, part: &RegionPath, name: &str, value: &Value) -> Result<(), String> {
         let int = || match value {
             Value::Int(i) => usize::try_from(*i).map_err(|_| format!("{name}: give a place in the text")),
             Value::Float(f) if *f >= 0.0 => Ok(*f as usize),

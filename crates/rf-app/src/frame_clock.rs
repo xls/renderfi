@@ -169,7 +169,7 @@ pub struct FrameClock {
 /// `RF_MAX_FPS=n`: the cap of every clock that is not given one.
 fn env_max_fps() -> Option<u32> {
     static FPS: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    *FPS.get_or_init(|| std::env::var("RF_MAX_FPS").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (1..=1000).contains(n)))
+    *FPS.get_or_init(|| rf_util::env::number::<u32>("RF_MAX_FPS").filter(|n| (1..=1000).contains(n)))
 }
 
 /// With a cap of `max_fps`: how long after the start of a frame the next
@@ -195,12 +195,17 @@ fn cap_wait(max_fps: u32, interval: Duration, paced: bool) -> Option<Duration> {
 /// The timer of a clock that is off, while something animates.
 const UNPACED_FRAME: Duration = Duration::from_millis(8);
 
+/// The longest wait [`FrameClock::ui_timeout`] gives: one year. A UI wait
+/// that is longer, or infinite, counts as this. It is short enough to add
+/// to an `Instant` without an overflow.
+const LONGEST_WAIT: Duration = Duration::from_secs(365 * 24 * 3600);
+
 impl FrameClock {
     /// A clock for one window. `RF_FRAME_CLOCK=off` gives one that is
     /// [`FrameClock::unpaced`].
     pub fn new() -> FrameClock {
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let off = *OFF.get_or_init(|| std::env::var("RF_FRAME_CLOCK").is_ok_and(|v| v.eq_ignore_ascii_case("off")));
+        let off = *OFF.get_or_init(|| rf_util::env::choice("RF_FRAME_CLOCK") == Some("off"));
         FrameClock { off, max_fps: env_max_fps(), ..FrameClock::default() }
     }
 
@@ -390,7 +395,8 @@ impl FrameClock {
     /// loop in time. (A timer for it would be one more wake-up, out of
     /// step with the display.)
     pub fn ui_timeout(&self, next_frame_in: Option<f64>) -> Option<Duration> {
-        let wait = Duration::from_secs_f64(next_frame_in?.max(0.0));
+        // a wait of "never" (infinite, or too long for a Duration) is the longest wait
+        let wait = Duration::try_from_secs_f64(next_frame_in?.max(0.0)).unwrap_or(LONGEST_WAIT).min(LONGEST_WAIT);
         let paced = self.waiting && !self.off;
         let interval = if self.stats.interval.is_zero() { Duration::from_micros(16_667) } else { self.stats.interval };
         (!(paced && wait <= interval)).then_some(wait)

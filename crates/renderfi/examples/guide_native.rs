@@ -404,7 +404,7 @@ impl NativeWidget for Deck {
             Event::PointerUp { .. } if self.drag.take().is_some() => {
                 // fling on, and come to rest on a child
                 let last = self.count.saturating_sub(1) as f32;
-                let rest = self.kinetic.release(cx.time(), self.pos * step, cx.reduced_motion(), |rest| (rest / step).round().clamp(0.0, last) * step);
+                let rest = self.kinetic.release(cx.time(), self.pos * step, cx.reduced_motion(), |rest| (rest / step).round().min(last).max(0.0) * step);
                 if !self.kinetic.is_moving() {
                     self.pos = rest / step;
                 }
@@ -476,7 +476,7 @@ pub fn deck() -> (f32, (f32, f32)) {
 // endregion
 
 // region: parts
-use renderfi::native::{InspectBuilder, PartPath};
+use renderfi::native::{InspectBuilder, RegionPath};
 
 struct Mixer {
     levels: Vec<f64>,
@@ -504,7 +504,7 @@ impl NativeWidget for Mixer {
     }
 
     // A tool changed `level` of `fader:<i>`. Do what a drag of the user does.
-    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+    fn set_region(&mut self, cx: &mut WidgetCx, part: &RegionPath, name: &str, value: &Value) -> Result<(), String> {
         let i = part.index("fader").filter(|&i| i < self.levels.len()).ok_or("no such fader")?;
         let (Value::Float(v), "level") = (value, name) else { return Err(format!("{name} cannot be changed")) };
         cx.emit("mixer.level", format!("{i} {v}")); // the action a drag sends: the app's undo sees it
@@ -522,9 +522,9 @@ pub fn mixer_parts() -> Vec<String> {
     ui.set_root(root).expect("root");
     ui.update(200.0, 160.0);
     let m = ui.find("m").expect("the mixer");
-    let found = ui.select_parts("#m >> fader[level>0.3]").expect("selector");
+    let found = ui.select_regions("#m >> fader[level>0.3]").expect("selector");
     assert_eq!(found, vec![(m, "fader:0".to_string())]);
-    ui.set_part_property(m, "fader:1", "level", Value::from("0.8")).expect("a change through the widget");
+    ui.set_region_property(m, "fader:1", "level", Value::from("0.8")).expect("a change through the widget");
     ui.take_actions().iter().map(|a| format!("{} {}", a.name, a.payload.as_str().unwrap_or(""))).collect()
 }
 // endregion

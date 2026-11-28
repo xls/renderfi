@@ -77,9 +77,9 @@ impl Ui {
     }
 
     /// Is the ARIA attribute `name` (`aria-hidden`, `aria-disabled`) "true"
-    /// on `node`? Only pages of the HTML preset have them.
+    /// on `node`?
     pub(crate) fn html_aria(&self, node: NodeId, name: &str) -> bool {
-        self.html.is_some() && self.ctx.lookup_atom(name).and_then(|a| self.ctx.get_set(node, a)).and_then(Value::as_str) == Some("true")
+        self.ctx.lookup_atom(name).and_then(|a| self.ctx.get_set(node, a)).and_then(Value::as_str) == Some("true")
     }
 
     /// A key that clicks the focused node, as in a browser: Enter on a

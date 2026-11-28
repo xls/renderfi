@@ -158,7 +158,7 @@ impl TreeView {
     }
 
     /// Find the drop target again (the pointer or the rows moved).
-    fn retarget(&mut self, ui: &Ui, rh: f32, now: f64) {
+    pub(super) fn retarget(&mut self, ui: &Ui, rh: f32, now: f64) {
         let Some((_, y)) = ui.pointer() else { return };
         let target = self.drop_target(ui, rh, y);
         // a closed item under the pointer opens after a while
@@ -198,6 +198,7 @@ impl Widgets {
         };
         let now = ui.now();
         let t = &mut self.trees[ti];
+        t.sync_rows();
         if t.rows.is_empty() {
             return Ok(false);
         }
@@ -322,6 +323,7 @@ impl Widgets {
         let tn = self.n.tree;
         let Some(view) = crate::tree::closest(ui, a.node, tn.view) else { return Ok(()) };
         let Some(ti) = self.tree_index(view) else { return Ok(()) };
+        self.trees[ti].sync_rows();
         // which row and part
         let in_widget = self.tree_row_widget(ui, ti, a.target, a.node);
         let hit = {
@@ -351,18 +353,19 @@ impl Widgets {
                 if i >= t.rows.len() {
                     return Ok(());
                 }
+                use renderfi::PointerButton::{Primary, Secondary};
                 match (a.button, part) {
-                    (0, Part::Twirl) => {
+                    (Primary, Part::Twirl) => {
                         let open = t.is_open(t.rows[i].id);
                         self.tree_toggle_row(ui, ti, i, !open, a.mods.shift);
                     }
-                    (0, Part::Toggle(_) | Part::Widget) => {}
-                    (0, Part::Row) => {
+                    (Primary, Part::Toggle(_) | Part::Widget) => {}
+                    (Primary, Part::Row) => {
                         t.pressed = Some(t.rows[i].id);
                         let changed = t.select_by_pointer(i, a.mods);
                         self.changed_selection(ui, ti, changed);
                     }
-                    (1, _) => {
+                    (Secondary, _) => {
                         // right-click: the item becomes the selection unless it is in it
                         let id = t.rows[i].id;
                         let changed = if t.model.is_selected(id) {
@@ -385,17 +388,18 @@ impl Widgets {
                     self.tree_toggle_row(ui, ti, i, open, false);
                 }
             }
-            // a press on a loading row
-            ("press", None) if a.node != view => {}
+            // a press on a loading row, or on the column headers (a click
+            // there sorts; it keeps the selection)
+            ("press", None) if a.node != view || self.trees[ti].header.is_some_and(|h| crate::tree::inside(ui, a.target, h)) => {}
             ("press", None) => {
                 // empty space below the rows
                 self.commit_rename(ui)?;
                 let t = &mut self.trees[ti];
-                if a.button == 0 && !a.mods.ctrl && !a.mods.shift && !t.model.selection().is_empty() {
+                if a.button == renderfi::PointerButton::Primary && !a.mods.ctrl && !a.mods.shift && !t.model.selection().is_empty() {
                     t.model.clear_selection();
                     t.stale = true;
                     self.changed_selection(ui, ti, true);
-                } else if a.button == 1 {
+                } else if a.button == renderfi::PointerButton::Secondary {
                     self.tree_emit(ui, ti, tn.on_context_menu, "context-menu", TreeEvent::ContextMenu { item: None }, Some((a.x, a.y)));
                 }
             }
@@ -541,6 +545,7 @@ impl Widgets {
         self.commit_rename(ui)?;
         self.commit_edit(ui)?;
         let t = &mut self.trees[ti];
+        t.sync_rows();
         if !t.model.contains(item) || t.index_of(item).is_none() {
             return Ok(());
         }

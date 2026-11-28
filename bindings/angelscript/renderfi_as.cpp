@@ -497,7 +497,7 @@ struct M_RfInputEvent {
     float y{};
     float dx{};
     float dy{};
-    uint32_t button{};
+    RfPointerButton button{};
     RfKey key{};
     uint32_t character{};
     RfModifierFlags modifiers{};
@@ -519,7 +519,7 @@ inline void toC(const M_RfInputEvent& m, RfInputEvent& c, Scratch& s) {
     c.y = (float)(m.y);
     c.dx = (float)(m.dx);
     c.dy = (float)(m.dy);
-    c.button = (uint32_t)(m.button);
+    c.button = m.button;
     c.key = m.key;
     c.character = (uint32_t)(m.character);
     c.modifiers = m.modifiers;
@@ -538,7 +538,7 @@ inline void fromC(const RfInputEvent& c, M_RfInputEvent& m) {
     m.y = (float)(c.y);
     m.dx = (float)(c.dx);
     m.dy = (float)(c.dy);
-    m.button = (uint32_t)(c.button);
+    m.button = c.button;
     m.key = c.key;
     m.character = (uint32_t)(c.character);
     m.modifiers = c.modifiers;
@@ -587,7 +587,7 @@ struct M_RfAction {
     float y{};
     float dx{};
     float dy{};
-    uint32_t button{};
+    RfPointerButton button{};
     RfKey key{};
     uint32_t character{};
     RfModifierFlags modifiers{};
@@ -606,7 +606,7 @@ inline void toC(const M_RfAction& m, RfAction& c, Scratch& s) {
     c.y = (float)(m.y);
     c.dx = (float)(m.dx);
     c.dy = (float)(m.dy);
-    c.button = (uint32_t)(m.button);
+    c.button = m.button;
     c.key = m.key;
     c.character = (uint32_t)(m.character);
     c.modifiers = m.modifiers;
@@ -623,7 +623,7 @@ inline void fromC(const RfAction& c, M_RfAction& m) {
     m.y = (float)(c.y);
     m.dx = (float)(c.dx);
     m.dy = (float)(c.dy);
-    m.button = (uint32_t)(c.button);
+    m.button = c.button;
     m.key = c.key;
     m.character = (uint32_t)(c.character);
     m.modifiers = c.modifiers;
@@ -664,11 +664,11 @@ inline void toC(const M_RfPropertyDesc& m, RfPropertyDesc& c, Scratch& s) {
     c.valueType = m.valueType;
     c.flags = m.flags;
     toC(m.defaultValue, c.defaultValue, s);
-    c.keywords = m.keywords.data();
+    c.keywords = m.keywords.empty() ? nullptr : m.keywords.data();
     c.keywordsLength = m.keywords.size();
     c.doc = m.doc.data();
     c.docLength = m.doc.size();
-    c.category = m.category.data();
+    c.category = m.category.empty() ? nullptr : m.category.data();
     c.categoryLength = m.category.size();
 }
 inline void fromC(const RfPropertyDesc& c, M_RfPropertyDesc& m) {
@@ -694,7 +694,7 @@ inline void toC(const M_RfEventDesc& m, RfEventDesc& c, Scratch& s) {
     c.pNext = nullptr;
     c.name = m.name.data();
     c.nameLength = m.name.size();
-    c.handler = m.handler.data();
+    c.handler = m.handler.empty() ? nullptr : m.handler.data();
     c.handlerLength = m.handler.size();
     c.payloadType = m.payloadType;
     c.doc = m.doc.data();
@@ -760,7 +760,7 @@ struct M_RfWidgetEvent {
     float y{};
     float dx{};
     float dy{};
-    uint32_t button{};
+    RfPointerButton button{};
     uint32_t buttons{};
     RfKey key{};
     uint32_t character{};
@@ -778,7 +778,7 @@ inline void toC(const M_RfWidgetEvent& m, RfWidgetEvent& c, Scratch& s) {
     c.y = (float)(m.y);
     c.dx = (float)(m.dx);
     c.dy = (float)(m.dy);
-    c.button = (uint32_t)(m.button);
+    c.button = m.button;
     c.buttons = (uint32_t)(m.buttons);
     c.key = m.key;
     c.character = (uint32_t)(m.character);
@@ -794,7 +794,7 @@ inline void fromC(const RfWidgetEvent& c, M_RfWidgetEvent& m) {
     m.y = (float)(c.y);
     m.dx = (float)(c.dx);
     m.dy = (float)(c.dy);
-    m.button = (uint32_t)(c.button);
+    m.button = c.button;
     m.buttons = (uint32_t)(c.buttons);
     m.key = c.key;
     m.character = (uint32_t)(c.character);
@@ -971,11 +971,11 @@ inline void toC(const M_RfPropertyField& m, RfPropertyField& c, Scratch& s) {
     c.idLength = m.id.size();
     c.label = m.label.data();
     c.labelLength = m.label.size();
-    c.labelKey = m.labelKey.data();
+    c.labelKey = m.labelKey.empty() ? nullptr : m.labelKey.data();
     c.labelKeyLength = m.labelKey.size();
     c.category = m.category.data();
     c.categoryLength = m.category.size();
-    c.parent = m.parent.data();
+    c.parent = m.parent.empty() ? nullptr : m.parent.data();
     c.parentLength = m.parent.size();
     c.kind = m.kind;
     c.flags = m.flags;
@@ -983,17 +983,17 @@ inline void toC(const M_RfPropertyField& m, RfPropertyField& c, Scratch& s) {
     c.maxValue = (double)(m.maxValue);
     c.step = (double)(m.step);
     c.precision = (int32_t)(m.precision);
-    c.unit = m.unit.data();
+    c.unit = m.unit.empty() ? nullptr : m.unit.data();
     c.unitLength = m.unit.size();
-    c.options = m.options.data();
+    c.options = m.options.empty() ? nullptr : m.options.data();
     c.optionsLength = m.options.size();
     toC(m.defaultValue, c.defaultValue, s);
-    c.visibleWhen = m.visibleWhen.data();
+    c.visibleWhen = m.visibleWhen.empty() ? nullptr : m.visibleWhen.data();
     c.visibleWhenLength = m.visibleWhen.size();
     toC(m.visibleValue, c.visibleValue, s);
-    c.doc = m.doc.data();
+    c.doc = m.doc.empty() ? nullptr : m.doc.data();
     c.docLength = m.doc.size();
-    c.editor = m.editor.data();
+    c.editor = m.editor.empty() ? nullptr : m.editor.data();
     c.editorLength = m.editor.size();
 }
 inline void fromC(const RfPropertyField& c, M_RfPropertyField& m) {
@@ -1177,13 +1177,13 @@ inline void toC(const M_RfNodeCreateInfo& m, RfNodeCreateInfo& c, Scratch& s) {
     c.parent = m.parent;
     c.hasInsertIndex = (RfBool32)((m.hasInsertIndex) ? 1 : 0);
     c.insertIndex = (uint32_t)(m.insertIndex);
-    c.id = m.id.data();
+    c.id = m.id.empty() ? nullptr : m.id.data();
     c.idLength = m.id.size();
-    c.classes = m.classes.data();
+    c.classes = m.classes.empty() ? nullptr : m.classes.data();
     c.classesLength = m.classes.size();
-    c.style = m.style.data();
+    c.style = m.style.empty() ? nullptr : m.style.data();
     c.styleLength = m.style.size();
-    c.text = m.text.data();
+    c.text = m.text.empty() ? nullptr : m.text.data();
     c.textLength = m.text.size();
     c.propertyCount = (uint32_t)(m.propertyCount);
 }
@@ -1751,7 +1751,7 @@ inline void toC(const M_RfCodeDiagnostic& m, RfCodeDiagnostic& c, Scratch& s) {
     c.severity = m.severity;
     c.message = m.message.data();
     c.messageLength = m.message.size();
-    c.source = m.source.data();
+    c.source = m.source.empty() ? nullptr : m.source.data();
     c.sourceLength = m.source.size();
 }
 inline void fromC(const RfCodeDiagnostic& c, M_RfCodeDiagnostic& m) {
@@ -1878,11 +1878,11 @@ inline void toC(const M_RfGridColumn& m, RfGridColumn& c, Scratch& s) {
     c.flags = m.flags;
     c.width = (float)(m.width);
     c.precision = (int32_t)(m.precision);
-    c.options = m.options.data();
+    c.options = m.options.empty() ? nullptr : m.options.data();
     c.optionsLength = m.options.size();
-    c.prefix = m.prefix.data();
+    c.prefix = m.prefix.empty() ? nullptr : m.prefix.data();
     c.prefixLength = m.prefix.size();
-    c.suffix = m.suffix.data();
+    c.suffix = m.suffix.empty() ? nullptr : m.suffix.data();
     c.suffixLength = m.suffix.size();
 }
 inline void fromC(const RfGridColumn& c, M_RfGridColumn& m) {
@@ -1976,9 +1976,9 @@ inline void toC(const M_RfUndoState& m, RfUndoState& c, Scratch& s) {
     c.canUndo = (RfBool32)((m.canUndo) ? 1 : 0);
     c.canRedo = (RfBool32)((m.canRedo) ? 1 : 0);
     c.clean = (RfBool32)((m.clean) ? 1 : 0);
-    c.undoLabel = m.undoLabel.data();
+    c.undoLabel = m.undoLabel.empty() ? nullptr : m.undoLabel.data();
     c.undoLabelLength = m.undoLabel.size();
-    c.redoLabel = m.redoLabel.data();
+    c.redoLabel = m.redoLabel.empty() ? nullptr : m.redoLabel.data();
     c.redoLabelLength = m.redoLabel.size();
     c.undoCount = (uint32_t)(m.undoCount);
     c.redoCount = (uint32_t)(m.redoCount);
@@ -2403,6 +2403,7 @@ int registerValueExtras(asIScriptEngine* e) {
 
 // ---- callback trampolines ----
 
+// called on thread=owner, may call the library: limited
 void RF_CALL t_RfNodesDestroyedFn(void* userData, const RfDestroyedNode* pNodes, uint32_t nodeCount) {
     Callback* cb = static_cast<Callback*>(userData);
     if (!cb) return;
@@ -2415,6 +2416,7 @@ void RF_CALL t_RfNodesDestroyedFn(void* userData, const RfDestroyedNode* pNodes,
     if (!call.run()) { callbackError(cb, call.ctx, "NodesDestroyedFn"); return; }
 }
 
+// called on thread=owner, may call the library: limited
 RfResult RF_CALL t_RfUndoFn(void* userData, RfBool32 redo) {
     Callback* cb = static_cast<Callback*>(userData);
     if (!cb) return RF_ERROR_INTERNAL;
@@ -3063,7 +3065,7 @@ void g_rfInspectSetLabel(asIScriptGeneric* gen) {
 void g_rfInspectSetState(asIScriptGeneric* gen) {
     RfInspectBuilder self = static_cast<RfInspectBuilder>(gen->GetObject());
     if (!checkLive(self, "InspectBuilder")) return;
-    RfPartStateFlags v0 = (RfPartStateFlags)gen->GetArgDWord(0);
+    RfRegionStateFlags v0 = (RfRegionStateFlags)gen->GetArgDWord(0);
     RfResult r = rfInspectSetState(self, v0);
     if (r < 0) { fail("rfInspectSetState", r); return; }
 }
@@ -3107,12 +3109,12 @@ void g_rfInspectSetAccessId(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfInspectSetAccessId", r); return; }
 }
 
-void g_rfWidgetSetPartError(asIScriptGeneric* gen) {
+void g_rfWidgetSetRegionError(asIScriptGeneric* gen) {
     RfWidget self = static_cast<RfWidget>(gen->GetObject());
     if (!checkLive(self, "Widget")) return;
     const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
-    RfResult r = rfWidgetSetPartError(self, a0.data(), a0.size());
-    if (r < 0) { fail("rfWidgetSetPartError", r); return; }
+    RfResult r = rfWidgetSetRegionError(self, a0.data(), a0.size());
+    if (r < 0) { fail("rfWidgetSetRegionError", r); return; }
 }
 
 void g_rfFindType(asIScriptGeneric* gen) {
@@ -3686,18 +3688,18 @@ void g_rfDumpAccessibility(asIScriptGeneric* gen) {
     gen->SetReturnObject(&rv);
 }
 
-void g_rfDumpParts(asIScriptGeneric* gen) {
+void g_rfDumpRegions(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
     const char* o2 = nullptr;
     size_t o2n = 0;
-    RfResult r = rfDumpParts(self, v0, &o2, &o2n);
-    if (r < 0) { fail("rfDumpParts", r); return; }
+    RfResult r = rfDumpRegions(self, v0, &o2, &o2n);
+    if (r < 0) { fail("rfDumpRegions", r); return; }
     std::string rv = std::string(o2 ? o2 : "", o2 ? o2n : 0);
     gen->SetReturnObject(&rv);
 }
 
-void g_rfSetPartProperty(asIScriptGeneric* gen) {
+void g_rfSetRegionProperty(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
@@ -3705,8 +3707,8 @@ void g_rfSetPartProperty(asIScriptGeneric* gen) {
     const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
     RfValue c3{};
     toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(3)), c3, s);
-    RfResult r = rfSetPartProperty(self, v0, a1.data(), a1.size(), a2.data(), a2.size(), &c3);
-    if (r < 0) { fail("rfSetPartProperty", r); return; }
+    RfResult r = rfSetRegionProperty(self, v0, a1.data(), a1.size(), a2.data(), a2.size(), &c3);
+    if (r < 0) { fail("rfSetRegionProperty", r); return; }
 }
 
 void g_rfSetDebugOverlay(asIScriptGeneric* gen) {
@@ -4098,11 +4100,11 @@ void g_rfSetSkinCss(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetSkinCss", r); return; }
 }
 
-void g_rfSetColorScheme(asIScriptGeneric* gen) {
+void g_rfSetSkinScheme(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfColorScheme v0 = (RfColorScheme)(int32_t)gen->GetArgDWord(0);
-    RfResult r = rfSetColorScheme(self, v0);
-    if (r < 0) { fail("rfSetColorScheme", r); return; }
+    RfSkinScheme v0 = (RfSkinScheme)(int32_t)gen->GetArgDWord(0);
+    RfResult r = rfSetSkinScheme(self, v0);
+    if (r < 0) { fail("rfSetSkinScheme", r); return; }
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
@@ -4203,6 +4205,16 @@ void g_rfTreeApplyMove(asIScriptGeneric* gen) {
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
     RfResult r = rfTreeApplyMove(self, v0);
     if (r < 0) { fail("rfTreeApplyMove", r); return; }
+}
+
+void g_rfTreeSetSort(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfBool32 v2 = (RfBool32)(gen->GetArgByte(2) != 0);
+    RfBool32 v3 = (RfBool32)(gen->GetArgByte(3) != 0);
+    RfResult r = rfTreeSetSort(self, v0, a1.data(), a1.size(), v2, v3);
+    if (r < 0) { fail("rfTreeSetSort", r); return; }
 }
 
 void g_rfDockAttach(asIScriptGeneric* gen) {
@@ -4456,7 +4468,6 @@ void g_rfQuit(asIScriptGeneric* gen) {
     RfApp self = static_cast<RfApp>(gen->GetObject());
     RfResult r = rfQuit(self);
     if (r < 0) { fail("rfQuit", r); return; }
-    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfCodeEditorRegister(asIScriptGeneric* gen) {
@@ -4908,7 +4919,7 @@ const char* const kWidgetMethods[kWidgetMethodCount] = {
     "void access(Widget@, AccessBuilder@)",
     "void layout(Widget@, float, float, Children@)",
     "void inspect(Widget@, InspectBuilder@)",
-    "Result setPart(Widget@, const string &in, const string &in, const Value &in)",
+    "Result setRegion(Widget@, const string &in, const string &in, const Value &in)",
 };
 
 struct WidgetTables {
@@ -5032,7 +5043,7 @@ void RF_CALL w_inspect(void* instance, RfWidget widget, RfInspectBuilder builder
     if (!call.run()) { widgetError(box, widget, call.ctx, "inspect"); return; }
 }
 
-RfResult RF_CALL w_setPart(void* instance, RfWidget widget, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue) {
+RfResult RF_CALL w_setRegion(void* instance, RfWidget widget, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* pValue) {
     WidgetBox* box = static_cast<WidgetBox*>(instance);
     asIScriptFunction* fn = widgetMethod(box, widget, 8);
     if (!fn) return RF_ERROR_INTERNAL;
@@ -5048,7 +5059,7 @@ RfResult RF_CALL w_setPart(void* instance, RfWidget widget, const char* path, si
     M_RfValue m_pValue;
     if (pValue) fromC(*pValue, m_pValue);
     call.ctx->SetArgAddress(3, &m_pValue);
-    if (!call.run()) { widgetError(box, widget, call.ctx, "setPart"); return RF_ERROR_INTERNAL; }
+    if (!call.run()) { widgetError(box, widget, call.ctx, "setRegion"); return RF_ERROR_INTERNAL; }
     return (RfResult)(int32_t)call.ctx->GetReturnDWord();
 }
 
@@ -5068,9 +5079,9 @@ inline void fillWidgetTables(WidgetTables& t, TypeSlot* slot) {
     t.c1 = {};
     t.c1.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO;
     t.c1.inspect = slot->methods[7] ? &w_inspect : nullptr;
-    t.c1.setPart = slot->methods[8] ? &w_setPart : nullptr;
+    t.c1.setRegion = slot->methods[8] ? &w_setRegion : nullptr;
     const void** next = &t.main.pNext;
-    if (t.c1.inspect || t.c1.setPart) { *next = &t.c1; next = &t.c1.pNext; }
+    if (t.c1.inspect || t.c1.setRegion) { *next = &t.c1; next = &t.c1.pNext; }
     (void)next;
 }
 
@@ -5138,6 +5149,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "PreferredColorScheme",
         "DrawVerb",
         "PointerKind",
+        "PointerButton",
         "WidgetEventType",
         "PropertyFieldKind",
         "ImageFormat",
@@ -5148,7 +5160,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "AppEventType",
         "FileDialogType",
         "Skin",
-        "ColorScheme",
+        "SkinScheme",
         "TreeEventType",
         "TreeDropPosition",
         "DockZone",
@@ -5346,6 +5358,11 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"PointerKind", "RF_POINTER_KIND_MOUSE", 0},
         {"PointerKind", "RF_POINTER_KIND_PEN", 1},
         {"PointerKind", "RF_POINTER_KIND_TOUCH", 2},
+        {"PointerButton", "RF_POINTER_BUTTON_PRIMARY", 0},
+        {"PointerButton", "RF_POINTER_BUTTON_MIDDLE", 1},
+        {"PointerButton", "RF_POINTER_BUTTON_SECONDARY", 2},
+        {"PointerButton", "RF_POINTER_BUTTON_BACK", 3},
+        {"PointerButton", "RF_POINTER_BUTTON_FORWARD", 4},
         {"WidgetEventType", "RF_WIDGET_EVENT_POINTER_DOWN", 0},
         {"WidgetEventType", "RF_WIDGET_EVENT_POINTER_MOVE", 1},
         {"WidgetEventType", "RF_WIDGET_EVENT_POINTER_UP", 2},
@@ -5416,8 +5433,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Skin", "RF_SKIN_MONO", 2},
         {"Skin", "RF_SKIN_SLATE", 3},
         {"Skin", "RF_SKIN_PLATFORM", 4},
-        {"ColorScheme", "RF_COLOR_SCHEME_DARK", 0},
-        {"ColorScheme", "RF_COLOR_SCHEME_LIGHT", 1},
+        {"SkinScheme", "RF_SKIN_SCHEME_DARK", 0},
+        {"SkinScheme", "RF_SKIN_SCHEME_LIGHT", 1},
         {"TreeEventType", "RF_TREE_EVENT_NONE", 0},
         {"TreeEventType", "RF_TREE_EVENT_SELECT", 1},
         {"TreeEventType", "RF_TREE_EVENT_EXPAND", 2},
@@ -5518,7 +5535,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ModifierFlags", "uint"},
         {"PropertyFlags", "uint"},
         {"ChildSpaceFlags", "uint"},
-        {"PartStateFlags", "uint"},
+        {"RegionStateFlags", "uint"},
         {"PropertyFieldFlags", "uint"},
         {"DocumentFlags", "uint"},
         {"FeatureFlags", "uint"},
@@ -5545,10 +5562,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const ChildSpaceFlags RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT",
         "const ChildSpaceFlags RF_CHILD_SPACE_ANIMATING_BIT",
         "const ChildSpaceFlags RF_CHILD_SPACE_ORIGIN_BIT",
-        "const PartStateFlags RF_PART_STATE_SELECTED_BIT",
-        "const PartStateFlags RF_PART_STATE_HOVER_BIT",
-        "const PartStateFlags RF_PART_STATE_FOCUSED_BIT",
-        "const PartStateFlags RF_PART_STATE_DISABLED_BIT",
+        "const RegionStateFlags RF_REGION_STATE_SELECTED_BIT",
+        "const RegionStateFlags RF_REGION_STATE_HOVER_BIT",
+        "const RegionStateFlags RF_REGION_STATE_FOCUSED_BIT",
+        "const RegionStateFlags RF_REGION_STATE_DISABLED_BIT",
         "const PropertyFieldFlags RF_PROPERTY_FIELD_READ_ONLY_BIT",
         "const PropertyFieldFlags RF_PROPERTY_FIELD_HIDDEN_BIT",
         "const PropertyFieldFlags RF_PROPERTY_FIELD_SLIDER_BIT",
@@ -5846,7 +5863,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InputEvent", "float y", asOFFSET(M_RfInputEvent, y)},
         {"InputEvent", "float dx", asOFFSET(M_RfInputEvent, dx)},
         {"InputEvent", "float dy", asOFFSET(M_RfInputEvent, dy)},
-        {"InputEvent", "uint button", asOFFSET(M_RfInputEvent, button)},
+        {"InputEvent", "PointerButton button", asOFFSET(M_RfInputEvent, button)},
         {"InputEvent", "Key key", asOFFSET(M_RfInputEvent, key)},
         {"InputEvent", "uint character", asOFFSET(M_RfInputEvent, character)},
         {"InputEvent", "ModifierFlags modifiers", asOFFSET(M_RfInputEvent, modifiers)},
@@ -5870,7 +5887,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Action", "float y", asOFFSET(M_RfAction, y)},
         {"Action", "float dx", asOFFSET(M_RfAction, dx)},
         {"Action", "float dy", asOFFSET(M_RfAction, dy)},
-        {"Action", "uint button", asOFFSET(M_RfAction, button)},
+        {"Action", "PointerButton button", asOFFSET(M_RfAction, button)},
         {"Action", "Key key", asOFFSET(M_RfAction, key)},
         {"Action", "uint character", asOFFSET(M_RfAction, character)},
         {"Action", "ModifierFlags modifiers", asOFFSET(M_RfAction, modifiers)},
@@ -5900,7 +5917,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WidgetEvent", "float y", asOFFSET(M_RfWidgetEvent, y)},
         {"WidgetEvent", "float dx", asOFFSET(M_RfWidgetEvent, dx)},
         {"WidgetEvent", "float dy", asOFFSET(M_RfWidgetEvent, dy)},
-        {"WidgetEvent", "uint button", asOFFSET(M_RfWidgetEvent, button)},
+        {"WidgetEvent", "PointerButton button", asOFFSET(M_RfWidgetEvent, button)},
         {"WidgetEvent", "uint buttons", asOFFSET(M_RfWidgetEvent, buttons)},
         {"WidgetEvent", "Key key", asOFFSET(M_RfWidgetEvent, key)},
         {"WidgetEvent", "uint character", asOFFSET(M_RfWidgetEvent, character)},
@@ -6309,12 +6326,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InspectBuilder", "void begin(const string &in kind, const string &in id, const Rect &in rect)", g_rfInspectBegin, 0},
         {"InspectBuilder", "void end()", g_rfInspectEnd, 0},
         {"InspectBuilder", "void setLabel(const string &in label)", g_rfInspectSetLabel, 0},
-        {"InspectBuilder", "void setState(PartStateFlags state)", g_rfInspectSetState, 0},
+        {"InspectBuilder", "void setState(RegionStateFlags state)", g_rfInspectSetState, 0},
         {"InspectBuilder", "void addProperty(const string &in name, const Value &in value, bool editable)", g_rfInspectAddProperty, 0},
         {"InspectBuilder", "void addChoice(const string &in name, const string &in value, const string &in choices, bool editable)", g_rfInspectAddChoice, 0},
         {"InspectBuilder", "void addVariable(const string &in name)", g_rfInspectAddVariable, 0},
         {"InspectBuilder", "void setAccessId(uint64 accessId)", g_rfInspectSetAccessId, 0},
-        {"Widget", "void setPartError(const string &in message)", g_rfWidgetSetPartError, 0},
+        {"Widget", "void setRegionError(const string &in message)", g_rfWidgetSetRegionError, 0},
         {"Context", "TypeId findType(Atom name)", g_rfFindType, 0},
         {"Context", "TypeId findType(const string &in name)", g_rfFindType_1, 0},
         {"Context", "TypeInfo getTypeInfo(TypeId type)", g_rfGetTypeInfo, 0},
@@ -6375,8 +6392,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "bool getImeArea(Rect &out rect)", g_rfGetImeArea, 0},
         {"Context", "string dumpTree()", g_rfDumpTree, 0},
         {"Context", "string dumpAccessibility()", g_rfDumpAccessibility, RF_FEATURE_ACCESSIBILITY_BIT},
-        {"Context", "string dumpParts(Node node)", g_rfDumpParts, 0},
-        {"Context", "void setPartProperty(Node node, const string &in path, const string &in name, const Value &in value)", g_rfSetPartProperty, 0},
+        {"Context", "string dumpRegions(Node node)", g_rfDumpRegions, 0},
+        {"Context", "void setRegionProperty(Node node, const string &in path, const string &in name, const Value &in value)", g_rfSetRegionProperty, 0},
         {"Context", "void setDebugOverlay(bool enabled)", g_rfSetDebugOverlay, 0},
         {"Context", "Mode getMode()", g_rfGetMode, 0},
         {"Context", "void setMode(Mode mode)", g_rfSetMode, 0},
@@ -6420,7 +6437,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void enableWidgets()", g_rfEnableWidgets, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void setSkin(Skin skin)", g_rfSetSkin, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void setSkinCss(const string &in css)", g_rfSetSkinCss, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "bool setColorScheme(ColorScheme scheme)", g_rfSetColorScheme, RF_FEATURE_WIDGETS_BIT},
+        {"Context", "bool setSkinScheme(SkinScheme scheme)", g_rfSetSkinScheme, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void dataGridSetColumnTemplate(Node grid, uint column, const string &in type, const string &in props)", g_rfDataGridSetColumnTemplate, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void treeClear(Node tree, uint toggleCount)", g_rfTreeClear, RF_FEATURE_WIDGETS_BIT},
         {"Context", "uint treeAddItem(Node tree, uint parent, const string &in label)", g_rfTreeAddItem, RF_FEATURE_WIDGETS_BIT},
@@ -6430,6 +6447,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "array<uint>@ treeGetSelection(Node tree)", g_rfTreeGetSelection, RF_FEATURE_WIDGETS_BIT},
         {"Context", "array<uint>@ treeGetMovedItems(Node tree)", g_rfTreeGetMovedItems, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void treeApplyMove(Node tree)", g_rfTreeApplyMove, RF_FEATURE_WIDGETS_BIT},
+        {"Context", "void treeSetSort(Node tree, const string &in key, bool descending, bool foldersFirst)", g_rfTreeSetSort, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void dockAttach(Node dock)", g_rfDockAttach, RF_FEATURE_WIDGETS_BIT},
         {"Context", "string dockSaveLayout(Node dock)", g_rfDockSaveLayout, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void dockRestoreLayout(Node dock, const string &in text)", g_rfDockRestoreLayout, RF_FEATURE_WIDGETS_BIT},
@@ -6460,7 +6478,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"App", "uint64 openUrl(const string &in url)", g_rfOpenUrl, 0},
         {"Window", "bool render()", g_rfRenderWindow, 0},
         {"App", "void wake()", g_rfWakeApp, 0},
-        {"App", "bool quit()", g_rfQuit, 0},
+        {"App", "void quit()", g_rfQuit, 0},
         {"Context", "void codeEditorRegister()", g_rfCodeEditorRegister, RF_FEATURE_CODE_EDITOR_BIT},
         {"Context", "void codeEditorSetText(Node node, const string &in text)", g_rfCodeEditorSetText, RF_FEATURE_CODE_EDITOR_BIT},
         {"Context", "string codeEditorGetText(Node node)", g_rfCodeEditorGetText, RF_FEATURE_CODE_EDITOR_BIT},

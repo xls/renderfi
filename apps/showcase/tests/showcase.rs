@@ -545,9 +545,7 @@ fn has_word(text: &str, word: &str) -> bool {
 fn every_widget_type_has_a_demo() {
     let mut ui = showcase::new_ui(Some(1));
     let before = ui.context().registry().len();
-    rf_widgets::register(&mut ui).unwrap();
-    rf_widgets::dock::register(&mut ui).unwrap();
-    rf_widgets::nodegraph::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let ctx = ui.context();
     let mut types = Vec::new();
     for i in before + 1..=ctx.registry().len() {
@@ -710,4 +708,63 @@ fn the_mask_demo_fades_the_list_and_sweeps_the_shine() {
         shines.push(best);
     }
     assert!(shines.windows(2).all(|w| w[0] < w[1]), "the shine moves to the right: {shines:?}");
+}
+
+/// The tree demo: its three columns show with their cells under them, a
+/// click on Name sorts one way and then the other at every click, and
+/// Size sorts by the number of bytes, not by the text "12 kB".
+#[test]
+fn the_tree_demo_shows_its_columns_and_sorts() {
+    let mut t = open_app();
+    open_demo(&mut t, "layout/tree");
+    t.advance(0.5);
+    let tree = t.ui.select(".l-tree tree-view").unwrap()[0];
+    let cols = t.ui.select(".l-tree tree-column").unwrap();
+    assert_eq!(cols.len(), 3);
+    let view = t.ui.screen_rect(tree).unwrap();
+    let check_columns = |t: &TestApp<App>| {
+        let rects: Vec<_> = cols.iter().map(|&c| t.ui.screen_rect(c).unwrap()).collect();
+        for r in &rects {
+            assert!(r.width > 20.0 && r.x >= view.x && r.x + r.width <= view.x + view.width + 0.5, "{r:?} in {view:?}");
+        }
+        let w = &t.app.0.widgets;
+        let rows: Vec<_> = w.tree_visible(tree).into_iter().filter_map(|i| w.tree_row(tree, i)).collect();
+        assert!(rows.len() > 5);
+        for row in rows {
+            let cells = t.ui.context().node(row).unwrap().children.clone();
+            assert_eq!(cells.len(), 3);
+            for (cell, col) in cells.iter().zip(&rects) {
+                let c = t.ui.screen_rect(*cell).unwrap();
+                assert!((c.x - col.x).abs() < 0.5 && (c.width - col.width).abs() < 0.5, "cell {c:?} under {col:?}");
+            }
+        }
+    };
+    check_columns(&t);
+    // the files of src, in the order of the model
+    let src_files = |t: &TestApp<App>| {
+        let m = t.app.0.widgets.tree_model(tree).unwrap();
+        let src = m.preorder().into_iter().find(|&i| m.item(i).label == "src").unwrap();
+        m.item(src).children().iter().map(|&i| m.item(i).label.clone()).filter(|l| l.ends_with(".rs")).collect::<Vec<_>>()
+    };
+    let center = |t: &TestApp<App>, k: usize| {
+        let r = t.ui.screen_rect(cols[k]).unwrap();
+        (r.x + r.width / 2.0, r.y + r.height / 2.0)
+    };
+    for k in 0..4 {
+        let at = center(&t, 0);
+        t.click(at);
+        t.advance(0.1);
+        let want = if k % 2 == 0 { ["lib.rs", "main.rs", "tree_view.rs"] } else { ["tree_view.rs", "main.rs", "lib.rs"] };
+        assert_eq!(src_files(&t), want, "click {k} on Name");
+        check_columns(&t);
+    }
+    // Size: 12 kB, 48 kB, 96 kB up; down the other way
+    let at = center(&t, 2);
+    t.click(at);
+    t.advance(0.1);
+    assert_eq!(src_files(&t), ["main.rs", "lib.rs", "tree_view.rs"]);
+    t.click(at);
+    t.advance(0.1);
+    assert_eq!(src_files(&t), ["tree_view.rs", "lib.rs", "main.rs"]);
+    check_columns(&t);
 }

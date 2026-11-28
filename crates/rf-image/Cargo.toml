@@ -25,3 +25,6 @@ psd = []
 hdr = []
 # DirectDraw Surface with BC1 to BC7 block textures.
 dds = []
+
+[dev-dependencies]
+rf-util = { path = "../rf-util" }

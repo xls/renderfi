@@ -309,7 +309,7 @@ impl SwapchainTarget {
         let mut caps = VkSurfaceCapabilities2KHR { pNext: &mut scaling as *mut _ as *mut c_void, ..Default::default() };
         let result = unsafe { (fns.vkGetPhysicalDeviceSurfaceCapabilities2KHR)(self.gpu.physical_device, &info, &mut caps) };
         let chosen = one_to_one_scaling(result == VK_SUCCESS, &scaling);
-        if std::env::var_os("RF_RENDER_LOG").is_some_and(|v| !v.is_empty() && v != "0") {
+        if rf_util::env::on("RF_RENDER_LOG") {
             eprintln!(
                 "rf-vulkan: present scaling {} (offered: scaling {:#x}, gravity {:#x} {:#x})",
                 if chosen.is_some() { "one to one, top-left" } else { "left to the driver" },
@@ -378,7 +378,7 @@ impl SwapchainTarget {
             None => 1 << caps.supportedCompositeAlpha.trailing_zeros().min(3),
         };
         self.alpha = through.is_some();
-        if self.transparent && std::env::var_os("RF_RENDER_LOG").is_some_and(|v| !v.is_empty() && v != "0") {
+        if self.transparent && rf_util::env::on("RF_RENDER_LOG") {
             let how = match through {
                 Some(VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) => "premultiplied",
                 Some(_) => "inherit (the window system reads the alpha as it is)",

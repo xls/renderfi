@@ -17,9 +17,9 @@
 //!   name drops the prefix those functions share: `rfPaintRect` -> `rect`.
 //!   The class converts to its handle, and a function that returns such a
 //!   handle returns the class (`widget.layoutText(...)` is an `rf::TextLayout`).
-//! - A handle made by an `rfCreate` function and freed by an `rfDestroy` one
-//!   (`RfApp`, `RfWindow`) gets a class that owns it (move only, destroyed
-//!   in the destructor); its method names drop the class name
+//! - A handle the caller owns (`own=caller destroy=` in the spec: `RfApp`,
+//!   `RfWindow`) gets a class that owns it (move only, destroyed in the
+//!   destructor); its method names drop the class name
 //!   (`rfSetWindowTitle` -> `window.setTitle`). `rf::App` also has a
 //!   constructor, `window(ctx, title)` and `run(callable)`.
 //! - Functions that take no handle and share a group name become free
@@ -40,13 +40,18 @@
 //! - Optional pointer parameters at the end default to nullptr. An optional
 //!   byte array out (`const uint8_t** p` + `size_t* n`) becomes a returned
 //!   `rf::Bytes` (empty when the function gave none).
+//! - A u64 handle the caller owns, freed with its parent (`RfOwner`,
+//!   `rfDestroyOwner(context, owner)`), comes back in a move-only class that
+//!   frees it (`rf::Owner`).
+//! - A function marked `empty` that gives back a struct returns a
+//!   `std::optional` (no value for RF_EMPTY).
+//! - The doc of a method says how long its result is valid (`life=`).
+//! - `rf::Pending` turns the `async=` functions into futures; `feed` it the
+//!   events taken.
 
-use crate::spec::{CType, Dir, Field, Func, Item, Param, Spec, Struct};
+use crate::model::{FieldShape, Model, Shape, Ty};
+use crate::spec::{CType, Dir, Func, Item, Own, Spec, Struct};
 use std::fmt::Write;
-
-fn is_string_in(p: &Param, next: Option<&Param>) -> bool {
-    p.dir == Dir::In && p.ty.base == "char" && p.ty.ptr == 1 && p.len.as_deref().is_some_and(|l| next.is_some_and(|n| n.name == l))
-}
 
 pub(crate) fn method_name(f: &Func, prefix: &str) -> String {
     let n = f.name.strip_prefix(prefix).unwrap_or(&f.name);
@@ -62,36 +67,32 @@ enum Arg {
     /// `name` is the C++ parameter; `wrapper` the C++ struct of a struct
     /// pointer that also takes it.
     In { decl: String, pass: String, name: String, optional: bool, wrapper: Option<(String, String)> },
-    Out { ty: String, pass: String },
+    Out { ty: String, pass: String, owned: bool },
     StrOut { pass: String },
     VecOut { elem: String, count: String },
     BytesOut { pass: String },
 }
 
-/// True when field `i` is a string: `const char* x` followed by `size_t xLength`.
-fn string_field(fields: &[Field], i: usize) -> bool {
-    let f = &fields[i];
-    f.ty.base == "char"
-        && f.ty.ptr == 1
-        && f.ty.is_const
-        && f.array.is_none()
-        && fields.get(i + 1).is_some_and(|n| n.name == format!("{}Length", f.name) && n.ty.base == "size_t" && n.ty.ptr == 0)
+/// True when field `i` is a string the C++ struct holds as a
+/// `std::string_view`: `const char* x` followed by `size_t xLength`.
+fn string_field(m: &Model, s: &Struct, i: usize) -> bool {
+    s.fields[i].ty.is_const && matches!(m.fields(s)[i], FieldShape::Str { .. })
 }
 
 /// The C++ struct of `s` (`RfRenderToImageInfo` -> `RenderToImageInfo`),
 /// for structs with an sType or a string.
-fn cpp_struct(s: &Struct) -> Option<String> {
-    let has_string = (0..s.fields.len()).any(|i| string_field(&s.fields, i));
+fn cpp_struct(m: &Model, s: &Struct) -> Option<String> {
+    let has_string = (0..s.fields.len()).any(|i| string_field(m, s, i));
     (s.stype.is_some() || has_string).then(|| s.name.strip_prefix("Rf").unwrap_or(&s.name).to_string())
 }
 
 /// The C++ struct of a struct type name, if it has one.
-fn cpp_struct_of(spec: &Spec, ty: &str) -> Option<String> {
-    spec.structs().find(|s| s.name == ty).and_then(cpp_struct)
+fn cpp_struct_of(m: &Model, ty: &str) -> Option<String> {
+    m.struct_(ty).and_then(|s| cpp_struct(m, s))
 }
 
 /// The C++ form of a struct (see the rules at the top).
-fn emit_struct(o: &mut String, s: &Struct, name: &str) {
+fn emit_struct(o: &mut String, m: &Model, s: &Struct, name: &str) {
     let doc = s.doc.replace('\n', " ");
     let _ = writeln!(o, "/// {doc}\n/// The C++ form of {}: `c()` gives the C struct.\nstruct {name} {{", s.name);
     let mut body = Vec::new();
@@ -101,7 +102,7 @@ fn emit_struct(o: &mut String, s: &Struct, name: &str) {
         if !f.doc.is_empty() {
             let _ = writeln!(o, "    /// {}", f.doc.replace('\n', " "));
         }
-        if string_field(&s.fields, i) {
+        if string_field(m, s, i) {
             let _ = writeln!(o, "    std::string_view {}{{}};", f.name);
             body.push(format!("v.{0} = {0}.data(); v.{0}Length = {0}.size();", f.name));
             i += 2;
@@ -137,10 +138,11 @@ fn plain(t: &CType) -> String {
 }
 
 pub fn header(spec: &Spec) -> String {
+    let m = &Model::new(spec);
     let mut o = String::new();
     o.push_str("// renderfi.hpp: generated by rf-gen from spec/renderfi.rfspec. Do not edit.\n");
     o.push_str("// A header-only C++17 wrapper over renderfi.h (see crates/rf-gen/src/emit_cpp.rs for the rules).\n");
-    o.push_str("#pragma once\n#include \"renderfi.h\"\n#include <stdexcept>\n#include <string>\n#include <string_view>\n#include <type_traits>\n#include <vector>\n#include <utility>\n\nnamespace rf {\n\n");
+    o.push_str("#pragma once\n#include \"renderfi.h\"\n#include <future>\n#include <optional>\n#include <stdexcept>\n#include <string>\n#include <string_view>\n#include <type_traits>\n#include <vector>\n#include <utility>\n\nnamespace rf {\n\n");
     o.push_str("struct Error : std::runtime_error {\n    RfResult code;\n    Error(RfResult c, const std::string& m) : std::runtime_error(m), code(c) {}\n};\n\n");
     o.push_str("inline RfResult check(RfContext ctx, RfResult r, const char* what) {\n    if (r < 0) {\n        const char* m = nullptr; size_t n = 0;\n        rfGetLastError(ctx, &m, &n);\n        std::string msg = std::string(what) + \" failed (\" + std::to_string(r) + \")\";\n        if (m && n) msg += \": \" + std::string(m, n);\n        throw Error(r, msg);\n    }\n    return r;\n}\n\n");
     o.push_str("/// An extensible struct, zeroed, with its sType set: `auto e = rf::init<RfInputEvent>();`\ntemplate <class T> T init();\n");
@@ -152,10 +154,11 @@ pub fn header(spec: &Spec) -> String {
     o.push('\n');
     o.push_str("/// Bytes the library owns (valid as long as its function says).\nstruct Bytes {\n    const uint8_t* data = nullptr;\n    size_t size = 0;\n    const uint8_t* begin() const { return data; }\n    const uint8_t* end() const { return data + size; }\n    bool empty() const { return size == 0; }\n};\n\n");
     for s in spec.structs() {
-        if let Some(name) = cpp_struct(s) {
-            emit_struct(&mut o, s, &name);
+        if let Some(name) = cpp_struct(m, s) {
+            emit_struct(&mut o, m, s, &name);
         }
     }
+    owned_ids(&mut o, m);
     o.push_str("/// An RfValue holding a string view (the view must outlive the call).\ninline RfValue value(std::string_view s) { RfValue v{}; v.type = RF_VALUE_TYPE_STRING; v.string = s.data(); v.stringLength = s.size(); return v; }\ninline RfValue value(double f) { RfValue v{}; v.type = RF_VALUE_TYPE_FLOAT; v.number[0] = f; return v; }\ninline RfValue value(bool b) { RfValue v{}; v.type = RF_VALUE_TYPE_BOOL; v.integer = b; return v; }\n\n");
 
     o.push_str("class Context {\npublic:\n");
@@ -163,24 +166,21 @@ pub fn header(spec: &Spec) -> String {
     o.push_str("    ~Context() { if (ctx_) rfDestroyContext(ctx_); }\n    Context(const Context&) = delete;\n    Context& operator=(const Context&) = delete;\n    Context(Context&& o) noexcept : ctx_(std::exchange(o.ctx_, nullptr)) {}\n    Context& operator=(Context&& o) noexcept { std::swap(ctx_, o.ctx_); return *this; }\n    RfContext handle() const { return ctx_; }\n");
     o.push_str("    /// Intern a name (atoms identify types and properties).\n    RfAtom atom(std::string_view s) const { return rfIntern(ctx_, s.data(), s.size()); }\n\n");
 
-    methods(&mut o, spec, Some("RfContext"), "ctx_", "ctx_", "rf");
+    methods(&mut o, m, Some("RfContext"), "ctx_", "ctx_", "rf");
     o.push_str("\nprivate:\n    RfContext ctx_ = nullptr;\n};\n\n");
 
     // a class per other dispatchable handle; a class comes after the
     // classes its methods return
-    let mut todo: Vec<(&String, &String)> = spec.items.iter().filter_map(|i| match i {
-        Item::Handle { name, dispatchable: true, doc } if name != "RfContext" => Some((name, doc)),
-        _ => None,
-    }).collect();
+    let mut todo: Vec<(&String, &String)> = spec.handles().filter(|h| h.dispatchable && h.name != "RfContext").map(|h| (&h.name, &h.doc)).collect();
     let mut done: Vec<String> = Vec::new();
     while !todo.is_empty() {
-        let ready = todo.iter().position(|(name, _)| returned_handles(spec, name).iter().all(|r| r == *name || done.contains(r) || !todo.iter().any(|(t, _)| *t == r))).unwrap_or(0);
+        let ready = todo.iter().position(|(name, _)| returned_handles(m, name).iter().all(|r| r == *name || done.contains(r) || !todo.iter().any(|(t, _)| *t == r))).unwrap_or(0);
         let (name, doc) = todo.remove(ready);
         done.push(name.clone());
         let class = name.strip_prefix("Rf").unwrap_or(name);
         let prefix = common_prefix(spec, name);
         let _ = writeln!(o, "/// {}", doc.replace('\n', " "));
-        match destroy_fn(spec, name) {
+        match m.destroy_of(name) {
             // made by an rfCreate function: the class owns the handle
             Some(destroy) => {
                 let _ = writeln!(
@@ -195,16 +195,17 @@ pub fn header(spec: &Spec) -> String {
                 let _ = writeln!(o, "class {class} {{\npublic:\n    explicit {class}({name} h) : h_(h) {{}}\n    {name} handle() const {{ return h_; }}\n    operator {name}() const {{ return h_; }}\n");
             }
         }
-        methods(&mut o, spec, Some(name), "h_", "nullptr", &prefix);
+        methods(&mut o, m, Some(name), "h_", "nullptr", &prefix);
         let _ = writeln!(o, "\nprivate:\n    {name} h_;\n}};\n");
     }
     if spec.structs().any(|s| s.name == "RfNativeWidgetInfo") {
         o.push_str(NATIVE_WIDGET);
     }
+    pending(&mut o, m);
     // free functions by group: rfTraceBegin -> rf::trace::begin
     for group in free_groups(spec) {
         let _ = writeln!(o, "namespace {} {{\n", group.to_ascii_lowercase());
-        methods(&mut o, spec, None, "", "nullptr", &format!("rf{group}"));
+        methods(&mut o, m, None, "", "nullptr", &format!("rf{group}"));
         if group == "Trace" && spec.funcs().any(|f| f.name == "rfTraceBegin") {
             o.push_str(TRACE_ZONE);
         }
@@ -214,31 +215,43 @@ pub fn header(spec: &Spec) -> String {
     o
 }
 
-/// `rfDestroyWindow` for `RfWindow`, when the handle is made by an
-/// `rfCreate` function and freed by an `rfDestroy` one: its class owns it.
-pub(crate) fn destroy_fn(spec: &Spec, handle: &str) -> Option<String> {
-    let stem = handle.strip_prefix("Rf")?;
-    let made = spec.funcs().any(|f| f.name == format!("rfCreate{stem}"));
-    let destroy = format!("rfDestroy{stem}");
-    (made && spec.funcs().any(|f| f.name == destroy)).then_some(destroy)
-}
-
 /// The handles with a class that the methods of `handle` return.
-fn returned_handles(spec: &Spec, handle: &str) -> Vec<String> {
-    spec.funcs()
+fn returned_handles(m: &Model, handle: &str) -> Vec<String> {
+    m.spec
+        .funcs()
         .filter(|f| f.params.first().is_some_and(|p| p.ty.base == handle && p.ty.ptr == 0))
         .flat_map(|f| f.params.iter().filter(|p| p.dir == Dir::Out && p.ty.ptr == 1).map(|p| p.ty.base.clone()))
-        .filter(|t| wrapped_handle(spec, t).is_some())
+        .filter(|t| wrapped_handle(m, t).is_some())
         .collect()
 }
 
 /// The class of a dispatchable handle other than the context (`RfWidget`
 /// -> `Widget`), if `ty` is one.
-fn wrapped_handle(spec: &Spec, ty: &str) -> Option<String> {
-    spec.items.iter().find_map(|i| match i {
-        Item::Handle { name, dispatchable: true, .. } if name == ty && name != "RfContext" => Some(name.strip_prefix("Rf").unwrap_or(name).to_string()),
-        _ => None,
-    })
+fn wrapped_handle(m: &Model, ty: &str) -> Option<String> {
+    m.handle(ty).filter(|h| h.dispatchable && h.name != "RfContext").map(|h| h.name.strip_prefix("Rf").unwrap_or(&h.name).to_string())
+}
+
+/// A u64 handle the caller owns and frees with a function that also takes
+/// its parent (`rfDestroyOwner(context, owner)`): (class, parent type, destroy).
+fn owned_id(m: &Model, ty: &str) -> Option<(String, String, String)> {
+    let h = m.handle(ty).filter(|h| !h.dispatchable && h.own == Own::Caller)?;
+    let destroy = h.destroy.clone()?;
+    let parent = m.spec.func(&destroy)?.params.first()?.ty.base.clone();
+    (parent != h.name).then(|| (h.name.strip_prefix("Rf").unwrap_or(&h.name).to_string(), parent, destroy))
+}
+
+/// A class per u64 handle that the caller owns (`rf::Owner`): move only,
+/// freed by its destroy function when it goes.
+fn owned_ids(o: &mut String, m: &Model) {
+    for h in m.spec.handles() {
+        let Some((class, parent, destroy)) = owned_id(m, &h.name) else { continue };
+        let name = &h.name;
+        let _ = writeln!(
+            o,
+            "/// {}\n/// Owns the handle: {destroy} frees it when this goes (`release()` keeps it).\nclass {class} {{\npublic:\n    {class}({parent} parent, {name} h) : parent_(parent), h_(h) {{}}\n    ~{class}() {{ if (h_) {destroy}(parent_, h_); }}\n    {class}(const {class}&) = delete;\n    {class}& operator=(const {class}&) = delete;\n    {class}({class}&& o) noexcept : parent_(o.parent_), h_(std::exchange(o.h_, 0)) {{}}\n    {class}& operator=({class}&& o) noexcept {{ std::swap(parent_, o.parent_); std::swap(h_, o.h_); return *this; }}\n    {name} handle() const {{ return h_; }}\n    operator {name}() const {{ return h_; }}\n    /// Give up ownership: the handle is not freed by this object.\n    {name} release() {{ return std::exchange(h_, 0); }}\n\nprivate:\n    {parent} parent_;\n    {name} h_;\n}};\n",
+            h.doc.replace('\n', " ")
+        );
+    }
 }
 
 /// What the names of all functions taking `handle` first start with, cut
@@ -289,9 +302,9 @@ public:
     /// are the nodes of `access`.
     virtual void inspect(Widget, InspectBuilder) {}
     /// A tool changes an editable property of a part (`path` is
-    /// `row:12/cell:3`). Return a negative code (and `widget.setPartError`)
+    /// `row:12/cell:3`). Return a negative code (and `widget.setRegionError`)
     /// when it cannot be done.
-    virtual RfResult setPart(Widget, std::string_view /*path*/, std::string_view /*name*/, const RfValue&) { return RF_ERROR_INVALID_ARGUMENT; }
+    virtual RfResult setRegion(Widget, std::string_view /*path*/, std::string_view /*name*/, const RfValue&) { return RF_ERROR_INVALID_ARGUMENT; }
 };
 
 /// Register `T` (a `NativeWidget` with a constructor taking `rf::Widget`) as
@@ -328,12 +341,12 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
     if (!std::is_same<decltype(&T::inspect), decltype(&NativeWidget::inspect)>::value) {
         tools.inspect = [](void* p, RfWidget h, RfInspectBuilder b) { try { static_cast<NativeWidget*>(p)->inspect(Widget(h), InspectBuilder(b)); } catch (...) {} };
     }
-    if (!std::is_same<decltype(&T::setPart), decltype(&NativeWidget::setPart)>::value) {
-        tools.setPart = [](void* p, RfWidget h, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* v) -> RfResult {
-            try { return static_cast<NativeWidget*>(p)->setPart(Widget(h), std::string_view(path, pathLength), std::string_view(name, nameLength), *v); } catch (...) { return RF_ERROR_INTERNAL; }
+    if (!std::is_same<decltype(&T::setRegion), decltype(&NativeWidget::setRegion)>::value) {
+        tools.setRegion = [](void* p, RfWidget h, const char* path, size_t pathLength, const char* name, size_t nameLength, const RfValue* v) -> RfResult {
+            try { return static_cast<NativeWidget*>(p)->setRegion(Widget(h), std::string_view(path, pathLength), std::string_view(name, nameLength), *v); } catch (...) { return RF_ERROR_INTERNAL; }
         };
     }
-    if (tools.inspect || tools.setPart) {
+    if (tools.inspect || tools.setRegion) {
         w.pNext = &tools;
     }
     RfTypeCreateInfo ci{};
@@ -354,7 +367,7 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
 
 /// True when `f` takes a handle first (it is a method of that handle's class).
 fn takes_handle(spec: &Spec, f: &Func) -> bool {
-    f.params.first().is_some_and(|p| p.ty.ptr == 0 && spec.items.iter().any(|i| matches!(i, Item::Handle { name, .. } if *name == p.ty.base)))
+    f.params.first().is_some_and(|p| p.ty.ptr == 0 && spec.items.iter().any(|i| matches!(i, Item::Handle(crate::spec::Handle { name, .. }) if *name == p.ty.base)))
 }
 
 /// The group of a free function: the word after "rf" (`rfTraceBegin` -> "Trace").
@@ -396,7 +409,8 @@ public:
 /// to `check` for error messages, `prefix` what method names drop. With no
 /// handle: the free functions whose names start with `prefix`, as inline
 /// functions.
-fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &str, prefix: &str) {
+fn methods(o: &mut String, m: &Model, handle: Option<&str>, this: &str, ctx: &str, prefix: &str) {
+    let spec = m.spec;
     let lead = if handle.is_some() { "    " } else { "inline " };
     for f in spec.funcs() {
         let skip = match handle {
@@ -404,57 +418,54 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
                 f.params.first().is_none_or(|first| first.ty.base != handle || first.ty.ptr != 0)
                     || f.name == "rfDestroyContext"
                     || f.name == "rfIntern"
-                    || destroy_fn(spec, handle).as_deref() == Some(f.name.as_str())
+                    || m.destroy_of(handle) == Some(f.name.as_str())
             }
             None => takes_handle(spec, f) || !f.name.starts_with(prefix) || group_of(&f.name) != &prefix[2..],
         };
         if skip {
             continue;
         }
-        let ps = &f.params[handle.is_some() as usize..];
+        let all = m.args(f);
+        let ps = &all[handle.is_some() as usize..];
         let mut args: Vec<Arg> = Vec::new();
         let mut i = 0;
         while i < ps.len() {
-            let p = &ps[i];
-            let next = ps.get(i + 1);
-            if is_string_in(p, next) {
-                args.push(Arg::In { decl: format!("std::string_view {}", p.name), pass: format!("{0}.data(), {0}.size()", p.name), name: p.name.clone(), optional: false, wrapper: None });
-                i += 2;
-                continue;
-            }
-            // optional byte array out: pointer + size
-            if p.dir == Dir::Out
-                && p.optional
-                && p.ty.ptr == 2
-                && matches!(p.ty.base.as_str(), "uint8_t" | "void")
-                && next.is_some_and(|n| n.dir == Dir::Out && n.ty.base == "size_t" && n.ty.ptr == 1 && p.len.as_deref() == Some(n.name.as_str()))
-            {
-                args.push(Arg::BytesOut { pass: p.name.clone() });
-                i += 2;
-                continue;
-            }
-            // pointer + length out pair
-            if p.dir == Dir::Out && p.ty.base == "char" && p.ty.ptr == 2 && next.is_some_and(|n| n.dir == Dir::Out && n.ty.base == "size_t" && n.ty.ptr == 1) {
-                args.push(Arg::StrOut { pass: format!("&{0}, &{0}Length", p.name) });
-                i += 2;
-                continue;
-            }
-            // two-call array: inout count, out array len=count
-            if p.dir == Dir::InOut && p.ty.ptr == 1 && next.is_some_and(|n| n.len.as_deref() == Some(p.name.as_str()) && n.dir == Dir::Out) {
-                let n = next.unwrap();
-                args.push(Arg::VecOut { elem: n.ty.base.clone(), count: p.name.clone() });
-                i += 2;
-                continue;
-            }
-            // an out array sized by an in count, or an optional out, is a plain pointer argument
-            if p.dir == Dir::Out && p.ty.ptr == 1 && p.len.is_none() && !p.optional {
-                args.push(Arg::Out { ty: p.ty.base.clone(), pass: format!("&{}", p.name) });
-                i += 1;
-                continue;
+            let p = ps[i].p;
+            match ps[i].shape {
+                Shape::StrIn { .. } => {
+                    args.push(Arg::In { decl: format!("std::string_view {}", p.name), pass: format!("{0}.data(), {0}.size()", p.name), name: p.name.clone(), optional: false, wrapper: None });
+                    i += 2;
+                    continue;
+                }
+                // optional byte array out: pointer + size
+                Shape::BytesOut { .. } if p.optional => {
+                    args.push(Arg::BytesOut { pass: p.name.clone() });
+                    i += 2;
+                    continue;
+                }
+                // pointer + length out pair
+                Shape::StrOut { .. } => {
+                    args.push(Arg::StrOut { pass: format!("&{0}, &{0}Length", p.name) });
+                    i += 2;
+                    continue;
+                }
+                // two-call array: the inout count before its array
+                Shape::Partner { of } if matches!(all[of].shape, Shape::TwoCall { .. }) => {
+                    args.push(Arg::VecOut { elem: all[of].p.ty.base.clone(), count: p.name.clone() });
+                    i += 2;
+                    continue;
+                }
+                // an out array sized by an in count, or an optional out, is a plain pointer argument
+                Shape::ValueOut(ty) if !p.optional => {
+                    args.push(Arg::Out { ty: p.ty.base.clone(), pass: format!("&{}", p.name), owned: p.destroy.is_some() && matches!(ty, Ty::Handle(_)) });
+                    i += 1;
+                    continue;
+                }
+                _ => {}
             }
             // a struct pointer also takes the C++ struct (an overload)
             let wrapper = (p.dir == Dir::In && p.ty.ptr == 1 && p.ty.is_const && p.len.is_none() && !p.optional)
-                .then(|| cpp_struct_of(spec, &p.ty.base).map(|w| (w, p.ty.base.clone())))
+                .then(|| cpp_struct_of(m, &p.ty.base).map(|w| (w, p.ty.base.clone())))
                 .flatten();
             args.push(Arg::In { decl: format!("{} {}", plain(&p.ty), p.name), pass: p.name.clone(), name: p.name.clone(), optional: p.optional && p.ty.ptr > 0, wrapper });
             i += 1;
@@ -495,7 +506,11 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
             }
             (decls, pre, forward)
         });
-        let doc = f.doc.replace('\n', " ");
+        let mut doc = f.doc.replace('\n', " ");
+        // how long what comes back stays valid (life= or destroy= in the spec)
+        if let Some(life) = f.params.iter().filter(|p| p.dir != Dir::In).find_map(Model::life_text) {
+            doc = format!("{doc} [The result is {life}.]").trim_start().to_string();
+        }
         if !doc.is_empty() {
             let _ = writeln!(o, "{}/// {doc}", if handle.is_some() { "    " } else { "" });
         }
@@ -510,24 +525,32 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
             }
             v.join(", ")
         };
-        let name = member_name(spec, handle, f, prefix);
+        let name = member_name(m, handle, f, prefix);
         let call = format!("{}({})", f.name, call_args(&args));
         let what = &f.name;
         let (ret, body): (String, String) = match args.iter().find(|a| !matches!(a, Arg::In { .. })) {
             None if returns_result => ("RfResult".into(), format!("return check({ctx}, {call}, \"{what}\");")),
             None => (plain(&f.ret), format!("return {call};")),
-            Some(Arg::Out { ty, pass }) => {
+            Some(Arg::Out { ty, pass, owned }) => {
                 let var = pass.trim_start_matches('&');
                 // extensible structs (Vulkan style) arrive with their sType set
-                let stype = spec.structs().find(|s| &s.name == ty).and_then(|s| s.stype.clone());
+                let stype = m.struct_(ty).and_then(|s| s.stype.clone());
                 let init = stype.map(|st| format!(" {var}.sType = {st};")).unwrap_or_default();
-                // a handle that has a class comes back as the class
-                let class = wrapped_handle(spec, ty);
-                let (ret, value) = match &class {
-                    Some(c) => (c.clone(), format!("{c}({var})")),
-                    None => (ty.clone(), var.to_string()),
+                // a handle that has a class comes back as the class; a u64
+                // handle the caller owns comes back in its owning class
+                let class = wrapped_handle(m, ty);
+                let id = owned_id(m, ty).filter(|(_, parent, _)| *owned && handle == Some(parent.as_str()));
+                let (ret, value) = match (&class, &id) {
+                    (Some(c), _) => (c.clone(), format!("{c}({var})")),
+                    (None, Some((c, _, _))) => (c.clone(), format!("{c}({this}, {var})")),
+                    (None, None) => (ty.clone(), var.to_string()),
                 };
-                (ret, format!("{ty} {var}{{}};{init} check({ctx}, {call}, \"{what}\"); return {value};"))
+                if f.empty && m.struct_(ty).is_some() {
+                    // nothing to give back (RF_EMPTY): no value
+                    (format!("std::optional<{ret}>"), format!("{ty} {var}{{}};{init} if (check({ctx}, {call}, \"{what}\") == RF_EMPTY) return std::nullopt; return {value};"))
+                } else {
+                    (ret, format!("{ty} {var}{{}};{init} check({ctx}, {call}, \"{what}\"); return {value};"))
+                }
             }
             Some(Arg::StrOut { pass }) => {
                 let var = pass.split(',').next().unwrap().trim_start_matches('&').to_string();
@@ -553,9 +576,9 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
 /// The name of `f` as a method of the class around `handle` (or as a free
 /// function): `prefix` is dropped, and an owning class drops its own name
 /// too (`rfSetWindowTitle` -> `window.setTitle`).
-pub(crate) fn member_name(spec: &Spec, handle: Option<&str>, f: &Func, prefix: &str) -> String {
+pub(crate) fn member_name(m: &Model, handle: Option<&str>, f: &Func, prefix: &str) -> String {
     let mut name = method_name(f, prefix);
-    if let Some(stem) = handle.filter(|h| destroy_fn(spec, h).is_some()).and_then(|h| h.strip_prefix("Rf")) {
+    if let Some(stem) = handle.filter(|h| m.destroy_of(h).is_some()).and_then(|h| h.strip_prefix("Rf")) {
         let short = name.replacen(stem, "", 1);
         if !short.is_empty() && short != name {
             let mut c = short.chars();
@@ -595,3 +618,99 @@ const APP_EXTRA: &str = r#"    /// Connect to the window system (see rfCreateApp
         return check(nullptr, rfRun(h_, tramp, const_cast<void*>(static_cast<const void*>(&frame))), "rfRun");
     }
 "#;
+
+/// `rf::Pending`: the functions whose answer comes later (`async=` in the
+/// spec) as futures, and the answer types (a copy of the event with its
+/// strings copied). A function that only tells of a failure (no `done=`)
+/// has no future: read its failure event.
+fn pending(o: &mut String, m: &Model) {
+    let fns: Vec<_> = m.async_fns().filter(|(_, a)| a.done.is_some()).collect();
+    if fns.is_empty() {
+        return;
+    }
+    let mut channels: Vec<crate::spec::Channel> = Vec::new();
+    for (_, a) in &fns {
+        if !channels.contains(&a.channel) {
+            channels.push(a.channel);
+        }
+    }
+    let answer_of = |event: &str| format!("{}Answer", event.strip_prefix("Rf").unwrap_or(event));
+    let list_of = |c: crate::spec::Channel| format!("{}_", c.name().replace('-', ""));
+    o.push_str("/// The bytes of a key that ties an answer to its call.\ninline std::string keyBytes(uint64_t v) { return std::string(reinterpret_cast<const char*>(&v), sizeof v); }\ninline std::string keyBytes(const void* p) { return std::string(reinterpret_cast<const char*>(&p), sizeof p); }\ninline std::string keyBytes(const char* s, size_t n) { return std::string(s ? s : \"\", s ? n : 0); }\n\n");
+    for c in &channels {
+        let (event, _, _) = c.event_struct();
+        let s = m.struct_(event).expect("checked by the spec");
+        let answer = answer_of(event);
+        let _ = writeln!(o, "/// The answer to a call whose result comes later: the {event}, and its strings copied\n/// (the pointers in `event` are valid only until the next event is taken).\nstruct {answer} {{\n    {event} event{{}};");
+        let strings = m.string_fields(s);
+        for f in &strings {
+            let _ = writeln!(o, "    std::string {};", f.name);
+        }
+        let _ = writeln!(o, "    static {answer} of(const {event}& e) {{\n        {answer} a;\n        a.event = e;");
+        for f in &strings {
+            let _ = writeln!(o, "        a.{0} = keyBytes(e.{0}, e.{0}Length);", f.name);
+        }
+        o.push_str("        return a;\n    }\n};\n\n");
+    }
+    o.push_str("/// Calls whose answer comes later (`async=` in the spec), as futures. Give\n/// it every event you take (`feed`): the answer to a waiting call completes\n/// its future (a failure sets rf::Error with the event's text). Owner thread only.\nclass Pending {\npublic:\n");
+    for c in &channels {
+        let (event, field, _) = c.event_struct();
+        let (answer, list) = (answer_of(event), list_of(*c));
+        let text = m.struct_(event).and_then(|s| m.string_fields(s).first().map(|f| f.name.clone()));
+        let message = text.map_or("std::string(\"failed\")".to_string(), |t| format!("keyBytes(e.{t}, e.{t}Length)"));
+        let _ = writeln!(
+            o,
+            "    /// Settle the call this {event} answers, if one waits for it.\n    void feed(const {event}& e) {{\n        for (size_t i = 0; i < {list}.size(); ++i) {{\n            Wait<{event}, {answer}>& w = {list}[i];\n            if ((e.{field} != w.done && e.{field} != w.fail) || w.field(e) != w.key) continue;\n            if (e.{field} == w.done) w.promise.set_value({answer}::of(e));\n            else w.promise.set_exception(std::make_exception_ptr(Error(RF_ERROR_IO, {message})));\n            {list}.erase({list}.begin() + static_cast<std::ptrdiff_t>(i));\n            return;\n        }}\n    }}"
+        );
+    }
+    for (f, a) in &fns {
+        let (event, _, _) = a.channel.event_struct();
+        let (answer, list) = (answer_of(event), list_of(a.channel));
+        let args = m.args(f);
+        let (mut decls, mut pass, mut pre, mut key) = (Vec::new(), Vec::new(), String::new(), String::new());
+        for arg in &args {
+            let p = arg.p;
+            match arg.shape {
+                Shape::StrIn { .. } => {
+                    decls.push(format!("std::string_view {}", p.name));
+                    pass.push(format!("{0}.data(), {0}.size()", p.name));
+                }
+                Shape::Partner { of } if matches!(args[of].shape, Shape::StrIn { .. }) => {}
+                Shape::ValueOut(_) if p.name == a.key_param => {
+                    let _ = write!(pre, "{} {}{{}}; ", p.ty.base, p.name);
+                    pass.push(format!("&{}", p.name));
+                }
+                _ => {
+                    decls.push(format!("{} {}", plain(&p.ty), p.name));
+                    pass.push(p.name.clone());
+                }
+            }
+            if p.name == a.key_param {
+                key = if matches!(arg.shape, Shape::StrIn { .. }) { format!("keyBytes({0}.data(), {0}.size())", p.name) } else { format!("keyBytes({})", p.name) };
+            }
+        }
+        let kf = &a.key_field;
+        let counted = m.struct_(event).is_some_and(|s| s.fields.iter().any(|x| x.name == format!("{kf}Length")));
+        let event_key = if counted { format!("keyBytes(e.{kf}, e.{kf}Length)") } else { format!("keyBytes(e.{kf})") };
+        let ctx = if m.receiver(f).is_some_and(|h| h.name == "RfContext") { f.params[0].name.clone() } else { "nullptr".into() };
+        let done = a.done.as_deref().unwrap_or("-1");
+        let fail = a.fail.as_deref().unwrap_or("-1");
+        let failed = a.fail.as_ref().map_or(String::new(), |v| format!(" (rf::Error for {v})"));
+        let _ = writeln!(o, "    /// {} The future completes with the {done} event{failed}.", f.doc.replace('\n', " "));
+        let _ = writeln!(
+            o,
+            "    std::future<{answer}> {}({}) {{\n        {pre}check({ctx}, {}({}), \"{}\");\n        return wait<{event}, {answer}>({list}, {done}, {fail}, {key}, [](const {event}& e) {{ return {event_key}; }});\n    }}",
+            method_name(f, "rf"),
+            decls.join(", "),
+            f.name,
+            pass.join(", "),
+            f.name
+        );
+    }
+    o.push_str("\nprivate:\n    template <class E, class A> struct Wait {\n        int32_t done;\n        int32_t fail;\n        std::string key;\n        std::string (*field)(const E&);\n        std::promise<A> promise;\n    };\n    template <class E, class A> static std::future<A> wait(std::vector<Wait<E, A>>& list, int32_t done, int32_t fail, std::string key, std::string (*field)(const E&)) {\n        list.push_back(Wait<E, A>{done, fail, std::move(key), field, std::promise<A>()});\n        return list.back().promise.get_future();\n    }\n");
+    for c in &channels {
+        let (event, _, _) = c.event_struct();
+        let _ = writeln!(o, "    std::vector<Wait<{event}, {}>> {};", answer_of(event), list_of(*c));
+    }
+    o.push_str("};\n\n");
+}

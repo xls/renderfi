@@ -97,9 +97,16 @@
 //! - `tree-columns` is a header that stays at the top. The k-th
 //!   `tree-cell` of every row is as wide as the k-th `tree-column` (no
 //!   `width`: the room left). The user resizes a column by its right
-//!   edge. A click on a column with a `sort` key turns its `order` and
-//!   sends `on-sort` ([`TreeEvent::Sort`]); the app sorts the model
-//!   ([`TreeModel::sort_by`]).
+//!   edge.
+//! - A click on a column with a `sort` key (`label` or a field name)
+//!   sorts the model by it ([`TreeModel::set_sort`]): ascending first,
+//!   then the other way at each click. The column's `order` shows an
+//!   arrow, and the view sends `on-sort` ([`TreeEvent::Sort`]). Fields
+//!   compare by type (numbers by value, text with [`natural_cmp`]); the
+//!   children of each item are sorted among themselves; open items, the
+//!   selection and the scroll position stay. `folders-first` on the
+//!   tree-view puts folders first. The model keeps the order when items
+//!   are added or moved.
 //!
 //! # Lazy children
 //!
@@ -126,7 +133,7 @@
 //! | `on-load` | `load` | nothing: the app adds the children of a lazy item |
 //! | `on-context-menu` | `context-menu` | nothing: open a menu at the action's x, y |
 //! | `on-edit` | `edit` | a field of an item (a widget in a template row) |
-//! | `on-sort` | `sort` | nothing: the app sorts the model |
+//! | `on-sort` | `sort` | the order of the items (the view sorted them) |
 //!
 //! [`Widgets::tree_event`] tells the details ([`TreeEvent`]) while the app
 //! handles the action.
@@ -146,7 +153,7 @@ mod input;
 mod model;
 mod slide;
 
-pub use model::{DropPosition, Item, ItemId, Toggle, TreeModel, TreeMove, natural_cmp};
+pub use model::{DropPosition, Item, ItemId, Toggle, TreeModel, TreeMove, TreeSort, natural_cmp};
 
 use super::{Widgets, action, parts};
 use crate::reuse::{Bound, Window};
@@ -193,8 +200,9 @@ pub enum TreeEvent {
     /// The user changed a widget in a template row: `field` of `item` has
     /// the new value.
     Edit { item: ItemId, field: Arc<str> },
-    /// The user clicked column number `column` to sort by its `sort` key.
-    /// The model is not sorted yet (see [`TreeModel::sort_by`]).
+    /// The user clicked column number `column`, which sorts by its `sort`
+    /// key. The view has sorted the model already ([`TreeModel::set_sort`]);
+    /// an app that wants another order sorts it again here.
     Sort { column: usize, key: Arc<str>, descending: bool },
 }
 
@@ -220,6 +228,7 @@ pub(crate) struct TreeNames {
     pub on_load: Atom,
     pub sort: Atom,
     pub order: Atom,
+    pub folders_first: Atom,
     pub kind: Atom,
     pub guides: Atom,
     pub loading_text: Atom,
@@ -263,6 +272,7 @@ impl TreeNames {
             on_load: a("on-load"),
             sort: a("sort"),
             order: a("order"),
+            folders_first: a("folders-first"),
             kind: a("kind"),
             guides: a("guides"),
             loading_text: a("loading-text"),
@@ -296,6 +306,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             f("indent", 16.0, "Indent per level in pixels."),
             s("filter", "Show only items whose label contains this text (any case), with their parents. The matching part of a label is a tree-match span."),
             prop("guides", Kind::Bool, false, "Draw indentation guides: a tree-guide line per level in every row's tree-indent."),
+            prop("folders-first", Kind::Bool, false, "A click on a tree-column sorts folders (items with children, lazy items and items of kind 'folder') before the other items, in both directions."),
             prop("loading-text", Kind::String, "Loading…", "The text of the loading row of a lazy item whose children have not come yet."),
             s("on-change", "Action name sent when the selection or the active item changes."),
             s("on-expand", "Action name sent when the user opened (event 'expand') or closed (event 'collapse') an item; the payload is the item id."),
@@ -306,15 +317,15 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             s("on-toggle", "Action name sent when a toggle icon of a row was switched (event 'toggle')."),
             s("on-context-menu", "Action name sent on a right-click (event 'context-menu')."),
             s("on-edit", "Action name sent when the user changed a widget in a template row (event 'edit'; the payload is the item id)."),
-            s("on-sort", "Action name sent when the user clicked a tree-column with a sort key (event 'sort'; the payload is the key); the app sorts the model."),
+            s("on-sort", "Action name sent when the user clicked a tree-column with a sort key (event 'sort'; the payload is the key). The view has sorted the model already."),
         ])?;
     add_type(ctx, "tree-columns", "box", "Inside a tree-view: the header of a tree table, a row of tree-column. It stays at the top while the rows scroll.",
         &[("role", "row"), ("position", "absolute"), ("left", "0"), ("right", "0"), ("top", "0"), ("height", "22"), ("flex-direction", "row"), ("align-items", "center")], vec![])?;
     add_type(ctx, "tree-column", "box", "A column of a tree table: the k-th tree-cell of every row is as wide as the k-th column (a column without a width takes the room left). Drag its right edge to resize it; a click sorts when `sort` is set.",
         &[("on-click", action::TREE_COLUMN), ("role", "columnheader"), ("focusable", "false"), ("flex-direction", "row"), ("align-items", "center"), ("flex-shrink", "0"), ("overflow", "hidden")],
         vec![
-            s("sort", "The key sent with on-sort when the user clicks the column. Empty: a click does nothing."),
-            s("order", "'asc' or 'desc' while the rows are sorted by this column (shows an arrow). The view sets it on a click."),
+            s("sort", "What a click on the column sorts by: 'label' or the name of an item field (numbers by value, text in natural order). Empty: a click does nothing."),
+            s("order", "'asc' or 'desc' while the rows are sorted by this column (shows an arrow). The view sets it from the model's sort. Set in markup, it sorts a new model."),
         ])?;
     add_type(ctx, "tree-column-grip", "box", "The right edge of a tree-column: drag it to resize the column. Made by the widget.",
         &[("on-drag", action::TREE_GRIP), ("on-click", action::TREE_GRIP), ("focusable", "false"), ("position", "absolute"), ("right", "0"), ("top", "0"), ("bottom", "0"), ("width", "6"), ("cursor", "ew-resize")], vec![])?;
@@ -580,6 +591,8 @@ pub(crate) struct TreeView {
     header_at: std::cell::Cell<f32>,
     /// The width of the column whose edge is dragged, at the start.
     resize_from: f32,
+    /// The model's sort version the column arrows show.
+    sort_seen: u32,
     /// `paint_version` when the template rows were last checked for edits.
     scanned: u64,
     /// Rows whose bindings changed since `Widgets` last looked, and whether
@@ -652,7 +665,7 @@ impl TreeView {
         let (body, line, editor) = if parts::built(ui, node, tn.body) {
             // made by another Widgets: keep the parts, drop its rows
             let body = parts::part(ui, node, 0)?;
-            let line = children(ui, body).iter().copied().find(|&c| crate::tree::is(ui, c, tn.line)).ok_or(Error::InvalidHandle)?;
+            let line = children(ui, body).iter().copied().find(|&c| crate::tree::is(ui, c, tn.line)).ok_or(Error::NO_NODE)?;
             for row in children(ui, body).to_vec() {
                 if row != line {
                     ui.destroy(row)?;
@@ -681,6 +694,7 @@ impl TreeView {
             header_inset: (0.0, 0.0),
             header_at: std::cell::Cell::new(0.0),
             resize_from: 0.0,
+            sort_seen: u32::MAX,
             scanned: u64::MAX,
             touched: Vec::new(),
             scroll_seen: 0.0,
@@ -793,6 +807,11 @@ impl TreeView {
         self.walk(self.model.roots(), 0, &mut rows);
         self.dirty = false;
         self.stale = true;
+        // a drop target is a row number of the old rows: it is found again
+        // with the next pointer event or frame
+        if let Some(d) = &mut self.drag {
+            d.target = None;
+        }
         let fresh = std::mem::take(&mut self.fresh);
         if fresh {
             self.slides.clear();
@@ -802,6 +821,22 @@ impl TreeView {
         } else {
             self.spare = rows;
         }
+    }
+
+    /// Build the rows again now if the app changed the model since they
+    /// were built. Everything the user or the app does to the rows (a key,
+    /// the pointer, reveal, expand, rename) starts with this, so that no
+    /// code walks rows of items that are gone, or misses new items.
+    pub(crate) fn sync_rows(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        if self.filtering() {
+            // the marks of the filter are per item: for the new items too
+            let text = self.filter.text.clone();
+            self.set_filter(&text);
+        }
+        self.flatten();
     }
 
     /// Reach the new rows `new` from the old ones by opening and closing
@@ -935,6 +970,7 @@ impl TreeView {
     /// Follow the model, the filter property and the scroll position.
     /// Returns true if the rows changed.
     pub(crate) fn frame(&mut self, ui: &mut Ui, tn: &TreeNames) -> Result<bool, Error> {
+        self.sync_sort(ui, tn)?;
         let filter = string(ui, self.node, tn.filter);
         if filter != self.filter.text || (self.dirty && self.filtering()) {
             // another filter text: other rows, nothing slides
@@ -944,6 +980,10 @@ impl TreeView {
         }
         if self.dirty {
             self.flatten();
+            if self.drag.is_some() {
+                let rh = self.row_height(ui, tn);
+                self.retarget(ui, rh, ui.now());
+            }
         }
         self.refresh(ui, tn)
     }
@@ -1280,7 +1320,12 @@ impl TreeView {
 
     /// The slot whose row is `row`, and the row index it shows.
     fn slot_by_node(&self, row: NodeId) -> Option<(&Slot, usize)> {
-        self.slots.iter().find(|s| s.row == row).and_then(|s| Some((s, s.live()?.index)))
+        let s = self.slots.iter().find(|s| s.row == row)?;
+        let shown = s.live()?;
+        // (the rows can be newer than the slots: the app changed the model
+        // after the last frame. Then the item has another row, or none)
+        let same = self.rows.get(shown.index).is_some_and(|v| v.id == shown.id && !v.loading);
+        Some((s, if same { shown.index } else { self.index_of(shown.id)? }))
     }
 
     /// The rename field goes into the row of the item being renamed, in
@@ -1394,6 +1439,9 @@ impl TreeView {
             if order != c.order {
                 c.order = order;
                 parts::show(ui, c.arrow, order != 0)?;
+                // classes for skins: `tree-column.asc .tree-column-arrow { icon: ... }`
+                ui.set_class(c.node, "asc", order == 1)?;
+                ui.set_class(c.node, "desc", order == 2)?;
                 ui.set(c.arrow, atoms::SRC, if order == 2 { "rf-down" } else { "rf-up" })?;
             }
             let width = match ui.get(c.node, atoms::WIDTH) {
@@ -1414,6 +1462,47 @@ impl TreeView {
             }
         }
         Ok(changed)
+    }
+
+    /// Keep the model sorted (items came or moved) and the column arrows
+    /// in step with its order. A new model without an order takes the
+    /// order a column shows (from markup or the model before).
+    fn sync_sort(&mut self, ui: &mut Ui, tn: &TreeNames) -> Result<(), Error> {
+        if self.dirty {
+            self.model.keep_sorted();
+        }
+        let version = self.model.sort_version();
+        if version == self.sort_seen {
+            return Ok(());
+        }
+        let columns: Vec<NodeId> = match self.header {
+            Some(h) => children(ui, h).iter().copied().filter(|&c| crate::tree::is(ui, c, tn.column)).collect(),
+            None => Vec::new(),
+        };
+        if version == 0 && self.model.sorting().is_none() {
+            let shown = columns.iter().find_map(|&c| {
+                let key = string(ui, c, tn.sort);
+                let order = string(ui, c, tn.order);
+                (!key.trim().is_empty() && (order == "asc" || order == "desc")).then(|| (key.trim().to_string(), order == "desc"))
+            });
+            if let Some((key, descending)) = shown {
+                let folders_first = flag(ui, self.node, tn.folders_first);
+                self.model.set_sort(Some(TreeSort { key: key.into(), descending, folders_first }));
+            }
+        }
+        self.sort_seen = self.model.sort_version();
+        self.dirty = true;
+        let sort = self.model.sorting();
+        for c in columns {
+            let order = match sort {
+                Some(s) if *string(ui, c, tn.sort).trim() == *s.key => if s.descending { "desc" } else { "asc" },
+                _ => "",
+            };
+            if string(ui, c, tn.order) != order {
+                ui.set(c, tn.order, order)?;
+            }
+        }
+        Ok(())
     }
 
     /// Keep the header at the top of the view while the rows scroll. A
@@ -1749,11 +1838,12 @@ impl Widgets {
 
     /// Scroll so `item` is on screen. Its closed parents open first.
     pub fn tree_reveal(&mut self, ui: &mut Ui, tree: NodeId, item: ItemId) -> Result<(), Error> {
-        let i = self.tree_index(tree).ok_or(Error::InvalidHandle)?;
+        let i = self.tree_index(tree).ok_or(Error::NO_NODE)?;
         let t = &mut self.trees[i];
         if !t.model.contains(item) {
             return Ok(());
         }
+        t.sync_rows();
         // (the topmost parent on screen slides open)
         let mut parent = t.model.parent(item);
         while let Some(p) = parent {
@@ -1782,10 +1872,11 @@ impl Widgets {
     /// is sent); `all`: everything inside it too. Its closed parents open
     /// first.
     pub fn tree_expand(&mut self, ui: &mut Ui, tree: NodeId, item: ItemId, open: bool, all: bool) -> Result<(), Error> {
-        let ti = self.tree_index(tree).ok_or(Error::InvalidHandle)?;
+        let ti = self.tree_index(tree).ok_or(Error::NO_NODE)?;
         if !self.trees[ti].model.contains(item) {
             return Ok(());
         }
+        self.trees[ti].sync_rows();
         if self.trees[ti].index_of(item).is_none() {
             self.tree_reveal(ui, tree, item)?;
         }
@@ -1797,7 +1888,7 @@ impl Widgets {
 
     /// Start renaming `item` in place, as F2 does.
     pub fn tree_rename(&mut self, ui: &mut Ui, tree: NodeId, item: ItemId) -> Result<(), Error> {
-        let i = self.tree_index(tree).ok_or(Error::InvalidHandle)?;
+        let i = self.tree_index(tree).ok_or(Error::NO_NODE)?;
         self.start_rename(ui, i, item)
     }
 
@@ -1851,18 +1942,20 @@ impl Widgets {
         }
     }
 
-    /// A click on a column with a `sort` key: the order turns (ascending
-    /// first), the other columns lose theirs, and the app hears `on-sort`.
+    /// A click on a column with a `sort` key: the model is sorted by it
+    /// (ascending first, then the other way at each click), the arrows
+    /// follow, and the app hears `on-sort`.
     pub(crate) fn tree_column_sort(&mut self, ui: &mut Ui, a: &renderfi::Action) -> Result<(), Error> {
         let tn = self.n.tree;
         let key = string(ui, a.node, tn.sort);
         let Some(ti) = crate::tree::closest(ui, a.node, tn.view).and_then(|v| self.tree_index(v)) else { return Ok(()) };
-        let Some(column) = self.trees[ti].columns.iter().position(|c| c.node == a.node).filter(|_| !key.is_empty()) else { return Ok(()) };
+        let Some(column) = self.trees[ti].columns.iter().position(|c| c.node == a.node).filter(|_| !key.trim().is_empty()) else { return Ok(()) };
         let descending = string(ui, a.node, tn.order) == "asc";
-        for (k, c) in self.trees[ti].columns.iter().enumerate() {
-            let order = if k != column { "" } else if descending { "desc" } else { "asc" };
-            ui.set(c.node, tn.order, order)?;
-        }
+        let folders_first = flag(ui, self.trees[ti].node, tn.folders_first);
+        let t = &mut self.trees[ti];
+        t.model.set_sort(Some(TreeSort { key: key.trim().into(), descending, folders_first }));
+        t.dirty = true;
+        t.sync_sort(ui, &tn)?;
         let at = self.out.len();
         self.tree_emit(ui, ti, tn.on_sort, "sort", TreeEvent::Sort { column, key: key.as_str().into(), descending }, None);
         if let Some(a) = self.out.get_mut(at) {

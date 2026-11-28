@@ -41,7 +41,7 @@
 //! use renderfi::Ui;
 //! use rf_widgets::dock::{self, Dock};
 //! let mut ui = Ui::new();
-//! dock::register(&mut ui).unwrap();
+//! rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
 //! let root = ui.load_markup("<dock id='dock'><dock-panel title='A'/></dock>").unwrap();
 //! ui.set_root(root).unwrap();
 //! let mut dock = Dock::attach(&mut ui, root).unwrap();
@@ -70,6 +70,7 @@ mod edit;
 mod layout;
 
 pub use edit::Zone;
+pub use layout::MAX_SPLIT_DEPTH;
 
 use crate::tree::{add_type, children, closest, copy_props, is, parent, prop, put, type_id};
 use renderfi::{Action, Atom, Error, Kind, LengthUnit, NodeId, TypeId, Ui, Value, atoms};
@@ -93,8 +94,8 @@ type Flex = (f32, f32);
 /// Shares the free space evenly. The default of splits and areas.
 const FLEXIBLE: Flex = (1.0, 0.0);
 
-/// Register the dock node types. Call it once, before loading markup that uses them.
-pub fn register(ui: &mut Ui) -> Result<(), Error> {
+/// Register the dock node types. [`crate::install`] calls it.
+pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     let ctx = ui.context_mut();
     let size = || prop("size", Kind::Float, 0.0, "Fixed size in pixels along the parent split. 0: share the free space. Dock::attach turns it into flex-basis.");
     let shrinkable = [("min-width", "0"), ("min-height", "0")];
@@ -364,8 +365,8 @@ impl Dock {
 
     /// Show `panel` in its area (bring its tab to the front).
     pub fn activate(&self, ui: &mut Ui, panel: NodeId) -> Result<(), Error> {
-        let area = parent(ui, panel).ok_or(Error::InvalidHandle)?;
-        let i = self.panels(ui, area).iter().position(|&p| p == panel).ok_or(Error::InvalidHandle)?;
+        let area = parent(ui, panel).ok_or(Error::InvalidHandle { node: panel })?;
+        let i = self.panels(ui, area).iter().position(|&p| p == panel).ok_or(Error::NO_NODE)?;
         ui.set(area, self.n.active, i as i64)?;
         self.show_active(ui, area)
     }

@@ -143,7 +143,7 @@ int main() {
     send(RF_INPUT_POINTER_MOVE, 420, 92);
     send(RF_INPUT_POINTER_UP, 420, 92);
     expect(the_note && the_note->end_ > the_note->start_ && the_note->start_ > 0, "the drag selects text");
-    RfRect ime = ui.getImeArea();
+    RfRect ime = ui.getImeArea().value_or(RfRect{});
     expect(ime.x > 270 && ime.y > 70 && ime.height > 10, "the caret area is in window coordinates");
 
     const char* out = "out/board_cpp.png";

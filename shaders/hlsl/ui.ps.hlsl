@@ -28,6 +28,7 @@
 //   to_local                to_local                (only with TRANSFORMS)
 //   transformed_clip        transformed_clip        (only with TRANSFORMS)
 //   transformed             transformed             (only with TRANSFORMS)
+//   cut_keeps               cut_keeps               (only with TRANSFORMS)
 //   pool_texel              pool_texel              (only with EFFECTS)
 //   pool_color              pool_color              (only with EFFECTS)
 //   blur_pass               blur_pass               (only with EFFECTS)
@@ -136,6 +137,7 @@ struct Clip {
     float4 rest; // w: i of the transform (1 in 2D)
     float4 round_space;
     float4 round_rest; // z w: g h of the transform (perspective, 0 in 2D)
+    float4 cut; // x: the entry with the lines that cut the group, 0 for none
 };
 #ifdef VULKAN_CHECK
 [[vk::binding(0, 0)]]
@@ -445,6 +447,26 @@ float4 transformed(float2 p) {
         color = filtered(u_color, q) * v_color0;
     }
     return color * transformed_clip(p, q, clip);
+}
+
+// 1 when the pixel is part of its group, 0 when the group's cut takes it
+// away (a plane of a 3D space drawn in parts: rf-render/src/bsp.rs). The
+// entry `cut.x` holds four lines of device pixels (a b c: the kept side is
+// a x + b y + c >= 0) in `bounds`, `round_rect`, `local` and `transform`.
+// The middle of the pixel is in or out. Two parts of one plane have the
+// same line with opposite signs, so they meet with no gap.
+float cut_keeps(float2 p) {
+    if ((v_kind & KIND_TRANSFORMED) == 0u) {
+        return 1.0;
+    }
+    Clip clip = clips[v_kind >> CLIP_SHIFT];
+    if (clip.cut.x == 0.0) {
+        return 1.0;
+    }
+    Clip lines = clips[uint(clip.cut.x)];
+    float3 at = float3(p, 1.0);
+    float side = min(min(dot(lines.bounds.xyz, at), dot(lines.round_rect.xyz, at)), min(dot(lines.local.xyz, at), dot(lines.transform.xyz, at)));
+    return side >= 0.0 ? 1.0 : 0.0;
 }
 #endif
 
@@ -911,6 +933,10 @@ PsOut main(PsIn input) {
     float2 p = input.position.xy; // the pixel center
 #ifdef EFFECTS
     if ((v_kind & 0xFFu) >= KIND_LAYER) {
+        // (some effect instances are drawn with the blend off: no pixel is written)
+        if (cut_keeps(p) == 0.0) {
+            discard;
+        }
         output.out_color = effect(p);
 #ifdef LCD
         output.out_blend = output.out_color.aaaa;
@@ -920,7 +946,7 @@ PsOut main(PsIn input) {
 #endif
 #ifdef TRANSFORMS
     if (v_kind >= KIND_LOCAL) {
-        output.out_color = transformed(p);
+        output.out_color = transformed(p) * cut_keeps(p);
 #ifdef LCD
         output.out_blend = output.out_color.aaaa;
 #endif
