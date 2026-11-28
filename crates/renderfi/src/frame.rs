@@ -329,7 +329,8 @@ struct Lifted {
     /// `position: fixed`: drawn from the window's corner, with none of the
     /// clips, scroll offsets and transforms of the nodes above it.
     fixed: bool,
-    /// For a fixed node: the opacity of the nodes above it, multiplied.
+    /// For a fixed node: the opacity of the nodes above it and below the
+    /// root, multiplied.
     opacity: f32,
 }
 
@@ -502,6 +503,9 @@ pub(crate) struct FrameState {
     /// of a node that was `auto`, the transform the app moved). Empty at
     /// all other times.
     before: Vec<Option<NodeLayout>>,
+    /// The boxes of the nodes in their parents from before `invalidate`
+    /// (as `before`): where a node that asks for layout glides was.
+    before_rects: Vec<Option<L::Layout>>,
     /// The selected bytes of plain text nodes (select.rs), for painting.
     pub(crate) selected: FastMap<NodeId, (usize, usize)>,
     /// Each node's box relative to its parent, as rf-layout wrote it.
@@ -1199,6 +1203,10 @@ struct InlineChild {
     bx: InlineBox,
     /// Left and top margin: where the border box starts in the margin box.
     margin: (f32, f32),
+    /// Left plus right margin. (Kept as it is: the margin box width minus
+    /// the border box width is not the same number in floats, and a limit
+    /// made from that changes a little with every layout.)
+    across: f32,
     /// Width of the border box when it has all the room it wants.
     natural: f32,
     /// Width limit of the layout that is in `Adapter::out` now.
@@ -2193,7 +2201,7 @@ impl<'a> Adapter<'a> {
     fn inline_child(&self, child: NodeId, room: Option<f32>, em: f32) -> InlineChild {
         let cached = self.inline.borrow().get(&child).copied();
         let c = cached.unwrap_or_else(|| self.lay_inline(child, None, None, em));
-        let margins = c.bx.width - self.rect(child).map_or(0.0, |r| r.width);
+        let margins = c.across;
         // whole pixels (this also drops the half pixel of slack in the final wrap width)
         let limit = room.map(|r| (r.floor() - margins).max(0.0)).filter(|&r| c.natural > r + 0.01);
         if c.limit == limit { c } else { self.lay_inline(child, limit, Some(c.natural), em) }
@@ -2222,7 +2230,7 @@ impl<'a> Adapter<'a> {
             raised => InlineAlign::Baseline(self.first_baseline(child).map_or(h, |b| px(m.top) + b) + raised.raise(em, 1.25)),
         };
         let bx = InlineBox { offset: 0, width: w, height: h, align };
-        let c = InlineChild { bx, margin: (px(m.left), px(m.top)), natural: natural.unwrap_or(r.width), limit };
+        let c = InlineChild { bx, margin: (px(m.left), px(m.top)), across: px(m.left) + px(m.right), natural: natural.unwrap_or(r.width), limit };
         self.inline.borrow_mut().insert(child, c);
         c
     }
@@ -3718,13 +3726,23 @@ impl FrameState {
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
                 layout_animating |= r.layout;
-                if self.glides.set(id, crate::animate::layout_glide(&specs)) {
+                let glide = crate::animate::layout_glide(&specs);
+                // (the box a placed node has in its parent now)
+                let placed = || {
+                    let r = match self.layouts[i].as_ref() {
+                        Some(l) => self.local.borrow().rects.get(i).copied().flatten().filter(|_| l.id == id && l.placed)?.rect,
+                        // (styled again after `invalidate`: where it was before)
+                        None => self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed).and(self.before_rects.get(i).copied().flatten())?.rect,
+                    };
+                    Some([r.x, r.y, r.width, r.height])
+                };
+                if self.glides.set(id, glide, placed) {
                     self.kept.touch(id);
                 }
             }
             _ => {
                 self.animator.clear(id);
-                if self.glides.set(id, None) {
+                if self.glides.set(id, None, || None) {
                     self.kept.touch(id);
                 }
             }
@@ -4071,10 +4089,10 @@ impl FrameState {
             // It does not ask for another picture: what moves goes on from
             // where it is. So keep what the transitions, the layout glides
             // and the `@container` rules know from the last frame.
-            let again = (root.is_some() && self.root == root).then(|| (std::mem::take(&mut self.layouts), std::mem::take(&mut self.containers), std::mem::take(&mut self.glides)));
+            let again = (root.is_some() && self.root == root).then(|| (std::mem::take(&mut self.layouts), std::mem::take(&mut self.local.get_mut().rects), std::mem::take(&mut self.containers), std::mem::take(&mut self.glides)));
             self.forget();
-            if let Some((before, containers, glides)) = again {
-                (self.before, self.containers, self.glides) = (before, containers, glides);
+            if let Some((before, rects, containers, glides)) = again {
+                (self.before, self.before_rects, self.containers, self.glides) = (before, rects, containers, glides);
             }
         }
         // New stylesheets, or a new window size that changes what a media
@@ -4273,7 +4291,7 @@ impl FrameState {
         drop(restyled);
         // (every node has its style: the frame before is not looked at again)
         if !self.before.is_empty() {
-            self.before = Vec::new();
+            (self.before, self.before_rects) = (Vec::new(), Vec::new());
         }
         let t_style = t0.elapsed().as_micros();
         if relaid.is_empty() && same_size {
@@ -4470,8 +4488,16 @@ impl FrameState {
 
     /// Move the layout glides on to `now` (paint only: nothing is laid out).
     fn step_glides(&mut self, now: f64) {
-        let kept = &mut self.kept;
-        self.animating |= self.glides.step(now, |n| kept.touch(n));
+        let (kept, mut moved) = (&mut self.kept, false);
+        self.animating |= self.glides.step(now, |n| {
+            kept.touch(n);
+            moved = true;
+        });
+        if moved {
+            // (a node that glides is drawn at another place inside the
+            // kept picture of a layer above it)
+            self.layers_stale();
+        }
     }
 
     /// The lifted nodes of every stacking context, in paint order. A node
@@ -4503,7 +4529,11 @@ impl FrameState {
                 };
                 if fixed {
                     // nothing above a fixed node holds it, but it fades and hides with them
-                    opacity *= pl.paint.opacity;
+                    // (the root's opacity is applied where the node is drawn:
+                    // by the root's layer when it has one, else there)
+                    if p != root {
+                        opacity *= pl.paint.opacity;
+                    }
                     shown &= pl.layout.display != L::Display::None;
                 } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) {
                     context = p;
@@ -5288,7 +5318,7 @@ impl FrameState {
                                 (key, list)
                             }));
                             versions += 1;
-                            let grid = if snapping { self.pixel_scale } else { 0.0 };
+                            let grid = snapping.then_some(self.pixel_scale);
                             let chunk = crate::layers::Chunk { list: Arc::new(list), bounds, mask, version: versions, recorded: clock, used: clock, grid, phase };
                             crate::layers::emit(&mut dl, id, &chunk, at, ps, opacity);
                             chunks.insert(id, chunk);
@@ -5409,7 +5439,7 @@ impl FrameState {
                     // (a child its widget moves: the kept picture is moved)
                     if group || moving || ps.effects.as_deref().is_some_and(|e| crate::layers::effect_layer(e, None)) {
                         let at = (r.x, r.y);
-                        let grid = if snapping { self.pixel_scale } else { 0.0 };
+                        let grid = snapping.then_some(self.pixel_scale);
                         // where the node's true corner is inside its pixel
                         let phase = (l.rect.x - off.0 - at.0, l.rect.y - off.1 - at.1);
                         let same_phase = |c: &crate::layers::Chunk| animating || ((c.phase.0 - phase.0).abs() < 1e-3 && (c.phase.1 - phase.1).abs() < 1e-3);
@@ -5564,7 +5594,7 @@ impl FrameState {
                 let Some(n) = ctx.node(id) else { continue };
                 let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
                 // (the stack gives back the last entry first)
-                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity, origin, LIFTED, true, NodeId::NULL, quiet, ALL) } else { toward(e.node) };
+                let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity * op, origin, LIFTED, true, NodeId::NULL, quiet, ALL) } else { toward(e.node) };
                 if let Some(layer) = layer {
                     stack.extend(layer.iter().rev().filter(|e| e.z >= 0).map(lifted));
                 }

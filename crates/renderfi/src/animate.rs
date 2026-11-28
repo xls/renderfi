@@ -717,8 +717,9 @@ static FIELDS: &[Field] = &[
     side_color!("border-left-color", 3),
     Field {
         name: "outline-color",
-        // (alpha 0 is the text color: what is drawn is what blends)
-        get: |s| Val::C(s.paint.deco.as_ref().map_or(0, |d| if d.outline.color >> 24 == 0 { s.text.color } else { d.outline.color })),
+        // (alpha 0 is the text color: what is drawn is what blends. The
+        // same for a node with no decoration: no outline color is set)
+        get: |s| Val::C(s.paint.deco.as_ref().map(|d| d.outline.color).filter(|c| c >> 24 != 0).unwrap_or(s.text.color)),
         set: |s, v| {
             if let (Val::C(x), Some(d)) = (v, &mut s.paint.deco) {
                 d.outline.color = x;
@@ -763,10 +764,11 @@ static FIELDS: &[Field] = &[
     // (both gaps; reads the column gap)
     Field {
         name: "gap",
-        get: |s| Val::F(s.layout.gap.width),
+        // (two numbers, as in CSS: the gap between rows, then between columns)
+        get: |s| Val::Corner([s.layout.gap.height, s.layout.gap.width]),
         set: |s, v| {
-            if let Val::F(x) = v {
-                s.layout.gap = rf_layout::Size { width: x, height: x };
+            if let Val::Corner([row, column]) = v {
+                s.layout.gap = rf_layout::Size { width: column, height: row };
             }
         },
     },
@@ -1049,7 +1051,15 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
         Val::Clip(_) => Val::Clip(ClipPath::parse(t).ok()?),
         Val::Shadows(_) => Val::Shadows(Shadow::parse_list(t).ok()?),
         Val::Layers(_) => Val::Layers(rf_core::deco::parse_layers(t, "", "", "").ok()?),
-        Val::Corner(_) => Val::Corner(rf_core::deco::parse_corner(t)?),
+        // (px, or one or two lengths in other units: `gap: 1em`)
+        Val::Corner(_) => Val::Corner(match rf_core::deco::parse_corner(t) {
+            Some(c) => c,
+            None => match t.split_whitespace().map(px).collect::<Option<Vec<f32>>>()?[..] {
+                [a] if a >= 0.0 => [a, a],
+                [a, b] if a >= 0.0 && b >= 0.0 => [a, b],
+                _ => return None,
+            },
+        }),
         Val::Weight(_) => Val::Weight(match t {
             "normal" => 400.0,
             "bold" => 700.0,
@@ -1207,6 +1217,13 @@ impl Animator {
         if let Some(tracks) = self.tracks.get_mut(&node) {
             tracks.retain(|t| {
                 let (v, done) = t.value(now);
+                if done {
+                    // at its end: `cs` holds that value as the cascade made
+                    // it. (Not written again from the track: some values do
+                    // not come back the same, like a color that is the text
+                    // color, or one side of a pair.)
+                    return false;
+                }
                 (FIELDS[t.field].set)(cs, v);
                 if !done {
                     running.any = true;
@@ -1901,11 +1918,14 @@ impl Glides {
     }
 
     /// The transition list of `node` gives this (None: no `layout` entry).
+    /// `placed` gives the box the node has in its parent now, for a node
+    /// that asks for glides from now on: its next move starts from there
+    /// (the layout does not place it again only because it asks).
     /// True when a running glide stopped: the node jumps to its place.
-    pub fn set(&mut self, node: NodeId, spec: Option<GlideSpec>) -> bool {
+    pub fn set(&mut self, node: NodeId, spec: Option<GlideSpec>, placed: impl FnOnce() -> Option<[f32; 4]>) -> bool {
         match spec {
             Some(spec) => {
-                self.nodes.entry(node).and_modify(|n| n.0 = spec).or_insert((spec, None));
+                self.nodes.entry(node).and_modify(|n| n.0 = spec).or_insert_with(|| (spec, placed()));
                 false
             }
             None if !self.nodes.is_empty() => {
