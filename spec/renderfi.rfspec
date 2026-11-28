@@ -88,7 +88,7 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO 1 ""
   RF_STRUCTURE_TYPE_TYPE_INFO 2 ""
   RF_STRUCTURE_TYPE_PROPERTY_INFO 3 ""
-  RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO 4 ""
+  RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO 4 ""
   RF_STRUCTURE_TYPE_TYPE_CREATE_INFO 5 ""
   RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO 6 ""
   RF_STRUCTURE_TYPE_INPUT_EVENT 7 ""
@@ -261,6 +261,12 @@ enum RfMode int32_t "How the app runs. Styles ask with '@media (renderfi-mode: d
   RF_MODE_RELEASE 0 "For users: no debug tools, no editor parts."
   RF_MODE_DEBUG 1 "For the developer: the inspector and the inspection protocol are on, source positions are kept."
   RF_MODE_EDITOR 2 "Inside an editor that shows and changes the app. Everything of debug mode holds too."
+end
+
+enum RfPreferredColorScheme int32_t "The color scheme '@media (prefers-color-scheme)' sees."
+  RF_PREFERRED_COLOR_SCHEME_SYSTEM 0 "Follow the system (light when nothing says otherwise)."
+  RF_PREFERRED_COLOR_SCHEME_LIGHT 1 "Light, whatever the system says."
+  RF_PREFERRED_COLOR_SCHEME_DARK 2 "Dark, whatever the system says."
 end
 
 flags RfPropertyFlags uint32_t "What a property affects and how it behaves."
@@ -722,14 +728,27 @@ struct RfPropertyInfo stype=RF_STRUCTURE_TYPE_PROPERTY_INFO "Reflection data of 
   RfAtom category "The group the property belongs to in tools ('Layout', 'Text'...), or 0."
 end
 
-struct RfRenderToPngInfo stype=RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO "Headless rendering into a PNG file."
+enum RfImageFormat int32_t "The file format of a picture from rfRenderToImage. Each value is an encoder of the image registry; a new format is a new value."
+  RF_IMAGE_FORMAT_AUTO 0 "From the extension of the path (.png, .jpg, .bmp, .rgba); PNG for memory output."
+  RF_IMAGE_FORMAT_PNG 1 "PNG, lossless, with alpha."
+  RF_IMAGE_FORMAT_JPEG 2 "JPEG, lossy (quality applies), no alpha. Needs the jpeg feature."
+  RF_IMAGE_FORMAT_BMP 3 "BMP, lossless, with alpha. Needs the bmp feature."
+  RF_IMAGE_FORMAT_RAW_RGBA8 4 "Raw pixels: 4 bytes per pixel (R, G, B, A), straight alpha, rows top to bottom, no header."
+end
+
+struct RfRenderToImageInfo stype=RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO feature=cpu-renderer "Headless rendering into an image file or into memory. Zero means the default for every field but width and height."
   RfStructureType sType ""
   const void* pNext ""
-  const char* path "UTF-8 file path."
+  RfImageFormat format "RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output."
+  uint32_t quality "1 (smallest) to 100 (best), for lossy formats (JPEG). 0: 90."
+  const char* path "UTF-8 file path. Empty: the bytes come back through ppData and pSize instead."
   size_t pathLength ""
-  uint32_t width "Logical width."
-  uint32_t height "Logical height."
-  float scale "Device pixels per logical pixel (e.g. 2.0 for HiDPI)."
+  uint32_t width "Logical width the root is laid out in; also the width of the picture without a node."
+  uint32_t height "Logical height, as width."
+  float scale "Device pixels per logical pixel (e.g. 2.0 for HiDPI). 0: 1."
+  RfNode node "0: the whole root. Else only this node and its subtree, with its top left corner at the picture's; the picture has the size of the node's border box."
+  RfBool32 useBackground "1: the picture starts from background. 0: from the clear color of the context (opaque black)."
+  uint32_t background "The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB."
 end
 
 fn rfGetApiVersion -> uint32_t thread=free read "Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works."
@@ -1340,7 +1359,7 @@ struct RfDocumentPolicy stype=RF_STRUCTURE_TYPE_DOCUMENT_POLICY "What a document
   uint32_t reserved "Set to 0."
 end
 
-struct RfDocumentInfo stype=RF_STRUCTURE_TYPE_DOCUMENT_INFO "What rfLoadDocument loads, and under which policy."
+struct RfDocumentInfo stype=RF_STRUCTURE_TYPE_DOCUMENT_INFO feature=sandbox "What rfLoadDocument loads, and under which policy."
   RfStructureType sType ""
   const void* pNext ""
   RfDocumentSourceType sourceType ""
@@ -1605,6 +1624,11 @@ fn rfSetMode -> RfResult thread=owner "Set the mode. Call it before loading mark
   in RfMode mode ""
 end
 
+fn rfSetPreferredColorScheme -> RfResult thread=owner "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)"
+  in RfContext context ""
+  in RfPreferredColorScheme scheme ""
+end
+
 fn rfSetSubpixelOrder -> RfResult thread=owner "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba)."
   in RfContext context ""
   in RfSubpixelOrder order ""
@@ -1630,9 +1654,11 @@ fn rfNextAction -> RfResult thread=owner "Take the next queued action, or RF_EMP
   out RfAction* pAction ""
 end
 
-fn rfRenderToPng -> RfResult thread=owner "Update and render the root headlessly (CPU backend) into a PNG."
+fn rfRenderToImage -> RfResult thread=owner feature=cpu-renderer "Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why."
   in RfContext context ""
-  in const RfRenderToPngInfo* pInfo ""
+  in const RfRenderToImageInfo* pInfo ""
+  out const uint8_t** ppData len=pSize optional "Memory output: the bytes of the file. NULL with a path."
+  out size_t* pSize optional "Memory output: the byte count. NULL with a path."
 end
 
 fn rfTraceSetEnabled -> void thread=free "Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing."
@@ -1912,7 +1938,7 @@ flags RfFeatureFlags uint32_t "The parts this build of the library has (its Carg
   RF_FEATURE_BIDI_BIT 1024 "Right-to-left and mixed text, Arabic joining (feature bidi). Without it text is left to right."
   RF_FEATURE_COLOR_EMOJI_BIT 2048 "Colour glyphs (feature color-emoji). Without it colour fonts draw in one colour."
   RF_FEATURE_SYSTEM_FONTS_BIT 4096 "The fonts installed on the system (feature system-fonts)."
-  RF_FEATURE_DEFAULT_FONTS_BIT 8192 "The bundled Noto Sans fonts (feature default-fonts)."
+  RF_FEATURE_DEFAULT_FONTS_BIT 8192 "The bundled Noto Sans fonts (feature default-fonts, or font-sans alone: then bold is made by drawing)."
   RF_FEATURE_JPEG_BIT 16384 "JPEG images. PNG is always in."
   RF_FEATURE_WEBP_BIT 32768 "WebP images."
   RF_FEATURE_GIF_BIT 65536 "GIF images."
@@ -1924,6 +1950,7 @@ flags RfFeatureFlags uint32_t "The parts this build of the library has (its Carg
   RF_FEATURE_PSD_BIT 4194304 "PSD images."
   RF_FEATURE_HDR_BIT 8388608 "Radiance HDR images."
   RF_FEATURE_DDS_BIT 16777216 "DDS textures."
+  RF_FEATURE_CPU_RENDERER_BIT 33554432 "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."
 end
 
 fn rfGetFeatures -> RfResult thread=free read "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."
@@ -1946,7 +1973,7 @@ end
 enum RfRendererPreference int32_t "Which renderer the windows of an app use."
   RF_RENDERER_PREFERENCE_AUTO 0 "The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one."
   RF_RENDERER_PREFERENCE_GPU 1 "The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr)."
-  RF_RENDERER_PREFERENCE_CPU 2 "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed."
+  RF_RENDERER_PREFERENCE_CPU 2 "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. rfCreateApp returns RF_ERROR_FEATURE_NOT_PRESENT when the library has no CPU renderer (RF_FEATURE_CPU_RENDERER_BIT)."
 end
 
 flags RfAppFlags uint32_t "Options of an app."
@@ -2153,7 +2180,7 @@ enum RfTreeDropPosition int32_t "Where dropped items go, next to the target item
   RF_TREE_DROP_INTO 2 "Into the target, as its last children."
 end
 
-struct RfTreeEvent "The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none."
+struct RfTreeEvent feature=widgets "The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none."
   RfTreeEventType type ""
   uint32_t item "The item the event is about."
   uint32_t target "RF_TREE_EVENT_MOVE: the item the others were dropped on."
@@ -2277,7 +2304,7 @@ enum RfPropertyEventType int32_t "What an RfPropertyEvent says."
   RF_PROPERTY_EVENT_PASTE 3 "'Paste value': answer with rfPropertyGridPaste and the clipboard text."
 end
 
-struct RfPropertyEvent stype=RF_STRUCTURE_TYPE_PROPERTY_EVENT "What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent."
+struct RfPropertyEvent stype=RF_STRUCTURE_TYPE_PROPERTY_EVENT feature=widgets "What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent."
   RfStructureType sType ""
   const void* pNext ""
   RfPropertyEventType type ""
@@ -2507,7 +2534,7 @@ struct RfCodePosition "A place in a code editor's text: line (from 0) and byte c
   uint32_t column "Bytes from the line start (UTF-8)."
 end
 
-struct RfCodeDiagnostic stype=RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC "A problem in the text: a squiggly line with a message on hover."
+struct RfCodeDiagnostic stype=RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC feature=code-editor "A problem in the text: a squiggly line with a message on hover."
   RfStructureType sType ""
   const void* pNext ""
   RfCodePosition start ""
@@ -2519,26 +2546,26 @@ struct RfCodeDiagnostic stype=RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC "A problem in th
   size_t sourceLength ""
 end
 
-struct RfCodeMarker stype=RF_STRUCTURE_TYPE_CODE_MARKER "A gutter marker."
+struct RfCodeMarker stype=RF_STRUCTURE_TYPE_CODE_MARKER feature=code-editor "A gutter marker."
   RfStructureType sType ""
   const void* pNext ""
   uint32_t line ""
   RfCodeMarkerKind kind ""
 end
 
-struct RfCodeFoldRange "Lines that can fold: the first stays visible, the rest up to the last hide."
+struct RfCodeFoldRange feature=code-editor "Lines that can fold: the first stays visible, the rest up to the last hide."
   uint32_t firstLine ""
   uint32_t lastLine ""
 end
 
-struct RfCodeTextEdit "Replace the bytes start..end of the text with new text."
+struct RfCodeTextEdit feature=code-editor "Replace the bytes start..end of the text with new text."
   uint64_t start ""
   uint64_t end ""
   const char* text ""
   size_t textLength ""
 end
 
-struct RfCodeEvent stype=RF_STRUCTURE_TYPE_CODE_EVENT "One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call."
+struct RfCodeEvent stype=RF_STRUCTURE_TYPE_CODE_EVENT feature=code-editor "One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call."
   RfStructureType sType ""
   const void* pNext ""
   RfCodeEventType type ""
@@ -2685,7 +2712,7 @@ flags RfGridColumnFlags uint32_t "Options of a data-grid column."
   RF_GRID_COLUMN_THOUSANDS_BIT 4 "Numbers group their digits in threes: 1,234,567."
 end
 
-struct RfGridColumn stype=RF_STRUCTURE_TYPE_GRID_COLUMN "One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs."
+struct RfGridColumn stype=RF_STRUCTURE_TYPE_GRID_COLUMN feature=widgets "One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs."
   RfStructureType sType ""
   const void* pNext ""
   const char* key "The field name of the column in each RfRow."
@@ -2724,7 +2751,7 @@ enum RfGridSortOrder int32_t "How a data grid is sorted."
   RF_GRID_SORT_DESCENDING 2 ""
 end
 
-struct RfGridEvent stype=RF_STRUCTURE_TYPE_GRID_EVENT "One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed."
+struct RfGridEvent stype=RF_STRUCTURE_TYPE_GRID_EVENT feature=widgets "One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed."
   RfStructureType sType ""
   const void* pNext ""
   RfGridEventType type ""
@@ -2740,7 +2767,7 @@ struct RfGridEvent stype=RF_STRUCTURE_TYPE_GRID_EVENT "One thing the user did in
   size_t nameLength ""
 end
 
-struct RfGridRange "A block of cells of a data grid, both ends included: grid rows and column positions on screen."
+struct RfGridRange feature=widgets "A block of cells of a data grid, both ends included: grid rows and column positions on screen."
   uint32_t row0 ""
   uint32_t row1 ""
   uint32_t column0 ""
@@ -3038,7 +3065,7 @@ fn rfDestroyMesh -> RfResult thread=owner "Forget a mesh. Scenes set before keep
   in size_t nameLength ""
 end
 
-fn rfSetTargetScene -> RfResult thread=owner "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes."
+fn rfSetTargetScene -> RfResult thread=owner "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes."
   in RfContext context ""
   in const char* name len=nameLength "A target made with rfCreateTarget."
   in size_t nameLength ""
@@ -3114,6 +3141,8 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop margin-inline-end length auto flags=layout "The margin on the side where text ends. auto: not set."
   prop padding-inline-start length auto flags=layout "The padding on the side where text starts: left, or right with direction: rtl. Replaces that side of padding. auto: not set."
   prop padding-inline-end length auto flags=layout "The padding on the side where text ends. auto: not set."
+  prop inset-inline-start length auto flags=layout "The inset (left or right) on the side where text starts: left, or right with direction: rtl. Replaces that side. auto: not set."
+  prop inset-inline-end length auto flags=layout "The inset on the side where text ends. auto: not set."
   prop margin-top length 0 flags=layout,animatable "The margin of one side. Wins over margin when both are set on the node. In CSS, margin is the shorthand of the four sides, as on the web."
   prop margin-right length 0 flags=layout,animatable ""
   prop margin-bottom length 0 flags=layout,animatable ""
@@ -3149,12 +3178,13 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop column-rule-color color currentcolor flags=paint "Color of the line between two columns. The default is the text color."
   category Flex
   category Grid
-  prop grid-template-columns string "" flags=layout "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto'."
+  prop grid-template-columns string "" flags=layout "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto', 'repeat(auto-fill, minmax(120px, 1fr))', 'fit-content(300px) 1fr', with line names in brackets: '[side] 200px [main] 1fr [end]'."
   prop grid-template-rows string "" flags=layout "Grid rows, same syntax as grid-template-columns."
+  prop grid-template-areas string "" flags=layout "Named areas, one quoted row of cell names each: '\"head head\" \"side main\"'. A dot is a cell of no area. Items take an area with grid-area: name; its edges are the lines name-start and name-end."
   prop grid-auto-columns string "auto" flags=layout "Size of implicit columns."
   prop grid-auto-rows string "auto" flags=layout "Size of implicit rows."
   prop grid-auto-flow enum(row|column|row-dense|column-dense) row flags=layout "How grid items without a position are placed."
-  prop grid-column string "auto" flags=layout "Grid lines of an item: '1 / 3', 'span 2', '2', '-1'."
+  prop grid-column string "auto" flags=layout "Grid lines of an item: '1 / 3', 'span 2', '2', '-1', or line names: 'main', 'side-start / main-end', 'col 2'."
   prop grid-row string "auto" flags=layout "Grid lines of an item, like grid-column."
   prop grid-row-start string "" flags=layout "The line an item starts at in the rows: '2', '-1', 'span 2'. Wins over the start in grid-row. Empty: not set."
   prop grid-row-end string "" flags=layout "The line an item ends at in the rows, like grid-row-start."
@@ -3173,17 +3203,19 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop background-size string "" flags=paint "The size of each background-image layer (a comma list): auto (a picture's own size; a gradient fills the box), cover, contain, or a width and a height (px, % of the box, or auto)."
   prop background-position string "" flags=paint "Where each background-image layer sits (a comma list): one or two of left, center, right, top, bottom, a length or a percentage, e.g. 'right 10px'. Default: the top left corner."
   prop background-repeat string "" flags=paint "How each background-image layer repeats (a comma list): repeat (the default), no-repeat, repeat-x, repeat-y."
+  prop background-clip string "" flags=paint "The box each background-image layer is painted in (a comma list): border-box (the default), padding-box, content-box, or text (only where the node's text is; give the text color: transparent to see it). background-color takes the box of the bottom layer."
+  prop background-origin string "" flags=paint "The box background-position and background-size measure from, per background-image layer (a comma list): padding-box (the default), border-box, content-box."
   prop border-width float 0 flags=layout,animatable "The width of all four sides. A side with a width of its own (border-top-width) keeps it."
   prop border-color color #00000000 flags=paint,animatable "The color of all four sides."
-  prop border-style enum(solid|dashed|dotted|none) solid flags=layout "How all four sides are drawn. none: no border, and it takes no room."
+  prop border-style enum(solid|dashed|dotted|none|double|groove|ridge|inset|outset|hidden) solid flags=layout "How all four sides are drawn. double: two lines with a gap, a third of the width each. groove and ridge: carved in or out (two shades of the color); inset and outset: the box looks pressed in or out. none and hidden: no border, and it takes no room."
   prop border-top-width length auto flags=layout,animatable "The width of the top side in px. auto: border-width."
   prop border-right-width length auto flags=layout,animatable "The width of the right side in px. auto: border-width."
   prop border-bottom-width length auto flags=layout,animatable "The width of the bottom side in px. auto: border-width."
   prop border-left-width length auto flags=layout,animatable "The width of the left side in px. auto: border-width."
-  prop border-top-style enum(auto|none|solid|dashed|dotted) auto flags=layout "How the top side is drawn. auto: border-style."
-  prop border-right-style enum(auto|none|solid|dashed|dotted) auto flags=layout "How the right side is drawn. auto: border-style."
-  prop border-bottom-style enum(auto|none|solid|dashed|dotted) auto flags=layout "How the bottom side is drawn. auto: border-style."
-  prop border-left-style enum(auto|none|solid|dashed|dotted) auto flags=layout "How the left side is drawn. auto: border-style."
+  prop border-top-style enum(auto|none|solid|dashed|dotted|double|groove|ridge|inset|outset|hidden) auto flags=layout "How the top side is drawn. auto: border-style."
+  prop border-right-style enum(auto|none|solid|dashed|dotted|double|groove|ridge|inset|outset|hidden) auto flags=layout "How the right side is drawn. auto: border-style."
+  prop border-bottom-style enum(auto|none|solid|dashed|dotted|double|groove|ridge|inset|outset|hidden) auto flags=layout "How the bottom side is drawn. auto: border-style."
+  prop border-left-style enum(auto|none|solid|dashed|dotted|double|groove|ridge|inset|outset|hidden) auto flags=layout "How the left side is drawn. auto: border-style."
   prop border-top-color string "" flags=paint,animatable "The color of the top side. Empty: border-color."
   prop border-right-color string "" flags=paint,animatable "The color of the right side. Empty: border-color."
   prop border-bottom-color string "" flags=paint,animatable "The color of the bottom side. Empty: border-color."
@@ -3194,7 +3226,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop border-bottom-right-radius string "" flags=paint,animatable "The radius of the bottom right corner, like border-top-left-radius."
   prop border-bottom-left-radius string "" flags=paint,animatable "The radius of the bottom left corner, like border-top-left-radius."
   prop outline-width float 0 flags=paint,animatable "The width of the outline: a ring around the border box that takes no room in the layout (a focus ring). It shows when outline-style is not none."
-  prop outline-style enum(none|solid|dashed|dotted) none flags=paint "How the outline is drawn. none: no outline."
+  prop outline-style enum(none|solid|dashed|dotted|double|groove|ridge|inset|outset|auto) none flags=paint "How the outline is drawn. none: no outline."
   prop outline-color color #00000000 flags=paint,animatable "The color of the outline. Fully transparent (the default): the text color."
   prop outline-offset float 0 flags=paint,animatable "The gap between the border box and the outline in px. Negative: the outline is inside the box."
   prop box-shadow string "" flags=paint,animatable "Shadows separated by commas (the first is on top): '[inset] x y [blur [spread]] [color]', e.g. '0 4px 12px rgba(0,0,0,0.4), inset 0 1px 0 #ffffff20'. inset: the shadow is inside the box, over its background. 'none' removes them."
@@ -3210,7 +3242,10 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop filter string "" flags=paint,animatable "CSS filter on the node's picture: functions separated by spaces, applied in order: blur(4px), brightness(1.2), contrast(90%), grayscale(1), sepia(50%), saturate(1.8), hue-rotate(90deg), invert(1), opacity(0.5), drop-shadow(2px 4px 6px #0008). 'none' removes it."
   prop backdrop-filter string "" flags=paint,animatable "The same functions as filter, applied to what is already drawn behind the node's rounded box (glass): e.g. 'blur(12px) saturate(1.8)'. Give the node a background that is partly transparent."
   prop mix-blend-mode enum(normal|multiply|screen|overlay|darken|lighten|color-dodge|color-burn|hard-light|soft-light|difference|exclusion) normal flags=paint,animatable "How the node's picture is mixed with what is behind it."
-  prop mask-image string "" flags=paint,animatable "The alpha of this picture, stretched over the border box, multiplies the node's picture: linear-gradient([angle | to side,] color [place], ...), radial-gradient([circle | ellipse] [at x y,] color [place], ...) or url(image name). 'none' removes it."
+  prop mask-image string "" flags=paint,animatable "The alpha of this picture, stretched over the border box, multiplies the node's picture: linear-gradient([angle | to side,] color [place], ...), radial-gradient([circle | ellipse] [at x y,] color [place], ...), conic-gradient([from angle] [at x y,] color [place], ...), their repeating- forms, or url(image name). 'none' removes it."
+  prop mask-size string "" flags=paint,animatable "The size of the mask image: auto (a gradient fills the box, a picture has its own size), cover, contain, or a width and a height (px, % of the box, or auto)."
+  prop mask-position string "" flags=paint,animatable "Where the mask image sits: one or two of left, center, right, top, bottom, a length or a percentage. Default: the top left corner."
+  prop mask-repeat string "" flags=paint "How the mask image repeats: repeat (the default), no-repeat, repeat-x, repeat-y."
   prop clip-path string "" flags=paint,animatable "Only what is inside the shape is drawn and can be hit: inset(top right bottom left round radius), circle(radius at x y), ellipse(rx ry at x y), polygon(x y, x y, ...). Lengths are px or % of the border box. 'none' removes it."
   prop will-change string "" flags=paint "transform, opacity or filter (a comma list): keep the node's picture as a layer, so these can change without drawing the node again. For large subtrees that fade or move. Text in it is drawn gray, not subpixel."
   prop window-material enum(none|blur|mica|acrylic|vibrancy) none flags=paint "On the root: what the OS draws behind a transparent window (the desktop, blurred and tinted by the OS). blur: Wayland compositors with a blur protocol, macOS. mica, acrylic: Windows 11. vibrancy: macOS. Each system gives the closest it has, or none. Styles ask what the window shows with @media (window-material: blur) or (window-material: any). The window must be made transparent (WindowDesc::transparent) and the root needs a background that is partly transparent."
@@ -3222,8 +3257,15 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop font-style enum(normal|italic|oblique) normal flags=layout,inherited "italic and oblique use an italic face of the family when there is one (an added font, or an installed one with system fonts on), else the upright face is slanted. A bold face that is missing is made the same way (font-weight: bold)."
   prop line-height float 1.25 flags=layout,inherited "Multiple of font-size."
   prop letter-spacing float 0 flags=layout,inherited "Pixels added after each character (negative: closer). A terminal sets it so a mono font's advance is a whole number of device pixels. Ligatures are off when it is not 0."
-  prop text-shadow string "" flags=paint,inherited,animatable "Shadows of the text, at most two, separated by commas (the first is on top): 'x y [blur] [color]', e.g. '0 1px 2px #000000a0'. Without a color the shadow has the text color. 'none' removes them."
-  prop text-align enum(start|center|end|left|right) start flags=layout,inherited "start and end follow the direction: start is the left side, or the right side of right-to-left text. left and right are fixed sides."
+  prop text-shadow string "" flags=paint,inherited,animatable "Shadows of the text, as many as wanted, separated by commas (the first is on top): 'x y [blur] [color]', e.g. '0 1px 2px #000000a0'. Without a color the shadow has the text color. 'none' removes them."
+  prop text-align enum(start|center|end|left|right|justify) start flags=layout,inherited "start and end follow the direction: start is the left side, or the right side of right-to-left text. left and right are fixed sides. justify: lines that wrap fill the width (the spaces grow); the last line of a paragraph starts at the start side."
+  prop placeholder-color color #00000000 flags=paint,inherited "The color of the placeholder text of a field (CSS ::placeholder { color }). Transparent: the text color, faded."
+  prop selection-color color #00000000 flags=paint,inherited "CSS ::selection { color }: read and kept; selected text keeps its own color for now."
+  prop selection-background-color color #00000000 flags=paint,inherited "The color behind selected text (CSS ::selection { background-color }). Transparent: the text color at 30%."
+  prop word-spacing length 0 flags=layout,inherited "Pixels added after every space (negative: closer). normal is 0."
+  prop line-clamp string "none" flags=layout "A whole number: the text shows that many lines at most, the last one ending with '...'. none: all lines. -webkit-line-clamp is the same."
+  prop hyphens enum(manual|none|auto) manual flags=layout,inherited "manual: a line may break at a soft hyphen (U+00AD, &shy;) and then shows a hyphen. none: not even there. auto works like manual (words are not looked up in a dictionary)."
+  prop text-wrap enum(wrap|nowrap|balance|pretty|stable) wrap flags=layout,inherited "balance: the lines of a short text (up to 10 lines) get about the same length, for headings. nowrap: one line (as white-space: nowrap). wrap, pretty and stable wrap as usual."
   prop direction enum(ltr|rtl) ltr flags=layout,inherited "The base direction of text and layout. rtl: paragraphs start at the right, flex rows and grid columns run from right to left, blocks and start-aligned items sit at the right, and the inline-start side is the right side. Text of the other direction inside a paragraph is still ordered by the Unicode bidirectional algorithm."
   prop unicode-bidi enum(normal|embed|isolate|bidi-override|plaintext) normal flags=layout "For the text of a text node. bidi-override: every character runs in the node's direction, whatever it is. plaintext: each paragraph takes its direction from its first strong character (direction is used for alignment only when there is none). normal, embed and isolate: the node's direction is the paragraph direction."
   prop white-space enum(normal|nowrap|pre|pre-wrap|pre-line|break-spaces) normal flags=layout,inherited "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap, and pre-wrap and pre-line are the same as normal). break-spaces: like normal, and spaces at the end of a line take room and wrap."
@@ -3236,7 +3278,10 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop word-break enum(normal|break-all|keep-all|break-word) normal flags=layout,inherited "break-all: a line may break between any two characters. keep-all: no breaks between Chinese, Japanese and Korean characters. break-word: the same as normal."
   prop overflow-wrap enum(normal|break-word|anywhere) break-word flags=layout,inherited "What happens to a word wider than the line. break-word (the default here) and anywhere: it is cut at the end of the line. normal (the default on the web): it stays whole and sticks out."
   prop text-indent length 0 flags=layout,inherited "How far the first line starts in: a length or a percentage of the text's width. For left-to-right text."
+  prop font-variant-ligatures string "normal" flags=layout,inherited "none or no-common-ligatures: no ligatures (fi, fl). normal and common-ligatures: the font's ligatures. Other values change nothing."
   prop font-variant-numeric string "normal" flags=layout,inherited "tabular-nums: digits of one width, so numbers line up in columns: the font's tabular digits (tnum) when it has them, else each digit gets the width of the widest one. Other values change nothing."
+  prop font-variation-settings string "normal" flags=layout,inherited,animatable "Axis values of a variable font: '\"wght\" 650, \"wdth\" 80'. Axes the font lacks are ignored; values are clamped to each axis. font-weight sets wght, font-style sets ital or slnt, and the font size sets opsz by itself; these values come after them. normal: none."
+  prop font-feature-settings string "normal" flags=layout,inherited "OpenType features on or off: '\"liga\" 0, \"tnum\"' (a tag alone is on). normal: the font's defaults."
 
   prop font-smooth enum(auto|subpixel|grayscale|none) auto flags=paint,inherited "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque."
   prop text-rendering enum(auto|optimizeLegibility|geometricPrecision|optimizeSpeed) auto flags=paint,inherited "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD."
@@ -3244,6 +3289,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   category Identity
   prop id string "" flags= "Name used by markup, scripts and tests to find the node."
   prop dir enum(auto|ltr|rtl) auto flags=layout "Like the HTML attribute: dir=rtl is direction: rtl for the node and all below it (dir=ltr the same for ltr). On the root it mirrors the whole UI. auto: no effect."
+  prop lang string "" flags= "The language of the node and all below it (like the HTML attribute), for CSS :lang(). Empty: the language of the node above."
   prop class string "" flags=layout "Space-separated class names for CSS selectors."
   prop slot string "" flags= "For a child of a markup component: the name of the component's slot it goes in (<slot name=...>). Empty: the default slot."
   prop part string "" flags= "Inside a markup component's template: names (space separated) that outside CSS can style with card::part(name)."

@@ -125,10 +125,9 @@ private:
     RfAtom frequency_atom_ = 0;
 };
 
-static RfPropertyDesc number_property(const char* name, double value) {
-    RfPropertyDesc p = rf::init<RfPropertyDesc>();
+static RfPropertyDesc number_property(std::string_view name, double value) {
+    rf::PropertyDesc p;
     p.name = name;
-    p.nameLength = std::char_traits<char>::length(name);
     p.valueType = RF_VALUE_TYPE_FLOAT;
     p.flags = RF_PROPERTY_PAINT_BIT;
     p.defaultValue = rf::value(value);
@@ -154,14 +153,14 @@ int main() {
     // endregion
 
     // the pointer over the first scope, then the wheel: an event and an action
-    RfInputEvent e = rf::init<RfInputEvent>();
+    rf::InputEvent e;
     e.type = RF_INPUT_POINTER_MOVE;
     e.x = 150;
     e.y = 120;
-    ui.input(&e);
+    ui.input(e);
     e.type = RF_INPUT_WHEEL;
     e.dy = -120;
-    ui.input(&e);
+    ui.input(e);
     RfAction a{};
     while (rfNextAction(ui.handle(), &a) == RF_SUCCESS) {
         if (a.event == RF_ACTION_EMIT)
@@ -171,7 +170,10 @@ int main() {
     std::string_view tree = ui.dumpAccessibility();
     std::printf("%.*s", (int)tree.size(), tree.data());
     const char* out = "out/scope_cpp.png";
-    RfRenderToPngInfo png{RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, nullptr, out, std::char_traits<char>::length(out), 720, 300, 1.0f};
-    ui.renderToPng(&png);
+    rf::RenderToImageInfo info;  // C++17 (no designated initializers): set the fields
+    info.path = out;
+    info.width = 720;
+    info.height = 300;
+    ui.renderToImage(info);
     std::printf("wrote %s\n", out);
 }

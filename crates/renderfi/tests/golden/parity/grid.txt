@@ -1,0 +1,8 @@
+g: 0 0 330 60 color #ffe6e6e6 weight 400 lines 0 radius [0.0, 0.0]
+m: 110 30 220 30 color #ffe6e6e6 weight 400 lines 0 radius [0.0, 0.0]
+h: 0 0 330 20 color #ffe6e6e6 weight 400 lines 0 radius [0.0, 0.0]
+s: 0 30 100 30 color #ffe6e6e6 weight 400 lines 0 radius [0.0, 0.0]
+f1: 0 60 100 10 color #ffe6e6e6 weight 400 lines 0 radius [0.0, 0.0]
+f2: 110 60 100 10 color #ffe6e6e6 weight 400 lines 0 radius [0.0, 0.0]
+f3: 220 60 100 10 color #ffe6e6e6 weight 400 lines 0 radius [0.0, 0.0]
+f4: 0 70 100 10 color #ffe6e6e6 weight 400 lines 0 radius [0.0, 0.0]

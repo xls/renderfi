@@ -206,7 +206,7 @@ impl T {
 
     fn png(&mut self, name: &str) {
         std::fs::create_dir_all("../../out/modeler").ok();
-        self.ui.render_to_png(format!("../../out/modeler/{name}.png").as_ref(), W as u32, H as u32, 1.0).expect("png");
+        self.ui.render_to_image(&format!("../../out/modeler/{name}.png"), &renderfi::ImageOptions::new(W as u32, H as u32)).expect("png");
     }
 }
 

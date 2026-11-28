@@ -39,7 +39,7 @@
       {"name": "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", "value": 1, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TYPE_INFO", "value": 2, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_PROPERTY_INFO", "value": 3, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO", "value": 4, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO", "value": 4, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TYPE_CREATE_INFO", "value": 5, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO", "value": 6, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_INPUT_EVENT", "value": 7, "doc": ""},
@@ -202,6 +202,11 @@
       {"name": "RF_MODE_RELEASE", "value": 0, "doc": "For users: no debug tools, no editor parts."},
       {"name": "RF_MODE_DEBUG", "value": 1, "doc": "For the developer: the inspector and the inspection protocol are on, source positions are kept."},
       {"name": "RF_MODE_EDITOR", "value": 2, "doc": "Inside an editor that shows and changes the app. Everything of debug mode holds too."}
+    ]},
+    {"kind": "enum", "name": "RfPreferredColorScheme", "type": "int32_t", "doc": "The color scheme '@media (prefers-color-scheme)' sees.", "values": [
+      {"name": "RF_PREFERRED_COLOR_SCHEME_SYSTEM", "value": 0, "doc": "Follow the system (light when nothing says otherwise)."},
+      {"name": "RF_PREFERRED_COLOR_SCHEME_LIGHT", "value": 1, "doc": "Light, whatever the system says."},
+      {"name": "RF_PREFERRED_COLOR_SCHEME_DARK", "value": 2, "doc": "Dark, whatever the system says."}
     ]},
     {"kind": "flags", "name": "RfPropertyFlags", "type": "uint32_t", "doc": "What a property affects and how it behaves.", "values": [
       {"name": "RF_PROPERTY_LAYOUT_BIT", "value": 1, "doc": "Changing it invalidates layout."},
@@ -614,14 +619,26 @@
       {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."},
       {"name": "category", "type": "RfAtom", "array": null, "len": null, "doc": "The group the property belongs to in tools ('Layout', 'Text'...), or 0."}
     ]},
-    {"kind": "struct", "name": "RfRenderToPngInfo", "sType": "RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO", "doc": "Headless rendering into a PNG file.", "fields": [
+    {"kind": "enum", "name": "RfImageFormat", "type": "int32_t", "doc": "The file format of a picture from rfRenderToImage. Each value is an encoder of the image registry; a new format is a new value.", "values": [
+      {"name": "RF_IMAGE_FORMAT_AUTO", "value": 0, "doc": "From the extension of the path (.png, .jpg, .bmp, .rgba); PNG for memory output."},
+      {"name": "RF_IMAGE_FORMAT_PNG", "value": 1, "doc": "PNG, lossless, with alpha."},
+      {"name": "RF_IMAGE_FORMAT_JPEG", "value": 2, "doc": "JPEG, lossy (quality applies), no alpha. Needs the jpeg feature."},
+      {"name": "RF_IMAGE_FORMAT_BMP", "value": 3, "doc": "BMP, lossless, with alpha. Needs the bmp feature."},
+      {"name": "RF_IMAGE_FORMAT_RAW_RGBA8", "value": 4, "doc": "Raw pixels: 4 bytes per pixel (R, G, B, A), straight alpha, rows top to bottom, no header."}
+    ]},
+    {"kind": "struct", "name": "RfRenderToImageInfo", "sType": "RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO", "doc": "Headless rendering into an image file or into memory. Zero means the default for every field but width and height.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
       {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
-      {"name": "path", "type": "const char*", "array": null, "len": null, "doc": "UTF-8 file path."},
+      {"name": "format", "type": "RfImageFormat", "array": null, "len": null, "doc": "RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output."},
+      {"name": "quality", "type": "uint32_t", "array": null, "len": null, "doc": "1 (smallest) to 100 (best), for lossy formats (JPEG). 0: 90."},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "doc": "UTF-8 file path. Empty: the bytes come back through ppData and pSize instead."},
       {"name": "pathLength", "type": "size_t", "array": null, "len": null, "doc": ""},
-      {"name": "width", "type": "uint32_t", "array": null, "len": null, "doc": "Logical width."},
-      {"name": "height", "type": "uint32_t", "array": null, "len": null, "doc": "Logical height."},
-      {"name": "scale", "type": "float", "array": null, "len": null, "doc": "Device pixels per logical pixel (e.g. 2.0 for HiDPI)."}
+      {"name": "width", "type": "uint32_t", "array": null, "len": null, "doc": "Logical width the root is laid out in; also the width of the picture without a node."},
+      {"name": "height", "type": "uint32_t", "array": null, "len": null, "doc": "Logical height, as width."},
+      {"name": "scale", "type": "float", "array": null, "len": null, "doc": "Device pixels per logical pixel (e.g. 2.0 for HiDPI). 0: 1."},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "doc": "0: the whole root. Else only this node and its subtree, with its top left corner at the picture's; the picture has the size of the node's border box."},
+      {"name": "useBackground", "type": "RfBool32", "array": null, "len": null, "doc": "1: the picture starts from background. 0: from the clear color of the context (opaque black)."},
+      {"name": "background", "type": "uint32_t", "array": null, "len": null, "doc": "The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB."}
     ]},
     {"kind": "function", "name": "rfGetApiVersion", "returns": "uint32_t", "thread": "free", "read": true, "feature": null, "doc": "Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works.", "params": []},
     {"kind": "function", "name": "rfCreateContext", "returns": "RfResult", "thread": "free", "read": false, "feature": null, "doc": "Create a context. The calling thread becomes its owner.", "params": [
@@ -1362,6 +1379,10 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "mode", "type": "RfMode", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfSetPreferredColorScheme", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "scheme", "type": "RfPreferredColorScheme", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfSetSubpixelOrder", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "order", "type": "RfSubpixelOrder", "dir": "in", "len": null, "optional": false, "doc": ""}
@@ -1382,9 +1403,11 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pAction", "type": "RfAction*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfRenderToPng", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Update and render the root headlessly (CPU backend) into a PNG.", "params": [
+    {"kind": "function", "name": "rfRenderToImage", "returns": "RfResult", "thread": "owner", "read": false, "feature": "cpu-renderer", "doc": "Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pInfo", "type": "const RfRenderToPngInfo*", "dir": "in", "len": null, "optional": false, "doc": ""}
+      {"name": "pInfo", "type": "const RfRenderToImageInfo*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "ppData", "type": "const uint8_t**", "dir": "out", "len": "pSize", "optional": true, "doc": "Memory output: the bytes of the file. NULL with a path."},
+      {"name": "pSize", "type": "size_t*", "dir": "out", "len": null, "optional": true, "doc": "Memory output: the byte count. NULL with a path."}
     ]},
     {"kind": "function", "name": "rfTraceSetEnabled", "returns": "void", "thread": "free", "read": false, "feature": null, "doc": "Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing.", "params": [
       {"name": "enabled", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
@@ -1603,7 +1626,7 @@
       {"name": "RF_FEATURE_BIDI_BIT", "value": 1024, "doc": "Right-to-left and mixed text, Arabic joining (feature bidi). Without it text is left to right."},
       {"name": "RF_FEATURE_COLOR_EMOJI_BIT", "value": 2048, "doc": "Colour glyphs (feature color-emoji). Without it colour fonts draw in one colour."},
       {"name": "RF_FEATURE_SYSTEM_FONTS_BIT", "value": 4096, "doc": "The fonts installed on the system (feature system-fonts)."},
-      {"name": "RF_FEATURE_DEFAULT_FONTS_BIT", "value": 8192, "doc": "The bundled Noto Sans fonts (feature default-fonts)."},
+      {"name": "RF_FEATURE_DEFAULT_FONTS_BIT", "value": 8192, "doc": "The bundled Noto Sans fonts (feature default-fonts, or font-sans alone: then bold is made by drawing)."},
       {"name": "RF_FEATURE_JPEG_BIT", "value": 16384, "doc": "JPEG images. PNG is always in."},
       {"name": "RF_FEATURE_WEBP_BIT", "value": 32768, "doc": "WebP images."},
       {"name": "RF_FEATURE_GIF_BIT", "value": 65536, "doc": "GIF images."},
@@ -1614,7 +1637,8 @@
       {"name": "RF_FEATURE_QOI_BIT", "value": 2097152, "doc": "QOI images."},
       {"name": "RF_FEATURE_PSD_BIT", "value": 4194304, "doc": "PSD images."},
       {"name": "RF_FEATURE_HDR_BIT", "value": 8388608, "doc": "Radiance HDR images."},
-      {"name": "RF_FEATURE_DDS_BIT", "value": 16777216, "doc": "DDS textures."}
+      {"name": "RF_FEATURE_DDS_BIT", "value": 16777216, "doc": "DDS textures."},
+      {"name": "RF_FEATURE_CPU_RENDERER_BIT", "value": 33554432, "doc": "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."}
     ]},
     {"kind": "function", "name": "rfGetFeatures", "returns": "RfResult", "thread": "free", "read": true, "feature": null, "doc": "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.", "params": [
       {"name": "pFeatures", "type": "RfFeatureFlags*", "dir": "out", "len": null, "optional": false, "doc": ""}
@@ -1626,7 +1650,7 @@
     {"kind": "enum", "name": "RfRendererPreference", "type": "int32_t", "doc": "Which renderer the windows of an app use.", "values": [
       {"name": "RF_RENDERER_PREFERENCE_AUTO", "value": 0, "doc": "The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one."},
       {"name": "RF_RENDERER_PREFERENCE_GPU", "value": 1, "doc": "The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr)."},
-      {"name": "RF_RENDERER_PREFERENCE_CPU", "value": 2, "doc": "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed."}
+      {"name": "RF_RENDERER_PREFERENCE_CPU", "value": 2, "doc": "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. rfCreateApp returns RF_ERROR_FEATURE_NOT_PRESENT when the library has no CPU renderer (RF_FEATURE_CPU_RENDERER_BIT)."}
     ]},
     {"kind": "flags", "name": "RfAppFlags", "type": "uint32_t", "doc": "Options of an app.", "values": [
       {"name": "RF_APP_PROFILER_BIT", "value": 1, "doc": "The profiler (rf-profiler) over the first window: Ctrl+Shift+P opens it."},
@@ -2537,7 +2561,7 @@
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetTargetScene", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes.", "params": [
+    {"kind": "function", "name": "rfSetTargetScene", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": "A target made with rfCreateTarget."},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -2606,6 +2630,8 @@
       {"name": "margin-inline-end", "kind": "length", "values": [], "default": "auto", "flags": ["layout"], "category": "Layout", "doc": "The margin on the side where text ends. auto: not set."},
       {"name": "padding-inline-start", "kind": "length", "values": [], "default": "auto", "flags": ["layout"], "category": "Layout", "doc": "The padding on the side where text starts: left, or right with direction: rtl. Replaces that side of padding. auto: not set."},
       {"name": "padding-inline-end", "kind": "length", "values": [], "default": "auto", "flags": ["layout"], "category": "Layout", "doc": "The padding on the side where text ends. auto: not set."},
+      {"name": "inset-inline-start", "kind": "length", "values": [], "default": "auto", "flags": ["layout"], "category": "Layout", "doc": "The inset (left or right) on the side where text starts: left, or right with direction: rtl. Replaces that side. auto: not set."},
+      {"name": "inset-inline-end", "kind": "length", "values": [], "default": "auto", "flags": ["layout"], "category": "Layout", "doc": "The inset on the side where text ends. auto: not set."},
       {"name": "margin-top", "kind": "length", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Layout", "doc": "The margin of one side. Wins over margin when both are set on the node. In CSS, margin is the shorthand of the four sides, as on the web."},
       {"name": "margin-right", "kind": "length", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
       {"name": "margin-bottom", "kind": "length", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
@@ -2637,12 +2663,13 @@
       {"name": "column-rule-width", "kind": "float", "values": [], "default": "3", "flags": ["paint"], "category": "Layout", "doc": "Width of the line between two columns (also thin, medium, thick). The line takes no space: it is drawn in the middle of the gap."},
       {"name": "column-rule-style", "kind": "enum", "values": ["none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"], "default": "none", "flags": ["paint"], "category": "Layout", "doc": "none and hidden: no line. Every other style is drawn as a solid line."},
       {"name": "column-rule-color", "kind": "color", "values": [], "default": "currentcolor", "flags": ["paint"], "category": "Layout", "doc": "Color of the line between two columns. The default is the text color."},
-      {"name": "grid-template-columns", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto'."},
+      {"name": "grid-template-columns", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto', 'repeat(auto-fill, minmax(120px, 1fr))', 'fit-content(300px) 1fr', with line names in brackets: '[side] 200px [main] 1fr [end]'."},
       {"name": "grid-template-rows", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "Grid rows, same syntax as grid-template-columns."},
+      {"name": "grid-template-areas", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "Named areas, one quoted row of cell names each: '\"head head\" \"side main\"'. A dot is a cell of no area. Items take an area with grid-area: name; its edges are the lines name-start and name-end."},
       {"name": "grid-auto-columns", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Size of implicit columns."},
       {"name": "grid-auto-rows", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Size of implicit rows."},
       {"name": "grid-auto-flow", "kind": "enum", "values": ["row", "column", "row-dense", "column-dense"], "default": "row", "flags": ["layout"], "category": "Grid", "doc": "How grid items without a position are placed."},
-      {"name": "grid-column", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Grid lines of an item: '1 / 3', 'span 2', '2', '-1'."},
+      {"name": "grid-column", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Grid lines of an item: '1 / 3', 'span 2', '2', '-1', or line names: 'main', 'side-start / main-end', 'col 2'."},
       {"name": "grid-row", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Grid lines of an item, like grid-column."},
       {"name": "grid-row-start", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "The line an item starts at in the rows: '2', '-1', 'span 2'. Wins over the start in grid-row. Empty: not set."},
       {"name": "grid-row-end", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "The line an item ends at in the rows, like grid-row-start."},
@@ -2659,17 +2686,19 @@
       {"name": "background-size", "kind": "string", "values": [], "default": "", "flags": ["paint"], "category": "Appearance", "doc": "The size of each background-image layer (a comma list): auto (a picture's own size; a gradient fills the box), cover, contain, or a width and a height (px, % of the box, or auto)."},
       {"name": "background-position", "kind": "string", "values": [], "default": "", "flags": ["paint"], "category": "Appearance", "doc": "Where each background-image layer sits (a comma list): one or two of left, center, right, top, bottom, a length or a percentage, e.g. 'right 10px'. Default: the top left corner."},
       {"name": "background-repeat", "kind": "string", "values": [], "default": "", "flags": ["paint"], "category": "Appearance", "doc": "How each background-image layer repeats (a comma list): repeat (the default), no-repeat, repeat-x, repeat-y."},
+      {"name": "background-clip", "kind": "string", "values": [], "default": "", "flags": ["paint"], "category": "Appearance", "doc": "The box each background-image layer is painted in (a comma list): border-box (the default), padding-box, content-box, or text (only where the node's text is; give the text color: transparent to see it). background-color takes the box of the bottom layer."},
+      {"name": "background-origin", "kind": "string", "values": [], "default": "", "flags": ["paint"], "category": "Appearance", "doc": "The box background-position and background-size measure from, per background-image layer (a comma list): padding-box (the default), border-box, content-box."},
       {"name": "border-width", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Appearance", "doc": "The width of all four sides. A side with a width of its own (border-top-width) keeps it."},
       {"name": "border-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The color of all four sides."},
-      {"name": "border-style", "kind": "enum", "values": ["solid", "dashed", "dotted", "none"], "default": "solid", "flags": ["layout"], "category": "Appearance", "doc": "How all four sides are drawn. none: no border, and it takes no room."},
+      {"name": "border-style", "kind": "enum", "values": ["solid", "dashed", "dotted", "none", "double", "groove", "ridge", "inset", "outset", "hidden"], "default": "solid", "flags": ["layout"], "category": "Appearance", "doc": "How all four sides are drawn. double: two lines with a gap, a third of the width each. groove and ridge: carved in or out (two shades of the color); inset and outset: the box looks pressed in or out. none and hidden: no border, and it takes no room."},
       {"name": "border-top-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Appearance", "doc": "The width of the top side in px. auto: border-width."},
       {"name": "border-right-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Appearance", "doc": "The width of the right side in px. auto: border-width."},
       {"name": "border-bottom-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Appearance", "doc": "The width of the bottom side in px. auto: border-width."},
       {"name": "border-left-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Appearance", "doc": "The width of the left side in px. auto: border-width."},
-      {"name": "border-top-style", "kind": "enum", "values": ["auto", "none", "solid", "dashed", "dotted"], "default": "auto", "flags": ["layout"], "category": "Appearance", "doc": "How the top side is drawn. auto: border-style."},
-      {"name": "border-right-style", "kind": "enum", "values": ["auto", "none", "solid", "dashed", "dotted"], "default": "auto", "flags": ["layout"], "category": "Appearance", "doc": "How the right side is drawn. auto: border-style."},
-      {"name": "border-bottom-style", "kind": "enum", "values": ["auto", "none", "solid", "dashed", "dotted"], "default": "auto", "flags": ["layout"], "category": "Appearance", "doc": "How the bottom side is drawn. auto: border-style."},
-      {"name": "border-left-style", "kind": "enum", "values": ["auto", "none", "solid", "dashed", "dotted"], "default": "auto", "flags": ["layout"], "category": "Appearance", "doc": "How the left side is drawn. auto: border-style."},
+      {"name": "border-top-style", "kind": "enum", "values": ["auto", "none", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "hidden"], "default": "auto", "flags": ["layout"], "category": "Appearance", "doc": "How the top side is drawn. auto: border-style."},
+      {"name": "border-right-style", "kind": "enum", "values": ["auto", "none", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "hidden"], "default": "auto", "flags": ["layout"], "category": "Appearance", "doc": "How the right side is drawn. auto: border-style."},
+      {"name": "border-bottom-style", "kind": "enum", "values": ["auto", "none", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "hidden"], "default": "auto", "flags": ["layout"], "category": "Appearance", "doc": "How the bottom side is drawn. auto: border-style."},
+      {"name": "border-left-style", "kind": "enum", "values": ["auto", "none", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "hidden"], "default": "auto", "flags": ["layout"], "category": "Appearance", "doc": "How the left side is drawn. auto: border-style."},
       {"name": "border-top-color", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The color of the top side. Empty: border-color."},
       {"name": "border-right-color", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The color of the right side. Empty: border-color."},
       {"name": "border-bottom-color", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The color of the bottom side. Empty: border-color."},
@@ -2680,7 +2709,7 @@
       {"name": "border-bottom-right-radius", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The radius of the bottom right corner, like border-top-left-radius."},
       {"name": "border-bottom-left-radius", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The radius of the bottom left corner, like border-top-left-radius."},
       {"name": "outline-width", "kind": "float", "values": [], "default": "0", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The width of the outline: a ring around the border box that takes no room in the layout (a focus ring). It shows when outline-style is not none."},
-      {"name": "outline-style", "kind": "enum", "values": ["none", "solid", "dashed", "dotted"], "default": "none", "flags": ["paint"], "category": "Appearance", "doc": "How the outline is drawn. none: no outline."},
+      {"name": "outline-style", "kind": "enum", "values": ["none", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "auto"], "default": "none", "flags": ["paint"], "category": "Appearance", "doc": "How the outline is drawn. none: no outline."},
       {"name": "outline-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The color of the outline. Fully transparent (the default): the text color."},
       {"name": "outline-offset", "kind": "float", "values": [], "default": "0", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The gap between the border box and the outline in px. Negative: the outline is inside the box."},
       {"name": "box-shadow", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "Shadows separated by commas (the first is on top): '[inset] x y [blur [spread]] [color]', e.g. '0 4px 12px rgba(0,0,0,0.4), inset 0 1px 0 #ffffff20'. inset: the shadow is inside the box, over its background. 'none' removes them."},
@@ -2696,7 +2725,10 @@
       {"name": "filter", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "CSS filter on the node's picture: functions separated by spaces, applied in order: blur(4px), brightness(1.2), contrast(90%), grayscale(1), sepia(50%), saturate(1.8), hue-rotate(90deg), invert(1), opacity(0.5), drop-shadow(2px 4px 6px #0008). 'none' removes it."},
       {"name": "backdrop-filter", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The same functions as filter, applied to what is already drawn behind the node's rounded box (glass): e.g. 'blur(12px) saturate(1.8)'. Give the node a background that is partly transparent."},
       {"name": "mix-blend-mode", "kind": "enum", "values": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion"], "default": "normal", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "How the node's picture is mixed with what is behind it."},
-      {"name": "mask-image", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The alpha of this picture, stretched over the border box, multiplies the node's picture: linear-gradient([angle | to side,] color [place], ...), radial-gradient([circle | ellipse] [at x y,] color [place], ...) or url(image name). 'none' removes it."},
+      {"name": "mask-image", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The alpha of this picture, stretched over the border box, multiplies the node's picture: linear-gradient([angle | to side,] color [place], ...), radial-gradient([circle | ellipse] [at x y,] color [place], ...), conic-gradient([from angle] [at x y,] color [place], ...), their repeating- forms, or url(image name). 'none' removes it."},
+      {"name": "mask-size", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "The size of the mask image: auto (a gradient fills the box, a picture has its own size), cover, contain, or a width and a height (px, % of the box, or auto)."},
+      {"name": "mask-position", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "Where the mask image sits: one or two of left, center, right, top, bottom, a length or a percentage. Default: the top left corner."},
+      {"name": "mask-repeat", "kind": "string", "values": [], "default": "", "flags": ["paint"], "category": "Appearance", "doc": "How the mask image repeats: repeat (the default), no-repeat, repeat-x, repeat-y."},
       {"name": "clip-path", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "Only what is inside the shape is drawn and can be hit: inset(top right bottom left round radius), circle(radius at x y), ellipse(rx ry at x y), polygon(x y, x y, ...). Lengths are px or % of the border box. 'none' removes it."},
       {"name": "will-change", "kind": "string", "values": [], "default": "", "flags": ["paint"], "category": "Appearance", "doc": "transform, opacity or filter (a comma list): keep the node's picture as a layer, so these can change without drawing the node again. For large subtrees that fade or move. Text in it is drawn gray, not subpixel."},
       {"name": "window-material", "kind": "enum", "values": ["none", "blur", "mica", "acrylic", "vibrancy"], "default": "none", "flags": ["paint"], "category": "Appearance", "doc": "On the root: what the OS draws behind a transparent window (the desktop, blurred and tinted by the OS). blur: Wayland compositors with a blur protocol, macOS. mica, acrylic: Windows 11. vibrancy: macOS. Each system gives the closest it has, or none. Styles ask what the window shows with @media (window-material: blur) or (window-material: any). The window must be made transparent (WindowDesc::transparent) and the root needs a background that is partly transparent."},
@@ -2707,8 +2739,15 @@
       {"name": "font-style", "kind": "enum", "values": ["normal", "italic", "oblique"], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "italic and oblique use an italic face of the family when there is one (an added font, or an installed one with system fonts on), else the upright face is slanted. A bold face that is missing is made the same way (font-weight: bold)."},
       {"name": "line-height", "kind": "float", "values": [], "default": "1.25", "flags": ["layout", "inherited"], "category": "Text", "doc": "Multiple of font-size."},
       {"name": "letter-spacing", "kind": "float", "values": [], "default": "0", "flags": ["layout", "inherited"], "category": "Text", "doc": "Pixels added after each character (negative: closer). A terminal sets it so a mono font's advance is a whole number of device pixels. Ligatures are off when it is not 0."},
-      {"name": "text-shadow", "kind": "string", "values": [], "default": "", "flags": ["paint", "inherited", "animatable"], "category": "Text", "doc": "Shadows of the text, at most two, separated by commas (the first is on top): 'x y [blur] [color]', e.g. '0 1px 2px #000000a0'. Without a color the shadow has the text color. 'none' removes them."},
-      {"name": "text-align", "kind": "enum", "values": ["start", "center", "end", "left", "right"], "default": "start", "flags": ["layout", "inherited"], "category": "Text", "doc": "start and end follow the direction: start is the left side, or the right side of right-to-left text. left and right are fixed sides."},
+      {"name": "text-shadow", "kind": "string", "values": [], "default": "", "flags": ["paint", "inherited", "animatable"], "category": "Text", "doc": "Shadows of the text, as many as wanted, separated by commas (the first is on top): 'x y [blur] [color]', e.g. '0 1px 2px #000000a0'. Without a color the shadow has the text color. 'none' removes them."},
+      {"name": "text-align", "kind": "enum", "values": ["start", "center", "end", "left", "right", "justify"], "default": "start", "flags": ["layout", "inherited"], "category": "Text", "doc": "start and end follow the direction: start is the left side, or the right side of right-to-left text. left and right are fixed sides. justify: lines that wrap fill the width (the spaces grow); the last line of a paragraph starts at the start side."},
+      {"name": "placeholder-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "inherited"], "category": "Text", "doc": "The color of the placeholder text of a field (CSS ::placeholder { color }). Transparent: the text color, faded."},
+      {"name": "selection-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "inherited"], "category": "Text", "doc": "CSS ::selection { color }: read and kept; selected text keeps its own color for now."},
+      {"name": "selection-background-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "inherited"], "category": "Text", "doc": "The color behind selected text (CSS ::selection { background-color }). Transparent: the text color at 30%."},
+      {"name": "word-spacing", "kind": "length", "values": [], "default": "0", "flags": ["layout", "inherited"], "category": "Text", "doc": "Pixels added after every space (negative: closer). normal is 0."},
+      {"name": "line-clamp", "kind": "string", "values": [], "default": "none", "flags": ["layout"], "category": "Text", "doc": "A whole number: the text shows that many lines at most, the last one ending with '...'. none: all lines. -webkit-line-clamp is the same."},
+      {"name": "hyphens", "kind": "enum", "values": ["manual", "none", "auto"], "default": "manual", "flags": ["layout", "inherited"], "category": "Text", "doc": "manual: a line may break at a soft hyphen (U+00AD, &shy;) and then shows a hyphen. none: not even there. auto works like manual (words are not looked up in a dictionary)."},
+      {"name": "text-wrap", "kind": "enum", "values": ["wrap", "nowrap", "balance", "pretty", "stable"], "default": "wrap", "flags": ["layout", "inherited"], "category": "Text", "doc": "balance: the lines of a short text (up to 10 lines) get about the same length, for headings. nowrap: one line (as white-space: nowrap). wrap, pretty and stable wrap as usual."},
       {"name": "direction", "kind": "enum", "values": ["ltr", "rtl"], "default": "ltr", "flags": ["layout", "inherited"], "category": "Text", "doc": "The base direction of text and layout. rtl: paragraphs start at the right, flex rows and grid columns run from right to left, blocks and start-aligned items sit at the right, and the inline-start side is the right side. Text of the other direction inside a paragraph is still ordered by the Unicode bidirectional algorithm."},
       {"name": "unicode-bidi", "kind": "enum", "values": ["normal", "embed", "isolate", "bidi-override", "plaintext"], "default": "normal", "flags": ["layout"], "category": "Text", "doc": "For the text of a text node. bidi-override: every character runs in the node's direction, whatever it is. plaintext: each paragraph takes its direction from its first strong character (direction is used for alignment only when there is none). normal, embed and isolate: the node's direction is the paragraph direction."},
       {"name": "white-space", "kind": "enum", "values": ["normal", "nowrap", "pre", "pre-wrap", "pre-line", "break-spaces"], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap, and pre-wrap and pre-line are the same as normal). break-spaces: like normal, and spaces at the end of a line take room and wrap."},
@@ -2721,12 +2760,16 @@
       {"name": "word-break", "kind": "enum", "values": ["normal", "break-all", "keep-all", "break-word"], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "break-all: a line may break between any two characters. keep-all: no breaks between Chinese, Japanese and Korean characters. break-word: the same as normal."},
       {"name": "overflow-wrap", "kind": "enum", "values": ["normal", "break-word", "anywhere"], "default": "break-word", "flags": ["layout", "inherited"], "category": "Text", "doc": "What happens to a word wider than the line. break-word (the default here) and anywhere: it is cut at the end of the line. normal (the default on the web): it stays whole and sticks out."},
       {"name": "text-indent", "kind": "length", "values": [], "default": "0", "flags": ["layout", "inherited"], "category": "Text", "doc": "How far the first line starts in: a length or a percentage of the text's width. For left-to-right text."},
+      {"name": "font-variant-ligatures", "kind": "string", "values": [], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "none or no-common-ligatures: no ligatures (fi, fl). normal and common-ligatures: the font's ligatures. Other values change nothing."},
       {"name": "font-variant-numeric", "kind": "string", "values": [], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "tabular-nums: digits of one width, so numbers line up in columns: the font's tabular digits (tnum) when it has them, else each digit gets the width of the widest one. Other values change nothing."},
+      {"name": "font-variation-settings", "kind": "string", "values": [], "default": "normal", "flags": ["layout", "inherited", "animatable"], "category": "Text", "doc": "Axis values of a variable font: '\"wght\" 650, \"wdth\" 80'. Axes the font lacks are ignored; values are clamped to each axis. font-weight sets wght, font-style sets ital or slnt, and the font size sets opsz by itself; these values come after them. normal: none."},
+      {"name": "font-feature-settings", "kind": "string", "values": [], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "OpenType features on or off: '\"liga\" 0, \"tnum\"' (a tag alone is on). normal: the font's defaults."},
       {"name": "font-smooth", "kind": "enum", "values": ["auto", "subpixel", "grayscale", "none"], "default": "auto", "flags": ["paint", "inherited"], "category": "Text", "doc": "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque."},
       {"name": "text-rendering", "kind": "enum", "values": ["auto", "optimizeLegibility", "geometricPrecision", "optimizeSpeed"], "default": "auto", "flags": ["paint", "inherited"], "category": "Text", "doc": "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD."},
       {"name": "vertical-align", "kind": "enum", "values": ["baseline", "middle", "top", "bottom", "sub", "super", "text-top", "text-bottom"], "default": "baseline", "flags": ["layout"], "category": "Text", "doc": "For a box or a span inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line. sub, super: lowered or raised like an index. text-top, text-bottom: at the top or bottom of the letters (from the font size). A length or a percentage of the line height raises it by that much. A span takes sub, super, a length and a percentage."},
       {"name": "id", "kind": "string", "values": [], "default": "", "flags": [], "category": "Identity", "doc": "Name used by markup, scripts and tests to find the node."},
       {"name": "dir", "kind": "enum", "values": ["auto", "ltr", "rtl"], "default": "auto", "flags": ["layout"], "category": "Identity", "doc": "Like the HTML attribute: dir=rtl is direction: rtl for the node and all below it (dir=ltr the same for ltr). On the root it mirrors the whole UI. auto: no effect."},
+      {"name": "lang", "kind": "string", "values": [], "default": "", "flags": [], "category": "Identity", "doc": "The language of the node and all below it (like the HTML attribute), for CSS :lang(). Empty: the language of the node above."},
       {"name": "class", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Identity", "doc": "Space-separated class names for CSS selectors."},
       {"name": "slot", "kind": "string", "values": [], "default": "", "flags": [], "category": "Identity", "doc": "For a child of a markup component: the name of the component's slot it goes in (<slot name=...>). Empty: the default slot."},
       {"name": "part", "kind": "string", "values": [], "default": "", "flags": [], "category": "Identity", "doc": "Inside a markup component's template: names (space separated) that outside CSS can style with card::part(name)."},

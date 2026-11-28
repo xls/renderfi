@@ -475,13 +475,16 @@ pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, 
         (Kind::Edges, Value::Int(i)) => Value::Edges([*i as f32; 4]),
         (Kind::Edges, Value::String(s)) => Value::Edges(parse_edges(s).ok_or_else(mismatch)?),
         (Kind::Enum(allowed), Value::Atom(a)) if allowed.contains(a) => Value::Atom(*a),
-        (Kind::Enum(allowed), Value::String(s)) => {
-            let a = interner.lookup(s.trim()).ok_or_else(mismatch)?;
-            if !allowed.contains(&a) {
-                return Err(mismatch());
-            }
-            Value::Atom(a)
-        }
+        (Kind::Enum(allowed), Value::String(s)) => match interner.lookup(s.trim()).filter(|a| allowed.contains(a)) {
+            Some(a) => Value::Atom(a),
+            // an enum of numbers (font-weight: 100 ... 900) takes any whole
+            // number from 1 to 1000 (variable fonts)
+            None => match s.trim().parse::<f64>() {
+                Ok(n) if (1.0..=1000.0).contains(&n) && allowed.iter().any(|a| interner.name(*a).is_some_and(|x| x.parse::<u32>().is_ok())) => Value::Int(n.round() as i64),
+                _ => return Err(mismatch()),
+            },
+        },
+        (Kind::Enum(allowed), Value::Int(n)) if (1..=1000).contains(n) && allowed.iter().any(|a| interner.name(*a).is_some_and(|x| x.parse::<u32>().is_ok())) => Value::Int(*n),
         _ => return Err(mismatch()),
     })
 }

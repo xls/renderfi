@@ -1,5 +1,5 @@
 use rf_markup::{
-    AttrMatch, Combinator, Compound, Declaration, Diagnostic, MediaQuery, Pos, PseudoClass, Stylesheet,
+    AttrMatch, Combinator, Compound, Declaration, Diagnostic, Media, MediaQuery, Pos, PseudoClass, Stylesheet,
     parse_declarations, parse_selectors, parse_stylesheet, parse_stylesheet_partial,
 };
 
@@ -100,14 +100,14 @@ fn media_blocks() {
     );
     assert_eq!(s.rules.len(), 5);
     let mq = MediaQuery { min_width: Some(600.0), max_width: Some(1200.5), ..MediaQuery::default() };
-    assert_eq!(s.rules[0].media, Some(mq));
-    assert_eq!(s.rules[1].media, Some(mq));
+    assert_eq!(s.rules[0].media, Some(Media::Query(mq)));
+    assert_eq!(s.rules[1].media, Some(Media::Query(mq)));
     assert_eq!(s.rules[2].media, None);
     assert_eq!(
         s.rules[3].media,
-        Some(MediaQuery { max_height: Some(400.0), min_height: Some(0.0), ..MediaQuery::default() })
+        Some(Media::Query(MediaQuery { max_height: Some(400.0), min_height: Some(0.0), ..MediaQuery::default() }))
     );
-    assert_eq!(s.rules[4].media, Some(MediaQuery::default()));
+    assert_eq!(s.rules[4].media, Some(Media::ALWAYS));
 }
 
 #[test]
@@ -142,20 +142,20 @@ fn recovery_per_declaration_and_rule() {
         vec![
             "1:6: missing value for 'color'; write 'color: <value>'",
             "1:35: expected ':' after property name 'height', found '5'",
-            "2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped",
+            "2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name); the rule was skipped",
         ]
     );
 }
 
 #[test]
 fn unknown_at_rules_are_skipped() {
-    let (s, e) = partial("@charset x;\n@font-face { font-family: x; src: url(a) }\n.a { x: 1 }");
+    let (s, e) = partial("@charset x;\n@page { margin: 1cm }\n.a { x: 1 }");
     assert_eq!(s.rules.len(), 1);
     assert_eq!(e.len(), 2);
     assert_eq!(e[0].pos, pos(1, 1));
-    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property");
+    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope");
     assert_eq!(e[1].pos, pos(2, 1));
-    assert!(e[1].message.starts_with("unsupported at-rule '@font-face' was skipped"));
+    assert!(e[1].message.ends_with("there is no printing: leave it out"), "{}", e[1].message);
 }
 
 #[test]
@@ -172,21 +172,18 @@ fn imports_are_recorded_in_order() {
 #[test]
 fn bad_media_queries_skip_the_block() {
     let (s, e) = partial(
-        "@media (orientation: landscape) { .a {} }\n@media (min-width: 50em) { .b {} }\n@media print { .c {} } .d {}",
+        "@media (min-resolution: 2dppx) { .a {} }\n@media (min-width: 50vw) { .b {} }\n@media paper { .c {} } .d {}",
     );
     assert_eq!(s.rules.len(), 1);
     assert_eq!(e.len(), 3);
     assert_eq!(e[0].pos, pos(1, 8));
-    assert!(e[0].message.starts_with("unsupported media feature '(orientation)'"), "{}", e[0].message);
+    assert!(e[0].message.starts_with("unsupported media feature '(min-resolution)'"), "{}", e[0].message);
     assert!(e[0].message.ends_with("; the @media block was skipped"));
-    assert_eq!(e[1].pos, pos(2, 20));
-    assert!(e[1].message.starts_with("'50em' is not a valid length for 'min-width'"));
-    assert!(e[2].message.starts_with("unsupported media type or keyword 'print'"));
-
-    let (_, e) = partial("@media (min-width: 1px), (max-width: 2px) {}");
-    assert!(e[0].message.starts_with("comma-separated media queries are not supported"));
-    let (_, e) = partial("@media (min-width: 1px) { @media (max-width: 2px) {} }");
-    assert!(e[0].message.starts_with("nested @media is not supported"));
+    assert_eq!(e[1].pos, pos(2, 8));
+    assert!(e[1].message.starts_with("'50vw' is not a valid length for 'min-width'"), "{}", e[1].message);
+    assert!(e[2].message.starts_with("unsupported media type or keyword 'paper'"), "{}", e[2].message);
+    let (_, e) = partial("@media (width > 1px) and (height > 1px) or (width < 9px) {}");
+    assert!(e[0].message.contains("cannot be mixed"), "{}", e[0].message);
 }
 
 #[test]
@@ -297,15 +294,15 @@ fn selector_display_round_trips() {
 fn unsupported_selectors() {
     assert!(sel_err("a::first-letter").starts_with("the pseudo-element '::first-letter' is not supported"));
     assert!(sel_err("a:first-line").starts_with("the pseudo-element ':first-line' is not supported"));
-    assert!(sel_err("a:lang(en)").starts_with("the pseudo-class ':lang()' is not supported; supported: :hover"));
-    assert!(sel_err(":visited").starts_with("unsupported pseudo-class ':visited'"));
+    assert!(sel_err("a:matches(en)").starts_with("the pseudo-class ':matches()' is not supported; supported: :hover"));
+    assert!(sel_err(":hovered").starts_with("unsupported pseudo-class ':hovered'"));
     assert!(sel_err("[a=b x]").starts_with("expected ']'"));
     assert_eq!(sel_err("a >"), "expected a selector after the combinator");
     assert_eq!(sel_err("> a"), "a selector cannot start with '>'");
     assert_eq!(sel_err("a,"), "expected a selector, found nothing");
     assert_eq!(sel_err(""), "expected a selector, found nothing");
     assert_eq!(sel_err("#a#b"), "a compound selector can have only one #id");
-    assert_eq!(sel_err("a\\:b"), "unexpected '\\' in selector");
+    assert_eq!(parse_selectors("a\\:b").unwrap()[0].parts[0].tag.as_deref(), Some("a:b"), "an escaped colon");
     assert_eq!(sel_err(".a*"), "'*' must come first in a compound selector");
     assert_eq!(sel_err("[a"), "unclosed '['; add ']'");
 }
@@ -338,7 +335,10 @@ fn media_window_material() {
          @media (min-width: 10px) and (window-material: ANY) { .b {} }\n\
          @media (window-material: none) { .c {} }",
     );
-    let media = |i: usize| s.rules[i].media.unwrap();
+    let media = |i: usize| match s.rules[i].media.clone() {
+        Some(Media::Query(q)) => q,
+        m => panic!("{m:?}"),
+    };
     assert_eq!(media(0).material, Some(MaterialQuery::Is(Material::Blur)));
     assert_eq!((media(1).material, media(1).min_width), (Some(MaterialQuery::Any), Some(10.0)));
     assert_eq!(media(2).material, Some(MaterialQuery::Is(Material::None)));
@@ -346,5 +346,6 @@ fn media_window_material() {
     assert_eq!(media(1).to_string(), "(min-width: 10px) and (window-material: any)");
     let e = parse_media_query("(window-material: glass)").unwrap_err();
     assert!(e.message.contains("is not a window material"), "{}", e.message);
-    assert!(parse_media_query("(window-material: blur) and (window-material: mica)").is_err());
+    // two materials never hold together
+    assert_eq!(parse_media_query("(window-material: blur) and (window-material: mica)").unwrap(), Media::Or(Vec::new()));
 }

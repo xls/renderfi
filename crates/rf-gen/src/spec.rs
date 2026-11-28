@@ -34,6 +34,9 @@ pub struct Enum {
 pub struct Struct {
     pub name: String,
     pub stype: Option<String>,
+    /// `feature=<name>`: only the functions of this Cargo feature of
+    /// rf-capi use the struct (rf-gen checks that).
+    pub feature: Option<String>,
     pub doc: String,
     pub fields: Vec<Field>,
 }
@@ -392,8 +395,15 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             }
             "struct" => {
                 let doc = take_doc(&mut t, 2);
-                let stype = t.get(2).and_then(|s| s.strip_prefix("stype=")).map(str::to_string);
-                open = Some(Item::Struct(Struct { name: t[1].clone(), stype, doc, fields: Vec::new() }));
+                let (mut stype, mut feature) = (None, None);
+                for extra in &t[2..] {
+                    match extra.split_once('=') {
+                        Some(("stype", v)) => stype = Some(v.to_string()),
+                        Some(("feature", v)) => feature = Some(v.to_string()),
+                        _ => return Err(err(format!("unexpected token {extra}"))),
+                    }
+                }
+                open = Some(Item::Struct(Struct { name: t[1].clone(), stype, feature, doc, fields: Vec::new() }));
             }
             "fn" => {
                 let doc = take_doc(&mut t, 4);
@@ -627,6 +637,40 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
             }
         }
     }
+    validate_features(spec)
+}
+
+/// The `feature=` tags: each one has its bit in RfFeatureFlags (so a
+/// binding can ask rfGetFeatures), and a function uses a struct of a
+/// feature only when it has that feature too. (main.rs checks that each
+/// name is a Cargo feature of rf-capi.)
+fn validate_features(spec: &Spec) -> Result<(), String> {
+    let tags = spec.funcs().filter_map(|f| f.feature.as_deref().map(|t| (f.name.as_str(), t)));
+    let tags = tags.chain(spec.structs().filter_map(|s| s.feature.as_deref().map(|t| (s.name.as_str(), t))));
+    for (name, feature) in tags {
+        if spec.feature_bit(feature).is_none() {
+            return Err(format!(" {name}: feature={feature} has no bit in RfFeatureFlags (a bit whose doc says \"feature {feature}\")"));
+        }
+    }
+    let feature_of = |base: &str| spec.structs().find(|s| s.name == base).and_then(|s| s.feature.as_deref());
+    for f in spec.funcs().chain(spec.callbacks()) {
+        for p in &f.params {
+            if let Some(need) = feature_of(&p.ty.base)
+                && f.feature.as_deref() != Some(need)
+            {
+                return Err(format!(" {}({}): {} belongs to the feature {need}: the function needs feature={need}", f.name, p.name, p.ty.base));
+            }
+        }
+    }
+    for s in spec.structs() {
+        for field in &s.fields {
+            if let Some(need) = feature_of(&field.ty.base)
+                && s.feature.as_deref() != Some(need)
+            {
+                return Err(format!(" {}.{}: {} belongs to the feature {need}: the struct needs feature={need}", s.name, field.name, field.ty.base));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -649,6 +693,16 @@ impl Spec {
     }
     pub fn is_flags(&self, name: &str) -> bool {
         self.enums().any(|e| e.is_flags && e.name == name)
+    }
+    /// The RfFeatureFlags bit of a Cargo feature of rf-capi: the bit whose
+    /// doc says "feature <name>" (`RF_FEATURE_WIDGETS_BIT`, "... (feature
+    /// widgets)."). rfGetFeatures sets it when the library has the feature.
+    pub fn feature_bit(&self, feature: &str) -> Option<&str> {
+        let flags = self.enums().find(|e| e.name == "RfFeatureFlags")?;
+        let names = |doc: &str| -> Vec<String> {
+            doc.match_indices("feature ").map(|(i, w)| doc[i + w.len()..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect()).collect()
+        };
+        flags.values.iter().find(|(_, _, doc)| names(doc).iter().any(|n| n == feature)).map(|(n, _, _)| n.as_str())
     }
 }
 

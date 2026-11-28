@@ -26,7 +26,7 @@
 //! - [`AppOptions`]: the render thread (`render_thread`, `RF_RENDER_THREAD`;
 //!   see [`render_thread`]) and the present mode of a window.
 //! - `RF_SHOW_FPS=1`: a small frame rate line in every window.
-//! - [`encode_png`]: pixels to a PNG file in memory (to copy images).
+//! - [`encode_image`]: pixels to an image file in memory (to copy images).
 //! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
@@ -345,9 +345,7 @@ impl<U: WindowUi> AppWindow<U> {
     }
 
     fn assemble(platform: &pf::Platform, window: pf::Window, renderer: Renderer, desc: &pf::WindowDesc, mut ui: U) -> AppWindow<U> {
-        let look = platform.appearance();
-        ui.ui_mut().set_reduced_motion(look.reduced_motion);
-        ui.ui_mut().set_jump_to_click(look.scroll_jump);
+        apply_appearance(ui.ui_mut(), &platform.appearance());
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
         AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default }
     }
@@ -554,7 +552,8 @@ pub enum RendererKind {
     D3d12,
     /// `rf-webgpu`: a browser.
     WebGpu,
-    /// fatmap on the CPU: works everywhere, also without a GPU.
+    /// fatmap on the CPU: works everywhere, also without a GPU (when the
+    /// build has it: the feature `cpu-renderer`, never on the web).
     Cpu,
 }
 
@@ -715,9 +714,10 @@ impl CpuTarget {
     /// tools' overlays on top.
     fn show(&mut self, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) -> Result<(), String> {
         // The web build has no CPU renderer (it draws with WebGPU only, see
-        // docs/platforms/web.md): there is nothing to show.
-        if cfg!(target_arch = "wasm32") {
-            return Err("this build has no CPU renderer: the web needs WebGPU".into());
+        // docs/platforms/web.md), and a native build may leave it out (the
+        // feature `cpu-renderer`): there is nothing to show.
+        if !rf_render::CPU_RENDERER {
+            return Err(NO_CPU_RENDERER.into());
         }
         let Some(s) = self.surface.as_ref() else { return Ok(()) };
         let (pw, ph) = (s.width(), s.height());
@@ -740,9 +740,9 @@ impl CpuTarget {
         for OverlayFrame { ui: viewer, mut lane } in overlays {
             let _lane = lane.enter();
             rf_trace::zone!("tool.draw");
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
             viewer.render_over(composed, scale);
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]
             let _ = (viewer, scale);
         }
         let (pixels, stride) = composed.pixels();
@@ -759,8 +759,18 @@ impl CpuTarget {
     }
 }
 
+/// The error of a window that has no renderer: no GPU renderer could
+/// start, and this build has no CPU renderer to fall back to.
+pub const NO_CPU_RENDERER: &str = if cfg!(target_arch = "wasm32") {
+    "this build has no CPU renderer: the web needs WebGPU"
+} else {
+    "no usable GPU, and this build has no CPU renderer to fall back to (turn on the Cargo feature `cpu-renderer` of rf-app)"
+};
+
 impl Renderer {
-    /// The CPU renderer (fatmap). It works for every window.
+    /// The CPU renderer (fatmap). It works for every window. Without the
+    /// feature `cpu-renderer` (and on the web) it draws nothing: each
+    /// frame fails with [`NO_CPU_RENDERER`].
     pub fn cpu() -> Renderer {
         Renderer::Cpu(CpuTarget::default())
     }
@@ -798,10 +808,10 @@ impl Renderer {
         let name = self.name();
         let backend = match self {
             Renderer::Gpu { gpu, target } => Backend::Gpu { gpu, target },
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
             Renderer::Cpu(..) => Backend::Cpu(Box::new(rf_render::FatmapRenderer::new(cpu_threads))),
-            // the web build has no CPU renderer to move
-            #[cfg(target_arch = "wasm32")]
+            // the web build (and a build without `cpu-renderer`) has no CPU renderer to move
+            #[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]
             cpu @ Renderer::Cpu(..) => {
                 let _ = cpu_threads;
                 return cpu;
@@ -822,8 +832,8 @@ impl Renderer {
             Renderer::Cpu(..) => {}
             Renderer::Threaded { thread, .. } => {
                 thread.call(move |b| {
-                    // (the web build's backend is always the GPU)
-                    #[cfg_attr(target_arch = "wasm32", allow(irrefutable_let_patterns))]
+                    // (without the CPU renderer the backend is always the GPU)
+                    #[cfg_attr(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))), allow(irrefutable_let_patterns))]
                     if let Backend::Gpu { target, .. } = b {
                         target.set_present_mode(mode);
                     }
@@ -879,10 +889,11 @@ impl Renderer {
     pub fn new(window: &pf::Window) -> Renderer {
         let _start = rf_trace::startup::span("renderer");
         let forced = std::env::var("RF_RENDERER").ok().and_then(|v| RendererKind::parse(&v));
-        let mut renderer = RendererKind::order(&window.raw_handle(), forced)
-            .iter()
-            .find_map(|kind| Renderer::try_new(*kind, window))
-            .unwrap_or(Renderer::cpu());
+        let mut renderer = RendererKind::order(&window.raw_handle(), forced).iter().find_map(|kind| Renderer::try_new(*kind, window)).unwrap_or_else(|| {
+            // only without the CPU renderer: it always starts
+            note!("{NO_CPU_RENDERER}");
+            Renderer::cpu()
+        });
         renderer.set_present_mode(AppOptions { render_thread: false, present_mode: None }.present_mode());
         renderer
     }
@@ -890,7 +901,7 @@ impl Renderer {
     /// One kind of renderer for the window. `None`: it cannot run here.
     fn try_new(kind: RendererKind, window: &pf::Window) -> Option<Renderer> {
         match kind {
-            RendererKind::Cpu => Some(Renderer::cpu()),
+            RendererKind::Cpu => rf_render::CPU_RENDERER.then(Renderer::cpu),
             // Vulkan, Metal or Direct3D 12: the one this build has.
             kind if kind == GPU_KIND => match GpuRenderer::new(&GpuOptions::default()) {
                 // `on_window` gives the CPU renderer when it has no surface:
@@ -986,6 +997,7 @@ impl Renderer {
     pub fn name(&self) -> String {
         match self {
             Renderer::Gpu { gpu, .. } => format!("{GPU_API} on {}", gpu.device_name()),
+            Renderer::Cpu(..) if !rf_render::CPU_RENDERER => "none (no GPU, no CPU renderer)".into(),
             Renderer::Cpu(..) => "CPU (fatmap)".into(),
             Renderer::Threaded { thread, .. } if thread.is_threaded() => format!("{}, render thread", thread.name),
             Renderer::Threaded { thread, .. } => thread.name.clone(),
@@ -1105,7 +1117,7 @@ impl Renderer {
             }
             Renderer::Cpu(cpu) => {
                 cpu.surface_for(pw, ph);
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
                 if let CpuTarget { surface: Some(s), damage, .. } = cpu {
                     ui.render_changes_into(s, scale, damage);
                 }
@@ -1120,7 +1132,7 @@ impl Renderer {
                     None
                 } else {
                     // their pixels are images of the UI: they stay here
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
                     ui.fill_cpu_targets();
                     cpu.surface_for(pw, ph);
                     cpu.surface.take()
@@ -1468,19 +1480,19 @@ pub fn start_drag_out(ui: &mut Ui, window: &mut pf::Window, data: pf::MimeData, 
     ui.input(Input::PointerCancel)
 }
 
-/// A PNG file of premultiplied 0xAARRGGBB pixels (`width * height`, rows
-/// top to bottom), for `MimeData::with_png` (`Surface::png_bytes` makes
-/// it). Decode PNGs with `renderfi::rf_image::decode`.
-pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Vec<u8>> {
-    if width == 0 || height == 0 || pixels.len() < width as usize * height as usize {
-        return Err(std::io::Error::other("encode_png: the pixels do not fill the size"));
+/// An image file in memory of premultiplied 0xAARRGGBB pixels (`width *
+/// height`, rows top to bottom), in `format` (`Auto`: PNG), for example for
+/// `MimeData::with_png`. Decode files with `renderfi::rf_image::decode`.
+pub fn encode_image(pixels: &[u32], width: u32, height: u32, format: renderfi::rf_image::ImageFormat) -> std::io::Result<Vec<u8>> {
+    use renderfi::rf_image::{EncodeOptions, ImageBuf, Registry};
+    let n = width as usize * height as usize;
+    if pixels.len() < n {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "encode_image: the pixels do not fill the size"));
     }
-    let mut s = Surface::new(width, height);
-    let (dst, stride) = s.pixels_mut();
-    for (row, src) in pixels.chunks_exact(width as usize).take(height as usize).enumerate() {
-        dst[row * stride as usize..][..width as usize].copy_from_slice(src);
-    }
-    s.png_bytes()
+    let image = ImageBuf::new(width, height, pixels[..n].to_vec())?;
+    let mut out = Vec::new();
+    Registry::standard().encoder_for(format, None)?.encode(&image, &EncodeOptions::default(), &mut out)?;
+    Ok(out)
 }
 
 #[cfg(feature = "tools")]
@@ -1566,6 +1578,17 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
 /// on the screen (X11), so screen readers get screen coordinates. Call it
 /// after each turn of the loop; it costs nothing while no screen reader
 /// runs.
+/// Give the UI the system's look: reduced motion, the scroll bar setting,
+/// dark mode (`@media (prefers-color-scheme: dark)`) and high contrast
+/// (`@media (prefers-contrast: more)`). `AppWindow` does it when it
+/// opens; call it again when `Platform::appearance` changes.
+pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
+    ui.set_reduced_motion(look.reduced_motion);
+    ui.set_jump_to_click(look.scroll_jump);
+    ui.set_system_color_scheme(if look.dark { renderfi::ColorScheme::Dark } else { renderfi::ColorScheme::Light });
+    ui.set_contrast(if look.high_contrast { renderfi::Contrast::More } else { renderfi::Contrast::NoPreference });
+}
+
 pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
     access.set_native(native_window(window));
     if access.is_active() {
@@ -1738,12 +1761,12 @@ mod tests {
     #[test]
     fn png_round_trip() {
         let pixels = [0xffff_0000, 0xff00_ff00, 0x8000_0080, 0x0000_0000, 0xff00_00ff, 0xffff_ffff];
-        let png = encode_png(&pixels, 3, 2).unwrap();
+        let png = encode_image(&pixels, 3, 2, renderfi::rf_image::ImageFormat::Png).unwrap();
         assert_eq!(&png[1..4], b"PNG");
         let img = renderfi::rf_image::decode(&png).unwrap();
         assert_eq!((img.width(), img.height()), (3, 2));
         assert_eq!(img.pixels(), pixels);
-        assert!(encode_png(&pixels, 4, 2).is_err());
+        assert!(encode_image(&pixels, 4, 2, renderfi::rf_image::ImageFormat::Png).is_err());
     }
 
     #[test]

@@ -43,12 +43,6 @@ impl<'a> Cursor<'a> {
         self.rest().starts_with(s)
     }
 
-    /// ASCII case-insensitive `starts_with`.
-    pub fn starts_with_ci(&self, s: &str) -> bool {
-        let r = self.rest().as_bytes();
-        r.len() >= s.len() && r[..s.len()].eq_ignore_ascii_case(s.as_bytes())
-    }
-
     pub fn bump(&mut self) -> Option<char> {
         let c = self.peek()?;
         self.i += c.len_utf8();

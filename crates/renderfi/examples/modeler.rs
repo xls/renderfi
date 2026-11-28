@@ -30,7 +30,7 @@ fn main() {
     let build_us = t0.elapsed().as_micros();
 
     let (w, h) = (1600, 1000);
-    let stats = ui.render_to_png(out.as_ref(), w, h, scale).expect("write png");
+    let stats = ui.render_to_image(&out, &renderfi::ImageOptions { scale, ..renderfi::ImageOptions::new(w, h) }).expect("write png");
     // a second frame with no changes reuses layout
     let t1 = Instant::now();
     let again = ui.update(w as f32, h as f32);

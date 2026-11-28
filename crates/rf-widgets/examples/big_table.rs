@@ -193,7 +193,7 @@ fn main() {
     datagrid::select(&mut ui, grid, (499_990, 8), (499_996, 11));
     ui.focus(Some(grid));
     frame(&mut ui, &mut w);
-    ui.render_to_png("out/big-table.png".as_ref(), W as u32, H as u32, 1.0).unwrap();
+    ui.render_to_image("out/big-table.png", &renderfi::ImageOptions::new(W as u32, H as u32)).unwrap();
     for warning in ui.take_warnings() {
         eprintln!("{warning}");
     }

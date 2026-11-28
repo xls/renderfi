@@ -205,7 +205,7 @@ fn app_files() {
     ui.update(1200.0, 700.0);
     widgets.frame(&mut ui);
     let surface = ui.render(1200, 700, 1.0);
-    surface.write_png(&common::out_dir().join("app-files.png")).unwrap();
+    surface.save(&common::out_dir().join("app-files.png")).unwrap();
     assert!(ui.take_warnings().is_empty());
 }
 

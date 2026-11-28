@@ -407,3 +407,24 @@ fn a_component_can_be_a_native_widget() {
     ui.set(m, "level", 0.75).unwrap();
     assert_eq!(text(&ui, inner(&ui, m, "l")), "Disk: 0.75");
 }
+
+#[test]
+fn package_names_with_a_colon() {
+    let mut ui = Ui::with_threads(1);
+    ui.load_components(r#"<component name="mylib:card" props="title"><text class="t">{title}</text></component>"#).unwrap();
+    // the markup, CSS with an escaped colon (also as a hex escape), queries, code
+    let root = load(&mut ui, r#"<box><style>mylib\:card { padding: 7 } mylib\3A card { margin-left: 3 }</style><mylib:card id="c" title="x"/></box>"#);
+    let c = ui.find("c").unwrap();
+    let type_name = |ui: &Ui, n: NodeId| ui.context().atom_name(ui.context().type_info(n).unwrap().name).unwrap().to_string();
+    assert_eq!(type_name(&ui, c), "mylib:card");
+    assert_eq!(ui.layout(c).unwrap().style.layout.padding.left, rf_layout::Dimension::Px(7.0));
+    assert_eq!(ui.layout(c).unwrap().style.layout.margin.left, rf_layout::Dimension::Px(3.0));
+    assert_eq!(ui.select("mylib\\:card").unwrap(), vec![c]);
+    let made = ui.add(Some(root), "mylib:card", "").unwrap();
+    assert_eq!(type_name(&ui, made), "mylib:card");
+    // one colon, between two names
+    for bad in ["mylib:", ":card", "a:b:c"] {
+        let e = ui.load_components(&format!(r#"<component name="{bad}"><box/></component>"#)).unwrap_err();
+        assert!(e.iter().any(|d| d.message.contains("mylib:card")), "{bad}: {e:?}");
+    }
+}

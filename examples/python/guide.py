@@ -30,9 +30,9 @@ def value(text):
     return v
 
 def field(name, text):
-    p, n = rf.utf8(name)
-    keep.append(p)
-    return rf.RfField(ctypes.cast(p, ctypes.POINTER(ctypes.c_char)), n, value(text))
+    f = rf.RfField(name=name, value=value(text))  # a str sets the pointer and the length
+    keep.append(f)  # it holds the bytes of name
+    return f
 
 def set_property(ctx, node, prop, text):
     check(lib.rfSetProperty(ctx, node, rf.atom(lib, ctx, prop), ctypes.byref(value(text))))
@@ -77,9 +77,10 @@ def setup(ctx):
     check(lib.rfSetData(ctx, path[0], path[1], ctypes.byref(value("Hello from Python"))))
     fields = (rf.RfField * 2)(field("name", "main.py"), field("name", "renderfi.py"))
     rows = (rf.RfRow * 2)()
-    for i, key in enumerate([b"a", b"b"]):
-        keep.append(key)
-        rows[i] = rf.RfRow(ctypes.cast(ctypes.c_char_p(key), ctypes.POINTER(ctypes.c_char)), 1, ctypes.pointer(fields[i]), 1)
+    for i, key in enumerate(["a", "b"]):
+        row = rf.RfRow(key=key, pFields=ctypes.pointer(fields[i]), fieldCount=1)
+        keep.append(row)
+        rows[i] = row
     files = rf.utf8("files")
     check(lib.rfSetList(ctx, files[0], files[1], rows, 2))
 
@@ -209,7 +210,7 @@ def add_from_thread(ctx, parent):
     t.join()
 # endregion
 
-info = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_HEADER_VERSION, 1, 1)
+info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, workerThreads=1, loadDefaultFonts=1)
 ctx = rf.RfContext()
 check(lib.rfCreateContext(ctypes.byref(info), ctypes.byref(ctx)))
 root, button = setup(ctx)
@@ -227,8 +228,7 @@ assert not wrappers, "the wrapper of the destroyed button was dropped"
 add_from_thread(ctx, root)
 
 os.makedirs(os.path.join(root_dir, "out"), exist_ok=True)
-out = os.path.join(root_dir, "out", "guide_python.png").encode()
-png = rf.RfRenderToPngInfo(rf.RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, None, ctypes.cast(ctypes.c_char_p(out), ctypes.POINTER(ctypes.c_char)), len(out), 480, 300, 1.0)
-check(lib.rfRenderToPng(ctx, ctypes.byref(png)))
-print("wrote", out.decode())
+out = os.path.join(root_dir, "out", "guide_python.png")
+check(lib.rfRenderToImage(ctx, ctypes.byref(rf.RfRenderToImageInfo(path=out, width=480, height=300)), None, None))
+print("wrote", out)
 lib.rfDestroyContext(ctx)

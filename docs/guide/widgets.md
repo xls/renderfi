@@ -40,7 +40,7 @@ pub fn wiring(events: Vec<Input>) -> Vec<String> {
 - `rf_widgets::STYLE` is a default look that reads theme variables with fallbacks. Load it before your own sheets so they can change it.
 - `Widgets::new` must come **after** the markup is loaded. Widgets added later are built in the next `widgets.frame`.
 - Use `widgets.input(&mut ui, event)` instead of `ui.input(event)`. It returns the actions for your app: value changes, chosen menu items, and every action that is not a widget's own (those start with `widget:`).
-- Call `widgets.frame(&mut ui)` after each `ui.update`. It builds parts, follows property changes, places popups and tooltips, and returns true when another frame is needed.
+- Call `widgets.frame(&mut ui)` after each `ui.update`. It builds parts, follows property changes, places popups and tooltips, and returns true when another frame is needed. Parts that follow the layout (a tab indicator, tab scroll arrows, toolbar items that move into the overflow menu, a segmented control's thumb) are placed in the same call: when they move, `frame` lays the UI out again at the size of the last update. So the next frame never shows them where the size before put them.
 - Widgets take part in the core's focus: a click or Tab focuses them, and keys reach them.
 
 | `Widgets` function | what it does |
@@ -1373,7 +1373,7 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 | `index` | 0 | the current slide, from 0. Set it from code or a binding and the carousel glides there |
 | `loop` | false | after the last slide comes the first one |
 | `autoplay` | 0 | seconds between slides. 0 is off |
-| `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides |
+| `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides. `mode` is another name for it |
 | `arrows` | true | show the two arrows |
 | `dots` | true | show one dot per slide |
 | `lazy` | 1 | how many slides on each side of the current one have a place |

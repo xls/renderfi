@@ -26,6 +26,9 @@ pub struct LenEnv {
     pub rem: f32,
     /// The window's size in px (`vw`, `vh`, `vmin`, `vmax`).
     pub viewport: (f32, f32),
+    /// The content box of the nearest container in px (`cqw` and the
+    /// other container units); the window's size when there is none.
+    pub container: (f32, f32),
     /// Which kinds of units were used ([`LenEnv::VIEWPORT`], [`LenEnv::REM`]):
     /// the caller then knows what a new window size or root font changes.
     pub used: Cell<u8>,
@@ -34,9 +37,10 @@ pub struct LenEnv {
 impl LenEnv {
     pub const VIEWPORT: u8 = 1;
     pub const REM: u8 = 2;
+    pub const CONTAINER: u8 = 4;
 
     pub fn new(em: f32, rem: f32, viewport: (f32, f32)) -> LenEnv {
-        LenEnv { em, rem, viewport, used: Cell::new(0) }
+        LenEnv { em, rem, viewport, container: viewport, used: Cell::new(0) }
     }
 
     /// One `unit` in px. `ch` and `ex` are half an em (what CSS says to use
@@ -59,6 +63,17 @@ impl LenEnv {
                     LengthUnit::Vh => h / 100.0,
                     LengthUnit::Vmin => w.min(h) / 100.0,
                     _ => w.max(h) / 100.0,
+                }
+            }
+            LengthUnit::Cqw | LengthUnit::Cqh | LengthUnit::Cqi | LengthUnit::Cqb | LengthUnit::Cqmin | LengthUnit::Cqmax => {
+                note(Self::CONTAINER);
+                // (a size not known yet, or an inline-size container's height: the window's)
+                let (cw, ch) = (if self.container.0.is_finite() { self.container.0 } else { w }, if self.container.1.is_finite() { self.container.1 } else { h });
+                match unit {
+                    LengthUnit::Cqw | LengthUnit::Cqi => cw / 100.0,
+                    LengthUnit::Cqh | LengthUnit::Cqb => ch / 100.0,
+                    LengthUnit::Cqmin => cw.min(ch) / 100.0,
+                    _ => cw.max(ch) / 100.0,
                 }
             }
             LengthUnit::Percent | LengthUnit::Auto | LengthUnit::Calc | LengthUnit::Expr | LengthUnit::MinContent | LengthUnit::MaxContent | LengthUnit::FitContent => 0.0,
@@ -129,7 +144,7 @@ pub(crate) enum Math {
 }
 
 /// The units a sum can hold, in the order of [`Math::coeffs`].
-const UNITS: [LengthUnit; 10] = [
+const UNITS: [LengthUnit; 16] = [
     LengthUnit::Px,
     LengthUnit::Percent,
     LengthUnit::Em,
@@ -140,6 +155,12 @@ const UNITS: [LengthUnit; 10] = [
     LengthUnit::Vmax,
     LengthUnit::Ch,
     LengthUnit::Ex,
+    LengthUnit::Cqw,
+    LengthUnit::Cqh,
+    LengthUnit::Cqi,
+    LengthUnit::Cqb,
+    LengthUnit::Cqmin,
+    LengthUnit::Cqmax,
 ];
 
 impl Math {
@@ -161,8 +182,8 @@ impl Math {
 
     /// The expression as a sum of units (one factor per entry of [`UNITS`]);
     /// `None` when it has a `min()`, `max()` or `clamp()` of lengths.
-    fn coeffs(&self) -> Option<[f32; 10]> {
-        let zip = |a: [f32; 10], b: [f32; 10], f: fn(f32, f32) -> f32| std::array::from_fn(|i| f(a[i], b[i]));
+    fn coeffs(&self) -> Option<[f32; 16]> {
+        let zip = |a: [f32; 16], b: [f32; 16], f: fn(f32, f32) -> f32| std::array::from_fn(|i| f(a[i], b[i]));
         Some(match self {
             Math::Len(v, unit) => std::array::from_fn(|i| if UNITS[i] == *unit { *v } else { 0.0 }),
             Math::Add(a, b) => zip(a.coeffs()?, b.coeffs()?, |x, y| x + y),
@@ -391,6 +412,12 @@ impl Parser<'_> {
             b"vmax" => LengthUnit::Vmax,
             b"ch" => LengthUnit::Ch,
             b"ex" => LengthUnit::Ex,
+            b"cqw" => LengthUnit::Cqw,
+            b"cqh" => LengthUnit::Cqh,
+            b"cqi" => LengthUnit::Cqi,
+            b"cqb" => LengthUnit::Cqb,
+            b"cqmin" => LengthUnit::Cqmin,
+            b"cqmax" => LengthUnit::Cqmax,
             _ => return None,
         };
         Some((Math::Len(n, unit), false))

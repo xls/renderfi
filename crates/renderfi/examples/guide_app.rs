@@ -319,7 +319,7 @@ pub fn drop_files() -> Vec<String> {
 pub fn clipboard_formats() {
     let mut platform = pf::Platform::headless(); // its clipboard is not the desktop's
     let mut window = platform.create_window(&pf::WindowDesc::default()).unwrap();
-    let png = rf_app::encode_png(&[0xff4a_8cff; 4], 2, 2).unwrap(); // a 2x2 blue image
+    let png = rf_app::encode_image(&[0xff4a_8cff; 4], 2, 2, renderfi::rf_image::ImageFormat::Png).unwrap(); // a 2x2 blue image
     let data = pf::MimeData::from_text("blue").with_html("<b>blue</b>").with_png(png);
     window.set_clipboard_data(pf::Selection::Clipboard, data);
     window.set_clipboard_data(pf::Selection::Primary, pf::MimeData::from_text("selected words"));
@@ -418,6 +418,6 @@ pub fn headless_demo() {
     assert_eq!(window.ime_state().map(|s| s.allowed), Some(true));
     app.ui.set_time(1.0);
     step(&mut platform, &mut window, &mut app, &mut renderer, vec![]);
-    app.ui.render_to_png(&common::out_dir().join("app.png"), 420, 320, 1.0).unwrap();
+    app.ui.render_to_image(&common::out_dir().join("app.png"), &renderfi::ImageOptions::new(420, 320)).unwrap();
     assert!(!app.event(&mut window, pf::Event::CloseRequested { window: id }));
 }

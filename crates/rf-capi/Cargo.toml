@@ -16,9 +16,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # tells what is in.
 [features]
 default = [
-    "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
+    "cpu-renderer", "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
     "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images",
 ]
+# The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
+# CPU fallback of windows and the CPU path of rfSetTargetScene.
+cpu-renderer = ["rf-app/cpu-renderer"]
 # rf-widgets: rfEnableWidgets and every widget group but the code editor.
 widgets = ["dep:rf-widgets"]
 code-editor = ["widgets", "rf-widgets/code-editor"]
@@ -31,6 +34,9 @@ accessibility = ["renderfi/accessibility", "rf-app/accessibility"]
 sandbox = ["renderfi/sandbox"]
 components = ["renderfi/components"]
 default-fonts = ["renderfi/default-fonts"]
+font-sans = ["renderfi/font-sans"]
+font-sans-bold = ["renderfi/font-sans-bold"]
+font-mono = ["renderfi/font-mono"]
 bidi = ["renderfi/bidi"]
 color-emoji = ["renderfi/color-emoji"]
 system-fonts = ["renderfi/system-fonts"]
@@ -58,7 +64,7 @@ rf-util = { path = "../rf-util" }
 rf-lsp = { path = "../rf-lsp", optional = true }
 rf-app = { path = "../rf-app", default-features = false }
 rf-platform = { path = "../rf-platform" }
-rf-render = { path = "../rf-render" }
+rf-render = { path = "../rf-render", default-features = false }
 # undo and redo (rfUndo*): public API only, no other dependencies
 rf-app-kit = { path = "../rf-app-kit" }
 

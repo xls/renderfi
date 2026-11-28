@@ -11,7 +11,9 @@ use crate::owner::{Reg, track};
 use crate::{CContext, fail, guard, owner_ui, str_arg};
 use rf_render::gpu::RenderTargets;
 use rf_render::scene3d::{Cull, Draw3d, DrawStyle, Primitive, Scene3d, Shade};
-use rf_render::soft3d::{Mesh, Soft3d};
+use rf_render::soft3d::Mesh;
+#[cfg(feature = "cpu-renderer")]
+use rf_render::soft3d::Soft3d;
 use rf_util::FastMap;
 use std::ffi::{c_char, c_void};
 use std::sync::Arc;
@@ -22,6 +24,7 @@ use std::sync::Arc;
 pub(crate) struct Scenes {
     meshes: FastMap<String, Arc<Mesh>>,
     /// By target name: the CPU renderer and the target's size.
+    #[cfg(feature = "cpu-renderer")]
     soft: FastMap<String, (Soft3d, u32, u32)>,
 }
 
@@ -142,7 +145,11 @@ pub unsafe extern "C" fn rfSetTargetScene(context: RfContext, name: *const c_cha
             }
         }
         // the size: of the target, or of the pixels the CPU drew for it before
-        let Some((width, height)) = ui.target_size(name).or_else(|| st.soft.get(name).map(|s| (s.1, s.2))) else {
+        #[cfg(feature = "cpu-renderer")]
+        let drawn_before = st.soft.get(name).map(|s| (s.1, s.2));
+        #[cfg(not(feature = "cpu-renderer"))]
+        let drawn_before = None;
+        let Some((width, height)) = ui.target_size(name).or(drawn_before) else {
             return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfSetTargetScene: no render target named '{name}' (rfCreateTarget makes one)"));
         };
         let mut scene = Some(scene);
@@ -151,17 +158,22 @@ pub unsafe extern "C" fn rfSetTargetScene(context: RfContext, name: *const c_cha
             return RF_SUCCESS;
         }
         // no GPU: the CPU draws the same scene into pixels under the target's name
-        let scene = scene.expect("not given away");
-        if ui.target_size(name).is_some() {
-            ui.remove_image(name); // from now on plain pixels, not a texture to fill
+        #[cfg(feature = "cpu-renderer")]
+        {
+            let scene = scene.expect("not given away");
+            if ui.target_size(name).is_some() {
+                ui.remove_image(name); // from now on plain pixels, not a texture to fill
+            }
+            let (soft, w, h) = st.soft.entry(name.to_string()).or_insert_with(|| (Soft3d::new(1, 1), width, height));
+            (*w, *h) = (width, height);
+            soft.set_msaa(scene.samples as u32);
+            soft.resize(width, height);
+            soft.render(&scene);
+            ui.set_image(name, width, height, soft.pixels());
+            RF_SUCCESS
         }
-        let (soft, w, h) = st.soft.entry(name.to_string()).or_insert_with(|| (Soft3d::new(1, 1), width, height));
-        (*w, *h) = (width, height);
-        soft.set_msaa(scene.samples as u32);
-        soft.resize(width, height);
-        soft.render(&scene);
-        ui.set_image(name, width, height, soft.pixels());
-        RF_SUCCESS
+        #[cfg(not(feature = "cpu-renderer"))]
+        fail(RF_ERROR_FEATURE_NOT_PRESENT, "rfSetTargetScene: no GPU renderer, and this library has no CPU renderer (feature cpu-renderer)")
     })
 }
 

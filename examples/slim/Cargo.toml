@@ -6,10 +6,11 @@ license.workspace = true
 description = "The small builds of docs/guide/slim-builds.md: hello world on the core alone, and a form with the basic widgets"
 publish = false
 
-# The "slim" preset: the core with the bundled fonts, PNG and JPEG images,
-# the basic widgets, a window through rf-app, no developer tools.
+# The "slim" preset: the core with the bundled sans font (bold is made by
+# drawing), PNG and JPEG images, the basic widgets, a window through rf-app
+# with the GPU renderer only: no CPU renderer, no developer tools.
 [dependencies]
-renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "jpeg"] }
+renderfi = { path = "../../crates/renderfi", default-features = false, features = ["font-sans", "jpeg"] }
 rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic"] }
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }

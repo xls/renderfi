@@ -2,10 +2,29 @@
 //!
 //! The raw layer (structs, enums, functions with exact signatures), a few
 //! helpers for strings and values, and a helper for native widgets
+//! (see below).
+//!
+//! Structs take keyword arguments, and every field left out is zero: an
+//! extensible struct gets its sType by itself, and a Python `str` given
+//! for a string field (`const char* x` + `size_t xLength`) sets the
+//! pointer and the length and keeps the bytes alive with the struct:
+//! `RfRenderToImageInfo(path="out.png", width=640, height=200)`. Setting
+//! the field later (`info.path = "b.png"`) works the same way.
+//!
+//! The native widget helper
 //! (`native_widget.py`: a base class, wrappers for the callback handles and
 //! `register_native_widget`, which keeps the ctypes callbacks alive).
 
-use crate::spec::{CType, Item, Spec};
+use crate::spec::{CType, Field, Item, Spec};
+
+/// The string fields of a struct: `const char* x` followed by `size_t xLength`.
+fn string_fields(fields: &[Field]) -> Vec<String> {
+    fields
+        .windows(2)
+        .filter(|w| w[0].ty.base == "char" && w[0].ty.ptr == 1 && w[0].array.is_none() && w[1].name == format!("{}Length", w[0].name) && w[1].ty.base == "size_t" && w[1].ty.ptr == 0)
+        .map(|w| w[0].name.clone())
+        .collect()
+}
 use std::fmt::Write;
 
 /// The ctypes expression for a C type.
@@ -50,6 +69,33 @@ fn ct(t: &CType, spec: &Spec) -> String {
     }
 }
 
+/// The base class of the structs: keyword arguments, sType and strings.
+const STRUCT_BASE: &str = r#"class _Struct(ctypes.Structure):
+    # A C struct. Fields left out are zero; an extensible struct gets its
+    # sType; a str for a string field sets the pointer and the length.
+    _stype_ = None
+    _strings_ = ()
+
+    def __init__(self, *args, **kwargs):
+        strings = {k: kwargs.pop(k) for k in list(kwargs) if k in self._strings_ and isinstance(kwargs[k], str)}
+        super().__init__(*args, **kwargs)
+        if self._stype_ is not None and not args and "sType" not in kwargs:
+            self.sType = self._stype_
+        for k, v in strings.items():
+            setattr(self, k, v)
+
+    def _set_field(self, name, value):
+        if name in self._strings_ and isinstance(value, str):
+            b = value.encode("utf-8")
+            # the struct keeps the bytes alive: the pointer stays valid
+            object.__setattr__(self, "_keep_" + name, b)
+            ctypes.Structure.__setattr__(self, name, ctypes.cast(ctypes.c_char_p(b), ctypes.POINTER(ctypes.c_char)))
+            ctypes.Structure.__setattr__(self, name + "Length", len(b))
+        else:
+            ctypes.Structure.__setattr__(self, name, value)
+
+"#;
+
 pub fn binding(spec: &Spec) -> String {
     let mut o = String::new();
     let (ma, mi, pa) = spec.version;
@@ -57,6 +103,7 @@ pub fn binding(spec: &Spec) -> String {
     o.push_str("\"\"\"Raw ctypes binding of the renderfi C API (see include/renderfi/renderfi.h).\n\n");
     o.push_str("Load the library with load(path). Every function keeps its C name and\nsignature; strings are UTF-8 pointer + length (use the helpers below).\n\"\"\"\n\n");
     o.push_str("import ctypes\n\n");
+    o.push_str(STRUCT_BASE);
     let _ = writeln!(o, "RF_HEADER_VERSION = ({ma} << 22) | ({mi} << 12) | {pa}\n");
     o.push_str("def RF_MAKE_VERSION(major, minor, patch):\n    return (major << 22) | (minor << 12) | patch\n\n");
     o.push_str("RF_MAKE_API_VERSION = RF_MAKE_VERSION\n");
@@ -83,7 +130,7 @@ pub fn binding(spec: &Spec) -> String {
                 o.push('\n');
             }
             Item::Struct(s) => {
-                let _ = writeln!(o, "\nclass {}(ctypes.Structure):", s.name);
+                let _ = writeln!(o, "\nclass {}(_Struct):", s.name);
                 if !s.doc.is_empty() {
                     let _ = writeln!(o, "    \"\"\"{}\"\"\"", s.doc.replace('"', "'"));
                 }
@@ -95,14 +142,17 @@ pub fn binding(spec: &Spec) -> String {
                     }
                     let _ = writeln!(o, "        (\"{}\", {t}),", f.name);
                 }
-                o.push_str("    ]\n\n");
+                o.push_str("    ]\n");
                 // extensible structs are made with their sType set
                 if let Some(st) = &s.stype {
-                    let _ = writeln!(
-                        o,
-                        "    def __init__(self, *args, **kwargs):\n        super().__init__(*args, **kwargs)\n        if not args and \"sType\" not in kwargs:\n            self.sType = {st}\n"
-                    );
+                    let _ = writeln!(o, "    _stype_ = {st}");
                 }
+                let strings = string_fields(&s.fields);
+                if !strings.is_empty() {
+                    let names: Vec<String> = strings.iter().map(|n| format!("\"{n}\"")).collect();
+                    let _ = writeln!(o, "    _strings_ = ({},)\n    __setattr__ = _Struct._set_field", names.join(", "));
+                }
+                o.push('\n');
             }
             Item::Callback(f) => {
                 // a C function pointer: wrap a Python function with it and keep the object alive

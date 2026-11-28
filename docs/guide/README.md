@@ -61,7 +61,7 @@ pub fn hello_png(path: &Path) -> std::io::Result<()> {
         panic!("the markup has errors");
     });
     ui.set_root(root).unwrap();
-    ui.render_to_png(path, 480, 170, 1.0)?; // logical size, scale
+    ui.render_to_image(path, &renderfi::ImageOptions::new(480, 170))?; // logical size; the format comes from the extension
     println!("{}", ui.dump_tree()); // the layout as text
     for warning in ui.take_warnings() {
         eprintln!("warning: {warning}"); // bad CSS values and the like

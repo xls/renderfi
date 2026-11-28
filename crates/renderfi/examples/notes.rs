@@ -60,7 +60,7 @@ fn main() {
         std::fs::create_dir_all("out").ok();
         "out/notes.png".into()
     });
-    ui.render_to_png(out.as_ref(), w as u32, h as u32, 2.0).unwrap();
+    ui.render_to_image(&out, &renderfi::ImageOptions { scale: 2.0, ..renderfi::ImageOptions::new(w as u32, h as u32) }).unwrap();
     for warning in ui.take_warnings() {
         println!("warning: {warning}");
     }

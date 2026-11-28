@@ -36,6 +36,6 @@ fn main() {
     for line in demo::report(&mut ui) {
         println!("the sandbox: {line}");
     }
-    ui.render_to_png(out.as_ref(), size.0 as u32, size.1 as u32, 1.0).expect("write the png");
+    ui.render_to_image(&out, &renderfi::ImageOptions::new(size.0 as u32, size.1 as u32)).expect("write the png");
     println!("wrote {out}");
 }

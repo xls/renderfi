@@ -627,6 +627,49 @@ pub struct Widgets {
     pub(crate) pack: pack::State,
     /// The edit menu of text fields and code editors (edit_menu.rs).
     pub(crate) edit_menu: edit_menu::EditMenu,
+    /// The widgets in the tree, kept up to date from the changed nodes.
+    known: Known,
+    /// Who takes the tree's changes (`Context::take_changes`).
+    reader: u64,
+    /// Per node index: the round of `sync_changed` that looked at it.
+    seen_at: Vec<u32>,
+    round: u32,
+}
+
+/// The widgets in the tree (and data-grids and carousels), by slot.
+#[derive(Default)]
+struct Known {
+    widgets: Vec<(NodeId, WidgetKind)>,
+    data_grids: Vec<NodeId>,
+    carousels: Vec<NodeId>,
+}
+
+impl Known {
+    /// Note `id` (of type `ty`, widget `kind`) if it is one of them.
+    fn add(&mut self, id: NodeId, ty: TypeId, kind: Option<WidgetKind>, data_grid: Option<TypeId>, carousel: Option<TypeId>) {
+        fn put<T>(list: &mut Vec<T>, id: NodeId, key: impl Fn(&T) -> NodeId, item: T) {
+            // (by slot: a new node mostly goes at the end)
+            match list.binary_search_by_key(&id.index(), |x| key(x).index()) {
+                Ok(i) => list[i] = item,
+                Err(i) => list.insert(i, item),
+            }
+        }
+        if let Some(kind) = kind {
+            put(&mut self.widgets, id, |w| w.0, (id, kind));
+        }
+        if Some(ty) == data_grid {
+            put(&mut self.data_grids, id, |&n| n, id);
+        }
+        if Some(ty) == carousel {
+            put(&mut self.carousels, id, |&n| n, id);
+        }
+    }
+
+    fn retain(&mut self, alive: impl Fn(NodeId) -> bool) {
+        self.widgets.retain(|w| alive(w.0));
+        self.data_grids.retain(|&n| alive(n));
+        self.carousels.retain(|&n| alive(n));
+    }
 }
 
 impl Widgets {
@@ -659,9 +702,33 @@ impl Widgets {
             carousel_ty: crate::tree::type_id(ui, "carousel").ok(),
             pack: pack::State::default(),
             edit_menu: edit_menu::EditMenu::default(),
+            known: Known::default(),
+            reader: next_reader(),
+            seen_at: Vec::new(),
+            round: 0,
         };
+        w.hook_parts(ui);
         w.sync_all(ui);
         Ok(w)
+    }
+
+    /// New widgets get their parts at the start of the next update,
+    /// before they are styled and laid out (`Ui::set_type_hook`): the
+    /// first layout has them, not only a second one after `frame`.
+    fn hook_parts(&self, ui: &mut Ui) {
+        let n = self.n;
+        let types: Vec<(TypeId, WidgetKind)> = ui.context().registry().ids().filter_map(|t| Some((t, n.kind(t)?))).collect();
+        for (ty, kind) in types {
+            // (these follow their models and their own code, in `frame`)
+            if matches!(kind, WidgetKind::Tree | WidgetKind::Grid | WidgetKind::Custom(_)) {
+                continue;
+            }
+            let hook: renderfi::TypeHook = std::sync::Arc::new(move |ui: &mut Ui, node: NodeId| {
+                let r = parts::sync(ui, &n, node, kind);
+                debug_assert!(r.is_ok(), "sync {kind:?}: {r:?}");
+            });
+            ui.set_type_hook(ty, Some(hook));
+        }
     }
 
     // ---- events -----------------------------------------------------------
@@ -1010,8 +1077,38 @@ impl Widgets {
     /// builds the parts of new widgets, follows property changes (data
     /// bindings, `ui.set`), and places popups and tooltips. Returns true if
     /// something changed: draw another frame.
+    ///
+    /// The steps read the layout of the last update, and some of them
+    /// move parts by it: a tab indicator and the tab scroll arrows, the
+    /// items of a toolbar that no longer fit, a segmented control's thumb.
+    /// When a step changed something, the UI is laid out again (at the
+    /// size of the last update) and the steps look once more. So the next
+    /// frame shows the parts where they settle, and never where the
+    /// layout of the size before put them (after a resize, a frame with
+    /// such parts in the wrong place looks like a ghost).
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
         rf_trace::zone!("widgets.frame");
+        let start = ui.context().paint_version();
+        let mut changed = false;
+        let (w, h) = ui.viewport();
+        for pass in 0..=FRAME_PASSES {
+            if pass > 0 {
+                ui.update(w, h);
+            }
+            let (drawn, moved) = self.frame_pass(ui);
+            changed |= drawn;
+            // nothing moved in this pass: the layout is what the steps want
+            if !moved || w <= 0.0 || h <= 0.0 {
+                break;
+            }
+        }
+        changed || ui.context().paint_version() != start
+    }
+
+    /// One look of the steps of [`Widgets::frame`] at the layout. Returns
+    /// (something changed: draw, a step that places parts by the layout
+    /// moved one: lay out again).
+    fn frame_pass(&mut self, ui: &mut Ui) -> (bool, bool) {
         let before = ui.context().paint_version();
         let mut changed = false;
         // a new language writes numbers another way (1.5 or 1,5)
@@ -1019,8 +1116,12 @@ impl Widgets {
         if lang_changed {
             self.lang = ui.language().map(str::to_string);
         }
-        if before != self.seen || lang_changed {
+        if self.seen == u64::MAX || lang_changed {
             self.sync_all(ui);
+            // an open menu or list shows what its items have now
+            self.follow_sources(ui);
+        } else if before != self.seen {
+            self.sync_changed(ui);
             // an open menu or list shows what its items have now
             self.follow_sources(ui);
         }
@@ -1031,7 +1132,14 @@ impl Widgets {
         changed |= self.rulers_frame(ui);
         changed |= self.trees_frame(ui);
         changed |= self.prop_grids_frame(ui);
-        changed |= self.pack_frame(ui);
+        // the steps that place parts by the layout (tab arrows and
+        // indicators, toolbar items, segment thumbs): when they moved
+        // something, the layout is out of date. (A tab list that
+        // scrolled changed no property: `pack_frame` says it.)
+        let v = ui.context().paint_version();
+        let placed = self.pack_frame(ui);
+        let moved = placed || ui.context().paint_version() != v;
+        changed |= placed;
         changed |= self.edit_ended(ui);
         changed |= self.rename_ended(ui);
         changed |= self.field_ended(ui);
@@ -1043,7 +1151,7 @@ impl Widgets {
         }
         self.tooltip_frame(ui);
         self.seen = ui.context().paint_version();
-        changed || self.seen != before
+        (changed || self.seen != before, moved)
     }
 
     /// Bring one widget's parts in line with its properties now.
@@ -1083,37 +1191,121 @@ impl Widgets {
 
     /// Bring every widget's parts in line with its properties.
     pub(crate) fn sync_all(&mut self, ui: &mut Ui) {
-        let mut data_grids = Vec::new();
-        let mut carousels = Vec::new();
-        let widgets: Vec<(NodeId, WidgetKind)> = ui
-            .context()
-            .tree()
-            .iter()
-            .filter_map(|n| {
-                if Some(n.ty) == self.data_grid_ty {
-                    data_grids.push(n.id);
+        rf_trace::zone!("widgets.sync_all");
+        // from now on the frames follow the changed nodes only
+        ui.context_mut().track_changes(true);
+        let _ = ui.context_mut().take_changes(self.reader);
+        let (data_grid_ty, carousel_ty) = (self.data_grid_ty, self.carousel_ty);
+        let mut known = Known::default();
+        for n in ui.context().tree().iter() {
+            known.add(n.id, n.ty, self.kind(n.ty), data_grid_ty, carousel_ty);
+        }
+        self.known = known;
+        let widgets = self.known.widgets.clone();
+        let carousels = self.known.carousels.clone();
+        self.sync_these(ui, &widgets, &carousels);
+    }
+
+    /// Bring the parts of the widgets in line that hold a node that
+    /// changed since the last sync: a new subtree, a changed property,
+    /// an option added to a select. The other widgets are not looked at.
+    fn sync_changed(&mut self, ui: &mut Ui) {
+        let Some(changes) = ui.context_mut().take_changes(self.reader) else {
+            return self.sync_all(ui);
+        };
+        let ctx = ui.context();
+        if changes.len() > ctx.tree().len() / 2 {
+            // most of the tree is new: one walk over all of it is cheaper
+            return self.sync_all(ui);
+        }
+        rf_trace::zone!("widgets.sync_changed");
+        self.known.retain(|n| ctx.node(n).is_some());
+        let (data_grid_ty, carousel_ty) = (self.data_grid_ty, self.carousel_ty);
+        // the changed nodes and the nodes above them: the widgets among them
+        // (a node is looked at once: `seen` holds this round's number)
+        self.round = self.round.wrapping_add(1);
+        if self.round == 0 {
+            self.seen_at.fill(0);
+            self.round = 1;
+        }
+        let round = self.round;
+        self.seen_at.resize(ctx.tree().capacity(), 0);
+        let (mut widgets, mut carousels) = (Vec::new(), Vec::new());
+        // nodes whose change can reach the widgets below them (an
+        // inherited property like `dir`, a class, a move to another parent)
+        let mut reach = Vec::new();
+        for (c, bits) in changes {
+            use renderfi::dirty::{ATTRS, SELECTORS, SUBTREE};
+            if bits & (SUBTREE | SELECTORS | ATTRS) != 0 {
+                reach.push(c);
+            }
+            let mut at = Some(c);
+            while let Some(id) = at {
+                let Some(n) = ctx.node(id) else { break };
+                let i = id.index().unwrap_or(0);
+                if self.seen_at[i] == round {
+                    break; // (and what is above it, too)
                 }
-                if Some(n.ty) == self.carousel_ty {
-                    carousels.push(n.id);
+                self.seen_at[i] = round;
+                let kind = self.kind(n.ty);
+                self.known.add(id, n.ty, kind, data_grid_ty, carousel_ty);
+                if let Some(kind) = kind {
+                    widgets.push((id, kind));
                 }
-                Some((n.id, self.kind(n.ty)?))
-            })
-            .collect();
-        self.find_data_grids(data_grids);
+                if Some(n.ty) == carousel_ty {
+                    carousels.push(id);
+                }
+                at = n.parent;
+            }
+        }
+        if !reach.is_empty() {
+            // the widgets below those nodes
+            self.round = self.round.wrapping_add(1);
+            if self.round == 0 {
+                self.seen_at.fill(0);
+                self.round = 1;
+            }
+            let round = self.round;
+            for r in reach {
+                if let Some(i) = r.index() {
+                    self.seen_at[i] = round;
+                }
+            }
+            let below = |id: NodeId| std::iter::successors(Some(id), |&n| ctx.node(n).and_then(|n| n.parent)).any(|n| n.index().is_some_and(|i| self.seen_at[i] == round));
+            widgets.extend(self.known.widgets.iter().copied().filter(|w| below(w.0)));
+            carousels.extend(self.known.carousels.iter().copied().filter(|&c| below(c)));
+        }
+        if widgets.is_empty() && carousels.is_empty() {
+            return;
+        }
+        // in the order of `sync_all` (by slot), each once
+        widgets.sort_unstable_by_key(|w| w.0.index());
+        widgets.dedup_by_key(|w| w.0);
+        carousels.sort_unstable_by_key(|c| c.index());
+        carousels.dedup();
+        self.sync_these(ui, &widgets, &carousels);
+    }
+
+    /// Sync `widgets` and `carousels` (of `self.known`), after telling the
+    /// widgets with lists of their own (tree-views, rulers, dialogs...)
+    /// which of them are in the tree.
+    fn sync_these(&mut self, ui: &mut Ui, widgets: &[(NodeId, WidgetKind)], carousels: &[NodeId]) {
+        self.find_data_grids(self.known.data_grids.clone());
+        let all = &self.known.widgets;
         // a carousel's arrows and dots, and the dot of its current slide
-        for node in carousels {
+        for &node in carousels {
             let r = crate::carousel::sync(ui, node);
             debug_assert!(r.is_ok(), "sync carousel: {r:?}");
         }
-        self.custom.set_nodes(&widgets);
-        self.rulers = widgets.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
-        let trees: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();
+        self.custom.set_nodes(all);
+        self.rulers = all.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
+        let trees: Vec<NodeId> = all.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();
+        self.pack.found(all);
+        let dialogs: Vec<NodeId> = all.iter().filter(|w| w.1 == WidgetKind::Dialog).map(|w| w.0).collect();
+        let grids: Vec<NodeId> = all.iter().filter(|w| w.1 == WidgetKind::Grid).map(|w| w.0).collect();
         self.find_trees(ui, &trees);
-        self.pack.found(&widgets);
-        let dialogs: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Dialog).map(|w| w.0).collect();
-        let grids: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Grid).map(|w| w.0).collect();
         self.find_prop_grids(ui, &grids);
-        for (node, kind) in widgets {
+        for &(node, kind) in widgets {
             // taking over a tree-view or property-grid that another
             // `Widgets` built drops its old parts, and the widgets in them
             if ui.context().node(node).is_none() {
@@ -1227,6 +1419,13 @@ impl Widgets {
     }
 }
 
+/// A number for a new `Widgets`, to take the tree's changes with.
+fn next_reader() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static READERS: AtomicU64 = AtomicU64::new(1);
+    READERS.fetch_add(1, Ordering::Relaxed)
+}
+
 /// The action named by the handler property `prop` of `node`, at the
 /// node's top left. None when the property is not set.
 pub(crate) fn action_for(ui: &Ui, node: NodeId, prop: Atom, event: &'static str) -> Option<Action> {
@@ -1271,6 +1470,11 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
     crate::tree::place_at(ui, node, x, y).ok()?;
     Some(true)
 }
+
+/// How many times [`Widgets::frame`] lays the UI out again in one frame
+/// when its steps moved parts. One is mostly enough (tab scroll arrows
+/// show, then the active tab scrolls into the narrower list).
+const FRAME_PASSES: usize = 3;
 
 /// Space between a rect and a popup placed at its side. A skin changes
 /// it with the variable `--popup-gap`.

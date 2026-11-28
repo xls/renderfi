@@ -41,7 +41,7 @@ fn main() {
         std::fs::create_dir_all("out").ok();
         "out/inline_boxes.png".into()
     });
-    ui.render_to_png(out.as_ref(), 600, 330, 2.0).unwrap();
+    ui.render_to_image(&out, &renderfi::ImageOptions { scale: 2.0, ..renderfi::ImageOptions::new(600, 330) }).unwrap();
     for w in ui.take_warnings() {
         println!("warning: {w}");
     }

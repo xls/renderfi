@@ -26,7 +26,9 @@
 //!   named as in the C++ wrapper (`rfSetProperty(ctx, ...)` ->
 //!   `ctx.setProperty(...)`). Other functions are global (`traceBegin`).
 //! - Strings in are `const string &in`; strings out are returned as `string`,
-//!   copied at once, so no library pointer reaches a script.
+//!   copied at once, so no library pointer reaches a script. Bytes out
+//!   (`const uint8_t**` + a length) are returned as `array<uint8>@`, copied
+//!   the same way.
 //! - Arrays in (`p` + `len=`) are `const array<T>@`; a fixed count
 //!   (`len=6`) is checked. The two-call idiom and out arrays sized by an in
 //!   array become a returned `array<T>@`.
@@ -451,6 +453,9 @@ struct Regs {
     props: Vec<(String, String, String, String)>,
     /// (type or "" for global, decl, C++ function, doc)
     methods: Vec<(String, String, String, String)>,
+    /// C++ function -> the RfFeatureFlags bit its C function needs (the
+    /// spec's `feature=`): registered only when rfGetFeatures has it.
+    features: HashMap<String, String>,
 }
 
 pub fn generate(spec: &Spec) -> Output {
@@ -517,8 +522,12 @@ pub fn generate(spec: &Spec) -> Output {
         }
         match bind_fn(spec, f, &mut used_callbacks) {
             Ok(variants) => {
+                let bit = f.feature.as_deref().map(|feature| spec.feature_bit(feature).expect("the spec checks feature= tags").to_string());
                 for v in variants {
                     func_glue.push_str(&v.glue);
+                    if let Some(bit) = &bit {
+                        regs.features.insert(v.gname.clone(), bit.clone());
+                    }
                     regs.methods.push((v.owner, v.decl, v.gname, one_line(&f.doc)));
                 }
                 bound.push(f.name.clone());
@@ -704,6 +713,8 @@ enum It<'a> {
     Cb { p: &'a Param, cb: String, ud: String },
     FreeCb { p: &'a Param },
     OutStr { p: &'a Param, len: String },
+    /// Bytes the library owns (`const uint8_t** p` + `size_t* len`): copied into an array.
+    OutBytes { p: &'a Param, len: String },
     OutVal { p: &'a Param, k: Kind },
     OutSized { p: &'a Param, elem: Kind, count: String },
     OutVec { p: &'a Param, elem: Kind, count: String },
@@ -711,12 +722,13 @@ enum It<'a> {
 
 impl It<'_> {
     fn is_out(&self) -> bool {
-        matches!(self, It::OutStr { .. } | It::OutVal { .. } | It::OutSized { .. } | It::OutVec { .. })
+        matches!(self, It::OutStr { .. } | It::OutBytes { .. } | It::OutVal { .. } | It::OutSized { .. } | It::OutVec { .. })
     }
     /// The script type of an out.
     fn out_type(&self) -> String {
         match self {
             It::OutStr { .. } => "string".into(),
+            It::OutBytes { .. } => "array<uint8>@".into(),
             It::OutVal { k, .. } => k.script(),
             It::OutSized { elem, .. } | It::OutVec { elem, .. } => format!("array<{}>@", elem.script()),
             _ => String::new(),
@@ -793,6 +805,7 @@ fn classify<'a>(spec: &Spec, f: &'a Func, method: bool) -> Result<Vec<It<'a>>, S
                 _ => return Err(format!("{}: {} cannot be passed", p.name, p.ty.base)),
             },
             Dir::Out if p.ty.ptr == 2 && p.ty.base == "char" => It::OutStr { p, len: p.len.clone().ok_or("a returned string without len=")? },
+            Dir::Out if p.ty.ptr == 2 && p.ty.base == "uint8_t" => It::OutBytes { p, len: p.len.clone().ok_or("returned bytes without len=")? },
             Dir::Out if p.ty.ptr == 1 && p.len.is_some() => {
                 let l = p.len.clone().unwrap();
                 if !elem_ok(spec, &k) {
@@ -1018,6 +1031,20 @@ fn render(
                     ai += 1;
                 } else {
                     let _ = writeln!(outputs, "    std::string rv = {value};\n    gen->SetReturnObject(&rv);");
+                }
+            }
+            It::OutBytes { p, len } => {
+                let v = format!("o{idx}");
+                let _ = writeln!(pre, "    const uint8_t* {v} = nullptr;\n    size_t {v}n = 0;");
+                args.insert(p.name.clone(), format!("&{v}"));
+                args.insert(len.clone(), format!("&{v}n"));
+                let make = make_array("gen->GetEngine()", &kind(spec, "uint8_t"), &v, &format!("{v}n"), &format!("a{v}"));
+                if ref_outs {
+                    sp.push(format!("array<uint8>@ &out {}", param_name(p)));
+                    let _ = writeln!(outputs, "{make}    *static_cast<CScriptArray**>(gen->GetArgAddress({ai})) = a{v};");
+                    ai += 1;
+                } else {
+                    let _ = writeln!(outputs, "{make}    gen->SetReturnObject(a{v});\n    a{v}->Release();");
                 }
             }
             It::OutVal { p, k } => {
@@ -1329,7 +1356,7 @@ fn source(spec: &Spec, regs: &Regs, mirrors: &str, glue: &str, tramp: &str, func
 
     // registration
     o.push_str("// ---- registration ----\n\n");
-    o.push_str("int registerAll(asIScriptEngine* e) {\n    int r = 0;\n");
+    o.push_str("int registerAll(asIScriptEngine* e, RfFeatureFlags features) {\n    int r = 0;\n");
     o.push_str("    static const char* const kEnums[] = {\n");
     for (n, _, _) in &regs.enums {
         let _ = writeln!(o, "        \"{n}\",");
@@ -1387,15 +1414,17 @@ fn source(spec: &Spec, regs: &Regs, mirrors: &str, glue: &str, tramp: &str, func
         let _ = writeln!(o, "        {{\"{t}\", {}, {off}}},", cstr(d));
     }
     o.push_str("    };\n    for (const Property& p : kProperties)\n        if ((r = e->RegisterObjectProperty(p.type, p.decl, p.offset)) < 0) return bad(r, p.decl);\n");
-    o.push_str("    struct Method { const char* type; const char* decl; asGENFUNC_t fn; };\n    static const Method kMethods[] = {\n");
+    // `feature`: the RfFeatureFlags bit the C function needs, 0 for none
+    o.push_str("    struct Method { const char* type; const char* decl; asGENFUNC_t fn; RfFeatureFlags feature; };\n    static const Method kMethods[] = {\n");
     for (t, d, f, _) in &regs.methods {
         if f.is_empty() {
             continue; // declared for editors only (NativeWidget methods)
         }
         let ty = if t.is_empty() { "nullptr".to_string() } else { format!("\"{t}\"") };
-        let _ = writeln!(o, "        {{{ty}, {}, {f}}},", cstr(d));
+        let feature = regs.features.get(f).map_or("0", String::as_str);
+        let _ = writeln!(o, "        {{{ty}, {}, {f}, {feature}}},", cstr(d));
     }
-    o.push_str("    };\n    for (const Method& m : kMethods) {\n        r = m.type ? e->RegisterObjectMethod(m.type, m.decl, asFUNCTION(m.fn), asCALL_GENERIC)\n                   : e->RegisterGlobalFunction(m.decl, asFUNCTION(m.fn), asCALL_GENERIC);\n        if (r < 0) return bad(r, m.decl);\n    }\n");
+    o.push_str("    };\n    for (const Method& m : kMethods) {\n        // a function of a part the library leaves out (RF_ERROR_FEATURE_NOT_PRESENT) is not registered\n        if (m.feature && !(features & m.feature)) continue;\n        r = m.type ? e->RegisterObjectMethod(m.type, m.decl, asFUNCTION(m.fn), asCALL_GENERIC)\n                   : e->RegisterGlobalFunction(m.decl, asFUNCTION(m.fn), asCALL_GENERIC);\n        if (r < 0) return bad(r, m.decl);\n    }\n");
     o.push_str("    return registerValueExtras(e);\n}\n\n");
     // C structs to script arguments, for hosts
     o.push_str("} // namespace\n\nnamespace rfas {\n\n");
@@ -1507,12 +1536,25 @@ const HEADER_HEAD: &str = r#"// renderfi_as.h: generated by rf-gen from spec/ren
 
 namespace rfas {
 
+/// Which functions registerApi registers.
+enum class Features {
+    /// Only the functions of the parts this library has (rfGetFeatures): a
+    /// script that calls a function of a part that is left out (a slim
+    /// library without the widgets, say) does not compile, and says which
+    /// function is missing.
+    Present,
+    /// Every function. One of a part that is left out throws a script
+    /// exception (RF_ERROR_FEATURE_NOT_PRESENT) when it is called. For
+    /// tools that check scripts for every build of the library.
+    All,
+};
+
 /// Register the API in an engine: the enums, flags, handles, structs,
 /// callback types and functions of the spec, and Context.registerWidget.
 /// Register `string` (RegisterStdString) and `array` (RegisterScriptArray)
 /// first. Returns a negative AngelScript code when a registration failed
 /// (the engine's message callback says which).
-int registerApi(asIScriptEngine* engine);
+int registerApi(asIScriptEngine* engine, Features features = Features::Present);
 
 /// Release what the bindings keep for an engine: the callbacks given to the
 /// library and the classes of script widgets. Call it after the contexts
@@ -1985,9 +2027,11 @@ void g_registerWidget(asIScriptGeneric* gen) {
 "#;
 
 const RUNTIME_TAIL: &str = r#"
-int registerApi(asIScriptEngine* engine) {
+int registerApi(asIScriptEngine* engine, Features which) {
     runtime(engine);
-    return registerAll(engine);
+    RfFeatureFlags features = ~RfFeatureFlags(0);
+    if (which == Features::Present && rfGetFeatures(&features) != RF_SUCCESS) features = 0;
+    return registerAll(engine, features);
 }
 
 void shutdown(asIScriptEngine* engine) {
@@ -2053,6 +2097,34 @@ mod tests {
         );
         assert_eq!(out.bound.len() + SKIP.len(), names.len());
         eprintln!("angelscript: {} functions bound, {} skipped", out.bound.len(), SKIP.len());
+    }
+
+    /// A function with `feature=` is registered only when rfGetFeatures
+    /// has its bit (or the host asks for all); the others always.
+    #[test]
+    fn functions_of_features_are_registered_when_present() {
+        let root = crate::workspace_root();
+        let spec = crate::load_spec(&root).unwrap();
+        let out = generate(&spec);
+        let line = |decl: &str| out.source.lines().find(|l| l.contains(decl) && l.contains("{\"")).unwrap_or_else(|| panic!("no registration of {decl}")).to_string();
+        assert!(line("enableWidgets(").trim_end().ends_with("RF_FEATURE_WIDGETS_BIT},"), "{}", line("enableWidgets("));
+        assert!(line("loadDocument(").trim_end().ends_with("RF_FEATURE_SANDBOX_BIT},"), "{}", line("loadDocument("));
+        assert!(line("setRoot(").trim_end().ends_with(", 0},"), "{}", line("setRoot("));
+        assert!(out.source.contains("if (m.feature && !(features & m.feature)) continue;"));
+        assert!(out.source.contains("if (which == Features::Present && rfGetFeatures(&features) != RF_SUCCESS)"));
+        assert!(out.header.contains("int registerApi(asIScriptEngine* engine, Features features = Features::Present);"));
+        // every function with feature= has its bit on each of its registrations
+        for f in spec.funcs().filter(|f| f.feature.is_some() && out.bound.contains(&f.name)) {
+            let bit = spec.feature_bit(f.feature.as_deref().unwrap()).unwrap();
+            let gname = format!("g_{}", f.name);
+            // `g_rfName` and its overloads `g_rfName_1`, ...
+            let of_f = |l: &&str| l.contains(&format!(", {gname}, ")) || l.contains(&format!(", {gname}_"));
+            let lines: Vec<&str> = out.source.lines().filter(|l| l.trim_start().starts_with('{') && of_f(l)).collect();
+            assert!(!lines.is_empty(), "{} is bound but not registered", f.name);
+            for l in lines {
+                assert!(l.trim_end().ends_with(&format!("{bit}}},")), "{}: {l}", f.name);
+            }
+        }
     }
 
     /// A string, an array, an out and a callback map as the rules say.

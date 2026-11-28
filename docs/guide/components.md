@@ -171,6 +171,23 @@ The example in [examples/components](../../examples/components) works this way: 
 
 **Hot reload.** A components file read from a folder (`DirAssets`, or `RF_ASSETS_DIR`) is watched. When it changes, its components are defined again and every instance is made again in place: the node ids of the instances stay, and so do their props and their light children. Only the nodes inside the instances are new. A file with errors keeps the old definition and warns with the file and line.
 
+## Names for packages
+
+A component name can start with a package name and a colon: `mylib:card`. Two packages can then both have a `card` without a clash. The package name follows the same rules as the name (lowercase letters, digits and `-`), and there is one colon, between the two.
+
+```html
+<component name="mylib:card" props="title">
+  <text class="title">{title}</text>
+</component>
+<box>
+  <mylib:card title="Hello"/>
+</box>
+```
+
+- In CSS, escape the colon, as on the web: `mylib\:card { padding: 8 }` (`mylib\3A card` works too). A plain `mylib:card` would be the type `mylib` with the pseudo-class `:card`.
+- In code the name is written as it is: `ui.add(Some(parent), "mylib:card", "")`, `rfAdd(ui, parent, "mylib:card", "")`, and in queries and test selectors `ui.select("mylib\\:card")` (the CSS escape again).
+- There is no import or alias yet: a markup file writes the full name.
+
 ## In code
 
 ```rust

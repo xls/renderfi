@@ -71,7 +71,7 @@ fn main() {
     println!("caret at byte {caret} after 3 steps (a = 1 byte, the family = {} bytes, the flag = 8 bytes)", FAMILY.len());
 
     std::fs::create_dir_all("out").ok();
-    let stats = ui.render_to_png("out/emoji.png".as_ref(), 760, 470, 1.0).unwrap();
+    let stats = ui.render_to_image("out/emoji.png", &renderfi::ImageOptions::new(760, 470)).unwrap();
     println!("first frame with system fonts: {:.1} ms in all (the first render draws every glyph once: {} us)", t0.elapsed().as_secs_f64() * 1000.0, stats.render_micros);
     let t2 = std::time::Instant::now();
     ui.set(area, "width", 421.0f32).unwrap();

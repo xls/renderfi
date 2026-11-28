@@ -237,7 +237,7 @@ fn with_an_asset_source_documents_and_images_come_from_the_assets() {
     std::fs::create_dir_all(dir.join("docs/img")).unwrap();
     let mut surface = renderfi::Surface::new(4, 3);
     surface.pixels_mut().0.fill(0xFF99_3366);
-    surface.write_png(&dir.join("docs/img/pic.png")).unwrap();
+    surface.save(&dir.join("docs/img/pic.png")).unwrap();
     std::fs::write(dir.join("docs/doc.md"), "# In the assets\n\n![pic](img/pic.png)\n").unwrap();
 
     let mut ui = Ui::with_threads(0);
@@ -272,7 +272,7 @@ fn images_and_files_load_in_the_background() {
     // a 3 x 2 PNG next to the document
     let mut surface = renderfi::Surface::new(3, 2);
     surface.pixels_mut().0.fill(0xFF33_6699);
-    surface.write_png(&dir.join("pic.png")).unwrap();
+    surface.save(&dir.join("pic.png")).unwrap();
     std::fs::write(dir.join("doc.md"), "# From a file\n\nA picture: ![a picture](pic.png)\n").unwrap();
 
     let markup = format!(r#"<box style="flex-direction: column"><markdown id="doc" src="{}"/></box>"#, dir.join("doc.md").display());

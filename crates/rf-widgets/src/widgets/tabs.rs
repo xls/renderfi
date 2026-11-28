@@ -210,7 +210,17 @@ impl Widgets {
         let (Some(l), Some(b)) = (ui.layout(list), ui.layout(button)) else { return Ok(changed) };
         let (width, content) = (l.rect.width, l.content_size.0);
         let (bx, bw) = (b.rect.x - l.rect.x, b.rect.width);
-        let over = content > width + 0.5;
+        // The room the tabs have without the arrows: the list, plus what
+        // the arrows take while they show. (With the list's width alone,
+        // arrows that showed once would stay after the window grew back.)
+        let mut room = width;
+        for k in [0, 2] {
+            let arrow = parts::part(ui, strip, k)?;
+            if shown(ui, arrow) {
+                room += ui.layout(arrow).map_or(0.0, |a| a.rect.width);
+            }
+        }
+        let over = content > room + 0.5;
         let (sx, sy) = ui.scroll_offset(list);
         let max = (content - width).max(0.0);
         for (k, off) in [(0, sx <= 0.5), (2, sx >= max - 0.5)] {
@@ -224,7 +234,8 @@ impl Widgets {
         // a newly active tab (or a new width) scrolls the tab into view
         if self.pack.tabs_seen.get(&tabs) != Some(&(i, width)) {
             self.pack.tabs_seen.insert(tabs, (i, width));
-            let to = if bx < sx { bx } else if bx + bw > sx + width { bx + bw - width } else { sx };
+            // (a tab wider than the list shows its start, whatever the way it came from)
+            let to = if bx < sx || bw > width { bx } else if bx + bw > sx + width { bx + bw - width } else { sx };
             if to != sx {
                 ui.set_scroll_offset(list, to, sy);
                 changed = true;

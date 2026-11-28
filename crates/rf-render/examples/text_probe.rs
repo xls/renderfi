@@ -76,13 +76,13 @@ fn main() {
     let (dw, dh) = ((w * scale).ceil() as u32, (2.0 * block * scale).ceil() as u32);
     let mut surface = Surface::new(dw, dh);
     FatmapRenderer::new(1).render(&dl, &fonts, &mut surface, scale, 0xFF00_0000);
-    surface.write_png(Path::new(&out)).unwrap();
+    surface.save(Path::new(&out)).unwrap();
     let numbers: Vec<u32> = args.filter_map(|s| s.parse().ok()).collect();
     let (k, part) = match numbers[..] {
         [k, x, y, w, h] => (k, [x, y, w, h]),
         _ => (3, [0, 0, dw, dh]),
     };
     let big = Path::new(&out).with_extension(format!("{k}x.png"));
-    zoom(&surface, k, part).write_png(&big).unwrap();
+    zoom(&surface, k, part).save(&big).unwrap();
     println!("wrote {out} and {}", big.display());
 }

@@ -269,6 +269,9 @@ pub unsafe extern "C" fn rfCreateApp(pCreateInfo: *const RfAppCreateInfo, pApp: 
         if !version_supported(info.apiVersion) {
             return fail(RF_ERROR_INCOMPATIBLE_VERSION, format!("rfCreateApp: this library is version {}, not compatible with {}", version_text(RF_HEADER_VERSION), version_text(info.apiVersion)));
         }
+        if info.renderer == RF_RENDERER_PREFERENCE_CPU && !rf_render::CPU_RENDERER {
+            return fail(RF_ERROR_FEATURE_NOT_PRESENT, "rfCreateApp: RF_RENDERER_PREFERENCE_CPU, but this library has no CPU renderer (feature cpu-renderer)");
+        }
         let headless = info.flags & RF_APP_HEADLESS_BIT != 0;
         if !headless && !main_thread() {
             return fail(RF_ERROR_WRONG_THREAD, "rfCreateApp: on macOS the app must be made (and run) on the main thread");
@@ -842,8 +845,7 @@ fn pump(a: &CApp, limit: Option<Duration>) {
         st.events.push_back(AppEvent { appearance: look, ..AppEvent::new(RF_APP_EVENT_APPEARANCE_CHANGED, std::ptr::null_mut()) });
         for w in &st.windows {
             if let Some(aw) = unsafe { (**w).win.as_mut() } {
-                aw.ui.ui_mut().set_reduced_motion(look.reduced_motion);
-                aw.ui.ui_mut().set_jump_to_click(look.scroll_jump);
+                rf_app::apply_appearance(aw.ui.ui_mut(), &look);
             }
         }
     }

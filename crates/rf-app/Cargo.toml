@@ -8,7 +8,11 @@ description = "Glue for renderfi apps in a native window: the GPU (Metal, Direct
 [features]
 # Everything, with renderfi's own default features. A slim app turns off
 # the defaults here and in renderfi and picks what it wants.
-default = ["tools", "accessibility", "renderfi/default"]
+default = ["cpu-renderer", "tools", "accessibility", "renderfi/default"]
+# The CPU renderer (fatmap): the fallback when there is no usable GPU,
+# and RF_RENDERER=cpu. Without it a window draws only with the GPU, and
+# when no GPU works the app stops with an error that says so.
+cpu-renderer = ["renderfi/cpu-renderer"]
 # The developer tools: the profiler, the inspector, the layout editor and
 # the inspection protocol (`ToolHost`). Without it `ToolHost` stays, but
 # every call does nothing, so app code is the same either way.
@@ -20,7 +24,7 @@ accessibility = ["rf-access/bridge"]
 [dependencies]
 renderfi = { path = "../renderfi", default-features = false }
 rf-trace = { path = "../rf-trace" }
-rf-render = { path = "../rf-render" }
+rf-render = { path = "../rf-render", default-features = false }
 rf-util = { path = "../rf-util" }
 rf-profiler = { path = "../rf-profiler", optional = true }
 rf-tool = { path = "../rf-tool", optional = true }

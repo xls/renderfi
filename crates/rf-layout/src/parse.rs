@@ -1,21 +1,86 @@
 //! Parsers that turn CSS grid strings into [`TrackSize`] lists and
 //! [`GridPlacement`]s. Keywords are ASCII case-insensitive, as in CSS.
 
-use crate::{GridLine, GridPlacement, MAX_TRACKS, TrackSize};
+use crate::{AutoRepeat, GridAreas, GridLine, GridPlacement, MAX_TRACKS, TrackList, TrackSize, name_hash};
 
 /// Parse a track list (`grid-template-columns` / `-rows`), for example
 /// `100px 1fr auto`, `repeat(3, 1fr)`, `minmax(100px, 1fr) 20%`.
 /// Plain numbers are pixels, `none` is the empty list, line names in
 /// brackets (`[main-start]`) are skipped.
 ///
-/// Not supported (returns an error): `repeat(auto-fill | auto-fit, ...)`,
-/// `fit-content()`, `subgrid`, `masonry`.
+/// `repeat(auto-fill | auto-fit, ...)` is an error here: see
+/// [`parse_track_list`]. Not supported: `subgrid`, `masonry`.
 pub fn parse_tracks(s: &str) -> Result<Vec<TrackSize>, String> {
-    let s = s.trim().to_ascii_lowercase();
-    let mut out = Vec::new();
-    if s != "none" {
-        track_list(&s, &mut out)?;
+    let list = parse_track_list(s)?;
+    if list.auto.is_some() {
+        return Err("repeat(auto-fill | auto-fit, ...) needs a grid container".into());
     }
+    Ok(list.tracks)
+}
+
+/// Parse a whole track list: the tracks, the line names in brackets and
+/// one `repeat(auto-fill | auto-fit, tracks)`.
+pub fn parse_track_list(s: &str) -> Result<TrackList, String> {
+    let s = s.trim().to_ascii_lowercase();
+    let mut out = TrackList::default();
+    if s == "subgrid" || s.starts_with("subgrid ") {
+        return Err("subgrid is not supported; give the tracks again (the same sizes as the parent's)".into());
+    }
+    if s != "none" {
+        track_list(&s, &mut out, true)?;
+    }
+    Ok(out)
+}
+
+/// Parse `grid-template-areas`: one quoted string per row, the cells
+/// separated by spaces; `.` is a cell of no area. Every area must be a
+/// rectangle.
+pub fn parse_areas(s: &str) -> Result<GridAreas, String> {
+    let s = s.trim();
+    let mut out = GridAreas::default();
+    if s.eq_ignore_ascii_case("none") || s.is_empty() {
+        return Ok(out);
+    }
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut rest = s;
+    while !rest.is_empty() {
+        let q = rest.chars().next().filter(|c| *c == '"' || *c == '\'').ok_or_else(|| format!("grid-template-areas: write each row in quotes, found '{rest}'"))?;
+        let end = rest[1..].find(q).ok_or_else(|| "grid-template-areas: unclosed quote".to_string())? + 1;
+        // (dots next to each other are one empty cell)
+        let cells = rest[1..end].split_whitespace().map(|c| if c.chars().all(|ch| ch == '.') { ".".to_string() } else { c.to_string() }).collect();
+        rows.push(cells);
+        rest = rest[end + 1..].trim_start();
+    }
+    let columns = rows.first().map_or(0, Vec::len);
+    if columns == 0 || rows.iter().any(|r| r.len() != columns) {
+        return Err("grid-template-areas: every row needs the same number of cells".into());
+    }
+    if rows.len() > MAX_TRACKS || columns > MAX_TRACKS {
+        return Err(format!("more than {MAX_TRACKS} tracks"));
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for (r, row) in rows.iter().enumerate() {
+        for (c, name) in row.iter().enumerate() {
+            if name == "." || seen.contains(name) {
+                continue;
+            }
+            seen.push(name.clone());
+            let c1 = c + row[c..].iter().take_while(|n| *n == name).count();
+            let r1 = r + rows[r..].iter().take_while(|row| row[c] == *name).count();
+            // the area is a rectangle, and the name is nowhere else
+            for (rr, row2) in rows.iter().enumerate() {
+                for (cc, n2) in row2.iter().enumerate() {
+                    let inside = (r..r1).contains(&rr) && (c..c1).contains(&cc);
+                    if (n2 == name) != inside {
+                        return Err(format!("grid-template-areas: the area '{name}' is not a rectangle"));
+                    }
+                }
+            }
+            out.areas.push(([name_hash(name), name_hash(&format!("{name}-start")), name_hash(&format!("{name}-end"))], (c, c1), (r, r1)));
+        }
+    }
+    out.rows = rows.len();
+    out.columns = columns;
     Ok(out)
 }
 
@@ -26,12 +91,18 @@ pub fn parse_track(s: &str) -> Result<TrackSize, String> {
 }
 
 /// Parse `grid-column` / `grid-row`: `1 / 3`, `2`, `-1`, `span 2`,
-/// `1 / span 2`, `span 2 / -1`, `auto`. Named lines are not supported.
+/// `1 / span 2`, `span 2 / -1`, `auto`, and named lines: `main`,
+/// `main 2`, `content-start / content-end`.
 pub fn parse_placement(s: &str) -> Result<GridPlacement, String> {
     let s = s.trim().to_ascii_lowercase();
     let mut parts = s.split('/');
     let start = line(parts.next().unwrap_or(""))?;
-    let end = parts.next().map_or(Ok(GridLine::Auto), line)?;
+    // `main` alone is `main / main`: the area called main
+    let end = match parts.next() {
+        Some(p) => line(p)?,
+        None if matches!(start, GridLine::Named { .. }) => start,
+        None => GridLine::Auto,
+    };
     if parts.next().is_some() {
         return Err(format!("too many `/` in `{s}`"));
     }
@@ -49,36 +120,68 @@ fn line(p: &str) -> Result<GridLine, String> {
         [n] => match n.parse::<i32>() {
             Ok(n) if n != 0 => Ok(GridLine::Line(n)),
             Ok(_) => Err("grid line 0 does not exist".into()),
-            Err(_) => Err(format!("unsupported grid line `{n}` (named lines are not supported)")),
+            Err(_) if is_name(n) => Ok(named(n, 1)),
+            Err(_) => Err(format!("invalid grid line `{n}`")),
         },
+        [a, b] if is_name(a) || is_name(b) => {
+            let (name, k) = if is_name(a) { (a, b) } else { (b, a) };
+            match k.parse::<i16>() {
+                Ok(k) if k != 0 => Ok(named(name, k)),
+                _ => Err(format!("invalid grid line `{}`", p.trim())),
+            }
+        }
         _ => Err(format!("invalid grid line `{}`", p.trim())),
     }
 }
 
-fn track_list(s: &str, out: &mut Vec<TrackSize>) -> Result<(), String> {
+/// A line name: an identifier that is no keyword.
+fn is_name(t: &str) -> bool {
+    t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '-') && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') && !matches!(t, "auto" | "span")
+}
+
+fn named(name: &str, nth: i16) -> GridLine {
+    GridLine::Named { name: name_hash(name), start: name_hash(&format!("{name}-start")), end: name_hash(&format!("{name}-end")), nth }
+}
+
+/// The tracks of `s` into `out`; `top`: not inside a repeat (names and
+/// an automatic repeat are kept only there).
+fn track_list(s: &str, out: &mut TrackList, top: bool) -> Result<(), String> {
     for tok in tokens(s)? {
-        if tok.starts_with('[') {
-            continue; // line names are ignored
+        if let Some(names) = tok.strip_prefix('[') {
+            if top && out.auto.as_ref().is_none_or(|a| a.at != out.tracks.len()) {
+                for n in names.trim_end_matches(']').split_whitespace() {
+                    out.names.push((name_hash(n), out.tracks.len()));
+                }
+            }
+            continue;
         }
         let Some(args) = call(tok, "repeat")? else {
-            out.push(track(tok)?);
+            out.tracks.push(track(tok)?);
             continue;
         };
         let (n, list) = args.split_once(',').ok_or_else(|| format!("missing `,` in `{tok}`"))?;
         let n = n.trim();
-        let count: usize = n.parse().map_err(|_| {
-            format!("repeat count must be a positive integer, got `{n}` (auto-fill / auto-fit are not supported)")
-        })?;
-        let mut one = Vec::new();
-        track_list(list, &mut one)?;
-        if count == 0 || one.is_empty() {
+        let mut one = TrackList::default();
+        track_list(list, &mut one, false)?;
+        if one.tracks.is_empty() {
             return Err(format!("empty repeat in `{tok}`"));
         }
-        if out.len() + count * one.len() > MAX_TRACKS {
+        if n == "auto-fill" || n == "auto-fit" {
+            if !top || out.auto.is_some() {
+                return Err(format!("one repeat(auto-fill | auto-fit, ...) per track list: `{s}`"));
+            }
+            out.auto = Some(AutoRepeat { at: out.tracks.len(), fit: n == "auto-fit", tracks: one.tracks });
+            continue;
+        }
+        let count: usize = n.parse().map_err(|_| format!("repeat count must be a positive integer, auto-fill or auto-fit, got `{n}`"))?;
+        if count == 0 {
+            return Err(format!("empty repeat in `{tok}`"));
+        }
+        if out.tracks.len() + count * one.tracks.len() > MAX_TRACKS {
             return Err(format!("more than {MAX_TRACKS} tracks"));
         }
         for _ in 0..count {
-            out.extend(one.iter().cloned());
+            out.tracks.extend(one.tracks.iter().cloned());
         }
     }
     Ok(())
@@ -124,6 +227,12 @@ fn call<'a>(t: &'a str, name: &str) -> Result<Option<&'a str>, String> {
 }
 
 fn track(t: &str) -> Result<TrackSize, String> {
+    if let Some(arg) = call(t, "fit-content")? {
+        return match breadth(arg.trim())? {
+            l @ (TrackSize::Px(_) | TrackSize::Percent(_)) => Ok(TrackSize::FitContent(Box::new(l))),
+            _ => Err(format!("fit-content() takes a length or a percentage: `{t}`")),
+        };
+    }
     let Some(args) = call(t, "minmax")? else { return breadth(t) };
     let (a, b) = args.split_once(',').ok_or_else(|| format!("minmax() needs two values: `{t}`"))?;
     let (min, max) = (breadth(a.trim())?, breadth(b.trim())?);
