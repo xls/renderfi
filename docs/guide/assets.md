@@ -311,7 +311,7 @@ Load such markup as a **document** into a container node, with a **policy**. The
 
 - it draws and takes clicks only inside the container's box, whatever its styles say;
 - only built-in elements are built, plus the ones the policy lists; no data bindings but the listed paths;
-- its files come only from where the origin policy allows: its own origin, over https, never from local files, this computer or the local network;
+- its files come only from where it came from (its own origin, its own folder or its own bundle; text without a base loads nothing), plus what the origin policy allows; with the origin policy over https only, and never from this computer or the local network;
 - only the listed actions reach the app; the others are dropped and logged;
 - nodes, depth, includes, CSS size and image sizes have limits, checked while parsing and decoding;
 - its CSS styles only its own nodes, and `ui.find` never returns one of its nodes.

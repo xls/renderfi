@@ -490,7 +490,7 @@ fn blend_state(lcd: bool) -> VkPipelineColorBlendAttachmentState {
     }
 }
 
-const _: () = assert!(size_of::<Clip>() == 112, "the clip table layout in shaders/ui.vert");
+const _: () = assert!(size_of::<Clip>() == 128, "the clip table layout in shaders/ui.vert");
 
 impl Drop for VulkanDevice {
     fn drop(&mut self) {

@@ -276,7 +276,9 @@ impl Ui {
     /// [`Ui::set_clipboard_keys`] off: this is an explicit call).
     pub fn edit_command(&mut self, cmd: EditCommand) -> Vec<Action> {
         if self.input.edit.is_some() {
-            return self.field_command(cmd);
+            let mut out = self.field_command(cmd);
+            self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
+            return out;
         }
         if let Some(f) = self.input.focused.filter(|&f| self.is_native(f)) {
             return self.native_command(f, cmd);
@@ -334,7 +336,9 @@ impl Ui {
             return Vec::new();
         }
         if self.input.edit.is_some() {
-            return self.paste_field(text, html);
+            let mut out = self.paste_field(text, html);
+            self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
+            return out;
         }
         let text = match (text, html) {
             (Some(t), _) => t.to_string(),

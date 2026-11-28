@@ -26,7 +26,7 @@ fn frame(ui: &mut Ui) -> DisplayList {
 
 /// The 3D pushes of a list: (matrix, flatten, backface_hidden, animating).
 fn pushes(list: &DisplayList) -> Vec<(Matrix3d, bool, bool, bool)> {
-    list.cmds.iter().filter_map(|c| if let Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } = c { Some((*matrix, *flatten, *backface_hidden, *animating)) } else { None }).collect()
+    list.cmds.iter().filter_map(|c| if let Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, .. } = c { Some((*matrix, *flatten, *backface_hidden, *animating)) } else { None }).collect()
 }
 
 /// The solid colours of the rectangles of a list, in paint order.
@@ -321,4 +321,72 @@ fn transforms_in_3d_animate() {
     assert_eq!(list(&ui, turn).0[0], TransformFn::Rotate3d { x: 0.0, y: 1.0, z: 0.0, degrees: 180.0 });
     assert_eq!(ui.layout(scene).unwrap().style.paint.transform.as_ref().unwrap().perspective, 600.0);
     assert!(!ui.layout(turn).unwrap().transform_animating);
+}
+
+/// The cuts of the 3D pushes of a list, with the lists inside it.
+fn cuts(list: &DisplayList) -> Vec<fx::Cut> {
+    list.flatten().cmds.iter().filter_map(|c| if let Cmd::PushTransform3d { cut: Some(cut), .. } = c { Some(**cut) } else { None }).collect()
+}
+
+#[test]
+fn children_that_cross_are_drawn_in_parts_and_the_nearest_is_hit() {
+    let (red, blue) = (0xFFFF_0000, 0xFF00_00FF);
+    // the two faces turn around the same line, one to each side: left of
+    // the line the red one is nearer to the eye, right of it the blue one
+    let crossing = ".scene { perspective: 600px } .cube { transform-style: preserve-3d } .front { transform: rotateY(40deg) } .back { transform: rotateY(-40deg) }";
+    for tilt in ["", ".cube { transform: rotateX(30deg) }"] {
+        let mut ui = ui_with(&format!("{crossing} {tilt}"), CUBE);
+        let list = frame(&mut ui);
+        // one face is whole; the other one is there twice, each time
+        // inside a push with one line, and the two lines are opposite
+        let found = cuts(&list);
+        assert_eq!(found.len(), 2, "{tilt}");
+        assert_eq!(found[0][0], found[1][0].map(|v| -v));
+        assert!(found[0][0] != fx::NO_CUT && found.iter().all(|c| c[1..].iter().all(|l| *l == fx::NO_CUT)));
+        let faces: Vec<u32> = colors(&list.flatten()).into_iter().filter(|c| *c == red || *c == blue).collect();
+        assert!(faces == [red, blue, red] || faces == [blue, red, blue], "{faces:x?}");
+        // a part has no transform of its own, and it is not flattened
+        assert!(list.flatten().cmds.iter().all(|c| !matches!(c, Cmd::PushTransform3d { cut: Some(_), matrix, flatten, .. } if *matrix != fx::IDENTITY3D || *flatten)));
+        // the picture and the pointer agree, right up to the line (x = 200)
+        let picture = ui.render(400, 300, 1.0);
+        for (x, color, id) in [(165, red, "front"), (196, red, "front"), (204, blue, "back"), (235, blue, "back")] {
+            assert_eq!(picture.pixel(x, 150), color, "{tilt}: pixel {x}");
+            assert_eq!(ui.hit_test(x as f32 + 0.5, 150.0), ui.find(id), "{tilt}: the pointer at {x}");
+        }
+    }
+}
+
+#[test]
+fn the_order_of_a_3d_space_is_kept_while_its_planes_stay() {
+    let crossing = ".scene { perspective: 600px } .cube { transform-style: preserve-3d } .front { transform: rotateY(40deg) } .back { transform: rotateY(-40deg) }";
+    let mut ui = ui_with(crossing, CUBE);
+    let first = frame(&mut ui);
+    let kept = |ui: &Ui| ui.frame.space_orders.borrow().iter().map(|k| k.2.clone()).collect::<Vec<_>>();
+    let before = kept(&ui);
+    assert_eq!(before.len(), 1, "one 3D space");
+    assert!(before[0].crossing && before[0].parts.is_some());
+    // a new list for another reason, and hit tests: the same order is used
+    let scene = ui.find("scene").unwrap();
+    ui.set_style(scene, "width: 400; height: 300; background-color: #eeeeee; align-items: center; justify-content: center").unwrap();
+    let second = frame(&mut ui);
+    assert_ne!(first, second);
+    assert_eq!(cuts(&first), cuts(&second));
+    ui.hit_test(170.0, 150.0);
+    ui.hit_test(230.0, 150.0);
+    let after = kept(&ui);
+    assert!(after.len() == 1 && std::sync::Arc::ptr_eq(&before[0], &after[0]), "not sorted again");
+    // a face moves: sorted again
+    let front = ui.find("front").unwrap();
+    ui.set_style(front, "position: absolute; left: 0; top: 0; width: 100; height: 100; background-color: #ff0000; transform: rotateY(50deg)").unwrap();
+    frame(&mut ui);
+    let moved = kept(&ui);
+    assert!(moved.len() == 1 && !std::sync::Arc::ptr_eq(&before[0], &moved[0]));
+
+    // faces that do not cross: no part, the old order (the back face first)
+    let mut ui = ui_with(&format!("{CUBE_CSS} .cube {{ transform: rotateY(20deg) }}"), CUBE);
+    let list = frame(&mut ui);
+    assert!(cuts(&list).is_empty());
+    let order = kept(&ui);
+    assert!(order.len() == 1 && !order[0].crossing && order[0].parts.is_none());
+    assert_eq!(order[0].order, [1, 2, 0], "back, flat, front");
 }

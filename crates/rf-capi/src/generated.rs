@@ -471,7 +471,7 @@ pub struct RfChildPlacement {
 
 /// How the placed children of a native widget are drawn together (RfChildSpace.flags).
 pub type RfChildSpaceFlags = u32;
-/// The children are in one 3D space, like the children of a transform-style: preserve-3d node: painted from back to front by the depth of the middle of each box, and the front one gets the pointer. Planes that cross are not split.
+/// The children are in one 3D space, like the children of a transform-style: preserve-3d node: painted from back to front by the depth of the middle of each box. Children whose planes cross are drawn in parts, so each one is in front where it is nearer to the eye. The child that is nearest to the eye under the pointer gets it.
 pub const RF_CHILD_SPACE_SHARED_BIT: RfChildSpaceFlags = 1;
 /// A child that shows its back is not drawn and not hit.
 pub const RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT: RfChildSpaceFlags = 2;

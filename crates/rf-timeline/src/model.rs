@@ -495,7 +495,7 @@ impl Property {
                 let mut h = if out { k.handle_out } else { k.handle_in };
                 // a handle never reaches past the other key, so time never goes back
                 for dt in &mut h.dt {
-                    *dt = if out { dt.clamp(0.0, span) } else { dt.clamp(span, 0.0) };
+                    *dt = if out { dt.min(span).max(0.0) } else { dt.max(span).min(0.0) };
                 }
                 h
             }
@@ -1031,7 +1031,8 @@ impl Timeline {
 
     /// `frame` as a whole frame inside the timeline.
     pub fn clamp(&self, frame: f64) -> f64 {
-        frame.round().clamp(self.start, self.end)
+        // (not clamp: an app can set an end before the start; the start wins)
+        frame.round().min(self.end).max(self.start)
     }
 
     /// Move the playhead to a whole frame inside the timeline. True if it moved.
