@@ -602,7 +602,7 @@ The items have the language keys `rf.edit.undo`, `rf.edit.redo`, `rf.edit.cut`, 
 
 ### Selecting text
 
-As in a browser, the user can select plain text with the mouse and copy it (Ctrl+C or Cmd+C, or the edit menu): labels, values, messages, the text in panels and dialogs. The mouse shows the text cursor over it. Widget chrome is left out, the way browsers leave out the text of buttons and controls: these types have `user-select: none` as a type default (`rf_widgets::tree::NO_TEXT_SELECT`):
+Text selection is opt-in: plain text can be selected with the mouse and copied (Ctrl+C or Cmd+C, or the edit menu) where a stylesheet allows it with `user-select: text` (or `all`, `contain`) on the text or a node above it, for example `.log, .details { user-select: text }`. Without it nothing is selected. With the HTML preset, `:root` has `user-select: text`, so a ported page selects as in a browser. The mouse shows the text cursor over it. Widget chrome is left out, the way browsers leave out the text of buttons and controls: these types have `user-select: none` as a type default (`rf_widgets::tree::NO_TEXT_SELECT`):
 
 - buttons: `button`, `dialog-button`, `toast-action`, `search-clear`, `password-toggle`, `crumb`, `crumb-more`, `carousel-arrow`, `carousel-dots`;
 - controls with their labels: `select`, `checkbox`, `toggle`, `radio`, `segmented`, `slider`, `number-field` (unless `readonly`), `color-picker`, `time-picker`;
@@ -611,7 +611,7 @@ As in a browser, the user can select plain text with the mouse and copy it (Ctrl
 - rows that a press selects: `tree-row`, `tree-columns`;
 - the calendar: `calendar-day`, `calendar-nav`, `calendar-today`.
 
-A stylesheet can turn it back on (`button { user-select: text }`) or off for more (`.toolbar-label { user-select: none }`). Widgets that paint in code (the data grid, the code editor, the node graph, the 3D views) keep their own behavior. A press that starts a drag never selects: a node with `on-drag` (a slider, a dock tab, the node graph, the timeline's keys) or `draggable`, and a `scroll-drag: mouse` container (a carousel). Text fields always have their own selection. The property grid shows a read-only number as a `readonly` number-field and a read-only text as a `readonly` input, so their values can be selected and copied; other read-only editors (a checkbox, a select, a color) are disabled.
+A stylesheet can turn it on for these too (`button { user-select: text }`), or off again inside a selectable part (`.toolbar-label { user-select: none }`). Widgets that paint in code (the data grid, the code editor, the node graph, the 3D views) keep their own behavior. A press that starts a drag never selects: a node with `on-drag` (a slider, a dock tab, the node graph, the timeline's keys) or `draggable`, and a `scroll-drag: mouse` container (a carousel). Text fields always have their own selection. The property grid shows a read-only number as a `readonly` number-field and a read-only text as a `readonly` input, so their values can be selected and copied; other read-only editors (a checkbox, a select, a color) are disabled.
 
 ## time-ruler
 
