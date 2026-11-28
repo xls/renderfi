@@ -102,6 +102,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_BLESS` | `1` or `0` | 0 | none | Tests write their golden files new and do not compare. Look at the difference before you commit. |
 | `RF_CASES` | a number | set by each test | none | How many random cases the random tests run. |
 | `RF_DUMP` | `1` or `0` | 0 | none | The modeler example of renderfi prints its node tree. |
+| `RF_FUZZ_DUMP` | `1` or `0` | 0 | none | The document fuzz test of renderfi prints the document of each case. |
 | `RF_GPU_KEEP` | `1` or `0` | 0 | none | The GPU tests keep their pictures, also when they pass. |
 | `RF_GUIDE_SYNC` | `1` or `0` | 0 | none | The guide tests write the code blocks of the guide pages new from the examples (and this page's tables from the variable table). |
 | `RF_INTERACT_ALLOCS` | `1` or `0` | 0 | none | The interaction benchmark of renderfi prints the allocations per frame of each part of the frame. |

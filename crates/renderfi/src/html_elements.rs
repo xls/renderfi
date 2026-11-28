@@ -292,6 +292,12 @@ impl Ui {
                 set(self, "focusable", Value::Bool(n >= 0))
             }
             (_, "autofocus") => {
+                if self.document_being_built().is_some() {
+                    // a sandboxed document cannot take the keyboard: what
+                    // the user types next would go into the document
+                    self.frame.warn("autofocus: left out in a document that is not trusted (the user gives it the focus)".to_string());
+                    return Some(Ok(()));
+                }
                 if let Some(h) = self.html.as_mut() {
                     h.autofocus = Some(node);
                 }
@@ -371,6 +377,16 @@ impl Ui {
     /// made as nodes.
     pub(crate) fn inline_svg(&mut self, doc: &Arc<Document>, i: usize, node: NodeId, errors: &mut Vec<Diagnostic>) {
         let source = svg_source(doc, i);
+        if self.document_being_built().is_some() {
+            // a sandboxed document: the picture counts for its limits
+            match self.document_svg(&source) {
+                Ok(name) => {
+                    let _ = self.ctx.set(node, atoms::SRC, name.as_str());
+                }
+                Err(e) => errors.push(Diagnostic { pos: doc.nodes[i].pos, message: format!("<svg>: {e}") }),
+            }
+            return;
+        }
         let name = format!("inline-svg:{:x}", node.0);
         match self.add_svg(&name, &source) {
             Ok(()) => {

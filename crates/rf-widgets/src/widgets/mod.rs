@@ -882,6 +882,24 @@ impl Widgets {
     /// the actions for the app: the ones no widget took, and the widgets'
     /// own (value changes, chosen menu items).
     pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        let mut out = self.input_unfiltered(ui, event);
+        // the actions the widgets made for nodes of a sandboxed document
+        // (a checkbox's `on-change`) go through the document's allowlist,
+        // like the actions the core makes
+        ui.filter_document_actions(&mut out);
+        self.clean_out(ui);
+        out
+    }
+
+    /// Drop from the waiting actions what a sandboxed document may not
+    /// send (nothing to do, and no cost, while no document is loaded).
+    fn clean_out(&mut self, ui: &mut Ui) {
+        if !self.out.is_empty() {
+            ui.filter_document_actions(&mut self.out);
+        }
+    }
+
+    fn input_unfiltered(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
         rf_trace::zone!("widgets.input");
         // (the watch in the UI lets the events of this call pass)
         let outer = self.link.inside.swap(true, Ordering::Relaxed);
@@ -1059,6 +1077,7 @@ impl Widgets {
         }
         let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle_inside(ui, a)).collect();
         rest.append(&mut self.out);
+        ui.filter_document_actions(&mut rest); // (see `input`)
         rest
     }
 
@@ -1138,6 +1157,7 @@ impl Widgets {
             _ => self.composite_action(ui, a),
         };
         debug_assert!(r.is_ok(), "widget action {}/{}: {r:?}", a.name, a.event);
+        self.clean_out(ui); // (see `input`)
         true
     }
 
@@ -1260,7 +1280,9 @@ impl Widgets {
                 self.handle_inside(ui, &a);
             }
         }
-        self.frame_inside(ui)
+        let changed = self.frame_inside(ui);
+        self.clean_out(ui); // (see `input`)
+        changed
     }
 
     fn frame_inside(&mut self, ui: &mut Ui) -> bool {
@@ -1505,6 +1527,9 @@ impl Widgets {
         // a widget of a sandboxed document keeps its popup inside the
         // document's container, unless the policy lets popups out
         let node = ui.add(Some(ui.document_popup_scope(owner).or(ui.modal_scope()).unwrap_or(root)), "popup", "")?;
+        // a popup that the policy lets out of the container is still the
+        // document's: its actions go through the document's allowlist
+        ui.adopt_into_document(node, owner);
         ui.set(node, atoms::CLASS, class)?;
         ui.set(node, atoms::ROLE, role)?;
         // a first guess; `place_popup` fixes it once the size is known

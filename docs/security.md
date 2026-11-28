@@ -9,7 +9,7 @@ Short answer:
 - Markup from anywhere else should be loaded as a **document** with a **policy** (`Ui::load_document`, C: `rfLoadDocument`). It then runs in a sandbox. The rest of this page says what the sandbox stops and what it does not.
 - renderfi has **no script language**. Injected markup cannot run code. What it can do is draw, ask for files, and send actions to the app. Those three are what the sandbox controls.
 
-Contents: [the threat model](#the-threat-model), [what the review found](#what-the-review-found), [the sandbox](#the-sandbox-documents-with-a-policy), [policy reference](#policy-reference), [signed bundles](#signed-bundles), [the inspection protocol](#the-inspection-protocol), [what to do in your app](#what-to-do-in-your-app), [what is left](#what-is-left).
+Contents: [the threat model](#the-threat-model), [what the review found](#what-the-review-found), [what the bug hunt found](#what-the-bug-hunt-found), [the sandbox](#the-sandbox-documents-with-a-policy), [policy reference](#policy-reference), [signed bundles](#signed-bundles), [the inspection protocol](#the-inspection-protocol), [what to do in your app](#what-to-do-in-your-app), [what is left](#what-is-left).
 
 ## The threat model
 
@@ -60,6 +60,35 @@ Things the review checked and found in order:
 - The language server config: the workspace file cannot set `command` or `args` (now also not `env`).
 - **No untrusted byte reaches C code.** The C rasterizer (fatmap) gets only our display lists: paths, paints and decoded pixels. Images, fonts and SVG are parsed by Rust code in this repository. No system codec is used. Two things to know: libcurl (and its TLS library) parses network bytes for HTTPS on Linux, and the macOS clipboard uses AppKit to convert a pasted TIFF.
 
+## What the bug hunt found
+
+A second pass (`docs/reviews/2026-11-28-bug-hunt.md`) attacked the sandbox itself. Each row was a real hole, is closed, and has a test that used it.
+The tests are in `renderfi/tests/bughunt_sandbox.rs` unless the row names another file.
+
+| Finding | Severity | Fix | Test |
+|---|---|---|---|
+| **A document sent any action to the app, with no click.** `on-error` and `on-load` of an `<include>` or a `<link>` at the top of a document were sent with the container as their node. The container is a node of the app, so the allowlist let them pass. | High | The allowlist is asked for the document that the markup belongs to, where the action is made, whatever its node is. | `an_include_cannot_send_an_action_that_is_not_on_the_list`, `an_include_of_a_bundle_cannot_send_an_action_either`, `a_stylesheet_link_cannot_send_an_action_that_is_not_on_the_list`, `include_and_link_actions_follow_the_allowlist` |
+| **Pasted text sent the field's `on-change` past the allowlist.** `Ui::paste`, `insert_text`, `edit_command` and `set_field_html` returned their actions without the filter. | High | Every function of the UI that returns actions filters them. | `pasted_text_and_edit_commands_follow_the_allowlist` |
+| **Widgets sent a document's actions past the allowlist.** A widget library makes actions from the handler attributes of nodes (`on-change` of a checkbox) and gives them to the app itself. For a widget type on the policy's `elements` list, the name came from the document and nobody checked it. | High | `Ui::filter_document_actions`; rf-widgets calls it for everything it hands out. | `rf-widgets/tests/sandbox_actions.rs` |
+| **`position: fixed` left the container.** A fixed node is placed against the window, above the page and past every clip. A document could draw over the whole app and take its clicks. (The document fuzzer found the hit, seed 7063234.) | High | A fixed node inside a document is placed like an absolute one: inside the container. | `a_fixed_node_of_a_document_stays_inside_its_container` |
+| **Text without an address loaded any URL** under `DocumentPolicy::untrusted()`, also from this computer and the local network. The rule "no base, no files" was only in the code for policies with `origins`. | High | The file rules do not depend on `origins` any more (see [threat 3](#the-sandbox-documents-with-a-policy)). | `text_without_a_base_loads_no_files_under_the_untrusted_policy`, `a_text_document_asks_no_server_for_anything`, `a_local_document_without_an_origin_policy_stays_in_its_folder_and_off_the_network`, `renderfi/src/sandbox.rs` `the_file_rules_of_a_document` |
+| **A document read the bundle of another document** with `rfdoc1://b/file`: the number counted up. | High | Only the document that came from a bundle reads it, whatever the URL says. The scheme has a random number now. | `a_document_cannot_read_the_bundle_of_another_document`, `a_claimed_bundle_address_opens_no_bundle` |
+| **CSS could still test attribute values.** Only `[a=b]` in the outer part of a selector was dropped. `[a^=b]`, `[a=b i]` and every form inside `:not()`, `:is()`, `:where()`, `:has()` passed. The prefix form reads a value one character at a time. | Medium | The whole selector is walked; every form that reads a value is dropped. The length limit counts the parts inside the functions too. | `all_value_selectors_are_dropped_without_the_policy_flag`, `value_selectors_follow_the_policy_flag`, `the_selector_limit_counts_the_parts_inside_functions` |
+| **`@property` of a document changed the app.** A registered custom property holds for every node, so a document could switch off the inheritance of a variable the app uses. | Medium | `@property` and `@font-face` of a document are dropped. | `a_document_registers_no_properties_and_loads_no_fonts` |
+| **An SVG multiplied memory and time.** `<use>` of an embedded image decoded the image again for each copy (1.3 KB of text took 127 MiB; 6400 GB were possible). `var()` multiplied text without a limit (2 KB never ended). `<use>` of an `<image>` with SVG text inside parsed the text again for each copy. SVG text written inside a document's markup counted for no limit of the document. | High | Each image file inside an SVG is decoded once and shared. All of them together may have 16 million pixels. `var()` has a limit for lookups (1024) and for the text it makes (64 KiB). One picture parses at most 8 MiB of SVG text inside images. SVG files and SVG text of a document count for its `image_pixels` and `decoded_bytes`. | `rf-render/tests/bughunt_svg_images.rs`, `rf-render/tests/svg_image_limits.rs`, `rf-svg/tests/bughunt_svg.rs` `var_cannot_multiply_text_without_end`, `rf-svg/tests/limits_nested.rs`, `svg_text_inside_a_document_counts_for_its_limits` |
+| **The pixel limit for pictures inside an SVG did not hold.** `rf_image::with_pixel_limit` inside another call put the limit back to the largest value. The image registry makes such a call for every decode, so the limit that the SVG code set around it was lost. | High | A call inside another call can only make the limit lower. | `rf-render/tests/svg_image_limits.rs` `the_images_of_one_svg_share_a_pixel_limit` |
+| **A document took images away from the app.** The list of failed image URLs was one list for the app and all documents. An image that a document's own limit refused stayed broken for the app. | Medium | Failures are kept per document, and the list has a size limit. | `an_image_refused_for_a_document_still_loads_for_the_app` |
+| **`rf_inspect::list` deleted a file that an endpoint file named.** The path was text from the file, and the folder was not checked. In `/tmp` another local user can make the folder first. | Medium (local) | See [the inspection protocol](#the-inspection-protocol). | `rf-inspect/tests/bughunt_inspect.rs` |
+
+Closed from reading, without a test of their own:
+
+- `autofocus` (HTML preset) in a document took the keyboard focus when the document loaded. It is left out now, with a warning.
+- A popup that the policy lets out of the container (`popups`) was no longer the document's for the allowlist. Popups are kept on the document's list now (`Ui::adopt_into_document`; rf-widgets does it). Test: `a_popup_outside_the_container_is_still_the_documents`.
+- `@name` actions (for the component around a node) were routed before the filter. With a component of the app as the container, a document could send the component's actions. Only a component inside the same document takes a document's `@name` now.
+- Actions that waited for `take_actions` when their document was unloaded passed, because their nodes were gone. Waiting actions of a document are checked when they are queued and again before the document's nodes go.
+- A client of the inspection socket could queue lines without a count limit before it showed the token. At most 16 lines now.
+- The app side of the inspection folder set the permissions of an existing folder before it looked for a link.
+
 ## The sandbox: documents with a policy
 
 ```text
@@ -72,29 +101,40 @@ Trusted markup pays nothing for the sandbox: every check starts with a test that
 
 What the sandbox does about each threat:
 
-**1. Fake UI: contained drawing.** The container clips, whatever the styles say (the app's or the document's). The document cannot draw or take the pointer outside the container's box: not with `position: absolute`, negative offsets, huge sizes, transforms or shadows. Popups of widgets inside the document (menus, lists) are made inside the container too, unless the policy sets `popups`. A document cannot set `modal` (it would make the app around it inert), not as an attribute and not from CSS. With `badge`, a frame and a label are drawn over the document: the document cannot hide them, because they are drawn after it.
+**1. Fake UI: contained drawing.** The container clips, whatever the styles say (the app's or the document's). The document cannot draw or take the pointer outside the container's box: not with `position: absolute` or `fixed` (a fixed node of a document is placed like an absolute one), negative offsets, huge sizes, transforms or shadows. Popups of widgets inside the document (menus, lists) are made inside the container too, unless the policy sets `popups`. A document cannot set `modal` (it would make the app around it inert), not as an attribute and not from CSS. It cannot take the keyboard focus by itself either (`autofocus` is left out): the user gives it the focus with a click or the Tab key. With `badge`, a frame and a label are drawn over the document: the document cannot hide them, because they are drawn after it.
 
 The sandbox cannot stop a document from drawing a fake login **inside its own box**. Give remote content a box that does not look like the app's own dialogs, and use the badge.
 
 **2. Actions: an allowlist.** Only action names on the policy's list reach the app, and only when the payload is of the listed kind. All others are dropped. Each dropped action is in `ui.take_blocked_actions()`, in the warnings, and visible to tools (`Renderfi.getBlockedActions`). Actions of the app's own nodes are never filtered.
+The rule holds for every way an action is made: a click, a key, a drop, hover, `on-load` and `on-error` of includes, stylesheet links and images, text that is pasted or comes from an input method, edit commands, and the actions a widget makes for a node of the document. Every function of the UI that returns actions filters them (`input`, `take_actions`, `activate`, `paste`, `insert_text`, `edit_command`, `set_field_html`).
+Code outside the core that makes actions from handler attributes itself must call `ui.filter_document_actions(&mut actions)` before it hands them to the app. rf-widgets does. A widget that makes a popup outside the container calls `ui.adopt_into_document(popup, owner)`, so the popup stays the document's.
 `ui.find(id)`, `ui.find_by_class` and `ui.select` never return a node of a document, so a document cannot pass one of its nodes off as the app's node of the same id. Use `ui.find_in_document(container, id)` or `ui.select_in(Some(container), ...)` to look inside.
 
-**3. Files: the origin policy.** Optional, off unless the policy sets `origins`. Without it the rule of all remote markup holds: a remote file loads only from its own origin, redirects included. With it:
+**3. Files: a document stays where it came from.** These rules hold for every document, with any policy, and for every way a document names a file (`<include>`, `<link>`, `@import`, `<image>`, `<svg>`, placeholders) and every redirect:
+
+- markup text without a base loads no files at all;
+- a document from a local asset path loads only files below its own folder, and nothing from the network;
+- a remote document loads only from its own origin, and no local files;
+- a bundle document reads only its own bundle, and only that document reads the bundle.
+
+The **origin policy** (`origins`, optional) opens more, and adds checks:
 
 - only the listed URL schemes load (default: `https` only);
-- only the document's own origin and the listed origins load; `<include>` takes markup from the document's own origin only, unless `cross_origin_includes` is set;
-- hosts on this computer or the local network are refused (`localhost`, `127.x`, `10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, IPv6 local ranges, `.local` names, numbers in odd spellings like `0x7f.1`), unless `private_hosts` is set. The address a name leads to is checked again when the connection is made, so a public name that points to a private address is caught too, and so is a redirect;
-- a remote document cannot load local files at all; a document from a local asset path loads only files below its own folder; markup text without a base loads no files.
+- the listed origins load too, also for a local document; `<include>` takes markup from the document's own origin only, unless `cross_origin_includes` is set;
+- hosts on this computer or the local network are refused (`localhost`, `127.x`, `10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, IPv6 local ranges, `.local` names, numbers in odd spellings like `0x7f.1`), unless `private_hosts` is set. The address a name leads to is checked again when the connection is made, so a public name that points to a private address is caught too, and so is a redirect.
 
-**4. Data out through CSS.** Two things are closed. Rules with `[attr=value]` selectors are dropped unless the policy sets `attribute_selectors`, so CSS cannot react to values. And the document's rules cannot see the app's nodes at all: selector matching ends at the container. What is left: a document can load different URLs **from its own allowed origins** for `:hover`, `:checked` and the like, once background images exist. So its own server can learn what the user does inside the document. That is the same as on the web.
+Nothing else loads files for a document: `url()` in its CSS names only pictures the app registered, `@font-face` is dropped, and an SVG shows only pictures that are inside its own text (`data:` URLs).
+
+**4. Data out through CSS.** Two things are closed. Rules with a selector that reads the value of an attribute are dropped unless the policy sets `attribute_selectors`, so CSS cannot react to values. That is every form: `[a=b]`, `[a^=b]`, `[a$=b]`, `[a*=b]`, `[a~=b]`, `[a|=b]`, with or without the `i` flag, also inside `:not()`, `:is()`, `:where()`, `:has()` and `:nth-child(... of S)`. `[a]` alone (is it set?) stays. And the document's rules cannot see the app's nodes at all: selector matching ends at the container. What is left: a document can load different URLs **from its own allowed origins** for `:hover`, `:checked` and the like, once background images exist. So its own server can learn what the user does inside the document. That is the same as on the web.
 
 **5. Native widgets: an allowlist.** Only built-in elements are built (`box`, `text`, `image`, `svg`, `input`, `textarea`, `span`, `b`, `i`, `code`, `repeat`, `include`, `canvas`, `splitter`). Other element types (native widgets, components) need to be on the policy's `elements` list. A document cannot define components. Data bindings (`{path}`) work only for paths on the policy's `data` list.
 
 **6. Stopping the app: limits.** Nodes, depth, includes, include depth, markup bytes, CSS bytes, selector length, image pixels and decoded bytes are limited (see the table below). The parser and the decoders check the limits while they work and stop there; nothing is built first and measured after.
+SVG has limits of its own, for every SVG (also the app's): 200000 elements, 100000 shapes, 2 million path commands, 16 million pixels for all the pictures inside one SVG together (each file is decoded once, however often `<use>` shows it), 8 MiB of SVG text inside `<image>` elements, 1024 `var()` lookups and 64 KiB of text for one value. For a document, an SVG file and SVG text inside the markup count for `image_pixels` and `decoded_bytes` like an image.
 
 **7. Scripts.** There are none. When a script host is added it must take its rights from the policy: `policy.capabilities` and `ui.document_capabilities(node)`. See [scripting.md](scripting.md).
 
-**Style isolation.** The document's CSS styles only the document's nodes. It uses the scope scheme of components: the container is the host of the document's nodes, the document's sheets have the document's scope number, and `:host` and `::part()` rules are dropped (they would reach the container). The app's CSS styles the document only when the policy sets `app_styles`. Inherited values (font, color, CSS variables) always come in from the container. `@keyframes` of a document never replace the app's keyframes of the same name.
+**Style isolation.** The document's CSS styles only the document's nodes. It uses the scope scheme of components: the container is the host of the document's nodes, the document's sheets have the document's scope number, and `:host` and `::part()` rules are dropped (they would reach the container). The app's CSS styles the document only when the policy sets `app_styles`. Inherited values (font, color, CSS variables) always come in from the container. `@keyframes` of a document never replace the app's keyframes of the same name. `@property` and `@font-face` of a document are dropped: both would change the whole app.
 
 ## Policy reference
 
@@ -105,11 +145,11 @@ The sandbox cannot stop a document from drawing a fake login **inside its own bo
 | `elements` (`elements`) | none | Element types allowed besides the built-in ones. |
 | `actions` (`actions`) | none | Action names that reach the app, each with a payload kind: `None`, `Text(max bytes)`, `Number`, `Any`. A name ending in `*` allows every name with that start. In C: `name`, `name:text`, `name:number`, `name:any`. |
 | `data` (`dataPaths`) | none | Data paths the document may bind to. |
-| `origins` (`RF_DOCUMENT_ORIGIN_POLICY_BIT`) | off | The origin policy, see below. |
+| `origins` (`RF_DOCUMENT_ORIGIN_POLICY_BIT`) | off | The origin policy, see below. Off: the document loads only from where it came from (its origin, its folder, its bundle; text without a base loads nothing). |
 | `popups` (`RF_DOCUMENT_POPUPS_BIT`) | false | Popups may leave the container. |
 | `badge` (`badge`) | none | A frame and this label over the document. |
 | `app_styles` (`RF_DOCUMENT_APP_STYLES_BIT`) | false | The app's stylesheets style the document too. |
-| `attribute_selectors` (`RF_DOCUMENT_ATTRIBUTE_SELECTORS_BIT`) | false | `[attr=value]` selectors work. |
+| `attribute_selectors` (`RF_DOCUMENT_ATTRIBUTE_SELECTORS_BIT`) | false | Selectors that read the value of an attribute work (`[attr=value]`, `[attr^=value]`, ...). |
 | `signer` (`pSignerKey`) | none | A bundle must be signed with this key. |
 | `capabilities` (`capabilities`) | none | For script hosts. |
 | `limits` | see below | |
@@ -133,10 +173,10 @@ The sandbox cannot stop a document from drawing a fake login **inside its own bo
 | `includes` | 16 | before an include is loaded |
 | `include_depth` | 4 | before an include is loaded |
 | `stylesheet_bytes` | 256 KiB | by the parser (`<style>`), and when a linked file arrives |
-| `selector_parts` | 8 | when a sheet is taken; longer rules are dropped |
-| `image_pixels` | 16 million | by the image decoder, before it takes memory |
-| `decoded_bytes` | 256 MiB | before an image is decoded, for all images of the document |
-| `fonts` | 0 | documents cannot load fonts (there is no `@font-face`) |
+| `selector_parts` | 8 | when a sheet is taken; longer rules are dropped. The parts inside `:is()`, `:not()`, `:where()`, `:has()` count too |
+| `image_pixels` | 16 million | by the image decoder, before it takes memory. For an SVG: all the pictures inside it together |
+| `decoded_bytes` | 256 MiB | before an image is decoded, for all images of the document. An SVG counts with its paths and the pixels inside it |
+| `fonts` | 0 | documents cannot load fonts (`@font-face` in a document's CSS is dropped) |
 
 Nesting limits. They hold for all text, not only for documents, and no policy changes them. The parsers call themselves once per level, so text from outside must not choose the depth.
 
@@ -164,6 +204,8 @@ Functions:
 | `ui.document_of(node)` | `rfGetDocument` | The container of the document a node is in. |
 | `ui.find_in_document(container, id)`, `ui.select_in(Some(container), ...)` | `rfQuerySelectorAll` with the container as scope | Find nodes of the document. |
 | `ui.take_blocked_actions()`, `ui.blocked_actions()` | warnings | Dropped actions. |
+| `ui.filter_document_actions(&mut actions)` | | For code that makes actions from handler attributes itself (a widget library). |
+| `ui.adopt_into_document(node, owner)` | | A popup outside the container stays part of the owner's document. |
 | `ui.document_capabilities(node)` | | For script hosts. |
 | `ui.set_max_image_pixels(Some(n))` | | The pixel limit for the app's own image loads. |
 
@@ -195,7 +237,8 @@ A signature says who made the bundle. It does not make the content safe: sign on
 - **Local only.** A Unix socket in the user's folder, or TCP on 127.0.0.1. A peer that is not local is refused. A tool ignores an endpoint file that names another host, so it never sends a token over the network.
 - **A token.** 128 random bits, new at each start, in an endpoint file that only the user can read (mode 0600, in a folder of mode 0700). The folder must be a real folder of the user: a link, a folder of another user, or one that others can open is refused. The endpoint file is always made new, never written through a file that is already there.
 - **Nothing before the token.** The first line of a connection must be `Inspector.attach` with the token, compared in constant time. Anything else gets one error and the connection ends. That includes what a web page can make a browser send to a local port.
-- **Limits.** 5 seconds to show the token, 4 KiB for the first line, 8 MiB per line, 16 connections.
+- **Limits.** 5 seconds to show the token, 4 KiB for the first line, 16 lines before the token was seen, 8 MiB per line, 16 connections.
+- **Tools trust only the user's own folder.** `rf_inspect::list` makes the same check of the folder as the app side: a real folder of this user that is closed to others. From any other folder it reads nothing and removes nothing. It removes only two kinds of file, both made by an app of this user in that folder: an endpoint file (a plain `.json` file, no link) of an app that no longer answers, and that app's Unix socket. A path that an endpoint file names is removed only when it is a socket, directly in the folder, of this user. Never a plain file, a folder, a link or a path outside.
 
 Whoever has the token can do what the user can do in the app's UI. Do not turn the protocol on where other programs of the same user are not trusted.
 
@@ -229,7 +272,8 @@ Known limits, most important first. None of them lets a document run code, leave
 - **Fonts.** A hostile font can make the layout tables take about 1 GiB (lookups that all point at one table) and make one glyph very slow (composites of huge glyphs). Documents cannot load fonts. Do not add fonts from places you do not trust.
 - **Language servers.** The workspace file can still set `options` and `settings`, which go to the server as they are. Some servers read command lines from them (rust-analyzer's `overrideCommand`). Many servers also run code of the project by design (build scripts). Treat "open a folder with a language server" as "trust the folder". An app should ask the user first.
 - **HTTPS on Windows and macOS** (both not run yet). WinHTTP and Foundation do not say which address they connect to. There the name is looked up and checked before the request (a name that changes its address between the two is not caught), WinHTTP follows no redirect for a checked load, and Foundation's redirects are checked only after the request was made. On Linux (libcurl 7.80 or newer) and for plain HTTP the real address is checked. A proxy hides the address from all of them.
-- **One request per URL.** When the app and a document ask for the same URL at the same time, they share the request, and the document gets the answer of the app's unchecked request. The URL itself passed the document's policy.
+- **One request per URL, one picture per name.** When the app and a document ask for the same URL at the same time, they share the request, and the document gets the answer of the app's unchecked request. The URL itself passed the document's policy. A picture that the app loaded or registered under a name shows in a document that names it (`<image src="name">`, `background-image: url(name)`), also one that the document's own limits would refuse. The document can show it inside its box; it cannot read it.
+- **Cascade layers have one name space.** `@layer` names of a document and of the app are the same names. A document's CSS still styles only its own nodes, but with `app_styles` it can name the app's layers.
 - **Rows of repeats are not counted** against the node limit (the app's data decides how many there are). Only for documents with data paths.
 - **Allowed widgets** get the document's attributes. Each widget on the list must be safe with any value.
 - **`RF_ASSETS_DIR`** replaces the app's bundle with a folder (development). Who controls the environment controls the app's own markup. Signed assets (`rfSetAssetBundleSigned`, `set_assets`) do not use it.
@@ -241,6 +285,8 @@ Known limits, most important first. None of them lets a document run code, leave
 ## Fuzzing
 
 `crates/renderfi/tests/fuzz_documents.rs` loads random documents (markup, CSS, includes, SVG and damaged images from a fake loader where every path has a file) under random policies. For each one it checks: no panic; the limits hold; the picture outside the container is the same as without the document; no point outside it hits a node of the document; no action leaves that is not on the list; the app's own styles are as before; unloading leaves the app as it was.
+The actions are checked for every way they can leave: the ones of the document's nodes and the ones sent with the container as their node.
+To see the document of a failing seed: `RF_FUZZ_DUMP=1 RF_FUZZ_SEED=n RF_FUZZ_ITERS=1 ... -- --nocapture`.
 It runs 400 documents in the normal test run. A long run:
 
 ```text

@@ -177,6 +177,7 @@ pub const VARS: &[Var] = &[
     var(Tests, "RF_BLESS", Flag, "0", "none", "Tests write their golden files new and do not compare. Look at the difference before you commit."),
     var(Tests, "RF_CASES", Number, "set by each test", "none", "How many random cases the random tests run."),
     var(Tests, "RF_DUMP", Flag, "0", "none", "The modeler example of renderfi prints its node tree."),
+    var(Tests, "RF_FUZZ_DUMP", Flag, "0", "none", "The document fuzz test of renderfi prints the document of each case."),
     var(Tests, "RF_GPU_KEEP", Flag, "0", "none", "The GPU tests keep their pictures, also when they pass."),
     var(Tests, "RF_GUIDE_SYNC", Flag, "0", "none", "The guide tests write the code blocks of the guide pages new from the examples (and this page's tables from the variable table)."),
     var(Tests, "RF_INTERACT_ALLOCS", Flag, "0", "none", "The interaction benchmark of renderfi prints the allocations per frame of each part of the frame."),
