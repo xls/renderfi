@@ -10,15 +10,17 @@
 # Syntax (line based, '#' comments, "quoted" doc strings at line end):
 #   api <name> <major.minor.patch>
 #   typedef <Name> <c-type> "doc"
-#   handle <Name> dispatchable|u64 "doc"
+#   handle <Name> dispatchable|u64 own=caller|callback|weak [destroy=<fn>] "doc"
 #   enum <Name> <int-type> "doc" / <VALUE> <int> "doc" / end
 #   flags <Name> <uint-type> "doc" / <BIT> <int> "doc" / end
-#   struct <Name> [stype=<VALUE>] "doc" / <c-type> <name>[N] "doc" / end
-#   fn <name> -> <c-type> thread=free|any|owner [read] "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
+#   struct <Name> [stype=<VALUE>] "doc" / <c-type> <name>[N] [len=<f>] [nullable] "doc" / end
+#   fn <name> -> <c-type> [nullable|nonnull] thread=free|any|owner [read] [empty] [async=...] "doc"
+#     / in|out|inout <c-type> <name> [len=<p>] [optional] [nullable] [life=<l>|destroy=<fn>] "doc" / end
 #       `read`: the function only reads (tree, layout, reflection) and changes nothing
 #       `len=<p>`: the parameter p holds the element count (or the length of a string);
 #       `len=<number>`: a fixed count (`len=6` for 6 floats)
-#   callback <Name> -> <c-type> "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
+#   callback <Name> -> <c-type> [nullable|nonnull] thread=owner|any|worker reenter=all|limited|none "doc"
+#     / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
 #       a function pointer type the app implements; usable as a struct field after it
 #   type <name> [: <base>] "doc" / prop <name> <kind> <default> [flags=a,b] "doc" / end
 #       a line `category <Name>` puts the props after it in that group (tools such as a
@@ -50,6 +52,29 @@
 #   owner  only on the thread that created the context, or the app for app and window
 #          functions (else RF_ERROR_WRONG_THREAD)
 #
+# Binding marks (checked by rf-gen; every binding reads them, none guesses;
+# docs/guide/c-and-bindings.md has the long form):
+#   own=caller destroy=<fn>  handle: the caller owns it and frees it with fn (RAII in bindings)
+#   own=callback             handle: lent to a callback, valid only until it returns
+#   own=weak                 handle: a generational id; a stale one gives an error, never a crash
+#   destroy=<fn>             out: the caller owns what comes back (a new handle); fn frees it
+#   life=next                out: valid until the next call of this function (or next event)
+#   life=callback            out: valid until the running callback returns
+#   life=change              out: valid until what it describes changes
+#   life=context|static      out: valid as long as the context / the process
+#   life=borrowed            out: lent; someone else frees it
+#       Every out that gives back a pointer, a handle that is not weak, or a struct
+#       holding pointers needs life= or destroy=.
+#   optional                 in: may be NULL / 0; out: the caller may pass NULL
+#   nullable                 out, field, return: NULL (or the null handle) may come back /
+#                            has a meaning of its own. Pointer returns say nullable or nonnull.
+#   empty                    fn: may return RF_EMPTY (nothing to give back)
+#   thread=owner|any|worker  callback: the thread it is called on
+#   reenter=all|limited|none callback: may it call the library (limited: the doc says what)
+#   async=app-event|action key=<param>:<field> [done=<EVENT>] [fail=<EVENT>]
+#                            fn: the answer comes later as an RfAppEvent or RfAction whose
+#                            <field> equals <param>; done/fail name its type values
+#
 # Rules that keep every language able to bind this API (checked by rf-gen):
 #   no unions, no varargs, no bitfields, no structs passed by value,
 #   fixed width integers, 32-bit enums, UTF-8 strings as pointer + length.
@@ -59,16 +84,16 @@ api renderfi 0.1.0
 typedef RfBool32 uint32_t "0 = false, 1 = true"
 typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
 typedef RfTypeId uint32_t "Reflected node type. 0 means none."
-handle RfContext dispatchable "One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it."
-handle RfNode u64 "Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever."
-handle RfTextLayout dispatchable "Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap)."
-handle RfChildren dispatchable "The child nodes of a native widget during the layout callback. Valid only until the callback returns."
-handle RfWidget dispatchable "A native widget's view of its node during one callback. Valid only until the callback returns."
-handle RfPainter dispatchable "Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback."
-handle RfAccessBuilder dispatchable "Builds the accessibility nodes inside a native widget. Valid only during the access callback."
-handle RfApp dispatchable "A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread)."
-handle RfWindow dispatchable "A native window that shows one context. Owned by the app's thread."
-handle RfInspectBuilder dispatchable "Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback."
+handle RfContext dispatchable own=caller destroy=rfDestroyContext "One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it."
+handle RfNode u64 own=weak "Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever."
+handle RfTextLayout dispatchable own=callback "Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap)."
+handle RfChildren dispatchable own=callback "The child nodes of a native widget during the layout callback. Valid only until the callback returns."
+handle RfWidget dispatchable own=callback "A native widget's view of its node during one callback. Valid only until the callback returns."
+handle RfPainter dispatchable own=callback "Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback."
+handle RfAccessBuilder dispatchable own=callback "Builds the accessibility nodes inside a native widget. Valid only during the access callback."
+handle RfApp dispatchable own=caller destroy=rfDestroyApp "A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread)."
+handle RfWindow dispatchable own=caller destroy=rfDestroyWindow "A native window that shows one context. Owned by the app's thread."
+handle RfInspectBuilder dispatchable own=callback "Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback."
 
 enum RfResult int32_t "Result codes. Negative values are errors."
   RF_SUCCESS 0 "The call succeeded."
@@ -428,11 +453,11 @@ struct RfPropertyDesc stype=RF_STRUCTURE_TYPE_PROPERTY_DESC "A new property of a
   RfValueType valueType "BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords)."
   RfPropertyFlags flags "What it affects (layout, paint, inherited...)."
   RfValue defaultValue "The default. A STRING is parsed like CSS text ('12px', '#ff0000', 'small')."
-  const char* keywords "ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL."
+  const char* keywords nullable "ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL."
   size_t keywordsLength ""
   const char* doc "Shown in docs and tools."
   size_t docLength ""
-  const char* category "Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none."
+  const char* category nullable "Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none."
   size_t categoryLength ""
 end
 
@@ -441,7 +466,7 @@ struct RfEventDesc stype=RF_STRUCTURE_TYPE_EVENT_DESC "An event a type made with
   const void* pNext ""
   const char* name "The event name (the name rfWidgetEmit sends), e.g. 'value-changed'."
   size_t nameLength ""
-  const char* handler "The handler property that holds the action name, or NULL for none (rfWidgetEmit names the action itself)."
+  const char* handler nullable "The handler property that holds the action name, or NULL for none (rfWidgetEmit names the action itself)."
   size_t handlerLength ""
   RfValueType payloadType "What RfAction.payload holds: RF_VALUE_TYPE_NULL for nothing."
   const char* doc ""
@@ -548,17 +573,17 @@ struct RfTextLine stype=RF_STRUCTURE_TYPE_TEXT_LINE "One line of a text layout. 
   float width "Without trailing spaces."
 end
 
-callback RfWidgetCreateFn -> void* "A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks)."
+callback RfWidgetCreateFn -> void* nullable thread=owner reenter=limited "A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks)."
   in void* userData "RfNativeWidgetInfo.userData"
   in RfWidget widget "Read the node's properties here."
 end
 
-callback RfWidgetDestroyFn -> void "The node was destroyed: free the instance."
+callback RfWidgetDestroyFn -> void thread=owner reenter=limited "The node was destroyed: free the instance."
   in void* userData ""
   in void* instance ""
 end
 
-callback RfWidgetMeasureFn -> RfBool32 "The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout."
+callback RfWidgetMeasureFn -> RfBool32 thread=owner reenter=limited "The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout."
   in void* instance ""
   in RfWidget widget ""
   in float availableWidth "The room offered: infinity for as much as wanted, 0 for as little as possible."
@@ -567,38 +592,38 @@ callback RfWidgetMeasureFn -> RfBool32 "The content size the widget wants. CSS w
   out float* pHeight ""
 end
 
-callback RfWidgetPaintFn -> void "Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed."
+callback RfWidgetPaintFn -> void thread=owner reenter=limited "Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed."
   in void* instance ""
   in RfWidget widget ""
   in RfPainter painter ""
 end
 
-callback RfWidgetEventFn -> RfBool32 "Input for the widget. Return 1 when the event was used."
+callback RfWidgetEventFn -> RfBool32 thread=owner reenter=limited "Input for the widget. Return 1 when the event was used."
   in void* instance ""
   in RfWidget widget ""
   in const RfWidgetEvent* pEvent ""
 end
 
-callback RfWidgetCursorFn -> RfAtom "The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property."
+callback RfWidgetCursorFn -> RfAtom thread=owner reenter=limited "The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property."
   in void* instance ""
   in float x ""
   in float y ""
 end
 
-callback RfWidgetPropsChangedFn -> void "Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this."
+callback RfWidgetPropsChangedFn -> void thread=owner reenter=limited "Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this."
   in void* instance ""
   in RfWidget widget ""
   in const RfAtom* pChanged len=changedCount ""
   in uint32_t changedCount ""
 end
 
-callback RfWidgetAccessFn -> void "Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions."
+callback RfWidgetAccessFn -> void thread=owner reenter=limited "Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions."
   in void* instance ""
   in RfWidget widget ""
   in RfAccessBuilder builder ""
 end
 
-callback RfWidgetLayoutFn -> void "Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild)."
+callback RfWidgetLayoutFn -> void thread=owner reenter=limited "Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild)."
   in void* instance ""
   in RfWidget widget ""
   in float width "Size of the widget's content box."
@@ -610,7 +635,7 @@ struct RfNativeWidgetInfo stype=RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO "Chain it t
   RfStructureType sType ""
   const void* pNext ""
   void* userData "Passed to create and destroy."
-  RfWidgetCreateFn create "NULL: the instance pointer is userData."
+  RfWidgetCreateFn create nullable "NULL: the instance pointer is userData."
   RfWidgetDestroyFn destroy ""
   RfWidgetMeasureFn measure ""
   RfWidgetPaintFn paint ""
@@ -618,16 +643,16 @@ struct RfNativeWidgetInfo stype=RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO "Chain it t
   RfWidgetCursorFn cursor ""
   RfWidgetPropsChangedFn propsChanged ""
   RfWidgetAccessFn access ""
-  RfWidgetLayoutFn layout "NULL: child nodes are laid out by the node's display (flex, grid, block)."
+  RfWidgetLayoutFn layout nullable "NULL: child nodes are laid out by the node's display (flex, grid, block)."
 end
 
-callback RfWidgetInspectFn -> void "Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here."
+callback RfWidgetInspectFn -> void thread=owner reenter=limited "Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here."
   in void* instance ""
   in RfWidget widget ""
   in RfInspectBuilder builder ""
 end
 
-callback RfWidgetSetRegionFn -> RfResult "A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError."
+callback RfWidgetSetRegionFn -> RfResult thread=owner reenter=limited "A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError."
   in void* instance ""
   in RfWidget widget ""
   in const char* path len=pathLength "The part: kind:id pieces from the top, joined by '/' ('row:12/cell:3')."
@@ -640,8 +665,8 @@ end
 struct RfNativeWidgetInspectInfo stype=RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO "Chain it to RfNativeWidgetInfo.pNext to describe the parts inside the widget to tools. Without it (or with a NULL inspect) the parts are the nodes of the access callback."
   RfStructureType sType ""
   const void* pNext ""
-  RfWidgetInspectFn inspect "NULL: the parts are the accessibility nodes."
-  RfWidgetSetRegionFn setRegion "NULL: no property can be changed (except values of accessibility nodes)."
+  RfWidgetInspectFn inspect nullable "NULL: the parts are the accessibility nodes."
+  RfWidgetSetRegionFn setRegion nullable "NULL: no property can be changed (except values of accessibility nodes)."
 end
 
 flags RfRegionStateFlags uint32_t "The states of a part (rfInspectSetState)."
@@ -690,11 +715,11 @@ struct RfPropertyField stype=RF_STRUCTURE_TYPE_PROPERTY_FIELD "One field of a pr
   size_t idLength ""
   const char* label "Shown in the label column."
   size_t labelLength ""
-  const char* labelKey "Language key of the label, or NULL."
+  const char* labelKey nullable "Language key of the label, or NULL."
   size_t labelKeyLength ""
   const char* category "Title of the section the field is in. Fields that follow each other with the same category make one section. Not used for fields with a parent."
   size_t categoryLength ""
-  const char* parent "The id of the GROUP field this field is inside (given earlier in the array), or NULL."
+  const char* parent nullable "The id of the GROUP field this field is inside (given earlier in the array), or NULL."
   size_t parentLength ""
   RfPropertyFieldKind kind ""
   RfPropertyFieldFlags flags ""
@@ -702,17 +727,17 @@ struct RfPropertyField stype=RF_STRUCTURE_TYPE_PROPERTY_FIELD "One field of a pr
   double maxValue "Largest number."
   double step "Change per arrow or key press. 0: the default of the kind."
   int32_t precision "Digits after the point. Negative: the default of the kind."
-  const char* unit "Text after a number, like ' m', or NULL."
+  const char* unit nullable "Text after a number, like ' m', or NULL."
   size_t unitLength ""
-  const char* options "ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL."
+  const char* options nullable "ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL."
   size_t optionsLength ""
   RfValue defaultValue "The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default."
-  const char* visibleWhen "The id of another field: this field shows only while that one has visibleValue. NULL: always."
+  const char* visibleWhen nullable "The id of another field: this field shows only while that one has visibleValue. NULL: always."
   size_t visibleWhenLength ""
   RfValue visibleValue "See visibleWhen."
-  const char* doc "Shown as a tooltip on the row, or NULL."
+  const char* doc nullable "Shown as a tooltip on the row, or NULL."
   size_t docLength ""
-  const char* editor "A node type to edit the value with instead of the kind's editor (a script's own widget), or NULL. The type needs a value property and an on-change property; it sets value and then sends its on-change action (rfWidgetEmit with that name). Vectors come and go as EDGES."
+  const char* editor nullable "A node type to edit the value with instead of the kind's editor (a script's own widget), or NULL. The type needs a value property and an on-change property; it sets value and then sends its on-change action (rfWidgetEmit with that name). Vectors come and go as EDGES."
   size_t editorLength ""
 end
 
@@ -741,7 +766,7 @@ struct RfPropertyInfo stype=RF_STRUCTURE_TYPE_PROPERTY_INFO "Reflection data of 
   RfValueType valueType ""
   RfPropertyFlags flags ""
   RfValue defaultValue "String data valid for the context's lifetime."
-  const RfAtom* pEnumValues "Allowed atoms for RF_VALUE_TYPE_ATOM properties, else NULL."
+  const RfAtom* pEnumValues nullable "Allowed atoms for RF_VALUE_TYPE_ATOM properties, else NULL."
   uint32_t enumValueCount ""
   const char* doc "NUL terminated UTF-8, valid for the context's lifetime."
   RfAtom category "The group the property belongs to in tools ('Layout', 'Text'...), or 0."
@@ -775,7 +800,7 @@ end
 
 fn rfCreateContext -> RfResult thread=free "Create a context. The calling thread becomes its owner."
   in const RfContextCreateInfo* pCreateInfo ""
-  out RfContext* pContext ""
+  out RfContext* pContext destroy=rfDestroyContext ""
 end
 
 fn rfDestroyContext -> void thread=owner "Destroy a context and everything it owns."
@@ -784,7 +809,7 @@ end
 
 fn rfGetSchemaJson -> RfResult thread=free read "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime."
   in RfContext context ""
-  out const char** pJson len=pLength ""
+  out const char** pJson len=pLength life=static ""
   out size_t* pLength ""
 end
 
@@ -797,7 +822,7 @@ end
 fn rfGetAtomName -> RfResult thread=free read "The string of an atom; the pointer is valid for the context's lifetime."
   in RfContext context ""
   in RfAtom atom ""
-  out const char** pName len=pLength ""
+  out const char** pName len=pLength life=context ""
   out size_t* pLength ""
 end
 
@@ -821,14 +846,14 @@ end
 fn rfWidgetGetProperty -> RfResult thread=owner read "A property of the widget's node (the default when unset). String data is valid until the callback returns."
   in RfWidget widget ""
   in RfAtom property ""
-  out RfValue* pValue ""
+  out RfValue* pValue life=callback ""
 end
 
-fn rfWidgetGetVariable -> RfResult thread=owner read "A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns."
+fn rfWidgetGetVariable -> RfResult thread=owner read empty "A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns."
   in RfWidget widget ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
-  out const char** pValue len=pLength ""
+  out const char** pValue len=pLength life=callback nullable ""
   out size_t* pLength ""
 end
 
@@ -958,7 +983,7 @@ fn rfWidgetLayoutText -> RfResult thread=owner "Shape text with the engine's fon
   in size_t textLength ""
   in const RfTextStyle* pStyle optional "NULL: the node's computed style."
   in float maxWidth "Wrap lines at this width; 0: no wrapping."
-  out RfTextLayout* pLayout ""
+  out RfTextLayout* pLayout life=callback ""
 end
 
 fn rfTextLayoutGetMetrics -> RfResult thread=owner read "Width, height, line count and byte length."
@@ -1039,7 +1064,7 @@ fn rfPaintPath -> RfResult thread=owner "Draw canvas commands (paths with fills 
   in size_t commandCount ""
 end
 
-fn rfPaintImage -> RfResult thread=owner "An app image (rfSetImage) scaled into a rectangle. RF_EMPTY: no image with that name."
+fn rfPaintImage -> RfResult thread=owner empty "An app image (rfSetImage) scaled into a rectangle. RF_EMPTY: no image with that name."
   in RfPainter painter ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
@@ -1160,14 +1185,14 @@ end
 fn rfGetTypeInfo -> RfResult thread=free read ""
   in RfContext context ""
   in RfTypeId type ""
-  out RfTypeInfo* pInfo ""
+  out RfTypeInfo* pInfo life=context ""
 end
 
 fn rfGetPropertyInfo -> RfResult thread=free read "Property `index` (0..propertyCount) of a type, base type properties first."
   in RfContext context ""
   in RfTypeId type ""
   in uint32_t index ""
-  out RfPropertyInfo* pInfo ""
+  out RfPropertyInfo* pInfo life=context ""
 end
 
 fn rfBeginTransaction -> RfResult thread=any "Group this thread's following changes; they apply together at rfCommitTransaction."
@@ -1195,17 +1220,17 @@ struct RfNodeCreateInfo stype=RF_STRUCTURE_TYPE_NODE_CREATE_INFO "Parameters for
   RfNode parent "Not 0: the node becomes a child of this node."
   RfBool32 hasInsertIndex "0: the node is the last child of the parent. 1: it goes to insertIndex."
   uint32_t insertIndex "The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1."
-  const char* id "The id property. NULL: none."
+  const char* id nullable "The id property. NULL: none."
   size_t idLength ""
-  const char* classes "The class list, separated by spaces ('card wide'). NULL: none."
+  const char* classes nullable "The class list, separated by spaces ('card wide'). NULL: none."
   size_t classesLength ""
-  const char* style "CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none."
+  const char* style nullable "CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none."
   size_t styleLength ""
-  const char* text "The text property. NULL: none."
+  const char* text nullable "The text property. NULL: none."
   size_t textLength ""
-  const RfPropertyValue* pProperties "More properties, set after the ones above, in order. NULL when propertyCount is 0."
+  const RfPropertyValue* pProperties nullable "More properties, set after the ones above, in order. NULL when propertyCount is 0."
   uint32_t propertyCount ""
-  void* userData "Not NULL: the node's user data (rfSetNodeUserData). Owner thread only."
+  void* userData nullable "Not NULL: the node's user data (rfSetNodeUserData). Owner thread only."
 end
 
 fn rfCreateNode -> RfResult thread=any "Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame."
@@ -1267,7 +1292,7 @@ fn rfGetProperty -> RfResult thread=owner read "Read a property (the default whe
   in RfContext context ""
   in RfNode node ""
   in RfAtom property ""
-  out RfValue* pValue ""
+  out RfValue* pValue life=change ""
 end
 
 fn rfUpdate -> RfResult thread=owner "Frame boundary: apply queued changes, resolve styles, lay out for a viewport."
@@ -1284,7 +1309,7 @@ end
 
 fn rfGetLastError -> RfResult thread=free read "The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread."
   in RfContext context ""
-  out const char** pMessage len=pLength ""
+  out const char** pMessage len=pLength life=next ""
   out size_t* pLength ""
 end
 
@@ -1367,7 +1392,7 @@ struct RfDocumentPolicy stype=RF_STRUCTURE_TYPE_DOCUMENT_POLICY "What a document
   size_t capabilitiesLength ""
   const char* scripts "The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows."
   size_t scriptsLength ""
-  const uint8_t* pSignerKey "NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused)."
+  const uint8_t* pSignerKey nullable "NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused)."
   uint64_t maxMarkupBytes "Limits; 0 means the default. Bytes of one markup file (default 1 MiB)."
   uint64_t maxStylesheetBytes "Bytes of CSS (default 256 KiB)."
   uint64_t maxImagePixels "Pixels of one image (default 16 million)."
@@ -1388,7 +1413,7 @@ struct RfDocumentInfo stype=RF_STRUCTURE_TYPE_DOCUMENT_INFO feature=sandbox "Wha
   size_t dataLength ""
   const char* base "MARKUP: the URL or asset path the text came from. BUNDLE: the markup file in the archive. FILE: not used."
   size_t baseLength ""
-  const RfDocumentPolicy* pPolicy "NULL: the strict policy."
+  const RfDocumentPolicy* pPolicy nullable "NULL: the strict policy."
 end
 
 fn rfLoadDocument -> RfResult thread=owner feature=sandbox "Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md."
@@ -1397,15 +1422,15 @@ fn rfLoadDocument -> RfResult thread=owner feature=sandbox "Load a document that
   in const RfDocumentInfo* pInfo ""
 end
 
-fn rfUnloadDocument -> RfResult thread=owner feature=sandbox "Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document."
+fn rfUnloadDocument -> RfResult thread=owner feature=sandbox empty "Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document."
   in RfContext context ""
   in RfNode container ""
 end
 
-fn rfGetDocument -> RfResult thread=owner read feature=sandbox "The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node."
+fn rfGetDocument -> RfResult thread=owner read feature=sandbox empty "The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node."
   in RfContext context ""
   in RfNode node ""
-  out RfNode* pContainer ""
+  out RfNode* pContainer nullable ""
 end
 
 fn rfSetAssetDirectory -> RfResult thread=owner "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle."
@@ -1590,33 +1615,33 @@ fn rfScrollIntoView -> RfResult thread=owner "Scroll every scroll container arou
   in RfScrollBehavior behavior ""
 end
 
-fn rfAcceptDrop -> RfResult thread=owner "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call."
+fn rfAcceptDrop -> RfResult thread=owner empty "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call."
   in RfContext context ""
-  out const char** pMime len=pMimeLength ""
+  out const char** pMime len=pMimeLength life=next nullable ""
   out size_t* pMimeLength ""
 end
 
-fn rfGetImeArea -> RfResult thread=owner read "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none."
+fn rfGetImeArea -> RfResult thread=owner read empty "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none."
   in RfContext context ""
   out RfRect* pRect ""
 end
 
 fn rfDumpTree -> RfResult thread=owner read "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call."
   in RfContext context ""
-  out const char** pText len=pLength ""
+  out const char** pText len=pLength life=next ""
   out size_t* pLength ""
 end
 
 fn rfDumpAccessibility -> RfResult thread=owner read feature=accessibility "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call."
   in RfContext context ""
-  out const char** pText len=pLength ""
+  out const char** pText len=pLength life=next ""
   out size_t* pLength ""
 end
 
-fn rfDumpRegions -> RfResult thread=owner read "The parts inside a native widget as text, one line per part: kind#id \"label\" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call."
+fn rfDumpRegions -> RfResult thread=owner read empty "The parts inside a native widget as text, one line per part: kind#id \"label\" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call."
   in RfContext context ""
   in RfNode node ""
-  out const char** pText len=pLength ""
+  out const char** pText len=pLength life=next ""
   out size_t* pLength ""
 end
 
@@ -1670,15 +1695,15 @@ fn rfFocus -> RfResult thread=owner "Give a node the keyboard focus (an input st
   in RfNode node ""
 end
 
-fn rfNextAction -> RfResult thread=owner "Take the next queued action, or RF_EMPTY."
+fn rfNextAction -> RfResult thread=owner empty "Take the next queued action, or RF_EMPTY."
   in RfContext context ""
-  out RfAction* pAction ""
+  out RfAction* pAction life=next ""
 end
 
 fn rfRenderToImage -> RfResult thread=owner feature=cpu-renderer "Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why."
   in RfContext context ""
   in const RfRenderToImageInfo* pInfo ""
-  out const uint8_t** ppData len=pSize optional "Memory output: the bytes of the file. NULL with a path."
+  out const uint8_t** ppData len=pSize optional life=next nullable "Memory output: the bytes of the file. NULL with a path."
   out size_t* pSize optional "Memory output: the byte count. NULL with a path."
 end
 
@@ -1726,39 +1751,39 @@ struct RfNodeBox stype=RF_STRUCTURE_TYPE_NODE_BOX "Where a node is after the las
   float toScreen[6] "From the coordinates of borderBox to the window: x' = a x + c y + e, y' = b x + d y + f for the values a b c d e f. It holds the scroll offsets and the CSS transforms of the node and the nodes above it."
 end
 
-fn rfGetRoot -> RfResult thread=owner read "The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none."
+fn rfGetRoot -> RfResult thread=owner read empty "The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none."
   in RfContext context ""
-  out RfNode* pNode ""
+  out RfNode* pNode nullable ""
 end
 
-fn rfGetParent -> RfResult thread=owner read "The parent of a node. Node 0 and RF_EMPTY for a root or a detached node."
+fn rfGetParent -> RfResult thread=owner read empty "The parent of a node. Node 0 and RF_EMPTY for a root or a detached node."
   in RfContext context ""
   in RfNode node ""
-  out RfNode* pParent ""
+  out RfNode* pParent nullable ""
 end
 
-fn rfGetFirstChild -> RfResult thread=owner read "The first child of a node. Node 0 and RF_EMPTY when it has none."
+fn rfGetFirstChild -> RfResult thread=owner read empty "The first child of a node. Node 0 and RF_EMPTY when it has none."
   in RfContext context ""
   in RfNode node ""
-  out RfNode* pChild ""
+  out RfNode* pChild nullable ""
 end
 
-fn rfGetLastChild -> RfResult thread=owner read "The last child of a node. Node 0 and RF_EMPTY when it has none."
+fn rfGetLastChild -> RfResult thread=owner read empty "The last child of a node. Node 0 and RF_EMPTY when it has none."
   in RfContext context ""
   in RfNode node ""
-  out RfNode* pChild ""
+  out RfNode* pChild nullable ""
 end
 
-fn rfGetNextSibling -> RfResult thread=owner read "The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent."
+fn rfGetNextSibling -> RfResult thread=owner read empty "The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent."
   in RfContext context ""
   in RfNode node ""
-  out RfNode* pSibling ""
+  out RfNode* pSibling nullable ""
 end
 
-fn rfGetPreviousSibling -> RfResult thread=owner read "The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent."
+fn rfGetPreviousSibling -> RfResult thread=owner read empty "The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent."
   in RfContext context ""
   in RfNode node ""
-  out RfNode* pSibling ""
+  out RfNode* pSibling nullable ""
 end
 
 fn rfGetChildCount -> RfResult thread=owner read "How many children a node has."
@@ -1780,19 +1805,19 @@ fn rfGetNodeType -> RfResult thread=owner read "The type of a node (rfGetTypeInf
   out RfTypeId* pType ""
 end
 
-fn rfGetNodeById -> RfResult thread=owner read "The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none."
+fn rfGetNodeById -> RfResult thread=owner read empty "The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none."
   in RfContext context ""
   in const char* id len=idLength ""
   in size_t idLength ""
-  out RfNode* pNode ""
+  out RfNode* pNode nullable ""
 end
 
-fn rfQuerySelector -> RfResult thread=owner read "The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector."
+fn rfQuerySelector -> RfResult thread=owner read empty "The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector."
   in RfContext context ""
   in RfNode scope ""
   in const char* selectors len=selectorsLength ""
   in size_t selectorsLength ""
-  out RfNode* pNode ""
+  out RfNode* pNode nullable ""
 end
 
 fn rfQuerySelectorAll -> RfResult thread=owner read "All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once."
@@ -1804,37 +1829,37 @@ fn rfQuerySelectorAll -> RfResult thread=owner read "All nodes that match a CSS 
   out RfNode* pNodes len=pCount optional ""
 end
 
-fn rfHitTest -> RfResult thread=owner read "The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing."
+fn rfHitTest -> RfResult thread=owner read empty "The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing."
   in RfContext context ""
   in float x ""
   in float y ""
-  out RfNode* pNode ""
+  out RfNode* pNode nullable ""
 end
 
-fn rfGetNodeBox -> RfResult thread=owner read "The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made)."
+fn rfGetNodeBox -> RfResult thread=owner read empty "The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made)."
   in RfContext context ""
   in RfNode node ""
   out RfNodeBox* pBox ""
 end
 
-fn rfGetComputedValue -> RfResult thread=owner read "The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call."
+fn rfGetComputedValue -> RfResult thread=owner read empty "The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call."
   in RfContext context ""
   in RfNode node ""
   in RfAtom property ""
-  out RfValue* pValue ""
+  out RfValue* pValue life=change ""
 end
 
 fn rfGetText -> RfResult thread=owner read "The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call."
   in RfContext context ""
   in RfNode node ""
-  out const char** pText len=pLength ""
+  out const char** pText len=pLength life=next ""
   out size_t* pLength ""
 end
 
 fn rfGetTextContent -> RfResult thread=owner read "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call."
   in RfContext context ""
   in RfNode node ""
-  out const char** pText len=pLength ""
+  out const char** pText len=pLength life=next ""
   out size_t* pLength ""
 end
 
@@ -1854,7 +1879,7 @@ fn rfGetEventInfo -> RfResult thread=free read "Event `index` (0..eventCount of 
   in RfContext context ""
   in RfTypeId type ""
   in uint32_t index ""
-  out RfEventInfo* pInfo ""
+  out RfEventInfo* pInfo life=context ""
 end
 
 # ==== Node life-cycle for script hosts ==========================================
@@ -1867,10 +1892,10 @@ end
 
 struct RfDestroyedNode "A node that was destroyed, with the user data it had."
   RfNode node "Its handle (already invalid)."
-  void* userData "What rfSetNodeUserData gave it, or NULL."
+  void* userData nullable "What rfSetNodeUserData gave it, or NULL."
 end
 
-callback RfNodesDestroyedFn -> void "Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call."
+callback RfNodesDestroyedFn -> void thread=owner reenter=limited "Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call."
   in void* userData "The userData given to rfSetNodesDestroyedCallback."
   in const RfDestroyedNode* pNodes len=nodeCount "Valid during the call."
   in uint32_t nodeCount ""
@@ -1891,7 +1916,7 @@ end
 fn rfGetNodeUserData -> RfResult thread=owner read "The value rfSetNodeUserData gave a node, or NULL. Works inside engine callbacks."
   in RfContext context ""
   in RfNode node ""
-  out void** ppUserData ""
+  out void** ppUserData life=borrowed nullable ""
 end
 
 # ==== Batches: many changes in one call =========================================
@@ -1929,10 +1954,10 @@ end
 
 # ==== Loaders and extensions ====================================================
 
-callback RfVoidFunction -> void "A function of the API as rfGetProcAddress returns it: cast it to its PFN_ type to call it."
+callback RfVoidFunction -> void thread=owner reenter=all "A function of the API as rfGetProcAddress returns it: cast it to its PFN_ type to call it."
 end
 
-fn rfGetProcAddress -> RfVoidFunction thread=free read "A function of this library by its name ('rfCreateContext'), for loaders and bindings that open the library at run time. NULL for an unknown name."
+fn rfGetProcAddress -> RfVoidFunction nullable thread=free read "A function of this library by its name ('rfCreateContext'), for loaders and bindings that open the library at run time. NULL for an unknown name."
   in const char* name len=nameLength ""
   in size_t nameLength ""
 end
@@ -1980,7 +2005,7 @@ end
 
 fn rfEnumerateExtensions -> RfResult thread=free read "The extensions this library has. Two-call idiom. There are none yet: the count is 0."
   inout uint32_t* pCount ""
-  out RfExtensionProperties* pProperties len=pCount optional ""
+  out RfExtensionProperties* pProperties len=pCount optional life=static ""
 end
 
 # ==== Apps and windows ==========================================================
@@ -2038,7 +2063,7 @@ struct RfWindowCreateInfo stype=RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO "Parameters
   RfWindowMaterial material "What the OS draws behind the clear parts. Needs transparent. See rfSetWindowMaterial."
   RfBool32 quitOnClose "A close request (the close button) ends rfRun. The event still comes."
   RfBool32 acceptFileDrops "Files dropped where no node takes them come as RF_APP_EVENT_FILE_DROP."
-  RfWindow parent "NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere."
+  RfWindow parent nullable "NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere."
   RfRect anchor "Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner."
   RfBool32 grab "Popups: take the keyboard and the pointer while open (menus)."
 end
@@ -2105,7 +2130,7 @@ struct RfFileDialogInfo stype=RF_STRUCTURE_TYPE_FILE_DIALOG_INFO "Parameters for
   RfStructureType sType ""
   const void* pNext ""
   RfFileDialogType type ""
-  RfWindow parent "The window it belongs to (a sheet on macOS), or NULL."
+  RfWindow parent nullable "The window it belongs to (a sheet on macOS), or NULL."
   const char* title ""
   size_t titleLength ""
   const char* filters "File types, one per line: 'Images|*.png;*.jpg'. A pattern with a / is a MIME type (Linux only)."
@@ -2118,14 +2143,14 @@ struct RfFileDialogInfo stype=RF_STRUCTURE_TYPE_FILE_DIALOG_INFO "Parameters for
   size_t acceptLabelLength ""
 end
 
-callback RfFrameFn -> RfBool32 "Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun."
+callback RfFrameFn -> RfBool32 thread=owner reenter=limited "Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun."
   in void* userData ""
   in RfApp app ""
 end
 
 fn rfCreateApp -> RfResult thread=free "Connect to the window system. The calling thread becomes the app's owner; on macOS it must be the main thread (else RF_ERROR_WRONG_THREAD). RF_ERROR_IO when there is no window system (rfGetLastError says why). One app per process."
   in const RfAppCreateInfo* pCreateInfo ""
-  out RfApp* pApp ""
+  out RfApp* pApp destroy=rfDestroyApp ""
 end
 
 fn rfDestroyApp -> void thread=owner "Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not."
@@ -2160,7 +2185,7 @@ fn rfSetSkinCss -> RfResult thread=owner feature=widgets "Use a skin given as CS
   in size_t cssLength ""
 end
 
-fn rfSetSkinScheme -> RfResult thread=owner feature=widgets "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."
+fn rfSetSkinScheme -> RfResult thread=owner feature=widgets empty "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."
   in RfContext context ""
   in RfSkinScheme scheme ""
 end
@@ -2190,7 +2215,7 @@ enum RfTreeEventType int32_t "What happened in a tree-view, for the action it ju
   RF_TREE_EVENT_LOAD 7 "The lazy item was opened: add its children, then set its 'lazy' to false."
   RF_TREE_EVENT_CONTEXT_MENU 8 "A right-click on item (RF_TREE_NO_ITEM: on empty space)."
   RF_TREE_EVENT_EDIT 9 "The user changed a widget in a template row of item."
-  RF_TREE_EVENT_SORT 10 "A click on column number index; on: descending. Nothing is sorted yet."
+  RF_TREE_EVENT_SORT 10 "A click on column number index; on: descending. The view has sorted the items by the column's sort key already."
 end
 
 enum RfTreeDropPosition int32_t "Where dropped items go, next to the target item."
@@ -2263,6 +2288,15 @@ fn rfTreeApplyMove -> RfResult thread=owner feature=widgets "Do the move of the 
   in RfNode tree ""
 end
 
+fn rfTreeSetSort -> RfResult thread=owner feature=widgets "Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are)."
+  in RfContext context ""
+  in RfNode tree ""
+  in const char* key len=keyLength "'label' or the name of a field set with rfTreeSetItem. Fields compare by type: numbers by value, text in natural order ('file 9' before 'file 10'). Items without the field come last."
+  in size_t keyLength ""
+  in RfBool32 descending ""
+  in RfBool32 foldersFirst "Folders (items with children, lazy items, items of kind 'folder') come first, in both directions."
+end
+
 # ---- docking (rf-widgets dock) ----
 
 enum RfDockZone int32_t "Where rfDockMovePanel puts a panel in the target area."
@@ -2281,7 +2315,7 @@ end
 fn rfDockSaveLayout -> RfResult thread=owner feature=widgets "The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout."
   in RfContext context ""
   in RfNode dock ""
-  out const char** pText len=pLength ""
+  out const char** pText len=pLength life=next ""
   out size_t* pLength ""
 end
 
@@ -2346,13 +2380,13 @@ fn rfPropertyGridSetValues -> RfResult thread=owner feature=widgets "Show the va
   in uint32_t valueCount ""
 end
 
-fn rfPropertyGridNextEvent -> RfResult thread=owner feature=widgets "Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste')."
+fn rfPropertyGridNextEvent -> RfResult thread=owner feature=widgets empty "Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste')."
   in RfContext context ""
   in RfNode grid ""
-  out RfPropertyEvent* pEvent ""
+  out RfPropertyEvent* pEvent life=next ""
 end
 
-fn rfPropertyGridPaste -> RfResult thread=owner feature=widgets "Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field."
+fn rfPropertyGridPaste -> RfResult thread=owner feature=widgets empty "Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field."
   in RfContext context ""
   in RfNode grid ""
   in const char* field len=fieldLength ""
@@ -2424,7 +2458,7 @@ end
 fn rfCreateWindow -> RfResult thread=owner "Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing."
   in RfApp app ""
   in const RfWindowCreateInfo* pCreateInfo ""
-  out RfWindow* pWindow ""
+  out RfWindow* pWindow destroy=rfDestroyWindow ""
 end
 
 fn rfDestroyWindow -> void thread=owner "Close a window. Its context stays (show it in another window, or destroy it). Destroying a context closes its window; the handle stays valid until rfDestroyWindow."
@@ -2485,26 +2519,26 @@ fn rfSetClipboardText -> RfResult thread=owner "Put text on the clipboard. Wayla
   in size_t textLength ""
 end
 
-fn rfRequestClipboardText -> RfResult thread=owner "Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it)."
+fn rfRequestClipboardText -> RfResult thread=owner async=app-event done=RF_APP_EVENT_CLIPBOARD_TEXT key=window:window "Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it)."
   in RfWindow window ""
 end
 
-fn rfShowFileDialog -> RfResult thread=owner "Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id."
+fn rfShowFileDialog -> RfResult thread=owner async=app-event done=RF_APP_EVENT_FILES_CHOSEN fail=RF_APP_EVENT_REQUEST_FAILED key=pRequest:request "Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id."
   in RfApp app ""
   in const RfFileDialogInfo* pInfo ""
   out uint64_t* pRequest ""
 end
 
-fn rfOpenUrl -> RfResult thread=owner "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."
+fn rfOpenUrl -> RfResult thread=owner async=app-event fail=RF_APP_EVENT_REQUEST_FAILED key=pRequest:request "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."
   in RfApp app ""
   in const char* url len=urlLength ""
   in size_t urlLength ""
   out uint64_t* pRequest ""
 end
 
-fn rfNextAppEvent -> RfResult thread=owner "Take the next app or window event, or RF_EMPTY."
+fn rfNextAppEvent -> RfResult thread=owner empty "Take the next app or window event, or RF_EMPTY."
   in RfApp app ""
-  out RfAppEvent* pEvent ""
+  out RfAppEvent* pEvent life=next ""
 end
 
 fn rfRun -> RfResult thread=owner "Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the developer tools wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame."
@@ -2513,12 +2547,12 @@ fn rfRun -> RfResult thread=owner "Run the app until rfQuit, a frame callback re
   in void* userData ""
 end
 
-fn rfPollEvents -> RfResult thread=owner "For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed)."
+fn rfPollEvents -> RfResult thread=owner empty "For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed)."
   in RfApp app ""
   in uint64_t timeoutNs ""
 end
 
-fn rfRenderWindow -> RfResult thread=owner "Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing)."
+fn rfRenderWindow -> RfResult thread=owner empty "Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing)."
   in RfWindow window ""
 end
 
@@ -2526,7 +2560,7 @@ fn rfWakeApp -> RfResult thread=free "Make a waiting rfRun or rfPollEvents retur
   in RfApp app ""
 end
 
-fn rfQuit -> RfResult thread=free "End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread."
+fn rfQuit -> RfResult thread=free "End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread."
   in RfApp app ""
 end
 
@@ -2587,7 +2621,7 @@ struct RfCodeDiagnostic stype=RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC feature=code-edi
   RfCodeSeverity severity ""
   const char* message ""
   size_t messageLength ""
-  const char* source "Who found it (shown before the message), or NULL."
+  const char* source nullable "Who found it (shown before the message), or NULL."
   size_t sourceLength ""
 end
 
@@ -2640,7 +2674,7 @@ end
 fn rfCodeEditorGetText -> RfResult thread=owner read feature=code-editor "The whole text of a code editor. Valid until the next call of this function or a dump call."
   in RfContext context ""
   in RfNode node ""
-  out const char** pText len=pLength ""
+  out const char** pText len=pLength life=next ""
   out size_t* pLength ""
 end
 
@@ -2672,7 +2706,7 @@ fn rfCodeEditorSetFoldRanges -> RfResult thread=owner feature=code-editor "Range
   in uint32_t rangeCount ""
 end
 
-fn rfCodeEditorFold -> RfResult thread=owner feature=code-editor "Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed."
+fn rfCodeEditorFold -> RfResult thread=owner feature=code-editor empty "Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed."
   in RfContext context ""
   in RfNode node ""
   in uint32_t line ""
@@ -2693,13 +2727,13 @@ fn rfCodeEditorApplyEdits -> RfResult thread=owner feature=code-editor "Apply ed
   in uint32_t editCount ""
 end
 
-fn rfCodeEditorNextEvent -> RfResult thread=owner feature=code-editor "Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives."
+fn rfCodeEditorNextEvent -> RfResult thread=owner feature=code-editor empty "Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives."
   in RfContext context ""
   in RfNode node ""
-  out RfCodeEvent* pEvent ""
+  out RfCodeEvent* pEvent life=next ""
 end
 
-callback RfWakeFn -> void "Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it."
+callback RfWakeFn -> void thread=any reenter=none "Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it."
   in void* userData "The userData given with the callback."
 end
 
@@ -2717,14 +2751,14 @@ fn rfLanguageServerSetWakeCallback -> RfResult thread=owner feature=lsp "Set the
   in void* userData optional "Given back to the callback."
 end
 
-fn rfCodeEditorStartLanguageServer -> RfResult thread=owner feature=lsp "Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found)."
+fn rfCodeEditorStartLanguageServer -> RfResult thread=owner feature=lsp empty "Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found)."
   in RfContext context ""
   in RfNode node ""
   in const char* path len=pathLength ""
   in size_t pathLength ""
 end
 
-fn rfCodeEditorStopLanguageServer -> RfResult thread=owner feature=lsp "The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it."
+fn rfCodeEditorStopLanguageServer -> RfResult thread=owner feature=lsp empty "The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it."
   in RfContext context ""
   in RfNode node ""
 end
@@ -2732,7 +2766,7 @@ end
 fn rfCodeEditorGetLanguageServerStatus -> RfResult thread=owner feature=lsp "The state of the language server of a code editor in a few words, for a status bar (\"clangd: indexing 40%\"); empty when none. Valid until the next call of this function."
   in RfContext context ""
   in RfNode node ""
-  out const char** pText len=pLength ""
+  out const char** pText len=pLength life=next ""
   out size_t* pLength ""
 end
 
@@ -2768,11 +2802,11 @@ struct RfGridColumn stype=RF_STRUCTURE_TYPE_GRID_COLUMN feature=widgets "One col
   RfGridColumnFlags flags ""
   float width "The first width in pixels; 0: the default."
   int32_t precision "NUMBER: digits after the point."
-  const char* options "CHOICE: the texts, as 'a|b|c'. Else NULL."
+  const char* options nullable "CHOICE: the texts, as 'a|b|c'. Else NULL."
   size_t optionsLength ""
-  const char* prefix "NUMBER: text before the number, like '$', or NULL."
+  const char* prefix nullable "NUMBER: text before the number, like '$', or NULL."
   size_t prefixLength ""
-  const char* suffix "NUMBER: text after the number, like ' kg', or NULL."
+  const char* suffix nullable "NUMBER: text after the number, like ' kg', or NULL."
   size_t suffixLength ""
 end
 
@@ -2841,7 +2875,7 @@ fn rfDataGridGetCell -> RfResult thread=owner read feature=widgets "Read a cell.
   in RfNode grid ""
   in uint32_t row "A grid row."
   in uint32_t column ""
-  out RfValue* pValue ""
+  out RfValue* pValue life=next ""
 end
 
 fn rfDataGridGetDataRow -> RfResult thread=owner read feature=widgets "The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows)."
@@ -2851,10 +2885,10 @@ fn rfDataGridGetDataRow -> RfResult thread=owner read feature=widgets "The index
   out uint32_t* pDataRow ""
 end
 
-fn rfDataGridNextEvent -> RfResult thread=owner feature=widgets "Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle)."
+fn rfDataGridNextEvent -> RfResult thread=owner feature=widgets empty "Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle)."
   in RfContext context ""
   in RfNode grid ""
-  out RfGridEvent* pEvent ""
+  out RfGridEvent* pEvent life=next ""
 end
 
 fn rfDataGridGetSelection -> RfResult thread=owner read feature=widgets "The active cell and the selected blocks (the current one last). Two-call idiom for the blocks: pass NULL to get the count, then an array."
@@ -2873,12 +2907,12 @@ fn rfDataGridPaste -> RfResult thread=owner feature=widgets "Paste text (TSV, as
   in size_t textLength ""
 end
 
-callback RfUndoFn -> RfResult "Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked."
+callback RfUndoFn -> RfResult thread=owner reenter=limited "Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked."
   in void* userData "What rfUndoPush got."
   in RfBool32 redo ""
 end
 
-callback RfUndoFreeFn -> void "The undo step is dropped (by a limit, by a new change after undo, by rfUndoClear, or with the context): free userData."
+callback RfUndoFreeFn -> void thread=owner reenter=limited "The undo step is dropped (by a limit, by a new change after undo, by rfUndoClear, or with the context): free userData."
   in void* userData ""
 end
 
@@ -2888,9 +2922,9 @@ struct RfUndoState stype=RF_STRUCTURE_TYPE_UNDO_STATE "What rfUndoGetState tells
   RfBool32 canUndo ""
   RfBool32 canRedo ""
   RfBool32 clean "The document is as it was at the last rfUndoSetClean."
-  const char* undoLabel "The label of the step rfUndo would take back, or NULL. Valid until the next rfUndo call of any kind."
+  const char* undoLabel nullable "The label of the step rfUndo would take back, or NULL. Valid until the next rfUndo call of any kind."
   size_t undoLabelLength ""
-  const char* redoLabel "The label of the step rfRedo would do again, or NULL."
+  const char* redoLabel nullable "The label of the step rfRedo would do again, or NULL."
   size_t redoLabelLength ""
   uint32_t undoCount ""
   uint32_t redoCount ""
@@ -2907,11 +2941,11 @@ fn rfUndoPush -> RfResult thread=owner "Add a step to the context's undo stack. 
   in RfBool32 applyNow "1: call callback(userData, 1) now. 0: the change happened already (a widget changed its value)."
 end
 
-fn rfUndo -> RfResult thread=owner "Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo."
+fn rfUndo -> RfResult thread=owner empty "Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo."
   in RfContext context ""
 end
 
-fn rfRedo -> RfResult thread=owner "Do the step taken back last again. RF_EMPTY when there is nothing to redo."
+fn rfRedo -> RfResult thread=owner empty "Do the step taken back last again. RF_EMPTY when there is nothing to redo."
   in RfContext context ""
 end
 
@@ -2925,7 +2959,7 @@ fn rfUndoBeginGroup -> RfResult thread=owner "Start a group: the steps until rfU
   in size_t labelLength ""
 end
 
-fn rfUndoEndGroup -> RfResult thread=owner "End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open."
+fn rfUndoEndGroup -> RfResult thread=owner empty "End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open."
   in RfContext context ""
   in RfBool32 cancel ""
 end
@@ -2940,7 +2974,7 @@ end
 
 fn rfUndoGetState -> RfResult thread=owner read "What can be undone and redone, with the labels, and whether the document is clean."
   in RfContext context ""
-  out RfUndoState* pState ""
+  out RfUndoState* pState life=next ""
 end
 
 # ---- plugins: owners, diagnostics, time budgets, timers ----
@@ -2950,7 +2984,7 @@ end
 # budget is set. The core knows nothing about scripts: a host maps its
 # plugins to owners and its script errors to diagnostics.
 
-handle RfOwner u64 "A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed."
+handle RfOwner u64 own=caller destroy=rfDestroyOwner "A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed."
 
 enum RfSeverity int32_t "How bad a diagnostic is."
   RF_SEVERITY_INFO 0 "For the log."
@@ -2973,7 +3007,7 @@ fn rfCreateOwner -> RfResult thread=owner "Make an owner (a plugin, a script fil
   in RfContext context ""
   in const char* name len=nameLength "Shown in diagnostics, e.g. 'terrain-tools'."
   in size_t nameLength ""
-  out RfOwner* pOwner ""
+  out RfOwner* pOwner destroy=rfDestroyOwner ""
 end
 
 fn rfDestroyOwner -> RfResult thread=owner "Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid."
@@ -2984,7 +3018,7 @@ end
 fn rfSetCurrentOwner -> RfResult thread=owner "From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted."
   in RfContext context ""
   in RfOwner owner ""
-  out RfOwner* pPrevious optional "The owner that was current, to set it back."
+  out RfOwner* pPrevious optional life=borrowed nullable "The owner that was current, to set it back."
 end
 
 fn rfBeginOwnerReload -> RfResult thread=owner "Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById)."
@@ -3008,9 +3042,9 @@ fn rfReportDiagnostic -> RfResult thread=owner "Add a diagnostic to the context'
   in const RfDiagnostic* pDiagnostic ""
 end
 
-fn rfNextDiagnostic -> RfResult thread=owner "Take the oldest diagnostic, or RF_EMPTY when there is none."
+fn rfNextDiagnostic -> RfResult thread=owner empty "Take the oldest diagnostic, or RF_EMPTY when there is none."
   in RfContext context ""
-  out RfDiagnostic* pDiagnostic ""
+  out RfDiagnostic* pDiagnostic life=next ""
 end
 
 # ---- script sections and script hosts ----
@@ -3020,7 +3054,7 @@ end
 # app code that embeds a script language (examples/angelscript). Without
 # script sections nothing here costs anything. docs/guide/scripting.md.
 
-handle RfScript u64 "A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section."
+handle RfScript u64 own=weak "A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section."
 
 struct RfScriptInfo stype=RF_STRUCTURE_TYPE_SCRIPT_INFO "A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo."
   RfStructureType sType ""
@@ -3042,24 +3076,24 @@ struct RfScriptInfo stype=RF_STRUCTURE_TYPE_SCRIPT_INFO "A script section as the
   RfBool32 running "The host has it loaded. 0 after a load that failed, until a reload builds."
 end
 
-callback RfScriptLoadFn -> RfResult "Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call."
+callback RfScriptLoadFn -> RfResult thread=owner reenter=limited "Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost."
   in void* userData ""
   in const RfScriptInfo* pScript ""
 end
 
-callback RfScriptUnloadFn -> void "Stop a running section and free what the host keeps for it. After the call the library destroys the section's owner: everything the script registered goes away."
+callback RfScriptUnloadFn -> void thread=owner reenter=limited "Stop a running section and free what the host keeps for it. After the call the library destroys the section's owner: everything the script registered goes away. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost."
   in void* userData ""
   in const RfScriptInfo* pScript ""
 end
 
-callback RfScriptReloadFn -> RfResult "A running section has a new text (pScript->source). Build it, keep the state of the old code where the language can, and run it. The call is between rfBeginOwnerReload and rfEndOwnerReload of the section's owner: what the new code does not register again goes away. Return a negative code when the new text does not build (say why with rfReportScriptDiagnostic): the old code must keep running, and nothing it registered is removed."
+callback RfScriptReloadFn -> RfResult thread=owner reenter=limited "A running section has a new text (pScript->source). Build it, keep the state of the old code where the language can, and run it. The call is between rfBeginOwnerReload and rfEndOwnerReload of the section's owner: what the new code does not register again goes away. Return a negative code when the new text does not build (say why with rfReportScriptDiagnostic): the old code must keep running, and nothing it registered is removed. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost."
   in void* userData ""
   in const RfScriptInfo* pScript ""
   in const char* oldSource len=oldSourceLength "The text before."
   in size_t oldSourceLength ""
 end
 
-callback RfScriptCallFn -> RfResult "Call the script function named pAction->name. An action of a node inside the section's component or document comes here before the app sees it (on-click=\"inc\" calls inc); and when the tree of a document is built its scripts get the call 'ready' (the action's node is the root). The section's owner is current during the call. Return RF_SUCCESS when the script has the function (the app then does not get the action), RF_EMPTY when it has none (the action goes on to the next script, at last to the app)."
+callback RfScriptCallFn -> RfResult thread=owner reenter=limited "Call the script function named pAction->name. An action of a node inside the section's component or document comes here before the app sees it (on-click=\"inc\" calls inc); and when the tree of a document is built its scripts get the call 'ready' (the action's node is the root). The section's owner is current during the call. Return RF_SUCCESS when the script has the function (the app then does not get the action), RF_EMPTY when it has none (the action goes on to the next script, at last to the app). It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost."
   in void* userData ""
   in const RfScriptInfo* pScript ""
   in RfNode instance "The component instance the action came from; 0 for a script of a document. Its properties (rfGetProperty, rfSetProperty) are where a script keeps the state of one instance."
@@ -3075,7 +3109,7 @@ struct RfScriptHostInfo stype=RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO "A script host:
   RfScriptLoadFn load ""
   RfScriptUnloadFn unload ""
   RfScriptReloadFn reload ""
-  RfScriptCallFn call "NULL: no action goes to the scripts."
+  RfScriptCallFn call nullable "NULL: no action goes to the scripts."
 end
 
 fn rfRegisterScriptHost -> RfResult thread=owner "Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL."
@@ -3083,7 +3117,7 @@ fn rfRegisterScriptHost -> RfResult thread=owner "Register the host of the scrip
   in const RfScriptHostInfo* pInfo ""
 end
 
-fn rfUnregisterScriptHost -> RfResult thread=owner "Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host."
+fn rfUnregisterScriptHost -> RfResult thread=owner empty "Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host."
   in RfContext context ""
   in const char* type len=typeLength ""
   in size_t typeLength ""
@@ -3098,7 +3132,7 @@ end
 fn rfGetScriptInfo -> RfResult thread=owner read "A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone."
   in RfContext context ""
   in RfScript script ""
-  out RfScriptInfo* pInfo ""
+  out RfScriptInfo* pInfo life=next ""
 end
 
 fn rfReloadScript -> RfResult thread=owner "Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why."
@@ -3129,7 +3163,7 @@ fn rfGetScriptDiagnostics -> RfResult thread=owner read "The problems of a secti
   in RfContext context ""
   in RfScript script ""
   inout uint32_t* pCount ""
-  out RfScriptDiagnostic* pDiagnostics len=pCount optional ""
+  out RfScriptDiagnostic* pDiagnostics len=pCount optional life=next ""
 end
 
 fn rfWidgetFail -> RfResult thread=owner "Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it."
@@ -3138,7 +3172,7 @@ fn rfWidgetFail -> RfResult thread=owner "Inside a native widget callback: the w
   in size_t messageLength ""
 end
 
-fn rfSetTimer -> RfResult thread=owner "Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced."
+fn rfSetTimer -> RfResult thread=owner async=action done=RF_ACTION_TIMER key=name:name "Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced."
   in RfContext context ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
@@ -3146,7 +3180,7 @@ fn rfSetTimer -> RfResult thread=owner "Start a timer: after intervalMs an RF_AC
   in RfBool32 repeat ""
 end
 
-fn rfCancelTimer -> RfResult thread=owner "Stop the timer with this name. RF_EMPTY when there is none."
+fn rfCancelTimer -> RfResult thread=owner empty "Stop the timer with this name. RF_EMPTY when there is none."
   in RfContext context ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
@@ -3223,7 +3257,7 @@ fn rfCreateMesh -> RfResult thread=owner "Keep a mesh under a name for the draws
   in uint32_t indexCount ""
 end
 
-fn rfDestroyMesh -> RfResult thread=owner "Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name."
+fn rfDestroyMesh -> RfResult thread=owner empty "Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name."
   in RfContext context ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
@@ -3264,7 +3298,7 @@ struct RfTargetPass stype=RF_STRUCTURE_TYPE_TARGET_PASS "The native handles for 
   uint32_t framesInFlight ""
 end
 
-callback RfTargetRenderFn -> void "Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it."
+callback RfTargetRenderFn -> void thread=worker reenter=none "Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it."
   in void* userData ""
   in const RfTargetPass* pPass ""
 end

@@ -168,9 +168,15 @@ impl Highlighter {
         for d in &mut self.dirty {
             *d = shift(*d);
         }
+        // A pass that is not done stops at `valid`: the lines from there to
+        // the frontier still wait. An edit before that point moves `valid`
+        // back, so keep the old stop as a dirty line. Else the pass jumps
+        // from the edit to the frontier and never does those lines.
+        let stop = (self.valid > first).then(|| shift(self.valid));
         self.frontier = if self.frontier > first { shift(self.frontier).max(first) } else { self.frontier };
-        if first < self.frontier {
-            self.dirty.push(first);
+        let before = self.dirty.len();
+        self.dirty.extend([Some(first), stop].into_iter().flatten().filter(|&d| d < self.frontier));
+        if self.dirty.len() > before {
             self.dirty.sort_unstable();
             self.dirty.dedup();
         }

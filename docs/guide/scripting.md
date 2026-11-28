@@ -36,7 +36,7 @@ every other output. The rules live at the top of
 | C (spec) | AngelScript |
 |---|---|
 | `RfContext`, `RfWindow`, `RfApp` | reference types `Context@`, ... owned by the host |
-| `RfWidget`, `RfPainter`, `RfTextLayout`, other handles no `rfCreate` function makes | reference types that are valid only during the callback that gave them. The glue checks every use and throws a script exception for a stale one, so a script that keeps a `Painter@` cannot crash the host |
+| `RfWidget`, `RfPainter`, `RfTextLayout`, the handles marked `own=callback` | reference types that are valid only during the callback that gave them. The glue checks every use and throws a script exception for a stale one, so a script that keeps a `Painter@` cannot crash the host |
 | `RfNode`, `RfOwner` (u64 handles) | value types `Node`, `Owner` with `uint64 id`, `==` and `isNull()` |
 | `rfSetProperty(ctx, node, atom, &value)` | `ctx.setProperty(node, atom, value)`, and `ctx.setProperty(node, "text", value)`: every `RfAtom` parameter of a Context method also takes a string |
 | `const char* s` + `size_t sLength` | `const string &in s` |
@@ -44,12 +44,13 @@ every other output. The rules live at the top of
 | `const T* p len=n` + `n` | `const array<T>@ p`; `len=6` (a fixed count) is checked |
 | two-call arrays (`inout uint32_t* pCount`, `out T* p len=pCount`) | a returned `array<T>@` |
 | one out parameter | the return value; several: `&out` parameters |
-| doc says `RF_EMPTY` | returns `bool` (true: there was something), outs as `&out`; a single node or string out is returned (0 or "" when empty) |
+| `empty` (may return `RF_EMPTY`) | returns `bool` (true: there was something), outs as `&out`; a single node or string out is returned (0 or "" when empty) |
+| a `nullable` string field | an empty string is passed as NULL (none) |
 | negative `RfResult` | a script exception with the text of `rfGetLastError` |
 | structs | value types with the same fields; strings are `string`, pointer arrays `array<T>@`, fixed arrays indexed (`d.model[3]`); `sType`/`pNext` are set by the glue |
 | an optional struct parameter | an overload without it |
 | enums, flag bits | `enum` with the C value names (`RF_SUCCESS`); flags are `uint` typedefs with `const` values |
-| callback parameters | funcdefs (`UndoFn@`): a script function or a delegate |
+| callback parameters | funcdefs (`UndoFn@`): a script function or a delegate; only callbacks marked `thread=owner` (a script runs on the owner thread) |
 | `RfNativeWidgetInfo` callbacks | methods of a script class (below) |
 
 All glue uses AngelScript's generic calling convention, so it works on every
@@ -58,29 +59,29 @@ script does that on CPUs other than x86-64).
 
 ### What is not bound, and why
 
-Some functions are left out on purpose. They are listed in `SKIP` at the top
-of `emit_angelscript.rs` with the reason, and a test
+Some functions are left out on purpose. Two rules on the spec's marks
+(`ruled_out` in `emit_angelscript.rs`) leave out:
+
+- the functions that make or free a dispatchable handle the caller owns
+  (`destroy=`: `rfCreateContext`, `rfDestroyContext`, `rfCreateApp`,
+  `rfDestroyApp`, `rfCreateWindow`, `rfDestroyWindow`): the host owns them;
+  a script that destroyed one would leave handles dangling;
+- the functions whose callback comes off the owner thread (`thread=any` or
+  `thread=worker`: `rfSetTargetRenderer`, `rfLanguageServerSetWakeCallback`):
+  a script runs only on the owner thread.
+
+The others are listed in `SKIP` at the top of `emit_angelscript.rs` with the
+reason: the loop (`rfRun`, `rfPollEvents`, `rfNextAppEvent`), which the host
+runs, and `void*` and C function pointers (`rfSetNodeUserData`,
+`rfGetNodeUserData`, `rfGetProcAddress`): scripts keep their own maps; and
+the script host itself (`rfRegisterScriptHost`, `rfUnregisterScriptHost`): the
+host is the script host. Scripts do get the functions around sections
+(`ui.enumerateScripts()`, `ui.getScriptInfo`, `ui.reloadScript`,
+`ui.getScriptDiagnostics`), so an editor for scripts can be a script. A test
 (`every_function_is_bound_or_skipped`) fails when a spec function is neither
-bound nor in that list. So a new function that the rules cannot bind (a
-`void*` parameter, a pointer without `len=`) stops CI until someone either
-fixes the spec or writes down why scripts do not get it.
-
-Today 16 of the spec's functions are skipped:
-
-- the life of the context, the app, the windows and the loop
-  (`rfCreateContext`, `rfDestroyContext`, `rfCreateApp`, `rfDestroyApp`,
-  `rfCreateWindow`, `rfDestroyWindow`, `rfRun`, `rfPollEvents`,
-  `rfNextAppEvent`): the host owns them; a script that destroyed one would
-  leave handles dangling;
-- `void*` and C function pointers (`rfSetNodeUserData`, `rfGetNodeUserData`,
-  `rfGetProcAddress`): scripts keep their own maps;
-- callbacks scripts cannot use: `rfSetTargetRenderer` (native GPU handles;
-  scripts use `rfSetTargetScene`) and `rfLanguageServerSetWakeCallback`
-  (called on another thread);
-- the script host itself (`rfRegisterScriptHost`, `rfUnregisterScriptHost`):
-  the host is the script host. Scripts do get the functions around
-  sections (`ui.enumerateScripts()`, `ui.getScriptInfo`, `ui.reloadScript`,
-  `ui.getScriptDiagnostics`), so an editor for scripts can be a script.
+bound, nor left out by a rule, nor in `SKIP`. So a new function that the
+rules cannot bind (a `void*` parameter, a pointer without `len=`) stops CI
+until someone either fixes the spec or writes down why scripts do not get it.
 
 Struct fields that cannot be bound (a `void*`, a pointer without `len=`) are
 left out of the script type and stay zero; the generated `.cpp` names each.
@@ -114,19 +115,54 @@ diagnostic with the file and the line. Scripts that expect a failure can
 catch it (`try { ... } catch { ... }`). Positive codes (`RF_QUEUED`,
 `RF_EMPTY`, `RF_INCOMPLETE`) are not errors.
 
+## The shared model
+
+All emitters read one model of the spec, `crates/rf-gen/src/model.rs`, so
+none of them decides again what a declaration means:
+
+- `PRIMS` is the only table of C primitives, with the name of each one in
+  Rust, Python ctypes, Swift and AngelScript and its size (the ABI manifest
+  uses the sizes).
+- `Model::ty(name)` says what a type name is: a primitive, `RfBool32`, a
+  typedef, an enum, flags, a handle (with its `own=` and `destroy=`), a
+  struct or a callback (with its `thread=` and `reenter=`).
+- `Model::args(f)` gives every parameter of a function its shape: a string
+  and its length (`StrIn`), an array and its count (`ArrayIn`), a struct
+  (`StructIn`), a value, a callback and its user data (`Callback`), a free
+  callback, a string or bytes given back (`StrOut`, `BytesOut`), one value
+  given back (`ValueOut`), the two-call idiom (`TwoCall`), or an out array
+  the caller sizes (`ArrayOut`). The lengths, counts and user data are
+  `Partner { of }`: the glue fills them. The parameter keeps its marks
+  (`optional`, `nullable`, `life=`, `destroy=`).
+- `Model::fields(s)` does the same for struct fields: `sType`/`pNext`, a
+  string and its length, a NUL terminated string, an array and its count, a
+  fixed array, a nested struct, a value, a callback.
+- `destroy_of`, `receiver`, `async_fns`, `string_fields` and `life_text`
+  answer the questions every binding asks.
+
+The spec checks these shapes and marks (`crates/rf-gen/src/marks.rs`), so an
+emitter can trust them. `crates/rf-gen/src/snapshots.rs` shows what each
+emitter writes for a small spec that uses every mark.
+
 ## Adding another language
 
 A language emitter is one more file in `crates/rf-gen/src`:
 
 1. Write `emit_<language>.rs` with a `generate(spec)` that returns the
-   files. Classify parameters by the same shapes the C++, Swift and
-   AngelScript emitters use (string + length, array + count, the two-call
-   idiom, out pointers, callbacks with their user data); the spec checks
-   these shapes, so they are reliable. Reuse `emit_cpp::member_name` and
-   `common_prefix` for method names.
+   files. Make a `Model::new(spec)`, map `Ty` to the language's types (add
+   a column to `PRIMS` for its primitive names), and walk `Model::args(f)`:
+   decide for each shape what the language makes of it, and skip the
+   `Partner`s. Use the marks for what they say: free owned results
+   (`destroy=`) with the language's own tool (a destructor, `deinit`, a
+   context manager, a finalizer), give `empty` results as an optional,
+   bind `async=` functions as awaitables where the language has them, and
+   keep callbacks off the owner thread (`thread=any|worker`) out of code
+   that must run on it. Reuse `emit_cpp::member_name` and `common_prefix`
+   for method names.
 2. Keep a skip list with reasons and a coverage test like
    `every_function_is_bound_or_skipped`.
-3. Add the files to `outputs()` in `main.rs`, so `--check` covers them.
+3. Add the files to `outputs()` in `main.rs`, so `--check` covers them, and
+   add the language to `snapshots.rs`.
 4. Write the host outside the core: an example or a crate of its own. It
    registers for the script sections of its language (below), creates an
    owner per plugin file, sets it current around each call into the

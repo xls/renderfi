@@ -668,6 +668,7 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `indent` | 16 | indent per level |
 | `filter` | empty | show only items whose label contains this text (any case), with their parents. The matching part of each label is a `tree-match` span |
 | `guides` | `false` | draw indentation guides: one `tree-guide` line per level |
+| `folders-first` | `false` | a click on a column puts folders before the other items, in both directions (below) |
 | `loading-text` | `Loading…` | the text of the loading row of a lazy item |
 | `on-change` | | action when the selection or the active item changes (`change`) |
 | `on-expand` | | the user opened (`expand`) or closed (`collapse`) an item; the payload is the item id |
@@ -678,7 +679,7 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `on-move` | | items were dropped (`move`). The app applies the move |
 | `on-context-menu` | | a right click (`context-menu`): open a menu at the action's `x`, `y` |
 | `on-edit` | | the user changed a widget in a template row (`edit`); the payload is the item id |
-| `on-sort` | | the user clicked a column with a `sort` key (`sort`); the payload is the key. The app sorts |
+| `on-sort` | | the user clicked a column with a `sort` key (`sort`); the payload is the key. The view has sorted the model already |
 
 **The model.** The items live in a `TreeModel` that you own and give to the view with `widgets.set_tree_model(&mut ui, tree, model)`. Change it later through `widgets.tree_model_mut(tree)`: the view follows at the next `widgets.frame`. `tree_model(tree)` reads it, `tree_visible(tree)` lists the rows in order.
 
@@ -691,7 +692,8 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `remove(id)` | remove an item and everything inside it |
 | `item(id)`, `item_mut(id)` | read it, or change `label`, `icon`, `expanded`, `flags` and `data` (a number of yours, like an object id) |
 | `set_field(id, name, value)`, `item(id).field(name)` | named values of an item, for the bindings of a row template (below) |
-| `sort_by(\|a, b\| ...)`, `sort_by_label(descending, folders_first)` | sort the children of every item (for a click on a column). `sort_by_label` compares as people read: any case, "Item 9" before "Item 10" (`natural_cmp`) |
+| `set_sort(Some(TreeSort { key, descending, folders_first }))`, `set_sort(None)`, `sorting()` | sort the children of every item by `label` or a field, and keep them so (below). A click on a column header calls it |
+| `sort_by(\|a, b\| ...)` | sort the children of every item once with your own order. It ends the order of `set_sort` |
 | `roots()`, `children_of(parent)`, `parent(id)`, `depth(id)`, `preorder()`, `len()` | read the structure |
 | `set_expanded(id, on)`, `set_expanded_all(id, on)` | open or close one item, or a whole subtree |
 | `selected()`, `is_selected(id)`, `set_selected(id, on)`, `select_only(id)`, `clear_selection()`, `active()`, `set_active(id)` | the selection and the active item |
@@ -729,7 +731,7 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `Move(TreeMove)` | items were dropped (`items`, `target`, `position`: `Before`, `After` or `Into`). **Nothing changed yet**: call `model.apply_move(&m)` |
 | `ContextMenu { item }` | a right click, on an item (now selected) or on empty space |
 | `Edit { item, field }` | a widget in a template row was changed: `field` of `item` has the new value |
-| `Sort { column, key, descending }` | a click on column number `column`. **Nothing is sorted yet**: sort the model, for example with `sort_by` |
+| `Sort { column, key, descending }` | a click on column number `column`. The model is sorted already; sort it again with `sort_by` for another order |
 
 Style it with CSS (each part is also `tree-view::part(name)`, for example `tree-view::part(twirl)`):
 
@@ -880,12 +882,8 @@ pub fn layer_action(widgets: &mut Widgets, tree: NodeId, a: &Action) -> Option<S
             Some(format!("{}: {field} = {value}", item.label))
         }
         ("layer.sort", Some(TreeEvent::Sort { key, descending, .. })) => {
-            // the view only asks: sort the model the way your data needs
-            let number = |i: &rf_widgets::tree_view::Item| i.field(&key).and_then(Value::as_f32).unwrap_or(0.0);
-            widgets.tree_model_mut(tree)?.sort_by(|a, b| {
-                let order = if &*key == "label" { a.label.cmp(&b.label) } else { number(a).total_cmp(&number(b)) };
-                if descending { order.reverse() } else { order }
-            });
+            // the view has sorted the model by the field already: numbers
+            // by value, text as people read it
             Some(format!("sort by {key}, descending: {descending}"))
         }
         _ => None,
@@ -900,15 +898,24 @@ pub fn layer_action(widgets: &mut Widgets, tree: NodeId, a: &Action) -> Option<S
 - **Keys.** With the focus on the tree-view the arrow keys move between rows as before. Tab goes into the widgets of the active item's row, then through them; Tab after the last one leaves the tree-view, Shift+Tab before the first one goes back to it. Escape in a row widget also goes back to the tree-view. Keys in a row widget are the widget's: typing in a field does not search items. Do not put an `id` on nodes in a template (it would be there once per row).
 - **Popups.** A select or color picker opened from a row closes when the tree-view scrolls. When a row node gets another item (a far scroll, a changed model), a popup from it closes and the focus goes from its widgets to the tree-view.
 
-**Columns.** A `tree-columns` child is a header that stays at the top while the rows scroll. Each `tree-column` in it sizes one `tree-cell` of every row: the k-th cell is as wide as the k-th column. A column with a `width` has that width; one without takes the room that is left. The user drags the right edge of a column to resize it (your code may also set `width`). A click on a column with a `sort` key sets its `order` to `asc`, then `desc` (an arrow shows it; other columns lose theirs) and sends `on-sort`: the view sorts nothing itself, so sort the model in your handler.
+**Columns.** A `tree-columns` child is a header that stays at the top while the rows scroll. Each `tree-column` in it sizes one `tree-cell` of every row: the k-th cell is as wide as the k-th column. A column with a `width` has that width; one without takes the room that is left. The user drags the right edge of a column to resize it (your code may also set `width`). 
+
+**Sorting.** A click on a column with a `sort` key sorts the rows by that key: ascending at the first click, then the other way at each click. An arrow in the header shows the order (`order` becomes `asc` or `desc`; the other columns lose theirs). Then the view sends `on-sort`.
+
+- The key is `label` (the item's label) or the name of a field of the items. Values compare by their type: numbers by value, text as people read it (any case, "file 9" before "file 10"), false before true. Items without the field come last, in both directions. To sort sizes shown as "12 kB", keep the number in a second field (`bytes`) and sort by it: `<tree-column sort="bytes">Size</tree-column>`.
+- The children of each item are sorted among themselves, so the tree stays a tree. Open items stay open, the selection and the active item stay, and the view keeps its scroll position.
+- With `folders-first="true"` on the tree-view, folders come before the other items in both directions. A folder is an item with children, a lazy item or an item of kind `folder`.
+- The model keeps the order: items that you add or move later, and items whose sort field you change with `set_field`, go to their place before the view shows them (lazy children too). A user's edits and renames stay where they are until the next sort. After changes through `item_mut`, call `set_sort` again.
+- From code: `model.set_sort(Some(TreeSort::by("bytes")))` sorts and shows the arrow on the column with that key; `set_sort(None)` ends it. A column with `order="asc"` in markup sorts each new model it gets.
+- Your own order: sort again in the `on-sort` handler with `sort_by(|a, b| ...)`. `TreeSort::compare`, `rf_widgets::sort::value_cmp` and `natural_cmp` help. The data grid compares text the same way.
 
 | | attribute | meaning |
 |---|---|---|
 | `tree-column` | `width` | pixels. Not set: the room that is left |
-| | `sort` | the key sent with `on-sort`. Empty: a click does nothing |
-| | `order` | `asc` or `desc` while the rows are sorted by this column. Set by the view on a click |
+| | `sort` | what a click sorts by: `label` or a field name. Empty: a click does nothing |
+| | `order` | `asc` or `desc` while the rows are sorted by this column. The view sets it from the model's order. Set in markup, it sorts a new model |
 
-Style them with CSS: `tree-columns`, `tree-column`, `.tree-column-arrow`, `tree-column-grip`, `tree-cell`, and `tree-template` (never shown). Give `tree-columns` the padding and gap of `tree-row` so the header lines up with the cells; the default look does.
+Style them with CSS: `tree-columns`, `tree-column` (class `asc` or `desc` while it sorts: `tree-column.desc .tree-column-arrow { icon: '<svg ...>' }` gives another arrow), `.tree-column-arrow`, `tree-column-grip`, `tree-cell`, and `tree-template` (never shown). Give `tree-columns` the padding and gap of `tree-row` so the header lines up with the cells; the default look does.
 
 **A template per kind.** Give `tree-template` a `kind` to build the rows of items of that `Item::kind` from it; the template without a kind builds the other rows (with no such template they get the built-in row). `kind="loading"` builds the loading row of lazy items. Each kind has its own pooled rows, so a folder row with a checkbox and a file row with a size and a progress bar can sit in one tree. Templates can hold any widget or component (`<component>` from `ui.load_components`, with slots).
 

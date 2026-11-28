@@ -290,6 +290,9 @@ pub struct PropertyGrid {
     view_key: (u64, f32, f32, f32),
     /// The row the open context menu is for.
     menu_row: Option<u32>,
+    /// Counts the schemas the grid got. A change in progress belongs to
+    /// the schema it began in: its row number means nothing in the next.
+    pub(crate) schema_count: u32,
 }
 
 impl PropertyGrid {
@@ -320,6 +323,7 @@ impl PropertyGrid {
             read_at: u64::MAX,
             view_key: (u64::MAX, 0.0, 0.0, 0.0),
             menu_row: None,
+            schema_count: 0,
         })
     }
 
@@ -334,6 +338,7 @@ impl PropertyGrid {
         self.index.clear();
         self.dirty.clear();
         self.menu_row = None;
+        self.schema_count = self.schema_count.wrapping_add(1);
         self.rows.reserve(schema.categories.iter().map(|c| c.fields.len()).sum());
         for (ci, c) in schema.categories.into_iter().enumerate() {
             self.cats.push(Cat { id: c.id, title: c.title, title_key: c.title_key, header: NodeId::default(), body: NodeId::default(), closed: c.collapsed, stale: false });

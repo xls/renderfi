@@ -49,7 +49,6 @@ fn click_row(t: &mut Test, tree: NodeId, item: ItemId) {
 /// ("tree item ItemId(1) was removed"). Two events in one batch are enough:
 /// the app handles Delete, then the arrow key of the same batch comes in.
 #[test]
-#[ignore = "bug: tree key after a model removal, before the next frame, panics"]
 fn tree_key_after_remove_before_frame() {
     let (mut t, tree, ids) = tree_with(&["a", "b", "c"]);
     click_row(&mut t, tree, ids[0]);
@@ -66,7 +65,6 @@ fn tree_key_after_remove_before_frame() {
 /// The same hole with the pointer: a press on a row whose item the app
 /// removed since the last frame.
 #[test]
-#[ignore = "bug: tree press on a row of a removed item, before the next frame, panics"]
 fn tree_press_after_remove_before_frame() {
     let (mut t, tree, ids) = tree_with(&["a", "b", "c"]);
     let row = t.app.tree_row(tree, ids[1]).unwrap();
@@ -85,7 +83,6 @@ fn tree_press_after_remove_before_frame() {
 /// the target is not looked up again: drawing the drop line indexes the
 /// rows with the old index: out of bounds.
 #[test]
-#[ignore = "bug: items removed while a drag has a drop target near the end: index out of bounds in the drop line"]
 fn tree_rows_removed_during_a_drag() {
     let (mut t, tree, ids) = tree_with(&["a", "b", "c", "d", "e"]);
     let row = |t: &Test, id: ItemId| {
@@ -118,7 +115,6 @@ fn tree_rows_removed_during_a_drag() {
 /// of bounds. "Add an item and reveal it" in one handler is the normal way
 /// to use `tree_reveal`.
 #[test]
-#[ignore = "bug: tree_reveal of a new item while a filter is on panics (index out of bounds)"]
 fn tree_reveal_new_item_with_filter() {
     let (mut t, tree, _ids) = tree_with(&["apple", "banana", "avocado"]);
     t.ui.set(tree, "filter", "a").unwrap();
@@ -136,7 +132,6 @@ fn tree_reveal_new_item_with_filter() {
 /// not find it, and returns Ok. "New folder" (add an item, start renaming
 /// it) in one handler never shows the rename field.
 #[test]
-#[ignore = "bug: tree_rename of an item added in the same handler does nothing"]
 fn tree_rename_new_item() {
     let (mut t, tree, _ids) = tree_with(&["a", "b", "c"]);
     let folder = t.app.tree_model_mut(tree).unwrap().add(None, "New folder");
@@ -216,7 +211,6 @@ fn grid_sort_with_nan() {
 /// sorts, or adds rows to a sorted source), the typed text goes into the
 /// row that is now at that place: another record.
 #[test]
-#[ignore = "bug: grid edit commits into another row after a sort while editing"]
 fn grid_edit_commits_to_the_row_it_started_on() {
     let (mut t, g) = grid_with(numbers(&[5.0, 4.0, 3.0, 2.0, 1.0]));
     let at = cell_at(&mut t, g, 0, 2);
@@ -241,6 +235,55 @@ fn grid_edit_commits_to_the_row_it_started_on() {
         })
         .collect();
     assert_eq!(edited, ["row 0"], "the edit started on \"row 0\"");
+}
+
+/// A source that gives its rows no keys (the default of `GridSource`).
+struct NoKeys(VecSource);
+
+impl GridSource for NoKeys {
+    fn row_count(&self) -> usize {
+        self.0.row_count()
+    }
+    fn column_count(&self) -> usize {
+        self.0.column_count()
+    }
+    fn column(&self, col: usize) -> Column {
+        self.0.column(col)
+    }
+    fn cell(&self, row: usize, col: usize) -> CellValue {
+        self.0.cell(row, col)
+    }
+    fn set_cell(&mut self, row: usize, col: usize, value: CellValue) -> bool {
+        self.0.set_cell(row, col, value)
+    }
+    fn sort(&mut self, sort: Option<(usize, SortOrder)>) -> bool {
+        self.0.sort(sort)
+    }
+}
+
+/// Without row keys the grid cannot follow the record of the edited cell.
+/// A sort then closes the editor, and what the user types after it goes
+/// into no row.
+#[test]
+fn grid_edit_ends_at_a_sort_when_the_rows_have_no_keys() {
+    let mut t = Test::open(GRID);
+    let g = t.by_id("grid");
+    assert!(datagrid::set_source(&mut t.ui, g, Box::new(NoKeys(numbers(&[5.0, 4.0, 3.0, 2.0, 1.0])))));
+    t.update();
+    let at = cell_at(&mut t, g, 0, 2);
+    click(&mut t, at);
+    t.input(key(Key::F(2)));
+    assert!(t.app.grid_editor(&t.ui).is_some(), "the editor is open on row 0");
+    datagrid::set_sort(&mut t.ui, g, Some((1, SortOrder::Ascending)));
+    t.update();
+    assert!(t.app.grid_editor(&t.ui).is_none(), "the sort closed the editor");
+    for ch in "hello".chars() {
+        t.input(Input::Text(ch.to_string()));
+    }
+    t.input(key(Key::Enter));
+    t.update();
+    let edited = datagrid::source::<NoKeys, _>(&mut t.ui, g, |s| s.0.rows().iter().filter(|r| matches!(&r[2], CellValue::Text(s) if !s.is_empty())).count()).unwrap();
+    assert_eq!(edited, 0, "no row got the text");
 }
 
 /// BUG: a header drag (resize or move) keeps a column position. When the
@@ -289,7 +332,6 @@ fn grid_resize_drag_survives_a_new_source() {
 /// active one, the active cell stays at its position and so lands on
 /// another column.
 #[test]
-#[ignore = "bug: grid move_column moves the active cell to another column"]
 fn grid_move_column_keeps_the_active_column() {
     let (mut t, g) = grid_with(numbers(&[1.0, 2.0, 3.0]));
     assert!(datagrid::select(&mut t.ui, g, (1, 1), (1, 1)));
@@ -307,7 +349,6 @@ fn grid_move_column_keeps_the_active_column() {
 /// another row. (The tree-view gives the focus back to the tree in this
 /// case; the grid does not.)
 #[test]
-#[ignore = "bug: focus stays in a pooled grid template cell that now shows another row"]
 fn grid_template_cell_focus_follows_the_node_not_the_row() {
     use rf_widgets::datagrid::CellTemplate;
     let mut s = VecSource::new(vec![Column::text("Name").width(120.0), Column::bool("Done").width(80.0).template(CellTemplate::new("checkbox").props("checked:value"))]);

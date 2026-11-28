@@ -232,8 +232,21 @@ impl Widgets {
         }
         let mut changed = false;
         // the grid's layout moves the editor; keep its rect for `grid_editor`
-        if let Some(rect) = with_grid(ui, grid, |g, _| g.editor_rect()).flatten() {
-            e.rect = rect;
+        match with_grid(ui, grid, |g, _| g.editor_rect()) {
+            Some(Some(rect)) => e.rect = rect,
+            // The grid ended the edit (its cell is gone, or the rows moved
+            // and have no keys): close the editor, keep nothing. The
+            // keyboard does not go to the grid: the active cell may be
+            // another record now, and keys still on their way would edit it.
+            Some(None) => {
+                if ui.focused() == Some(node) {
+                    ui.focus(None);
+                }
+                let r = self.grid_end(ui, None, (0, 0), false);
+                debug_assert!(r.is_ok(), "grid editor closed: {r:?}");
+                return true;
+            }
+            None => {}
         }
         if !e.opened && kind != Kind::Text && ui.layout(node).is_some() {
             e.opened = true;
