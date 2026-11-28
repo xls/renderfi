@@ -341,6 +341,14 @@ enum RfPointerKind int32_t "What made a pointer event."
   RF_POINTER_KIND_TOUCH 2 "A finger on a touch screen."
 end
 
+enum RfPointerButton int32_t "A pointer button, with the numbers of the web's MouseEvent.button. A number of 5 and up is one more button of the device."
+  RF_POINTER_BUTTON_PRIMARY 0 "The main button: the left one of a right-handed mouse, a touch, a pen tip."
+  RF_POINTER_BUTTON_MIDDLE 1 "The wheel button."
+  RF_POINTER_BUTTON_SECONDARY 2 "The button of context menus: the right one of a right-handed mouse."
+  RF_POINTER_BUTTON_BACK 3 "The back button on the side of a mouse."
+  RF_POINTER_BUTTON_FORWARD 4 "The forward button on the side of a mouse."
+end
+
 struct RfInputEvent stype=RF_STRUCTURE_TYPE_INPUT_EVENT "One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored."
   RfStructureType sType ""
   const void* pNext ""
@@ -349,7 +357,7 @@ struct RfInputEvent stype=RF_STRUCTURE_TYPE_INPUT_EVENT "One input event in logi
   float y ""
   float dx ""
   float dy ""
-  uint32_t button "0 = primary, 1 = secondary, 2 = middle."
+  RfPointerButton button "The button that went down or up."
   RfKey key ""
   uint32_t character "Unicode code point for RF_KEY_CHARACTER."
   RfModifierFlags modifiers "Modifier keys held (any event type may set it)."
@@ -387,7 +395,7 @@ struct RfAction stype=RF_STRUCTURE_TYPE_ACTION "Something the user did that the 
   float y ""
   float dx "Offset from where the drag started (drag events), else 0."
   float dy ""
-  uint32_t button "Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle."
+  RfPointerButton button "The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus)."
   RfKey key "RF_ACTION_KEY: the key."
   uint32_t character "RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point."
   RfModifierFlags modifiers "Modifier keys held (key and pointer actions)."
@@ -474,8 +482,8 @@ struct RfWidgetEvent stype=RF_STRUCTURE_TYPE_WIDGET_EVENT "One event for a nativ
   float y ""
   float dx ""
   float dy ""
-  uint32_t button "0 = primary, 1 = secondary, 2 = middle."
-  uint32_t buttons "Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle."
+  RfPointerButton button "The button that went down or up."
+  uint32_t buttons "Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle."
   RfKey key ""
   uint32_t character "Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION."
   RfModifierFlags modifiers ""
@@ -1625,7 +1633,7 @@ fn rfSetMode -> RfResult thread=owner "Set the mode. Call it before loading mark
   in RfMode mode ""
 end
 
-fn rfSetPreferredColorScheme -> RfResult thread=owner "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)"
+fn rfSetPreferredColorScheme -> RfResult thread=owner "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)"
   in RfContext context ""
   in RfPreferredColorScheme scheme ""
 end
@@ -2124,9 +2132,9 @@ enum RfSkin int32_t "A built-in skin: a whole look for every widget (docs/guide/
   RF_SKIN_PLATFORM 4 "The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default."
 end
 
-enum RfColorScheme int32_t "The dark or the light side of a skin."
-  RF_COLOR_SCHEME_DARK 0 "The dark side (what a skin shows without a class)."
-  RF_COLOR_SCHEME_LIGHT 1 ""
+enum RfSkinScheme int32_t "The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)"
+  RF_SKIN_SCHEME_DARK 0 "The dark side (what a skin shows without a class)."
+  RF_SKIN_SCHEME_LIGHT 1 ""
 end
 
 fn rfSetSkin -> RfResult thread=owner feature=widgets "Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets."
@@ -2140,9 +2148,9 @@ fn rfSetSkinCss -> RfResult thread=owner feature=widgets "Use a skin given as CS
   in size_t cssLength ""
 end
 
-fn rfSetColorScheme -> RfResult thread=owner feature=widgets "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."
+fn rfSetSkinScheme -> RfResult thread=owner feature=widgets "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."
   in RfContext context ""
-  in RfColorScheme scheme ""
+  in RfSkinScheme scheme ""
 end
 
 # ---- data grid (rf_widgets::datagrid) --------------------------------------------

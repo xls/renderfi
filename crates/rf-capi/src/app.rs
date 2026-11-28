@@ -461,17 +461,17 @@ pub unsafe extern "C" fn rfSetSkinCss(context: RfContext, css: *const c_char, cs
 
 #[cfg(feature = "widgets")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfSetColorScheme(context: RfContext, scheme: RfColorScheme) -> RfResult {
+pub unsafe extern "C" fn rfSetSkinScheme(context: RfContext, scheme: RfSkinScheme) -> RfResult {
     use rf_widgets::skin::Scheme;
     guard(|| {
-        let ui = match unsafe { widgets_ui(context, "rfSetColorScheme") } {
+        let ui = match unsafe { widgets_ui(context, "rfSetSkinScheme") } {
             Ok(v) => v,
             Err(r) => return r,
         };
         let scheme = match scheme {
-            RF_COLOR_SCHEME_DARK => Scheme::Dark,
-            RF_COLOR_SCHEME_LIGHT => Scheme::Light,
-            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetColorScheme: unknown scheme"),
+            RF_SKIN_SCHEME_DARK => Scheme::Dark,
+            RF_SKIN_SCHEME_LIGHT => Scheme::Light,
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkinScheme: scheme must be RF_SKIN_SCHEME_DARK or RF_SKIN_SCHEME_LIGHT"),
         };
         if ui.context().root().is_none() {
             return RF_EMPTY;

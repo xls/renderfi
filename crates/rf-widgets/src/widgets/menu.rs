@@ -23,7 +23,7 @@
 //!
 //! A context menu opens where the app says, usually on a right-click: put
 //! an `on-press` handler on the area and call
-//! [`Widgets::open_context_menu`] when `action.button == 1`.
+//! [`Widgets::open_context_menu`] when `action.button == PointerButton::Secondary`.
 
 use super::list::ListSpec;
 use super::{Anchor, Names, Widgets, parts};

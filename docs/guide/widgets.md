@@ -511,7 +511,7 @@ An item can have several, separated by commas: `shortcut="Shift+Ctrl+Z, Ctrl+Y"`
 Modifiers are `Ctrl`, `Shift`, `Alt`, `Cmd` (also `Super`, `Meta`). Keys are one character or `Enter`, `Tab`, `Space`, `Backspace`, `Delete`, `Escape`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown`, `F1` to `F24`.
 Shortcuts work while no text is typed and no popup is open. Disabled items are skipped. `rf_widgets::widgets::shortcut::parse(text)` shows how a text is read.
 
-**Context menus.** Put `on-press` on the area. When the action has `button == 1` (right click), call `widgets.open_context_menu(&mut ui, menu, a.x, a.y)`. See [the cookbook](cookbook.md#a-context-menu).
+**Context menus.** Put `on-press` on the area. When the action has `button == PointerButton::Secondary` (right click), call `widgets.open_context_menu(&mut ui, menu, a.x, a.y)`. See [the cookbook](cookbook.md#a-context-menu).
 
 ### The edit menu
 
@@ -519,7 +519,7 @@ A right click on a text field (`input`), a text area (`textarea`, rich or plain)
 
 It opens only when the app does not take the right click itself:
 
-- an `on-press` on the field or around it that gets the right click (`button == 1`) is the app's menu, so the edit menu stays closed;
+- an `on-press` on the field or around it that gets the right click (`PointerButton::Secondary`) is the app's menu, so the edit menu stays closed;
 - a widget that opens its own menu (a property grid) wins;
 - `widgets.set_edit_menu(false)` turns it off for an app with menus of its own.
 

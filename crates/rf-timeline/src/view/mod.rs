@@ -446,7 +446,7 @@ impl TimelineView {
                 self.graph_sync(ui, model)
             }
             ("nav" | "nav-start" | "nav-end", _) if drag => self.nav_drag(ui, widgets, name, a),
-            ("nav-jump", "press") if a.button == 0 && a.target == a.node => self.nav_jump(ui, widgets, a),
+            ("nav-jump", "press") if a.button == renderfi::PointerButton::Primary && a.target == a.node => self.nav_jump(ui, widgets, a),
             ("work" | "work-start" | "work-end", _) if drag => self.work_drag(ui, model, name, a),
             ("marker", _) if drag => self.marker_drag(ui, model, a),
             // rows

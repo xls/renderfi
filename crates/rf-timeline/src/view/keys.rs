@@ -53,18 +53,19 @@ impl TimelineView {
         let Some((t, p, i, _)) = self.key_target(ui, model, a.node) else { return Ok(()) };
         let selected = model.tracks[t].properties[p].keys()[i].selected;
         let add = a.mods.shift || a.mods.ctrl;
+        use renderfi::PointerButton::{Primary, Secondary};
         match a.button {
-            0 if add => model.tracks[t].properties[p].keys_mut()[i].selected = !selected,
+            Primary if add => model.tracks[t].properties[p].keys_mut()[i].selected = !selected,
             // a selected key keeps the selection: the drag moves all of it
-            0 | 1 if selected => {}
-            0 | 1 => {
+            Primary | Secondary if selected => {}
+            Primary | Secondary => {
                 model.select_all_keys(false);
                 model.tracks[t].properties[p].keys_mut()[i].selected = true;
             }
             _ => return Ok(()),
         }
         self.key_selection_changed(ui, model)?;
-        if a.button == 1 {
+        if a.button == Secondary {
             widgets.open_context_menu(ui, self.n.menu, a.x, a.y)?;
         }
         Ok(())

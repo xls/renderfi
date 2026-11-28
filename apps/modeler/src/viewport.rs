@@ -536,13 +536,8 @@ impl Viewport {
             self.end_action(cx, button == PointerButton::Primary);
             return;
         }
-        let code = match button {
-            PointerButton::Primary => 0,
-            PointerButton::Secondary => 1,
-            _ => 2,
-        };
         let nav = self.lock().settings.nav;
-        if let Some(action) = nav.action(code, mods.shift, mods.ctrl, mods.alt) {
+        if let Some(action) = nav.action(button, mods.shift, mods.ctrl, mods.alt) {
             self.action = Action::Nav(action, (x, y));
             return;
         }

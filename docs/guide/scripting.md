@@ -135,7 +135,7 @@ A language emitter is one more file in `crates/rf-gen/src`:
   gives it the same look as the Rust apps (the default skin, its theme
   colors, the dock's tabs and drag preview); a script picks another skin
   with `ui.setSkin(RF_SKIN_HARBOR)` and the light side with
-  `ui.setColorScheme(RF_COLOR_SCHEME_LIGHT)`. Scripts style their own UI with
+  `ui.setSkinScheme(RF_SKIN_SCHEME_LIGHT)`. Scripts style their own UI with
   the theme variables (`var(--panel)`, `var(--accent)`, ...), as
   `modeler.as` does;
 - loads each script file as a **plugin**: an owner (`rfCreateOwner`), a

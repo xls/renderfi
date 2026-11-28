@@ -1728,12 +1728,7 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
         alt: e.modifiers & RF_MODIFIER_ALT_BIT != 0,
         logo: e.modifiers & RF_MODIFIER_LOGO_BIT != 0,
     };
-    let button = match e.button {
-        0 => PointerButton::Primary,
-        1 => PointerButton::Secondary,
-        2 => PointerButton::Middle,
-        n => PointerButton::Other(n as u16),
-    };
+    let button = PointerButton::from_index(e.button.max(0) as u32);
     let key = || -> Option<Key> {
         Some(match e.key {
             RF_KEY_CHARACTER => Key::Char(char::from_u32(e.character)?),
@@ -1959,7 +1954,7 @@ pub unsafe extern "C" fn rfSetPreferredColorScheme(context: RfContext, scheme: R
         };
         match unsafe { owner_ui(context) } {
             Ok((_, ui)) => {
-                ui.set_color_scheme(choice);
+                ui.set_preferred_color_scheme(choice);
                 RF_SUCCESS
             }
             Err(r) => r,
@@ -2130,7 +2125,7 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
                 y: a.y,
                 dx: a.dx,
                 dy: a.dy,
-                button: a.button,
+                button: a.button.index() as RfPointerButton,
                 key: a.key.as_ref().map_or(RF_KEY_UNKNOWN, key_to_c),
                 character: match a.key {
                     Some(Key::Char(c)) => c as u32,

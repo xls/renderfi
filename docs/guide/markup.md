@@ -234,7 +234,7 @@ Every CSS property is also an attribute, and the other way round. These are the 
 - An unknown name inside `style` is reported as `unknown attribute 'style'`. Look at the names inside it.
 - `class` is a list of names for CSS rules. `id` finds nodes with `ui.find("id")`.
 - `dir="rtl"` makes the node and everything below it right to left (`dir="ltr"` turns a part back). On the root it mirrors the whole UI: see [right-to-left languages](themes-and-languages.md#right-to-left-languages).
-- `data-*` and `aria-*` attributes are free: every node keeps them as text, though no type declares them. Read them with `ui.get(node, "data-id")`, match them in CSS (`[data-state="open"]`, `[aria-expanded="true"]`) and show them with `content: attr(data-label)`. They change no layout and no paint. (The HTML preset also maps the `aria-*` it knows onto the accessibility properties below.)
+- `data-*` and `aria-*` attributes are free: every node keeps them as text, though no type declares them. Read them with `ui.get(node, "data-id")`, match them in CSS (`[data-state="open"]`, `[aria-expanded="true"]`) and show them with `content: attr(data-label)`. They change no layout and no paint. The `aria-*` attributes that the engine knows also set the accessibility properties below, in every markup: `aria-label="Save"` sets `label`, `aria-hidden="true"` leaves the node out for screen readers (the full list is in [porting from the web](porting-from-the-web.md)). So `aria-label` and `label` name a node in the same way.
 
 The list of properties is in [CSS](css.md#properties). `docs/api.json` has the same list as data (also from C: `rfGetSchemaJson`).
 
@@ -346,7 +346,7 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | attribute | event name | sent when |
 |---|---|---|
 | `on-click` | `click` | the node, or a child without its own handler, is clicked (press and release on it) |
-| `on-press` | `press` | a pointer button goes down on it (`button`: 0 left, 1 right, 2 middle) |
+| `on-press` | `press` | a pointer button goes down on it (`button` says which one) |
 | `on-release` | `release` | a pointer button goes up on it |
 | `on-double-click` | `double-click` | a second click on the same node within 0.4 s (after the `click`) |
 | `on-key` | `key` | a key goes down while the node (or a child) has the focus. `key` and `mods` say which |
@@ -376,7 +376,7 @@ What `ui.input(...)` returns is a `Vec<Action>`:
 | `target` | The deepest node under the pointer. For `drag-end`, the drop target. |
 | `x`, `y` | Pointer position in logical pixels. |
 | `dx`, `dy` | For drag events: the offset from where the drag started. |
-| `button` | 0 primary, 1 secondary (right click), 2 middle. |
+| `button` | `PointerButton::Primary`, `Middle` or `Secondary` (right click). In C and the bindings it is a number, as on the web: 0 primary, 1 middle, 2 secondary, 3 back, 4 forward. |
 | `key`, `mods` | For `key` actions (and drags: the modifiers held). |
 
 ```rust

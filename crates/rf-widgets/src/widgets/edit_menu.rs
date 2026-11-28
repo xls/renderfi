@@ -65,7 +65,7 @@ impl Widgets {
     /// menu when the click was on something editable and nobody else took
     /// it. `rest` are the actions for the app.
     pub(crate) fn edit_menu_click(&mut self, ui: &mut Ui, x: f32, y: f32, rest: &[Action]) -> Result<(), Error> {
-        let app_took = rest.iter().chain(&self.out).any(|a| a.button == 1);
+        let app_took = rest.iter().chain(&self.out).any(|a| a.button == renderfi::PointerButton::Secondary);
         if self.edit_menu.off || app_took || self.popup.is_some() {
             return Ok(());
         }

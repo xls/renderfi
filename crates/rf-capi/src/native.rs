@@ -220,13 +220,8 @@ fn empty_event(ty: RfWidgetEventType) -> RfWidgetEvent {
     RfWidgetEvent { sType: RF_STRUCTURE_TYPE_WIDGET_EVENT, pNext: std::ptr::null(), r#type: ty, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, buttons: 0, key: RF_KEY_UNKNOWN, character: 0, modifiers: 0, text: std::ptr::null(), textLength: 0, time: 0.0, accessId: 0 }
 }
 
-fn button_to_c(b: PointerButton) -> u32 {
-    match b {
-        PointerButton::Primary => 0,
-        PointerButton::Secondary => 1,
-        PointerButton::Middle => 2,
-        PointerButton::Other(n) => 3 + n as u32,
-    }
+fn button_to_c(b: PointerButton) -> RfPointerButton {
+    b.index() as RfPointerButton
 }
 
 impl NativeWidget for CWidget {

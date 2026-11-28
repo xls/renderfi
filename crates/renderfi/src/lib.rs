@@ -653,7 +653,7 @@ impl Ui {
             mode: self.ctx.mode(),
             reduced_motion: self.reduced_motion(),
             material: self.window_material,
-            color_scheme: self.color_scheme(),
+            color_scheme: self.preferred_color_scheme(),
             contrast: self.look.contrast,
             hover: self.look.hover,
             pointer: self.look.pointer,
@@ -670,7 +670,7 @@ impl Ui {
 
     /// The system's color scheme: light or dark. `@media
     /// (prefers-color-scheme: dark)` rules hold for dark, unless the app
-    /// chose one with [`Ui::set_color_scheme`]. rf-app's `AppWindow` sets it
+    /// chose one with [`Ui::set_preferred_color_scheme`]. rf-app's `AppWindow` sets it
     /// from the platform (and when the user changes it); without that it is
     /// light (headless, tests).
     pub fn set_system_color_scheme(&mut self, scheme: ColorScheme) {
@@ -679,13 +679,15 @@ impl Ui {
 
     /// The app's own choice of color scheme for `@media
     /// (prefers-color-scheme)`: `Some(Dark)` or `Some(Light)` whatever the
-    /// system says, `None` to follow the system again.
-    pub fn set_color_scheme(&mut self, scheme: Option<ColorScheme>) {
+    /// system says, `None` to follow the system again. (The C API calls
+    /// it `rfSetPreferredColorScheme`. The light or dark side of a widget
+    /// skin is another thing: `rf_widgets::skin::set_scheme`.)
+    pub fn set_preferred_color_scheme(&mut self, scheme: Option<ColorScheme>) {
         self.set_look(Look { forced_scheme: scheme, ..self.look });
     }
 
     /// The color scheme `@media (prefers-color-scheme)` sees now.
-    pub fn color_scheme(&self) -> ColorScheme {
+    pub fn preferred_color_scheme(&self) -> ColorScheme {
         self.look.forced_scheme.unwrap_or(self.look.system_scheme)
     }
 

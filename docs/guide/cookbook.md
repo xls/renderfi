@@ -789,7 +789,7 @@ For tabs that users can drag around and split, use [docking](#dockable-panels).
 
 ### A context menu
 
-A `context-menu` holds `menu-item`s and stays hidden. A right-click on the area (`on-press`, `button == 1`) opens it at the pointer. Picture: `context-menu`.
+A `context-menu` holds `menu-item`s and stays hidden. A right-click on the area (`on-press`, `button == PointerButton::Secondary`) opens it at the pointer. Picture: `context-menu`.
 
 ```rust
 // from: crates/renderfi/examples/guide_dialogs.rs#context-menu
@@ -808,7 +808,7 @@ const CANVAS: &str = r##"
 /// Open the menu at the pointer when the area gets a right-click (button 1).
 /// The chosen menu item comes back from `Widgets::input` as a normal "click" action.
 pub fn context_action(ui: &mut Ui, widgets: &mut Widgets, a: &Action) {
-    if &*a.name == "area.press" && a.button == 1 {
+    if &*a.name == "area.press" && a.button == PointerButton::Secondary {
         let menu = ui.find("area-menu").unwrap();
         widgets.open_context_menu(ui, menu, a.x, a.y).unwrap();
     }
