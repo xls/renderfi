@@ -40,7 +40,8 @@ fn unescape(v: &str) -> String {
     while i < b.len() {
         if b[i] == b'%'
             && i + 2 < b.len()
-            && let Ok(x) = u8::from_str_radix(&v[i + 1..i + 3], 16)
+            // (`get`: the two bytes can be half of a wide character)
+            && let Some(Ok(x)) = v.get(i + 1..i + 3).map(|h| u8::from_str_radix(h, 16))
         {
             out.push(x);
             i += 3;

@@ -201,7 +201,7 @@ impl Metrics for Measure<'_> {
     fn x(&mut self, _line: usize, text: &str, col: usize) -> f32 {
         let c = cut(text);
         let l = (self.lay)(c);
-        if col <= c.len() { l.caret(col).0 } else { l.width() + text[c.len()..col.min(text.len())].chars().count() as f32 * self.cw }
+        if col <= c.len() { l.caret(col).0 } else { l.width() + text[c.len()..text.floor_char_boundary(col).max(c.len())].chars().count() as f32 * self.cw }
     }
 
     fn col(&mut self, _line: usize, text: &str, x: f32) -> usize {
@@ -639,7 +639,7 @@ impl CodeEditor {
         let line_end = self.doc.line_end(self.doc.pos(s.head).line);
         let end = c.list.end.unwrap_or(s.head).max((s.head + item.replace_after).min(line_end));
         let text = item.insert.clone().unwrap_or_else(|| item.label.clone());
-        let start = item.replace_start.unwrap_or(c.list.start).min(s.head);
+        let start = self.doc.fit(item.replace_start.unwrap_or(c.list.start).min(s.head));
         self.doc.apply(vec![TextEdit::new(start, end, text.clone())], Some(vec![Sel::caret(start + text.len())]), EditKind::Other);
         self.reveal = true;
         self.flush(cx);
@@ -1187,6 +1187,12 @@ impl CodeEditor {
     }
 
     pub(crate) fn set_completions(&mut self, cx: &mut WidgetCx, list: Option<Completions>) {
+        // (an answer can be for an older text: its offsets are fitted to this one)
+        let list = list.map(|mut l| {
+            l.start = self.doc.fit(l.start);
+            l.end = l.end.map(|e| self.doc.fit(e));
+            l
+        });
         self.completion = list.map(CompletionPopup::new);
         let s = self.doc.primary_sel();
         if let Some(c) = &mut self.completion {
@@ -1217,7 +1223,7 @@ impl CodeEditor {
 
     fn col_x_estimate(&self, p: Pos) -> f32 {
         let t = self.doc.line(p.line);
-        t[..p.col.min(t.len())].chars().map(|c| if c == '\t' { 4.0 } else { 1.0 }).sum::<f32>() * self.cw
+        t[..t.floor_char_boundary(p.col)].chars().map(|c| if c == '\t' { 4.0 } else { 1.0 }).sum::<f32>() * self.cw
     }
 
     fn popup_row_at(&self, x: f32, y: f32) -> Option<usize> {

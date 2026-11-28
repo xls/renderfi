@@ -215,6 +215,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-timeline",
+ "rf-util",
 ]
 
 [[package]]
@@ -242,6 +243,9 @@ dependencies = [
 [[package]]
 name = "rf-dbus"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-editor"
@@ -341,6 +345,7 @@ dependencies = [
  "renderfi",
  "rf-math",
  "rf-syntax",
+ "rf-util",
 ]
 
 [[package]]
@@ -357,6 +362,7 @@ dependencies = [
  "renderfi",
  "rf-layout",
  "rf-testkit",
+ "rf-util",
 ]
 
 [[package]]
@@ -428,6 +434,9 @@ version = "0.1.0"
 [[package]]
 name = "rf-svg"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-syntax"
@@ -464,6 +473,9 @@ dependencies = [
 [[package]]
 name = "rf-text"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-timeline"

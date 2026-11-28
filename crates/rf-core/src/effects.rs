@@ -89,6 +89,11 @@ fn functions<'a>(property: &str, s: &'a str) -> Result<Vec<(&'a str, &'a str)>, 
 
 // ---- filter and backdrop-filter ---------------------------------------------
 
+/// The largest blur (px) a style keeps, for `filter`, `backdrop-filter`,
+/// `box-shadow` and `text-shadow`. A larger one is read as this. The
+/// picture is the same: such a blur is far wider than any window.
+pub const MAX_BLUR: f32 = 10_000.0;
+
 /// One function of a `filter` or `backdrop-filter` list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FilterFn {
@@ -181,7 +186,7 @@ impl FilterList {
             };
             let px = |t: &str| t.strip_suffix("px").unwrap_or(t).trim().parse::<f32>().ok().filter(|v| v.is_finite());
             list.push(match name {
-                "blur" => FilterFn::Blur(if args.is_empty() { 0.0 } else { px(args).filter(|v| *v >= 0.0).ok_or_else(bad)? }),
+                "blur" => FilterFn::Blur(if args.is_empty() { 0.0 } else { px(args).filter(|v| *v >= 0.0).ok_or_else(bad)?.min(MAX_BLUR) }),
                 "brightness" => FilterFn::Brightness(amount(1.0, f32::MAX)?),
                 "contrast" => FilterFn::Contrast(amount(1.0, f32::MAX)?),
                 "grayscale" => FilterFn::Grayscale(amount(1.0, 1.0)?),
@@ -201,7 +206,7 @@ impl FilterList {
                     if !(2..=3).contains(&nums.len()) {
                         return Err(bad());
                     }
-                    FilterFn::DropShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).max(0.0), color: color.unwrap_or(0xFF00_0000) }
+                    FilterFn::DropShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).clamp(0.0, MAX_BLUR), color: color.unwrap_or(0xFF00_0000) }
                 }
                 _ => return Err(format!("{property}: '{name}' is not one of blur, brightness, contrast, grayscale, sepia, saturate, hue-rotate, invert, opacity, drop-shadow")),
             });
@@ -611,7 +616,8 @@ impl ClipPath {
                 }
                 let r = radius.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0);
                 // the centre of the nearest corner circle
-                let (cx, cy) = (x.clamp(x0 + r, x1 - r), y.clamp(y0 + r, y1 - r));
+                // max then min, not clamp: rounding can put x0 + r one step above x1 - r
+                let (cx, cy) = (x.max(x0 + r).min(x1 - r), y.max(y0 + r).min(y1 - r));
                 (x - cx).hypot(y - cy) <= r || r <= 0.0
             }
             ClipShape::Ellipse { cx, cy, rx, ry } => rx > 0.0 && ry > 0.0 && ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.0,

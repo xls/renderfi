@@ -109,13 +109,16 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_INTERACT_FRAMES` | a number | 120 | none | The interaction benchmark of renderfi: how many frames each case runs. |
 | `RF_INTERACT_PLAIN` | `1` or `0` | 0 | none | The interaction benchmark of renderfi uses only core nodes: no select and no slider. |
 | `RF_INTERACT_ZONES` | `1` or `0` | 0 | none | The interaction benchmark of renderfi prints the trace zones of a frame. |
+| `RF_KNOWN` | `1` or `0` | 0 | none | The random UI test of renderfi also uses the values of bugs it found before. |
 | `RF_LATENCY_MS` | a number | 3000 | none | The latency benchmark of rf-app: how long it runs. |
 | `RF_LATENCY_SCENE` | text | anim | none | The latency benchmark of rf-app: the scene. |
 | `RF_LOAD_NODES` | a number | 2000 | none | The load benchmark of renderfi: how many nodes. |
 | `RF_LOAD_REPS` | a number | 9 | none | The load benchmark of renderfi: how many runs. |
 | `RF_LOAD_TRACE` | `1` or `0` | 0 | none | The load benchmark of renderfi and the thumbnails example record a trace. |
+| `RF_ONLY` | a number | not set | none | The random UI test of renderfi runs only the case with this number. |
 | `RF_POINTER_LOCK` | `1` or `0` | 0 | none | The window example of rf-platform locks the pointer. |
 | `RF_RECORD` | a path | not set | `rf_testkit::Recorder` | rf-testkit writes the steps of a test to this file. |
+| `RF_SECONDS` | a number | 900 | none | The random UI test of renderfi stops after this many seconds. |
 | `RF_SEED` | a number | set by each test | none | The seed of the random tests. A failing test prints the seed to run again. |
 | `RF_TREE_PNG` | `1` or `0` | 0 | none | The tree picture tests of rf-widgets write their pictures as PNG files. |
 
