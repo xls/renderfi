@@ -4,14 +4,16 @@
 
 use crate::invalidation::{AncestorFilter, Sets, ancestor_hashes};
 use crate::selector::matches;
-use crate::{Cascaded, Combinator, Compound, Declaration, Element, MatchedRule, MediaQuery, PseudoClass, Reach, Selector, Stylesheet, Vars, state};
+use crate::{Cascaded, Combinator, Compound, Declaration, Element, MatchedRule, Media, PseudoClass, Reach, Selector, Stylesheet, Vars, state};
 
 use rf_util::FastMap as FxMap;
 
 #[derive(Clone, Debug)]
 pub(crate) struct IndexedRule {
     declarations: Vec<Declaration>,
-    media: Option<MediaQuery>,
+    /// The viewport part of the rule's `@media` (the rest was decided
+    /// when the index was made).
+    media: Option<Media>,
     has_important: bool,
     /// Where the rule is: (sheet index, rule index in that sheet).
     origin: (u32, u32),
@@ -62,6 +64,9 @@ pub(crate) struct Index {
     generated: [Vec<u32>; 2],
     /// The custom properties `@property` gives a syntax other than `*`.
     typed: FxMap<String, crate::Syntax>,
+    /// Some declaration uses a container unit (`cqw`, ...): a container's
+    /// size counts, not only what its queries say.
+    pub(crate) cq_units: bool,
     /// The engine's check of their values (see `StyleIndex::check_values`).
     /// None: values are not checked.
     pub(crate) values: Option<crate::ValueCheck>,
@@ -129,6 +134,7 @@ pub(crate) fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::FocusWithin => state::FOCUS_WITHIN,
         PseudoClass::PlaceholderShown => state::PLACEHOLDER_SHOWN,
         PseudoClass::Enabled => state::DISABLED,
+        PseudoClass::Target => state::TARGET,
         // the states the selectors inside read on this same element
         PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => same_element_bits(list.iter()),
         PseudoClass::Nth(n) => same_element_bits(n.of.iter().flatten()),
@@ -140,7 +146,11 @@ pub(crate) fn state_bit(p: &PseudoClass) -> u32 {
         | PseudoClass::FirstOfType
         | PseudoClass::LastOfType
         | PseudoClass::OnlyOfType
-        | PseudoClass::Empty => 0,
+        | PseudoClass::Empty
+        | PseudoClass::Dir(_)
+        | PseudoClass::Lang(_)
+        | PseudoClass::AnyLink
+        | PseudoClass::Visited => 0,
     }
 }
 
@@ -206,7 +216,7 @@ impl Index {
             let entry = &self.entries[e as usize];
             let rule = &self.rules[entry.rule as usize];
             let fits = |scope| crate::selector::matches_host(&entry.selector, host, scope);
-            if rule.media.is_none_or(|m| m.matches(viewport)) && rule.container.is_none_or(|c| self.container_fits(c, host)) && (fits(Some(rule.scope)) || (rule.scope == 0 && host.outer_rules() && fits(None))) {
+            if rule.media.as_ref().is_none_or(|m| m.matches(viewport)) && rule.container.is_none_or(|c| self.container_fits(c, host)) && (fits(Some(rule.scope)) || (rule.scope == 0 && host.outer_rules() && fits(None))) {
                 matched.push((entry.key, entry.rule));
             }
         }
@@ -293,9 +303,11 @@ impl Index {
         for (origin, rule, scope) in rules {
             // rules for another mode, motion setting or window material are
             // not indexed at all
-            if rule.media.is_some_and(|m| !env.fits(&m)) {
-                continue;
-            }
+            let media = match rule.media.as_ref().map(|m| m.with_env(&env)) {
+                None | Some(Err(true)) => None,
+                Some(Err(false)) => continue,
+                Some(Ok(m)) => Some(m),
+            };
             // nor are rules in an `@supports` block that does not hold
             let at = rule.at.as_deref();
             if at.and_then(|a| a.supports.as_ref()).is_some_and(|c| !c.eval(supports, &reads_selector)) {
@@ -311,9 +323,10 @@ impl Index {
             });
             let r = ix.rules.len() as u32;
             let declarations = crate::shorthand::expand_families(&rule.declarations, split);
+            ix.cq_units |= declarations.iter().any(|d| has_cq_unit(&d.value));
             ix.rules.push(IndexedRule {
                 declarations,
-                media: rule.media,
+                media,
                 has_important: rule.declarations.iter().any(|d| d.important),
                 origin,
                 scope,
@@ -324,7 +337,9 @@ impl Index {
                 let e = ix.entries.len() as u32;
                 let bucket = if let Some(g) = last.generated {
                     // found by the tag of the generated node
-                    ix.generated[g as usize].push(e);
+                    if g.makes_node() {
+                        ix.generated[g as usize].push(e);
+                    }
                     ix.by_tag.entry(g.tag().to_string()).or_default()
                 } else if last.part.is_some() {
                     &mut ix.parts
@@ -360,6 +375,11 @@ impl Index {
             let named = q.name.as_deref().is_none_or(|n| names.split_ascii_whitespace().any(|x| x == n));
             h.write_u8((named && q.matches(size)) as u8);
         }
+        // container units: every size is a state of its own
+        if self.cq_units {
+            h.write_u32(size.0.to_bits());
+            h.write_u32(size.1.to_bits());
+        }
         h.finish()
     }
 
@@ -368,7 +388,7 @@ impl Index {
     pub(crate) fn media_state(&self, viewport: (f32, f32)) -> u64 {
         use std::hash::Hasher;
         let mut h = rf_util::FastHasher::default();
-        for m in self.rules.iter().filter_map(|r| r.media) {
+        for m in self.rules.iter().filter_map(|r| r.media.as_ref()) {
             h.write_u8(m.matches(viewport) as u8);
         }
         h.finish()
@@ -384,7 +404,7 @@ impl Index {
                 continue;
             }
             let rule = &self.rules[entry.rule as usize];
-            if rule.media.is_none_or(|m| m.matches(viewport))
+            if rule.media.as_ref().is_none_or(|m| m.matches(viewport))
                 && rule.container.is_none_or(|c| self.container_fits(c, el))
                 && (matches(&entry.selector, el, Some(rule.scope)) || (rule.scope == 0 && el.outer_rules() && matches(&entry.selector, el, None)))
             {
@@ -558,6 +578,23 @@ impl<'a> PropMap<'a> {
 const MAX_VALUE_LEN: usize = 64 * 1024;
 /// Deepest nesting of `var()` fallbacks we follow.
 const MAX_DEPTH: u32 = 64;
+
+/// A number with a container unit (`50cqw`) in a value.
+fn has_cq_unit(v: &str) -> bool {
+    let b = v.as_bytes();
+    let mut i = 0;
+    while let Some(at) = v[i..].find("cq") {
+        let at = i + at;
+        let digit_before = at > 0 && (b[at - 1].is_ascii_digit() || b[at - 1] == b'.');
+        let rest = &v[at + 2..];
+        let unit = ["w", "h", "i", "b", "min", "max"].iter().any(|u| rest.starts_with(u) && !rest[u.len()..].starts_with(|c: char| c.is_ascii_alphanumeric()));
+        if digit_before && unit {
+            return true;
+        }
+        i = at + 2;
+    }
+    false
+}
 
 pub(crate) fn has_var(v: &str) -> bool {
     find_var(v, 0).is_some()

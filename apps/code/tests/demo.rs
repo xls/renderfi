@@ -81,7 +81,7 @@ fn open_files_type_find_and_complete() {
     let line = code::with_doc(&mut t.ui, ed, |d| d.line(d.pos(d.primary_sel().head).line).trim().to_string()).unwrap();
     assert!(line.starts_with("wo") && line.len() > 2, "a completion went in: {line}");
     std::fs::create_dir_all("../../out").ok();
-    t.save_png(std::path::Path::new("../../out/code-demo.png"));
+    t.save_screenshot(std::path::Path::new("../../out/code-demo.png"));
 }
 
 /// Frames in real time (threads read files, servers answer) until `cond`.

@@ -286,7 +286,7 @@ impl TermView {
         ui.set(root, atoms::FOCUSABLE, true).expect("focusable");
         ui.focus(Some(root));
         // decoders for the terminal's raw image data (kitty RGB, RGBA, zlib)
-        ui.decoders_mut().add_decoder_first(std::sync::Arc::new(rf_term::graphics::RawDecoder));
+        ui.image_codecs_mut().add_decoder_first(std::sync::Arc::new(rf_term::graphics::RawDecoder));
         let images = ImageView::new([under_bg, under_text, over_text]);
         TermView {
             root,

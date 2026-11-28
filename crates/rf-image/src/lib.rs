@@ -1,8 +1,9 @@
-//! rf-image: image file decoders with no dependencies.
+//! rf-image: image file decoders and encoders with no dependencies.
 //!
-//! Each format is a [`DecoderProvider`]. A [`Registry`] holds the providers
-//! and picks one for a file by its signature first and its extension
-//! second. New formats are new providers; an app can add its own or replace
+//! Each format is a [`DecoderProvider`] (reading) or an [`EncoderProvider`]
+//! (writing). A [`Registry`] holds the providers and picks a decoder for a
+//! file by its signature first and its extension second, and an encoder by
+//! its id or a file extension ([`Registry::encode`], [`Registry::save`]). New formats are new providers; an app can add its own or replace
 //! a built-in one (same id).
 //!
 //! Built-in decoders ([`Registry::standard`]). PNG is always built; each
@@ -23,6 +24,9 @@
 //! | `tiff` | baseline TIFF (first image): strips and tiles, none/LZW/PackBits/Deflate, predictors, 1 to 16-bit and float samples, gray, RGB, palette, CMYK, alpha, planar, orientation, ICC; 16-bit as deep output |
 //! | `dds` | DirectDraw Surface: uncompressed and float layouts, BC1 to BC7 (BC6H as HDR) |
 //! | `webp` | lossless (VP8L) and lossy (VP8) with alpha, animation, ICC profile, EXIF orientation |
+//!
+//! Built-in encoders: `png` and `rgba8` (raw pixels) always, `jpeg` and
+//! `bmp` with their features.
 //!
 //! Every decoder gives premultiplied 0xAARRGGBB pixels, rows top to bottom,
 //! upright (the `rf_render::Image` layout). Malformed files give an
@@ -65,6 +69,7 @@ mod hdr;
 #[cfg(feature = "ico")]
 mod ico;
 mod image;
+pub mod deflate;
 pub mod inflate;
 #[cfg(feature = "jpeg")]
 pub mod jpeg;
@@ -72,11 +77,13 @@ pub mod jpeg;
 mod ljpeg;
 mod orient;
 pub mod png;
+mod png_encode;
 mod provider;
 #[cfg(feature = "psd")]
 mod psd;
 #[cfg(feature = "qoi")]
 mod qoi;
+mod raw;
 pub mod resize;
 #[cfg(feature = "dds")]
 mod texture;
@@ -94,12 +101,14 @@ pub use deep::{DeepFormat, DeepImage, ToneMap, f16_to_f32, f32_to_f16};
 pub use image::{Error, ImageBuf, ImageMeta, MAX_DIMENSION, MAX_PIXELS, Orientation, Result, with_pixel_limit};
 pub use orient::apply_orientation;
 pub use provider::{
-    CancelToken, DecodeOptions, DecoderProvider, EncodeOptions, EncoderProvider, Loaded, Registry, SNIFF_LEN, Source,
+    CancelToken, DecodeOptions, DecoderProvider, EncodeOptions, EncoderProvider, ImageFormat, Loaded, Registry, SNIFF_LEN, Source,
     extension_of,
 };
 
-/// The built-in encoders.
+/// The built-in encoders. PNG and raw RGBA8 are always built.
 pub mod encoders {
+    pub use crate::png_encode::PngEncoder;
+    pub use crate::raw::RawRgba8Encoder;
     #[cfg(feature = "bmp")]
     pub use crate::bmp::BmpEncoder;
     #[cfg(feature = "jpeg")]

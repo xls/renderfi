@@ -176,7 +176,7 @@ impl Harness {
         std::fs::create_dir_all(&dir).unwrap();
         let (w, h) = (self.size.0 as u32, self.size.1 as u32);
         let surface = self.ui.render(w, h, 1.0);
-        surface.write_png(&dir.join(format!("{name}.png"))).unwrap();
+        surface.save(&dir.join(format!("{name}.png"))).unwrap();
         self.no_problems(name);
     }
 

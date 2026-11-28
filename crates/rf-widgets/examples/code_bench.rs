@@ -168,7 +168,7 @@ fn bench(lines: usize, picture: bool) {
     if picture {
         code::go_to_line(&mut ui, ed, 3);
         std::fs::create_dir_all("out").ok();
-        ui.render_to_png("out/code_bench.png".as_ref(), w as u32, h as u32, 1.0).unwrap();
+        ui.render_to_image("out/code_bench.png", &renderfi::ImageOptions::new(w as u32, h as u32)).unwrap();
         println!("wrote out/code_bench.png");
     }
 }

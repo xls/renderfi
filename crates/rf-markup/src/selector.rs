@@ -1,11 +1,12 @@
 //! Selector parsing, specificity, printing and matching.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use crate::cursor::{Cursor, diag};
 use crate::{Generated, AttrMatch, AttrOp, Combinator, Compound, Diagnostic, Element, Nth, Pos, PseudoClass, Relative, Selector, state};
 
-const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :broken, :host";
+const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :dir(), :lang(), :link, :any-link, :visited, :target, :loading, :broken, :host";
 
 /// Parse a selector list. `base` is the position of the first char of `src`.
 pub(crate) fn parse_selector_list(src: &str, base: Pos) -> Result<Vec<Selector>, Diagnostic> {
@@ -123,7 +124,7 @@ fn missing_compound(c: &Cursor, pos: Pos, first: bool) -> Diagnostic {
         None | Some(',' | ')') if first => diag(pos, "expected a selector, found nothing"),
         None | Some(',' | ')') => diag(pos, "expected a selector after the combinator"),
         Some(ch @ ('>' | '+' | '~')) => diag(pos, format!("a selector cannot start with '{ch}'")),
-        Some('\\') => diag(pos, "CSS escapes are not supported in selectors"),
+        Some('\\') => diag(pos, "a backslash that escapes nothing in the selector"),
         Some(ch) => diag(
             pos,
             format!("unexpected '{ch}' in selector; expected a tag, '*', '#id', '.class', '[attr]' or ':pseudo'"),
@@ -139,15 +140,21 @@ fn is_ident_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '-' || !c.is_ascii()
 }
 
-/// Read a CSS identifier (`-?[a-zA-Z_][a-zA-Z0-9_-]*` or `--...`).
-fn read_ident<'a>(c: &mut Cursor<'a>) -> Option<&'a str> {
+/// Read a CSS identifier (`-?[a-zA-Z_][a-zA-Z0-9_-]*` or `--...`), with
+/// CSS escapes: `\:` is a `:` (any char but a line break after a
+/// backslash stands for itself) and `\3A ` is the char with that hex code
+/// (one space after it ends the code). So `mylib\:card` is the type
+/// `mylib:card`.
+fn read_ident<'a>(c: &mut Cursor<'a>) -> Option<Cow<'a, str>> {
     let rest = c.rest();
+    let escape_at = |i: usize| rest[i..].starts_with('\\') && rest[i + 1..].chars().next().is_some_and(|ch| ch != '\n' && ch != '\r' && ch != '\x0c');
     let mut chars = rest.char_indices();
     let ok = match chars.next() {
         Some((_, '-')) => match chars.next() {
-            Some((_, ch)) => ch == '-' || is_ident_start(ch),
+            Some((i, ch)) => ch == '-' || is_ident_start(ch) || (ch == '\\' && escape_at(i)),
             None => false,
         },
+        Some((_, '\\')) => escape_at(0),
         Some((_, ch)) => is_ident_start(ch),
         None => false,
     };
@@ -155,17 +162,48 @@ fn read_ident<'a>(c: &mut Cursor<'a>) -> Option<&'a str> {
         return None;
     }
     let end = rest.char_indices().find(|&(_, ch)| !is_ident_char(ch)).map_or(rest.len(), |(i, _)| i);
-    let s = &rest[..end];
-    c.advance_to(c.i + end);
-    Some(s)
+    if !(end < rest.len() && escape_at(end)) {
+        c.advance_to(c.i + end);
+        return Some(Cow::Borrowed(&rest[..end]));
+    }
+    // with escapes: the name is built
+    let mut out = String::from(&rest[..end]);
+    let mut i = end;
+    loop {
+        if escape_at(i) {
+            i += 1;
+            let hex: String = rest[i..].chars().take_while(char::is_ascii_hexdigit).take(6).collect();
+            if hex.is_empty() {
+                let ch = rest[i..].chars().next().unwrap_or('\u{FFFD}');
+                out.push(ch);
+                i += ch.len_utf8();
+            } else {
+                i += hex.len();
+                let code = u32::from_str_radix(&hex, 16).unwrap_or(0);
+                out.push(char::from_u32(code).filter(|&ch| ch != '\0').unwrap_or('\u{FFFD}'));
+                // one white space after the code belongs to it
+                if rest[i..].starts_with([' ', '\t', '\n']) {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        match rest[i..].chars().next() {
+            Some(ch) if is_ident_char(ch) => {
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+            _ => break,
+        }
+    }
+    c.advance_to(c.i + i);
+    Some(Cow::Owned(out))
 }
 
-fn expect_ident<'a>(c: &mut Cursor<'a>, what: &str) -> Result<&'a str, Diagnostic> {
+fn expect_ident<'a>(c: &mut Cursor<'a>, what: &str) -> Result<Cow<'a, str>, Diagnostic> {
     let pos = c.pos();
-    if c.peek() == Some('\\') {
-        return Err(diag(pos, "CSS escapes are not supported in selectors"));
-    }
     read_ident(c).ok_or_else(|| match c.peek() {
+        Some('\\') => diag(pos, format!("expected {what}, found a backslash that escapes nothing")),
         Some(ch) => diag(pos, format!("expected {what}, found '{ch}'")),
         None => diag(pos, format!("expected {what}, found the end of the selector")),
     })
@@ -204,7 +242,7 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
             Some(':') if c.rest().starts_with("::") => {
                 c.advance_to(c.i + 2);
                 let save = c.clone();
-                match read_ident(c).and_then(generated) {
+                match read_ident(c).as_deref().and_then(generated) {
                     Some(g) => comp.generated = Some(g),
                     None => {
                         *c = save;
@@ -216,8 +254,9 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
                 c.bump();
                 let save = c.clone();
                 let name = read_ident(c);
+                let name = name.as_deref();
                 // (the old form with one colon: `:before`)
-                if let Some(g) = name.and_then(generated) {
+                if let Some(g) = name.and_then(generated).filter(|g| matches!(g, Generated::Before | Generated::After)) {
                     comp.generated = Some(g);
                 } else if name.is_some_and(|n| n.eq_ignore_ascii_case("host")) {
                     host(c, &mut comp)?;
@@ -242,22 +281,24 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
     Ok(any.then_some(comp))
 }
 
-/// `before` or `after` as a generated node.
+/// A pseudo-element by name (`before`, `after`, `marker`, `placeholder`,
+/// `selection`).
 fn generated(name: &str) -> Option<Generated> {
-    if name.eq_ignore_ascii_case("before") {
-        Some(Generated::Before)
-    } else if name.eq_ignore_ascii_case("after") {
-        Some(Generated::After)
-    } else {
-        None
-    }
+    Some(match name.to_ascii_lowercase().as_str() {
+        "before" => Generated::Before,
+        "after" => Generated::After,
+        "marker" => Generated::Marker,
+        "placeholder" => Generated::Placeholder,
+        "selection" => Generated::Selection,
+        _ => return None,
+    })
 }
 
 /// `::part(name)`, after the `::`.
 fn parse_part(c: &mut Cursor, pos: Pos) -> Result<String, Diagnostic> {
-    let name = read_ident(c).unwrap_or("").to_ascii_lowercase();
+    let name = read_ident(c).unwrap_or_default().to_ascii_lowercase();
     if name != "part" || c.peek() != Some('(') {
-        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::part(name)")));
+        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name)")));
     }
     c.bump();
     skip_ws_comments(c)?;
@@ -300,12 +341,12 @@ fn host(c: &mut Cursor, comp: &mut Compound) -> Result<(), Diagnostic> {
 
 /// Ids in markup may start with a digit (`id="1"`), but CSS would need an
 /// escape for that. We accept them directly to keep things simple.
-fn expect_ident_or_digits<'a>(c: &mut Cursor<'a>, what: &str) -> Result<&'a str, Diagnostic> {
+fn expect_ident_or_digits<'a>(c: &mut Cursor<'a>, what: &str) -> Result<Cow<'a, str>, Diagnostic> {
     if c.peek().is_some_and(|ch| ch.is_ascii_digit()) {
         let rest = c.rest();
         let end = rest.char_indices().find(|&(_, ch)| !is_ident_char(ch)).map_or(rest.len(), |(i, _)| i);
         c.advance_to(c.i + end);
-        return Ok(&rest[..end]);
+        return Ok(Cow::Borrowed(&rest[..end]));
     }
     expect_ident(c, what)
 }
@@ -440,7 +481,7 @@ fn read_string(c: &mut Cursor, q: char) -> Result<String, Diagnostic> {
 fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
     if c.peek() == Some(':') {
         c.bump();
-        let name = read_ident(c).unwrap_or("");
+        let name = read_ident(c).unwrap_or_default();
         return Err(diag(pos, format!("pseudo-elements like '::{name}' are not supported; use a real child element")));
     }
     let name = expect_ident(c, "a pseudo-class name after ':'")?.to_ascii_lowercase();
@@ -453,6 +494,23 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
             "where" => PseudoClass::Where(plain(parse_arguments(c, &name, false)?)),
             "has" => PseudoClass::Has(parse_arguments(c, &name, true)?),
             "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => PseudoClass::Nth(Box::new(parse_nth(c, &name, pos)?)),
+            "dir" | "lang" => {
+                let close = c.rest().find(')').ok_or_else(|| diag(pos, format!("unclosed '(' of :{name}(; add ')'")))?;
+                let arg = c.rest()[..close].to_string();
+                c.advance_to(c.i + close + 1);
+                let words: Vec<String> = arg.split(',').map(|w| w.trim().trim_matches(['"', '\'']).to_ascii_lowercase()).collect();
+                if name == "dir" {
+                    match words.as_slice() {
+                        [w] if w == "rtl" || w == "ltr" => PseudoClass::Dir(w == "rtl"),
+                        _ => return Err(diag(pos, format!("':dir({})' needs ltr or rtl", arg.trim()))),
+                    }
+                } else {
+                    if words.iter().any(|w| w.is_empty()) {
+                        return Err(diag(pos, format!("':lang({})' needs language codes, like :lang(en, fr-ca)", arg.trim())));
+                    }
+                    PseudoClass::Lang(words)
+                }
+            }
             _ => return Err(diag(pos, format!("the pseudo-class ':{name}()' is not supported; supported: {SUPPORTED_PSEUDO}"))),
         });
     }
@@ -479,9 +537,12 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "last-child" => PseudoClass::LastChild,
         "root" => PseudoClass::Root,
         "loading" => PseudoClass::Loading,
+        "link" | "any-link" => PseudoClass::AnyLink,
+        "visited" => PseudoClass::Visited,
+        "target" => PseudoClass::Target,
         "broken" => PseudoClass::Broken,
         "first-line" | "first-letter" => {
-            return Err(diag(pos, format!("the pseudo-element ':{name}' is not supported; supported: ::before, ::after, ::part(name)")));
+            return Err(diag(pos, format!("the pseudo-element ':{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name)")));
         }
         _ => {
             return Err(diag(pos, format!("unsupported pseudo-class ':{name}'; supported: {SUPPORTED_PSEUDO}")));
@@ -516,6 +577,26 @@ fn specificity(parts: &[Compound]) -> (u16, u16, u16) {
 }
 
 // ---- printing ------------------------------------------------------------------
+
+/// A name as CSS writes it: chars that cannot be in a name are escaped
+/// (`mylib:card` is `mylib\:card`).
+fn escaped(name: &str) -> Cow<'_, str> {
+    if name.chars().all(is_ident_char) {
+        return Cow::Borrowed(name);
+    }
+    let mut out = String::with_capacity(name.len() + 4);
+    for ch in name.chars() {
+        match ch {
+            _ if is_ident_char(ch) => out.push(ch),
+            ' ' | '\t' | '\n' | '\r' | '\x0c' => out.push_str(&format!("\\{:x} ", ch as u32)),
+            _ => {
+                out.push('\\');
+                out.push(ch);
+            }
+        }
+    }
+    Cow::Owned(out)
+}
 
 /// `a, b` for the arguments of a pseudo-class.
 fn list(selectors: &[Selector]) -> String {
@@ -563,6 +644,11 @@ impl fmt::Display for PseudoClass {
             PseudoClass::LastOfType => ":last-of-type",
             PseudoClass::OnlyOfType => ":only-of-type",
             PseudoClass::Empty => ":empty",
+            PseudoClass::Dir(rtl) => return write!(f, ":dir({})", if *rtl { "rtl" } else { "ltr" }),
+            PseudoClass::Lang(l) => return write!(f, ":lang({})", l.join(", ")),
+            PseudoClass::AnyLink => ":any-link",
+            PseudoClass::Visited => ":visited",
+            PseudoClass::Target => ":target",
             PseudoClass::Hover => ":hover",
             PseudoClass::Active => ":active",
             PseudoClass::Focus => ":focus",
@@ -585,15 +671,15 @@ impl fmt::Display for Compound {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let empty = self.id.is_none() && self.classes.is_empty() && self.pseudo.is_empty() && self.attrs.is_empty() && !self.host;
         match &self.tag {
-            Some(t) => f.write_str(t)?,
+            Some(t) => f.write_str(&escaped(t))?,
             None if empty => f.write_str("*")?,
             None => {}
         }
         if let Some(id) = &self.id {
-            write!(f, "#{id}")?;
+            write!(f, "#{}", escaped(id))?;
         }
         for c in &self.classes {
-            write!(f, ".{c}")?;
+            write!(f, ".{}", escaped(c))?;
         }
         for a in &self.attrs {
             let quoted = |v: &str| v.replace('\\', "\\\\").replace('"', "\\\"");
@@ -625,6 +711,9 @@ impl fmt::Display for Compound {
         match self.generated {
             Some(Generated::Before) => f.write_str("::before")?,
             Some(Generated::After) => f.write_str("::after")?,
+            Some(Generated::Marker) => f.write_str("::marker")?,
+            Some(Generated::Placeholder) => f.write_str("::placeholder")?,
+            Some(Generated::Selection) => f.write_str("::selection")?,
             None => {}
         }
         Ok(())
@@ -665,6 +754,19 @@ pub(crate) fn matches<E: Element>(sel: &Selector, el: E, scope: Option<u32>) -> 
         }
         None => match_from(sel, n, el, scope) == Match::Yes,
     }
+}
+
+/// The value of attribute `name` on `el` or the nearest element above it
+/// that has one (`dir`, `lang`); `auto` does not count for `dir`.
+fn inherited_attr<E: Element>(el: E, name: &str) -> Option<String> {
+    let mut at = Some(el);
+    while let Some(e) = at {
+        if let Some(v) = e.attr(name).filter(|v| !v.is_empty() && !(name == "dir" && v.eq_ignore_ascii_case("auto"))) {
+            return Some(v.to_string());
+        }
+        at = e.parent();
+    }
+    None
 }
 
 /// Does `host` fit a `::before` or `::after` selector (the generated node
@@ -887,6 +989,11 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
                 PseudoClass::LastOfType => !has_type_sibling(el, false),
                 PseudoClass::OnlyOfType => !has_type_sibling(el, true) && !has_type_sibling(el, false),
                 PseudoClass::Empty => el.first_child().is_none(),
+                PseudoClass::Dir(rtl) => inherited_attr(el, "dir").is_some_and(|d| d.eq_ignore_ascii_case("rtl")) == *rtl,
+                PseudoClass::Lang(list) => inherited_attr(el, "lang").is_some_and(|l| list.iter().any(|w| l.len() >= w.len() && l[..w.len()].eq_ignore_ascii_case(w) && (l.len() == w.len() || l.as_bytes()[w.len()] == b'-'))),
+                PseudoClass::AnyLink => el.attr("href").is_some_and(|h| !h.is_empty()),
+                PseudoClass::Visited => false,
+                PseudoClass::Target => st & state::TARGET != 0,
                 PseudoClass::Nth(n) => nth_matches(n, el, scope),
                 PseudoClass::Not(list) => !any_matches(list, el, scope),
                 PseudoClass::Is(list) | PseudoClass::Where(list) => any_matches(list, el, scope),

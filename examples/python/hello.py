@@ -13,7 +13,8 @@ import renderfi as rf  # noqa: E402
 
 lib = rf.load(os.path.join(root, "target", "release", "librenderfi_c.so"))
 
-info = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_HEADER_VERSION, 0, 1)
+# keyword arguments: sType is set, fields left out are zero
+info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, loadDefaultFonts=1)
 ctx = rf.RfContext()
 assert lib.rfCreateContext(ctypes.byref(info), ctypes.byref(ctx)) == rf.RF_SUCCESS
 
@@ -39,19 +40,28 @@ keep = []
 fields = (rf.RfField * len(names))()
 rows = (rf.RfRow * len(names))()
 for i, name in enumerate(names):
-    fname = b"name"
-    v = rf.string_value(name)
-    keep += [fname, v]
-    fields[i] = rf.RfField(ctypes.cast(ctypes.c_char_p(fname), ctypes.POINTER(ctypes.c_char)), len(fname), v)
-    key = str(i).encode()
-    keep.append(key)
-    rows[i] = rf.RfRow(ctypes.cast(ctypes.c_char_p(key), ctypes.POINTER(ctypes.c_char)), len(key), ctypes.pointer(fields[i]), 1)
+    # a str for a string field sets the pointer and the length; the struct
+    # keeps the bytes, so keep the struct while the C side reads the copy
+    field = rf.RfField(name="name", value=rf.string_value(name))
+    row = rf.RfRow(key=str(i), pFields=ctypes.pointer(fields[i]), fieldCount=1)
+    keep += [field, row]
+    fields[i], rows[i] = field, row
 lp, ln = rf.utf8("langs")
 assert lib.rfSetList(ctx, lp, ln, rows, len(names)) == rf.RF_SUCCESS
 
-out = os.path.join(root, "out", "hello_python.png").encode()
+out = os.path.join(root, "out", "hello_python.png")
 os.makedirs(os.path.join(root, "out"), exist_ok=True)
-png = rf.RfRenderToPngInfo(rf.RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, None, ctypes.cast(ctypes.c_char_p(out), ctypes.POINTER(ctypes.c_char)), len(out), 640, 200, 1.0)
-assert lib.rfRenderToPng(ctx, ctypes.byref(png)) == rf.RF_SUCCESS
-print("wrote", out.decode())
+image = rf.RfRenderToImageInfo(path=out, width=640, height=200)  # PNG: from the extension
+assert lib.rfRenderToImage(ctx, ctypes.byref(image), None, None) == rf.RF_SUCCESS
+print("wrote", out)
+
+# no path: the bytes come back (valid until the next rfRenderToImage)
+image = rf.RfRenderToImageInfo(format=rf.RF_IMAGE_FORMAT_BMP, width=64, height=32)
+data, size = ctypes.POINTER(ctypes.c_uint8)(), ctypes.c_size_t()
+result = lib.rfRenderToImage(ctx, ctypes.byref(image), ctypes.byref(data), ctypes.byref(size))
+if result == rf.RF_SUCCESS:
+    assert ctypes.string_at(data, 2) == b"BM", "a BMP file starts with BM"
+    print("a BMP of", size.value, "bytes in memory")
+else:
+    assert result == rf.RF_ERROR_FEATURE_NOT_PRESENT, result  # a build without BMP
 lib.rfDestroyContext(ctx)

@@ -235,7 +235,7 @@ impl Demo {
                 eprintln!("warning: {warning}");
             }
         }
-        surface.write_png(path.as_ref()).expect("png");
+        surface.save(path.as_ref()).expect("png");
         for warning in self.ui.take_warnings() {
             eprintln!("warning: {warning}");
         }
@@ -347,7 +347,7 @@ fn main() {
         viewer.set_pixel_scale(1.0);
         let over = rf_vulkan::Overlay { list: viewer.prepare_frame(W, H).0, lane: &mut lane };
         let surface = gpu.render_to_surface_with_overlay(list, Some(over), fonts, W as u32, H as u32, 1.0, 0xFF00_0000).expect("gpu picture");
-        surface.write_png("out/profiler/table-gpu.png".as_ref()).expect("png");
+        surface.save("out/profiler/table-gpu.png".as_ref()).expect("png");
         println!("wrote out/profiler/table-gpu.png (Vulkan: {} draw calls, {} instances)", gpu.stats().draws, gpu.stats().build.instances);
     }
 
@@ -380,7 +380,7 @@ fn main() {
         let _lane = o.lane.enter();
         let mut surface = renderfi::Surface::new(ww, wh);
         o.ui.render_into(&mut surface, 1.0);
-        surface.write_png("out/profiler/window.png".as_ref()).expect("png");
+        surface.save("out/profiler/window.png".as_ref()).expect("png");
         println!("wrote out/profiler/window.png");
     }
     rf_trace::set_enabled(false);

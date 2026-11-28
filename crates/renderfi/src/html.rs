@@ -155,7 +155,6 @@ impl Ui {
                 "td" | "th" => vec![text("colspan").with_doc("How many columns the cell takes."), text("rowspan").with_doc("How many rows the cell takes (0: to the end of its row group)."), text("scope")],
                 "ul" | "ol" | "li" => vec![text("list-style-type").with_doc("The marker of list items: disc, circle, square, decimal, none, or any text in quotes. Empty: from the list (ul: disc, ol: decimal).")],
                 "meta" => vec![text("charset"), text("name"), text("content"), text("http-equiv")],
-                "html" => vec![text("lang")],
                 "form" => vec![text("action"), text("method")],
                 _ => Vec::new(),
             };

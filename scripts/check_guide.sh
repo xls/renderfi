@@ -9,7 +9,7 @@ mkdir -p out
 cc -std=c11 -Wall -Wextra -pedantic -O2 -Iinclude examples/c/guide.c \
    target/release/librenderfi_c.a -lpthread -ldl -lm -o out/guide_c
 ./out/guide_c
-c++ -std=c++17 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/guide.cpp \
+c++ -std=c++20 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/guide.cpp \
    target/release/librenderfi_c.a -lpthread -ldl -lm -o out/guide_cpp
 ./out/guide_cpp
 python3 examples/python/guide.py

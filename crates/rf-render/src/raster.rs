@@ -87,10 +87,6 @@ impl Surface {
             self.pixels[a..b].copy_from_slice(&from.pixels[a..b]);
         }
     }
-    /// The surface as the bytes of a PNG file.
-    pub fn png_bytes(&self) -> std::io::Result<Vec<u8>> {
-        Err(std::io::Error::other("this build has no PNG writer"))
-    }
 }
 
 /// A path under construction. Shared like fatmap's path object: a

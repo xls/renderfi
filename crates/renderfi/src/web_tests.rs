@@ -1675,3 +1675,117 @@ fn a_transform_holds_its_fixed_nodes() {
     ui.update(400.0, 300.0);
     assert_eq!(rect(&ui, pin), (120.0, 100.0, 10.0, 10.0));
 }
+
+#[test]
+fn justify_word_spacing_and_hyphens() {
+    let long = "one two three four five six seven eight nine ten eleven twelve";
+    let (mut ui, t) = texts(
+        ".j { text-align: justify; width: 200px } .w { word-spacing: 10px } .h { width: 120px } .n { width: 120px; hyphens: none }",
+        400.0,
+        &[(long, "class: j"), ("a b", ""), ("a b", "class: w"), ("extra\u{AD}ordinarily", "class: h"), ("extra\u{AD}ordinarily", "class: n")],
+    );
+    let tl = |n| ui.layout(n).unwrap().text.clone().unwrap();
+    let j = tl(t[0]);
+    assert!(j.lines.len() > 2);
+    // a wrapped line fills the width; the last line does not
+    let line = j.lines[0];
+    let last = j.glyphs[line.glyph_start..line.glyph_end].iter().rev().find(|g| g.x < line.x + line.width).unwrap();
+    assert!((line.x + line.width - 200.5).abs() < 1.0, "{line:?} {last:?}");
+    let end = j.lines[j.lines.len() - 1];
+    assert!(end.width < 190.0);
+    // word-spacing widens the space
+    assert!(tl(t[2]).width - tl(t[1]).width > 9.9);
+    // a soft hyphen breaks the word and shows a hyphen; with hyphens: none it does not break there
+    let h = tl(t[3]);
+    assert_eq!(h.lines.len(), 2);
+    let g = h.glyphs[h.lines[0].glyph_end - 1];
+    let (_, hyphen) = ui.fonts().glyph_for('-', g.font.face());
+    assert_eq!(g.glyph, hyphen);
+    assert_ne!(tl(t[4]).lines[0].end, h.lines[0].end);
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn line_clamp_and_balance() {
+    let long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen";
+    let (mut ui, t) = texts(
+        ".c { width: 150px; line-clamp: 2 } .wk { width: 150px; display: block; -webkit-line-clamp: 2 } .b { width: 300px; text-wrap: balance } .u { width: 300px }",
+        400.0,
+        &[(long, "class: c"), (long, "class: wk"), ("a heading of some words that wraps once", "class: b"), ("a heading of some words that wraps once", "class: u")],
+    );
+    let tl = |n| ui.layout(n).unwrap().text.clone().unwrap();
+    let c = tl(t[0]);
+    assert_eq!(c.lines.len(), 2);
+    let g = c.glyphs[c.lines[1].glyph_end - 2];
+    let (_, dots) = ui.fonts().glyph_for('\u{2026}', g.font.face());
+    assert_eq!(g.glyph, dots, "the last line ends with an ellipsis");
+    assert_eq!(ui.layout(t[0]).unwrap().rect.height, c.height, "the box is two lines high");
+    assert_eq!(tl(t[1]).lines.len(), 2);
+    // balanced lines are about as long as each other
+    let (b, u) = (tl(t[2]), tl(t[3]));
+    assert_eq!(b.lines.len(), 2);
+    let diff = |l: &rf_text::TextLayout| (l.lines[0].width - l.lines[1].width).abs();
+    assert!(diff(&b) < diff(&u), "{} {}", diff(&b), diff(&u));
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn font_feature_settings_and_ligatures() {
+    let (mut ui, t) = texts(".off { font-feature-settings: \"liga\" 0 } .none { font-variant-ligatures: none } .tab { font-feature-settings: \"tnum\" }", 400.0, &[("office", ""), ("office", "class: off"), ("office", "class: none"), ("1111", "class: tab"), ("0000", "class: tab")]);
+    let n = |i: usize| ui.layout(t[i]).unwrap().text.as_ref().unwrap().glyphs.len();
+    assert!(n(1) >= n(0) && n(2) == n(1));
+    let w = |i: usize| ui.layout(t[i]).unwrap().text.as_ref().unwrap().width;
+    assert_eq!(w(3), w(4), "tabular digits");
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn pseudo_elements_and_classes_of_the_web() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r##"<link rel="preset" href="html"><div lang="de"><style>
+            li::marker { color: #ff0000 }
+            input::placeholder { color: #00ff00 }
+            ::selection { background-color: #0000ff }
+            p:lang(de) { width: 111px }
+            p:dir(rtl) { height: 22px }
+            a:any-link { width: 77px }
+            p:target { width: 99px }
+            </style><ul><li>one</li></ul><input placeholder="type"/><p id="p">x</p><p id="q" dir="rtl">y</p><a id="a" href="#p">go</a></div>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 400.0);
+    assert!(ui.take_warnings().is_empty());
+    let marker = ui.select("li-marker").unwrap()[0];
+    assert_eq!(ui.layout(marker).unwrap().style.text.color, 0xFFFF_0000);
+    let input = ui.select("input").unwrap()[0];
+    assert_eq!(ui.layout(input).unwrap().style.text.rare().placeholder_color, 0xFF00_FF00);
+    assert_eq!(ui.layout(input).unwrap().style.text.rare().selection_background, 0xFF00_00FF, "::selection reaches every node");
+    let (p, q, a) = (ui.find("p").unwrap(), ui.find("q").unwrap(), ui.find("a").unwrap());
+    assert_eq!(width(&ui, p), 111.0);
+    assert_eq!(ui.layout(q).unwrap().rect.height, 22.0);
+    assert_eq!(width(&ui, a), 77.0);
+    ui.set_target(Some(q));
+    ui.update(600.0, 400.0);
+    assert_eq!((width(&ui, p), width(&ui, q)), (111.0, 99.0));
+    assert_eq!(ui.target(), Some(q));
+    ui.set_target(None);
+    ui.update(600.0, 400.0);
+    assert_eq!(width(&ui, q), 111.0);
+}
+
+#[test]
+fn container_units_follow_the_container() {
+    let (mut ui, _, k) = page(".c { container-type: inline-size; width: 200px; height: 50px } .c > box { width: 50cqw; height: 10px } .v { width: 10cqw; height: 10px }", "flex-direction: column; align-items: flex-start", &[("box", "class: c"), ("box", "class: v")]);
+    let q = ui.add(Some(k[0]), "box", "").unwrap();
+    ui.update(400.0, 300.0);
+    let first = width(&ui, q);
+    ui.update(400.0, 300.0);
+    assert_eq!((first, width(&ui, q)), (100.0, 100.0), "half of the container's 200px");
+    assert_eq!(width(&ui, k[1]), 40.0, "without a container: of the window");
+    ui.set(k[0], "width", 300).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, q), 150.0, "the container grew");
+}

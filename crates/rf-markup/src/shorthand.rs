@@ -286,13 +286,13 @@ fn align_value<'a>(name: &str, v: &'a str) -> &'a str {
     }
 }
 
-/// `font-weight` as renderfi has it: `normal`, `bold` or a hundred from
-/// 100 to 900.
+/// `font-weight` as renderfi has it: `normal`, `bold` or a whole number
+/// from 1 to 1000 (any weight: a variable font has them all).
 fn weight(v: &str) -> Option<String> {
     match v {
         "normal" | "lighter" => Some("normal".to_string()),
         "bold" | "bolder" => Some("bold".to_string()),
-        n => n.parse::<f32>().ok().filter(|n| (1.0..=1000.0).contains(n)).map(|n| (((n / 100.0).round() as u32).clamp(1, 9) * 100).to_string()),
+        n => n.parse::<f32>().ok().filter(|n| (1.0..=1000.0).contains(n)).map(|n| (n.round() as u32).to_string()),
     }
 }
 
@@ -312,7 +312,7 @@ fn line_width(t: &str) -> Option<&str> {
 }
 
 fn line_style(t: &str) -> Option<&'static str> {
-    ["none", "solid", "dashed", "dotted"].into_iter().find(|s| t.eq_ignore_ascii_case(s)).or(t.eq_ignore_ascii_case("hidden").then_some("none"))
+    ["none", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"].into_iter().find(|s| t.eq_ignore_ascii_case(s)).or(t.eq_ignore_ascii_case("hidden").then_some("none"))
 }
 
 /// `width style color` in any order, each at most once. What is left out
@@ -351,14 +351,18 @@ fn four<'a>(t: &[&'a str]) -> Option<[&'a str; 4]> {
 /// (`/` a size) and a repeat in any order; the last layer may have the
 /// color. The values are in the order of the longhands of `background`.
 /// Without a picture the size, place and repeat are left out.
-fn background(value: &str) -> Option<[Option<String>; 6]> {
+fn background(value: &str) -> Option<[Option<String>; 8]> {
     let t = tokens(value, ",/");
     let layers: Vec<&[&str]> = t.split(|x| *x == ",").collect();
     let (mut images, mut sizes, mut places, mut repeats) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut origins, mut clips) = (Vec::new(), Vec::new());
+    let mut any_box = false;
     let mut color = None;
     let last = layers.len() - 1;
     for (i, layer) in layers.iter().enumerate() {
         let (mut image, mut repeat, mut place, mut size) = (None, Vec::new(), Vec::new(), Vec::new());
+        // one box: origin and clip; two: origin, then clip
+        let mut boxes: Vec<String> = Vec::new();
         let mut in_size = false;
         for tok in *layer {
             let low = tok.to_ascii_lowercase();
@@ -370,6 +374,8 @@ fn background(value: &str) -> Option<[Option<String>; 6]> {
                 }
             } else if matches!(low.as_str(), "repeat" | "no-repeat" | "repeat-x" | "repeat-y") {
                 repeat.push(low);
+            } else if matches!(low.as_str(), "border-box" | "padding-box" | "content-box" | "text") && boxes.len() < 2 {
+                boxes.push(low);
             } else if in_size && (is_length(tok) || matches!(low.as_str(), "auto" | "cover" | "contain")) {
                 size.push(low);
             } else if is_length(tok) || matches!(low.as_str(), "left" | "right" | "top" | "bottom" | "center") {
@@ -384,14 +390,20 @@ fn background(value: &str) -> Option<[Option<String>; 6]> {
         sizes.push(if size.is_empty() { "auto".to_string() } else { size.join(" ") });
         places.push(if place.is_empty() { "0 0".to_string() } else { place.join(" ") });
         repeats.push(if repeat.is_empty() { "repeat".to_string() } else { repeat.join(" ") });
+        any_box |= !boxes.is_empty();
+        let origin = boxes.first().filter(|b| *b != "text").cloned().unwrap_or_else(|| "padding-box".to_string());
+        clips.push(boxes.last().cloned().unwrap_or_else(|| "border-box".to_string()));
+        origins.push(origin);
     }
     let color = Some(color.unwrap_or_else(|| "transparent".to_string()));
     // (the old two color gradient is a background too)
     let gradient_to = Some("none".to_string());
+    // (only when a box is written: most backgrounds stay two declarations)
+    let (origins, clips) = if any_box { (Some(origins.join(", ")), Some(clips.join(", "))) } else { (None, None) };
     if images.iter().all(|i| *i == "none") {
-        return Some([color, Some("none".to_string()), None, None, None, gradient_to]);
+        return Some([color, Some("none".to_string()), None, None, None, gradient_to, origins, clips]);
     }
-    Some([color, Some(images.join(", ")), Some(sizes.join(", ")), Some(places.join(", ")), Some(repeats.join(", ")), gradient_to])
+    Some([color, Some(images.join(", ")), Some(sizes.join(", ")), Some(places.join(", ")), Some(repeats.join(", ")), gradient_to, origins, clips])
 }
 
 /// The longhands a shorthand sets, whatever its value (for a value that
@@ -408,7 +420,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "margin-block" => list(&["margin-top", "margin-bottom"]),
         "padding-block" => list(&["padding-top", "padding-bottom"]),
         "inset-block" => list(&["top", "bottom"]),
-        "inset-inline" => list(&["left", "right"]),
+        "inset-inline" => list(&["inset-inline-start", "inset-inline-end"]),
         "flex" => list(&["flex-grow", "flex-shrink", "flex-basis"]),
         "flex-flow" => list(&["flex-direction", "flex-wrap"]),
         "gap" => list(&["row-gap", "column-gap"]),
@@ -417,7 +429,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "grid-column" => list(&["grid-column-start", "grid-column-end"]),
         "transition" => list(&TRANSITION_LONGHANDS),
         "animation" => list(&ANIMATION_LONGHANDS),
-        "grid-template" => list(&["grid-template-rows", "grid-template-columns"]),
+        "grid-template" => list(&["grid-template-rows", "grid-template-columns", "grid-template-areas"]),
         "place-items" => list(&["align-items", "justify-items"]),
         "place-content" => list(&["align-content", "justify-content"]),
         "place-self" => list(&["align-self", "justify-self"]),
@@ -426,7 +438,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "border" => list(&["border-width", "border-style", "border-color"]),
         "border-top" | "border-right" | "border-bottom" | "border-left" => list(&["width", "style", "color"]).iter().map(|part| format!("{name}-{part}")).collect(),
         "outline" => list(&["outline-width", "outline-style", "outline-color"]),
-        "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to"]),
+        "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip"]),
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family"]),
         "list-style" => list(&["list-style-type"]),
         "columns" => list(&["column-width", "column-count"]),
@@ -446,10 +458,9 @@ fn alias(name: &str) -> Option<&'static str> {
         "padding-block-end" => "padding-bottom",
         "inset-block-start" => "top",
         "inset-block-end" => "bottom",
-        "inset-inline-start" => "left",
-        "inset-inline-end" => "right",
         // (the old name)
         "word-wrap" => "overflow-wrap",
+        "-webkit-line-clamp" => "line-clamp",
         _ => return None,
     })
 }
@@ -628,26 +639,60 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             if parts.len() > 4 || parts.iter().any(String::is_empty) {
                 return None;
             }
-            let line = |start: usize, end: usize| match parts.get(end) {
-                Some(e) => format!("{} / {e}", parts[start]),
-                None => parts[start].clone(),
-            };
-            out(&names[0], line(0, 2));
-            out(&names[1], if parts.len() > 1 { line(1, 3) } else { "auto".to_string() });
+            // a part left out is `auto`, or the name before it (`grid-area: main`
+            // is the area main on both axes)
+            let is_name = |p: &str| p.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && p != "auto" && !p.starts_with("span");
+            let mut parts = parts;
+            while parts.len() < 4 {
+                let from = if parts.len() == 3 { 1 } else { 0 };
+                let next = if is_name(&parts[from]) { parts[from].clone() } else { "auto".to_string() };
+                parts.push(next);
+            }
+            let line = |a: &str, b: &str| if b == "auto" { a.to_string() } else { format!("{a} / {b}") };
+            out(&names[0], line(&parts[0], &parts[2]));
+            out(&names[1], line(&parts[1], &parts[3]));
         }
         // rows / columns
         "grid-template" => {
             if value == "none" {
                 set(0, "none");
                 set(1, "none");
+                set(2, "none");
+                return Some(());
+            }
+            if value.contains(['"', '\'']) {
+                // areas: "a a" [row size] "b c" [row size] ... [/ columns]
+                let (left, columns) = match value.rsplit_once('/') {
+                    Some((l, c)) if !c.contains(['"', '\'']) => (l, c.trim()),
+                    _ => (value, "none"),
+                };
+                let (mut areas, mut rows) = (Vec::new(), Vec::new());
+                let mut rest = left.trim();
+                while !rest.is_empty() {
+                    let q = rest.chars().next()?;
+                    if q != '"' && q != '\'' {
+                        return None;
+                    }
+                    let end = rest[1..].find(q)? + 1;
+                    areas.push(&rest[..=end]);
+                    rest = rest[end + 1..].trim_start();
+                    let size_end = rest.find(['"', '\'']).unwrap_or(rest.len());
+                    let size = rest[..size_end].trim();
+                    rows.push(if size.is_empty() { "auto" } else { size });
+                    rest = &rest[size_end..];
+                }
+                set(0, &rows.join(" "));
+                set(1, columns);
+                set(2, &areas.join(" "));
                 return Some(());
             }
             let parts: Vec<String> = t.split(|x| *x == "/").map(|p| p.join(" ")).collect();
-            if parts.len() != 2 || parts.iter().any(|p| p.is_empty() || p.contains(['"', '\''])) {
-                return None; // (area names in strings are not supported)
+            if parts.len() != 2 || parts.iter().any(|p| p.is_empty()) {
+                return None;
             }
-            out(&names[0], parts[0].clone());
-            out(&names[1], parts[1].clone());
+            set(0, &parts[0]);
+            set(1, &parts[1]);
+            set(2, "none");
         }
         // [style] [variant] [weight] [stretch] size[/line-height] family
         "font" => {
@@ -824,7 +869,7 @@ mod tests {
         assert_eq!(ex("margin-inline", "1px 2px"), "margin-inline-start: 1px; margin-inline-end: 2px");
         assert_eq!(ex("padding-block", "3px"), "padding-top: 3px; padding-bottom: 3px");
         assert_eq!(ex("margin-block-start", "3px"), "margin-top: 3px");
-        assert_eq!(ex("inset-inline", "1px 2px"), "left: 1px; right: 2px");
+        assert_eq!(ex("inset-inline", "1px 2px"), "inset-inline-start: 1px; inset-inline-end: 2px");
         assert_eq!(ex("inset-block-end", "0"), "bottom: 0");
         assert_eq!(ex("margin-top", "3px"), "no");
         assert_eq!(ex("overflow", "hidden scroll"), "overflow-x: hidden; overflow-y: scroll");
@@ -859,8 +904,10 @@ mod tests {
         assert_eq!(ex("grid-area", "1 / 2 / 3 / 4"), "grid-row: 1 / 3; grid-column: 2 / 4");
         assert_eq!(ex("grid-area", "2 / span 3"), "grid-row: 2; grid-column: span 3");
         assert_eq!(ex("grid-area", "2"), "grid-row: 2; grid-column: auto");
-        assert_eq!(ex("grid-template", "auto 1fr / repeat(3, 1fr)"), "grid-template-rows: auto 1fr; grid-template-columns: repeat(3, 1fr)");
-        assert_eq!(ex("grid-template", "\"a b\" 1fr / 1fr"), "invalid");
+        assert_eq!(ex("grid-area", "main"), "grid-row: main / main; grid-column: main / main");
+        assert_eq!(ex("grid-area", "a / b"), "grid-row: a / a; grid-column: b / b");
+        assert_eq!(ex("grid-template", "auto 1fr / repeat(3, 1fr)"), "grid-template-rows: auto 1fr; grid-template-columns: repeat(3, 1fr); grid-template-areas: none");
+        assert_eq!(ex("grid-template", "\"a b\" 1fr \"c c\" / 100px 1fr"), "grid-template-rows: 1fr auto; grid-template-columns: 100px 1fr; grid-template-areas: \"a b\" \"c c\"");
         assert_eq!(ex("place-items", "center"), "align-items: center; justify-items: center");
         assert_eq!(ex("place-content", "start space-between"), "align-content: flex-start; justify-content: space-between");
         assert_eq!(ex("place-self", "end normal"), "align-self: flex-end; justify-self: auto");
@@ -880,7 +927,8 @@ mod tests {
         assert_eq!(ex("font", "12px"), "invalid");
         assert_eq!(ex("font", "caption"), "invalid");
         assert_eq!(ex("font-weight", "600"), "no");
-        assert_eq!(ex("font-weight", "350"), "font-weight: 400");
+        assert_eq!(ex("font-weight", "350"), "no");
+        assert_eq!(ex("font-weight", "350.4"), "font-weight: 350");
         assert_eq!(ex("font-weight", "bolder"), "font-weight: bold");
         assert_eq!(ex("font-weight", "bold"), "no");
         assert_eq!(ex("list-style", "square inside"), "list-style-type: square");
@@ -991,6 +1039,8 @@ mod tests {
             "background-color: rgba(0, 0, 0, 0.5); background-image: url(\"a b.png\"), linear-gradient(to right, red, blue); background-size: cover, auto; \
              background-position: center, 0 0; background-repeat: no-repeat, repeat; background-gradient-to: none"
         );
+        assert!(ex("background", "linear-gradient(red, blue) text").ends_with("background-origin: padding-box; background-clip: text"));
+        assert!(ex("background", "red content-box padding-box").ends_with("background-origin: content-box; background-clip: padding-box"));
         assert!(ex("background", "url(x.png) 10px 20px/30px auto repeat-x").contains("background-size: 30px auto; background-position: 10px 20px; background-repeat: repeat-x"));
         assert!(ex("background", "none").starts_with("background-color: transparent; background-image: none"));
         // a color only in the last layer

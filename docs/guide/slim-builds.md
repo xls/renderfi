@@ -127,7 +127,7 @@ widgets use the same ones.
 
 The C library has the same names: `cpu-renderer`, `widgets`,
 `code-editor`, `lsp`, `tools`, `accessibility`, `sandbox`, `components`,
-and renderfi's features. Without `cpu-renderer`, `rfRenderToPng` returns
+and renderfi's features. Without `cpu-renderer`, `rfRenderToImage` returns
 `RF_ERROR_FEATURE_NOT_PRESENT`, so does `rfCreateApp` with
 `RF_RENDERER_PREFERENCE_CPU`, and `rfSetTargetScene` when no GPU draws the
 window. A slim `librenderfi_c`:

@@ -42,7 +42,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | pictures | `rfSetImage`, `rfLoadImage` (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS), `rfSetDrawing` |
 | render targets | `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget`, `rfRenderNodeToTarget` |
 | your own types | `rfRegisterType` (a widget type for markup, with new properties and defaults) |
-| frames | `rfUpdate`, `rfGetLayout`, `rfRenderToPng` |
+| frames | `rfUpdate`, `rfGetLayout`, `rfRenderToImage` |
 | input | `rfInput`, `rfNextAction`, `rfFocus`, `rfGetImeArea`, `rfAcceptDrop` |
 | debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfDumpParts`, `rfSetPartProperty`, `rfSetDebugOverlay`, `rfGetLastError` |
 | threads | `rfBeginTransaction`, `rfCommitTransaction` |
@@ -612,6 +612,8 @@ What it saves (`cargo run --release -p rf-capi --example call_overhead`, 20000 c
 - `rf::value(...)` makes an `RfValue` from a `std::string_view`, a `double` or a `bool`. `ui.atom("name")` interns a name.
 - `ui.nextAction()` leaves the struct empty (`name == nullptr`) when there are no more actions: `RF_EMPTY` is not an error, so it does not throw. The same holds for the tree reads: "no such node" is node 0.
 - `rf::init<T>()` makes a zeroed extensible struct with its `sType` set.
+- A struct with an `sType` or a string has a C++ form without the `Rf` prefix (`rf::RenderToImageInfo`): `sType` is set, every other field starts at zero (`pNext` is `nullptr`), and a string is one `std::string_view`. A method that takes the C struct also takes the C++ one, so C++20 designated initializers work: `ui.renderToImage({.path = "out.png", .width = 560, .height = 180})`. In C++17, set the fields one by one. `x.c()` gives the C struct; the C ABI is the same.
+- Optional pointers at the end of a function default to `nullptr`. An optional byte array out becomes a returned `rf::Bytes` (`data`, `size`): `rf::Bytes jpeg = ui.renderToImage({.format = RF_IMAGE_FORMAT_JPEG, .width = 560, .height = 180});`.
 
 ```cpp
 // from: examples/cpp/guide.cpp#cpp-setup
@@ -644,21 +646,13 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
         ui.setProperty(node, ui.atom(prop), &v);
     };
     // one call makes a node with its parent, classes and text (RfNodeCreateInfo has more: id, CSS, properties)
-    auto make = [&](RfNode parent, std::string_view type, const char* classes, const char* text) {
-        RfNodeCreateInfo ci{};
-        ci.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO;
-        ci.typeName = type.data();
-        ci.typeNameLength = type.size();
-        ci.parent = parent;
-        ci.classes = classes;
-        ci.classesLength = classes ? std::strlen(classes) : 0;
-        ci.text = text;
-        ci.textLength = text ? std::strlen(text) : 0;
-        return ui.createNode(&ci);
+    // (rf::NodeCreateInfo: sType is set, the strings are std::string_view, an empty one is none)
+    auto make = [&](RfNode parent, std::string_view type, std::string_view classes, std::string_view text) {
+        return ui.createNode({.typeName = type, .parent = parent, .classes = classes, .text = text});
     };
-    button = make(root, "box", "btn", nullptr);
+    button = make(root, "box", "btn", {});
     set(button, "on-click", "go");
-    make(button, "text", nullptr, "Go");
+    make(button, "text", {}, "Go");
 }
 ```
 
@@ -668,12 +662,10 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
 static int click(rf::Context& ui, RfNode node, std::string_view expect) {
     ui.update(480, 300);  // input needs a layout
     RfRect r = ui.getLayout(node);  // out parameters became return values
-    RfInputEvent e = rf::init<RfInputEvent>();
-    e.x = r.x + r.width / 2;
-    e.y = r.y + r.height / 2;
-    e.type = RF_INPUT_POINTER_MOVE; ui.input(&e);
-    e.type = RF_INPUT_POINTER_DOWN; e.button = 0; ui.input(&e);
-    e.type = RF_INPUT_POINTER_UP; ui.input(&e);
+    float x = r.x + r.width / 2, y = r.y + r.height / 2;
+    ui.input({.type = RF_INPUT_POINTER_MOVE, .x = x, .y = y});
+    ui.input({.type = RF_INPUT_POINTER_DOWN, .x = x, .y = y, .button = 0});
+    ui.input({.type = RF_INPUT_POINTER_UP, .x = x, .y = y});
 
     int found = 0;
     for (;;) {
@@ -725,14 +717,8 @@ static size_t read_tree(rf::Context& ui) {
 // queued, and applied together at the next update() on the owner thread.
 static void add_from_thread(rf::Context& ui, RfNode parent) {
     std::thread([&ui, parent] {
-        RfNodeCreateInfo ci{};
-        ci.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO;
-        ci.typeName = "text";
-        ci.typeNameLength = 4;
-        ci.parent = parent;
-        ci.text = "added from a worker thread";
-        ci.textLength = std::strlen(ci.text);
-        ui.createNode(&ci);  // the handle is valid at once; the node is queued (RF_QUEUED)
+        // the handle is valid at once; the node is queued (RF_QUEUED)
+        ui.createNode({.typeName = "text", .parent = parent, .text = "added from a worker thread"});
     }).join();
 }
 ```
@@ -769,7 +755,8 @@ Build and run: `scripts/build_cpp_example.sh` for `examples/cpp/hello.cpp`, or `
 
 `bindings/python/renderfi.py` is a `ctypes` module. `rf.load(path)` loads `librenderfi_c.so` and gives every function its argument and result types. All structs and enums are there with their C names. Helpers: `rf.utf8(text) -> (pointer, length)`, `rf.atom(lib, ctx, name)`, `rf.string_value(text)`, `rf.last_error(lib, ctx)`.
 
-- Strings are UTF-8 pointer + length. Keep the Python `bytes` alive while the pointer is used (the code below keeps them in a list).
+- Structs take keyword arguments; fields left out are zero, and an extensible struct gets its `sType` by itself. A `str` for a string field sets the pointer and the length, and the struct keeps the bytes: `rf.RfRenderToImageInfo(path="out.png", width=640, height=200)`. Setting the field later works the same way (`info.path = "b.png"`). Keep the struct alive while C reads it.
+- Strings given to functions are UTF-8 pointer + length (`rf.utf8`). Keep the Python `bytes` alive while the pointer is used (the code below keeps them in a list).
 - Check every result: a negative number is an error.
 - A widget drawn and driven by Python: `rf.NativeWidget` and `rf.register_native_widget`, see [native-widgets.md](native-widgets.md#python).
 
@@ -793,9 +780,9 @@ def value(text):
     return v
 
 def field(name, text):
-    p, n = rf.utf8(name)
-    keep.append(p)
-    return rf.RfField(ctypes.cast(p, ctypes.POINTER(ctypes.c_char)), n, value(text))
+    f = rf.RfField(name=name, value=value(text))  # a str sets the pointer and the length
+    keep.append(f)  # it holds the bytes of name
+    return f
 
 def set_property(ctx, node, prop, text):
     check(lib.rfSetProperty(ctx, node, rf.atom(lib, ctx, prop), ctypes.byref(value(text))))
@@ -841,9 +828,10 @@ def setup(ctx):
     check(lib.rfSetData(ctx, path[0], path[1], ctypes.byref(value("Hello from Python"))))
     fields = (rf.RfField * 2)(field("name", "main.py"), field("name", "renderfi.py"))
     rows = (rf.RfRow * 2)()
-    for i, key in enumerate([b"a", b"b"]):
-        keep.append(key)
-        rows[i] = rf.RfRow(ctypes.cast(ctypes.c_char_p(key), ctypes.POINTER(ctypes.c_char)), 1, ctypes.pointer(fields[i]), 1)
+    for i, key in enumerate(["a", "b"]):
+        row = rf.RfRow(key=key, pFields=ctypes.pointer(fields[i]), fieldCount=1)
+        keep.append(row)
+        rows[i] = row
     files = rf.utf8("files")
     check(lib.rfSetList(ctx, files[0], files[1], rows, 2))
 
@@ -969,7 +957,7 @@ Run: `cargo build --release -p rf-capi && python3 examples/python/guide.py`.
 `examples/swift` is a Swift package with three targets:
 
 - `CRenderFi`: the C header as a Swift module (a module map over `include/renderfi/renderfi.h`). Every C function, struct and enum is there with its C name.
-- `RenderFi`: a thin wrapper, **generated** by rf-gen (`crates/rf-gen/src/emit_swift.rs`) into `Sources/RenderFi/RenderFi.swift`, by rules and with no glue per function. Every spec enum is a Swift enum (`RfInputType` is `InputType`, `RF_INPUT_POINTER_MOVE` is `.pointerMove`, `.c` gives the C value) and flags are an `OptionSet`. `Node` is a struct over the `RfNode` handle (`Node.null` is "no node"). `Context` owns an `RfContext`, and every function that takes the context first is a method: `rfGetParent(ctx, node, &parent)` is `try ui.getParent(node)`. A negative `RfResult` throws `RenderFiError` with the message of `rfGetLastError`. Strings are `String`, arrays are arrays, an out value is the return value, and a callback with its `userData` is a closure that the context keeps alive. A function that does not fit the rules is left out with a comment: call the C function.
+- `RenderFi`: a thin wrapper, **generated** by rf-gen (`crates/rf-gen/src/emit_swift.rs`) into `Sources/RenderFi/RenderFi.swift`, by rules and with no glue per function. Every spec enum is a Swift enum (`RfInputType` is `InputType`, `RF_INPUT_POINTER_MOVE` is `.pointerMove`, `.c` gives the C value) and flags are an `OptionSet`. `Node` is a struct over the `RfNode` handle (`Node.null` is "no node"). `Context` owns an `RfContext`, and every function that takes the context first is a method: `rfGetParent(ctx, node, &parent)` is `try ui.getParent(node)`. A negative `RfResult` throws `RenderFiError` with the message of `rfGetLastError`. Strings are `String`, arrays are arrays, an out value is the return value, and a callback with its `userData` is a closure that the context keeps alive. A struct with an `sType` or a string, taken by a function, is a Swift struct without the `Rf` prefix whose init takes every field as a keyword argument with a default; the function sets `sType` and copies the strings for the call: `try ui.renderToImage(RenderToImageInfo(path: "out.png", width: 560, height: 180))`. An optional byte array out is a returned `[UInt8]`. A function that does not fit the rules is left out with a comment: call the C function.
   `App` and `Window` own an `RfApp` and an `RfWindow`; their functions are methods without the class name (`rfSetWindowTitle` is `window.setTitle`).
 - `Demo` (`Sources/Demo/main.swift`): a real window with a button that updates a text and a slider, the tree reads, and Swift objects kept as node user data (`Unmanaged.passRetained`) and released in the destroy callback.
 
@@ -1165,18 +1153,16 @@ MARKUP = """
 
 
 def make_app(headless=False):
-    info = rf.RfAppCreateInfo()  # sType is set
-    info.apiVersion = rf.RF_HEADER_VERSION
-    info.name, info.nameLength = rf.chars("Hello")
-    info.renderer = rf.RF_RENDERER_PREFERENCE_AUTO
-    info.flags = rf.RF_APP_HEADLESS_BIT if headless else 0
+    # sType is set; a str sets the pointer and the length of name
+    info = rf.RfAppCreateInfo(apiVersion=rf.RF_HEADER_VERSION, name="Hello", renderer=rf.RF_RENDERER_PREFERENCE_AUTO,
+                              flags=rf.RF_APP_HEADLESS_BIT if headless else 0)
     app = rf.RfApp()
     check(lib.rfCreateApp(ctypes.byref(info), ctypes.byref(app)))
     return app
 
 
 def make_ui():
-    ci = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_HEADER_VERSION, 0, 1)
+    ci = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, loadDefaultFonts=1)
     ctx = rf.RfContext()
     check(lib.rfCreateContext(ctypes.byref(ci), ctypes.byref(ctx)))
     check(lib.rfEnableWidgets(ctx))  # <button>, <slider>, <select>, <tree-view>, ...
@@ -1188,12 +1174,8 @@ def make_ui():
 
 
 def make_window(app, ctx):
-    wi = rf.RfWindowCreateInfo()
-    wi.context = ctx
-    wi.title, wi.titleLength = rf.chars("renderfi from Python")
-    wi.width, wi.height = 480, 320
-    wi.resizable = wi.decorations = 1
-    wi.quitOnClose = 1  # the close button ends rfRun
+    # quitOnClose: the close button ends rfRun
+    wi = rf.RfWindowCreateInfo(context=ctx, title="renderfi from Python", width=480, height=320, resizable=1, decorations=1, quitOnClose=1)
     window = rf.RfWindow()
     check(lib.rfCreateWindow(app, ctypes.byref(wi), ctypes.byref(window)))
     return window

@@ -37,7 +37,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 
 | selector | example | notes |
 |---|---|---|
-| type | `box`, `text`, `slider` | the exact type name. `text` does not match `input` or `b` |
+| type | `box`, `text`, `slider`, `mylib\:card` | the exact type name. `text` does not match `input` or `b`. A name with a package (`mylib:card`, see [components](components.md#names-for-packages)) escapes the colon |
+| escapes | `.w-1\/2`, `#x\ y`, `.\31 0` | as in CSS: a backslash makes the next char part of the name, or gives a char by its hex code (`\3A ` is `:`; one space after the code ends it) |
 | universal | `*` | |
 | id | `#save` | the `id` property |
 | class | `.card` | one name from the `class` list. Several: `.a.b` |
@@ -102,6 +103,29 @@ input:user-invalid { border-color: #e5534b }
 [src$=".svg" i] { opacity: 0.8 }
 ```
 
+### Nesting
+
+A rule can hold rules, like in browsers (CSS Nesting). `&` is the selector of the rule around it. A nested selector without `&` is below it: `.b` means `& .b`, and `> .b` means `& > .b`.
+
+```css
+.card {
+  padding: 8px;
+  &:hover { background-color: #2a2d33 }
+  .title { font-weight: bold }
+  > .footer { opacity: 0.6 }
+  .dark & { color: white }
+  @media (max-width: 600px) { padding: 4px }
+  @supports (display: grid) { display: grid }
+}
+```
+
+- `&` counts as the most specific selector of the rule around it, as `:is()` does: in `.a, #b { .c { } }` both selectors have the specificity of `#b .c`.
+- `@media`, `@supports`, `@container` and `@layer` can be inside a rule. Declarations in them belong to the rule's own selectors.
+- Declarations after a nested rule keep their place: in `.a { color: red; .b { } color: blue }` the `blue` comes after the `.b` rule.
+- `@media` can be inside `@media`; both must hold.
+- A declaration whose value has a `{` (a custom property like `--x: { a: b }`) is read as a declaration, not as a rule.
+- Nested rules cost nothing extra when the styles are worked out: each is a plain rule after the sheet is read. Where `&` is not at the start of a parent selector with combinators (`.x &` inside `.a .b`), the rule matches through `:is()`.
+
 ### What selectors cost
 
 After a change, only the nodes that a rule can see the change from get a new style. The style index notes where the rules use each class, id, attribute and state (as Blink and WebKit do). A change then restyles:
@@ -164,23 +188,38 @@ How it works, and what differs from the web:
 - In a **box** it is one more child: a flex item in a flex box (as on the web), a block of its own in a `display: block` box (on the web it would sit in the first line).
 - In a **text node** it is a box in the text: `::before` stands before the node's text, `::after` after it. It is one piece: it does not break across lines.
 - Spans (`span`, `b`, `i`, `code`) and text fields get none.
-- `content` reads strings and `attr()` only: `counter()`, `counters()`, `url()`, `open-quote` and images make no node. `::marker`, `::first-line`, `::first-letter`, `::placeholder` and `::selection` are not supported.
+- `content` reads strings and `attr()` only: `counter()`, `counters()`, `url()`, `open-quote` and images make no node.
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
 
-**Not supported** (the rule is skipped and reported): pseudo-elements other than `::before`, `::after` and `::part()`, `:lang()`, `:dir()`, `:visited`, `:target`, escapes, CSS nesting.
+### More pseudo-elements and pseudo-classes
+
+| selector | what it is |
+|---|---|
+| `li::marker` | the marker of a list item: the `li-marker` child the [HTML preset](porting-from-the-web.md) gives each `li`. Any property works |
+| `input::placeholder` | the placeholder text of a field. `color` is its color (property `placeholder-color`); other properties are left out with a warning |
+| `::selection` | selected text: `background-color` (property `selection-background-color`, inherited) is drawn behind it; `color` is read and kept, the text keeps its own color |
+| `:dir(rtl)`, `:dir(ltr)` | the `dir` attribute of the node or the nearest node above it with one (ltr without one). `direction` set in CSS does not count, as on the web |
+| `:lang(en, fr-CA)` | the `lang` attribute of the node or the nearest node above it is one of these, or starts with one and `-` |
+| `:link`, `:any-link` | a node with an `href` (the `a` of the HTML preset) |
+| `:visited` | never: an app has no history of visits |
+| `:target` | the node the app named: `ui.set_target(Some(node))` (for a link with `href="#id"`: `ui.set_target(ui.find("id"))`) |
+
+`::placeholder` and `::selection` rules become rules for the node itself, so they cost what a plain rule costs. A rule that mixes them with other selectors in one list is an error.
+
+**Not supported** (the rule is skipped and reported): `::first-line`, `::first-letter` and other pseudo-elements, `@scope` without a selector.
 
 ```css bad
-.a:lang(en) { color: #ff0000 }
 .a::first-line { color: #ff0000 }
+.b::backdrop { color: #ff0000 }
 @import url(theme.css);
-@font-face { font-family: x }
+@page { margin: 1cm }
 ```
 
 ```text
-1:3: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :broken, :host; the rule was skipped
-2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped
-4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
+1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name); the rule was skipped
+2:3: the pseudo-element '::backdrop' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name); the rule was skipped
+4:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope; there is no printing: leave it out
 ```
 
 ## Properties
@@ -201,7 +240,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `box-sizing` | `border-box`, `content-box` | `border-box` |
 | `aspect-ratio` | `auto`, a number, `16 / 9` | `auto` |
 | `margin`, `padding` | edges: 1 to 4 numbers (top right bottom left) | `0` |
-| `margin-inline-start`, `margin-inline-end`, `padding-inline-start`, `padding-inline-end` | length. One side of `margin` or `padding`: the side where text starts (left, or right with `direction: rtl`) or ends. `auto` means not set. See [Right to left](#right-to-left) | `auto` |
+| `margin-inline-start`, `margin-inline-end`, `padding-inline-start`, `padding-inline-end`, `inset-inline-start`, `inset-inline-end` | length. One side of `margin`, `padding` or the insets (`left`, `right`): the side where text starts (left, or right with `direction: rtl`) or ends. `auto` means not set. See [Right to left](#right-to-left) | `auto` |
 | `flex-direction` | `row`, `column`, `row-reverse`, `column-reverse` | `row` |
 | `flex-wrap` | `nowrap`, `wrap`, `wrap-reverse` | `nowrap` |
 | `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `flex-start` |
@@ -213,6 +252,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `flex-basis` | length | `auto` |
 | `gap` | one number (rows and columns) | `0` |
 | `grid-template-columns`, `grid-template-rows` | track list text | none |
+| `grid-template-areas` | quoted rows of area names (see [Grid](#grid)) | none |
 | `grid-auto-columns`, `grid-auto-rows` | one track | `auto` |
 | `grid-auto-flow` | `row`, `column`, `row-dense`, `column-dense` | `row` |
 | `grid-column`, `grid-row` | placement text | `auto` |
@@ -232,10 +272,11 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `background-size` | per layer: `auto`, `cover`, `contain`, or a width and a height | `auto` |
 | `background-position` | per layer: one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the top left corner |
 | `background-repeat` | per layer: `repeat`, `no-repeat`, `repeat-x`, `repeat-y` | `repeat` |
+| `background-clip`, `background-origin` | per layer: `border-box`, `padding-box`, `content-box` (and `text` for the clip) | `border-box`, `padding-box` |
 | `background` | shorthand: a color, or layers with an image, a place `/` a size and a repeat | |
 | `border-width` | number (all four sides). In a stylesheet, two to four numbers set the sides | `0` |
 | `border-color` | color. In a stylesheet, two to four colors set the sides | transparent |
-| `border-style` | `solid`, `dashed`, `dotted`, `none`. In a stylesheet, two to four values set the sides | `solid` |
+| `border-style` | `solid`, `dashed`, `dotted`, `double`, `groove`, `ridge`, `inset`, `outset`, `none`, `hidden`. In a stylesheet, two to four values set the sides | `solid` |
 | `border-top-width`, `border-right-width`, `border-bottom-width`, `border-left-width` | a length in px, or `auto` (the value of `border-width`) | `auto` |
 | `border-top-style`, `border-right-style`, `border-bottom-style`, `border-left-style` | `solid`, `dashed`, `dotted`, `none`, or `auto` (the value of `border-style`) | `auto` |
 | `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color` | color, or empty (the value of `border-color`) | empty |
@@ -254,7 +295,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion` | `normal` |
-| `mask-image` | `linear-gradient(...)`, `radial-gradient(...)`, `url(name)`, or `none` | none |
+| `mask-image` | `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`, `url(name)`, or `none` | none |
+| `mask-size`, `mask-position`, `mask-repeat` | like `background-size`, `background-position`, `background-repeat` | `auto`, top left, `repeat` |
 | `clip-path` | `inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, or `none` | none |
 | `will-change` | `transform`, `opacity`, `filter` (a comma list), or `auto` | `auto` |
 | `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
@@ -270,12 +312,12 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 |---|---|---|---|
 | `color` | color | `#e6e6e6` | yes |
 | `font-size` | number (pixels) | `13` | yes |
-| `font-weight` | `normal` (400), `bold` (700), or `100` to `900` in steps of 100 (see [Fonts, emoji and other scripts](#fonts-emoji-and-other-scripts)) | `normal` | yes |
-| `text-shadow` | one or two shadows separated by commas: `x y [blur] [color]`, or `none` | none | yes |
+| `font-weight` | `normal` (400), `bold` (700), or a whole number from `1` to `1000` (see [Fonts, emoji and other scripts](#fonts-emoji-and-other-scripts) and [variable fonts](#variable-fonts)) | `normal` | yes |
+| `text-shadow` | shadows separated by commas (any number): `x y [blur] [color]`, or `none` | none | yes |
 | `font-style` | `normal`, `italic`, `oblique` | `normal` | yes |
 | `font-family` | a list of families: `sans`, `mono`, or names like `"Noto Serif", serif` (see [Fonts, emoji and other scripts](#fonts-emoji-and-other-scripts)) | `sans` | yes |
 | `line-height` | a multiple of `font-size`, like `1.25` (not pixels) | `1.25` | yes |
-| `text-align` | `start`, `center`, `end`, `left`, `right`. `start` is left, or right for right-to-left text | `start` | yes |
+| `text-align` | `start`, `center`, `end`, `left`, `right`, `justify`. `start` is left, or right for right-to-left text | `start` | yes |
 | `direction` | `ltr`, `rtl` (see [Right to left](#right-to-left)) | `ltr` | yes |
 | `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |
 | `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line), `pre-wrap`, `pre-line`, `break-spaces` (see [Text extras](#text-extras)) | `normal` | yes |
@@ -289,6 +331,16 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `overflow-wrap` (old name: `word-wrap`) | `normal`, `break-word`, `anywhere` | `break-word` | yes |
 | `text-indent` | a length, or a percentage of the text's width | `0` | yes |
 | `font-variant-numeric` | `normal`, `tabular-nums` | `normal` | yes |
+| `font-variant-ligatures` | `normal`, `none`, `no-common-ligatures` | `normal` | yes |
+| `font-variation-settings` | `normal`, or axes: `"wght" 650, "wdth" 80` | `normal` | yes |
+| `font-feature-settings` | `normal`, or features: `"liga" 0, "tnum"` | `normal` | yes |
+| `word-spacing` | a length | `0` | yes |
+| `line-clamp` (also `-webkit-line-clamp`) | `none`, or a whole number of lines | `none` | no |
+| `hyphens` | `manual`, `none`, `auto` | `manual` | yes |
+| `text-wrap` | `wrap`, `nowrap`, `balance`, `pretty`, `stable` | `wrap` | yes |
+| `placeholder-color` | color (CSS writes `::placeholder { color }`) | transparent: the text color, faded | yes |
+| `selection-color`, `selection-background-color` | color (CSS writes `::selection`) | transparent | yes |
+| `lang` | a language code, like `en` or `fr-CA` (for `:lang()`) | empty | the attribute is read from above |
 | `font-smooth` | `auto`, `subpixel`, `grayscale`, `none` (see [Crisp text](#crisp-text)) | `auto` | yes |
 | `text-rendering` | `auto`, `optimizeLegibility`, `geometricPrecision`, `optimizeSpeed` (spelled exactly like this) | `auto` | yes |
 
@@ -450,7 +502,7 @@ The circle grows from the press point while the button is held. On release, the 
 
 ### @media
 
-Conditions on the window size, with `min-width`, `max-width`, `min-height` and `max-height` in pixels, joined with `and`. `screen` and `all` are allowed in front.
+Conditions on the window size, with `min-width`, `max-width`, `min-height` and `max-height` in pixels (`em` and `rem` count 16px), joined with `and`. `screen`, `all` and `only` are allowed in front; `print` and the other old media types never hold.
 Bounds include their value (`min-width: 600px` matches 600).
 
 ```css
@@ -501,11 +553,43 @@ Bounds include their value (`min-width: 600px` matches 600).
 }
 ```
 
-The range form works too: `(width >= 600px)`, `(height < 400px)`, with `<`, `<=`, `>`, `>=` and `=`.
+The range form works too: `(width >= 600px)`, `(height < 400px)`, `(400px <= width < 800px)`, with `<`, `<=`, `>`, `>=` and `=`.
 
-`@media` can stand inside `@layer`, `@supports` and `@container` blocks, and they inside it.
+Conditions combine like on the web: a comma list holds when one query holds, `not` turns a query or a condition around, `and` and `or` join conditions in parentheses (not both at one level: add parentheses), and parentheses nest.
 
-Not supported: comma lists, `not`, `or`, `orientation`, `prefers-color-scheme`, `@media` inside `@media`, `@font-face`.
+```css
+@media (max-width: 600px), (orientation: portrait) { .side { display: none } }
+@media not all and (min-width: 900px) { .grid { gap: 4 } }
+@media ((min-width: 600px) and (max-width: 900px)) or (prefers-contrast: more) { .card { border-width: 2 } }
+```
+
+The other features:
+
+| feature | values | from |
+|---|---|---|
+| `prefers-color-scheme` | `light`, `dark` | the system (rf-app's `AppWindow` sets it, also when the user changes it); `ui.set_color_scheme(Some(ColorScheme::Dark))` (C: `rfSetPreferredColorScheme`) makes the app choose; light when nothing says (headless, tests) |
+| `prefers-contrast` | `no-preference`, `more`, `less`, `custom` | `ui.set_contrast`; rf-app sets `more` when the system's high contrast is on |
+| `hover`, `any-hover` | `hover`, `none` | `ui.set_pointer`: a mouse (the default) hovers, a touch screen does not |
+| `pointer`, `any-pointer` | `fine`, `coarse`, `none` | `ui.set_pointer` |
+| `orientation` | `portrait`, `landscape` | the window: landscape when it is wider than high |
+| `aspect-ratio` (and `min-`, `max-`, the range form) | `16/9`, `1.5` | the window |
+| `forced-colors`, `inverted-colors`, `prefers-reduced-transparency`, `prefers-reduced-data`, `scripting`, `update`, `color-gamut`, `display-mode` | as in CSS | fixed answers of a native app: `none`, `no-preference`, `none` (no scripts), `fast`, `srgb`, `standalone` |
+
+```css
+:root { --bg: white; --fg: #222 }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1d1f23; --fg: #e6e6e6 }
+}
+@media (hover: none) and (pointer: coarse) {
+  .button { min-height: 44px }
+}
+```
+
+Features about the user and the device are decided when the stylesheet is indexed: rules that do not hold cost nothing, and a change of a setting makes a new index (only when a sheet asks about it).
+
+`@media` can stand inside `@layer`, `@supports`, `@container` and `@media` blocks, and inside a rule (see [nesting](#nesting)).
+
+Not supported: `resolution` (pictures follow the scale by themselves) and the old `device-width` features: the block is skipped with a warning.
 
 ### inherit, initial, unset, revert
 
@@ -600,8 +684,13 @@ A property with a type moves in a transition (`transition: --angle 1s`, or `all`
 
 ### Grid
 
-`display: grid` with `fr`, `px`, `%`, `auto`, `minmax()` and `repeat()`. Items are placed with `grid-column` and `grid-row` (`1 / 3`, `span 2`, `2`, `-1`) or auto-placed (dense too).
-Not supported: named lines and areas, `auto-fill`, `auto-fit`, subgrid.
+`display: grid` with `fr`, `px`, `%`, `auto`, `min-content`, `max-content`, `minmax()`, `fit-content()` and `repeat()`. Items are placed with `grid-column` and `grid-row` (`1 / 3`, `span 2`, `2`, `-1`, line names) or auto-placed (dense too).
+
+- `repeat(auto-fill, minmax(120px, 1fr))` makes as many columns as fit (each at its fixed size, with the gaps). `auto-fit` does the same and then drops the repeated columns no item is in, so the items share the whole width. One such repeat per track list.
+- `fit-content(300px)` is a track that is as wide as its content, but no wider than the limit (a percentage of the grid's width works too).
+- Line names go in brackets: `[side] 200px [main] 1fr [end]`. An item names a line: `grid-column: main / end`, `grid-column: col 2` (the second line called `col`).
+- `grid-template-areas` names areas, one quoted row each; a dot is a cell of no area. An item takes an area with `grid-area: name`. An area's edges are the lines `name-start` and `name-end`. The `grid-template` shorthand takes the areas with the row sizes after each row and the columns after a `/`.
+- Not supported: `subgrid` (a warning; give the tracks again) and `span name` (counts as `span 1`). Names inside a `repeat()` are left out.
 
 `display: contents` on a child lends its children to its parent: in a grid they are grid items, so the rows of a table can be one grid with cells that span rows (the [HTML preset](porting-from-the-web.md#tables) does this for `tr`). It works in flex and block layout too.
 Unlike the web, the node keeps a box: the box around its children. Its background is drawn there and it takes hover and clicks there (a table row with a background works). Its own padding, border, margin and size do nothing.
@@ -611,6 +700,13 @@ Unlike the web, the node keeps a box: the box around its children. Its backgroun
 .wide { grid-column: 1 / 4 }
 .tall { grid-row: span 2 }
 .repeat { display: grid; grid-template-columns: repeat(3, 1fr) }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12 }
+.page { display: grid; grid-template: "head head" 48px "side main" 1fr / 200px 1fr }
+.page > header { grid-area: head }
+.page > nav { grid-area: side }
+.page > main { grid-area: main }
+.split { display: grid; grid-template-columns: [full-start] 1fr [content-start] fit-content(640px) [content-end] 1fr [full-end] }
+.split > .bleed { grid-column: full-start / full-end }
 ```
 
 ### Sizes
@@ -764,6 +860,7 @@ Shadows animate: shadow by shadow, and a list that is shorter counts as filled u
 - `linear-gradient([angle | to side,] color [place], color [place], ...)`. The angle is in `deg`, `turn` or `rad`: `0deg` points up, `90deg` to the right. `to right`, `to bottom left` and so on also work. Without a direction the gradient runs from top to bottom.
 - `radial-gradient([circle | ellipse] [at x y,] color [place], ...)`. It runs from the center to the farthest corner.
 - `repeating-linear-gradient(...)` and `repeating-radial-gradient(...)`. The stops start again after the last one. Use it for stripes and rings.
+- `conic-gradient([from angle] [at x y,] color [place], ...)`: round the centre, clockwise from the top (or from `from`). Places are angles (`90deg`) or percentages of the turn. `repeating-conic-gradient(...)` starts the stops again. It is drawn as a picture (at twice the box's size, at most 1024 pixels a side), made once while the box keeps its size.
 - `url(name)`. The same names as the `src` of an `image`: a name the app registered, or an asset file.
 
 A place is `px` or `%` of the gradient line. Stops without a place are spread evenly. A gradient can have up to 20 stops.
@@ -772,6 +869,8 @@ A place is `px` or `%` of the gradient line. Stops without a place are spread ev
 .sky { background-image: linear-gradient(to bottom, #1e3a8a, #60a5fa 60%, #fde68a) }
 .spot { background-image: radial-gradient(circle at 30% 30%, #ffffff40, #ffffff00 60%) }
 .stripes { background-image: repeating-linear-gradient(45deg, #00000000, #00000000 8px, #ffffff18 8px, #ffffff18 16px) }
+.wheel { background-image: conic-gradient(red, yellow, lime, aqua, blue, magenta, red); border-radius: 50% }
+.pie { background-image: conic-gradient(#4a8cff 0 40%, #3fb950 0 75%, #e5534b 0) }
 .hero { background-image: linear-gradient(#00000000, #000000c0), url(hero.png); background-size: auto, cover; background-position: center }
 ```
 
@@ -780,13 +879,17 @@ A gradient without a `background-size` fills the border box. A picture has its o
 - `background-size`: `auto`, `cover` (fills the box, some of the picture may be cut), `contain` (the whole picture fits), or a width and a height in `px`, `%` of the box or `auto`.
 - `background-position`: one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage. `50%` puts the middle of the picture on the middle of the box.
 - `background-repeat`: `repeat` (the default), `no-repeat`, `repeat-x`, `repeat-y`.
+- `background-origin`: the box the place and the size measure from: `padding-box` (the default), `border-box`, `content-box`.
+- `background-clip`: the box the layer is painted in: `border-box` (the default), `padding-box`, `content-box`, or `text`: only where the node's text is (give the text `color: transparent` to see the background through it). `background-color` takes the clip of the bottom layer.
 
-The `background` shorthand sets all of them and the color. Each layer has an image, a place, `/` and a size, and a repeat, in any order. The color goes in the last layer.
+The `background` shorthand sets all of them and the color. Each layer has an image, a place, `/` and a size, a repeat, and one or two boxes (origin, then clip; one box is both), in any order. The color goes in the last layer.
 
 ```css
 .panel { background: #20242c }
 .tile { background: url(dots.png) 0 0 / 16px 16px repeat, #101318 }
 .banner { background: url(logo.png) right 12px / auto 24px no-repeat, linear-gradient(#2b3340, #1c222c) }
+.glass { border: 8px solid #ffffff30; background: #20242c padding-box }
+.title { background: linear-gradient(90deg, #ff6a00, #ee0979) text; color: transparent }
 ```
 
 The background follows the corners of the box. Things to know:
@@ -794,13 +897,14 @@ The background follows the corners of the box. Things to know:
 - `background-gradient-to` still works. It is the same as a `linear-gradient` from `background-color` to that color.
 - A gradient with a `background-size` is drawn as tiles. More than 1024 tiles in one box are not drawn: make the tiles larger, or use a repeating gradient.
 - A background changes in a transition or in keyframes. Two gradients of the same kind with the same number of stops blend stop by stop. All other backgrounds cross-fade.
-- Not supported: `background-attachment`, `background-origin`, `background-clip`, `conic-gradient`, the sizes `closest-side` and `farthest-side` of a radial gradient, and the keywords `space` and `round` of `background-repeat`.
+- A gradient that fills the box fills the clip box (CSS sizes it to the origin box).
+- Not supported: `background-attachment`, the sizes `closest-side` and `farthest-side` of a radial gradient, and the keywords `space` and `round` of `background-repeat`.
 
 ### Borders and outlines
 
 `border-width`, `border-color` and `border-style` set all four sides. Each side also has its own three properties, such as `border-top-width`, `border-top-style` and `border-top-color`. A side that sets nothing has the value for all sides.
 
-`border-style` is `solid` (the default), `dashed`, `dotted` or `none`. A side with `none` is not drawn and takes no room.
+`border-style` is `solid` (the default), `dashed`, `dotted`, `double` (two lines, a third of the width each), `groove`, `ridge`, `inset`, `outset` (shaded with a darker form of the color), `none` or `hidden`. A side with `none` or `hidden` is not drawn and takes no room.
 
 The shorthands take a width, a style and a color in any order: `border` for all sides, and `border-top`, `border-right`, `border-bottom` and `border-left` for one side. As in CSS, a part that is left out gets its start value: the width 3 and the style `none`. So write the style. Without a color, `border-color` stays as it is.
 
@@ -813,7 +917,7 @@ The shorthands take a width, a style and a color in any order: `border` for all 
 .frame { border-width: 1px 4px; border-color: #30343c #4a8cff }
 ```
 
-Each corner can have its own radius. `border-radius` takes one to four values, from the top left corner clockwise. After a `/` come the radii down the sides: then a corner is a quarter of an ellipse. The corner properties take one length, or two (across, down).
+Each corner can have its own radius. `border-radius` takes one to four values, from the top left corner clockwise. After a `/` come the radii down the sides: then a corner is a quarter of an ellipse. The corner properties take one length, or two (across, down). A percentage is of the box's width across and of its height down: `border-radius: 50%` is a circle for a square box and an ellipse for others.
 
 ```css
 .tab { border-radius: 8px 8px 0 0 }
@@ -821,6 +925,7 @@ Each corner can have its own radius. `border-radius` takes one to four values, f
 .pill { border-radius: 999 }
 .egg { border-radius: 60px / 40px }
 .note { border-top-left-radius: 16px; border-bottom-right-radius: 16px 8px }
+.avatar { border-radius: 50% }
 ```
 
 Radii that do not fit in the box are made smaller together, as in a browser. The background, the border, the shadows and the clip of `overflow: hidden` all follow the corners.
@@ -838,7 +943,8 @@ Things to know:
 - Dashes and dots are fitted to each straight side. They do not bend around a round corner: the corner is drawn solid in the colors of its two sides.
 - When each corner of a box with `overflow: hidden` has a different radius, its children are drawn into a picture of their own (a layer), and text in it is gray. One radius for all corners has no such cost.
 - `backdrop-filter` follows the corners too, each with its own radius.
-- Not supported: `border-image`, the styles `double`, `groove`, `ridge`, `inset` and `outset`, percentages in `border-radius`, and `outline` with a different width per side.
+- `outline-style` takes the same styles; `double`, `groove`, `ridge`, `inset`, `outset` and `auto` draw it solid.
+- Not supported: `border-image`, and `outline` with a different width per side.
 
 ### Text extras
 
@@ -853,7 +959,25 @@ a, .link { text-decoration: underline }
 p { text-indent: 1.5em }
 .amount { font-variant-numeric: tabular-nums }
 sup, .sup { vertical-align: super; font-size: 0.75em }
+.article p { text-align: justify; hyphens: manual }
+.teaser { line-clamp: 3 }
+h1 { text-wrap: balance }
+.spaced { word-spacing: 4px }
+.plain { font-variant-ligatures: none }
+.figures { font-feature-settings: "tnum", "liga" 0 }
 ```
+
+**`text-align: justify`** makes every line that wrapped as wide as the text node: the room left goes to the spaces of the line. The last line of a paragraph starts at the start side. Right-to-left lines are not stretched.
+
+**`line-clamp: 3`** (also written `-webkit-line-clamp`) shows three lines at most; the last one ends with "…", and the box is as high as the lines it shows. It works for text without right-to-left parts and boxes inside. `display: -webkit-box` and `-webkit-box-orient` are not needed (and `display: -webkit-box` is an error: leave it out).
+
+**`hyphens`**: a soft hyphen in the text (U+00AD, `&shy;`) is a place to break a word; a line that breaks there shows a hyphen. `hyphens: none` does not break there. `auto` works like `manual`: words are not looked up in a dictionary.
+
+**`text-wrap: balance`** gives the lines of a short text (2 to 10 lines) about the same length: the text takes the narrowest width that needs no more lines. For headings. `pretty` and `stable` wrap as usual; `nowrap` is one line.
+
+**`word-spacing`** adds pixels after every space.
+
+**`font-feature-settings`** turns OpenType features on or off: `liga`, `clig`, `rlig` (ligatures) and `tnum` (tabular digits) do something; other features are read and change nothing. **`font-variant-ligatures: none`** turns the ligatures off.
 
 **`text-decoration`** is the shorthand of the four `text-decoration-*` properties (lines, style, color, thickness, in any order).
 The lines are drawn per text line, at the place and with the thickness the font asks for (else a tenth and a fifteenth of the font size).
@@ -863,7 +987,7 @@ Where this differs from the web: the decoration is an inherited property here. A
 Text fields (`input`, `textarea`) draw no decoration. The lines are made with the text: a change of the decoration (also of its own color or thickness) lays that text node out again, which is cheap. A change of the text color alone does not.
 
 **`text-overflow: ellipsis`** ends a line that is too wide with "…". As on the web it needs one-line text (`white-space: nowrap`) and a box that clips (`overflow: hidden` or another value that is not `visible`).
-It works for left-to-right text without boxes inside; other text is clipped. `line-clamp` is not supported.
+It works for left-to-right text without boxes inside; other text is clipped. For several lines, use `line-clamp`.
 
 **`text-transform`** changes the letters shown; the `text` property keeps what was written. `capitalize` makes the first letter of every word upper case. Text fields show what was typed.
 
@@ -951,6 +1075,50 @@ Two fonts are built in: `sans` (Noto Sans, regular and bold) and `mono` (Noto Sa
 
 A font the app ships: `ui.fonts_mut().add(Font::from_bytes(bytes)?)`, then name its family in `font-family`. It works without system fonts. An emoji font added this way and put in the fallback chain (`fonts_mut().set_fallbacks`) gives the same emoji on every machine.
 
+#### @font-face
+
+A stylesheet can name font files itself, like on the web. Here no file is there, and the warnings say what happened:
+
+```css bad
+@font-face {
+  font-family: Brand;
+  src: local("Brand"), url(fonts/brand.woff2) format("woff2"), url(fonts/brand.ttf) format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  unicode-range: U+0000-00FF, U+0131;
+  font-display: swap;
+}
+.title { font-family: Brand, sans }
+```
+
+```text
+@font-face 'Brand': fonts/brand.woff2: WOFF2 is not supported; give a .ttf, .otf or .woff file (list it in src too)
+@font-face 'Brand': fonts/brand.ttf: no asset source; call Ui::set_assets
+@font-face 'Brand': no src could be loaded; text uses the next family of its font-family list
+```
+
+- `src` places are tried in order. `url()` is a file of the assets or a URL, read through the asset sources (`ui.set_assets`, `ui.set_url_source`); a relative path is from the sheet's file. A network font never blocks: the text uses the next family of its `font-family` list until the font is there (as `font-display: swap` does in browsers; every `font-display` value works like that). `local()` is an installed font, when system fonts are on.
+- TrueType (`.ttf`), OpenType (`.otf`) and WOFF (`.woff`) files work. **WOFF2 does not**: a warning says so and the next place is tried, so list a `.ttf` or `.woff` after it.
+- `font-weight` (one weight, or a range like `100 900` for a variable font), `font-style` and `unicode-range` say which text the face is for. Faces of one family with different `unicode-range`s share the text by character.
+- `font-variation-settings` in the rule sets axes of a variable font for every use of the face. Other descriptors (`font-stretch`, `size-adjust`, the `*-override`s) are read and change nothing; an unknown one gives a warning.
+- A rule is loaded once: a sheet loaded again does not load its fonts again. A sandboxed document's `@font-face` rules are not loaded.
+
+#### Variable fonts
+
+A variable font (one file with axes, like `Inter[wght].ttf`) is one face for every weight of its `wght` axis:
+
+- `font-weight` takes any number from 1 to 1000 (`font-weight: 450`) and sets the `wght` axis.
+- `font-style: italic` sets the `ital` axis, else `slnt` (to -14 degrees).
+- The font size sets the `opsz` axis (as `font-optical-sizing: auto` does), in whole pixels.
+- `font-variation-settings: "wght" 650, "wdth" 80, "GRAD" 50` sets any axis; it comes after the three above. Axes the font lacks are left out; values are clamped to each axis.
+
+TrueType outlines (`glyf`) vary, with the advances (`HVAR`, or the phantom points of `gvar`). Variable CFF fonts (CFF2) draw their default instance. Kerning and line heights stay those of the default instance.
+
+```css
+.light { font-family: Inter; font-weight: 300 }
+.wide { font-family: "Roboto Flex"; font-variation-settings: "wdth" 120, "GRAD" -50 }
+```
+
 Text is handled in **grapheme clusters** (Unicode UAX #29): a letter with its accents, a flag (two code points), a family emoji (seven code points joined by `U+200D`), a thumb with a skin tone. A cluster is one glyph or one group, a line never breaks inside it, and in an `input` or `textarea` the caret, the selection, Backspace and Delete treat it as one character. The same functions are public as `renderfi::rf_text::grapheme` for your own text code.
 
 ```rust
@@ -989,7 +1157,7 @@ pub fn fonts_and_emoji() {
     assert_eq!(grapheme::graphemes(flags).count(), 2);
     assert_eq!(grapheme::next_boundary(flags, 0), 8);
 
-    let picture = ui.render(480, 170, 1.0); // or `ui.render_to_png(path, 480, 170, 1.0)`
+    let picture = ui.render(480, 170, 1.0); // or `ui.render_to_image(path, &renderfi::ImageOptions::new(480, 170))`
     assert_eq!(picture.width(), 480);
     // What was found. The list is read on first use and kept in a cache file.
     if let Some(index) = ui.fonts().system_index() {
@@ -999,7 +1167,7 @@ pub fn fonts_and_emoji() {
 }
 ```
 
-Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter), `@font-face`, variable font axes. On Windows and macOS only the font folders are scanned.
+Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter). On Windows and macOS only the font folders are scanned.
 
 ### Right to left
 
@@ -1202,13 +1370,16 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 .glow-line { mix-blend-mode: screen }
 ```
 
-**`mask-image`** hides parts of a node. The picture is stretched over the node's border box. Where the picture is transparent the node is hidden, where it is opaque the node shows. Only the alpha of the colours counts.
+**`mask-image`** hides parts of a node. By default a gradient fills the node's border box and a picture has its own size, repeated. Where the picture is transparent the node is hidden, where it is opaque the node shows. Only the alpha of the colours counts. `mask-size`, `mask-position` and `mask-repeat` place it like the `background-` properties do; `mask-size` and `mask-position` animate.
 
 - `linear-gradient([angle | to side,] color [place], color [place], ...)`. Without a direction the line runs from top to bottom. `to right`, `to bottom left` and angles such as `45deg` work as in CSS.
 - `radial-gradient([circle | ellipse] [at x y,] color [place], ...)`. The gradient runs from the centre to the farthest corner.
+- `conic-gradient(...)`, and the `repeating-` forms of all three.
 - `url(name)`. An image of the app, by the name an `image` node uses as `src`.
 
 ```css
+.sweep { mask-image: linear-gradient(90deg, #00000066 30%, black 50%, #00000066 70%); mask-size: 200% 100%; animation: sweep 2s linear infinite }
+@keyframes sweep { from { mask-position: 100% 0 } to { mask-position: -100% 0 } }
 .fade-out { mask-image: linear-gradient(to bottom, #000000 70%, transparent) }
 .fade-sides { mask-image: linear-gradient(to right, transparent, #000000 15%, #000000 85%, transparent) }
 .spot { mask-image: radial-gradient(circle at 50% 50%, #000000 40%, transparent 70%) }
@@ -1245,15 +1416,15 @@ Things to know:
 - Text inside a layer is drawn gray, not with LCD smoothing.
 - `filter`, `backdrop-filter` and `clip-path` animate. Filter lists blend function by function. A function that is missing in one list counts as one that changes nothing, so `filter: none` blends to `blur(8px)`. Lists with different functions at the same place switch at the end. Shapes of the same kind blend, polygons need the same number of points.
 - A node type with a property of its own that is called `filter` (the search text of `tree-view`, `property-grid` and `combo-box`) keeps that meaning. Put the CSS filter on a `box` around it.
-- Not supported: `mask-size`, `mask-position`, `mask-repeat`, several masks, `clip-path: path()` and `url()`, the blend modes `hue`, `saturation`, `color` and `luminosity`.
+- Not supported: several masks, `clip-path: path()` and `url()`, the blend modes `hue`, `saturation`, `color` and `luminosity`.
 
 ### Transitions
 
-`transition: property duration [easing] [delay]`, several separated by commas. The property can be `all`. Times are `ms` or `s`. Easings are `linear`, `ease` (default), `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(a, b, c, d)`, `steps(n)` (also `steps(n, start)`), `step-start` and `step-end`.
+`transition: property duration [easing] [delay]`, several separated by commas. The property can be `all`. Times are `ms` or `s`. Easings are `linear`, `ease` (default), `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(a, b, c, d)`, `linear(points)` (straight lines between points: `linear(0, 1.1 60%, 1)` overshoots; a point without a place is spread evenly between its neighbours, a point with two places holds its value between them), `steps(n)` (also `steps(n, start)`), `step-start` and `step-end`.
 
 The shorthand is split into `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay` and `transition-behavior`, so a rule can change one of them (`.slow { transition-duration: 1s }`) and the stronger rule wins per longhand. Each longhand is a comma list. There are as many transitions as `transition-property` has items; a shorter list repeats from its start (CSS does the same). `transition-behavior: allow-discrete` is taken, and changes nothing: a value that cannot move switches at the end anyway.
 
-Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mix-blend-mode`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
+Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
 
 How the new values blend:
 
@@ -1373,75 +1544,73 @@ A stylesheet that uses none of their longhands pays nothing for the split.
 ## What is not supported
 
 renderfi follows modern CSS. Legacy layout (tables, floats) is left out on purpose: Grid and Flex do that work.
-Each row says what you may write, what happens, and what to use.
+Each row says what you write, what happens, and what to use.
 
 **Layout**
 
-| you may write | what happens | use instead |
+| you write | what happens | use instead |
 |---|---|---|
-| `float`, `clear` | unknown property | flex or grid; an inline box in a `text` node for a picture in text |
-| `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid`; the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid; the data-grid widget for big tables |
-| `display: flow-root`, `list-item` | error | `display: block` with `overflow: hidden`; the `li` of the HTML preset |
-| `grid-template-areas`, `grid-area: name`, named lines, `subgrid` | unknown property / error | `grid-row` and `grid-column` (or their longhands) with line numbers |
-| `break-before`, `break-after`; a box with children that flows across columns | unknown property; only `text` nodes break across columns | one node per paragraph (see [columns](#columns)) |
-| `fit-content(200px)` | error | `max-width` with `width: fit-content` |
-| `writing-mode`, `inset-inline` that follows `direction` | unknown property; `inset-inline` is left then right | `left` and `right`; `margin-inline` and `padding-inline` do follow `direction` |
+| `float`, `clear` | unknown property | flex or grid or an inline box in a `text` node for a picture in text |
+| `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid` or the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid or the data-grid widget for big tables |
+| `display: flow-root`, `list-item`, `-webkit-box` | error | `display: block` with `overflow: hidden` or the `li` of the HTML preset or `line-clamp` needs no `-webkit-box` |
+| `subgrid`, `span name`, `masonry` | warning (the track list is not used) / `span 1` | give the tracks again or `span` with a number |
+| `break-before`, `break-after` or a box with children that flows across columns | unknown property or only `text` nodes break across columns | one node per paragraph (see [columns](#columns)) |
+| `writing-mode` | unknown property | `direction` or the logical properties (`margin-inline`, `padding-inline`, `inset-inline`) follow it |
 | `position: fixed` under a `filter` or `contain: paint` | placed against the window (a `transform` does hold it) | see [position and stacking](#position-and-stacking) |
 | `z-index` on a positioned node with `auto` | stays in tree order | `z-index: 0` lifts it |
 
 **Selectors and at-rules**
 
-| you may write | what happens | use instead |
+| you write | what happens | use instead |
 |---|---|---|
-| `::marker`, `::first-line`, `::first-letter`, `::placeholder`, `::selection` | the rule is skipped with an error | `::before`, `::after`, `::part(name)`; a real child |
-| `:lang()`, `:dir()`, `:visited`, `:target`, `:link` | the rule is skipped with an error | a class or an attribute selector |
-| nested rules (`.a { .b { } }`, `&`) | error | write the full selector |
-| `content: counter(n)`, `counters()`, `url()`, `open-quote` | no generated node | `attr()` and strings; `ol` markers of the HTML preset |
-| `@font-face`, `@namespace`, `@page`, `@scope` | the rule is skipped with an error | `ui.add_font` and system fonts (see [fonts](#fonts-emoji-and-other-scripts)) |
-| `@media` with `prefers-color-scheme`, `orientation`, `not`, `or`, comma lists | the block is skipped with an error | size queries; a theme stylesheet picked by the app |
-| `@container` style queries, `cqw`, `cqh`, `@container` inside `@container` | the block is skipped with an error / error | size queries on one container |
+| `::first-line`, `::first-letter`, `::backdrop` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::marker`, `::placeholder`, `::selection`, `::part(name)` or a real child |
+| `::selection { color }` | read and kept or selected text keeps its color | `background-color` in `::selection` works |
+| `:visited` | never matches | a class |
+| `content: counter(n)`, `counters()`, `url()`, `open-quote` | no generated node | `attr()` and strings or `ol` markers of the HTML preset |
+| `@namespace`, `@page`, `@charset` | the rule is skipped with an error | leave them out |
+| `@scope (a) to (b)` | the lower limit is left out, with an error | `@scope (a)` alone, or nesting |
+| `@font-face` with WOFF2 | a warning or the next `src` is tried | a `.ttf`, `.otf` or `.woff` file |
+| `@media (resolution)`, `device-width` | the block is skipped with an error | size queries or pictures follow the scale by themselves |
+| `@container` style queries, `@container` inside `@container` | the block is skipped with an error | size queries on one container |
 
 **Paint, text and motion**
 
-| you may write | what happens | use instead |
+| you write | what happens | use instead |
 |---|---|---|
-| `border-radius: 50%` | error | a number in px: `999` makes a pill |
-| `border-style: double`, `border-image` | error / unknown | `solid`, `dashed`, `dotted` |
-| `conic-gradient(...)` | error | `linear-gradient`, `radial-gradient` |
-| `mask`, `background-clip`, `background-attachment` | unknown property | `mask-image`; the others are not supported |
-| `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
-| `line-clamp`, `hyphens`, `word-spacing`, `text-align: justify`, `font-feature-settings` | unknown property / error | not supported |
-| `user-select` with no value set | plain text is not selectable (browsers: it is; the HTML preset sets `text` on the root) | `user-select: text` on the root |
+| `border-image` | unknown property | `border-style`, a background picture |
+| `mask` (the shorthand), `mask-mode`, `mask-composite`, several mask layers | unknown property / error | `mask-image`, `mask-size`, `mask-position`, `mask-repeat` |
+| `background-attachment` | unknown property | not supported |
+| `clip-path: path()` | error | `polygon()`, `circle()`, `ellipse()`, `inset()` |
+| `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed, or an `@font-face` names it | `ui.enable_system_fonts()` or `@font-face`, and end the list with `sans` or `mono` |
+| `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum` | read, no effect | not supported |
+| `hyphens: auto` | works like `manual` (soft hyphens only) | put `&shy;` in long words |
+| variable CFF fonts (CFF2) | their default instance is drawn | TrueType variable fonts |
+| `user-select` with no value set | plain text is not selectable (browsers: it is or the HTML preset sets `text` on the root) | `user-select: text` on the root |
 | `em` in a keyframe of a node whose `font-size` the keyframes change | measured with the font size without the keyframes | px, or move the font size on a parent |
 
 Properties and values that are not supported give warnings:
 
 ```css bad
-.card { border-image: none; float: left; display: table; grid-template-areas: "a b"; width: fit-content(200px) }
+.card { border-image: none; float: left; display: table; grid-template-columns: subgrid }
 ```
 
 ```text
 CSS: unknown property 'border-image'
 CSS: unknown property 'float'
 CSS: display: table: expected a enum value, got string
-CSS: unknown property 'grid-template-areas'
-CSS: width: fit-content(200px): expected a length value, got string
+grid-template-columns: subgrid is not supported; give the tracks again (the same sizes as the parent's)
 ```
 
 Selectors and at-rules that are not supported are errors when the sheet is parsed:
 
 ```css bad
-.card::marker { color: red }
-.card:lang(en) { color: red }
-.card { .title { color: red } }
-@font-face { font-family: x }
-@media (prefers-color-scheme: dark) { .card { color: white } }
+.card::first-letter { color: red }
+@namespace svg url(http://www.w3.org/2000/svg);
+@media (min-resolution: 2dppx) { .card { color: white } }
 ```
 
 ```text
-1:6: the pseudo-element '::marker' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped
-2:6: the pseudo-class ':lang()' is not supported; supported: :hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :loading, :broken, :host; the rule was skipped
-3:9: expected a property name, found '.'
-4:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property; it is not supported yet
-5:8: unsupported media feature '(prefers-color-scheme)'; supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (prefers-reduced-motion: reduce|no-preference), (window-material: none|blur|mica|acrylic|vibrancy|any) joined with 'and'; the @media block was skipped
+1:6: the pseudo-element '::first-letter' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name); the rule was skipped
+2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope; renderfi has no XML namespaces: leave it out
+3:8: unsupported media feature '(min-resolution)': pictures follow the scale by themselves (image-set and svg); supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
 ```

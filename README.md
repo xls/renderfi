@@ -148,7 +148,7 @@ markup that is not trusted.
 | Inspection protocol | JSON over a local socket; read the UI as text, click, type, wait, change styles, take screenshots |
 | `rf-inspect` | the command-line client of the protocol, for scripts, tests and AI agents |
 | Test kit | `rf-testkit`: query by role, text or selector, click and type, golden pictures, without a window |
-| Headless rendering | `Ui::render_to_png` and `Ui::dump_tree`: a picture and the layout as text, with no window and no GPU |
+| Headless rendering | `Ui::render_to_image` and `Ui::dump_tree`: a picture and the layout as text, with no window and no GPU |
 
 The tools are off in release builds unless the app turns them on, and a
 build without the `tools` feature has none of their code.
@@ -211,7 +211,7 @@ pub fn hello_png(path: &Path) -> std::io::Result<()> {
         panic!("the markup has errors");
     });
     ui.set_root(root).unwrap();
-    ui.render_to_png(path, 480, 170, 1.0)?; // logical size, scale
+    ui.render_to_image(path, &renderfi::ImageOptions::new(480, 170))?; // logical size; the format comes from the extension
     println!("{}", ui.dump_tree()); // the layout as text
     for warning in ui.take_warnings() {
         eprintln!("warning: {warning}"); // bad CSS values and the like

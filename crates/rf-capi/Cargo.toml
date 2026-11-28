@@ -19,7 +19,7 @@ default = [
     "cpu-renderer", "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
     "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images",
 ]
-# The CPU renderer (fatmap): rfRenderToPng, RF_RENDERER_PREFERENCE_CPU, the
+# The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
 cpu-renderer = ["rf-app/cpu-renderer"]
 # rf-widgets: rfEnableWidgets and every widget group but the code editor.

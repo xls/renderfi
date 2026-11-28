@@ -199,7 +199,7 @@ pub fn write_test_png(path: &Path) {
             pixels[(y * stride + x) as usize] = 0xFF00_0000 | (r << 16) | (g << 8) | 160;
         }
     }
-    surface.write_png(path).unwrap();
+    surface.save(path).unwrap();
 }
 
 /// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, GIF, WebP, TIFF, BMP, ICO,
@@ -231,7 +231,7 @@ pub fn viewer_action(ui: &mut Ui, a: &Action) {
 | `ui.load_image_async(name, bytes)`, `ui.load_image_file_async(name, path)` | decode on up to 4 worker threads. The image appears at the first `update` after the decode |
 | `ui.images_loading()` | how many async loads are not shown yet |
 | `ui.set_image_loaded_callback(f)` | `f` runs on a worker when a decode ends: wake the event loop (`rf_platform::Waker`) |
-| `ui.decoders()`, `ui.decoders_mut()` | the registry of decoders |
+| `ui.image_codecs()`, `ui.image_codecs_mut()` | the registry of image decoders and encoders |
 
 - On failure the image stays as it was, the error is returned (and reported as a warning). A bad file never panics: sizes are limited (65535 per side) and checked against the file size.
 - The latest `load_image*`, `set_image` or `remove_image` of a name wins over an older async load.
@@ -256,7 +256,7 @@ GIF, APNG and animated WebP files play by themselves: load them like any image.
 - Small animations (up to 64 MB of pixels) keep all frames after the first pass; bigger ones decode as they play.
 - The loop count of the file is kept; after the last pass the last frame stays. `ui.animation_frame(name)` gives the frame on screen and the frame count. `set_image` or `remove_image` stops the animation.
 
-A viewer that loads a real file (the recipe first writes a PNG with `Surface::write_png`, so it needs no fixture):
+A viewer that loads a real file (the recipe first writes a PNG with `Surface::save`, so it needs no fixture):
 
 ```rust
 // from: crates/renderfi/examples/guide_draw.rs#image
@@ -288,7 +288,7 @@ pub fn write_test_png(path: &Path) {
             pixels[(y * stride + x) as usize] = 0xFF00_0000 | (r << 16) | (g << 8) | 160;
         }
     }
-    surface.write_png(path).unwrap();
+    surface.save(path).unwrap();
 }
 
 /// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, GIF, WebP, TIFF, BMP, ICO,
@@ -351,7 +351,7 @@ impl DecoderProvider for RfpxDecoder {
 
 /// Decoders are tried in order: put yours before the built-in ones to replace a format.
 pub fn add_rfpx(ui: &mut Ui) {
-    ui.decoders_mut().add_decoder_first(Arc::new(RfpxDecoder));
+    ui.image_codecs_mut().add_decoder_first(Arc::new(RfpxDecoder));
 }
 ```
 

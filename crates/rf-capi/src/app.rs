@@ -845,8 +845,7 @@ fn pump(a: &CApp, limit: Option<Duration>) {
         st.events.push_back(AppEvent { appearance: look, ..AppEvent::new(RF_APP_EVENT_APPEARANCE_CHANGED, std::ptr::null_mut()) });
         for w in &st.windows {
             if let Some(aw) = unsafe { (**w).win.as_mut() } {
-                aw.ui.ui_mut().set_reduced_motion(look.reduced_motion);
-                aw.ui.ui_mut().set_jump_to_click(look.scroll_jump);
+                rf_app::apply_appearance(aw.ui.ui_mut(), &look);
             }
         }
     }

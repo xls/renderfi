@@ -80,7 +80,7 @@ class BarChart(rf.NativeWidget):
 
 
 def main():
-    info = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_HEADER_VERSION, 1, 1)
+    info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, workerThreads=1, loadDefaultFonts=1)
     ctx = rf.RfContext()
     assert lib.rfCreateContext(ctypes.byref(info), ctypes.byref(ctx)) == rf.RF_SUCCESS
 
@@ -133,10 +133,10 @@ def main():
     assert 'button "Fri" value="12"' in tree, tree
 
     os.makedirs(os.path.join(root_dir, "out"), exist_ok=True)
-    out = os.path.join(root_dir, "out", "widget_python.png").encode()
-    png = rf.RfRenderToPngInfo(rf.RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, None, ctypes.cast(ctypes.c_char_p(out), ctypes.POINTER(ctypes.c_char)), len(out), 480, 280, 1.0)
-    assert lib.rfRenderToPng(ctx, ctypes.byref(png)) == rf.RF_SUCCESS
-    print("python widget: selected", actions[0][1], "- wrote", out.decode())
+    out = os.path.join(root_dir, "out", "widget_python.png")
+    image = rf.RfRenderToImageInfo(path=out, width=480, height=280)
+    assert lib.rfRenderToImage(ctx, ctypes.byref(image), None, None) == rf.RF_SUCCESS
+    print("python widget: selected", actions[0][1], "- wrote", out)
     lib.rfDestroyContext(ctx)
 
 

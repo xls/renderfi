@@ -47,8 +47,8 @@ int main(int argc, char** argv) {
     printf("%u files pending\n", pending);
 
     const char* out = "out/assets_c.png";
-    RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, out, strlen(out), 480, 160, 1.0f };
-    CHECK(rfRenderToPng(ctx, &ri));
+    RfRenderToImageInfo ri = { .sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO, .path = out, .pathLength = strlen(out), .width = 480, .height = 160 };
+    CHECK(rfRenderToImage(ctx, &ri, NULL, NULL));
     printf("wrote %s\n", out);
     rfDestroyContext(ctx);
     return 0;

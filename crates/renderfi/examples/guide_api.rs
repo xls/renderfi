@@ -231,7 +231,7 @@ pub fn fonts_and_emoji() {
     assert_eq!(grapheme::graphemes(flags).count(), 2);
     assert_eq!(grapheme::next_boundary(flags, 0), 8);
 
-    let picture = ui.render(480, 170, 1.0); // or `ui.render_to_png(path, 480, 170, 1.0)`
+    let picture = ui.render(480, 170, 1.0); // or `ui.render_to_image(path, &renderfi::ImageOptions::new(480, 170))`
     assert_eq!(picture.width(), 480);
     // What was found. The list is read on first use and kept in a cache file.
     if let Some(index) = ui.fonts().system_index() {

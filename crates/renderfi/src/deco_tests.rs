@@ -337,7 +337,7 @@ fn font_weights_and_text_shadows() {
 
     // text-shadow is inherited; a shadow without a color has the text color
     let s = ui.layout(node(&ui, "s")).unwrap().style.text.shadows;
-    assert_eq!(s.0, [TextShadow { dx: 1.0, dy: 2.0, blur: 0.0, color: 0xFFFF_0000 }, TextShadow { dx: 0.0, dy: 0.0, blur: 4.0, color: 0xFF00_FF00 }]);
+    assert_eq!(s.list(), [TextShadow { dx: 1.0, dy: 2.0, blur: 0.0, color: 0xFFFF_0000 }, TextShadow { dx: 0.0, dy: 0.0, blur: 4.0, color: 0xFF00_FF00 }]);
     // drawn under the text: the blurred one (a layer) first, then the sharp one, then the text
     let list = ui.display_list().clone();
     let at = list.cmds.iter().position(|c| matches!(c, Cmd::PushLayer(l) if l.filter.is_some())).expect("the blurred shadow");
@@ -435,7 +435,7 @@ fn corners_sides_outline_weight_and_text_shadow_animate() {
     // font-weight goes through the numbers; text-shadow fades in where it is
     let (ui, _) = half_way("all", "font-weight: 300; text-shadow: none", "font-weight: 700; text-shadow: 0 2px 4px #000000");
     let text = ui.layout(node(&ui, "t")).unwrap().style.text;
-    assert_eq!((text.weight, text.shadows.0[0]), (500, TextShadow { dx: 0.0, dy: 2.0, blur: 4.0, color: 0x8000_0000 }));
+    assert_eq!((text.weight, text.shadows.list()[0]), (500, TextShadow { dx: 0.0, dy: 2.0, blur: 4.0, color: 0x8000_0000 }));
 }
 
 #[test]
@@ -488,4 +488,145 @@ fn keyframes_morph_a_square_into_a_pill() {
     ui.set_time(1.5);
     ui.update(400.0, 300.0);
     assert_eq!(ui.layout(b).unwrap().style.paint.radii(), [[20.0, 20.0]; 4]);
+}
+
+#[test]
+fn radius_percentages() {
+    // a circle for a square, an ellipse for the 200 x 100 box
+    let mut ui = boxed("background-color: #ff0000; border-radius: 50%");
+    assert_eq!(styled(&ui.display_list().flatten())[0].radii, Radii([[100.0, 50.0]; 4]));
+    no_warnings(&mut ui);
+    let mut ui = boxed("background-color: #ff0000; border-radius: 10% / 20px; border-top-left-radius: 25% 50%");
+    assert_eq!(styled(&ui.display_list().flatten())[0].radii, Radii([[50.0, 50.0], [20.0, 20.0], [20.0, 20.0], [20.0, 20.0]]));
+    no_warnings(&mut ui);
+}
+
+/// The filled boxes of a list: plain rectangles and styled boxes with a fill.
+fn fills(list: &DisplayList) -> Vec<rf_render::Rect> {
+    list.cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Rect { rect, fill, .. } if !matches!(fill, Fill::Solid(0)) => Some(*rect),
+            Cmd::StyledBox(b) if !matches!(b.fill, BoxFill::None) => Some(b.rect),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The rings of a list: (box, top width, top color) of plain borders and styled boxes with a border.
+fn rings(list: &DisplayList) -> Vec<(rf_render::Rect, f32, u32, u32)> {
+    list.cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Border { rect, width, color, .. } if *width > 0.0 => Some((*rect, *width, *color, *color)),
+            Cmd::StyledBox(b) if b.border.iter().any(|s| s.width > 0.0) => Some((b.rect, b.border[0].width, b.border[0].color, b.border[2].color)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn background_clip_and_origin() {
+    // the color only inside the padding box: the border shows what is behind
+    let mut ui = boxed("background-color: #ff0000; border: 10px solid #0000ff80; padding: 5px; background-clip: padding-box");
+    let f = fills(&ui.display_list().flatten());
+    assert_eq!((f[0].x, f[0].width), (10.0, 180.0));
+    no_warnings(&mut ui);
+    let mut ui = boxed("background: red content-box; border: 10px solid blue; padding: 5px");
+    let f = fills(&ui.display_list().flatten());
+    assert_eq!((f[0].x, f[0].width), (15.0, 170.0));
+    no_warnings(&mut ui);
+    let mut ui = boxed("background-color: red; background-clip: nowhere");
+    assert!(ui.take_warnings().iter().any(|w| w.contains("background-clip")));
+}
+
+#[test]
+fn background_clip_text_masks_with_the_glyphs() {
+    let mut ui = ui_with(
+        "#t { background-image: linear-gradient(red, blue); background-clip: text; color: transparent; width: 200 }",
+        r#"<box style="width: 400; height: 300"><text id="t">Hello</text></box>"#,
+    );
+    no_warnings(&mut ui);
+    let list = ui.display_list().flatten();
+    let layer = list.cmds.iter().find_map(|c| if let Cmd::PushLayer(l) = c { Some(l) } else { None }).expect("a layer with the text as its mask");
+    let mask = layer.mask.as_ref().unwrap().flatten();
+    assert!(mask.cmds.iter().any(|c| matches!(c, Cmd::Glyphs { color, .. } if color >> 24 == 0xFF)));
+}
+
+#[test]
+fn double_groove_and_inset_borders() {
+    let mut ui = boxed("border: 9px double #ff0000");
+    let r = rings(&ui.display_list().flatten());
+    assert_eq!(r.len(), 2, "two rings");
+    assert_eq!((r[0].1, r[1].1, r[1].0.x), (3.0, 3.0, 6.0));
+    no_warnings(&mut ui);
+    let mut ui = boxed("border: 4px inset #808080");
+    let r = rings(&ui.display_list().flatten());
+    assert!(r[0].2 != r[0].3, "top and bottom are shaded apart");
+    let mut ui = boxed("border: 4px groove #808080");
+    assert_eq!(rings(&ui.display_list().flatten()).len(), 2);
+    let ui = boxed("border: 4px hidden red; border-top-style: ridge");
+    assert_eq!(ui.layout(node(&ui, "b")).unwrap().style.paint.border_sides()[1].2, Line::None);
+}
+
+#[test]
+fn conic_gradients_are_pictures() {
+    let mut ui = boxed("background-image: conic-gradient(from 90deg at 50% 50%, red, blue 180deg, red); border-radius: 50%");
+    no_warnings(&mut ui);
+    let list = ui.display_list().flatten();
+    let image = list.cmds.iter().find_map(|c| if let Cmd::Image { image, .. } = c { Some(image.clone()) } else { None }).expect("a picture");
+    // at the top (0deg is 270 from the start): between red at 0 and blue at 180
+    let (w, h) = (image.width, image.height);
+    assert_eq!((w, h), (400, 200));
+    let right = image.pixels[(h / 2 * w + w - 2) as usize];
+    assert_eq!(right, 0xFFFF_0000, "the start (90deg) is red");
+    let left = image.pixels[(h / 2 * w + 1) as usize];
+    assert_eq!(left >> 24, 0xFF);
+    assert!((left & 0xFF) > 0xF0 && (left >> 16 & 0xFF) < 0x10, "half way round is blue: {left:08x}");
+    let mut ui = boxed("background: repeating-conic-gradient(#000 0 25%, #fff 0 50%)");
+    no_warnings(&mut ui);
+}
+
+#[test]
+fn any_number_of_text_shadows() {
+    let mut ui = ui_with("#t { text-shadow: 1px 1px red, 2px 2px green, 3px 3px blue, 4px 4px #ff00ff }", r#"<box><text id="t">Hi</text></box>"#);
+    no_warnings(&mut ui);
+    let shadows = ui.layout(node(&ui, "t")).unwrap().style.text.shadows.visible();
+    assert_eq!(shadows.len(), 4);
+    assert_eq!(shadows[3].dx, 4.0);
+    let colors: Vec<u32> = ui.display_list().cmds.iter().filter_map(|c| if let Cmd::Glyphs { color, .. } = c { Some(*color) } else { None }).collect();
+    assert_eq!(colors.len(), 5, "four shadows and the text");
+    assert_eq!(colors[0], 0xFFFF_00FF, "the last shadow is at the bottom");
+}
+
+#[test]
+fn mask_size_position_and_repeat() {
+    let mut ui = boxed("background-color: red; mask-image: linear-gradient(90deg, black, transparent); mask-size: 50% 100%; mask-position: 100% 0; mask-repeat: no-repeat");
+    no_warnings(&mut ui);
+    let list = ui.display_list().flatten();
+    let layer = list.cmds.iter().find_map(|c| if let Cmd::PushLayer(l) = c { Some(l) } else { None }).expect("a masked layer");
+    let mask = layer.mask.as_ref().unwrap().flatten();
+    let paths: Vec<_> = mask.cmds.iter().filter(|c| matches!(c, Cmd::Path { .. })).collect();
+    assert_eq!(paths.len(), 1, "one tile, not repeated");
+    let mut ui = boxed("background-color: red; mask-image: linear-gradient(90deg, black, transparent); mask-size: 50px 100px");
+    no_warnings(&mut ui);
+    let list = ui.display_list().flatten();
+    let layer = list.cmds.iter().find_map(|c| if let Cmd::PushLayer(l) = c { Some(l) } else { None }).unwrap();
+    assert_eq!(layer.mask.as_ref().unwrap().flatten().cmds.iter().filter(|c| matches!(c, Cmd::Path { .. })).count(), 4, "repeated across the 200px");
+}
+
+#[test]
+fn mask_position_animates() {
+    let css = "#b { background-color: red; mask-image: linear-gradient(90deg, black, transparent); mask-size: 200% 100%; animation: sweep 2s linear infinite } @keyframes sweep { from { mask-position: 100% 0 } to { mask-position: -100% 0 } }";
+    let mut ui = ui_with(css, r#"<box style="width: 400; height: 300"><box id="b" style="width: 200; height: 100"/></box>"#);
+    let mask = |ui: &mut Ui| {
+        let list = ui.display_list().flatten();
+        let layer = list.cmds.iter().find_map(|c| if let Cmd::PushLayer(l) = c { Some(l) } else { None }).expect("a masked layer");
+        format!("{:?}", layer.mask.as_ref().unwrap().flatten().cmds)
+    };
+    let a = mask(&mut ui);
+    ui.set_time(0.5);
+    ui.update(400.0, 300.0);
+    let b = mask(&mut ui);
+    assert_ne!(a, b, "the mask moves");
 }

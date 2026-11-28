@@ -78,7 +78,7 @@ fn open(theme: &str) -> Harness {
 fn save(h: &mut Harness, name: &str) {
     h.advance(1.0); // past the fade-in of popups
     let path = format!("out/{name}.png");
-    h.ui.render_to_png(path.as_ref(), W as u32, H as u32, 1.0).unwrap();
+    h.ui.render_to_image(&path, &renderfi::ImageOptions::new(W as u32, H as u32)).unwrap();
     for warning in h.ui.take_warnings() {
         eprintln!("{name}: {warning}");
     }

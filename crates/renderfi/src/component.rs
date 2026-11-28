@@ -193,6 +193,15 @@ fn valid_name(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// A component name: a name, or a package name and a name joined by one
+/// `:` (`mylib:card`), so that the types of two packages do not collide.
+fn valid_type_name(s: &str) -> bool {
+    match s.split_once(':') {
+        Some((package, name)) => valid_name(package) && valid_name(name),
+        None => valid_name(s),
+    }
+}
+
 /// `{name}` pieces of `s`, where `name` is one of `props`. None when `s`
 /// uses no prop (then it is plain text).
 fn pieces(s: &str, props: &[PropSpec]) -> Option<Vec<Piece>> {
@@ -608,8 +617,8 @@ impl Ui {
                 (n, None) => defaults.push((n.to_string(), Value::Bool(true))),
             }
         }
-        if !valid_name(&name) {
-            errors.push(diag(pos, format!("<component> needs name=\"...\" (lowercase letters, digits and '-'), found '{name}'")));
+        if !valid_type_name(&name) {
+            errors.push(diag(pos, format!("<component> needs name=\"...\" (lowercase letters, digits and '-'; a package name and ':' may come first, like mylib:card), found '{name}'")));
         }
         let mut spec = Spec { idx: c, name, base, doc: doc_text, props, actions, defaults, slots: Vec::new(), bindings: Vec::new(), sheets: Vec::new() };
         spec.sheets = doc.scoped.iter().filter(|&&(_, owner)| owner == c).map(|&(s, _)| s).collect();
