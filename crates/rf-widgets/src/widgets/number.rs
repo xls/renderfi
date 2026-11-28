@@ -17,8 +17,9 @@
 //!
 //! Parts: `number-arrow.dec`, `number-label` (the `text`), `number-value`,
 //! `number-arrow.inc`, and `number-editor` (an input, shown while typing).
-//! The arrows lie over the ends of the field, so the number gets the whole
-//! width; the default look shows them only on hover.
+//! The arrows have a room of their own at the ends, so no text ever lies
+//! under them; the default look shows them only on hover, and hides them
+//! while typing (the text field then gets the whole width).
 //! The field has the class `editing` while typing.
 
 use super::{Names, Widgets, parts};
@@ -95,12 +96,10 @@ pub(crate) fn parse(text: &str, unit: &str) -> Option<f64> {
 pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     if !parts::built(ui, field, n.number_arrow) {
         let dec = parts::add(ui, field, DEC, "number-arrow", "dec")?;
-        ui.set(dec, atoms::LEFT, 0.0)?;
         parts::icon(ui, dec, 0, "rf-left", "")?;
         parts::add(ui, field, LABEL, "number-label", "")?;
         parts::add(ui, field, VALUE, "number-value", "")?;
         let inc = parts::add(ui, field, INC, "number-arrow", "inc")?;
-        ui.set(inc, atoms::RIGHT, 0.0)?;
         parts::icon(ui, inc, 0, "rf-right", "")?;
         parts::add(ui, field, EDITOR, "number-editor", "")?;
     }

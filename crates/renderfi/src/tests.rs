@@ -2226,6 +2226,42 @@ fn unsupported_transforms_warn() {
     assert!(transforms(&mut ui).len() == 1, "only .c, with the default origin");
 }
 
+// ---- input -----------------------------------------------------------------
+
+/// An input's own width does not come from its text (CSS: it scrolls), so
+/// two fields that share a row keep their widths while one types, and an
+/// empty field, a short one and a long one are equally wide.
+#[test]
+fn an_input_is_as_wide_as_ten_em_whatever_its_text() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start; gap: 4").unwrap();
+    let field = |ui: &mut Ui, text: &str| {
+        let n = ui.add(Some(root), "input", "font-size: 12").unwrap();
+        ui.set(n, "text", text).unwrap();
+        n
+    };
+    let empty = field(&mut ui, "");
+    let short = field(&mut ui, "Lamp");
+    let long = field(&mut ui, "a much longer text than ten em can show at once");
+    let row = ui.add(Some(root), "box", "flex-direction: row; width: 400; gap: 8").unwrap();
+    let left = ui.add(Some(row), "input", "font-size: 12; flex-grow: 1").unwrap();
+    let right = ui.add(Some(row), "input", "font-size: 12; flex-grow: 1").unwrap();
+    ui.set(left, "text", "Lamp").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 300.0);
+    let width = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().rect.width;
+    assert_eq!([width(&ui, empty), width(&ui, short), width(&ui, long)], [120.0; 3]);
+    assert_eq!((width(&ui, left), width(&ui, right)), (196.0, 196.0));
+    // typing does not move the other field
+    ui.set(left, "text", "Lamp with a long name").unwrap();
+    ui.update(600.0, 300.0);
+    assert_eq!((width(&ui, left), width(&ui, right)), (196.0, 196.0));
+    // a width of its own still wins
+    ui.set(short, "width", 50.0).unwrap();
+    ui.update(600.0, 300.0);
+    assert_eq!(width(&ui, short), 50.0);
+}
+
 // ---- textarea --------------------------------------------------------------
 
 /// A focused textarea, 200 x 90 (six lines of 15 px), monospace 10 px.

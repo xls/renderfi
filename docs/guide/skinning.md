@@ -148,7 +148,20 @@ tree-row.open tree-twirl { icon: '<svg viewBox="0 0 14 14"><path d="M3.5 5 L10.5
 password-toggle:checked > svg { icon: none }
 ```
 
-A state can change the icon, as `tree-row.open` does above. The size of an icon is its CSS `width` and `height`, and its color is `color`. The icon parts are in the table of [Styling each widget](widgets.md#styling-each-widget).
+A state can change the icon, as `tree-row.open` does above. Its color is `color`. The icon parts are in the table of [Styling each widget](widgets.md#styling-each-widget).
+
+**Icon slots.** Every icon of a widget sits in a slot: a square box with the side `--icon-size`. The default is `1em`, the font size where the icon is. The picture is fitted into the slot and centered, whatever its own size, so an icon never makes a control larger and is never cut. A 2000 x 2000 SVG under a built-in icon name, or as an app's own icon in a button, shows as large as the slot.
+
+- Set `--icon-size` on `:root` for all icons, or on one widget or part: `select { --icon-size: 12 }`.
+- A few widgets set their own size, because their icons are larger than their text: `toolbar` and `tree-row` (16) and `toast` (18). A value on `:root` does not reach below them: set it on them.
+- An app's own `svg` in a `button`, a `menu-item`, a `segment`, a `crumb` or a `tab-button` is a slot too. A `width` and `height` of its own still win.
+- The painted widgets use the same size for their icons when `--icon-size` is a number of pixels: the sort and group arrows of the data grid and the fold arrows of the code editor (12 when it is not set).
+- The parts of a field never lie on each other. The icons and buttons of a field keep their size, and the text part gets narrower (`min-width: 0`) and ends with an ellipsis. The arrows of a `number-field` have their own room at the ends; they show on hover and hide while one types.
+
+```css
+:root { --icon-size: 14 }
+toolbar { --icon-size: 20 }
+```
 
 ### Metrics
 

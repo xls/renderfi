@@ -2,12 +2,24 @@
    fallback, so an app theme that sets --accent, --field, ... restyles it.
    Only positions and opacity animate, so a theme switch shows at once. */
 
+/* Icon slots. Every icon of a widget is a square box of --icon-size (by
+   default 1em: the font size where the icon is). The picture is fitted
+   inside it, so a large SVG never makes a control larger and is never cut.
+   A skin sets --icon-size on :root or on one widget. The widgets that set
+   their own below (toolbar, toast, tree rows) keep theirs: set it there. */
+.select-arrow, .popup-check, .popup-icon, .check-mark, number-arrow > svg, tree-twirl, tree-icon, tree-toggle, .tree-column-arrow,
+toolbar-overflow > svg, tab-scroll > svg, tab-button > svg, accordion-arrow, segment > svg, crumb-separator, search-icon,
+search-clear > svg, password-toggle > svg, .toast-icon, .prop-twirl, carousel-arrow svg, button > svg, dialog-button > svg,
+menu-item > svg, crumb > svg { width: var(--icon-size, 1em); height: var(--icon-size, 1em); flex-shrink: 0 }
+toolbar, tree-row { --icon-size: 16 }
+toast { --icon-size: 18 }
+
 /* select */
 select { height: 22; padding: 0 4 0 8; gap: 4; border-radius: 4; border-width: 1; border-color: var(--line, #3a3d44);
          background-color: var(--button, #383b42) }
 select:hover, select.open { background-color: var(--button-hover, #454953) }
 select:focus { border-color: var(--accent, #4a8cff) }
-.select-arrow { width: 14; height: 14; color: var(--muted, #9aa0aa) }
+.select-arrow { color: var(--muted, #9aa0aa) }
 
 /* popups: select lists, menus, color picker */
 popup { padding: 4; border-radius: 6; border-width: 1; border-color: var(--line, #3a3d44);
@@ -17,7 +29,6 @@ popup { padding: 4; border-radius: 6; border-width: 1; border-color: var(--line,
 popup-item { height: 22; padding: 0 10 0 6; gap: 6; border-radius: 4; flex-shrink: 0 }
 popup-item:hover, popup-item.highlight { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
 popup-item:disabled { opacity: 0.45 }
-.popup-check { width: 14; height: 14 }
 .popup-shortcut { margin: 0 0 0 24; color: var(--muted, #9aa0aa) }
 popup-item:hover .popup-shortcut, popup-item.highlight .popup-shortcut { color: var(--accent-fg, #ffffff) }
 popup-separator { height: 1; margin: 4 2; background-color: var(--line, #3a3d44) }
@@ -31,7 +42,7 @@ menu:hover, menu.open { background-color: var(--button-hover, #454953) }
 checkbox, toggle { gap: 6; height: 20 }
 check-box { border-radius: 3; border-width: 1; border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21);
             color: var(--accent-fg, #ffffff) }
-.check-mark { width: 12; height: 12; opacity: 0; transition: opacity 120ms ease-out }
+.check-mark { opacity: 0; transition: opacity 120ms ease-out }
 checkbox:hover check-box, toggle:hover toggle-track { border-color: var(--accent, #4a8cff) }
 checkbox:checked check-box { background-color: var(--accent, #4a8cff); border-color: var(--accent, #4a8cff) }
 checkbox:checked .check-mark { opacity: 1 }
@@ -61,10 +72,10 @@ number-field { height: 20; border-radius: 4; background-color: var(--field, #1b1
 number-field:hover { background-color: var(--button, #383b42) }
 number-field:focus, number-field.editing { border-color: var(--accent, #4a8cff) }
 number-arrow { border-radius: 3; color: var(--muted, #9aa0aa); background-color: var(--button, #383b42); opacity: 0 }
-number-arrow > svg { width: 12; height: 12 }
 number-field:hover number-arrow { opacity: 1 }
 number-arrow:hover { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
-number-label { padding: 0 0 0 6; color: var(--muted, #9aa0aa) }
+number-field.editing number-arrow { display: none }
+number-label { padding: 0 0 0 2; color: var(--muted, #9aa0aa) }
 number-editor { padding: 0 6; justify-content: center; overflow: hidden }
 
 /* color picker */
@@ -107,7 +118,6 @@ tree-cell { gap: 2 }
 tree-columns { padding: 0 4 0 2; gap: 2; background-color: var(--header, #2f3238); color: var(--muted, #9aa0aa) }
 tree-column { height: 100%; padding: 0 6 0 4; gap: 2 }
 tree-column:hover { color: var(--fg, #d8dbe0) }
-.tree-column-arrow { width: 12; height: 12; flex-shrink: 0 }
 tree-column-grip:hover { background-color: var(--accent, #4a8cff) }
 tree-drop-line { border-radius: 1; background-color: var(--accent, #4a8cff) }
 tree-rename { height: 18; padding: 0 4; justify-content: center; overflow: hidden; border-radius: 3; border-width: 1;
@@ -121,15 +131,12 @@ toolbar > button { height: 26; min-width: 26; padding: 0 6; gap: 4; justify-cont
 toolbar > button:hover { background-color: var(--button-hover, #454953) }
 toolbar > button:checked { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
 toolbar > button:focus { border-color: var(--accent, #4a8cff) }
-toolbar > button > svg { width: 16; height: 16 }
 toolbar-separator { width: 1; height: 18; margin: 0 3; align-self: center; background-color: var(--line, #3a3d44) }
 toolbar.vertical toolbar-separator { width: 18; height: 1; margin: 3 0 }
 toolbar-overflow { width: 22; height: 26; border-radius: 4; color: var(--muted, #9aa0aa) }
 toolbar-overflow:hover, toolbar-overflow.open, toolbar-overflow:focus { background-color: var(--button-hover, #454953); color: var(--fg, #d8dbe0) }
-toolbar-overflow > svg { width: 14; height: 14 }
 toolbar.vertical toolbar-overflow { width: 26; height: 22 }
 toolbar.vertical toolbar-overflow > svg { transform: rotate(90deg) }
-.popup-icon { width: 14; height: 14 }
 
 /* tabs: the strip, an indicator that slides to the active tab, scroll arrows */
 tab-strip { height: 30; background-color: var(--header, #2b2e34) }
@@ -146,14 +153,13 @@ tab-indicator { height: 2; border-radius: 1; background-color: var(--tab-indicat
 tab-scroll { width: 20; color: var(--muted, #9aa0aa) }
 tab-scroll:hover { color: var(--fg, #d8dbe0) }
 tab-scroll.off { opacity: 0.35 }
-tab-scroll > svg { width: 14; height: 14 }
 tab { padding: 10 }
 
 /* accordion: bodies slide open and shut (height animates to and from auto) */
 accordion { gap: 4 }
 accordion-header { height: 24; padding: 0 8; gap: 6; border-radius: 3; background-color: var(--header, #2b2e34); font-weight: bold }
 accordion-header:hover { background-color: var(--button, #383b42) }
-accordion-arrow { width: 12; height: 12; color: var(--muted, #9aa0aa); transition: transform 220ms ease-in-out }
+accordion-arrow { color: var(--muted, #9aa0aa); transition: transform 220ms ease-in-out }
 accordion-section.closed accordion-arrow { transform: rotate(-90deg) }
 accordion-body { padding: 6 8; gap: 4; transition: height 220ms ease-in-out, padding 220ms ease-in-out, opacity 180ms ease-out }
 accordion-section.closed accordion-body { padding: 0 8; opacity: 0 }
@@ -173,7 +179,6 @@ segmented { height: 26; padding: 2; border-radius: 6; border-width: 1; border-co
 segment { padding: 0 10; gap: 4; border-radius: 4; color: var(--muted, #9aa0aa); transition: color 150ms ease-out }
 segment:hover { color: var(--fg, #d8dbe0) }
 segment:checked { color: var(--accent-fg, #ffffff) }
-segment > svg { width: 14; height: 14 }
 segmented-thumb { top: 2; bottom: 2; border-radius: 4; background-color: var(--accent, #4a8cff);
                   transition: left 180ms ease-out, width 180ms ease-out }
 
@@ -191,7 +196,7 @@ crumb { padding: 2 6; border-radius: 4; color: var(--muted, #9aa0aa) }
 crumb:hover, crumb:focus { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
 crumb.current { color: var(--fg, #d8dbe0); font-weight: bold; cursor: default }
 crumb.current:hover { background-color: transparent }
-crumb-separator { width: 12; height: 12; color: var(--muted, #9aa0aa) }
+crumb-separator { color: var(--muted, #9aa0aa) }
 crumb-more { height: 20; padding: 0 6; border-radius: 4; color: var(--muted, #9aa0aa) }
 crumb-more:hover, crumb-more.open, crumb-more:focus { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
 
@@ -199,11 +204,9 @@ crumb-more:hover, crumb-more.open, crumb-more:focus { color: var(--fg, #d8dbe0);
 search-field, password-field { height: 24; padding: 0 3 0 6; gap: 4; border-radius: 4; border-width: 1; border-color: var(--line, #3a3d44);
                                background-color: var(--field, #1b1d21) }
 search-field.focused, password-field.focused { border-color: var(--accent, #4a8cff) }
-search-icon { width: 14; height: 14; color: var(--muted, #9aa0aa) }
+search-icon { color: var(--muted, #9aa0aa) }
 search-clear, password-toggle { width: 18; height: 18; border-radius: 3; color: var(--muted, #9aa0aa) }
 search-clear:hover, password-toggle:hover, password-toggle:focus { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
-search-clear > svg { width: 12; height: 12 }
-password-toggle > svg { width: 14; height: 14 }
 password-toggle:checked { color: var(--accent, #4a8cff) }
 /* dialogs: the backdrop fades, the dialog scales in */
 dialog-backdrop { background-color: var(--backdrop, rgba(0, 0, 0, 0.45)); animation: rf-backdrop-in 160ms ease-out }
@@ -242,7 +245,6 @@ toast { width: 320; padding: 8 8 8 12; gap: 10; border-radius: 6; border-width: 
 toast.closing { animation: rf-toast-out 160ms ease-in forwards }
 @keyframes rf-toast-in { from { opacity: 0; transform: translateX(48px) } to { opacity: 1; transform: translateX(0) } }
 @keyframes rf-toast-out { from { opacity: 1; transform: translateX(0) } to { opacity: 0; transform: translateX(48px) } }
-.toast-icon { width: 18; height: 18; flex-shrink: 0 }
 toast.info .toast-icon { color: var(--accent, #4a8cff) }
 toast.success .toast-icon { color: var(--ok, #3fb950) }
 toast.warning .toast-icon { color: var(--warn, #d29922) }
@@ -301,7 +303,7 @@ prop-search { height: 22; padding: 0 6; border-radius: 3; background-color: var(
 prop-search:hover, prop-search:focus { border-color: var(--accent, #4a8cff) }
 prop-category { height: 24; padding: 0 8 0 4; gap: 4; border-radius: 3; background-color: var(--header, #2f3238); font-weight: bold }
 prop-category:focus { background-color: var(--button-hover, #454953) }
-.prop-twirl { width: 14; height: 14; flex-shrink: 0; color: var(--muted, #9aa0aa); transition: transform 180ms ease-in-out }
+.prop-twirl { color: var(--muted, #9aa0aa); transition: transform 180ms ease-in-out }
 .closed > .prop-twirl { transform: rotate(-90deg) }
 /* categories and groups slide open and shut: height animates to and from auto */
 prop-body { padding: 4 6 4 8; gap: 4; transition: height 200ms ease-in-out, padding 200ms ease-in-out, opacity 160ms ease-out }
@@ -348,7 +350,8 @@ checkbox.grid-cell, toggle.grid-cell { justify-content: center }
 [dir=rtl] toggle-knob { left: 12 }
 [dir=rtl] toggle:checked toggle-knob { left: 0 }
 [dir=rtl] slider-fill, [dir=rtl] progress-fill { left: auto; right: 0 }
-[dir=rtl] number-label { padding: 0 6 0 0 }
+[dir=rtl] number-label { padding: 0 2 0 0 }
+[dir=rtl] number-arrow > svg { transform: scaleX(-1) }
 [dir=rtl] tree-row, [dir=rtl] tree-columns { padding: 0 2 0 4 }
 [dir=rtl] tree-icon { margin: 0 0 0 4 }
 [dir=rtl] tree-column { padding: 0 4 0 6 }
@@ -367,7 +370,6 @@ checkbox.grid-cell, toggle.grid-cell { justify-content: center }
 /* carousel: the arrows and the dots lie over the slides */
 carousel-arrow { width: 32; height: 32; border-radius: 16; align-items: center; justify-content: center; background-color: var(--carousel-arrow, rgba(20, 24, 32, 0.55)); color: var(--carousel-arrow-fg, #ffffff); cursor: pointer }
 carousel-arrow:hover { background-color: var(--carousel-arrow-hover, rgba(20, 24, 32, 0.8)) }
-carousel-arrow svg { width: 14; height: 14 }
 carousel-dots { gap: 6; padding: 4 6; border-radius: 9; align-items: center; background-color: var(--carousel-dots, rgba(20, 24, 32, 0.4)) }
 carousel-dot { width: 8; height: 8; border-radius: 4; background-color: var(--carousel-dot, rgba(255, 255, 255, 0.5)); cursor: pointer }
 carousel-dot.selected { background-color: var(--carousel-dot-selected, #ffffff) }

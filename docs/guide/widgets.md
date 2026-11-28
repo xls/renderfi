@@ -222,7 +222,7 @@ A number like in Blender. Drag left or right to change it (hold Shift for ten ti
 
 The number is written the active language's way: `1,25 m` when the language table has `locale.decimal = ,` (see [App kit](app-kit.md#numbers-and-dates)). Typed numbers can use a point or a comma.
 
-The field has the class `editing` while typing. Helpers: `number::value`, `number::set_value`, `number::format_number(v, precision, unit)` (English), `number::format_number_in(&ui.locale(), v, precision, unit)`.
+The arrows have a room of their own at the two ends, so the label and the number never lie under them. They show on hover and hide while typing. The field has the class `editing` while typing. Helpers: `number::value`, `number::set_value`, `number::format_number(v, precision, unit)` (English), `number::format_number_in(&ui.locale(), v, precision, unit)`.
 
 ## checkbox and toggle
 
@@ -1683,6 +1683,8 @@ The part names are a public interface: they do not change. A part has two spelli
 
 A `::part()` rule wins over a rule with the type name or the class, whatever their specificity, as for [components](components.md#scoped-style). In a `::part()` selector, a state is a state of the widget: `checkbox:checked::part(box)`. For a state of the part itself (`tree-row.open`), or of a node between the widget and the part, use the type name.
 
+**Icons and room.** Every icon part is a slot of `--icon-size` (`1em` by default): the picture is fitted into it, so a large SVG never makes a control larger. The fixed parts of a field (icons, arrows, buttons) keep their size, the text part gets narrower and ends with an ellipsis, and no two parts lie on each other. See [icon slots](skinning.md#icons).
+
 The tables below list the parts per widget. The columns are:
 
 - **parts**: the selectors;
@@ -1704,7 +1706,7 @@ The tables below list the parts per widget. The columns are:
 | `radio`, `radio-group` | `radio-group`, `radio`, `radio-circle`, `radio-dot`, `radio-label` | `:hover`, `:focus`, `:focus-visible`, `:checked`, `:disabled` | none (the dot is a box) | all CSS | nothing |
 | `segmented` | `segmented`, `segment`, `segmented-thumb` | `segment:hover`, `:checked`, `:focus-visible`, `:disabled` | your own `svg` children | all CSS. the thumb's `left` and `width` follow the chosen segment | the thumb is behind the segments |
 | `slider` | `slider`, `slider-track`, `slider-fill`, `slider-rail`, `slider-thumb` | `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled`, `.mixed` | none | all CSS. `slider-rail { right: <thumb width> }`. `--slider-halo`, `--slider-halo-active`, `--slider-thumb-hover`, `--slider-thumb-shadow` | horizontal only. fill and thumb are placed in percent |
-| `number-field` | `number-field`, `number-label`, `number-value`, `number-arrow` (`.dec`, `.inc`), `number-editor` | `:hover`, `:focus`, `:disabled`, `.editing` | `number-arrow.dec > svg` (`rf-left`), `number-arrow.inc > svg` (`rf-right`) | all CSS | the arrows lie over the ends of the field |
+| `number-field` | `number-field`, `number-label`, `number-value`, `number-arrow` (`.dec`, `.inc`), `number-editor` | `:hover`, `:focus`, `:disabled`, `.editing` | `number-arrow.dec > svg` (`rf-left`), `number-arrow.inc > svg` (`rf-right`) | all CSS | the arrows have their own room at the ends |
 | `color-picker` | `color-picker`, `color-swatch`. in the popup `.color-main`, `color-sv`, `color-hue`, `color-cursor` (`.sv`, `.hue`), `.color-bottom`, `.color-preview`, `color-hex` | `:hover`, `:focus-visible`, `.open`, `.mixed` | none | all CSS (sizes of `color-sv` and `color-hue` too). `--color-cursor`, `--color-cursor-shadow` | the colors of the square and the strip are the picked color |
 | `combo-box` | `combo-box`, `combo-input`, `combo-arrow`. the list is a `popup.combo-popup` | `:hover`, `.open`, `:disabled` | `combo-arrow` (`rf-down`) | all CSS | nothing |
 | `date-picker` | `date-picker`, `date-input`, `date-button`. in the popup `.calendar-header`, `calendar-nav` (`.prev`, `.next`), `.calendar-title`, `.calendar-grid`, `.calendar-weekday`, `.calendar-week`, `calendar-day`, `calendar-today` | `:hover`, `.open`. `calendar-day:hover`, `.today`, `.selected`, `.cursor`, `.outside`, `:disabled` | `date-button` (`rf-calendar`), `calendar-nav.prev` (`rf-left`), `calendar-nav.next` (`rf-right`) | all CSS | seven days per row |

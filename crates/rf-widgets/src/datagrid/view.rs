@@ -185,6 +185,9 @@ struct Skin {
     scrollbar: ScrollbarStyle,
     check_size: f32,
     check_radius: f32,
+    /// The box of the sort arrows and the group arrows: `--icon-size`
+    /// (the icon slots of the widgets), 12 when it is not set in px.
+    icon_size: f32,
     header_bold: bool,
     row_h: Option<f32>,
     header_h: Option<f32>,
@@ -231,6 +234,7 @@ impl Skin {
             },
             check_size: px_or(cx, "--grid-check-size", 14.0).max(4.0),
             check_radius: px_or(cx, "--grid-check-radius", 3.0).max(0.0),
+            icon_size: px_or(cx, "--icon-size", 12.0).clamp(4.0, 64.0),
             header_bold: bold(cx, "--grid-header-font-weight", true),
             row_h: px(cx, "--grid-row-height"),
             header_h: px(cx, "--grid-header-height"),
@@ -1799,7 +1803,7 @@ impl NativeWidget for DataGrid {
                         p.rect(band, if focused { c.selection.0 } else { c.selection.1 });
                     }
                     let twisty = if group.collapsed { &c.icons.group_closed } else { &c.icons.group_open };
-                    if !skin_icon(p, twisty, band.x + 12.0, y + row_h / 2.0, 12.0, c.muted) {
+                    if !skin_icon(p, twisty, band.x + 12.0, y + row_h / 2.0, c.icon_size, c.muted) {
                         triangle(p, band.x + 12.0, y + row_h / 2.0, 4.0, if group.collapsed { 2 } else { 1 }, c.muted);
                     }
                     let title_w = p.text_layout(&group.title, &bold, None).width();
@@ -1893,7 +1897,7 @@ impl NativeWidget for DataGrid {
                         if let Some((_, order)) = sorted {
                             let ax = if at_end { cell.x + 10.0 } else { cell.x + cell.width - 10.0 };
                             let up = order == SortOrder::Ascending;
-                            if !skin_icon(p, if up { &c.icons.sort_asc } else { &c.icons.sort_desc }, ax, y + band_h / 2.0, 12.0, c.accent) {
+                            if !skin_icon(p, if up { &c.icons.sort_asc } else { &c.icons.sort_desc }, ax, y + band_h / 2.0, c.icon_size, c.accent) {
                                 triangle(p, ax, y + band_h / 2.0, 3.5, if up { 0 } else { 1 }, c.accent);
                             }
                         }

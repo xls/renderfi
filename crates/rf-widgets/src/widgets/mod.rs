@@ -212,6 +212,13 @@ const ICONS: &[(&str, &str)] = &[
     ("rf-error", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path d="M5.8 5.8 L10.2 10.2 M10.2 5.8 L5.8 10.2"/></svg>"#),
 ];
 
+/// The names of the icons the widgets use (`rf-check`, `rf-down`, ...). An
+/// app can register its own picture under one of them with `ui.add_svg`
+/// after `register`: the widgets then show it, fitted into their icon slots.
+pub fn icon_names() -> impl Iterator<Item = &'static str> {
+    ICONS.iter().map(|(name, _)| *name)
+}
+
 /// Register the node types and icons of the basic widgets and of the
 /// groups on top of them (tree-view, property-grid, pickers). The crate's
 /// [`crate::register`] calls it.
@@ -323,11 +330,11 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
             validate(),
         ], label()), tip()))?;
     // the field itself is the spin button; the arrows repeat what the keys do
-    add_type(ctx, "number-arrow", "box", "An arrow at one end of a number-field, over the number (it takes no room). Made by the widget.",
-        &[("on-click", action::NUMBER_STEP), ("focusable", "false"), ("cursor", "pointer"), ("role", "none"), ("position", "absolute"), ("top", "0"), ("bottom", "0"), ("width", "14"), ("justify-content", "center"), ("align-items", "center")], vec![])?;
-    add_type(ctx, "number-label", "text", "The text of a number-field. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0")], vec![])?;
-    add_type(ctx, "number-value", "text", "The shown number. Made by the widget.",
-        &[("pointer-events", "none"), ("flex-grow", "1"), ("text-align", "center"), ("white-space", "nowrap")], vec![])?;
+    add_type(ctx, "number-arrow", "box", "An arrow at one end of a number-field, in a room of its own (the text never lies under it). Made by the widget.",
+        &[("on-click", action::NUMBER_STEP), ("focusable", "false"), ("cursor", "pointer"), ("role", "none"), ("flex-shrink", "0"), ("align-self", "stretch"), ("width", "14"), ("justify-content", "center"), ("align-items", "center")], vec![])?;
+    add_type(ctx, "number-label", "text", "The text of a number-field. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0"), ("white-space", "nowrap")], vec![])?;
+    add_type(ctx, "number-value", "text", "The shown number. It gets narrower before the arrows and the label do, and ends with an ellipsis. Made by the widget.",
+        &[("pointer-events", "none"), ("flex-grow", "1"), ("min-width", "0"), ("overflow", "hidden"), ("text-overflow", "ellipsis"), ("text-align", "center"), ("white-space", "nowrap")], vec![])?;
     add_type(ctx, "number-editor", "input", "The text field for typing a number. Made by the widget.", &[("on-submit", action::NUMBER_SUBMIT), ("display", "none"), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
 
     // color picker (the `pickers` feature)

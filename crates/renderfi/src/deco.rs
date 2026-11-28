@@ -241,8 +241,24 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, r: &Rect, inner: &Rect, ra
     dl.pop_clip_radii(layered);
 }
 
+/// The clip of a node's children (`overflow` not `visible`) for the border
+/// box `r`: the padding box with the inner radii, as in CSS. A clip at the
+/// border box would let the children paint over the border where it
+/// curves, so a dark child made the rounded corner look dark.
+pub(crate) fn child_clip(ps: &PaintStyle, r: &Rect) -> (Rect, Radii) {
+    let widths = ps.border_sides().map(|s| s.0);
+    if widths == [0.0; 4] {
+        return (*r, radii(ps));
+    }
+    (padding_box(ps, r), radii(ps).clamped(r.width, r.height).inset(widths))
+}
+
 /// True when the clip of the node's children is a layer (corners that
 /// differ) and not a plain rounded clip: see `DisplayList::push_clip_radii`.
 pub(crate) fn clip_is_layer(ps: &PaintStyle, rect: &Rect) -> bool {
-    ps.deco.is_some() && radii(ps).clamped(rect.width, rect.height).as_uniform().is_none()
+    if ps.deco.is_none() {
+        return false;
+    }
+    let (r, radii) = child_clip(ps, rect);
+    radii.clamped(r.width, r.height).as_uniform().is_none()
 }

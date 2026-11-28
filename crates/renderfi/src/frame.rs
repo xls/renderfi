@@ -2227,6 +2227,13 @@ impl L::LayoutTree for &Adapter<'_> {
             return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
         }
         let p = self.pieces(node);
+        if is_kind(self.ctx, node, self.types.input) {
+            // an input does not grow with its text either (it scrolls), as
+            // in CSS: 10 em wide whatever is typed, one line high. Else a
+            // field in a row grows and shrinks while one types in it.
+            let h = self.paragraph(&set, &p, ts, Widths::wrap(None)).height;
+            return Some(L::Size { width: known.width.unwrap_or((ts.font_size * 10.0).ceil()), height: known.height.unwrap_or(h.ceil()) });
+        }
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
@@ -4958,7 +4965,8 @@ impl FrameState {
                 let mut child_off = off;
                 if ps.clip {
                     // (corners that differ: a layer with the shape as its mask)
-                    let _layered = dl.push_clip_radii(r, &crate::deco::radii(ps));
+                    let (clip, radii) = crate::deco::child_clip(ps, &r);
+                    let _layered = dl.push_clip_radii(clip, &radii);
                     leave |= POP_CLIP;
                     if let Some(s) = scroll.get(&id) {
                         child_off = (off.0 + s.0, off.1 + s.1);

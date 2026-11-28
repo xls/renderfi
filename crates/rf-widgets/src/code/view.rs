@@ -103,6 +103,9 @@ struct Colors {
     /// Icons of the fold arrows (names or inline SVG). None: the built-in arrows.
     fold_open: Option<std::sync::Arc<str>>,
     fold_closed: Option<std::sync::Arc<str>>,
+    /// The largest box of a fold icon: `--icon-size` (the icon slots of
+    /// the widgets), 12 when it is not set in px.
+    icon_size: f32,
     bg: u32,
     fg: u32,
     gutter: u32,
@@ -150,6 +153,7 @@ fn colors(cx: &WidgetCx) -> Colors {
         popup_radius: px("--code-popup-radius", 4.0),
         fold_open: crate::skin::icon(cx, "--code-icon-fold-open"),
         fold_closed: crate::skin::icon(cx, "--code-icon-fold-closed"),
+        icon_size: crate::skin::px_or(cx, "--icon-size", 12.0).clamp(4.0, 64.0),
         bg: c("--code-bg"),
         fg: c("--code-fg"),
         gutter: c("--code-gutter"),
@@ -1487,7 +1491,7 @@ impl CodeEditor {
             };
             // the skin's icon, else the built-in arrow
             let icon = if folded { &col.fold_closed } else { &col.fold_open };
-            let side = self.m.fold.min(self.lh).min(12.0);
+            let side = self.m.fold.min(self.lh).min(col.icon_size);
             if !icon.as_ref().is_some_and(|src| p.svg(src, Rect::new((fx - side / 2.0).round(), (my - side / 2.0).round(), side, side), col.fold)) {
                 p.stroke(verbs, col.fold, 1.3);
             }
