@@ -118,9 +118,9 @@ fn goldens() {
     let mut app = TestApp::markup(FORM, (400.0, 200.0));
     let (golden_dir, out_dir) = (out().join("golden"), out().join("out"));
     std::fs::create_dir_all(&golden_dir).unwrap();
-    app.screenshot().write_png(&golden_dir.join("form.png")).unwrap();
-    app.screenshot_of(&css("checkbox")).write_png(&golden_dir.join("agree.png")).unwrap();
-    app.screenshot().write_png(&golden_dir.join("form-exact.png")).unwrap();
+    app.screenshot().save(&golden_dir.join("form.png")).unwrap();
+    app.screenshot_of(&css("checkbox")).save(&golden_dir.join("agree.png")).unwrap();
+    app.screenshot().save(&golden_dir.join("form-exact.png")).unwrap();
     std::fs::write(golden_dir.join("form-exact.txt"), app.ui.dump_tree()).unwrap();
     std::fs::write(golden_dir.join("form-exact.hash"), format!("{:016x}\n", app.screenshot().hash())).unwrap();
     // region: goldens

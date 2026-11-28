@@ -490,7 +490,7 @@ fn unfilter<const B: usize>(block: &mut [u8], stride: usize) -> Result<()> {
 }
 
 #[inline(always)]
-fn paeth(a: u8, b: u8, c: u8) -> u8 {
+pub(crate) fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let (ia, ib, ic) = (a as i16, b as i16, c as i16);
     let pa = (ib - ic).abs();
     let pb = (ia - ic).abs();

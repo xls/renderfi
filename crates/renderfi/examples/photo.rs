@@ -15,7 +15,7 @@ fn main() {
         std::process::exit(1);
     }
     let ms = t.elapsed().as_secs_f64() * 1000.0;
-    let meta = ui.decoders().probe(&renderfi::rf_image::Source::from_path(&path).expect("file was just read")).ok();
+    let meta = ui.image_codecs().probe(&renderfi::rf_image::Source::from_path(&path).expect("file was just read")).ok();
     let (w, h, format) = meta.map_or((0, 0, "?"), |m| (m.width, m.height, m.format));
     let name = std::path::Path::new(&path).file_name().map_or(path.clone(), |n| n.to_string_lossy().into_owned());
     let root = ui
@@ -30,7 +30,7 @@ fn main() {
         .expect("markup parses");
     ui.set_root(root).expect("root");
     std::fs::create_dir_all("out").ok();
-    ui.render_to_png("out/photo.png".as_ref(), 960, 720, 1.0).expect("write out/photo.png");
+    ui.render_to_image("out/photo.png", &renderfi::ImageOptions::new(960, 720)).expect("write out/photo.png");
     for w in ui.take_warnings() {
         eprintln!("warning: {w}");
     }

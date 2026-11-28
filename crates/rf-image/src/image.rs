@@ -216,3 +216,17 @@ impl From<std::io::Error> for Error {
         Error::Io(err)
     }
 }
+
+/// For callers that report I/O errors: `Unsupported` keeps its kind, a bad
+/// argument or size is `InvalidInput`, an I/O error stays itself.
+impl From<Error> for std::io::Error {
+    fn from(err: Error) -> std::io::Error {
+        use std::io::ErrorKind;
+        match err {
+            Error::Io(e) => e,
+            Error::Unsupported(_) => std::io::Error::new(ErrorKind::Unsupported, err.to_string()),
+            Error::Invalid(_) | Error::TooLarge { .. } | Error::Corrupt(_) => std::io::Error::new(ErrorKind::InvalidInput, err.to_string()),
+            Error::Cancelled => std::io::Error::new(ErrorKind::Interrupted, err.to_string()),
+        }
+    }
+}

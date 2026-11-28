@@ -71,6 +71,8 @@ pub(crate) struct FontInfo {
     pub has_color: bool,
     /// Weight, slant and pitch of the face.
     pub style: crate::system::face::Style,
+    /// The variation tables (`fvar`, `avar`, `gvar`, `HVAR`) of a variable font.
+    pub var: crate::var::VarTables,
 }
 
 const TAG_TTCF: [u8; 4] = *b"ttcf";
@@ -244,6 +246,7 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         color,
         has_color,
         style: crate::system::face::style(data, &dir),
+        var: if cff { crate::var::VarTables::default() } else { crate::var::parse(data, &dir) },
     })
 }
 

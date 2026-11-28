@@ -73,7 +73,8 @@ impl WebGpuRenderer {
         }
         self.targets.table.room_for(name).map_err(Error)?;
         let usage = js::TEXTURE_RENDER_ATTACHMENT | js::TEXTURE_BINDING | js::TEXTURE_COPY_SRC;
-        let texture = js::create(js::KIND_TEXTURE, &format!(r#"{{"size":[{width},{height}],"format":"{TARGET_FORMAT}","usage":{usage}}}"#));
+        let json = format!(r#"{{"size":[{width},{height}],"format":"{TARGET_FORMAT}","usage":{usage}}}"#);
+        let texture = js::create_sized(js::KIND_TEXTURE, &json, width as usize * height as usize * 4);
         let view = js::create(js::KIND_TEXTURE_VIEW, &format!(r#"{{"texture":{{"$":{texture}}}}}"#));
         let group = self.color_group(view);
         // frames that were given to the GPU keep the old texture until they are done

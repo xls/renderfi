@@ -5,10 +5,10 @@
 //! A node without decorations never comes here: `frame.rs` draws it with
 //! one `Rect` and one `Border`.
 
-use rf_core::deco::{BgLayer, BgSize, BoxDeco, Image as CssImage, Line};
-use rf_core::effects::MaskImage;
+use rf_core::deco::{BgBox, BgLayer, BgSize, BoxDeco, Image as CssImage, Line};
+use rf_core::effects::{Len, MaskImage};
 use rf_core::style::PaintStyle;
-use rf_render::{BorderSide, BorderStyle, BoxFill, BoxShadow, DisplayList, Image, Radii, Rect, Stops, StyledBox, with_opacity};
+use rf_render::{BorderSide, BorderStyle, BoxFill, BoxShadow, DisplayList, Image, Layer, Radii, Rect, Stops, StyledBox, with_opacity};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -19,21 +19,74 @@ const MAX_TILES: i64 = 1024;
 fn border_style(line: Line) -> BorderStyle {
     match line {
         Line::None => BorderStyle::None,
-        Line::Solid => BorderStyle::Solid,
         Line::Dashed => BorderStyle::Dashed,
         Line::Dotted => BorderStyle::Dotted,
+        Line::Solid | Line::Double | Line::Groove | Line::Ridge | Line::Inset | Line::Outset => BorderStyle::Solid,
     }
 }
 
-/// The corner radii of a node's border box.
-pub(crate) fn radii(ps: &PaintStyle) -> Radii {
-    Radii(ps.radii())
+/// A style the renderer has no line for: drawn as two solid rings, or
+/// with shaded sides.
+fn is_drawn_here(line: Line) -> bool {
+    matches!(line, Line::Double | Line::Groove | Line::Ridge | Line::Inset | Line::Outset)
+}
+
+/// `color` darker, for the shaded sides of `inset`, `outset`, `groove`
+/// and `ridge`.
+fn shade(color: u32) -> u32 {
+    let ch = |s: u32| ((((color >> s) & 0xFF) as f32 * 0.55).round() as u32) << s;
+    (color & 0xFF00_0000) | ch(16) | ch(8) | ch(0)
+}
+
+/// The border of the border box `r` with corners `radii`, with the
+/// styles the renderer lacks made of what it has: `double` is two rings
+/// of a third of the width; `inset` and `outset` shade two sides;
+/// `groove` and `ridge` are two rings of half the width, shaded the
+/// opposite ways.
+fn paint_border(dl: &mut DisplayList, ps: &PaintStyle, r: Rect, radii: Radii, op: f32) {
+    let sides = ps.border_sides();
+    if !sides.iter().any(|s| is_drawn_here(s.2)) {
+        let border = sides.map(|(width, color, line)| BorderSide { width, color: with_opacity(color, op), style: border_style(line) });
+        dl.styled_box(StyledBox { rect: r, radii, fill: BoxFill::None, border });
+        return;
+    }
+    let (mut outer, mut inner) = ([BorderSide::NONE; 4], [BorderSide::NONE; 4]);
+    for (i, &(w, color, line)) in sides.iter().enumerate() {
+        let solid = |width: f32, color: u32| BorderSide { width, color: with_opacity(color, op), style: BorderStyle::Solid };
+        // (top and left are the sides an inset box darkens)
+        let lit = i == 1 || i == 2;
+        let pressed = |c: u32, inset: bool| if inset != lit { shade(c) } else { c };
+        match line {
+            Line::Double => {
+                outer[i] = solid(w / 3.0, color);
+                inner[i] = solid(w / 3.0, color);
+            }
+            Line::Groove | Line::Ridge => {
+                outer[i] = solid(w / 2.0, pressed(color, line == Line::Groove));
+                inner[i] = solid(w / 2.0, pressed(color, line == Line::Ridge));
+            }
+            Line::Inset | Line::Outset => outer[i] = solid(w, pressed(color, line == Line::Inset)),
+            _ => outer[i] = BorderSide { width: w, color: with_opacity(color, op), style: border_style(line) },
+        }
+    }
+    dl.styled_box(StyledBox { rect: r, radii, fill: BoxFill::None, border: outer });
+    if inner.iter().any(|s| s.width > 0.0) {
+        // the inner ring ends where the border ends
+        let cut: [f32; 4] = std::array::from_fn(|i| sides[i].0 - inner[i].width);
+        let rect = Rect::new(r.x + cut[3], r.y + cut[0], (r.width - cut[1] - cut[3]).max(0.0), (r.height - cut[0] - cut[2]).max(0.0));
+        dl.styled_box(StyledBox { rect, radii: radii.clamped(r.width, r.height).inset(cut), fill: BoxFill::None, border: inner });
+    }
+}
+
+/// The corner radii of a node's border box `r`.
+pub(crate) fn radii(ps: &PaintStyle, r: &Rect) -> Radii {
+    Radii(ps.radii_in(r.width, r.height))
 }
 
 /// True when the node's box needs more than `Rect` and `Border`: a
 /// background image, corners or sides that differ, a border that is not solid.
 pub(crate) fn is_styled(d: &BoxDeco) -> bool {
-    !d.layers.is_empty() || d.line != Line::Solid || d.corners.iter().any(Option::is_some) || d.sides.iter().any(|s| *s != Default::default())
+    !d.layers.is_empty() || d.line != Line::Solid || d.corners.iter().any(Option::is_some) || d.sides.iter().any(|s| *s != Default::default()) || d.color_clip != BgBox::Border
 }
 
 /// A gradient as the fill of `rect`, its colors faded by `opacity`. `None`
@@ -55,21 +108,92 @@ pub(crate) fn gradient_fill(image: &CssImage, rect: &Rect, opacity: f32) -> Opti
             let (rx, ry) = if *circle { (fx.hypot(fy), fx.hypot(fy)) } else { (fx * std::f32::consts::SQRT_2, fy * std::f32::consts::SQRT_2) };
             Some(BoxFill::Radial { center: (rect.x + cx, rect.y + cy), radii: (rx.max(1e-3), ry.max(1e-3)), stops: faded(MaskImage::resolved_stops(stops, rx)), repeating: *repeating })
         }
-        CssImage::Url(_) => None,
+        CssImage::Url(_) | CssImage::Conic { .. } => None,
     }
+}
+
+/// Most pixels on a side of the picture of a conic gradient.
+const MAX_CONIC: f32 = 1024.0;
+
+/// A conic gradient as a picture of `width x height` logical pixels (drawn
+/// at twice that, for sharp edges between stops): the renderers have no
+/// such fill. The last pictures are kept, so a gradient that does not
+/// change is made once. `None` for another image.
+pub(crate) fn conic_picture(image: &CssImage, width: f32, height: f32) -> Option<Arc<Image>> {
+    let CssImage::Conic { from, x, y, stops, repeating } = image else { return None };
+    if !(width >= 1.0 && height >= 1.0) {
+        return None;
+    }
+    let k = (2.0f32).min(MAX_CONIC / width.max(height));
+    let (pw, ph) = ((width * k).ceil() as u32, (height * k).ceil() as u32);
+    let stops = MaskImage::resolved_stops(stops, 360.0);
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (from.to_bits(), x.px.to_bits(), x.percent.to_bits(), y.px.to_bits(), y.percent.to_bits(), *repeating, pw, ph).hash(&mut h);
+    for (at, c) in &stops {
+        (at.to_bits(), c).hash(&mut h);
+    }
+    let key = h.finish();
+    static KEPT: std::sync::Mutex<Vec<(u64, Arc<Image>)>> = std::sync::Mutex::new(Vec::new());
+    if let Some(found) = KEPT.lock().ok()?.iter().find(|(k, _)| *k == key) {
+        return Some(found.1.clone());
+    }
+    let (cx, cy) = (x.resolve(width) * k, y.resolve(height) * k);
+    let (first, last) = (stops.first().map_or(0.0, |s| s.0), stops.last().map_or(1.0, |s| s.0));
+    let color_at = |mut t: f32| -> u32 {
+        if *repeating && last > first {
+            t = first + (t - first).rem_euclid(last - first);
+        }
+        let i = stops.partition_point(|s| s.0 <= t);
+        match (i.checked_sub(1).map(|j| stops[j]), stops.get(i)) {
+            (Some(a), Some(b)) if b.0 > a.0 => rf_core::effects::mix_color(a.1, b.1, (t - a.0) / (b.0 - a.0)),
+            (Some(a), _) => a.1,
+            (None, Some(b)) => b.1,
+            (None, None) => 0,
+        }
+    };
+    let mut pixels = Vec::with_capacity((pw * ph) as usize);
+    for py in 0..ph {
+        for px in 0..pw {
+            let (dx, dy) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
+            // clockwise from the top, as a part of the turn
+            let turn = (dx.atan2(-dy).to_degrees() - from).rem_euclid(360.0) / 360.0;
+            pixels.push(premultiply(color_at(turn)));
+        }
+    }
+    let picture = Arc::new(Image::new(pw, ph, pixels));
+    if let Ok(mut kept) = KEPT.lock() {
+        if kept.len() >= 32 {
+            kept.remove(0);
+        }
+        kept.push((key, picture.clone()));
+    }
+    Some(picture)
+}
+
+/// Straight alpha to premultiplied.
+fn premultiply(c: u32) -> u32 {
+    let a = c >> 24;
+    let ch = |s: u32| (((c >> s) & 0xFF) * a + 127) / 255;
+    (a << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)
 }
 
 /// One tile of a background layer: `background-size` and
 /// `background-position` in the area `area` (the padding box). `own` is the
 /// picture's own size, when it has one.
 fn tile(layer: &BgLayer, area: &Rect, own: Option<(f32, f32)>) -> Rect {
+    tile_of(layer.size, layer.x, layer.y, area, own)
+}
+
+/// The tile of an image of `size` placed at `x`, `y` in `area` (see `tile`).
+pub(crate) fn tile_of(size: BgSize, px: Len, py: Len, area: &Rect, own: Option<(f32, f32)>) -> Rect {
     let (aw, ah) = (area.width, area.height);
     let (ow, oh) = own.unwrap_or((aw, ah));
     let fit = |pick: fn(f32, f32) -> f32| {
         let k = if ow > 0.0 && oh > 0.0 { pick(aw / ow, ah / oh) } else { 1.0 };
         (ow * k, oh * k)
     };
-    let (w, h) = match layer.size {
+    let (w, h) = match size {
         BgSize::Auto => (ow, oh),
         BgSize::Cover => fit(f32::max),
         BgSize::Contain => fit(f32::min),
@@ -86,8 +210,8 @@ fn tile(layer: &BgLayer, area: &Rect, own: Option<(f32, f32)>) -> Rect {
         }
     };
     // a percentage lines up that point of the tile with that point of the area
-    let x = area.x + (aw - w) * layer.x.percent / 100.0 + layer.x.px;
-    let y = area.y + (ah - h) * layer.y.percent / 100.0 + layer.y.px;
+    let x = area.x + (aw - w) * px.percent / 100.0 + px.px;
+    let y = area.y + (ah - h) * py.percent / 100.0 + py.px;
     Rect::new(x, y, w, h)
 }
 
@@ -102,6 +226,46 @@ pub(crate) struct BoxArgs<'a> {
     pub images: &'a HashMap<String, Arc<Image>>,
     /// Device pixels per logical pixel (tile edges go on whole pixels), or 0.
     pub scale: f32,
+    /// The content box (`background-clip` and `background-origin`).
+    pub content: Rect,
+    /// The node's text as a drawing, for `background-clip: text` (its
+    /// alpha is where the background shows). `None`: no text.
+    pub text_mask: Option<Arc<DisplayList>>,
+}
+
+/// Some layer of `d` (or its color) is clipped to the text.
+pub(crate) fn wants_text(d: &BoxDeco) -> bool {
+    d.color_clip == BgBox::Text || d.layers.iter().any(|l| l.clip == BgBox::Text)
+}
+
+/// The box `b` of a node (for `background-clip` and `-origin`).
+fn bg_box(ps: &PaintStyle, args: &BoxArgs, b: BgBox) -> Rect {
+    match b {
+        BgBox::Border | BgBox::Text => args.rect,
+        BgBox::Padding => padding_box(ps, &args.rect),
+        BgBox::Content => args.content,
+    }
+}
+
+/// The corners of the box `inner` inside the border box `r` with
+/// corners `radii`.
+fn inner_radii(radii: &Radii, r: &Rect, inner: &Rect) -> Radii {
+    if inner == r {
+        return *radii;
+    }
+    radii.clamped(r.width, r.height).inset([inner.y - r.y, r.x + r.width - inner.x - inner.width, r.y + r.height - inner.y - inner.height, inner.x - r.x])
+}
+
+/// Paint with `paint` inside the box `clip` stands for: as it is, or,
+/// for `text`, through the node's text as a mask (nothing without text).
+fn clipped_to(dl: &mut DisplayList, clip: BgBox, args: &BoxArgs, paint: impl FnOnce(&mut DisplayList)) {
+    if clip != BgBox::Text {
+        return paint(dl);
+    }
+    let Some(mask) = &args.text_mask else { return };
+    dl.push_layer(Layer { mask: Some(mask.clone()), ..Layer::new(args.rect) });
+    paint(dl);
+    dl.pop_layer();
 }
 
 /// Draw the box of a node with decorations: the outer shadows, the
@@ -109,7 +273,7 @@ pub(crate) struct BoxArgs<'a> {
 /// and the outline, in that order (the CSS painting order).
 pub(crate) fn paint(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &BoxArgs) {
     let (r, op) = (args.rect, args.opacity);
-    let radii = radii(ps);
+    let radii = radii(ps, &r);
     let border = ps.border_sides().map(|(width, color, line)| BorderSide { width, color: with_opacity(color, op), style: border_style(line) });
     outer_shadows(dl, ps, d, args);
 
@@ -123,17 +287,21 @@ pub(crate) fn paint(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &B
         None => BoxFill::Solid(with_opacity(ps.background, op)),
     };
     let has_inset = d.shadows.iter().any(|s| s.inset);
-    if d.layers.is_empty() && !has_inset {
+    let border_here = ps.border_sides().iter().any(|s| is_drawn_here(s.2));
+    if d.layers.is_empty() && !has_inset && d.color_clip == BgBox::Border && !border_here {
         // one command for fill and border
         dl.styled_box(StyledBox { rect: r, radii, fill: base, border });
     } else {
-        dl.styled_box(StyledBox { rect: r, radii, fill: base, border: [BorderSide::NONE; 4] });
-        let inner = padding_box(ps, &r);
+        let color_box = bg_box(ps, args, d.color_clip);
+        let color_radii = inner_radii(&radii, &r, &color_box);
+        clipped_to(dl, d.color_clip, args, |dl| dl.styled_box(StyledBox { rect: color_box, radii: color_radii, fill: base, border: [BorderSide::NONE; 4] }));
         for layer in d.layers.iter().rev() {
-            paint_layer(dl, layer, &r, &inner, &radii, args);
+            let (clip, origin) = (bg_box(ps, args, layer.clip), bg_box(ps, args, layer.origin));
+            let clip_radii = inner_radii(&radii, &r, &clip);
+            clipped_to(dl, layer.clip, args, |dl| paint_layer(dl, layer, &clip, &origin, &clip_radii, args));
         }
         inset_shadows(dl, ps, d, args);
-        dl.styled_box(StyledBox { rect: r, radii, fill: BoxFill::None, border });
+        paint_border(dl, ps, r, radii, op);
     }
     paint_outline(dl, ps, d, args);
 }
@@ -163,7 +331,7 @@ pub(crate) fn outer_shadows(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, 
     let (r, op) = (args.rect, args.opacity);
     let hides = op >= 1.0 && ps.background >> 24 == 0xFF && (ps.gradient_to == 0 || ps.gradient_to >> 24 == 0xFF);
     for s in d.shadows.iter().rev().filter(|s| !s.inset) {
-        let mut shadow = BoxShadow::outer(r, radii(ps), s.dx, s.dy, s.blur, s.spread, with_opacity(s.color, op));
+        let mut shadow = BoxShadow::outer(r, radii(ps, &r), s.dx, s.dy, s.blur, s.spread, with_opacity(s.color, op));
         if hides {
             shadow.cut = rf_render::ShadowCut::None;
         }
@@ -178,7 +346,7 @@ pub(crate) fn inset_shadows(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, 
     }
     let r = args.rect;
     let inner = padding_box(ps, &r);
-    let inner_radii = radii(ps).clamped(r.width, r.height).inset(ps.border_sides().map(|s| s.0));
+    let inner_radii = radii(ps, &r).clamped(r.width, r.height).inset(ps.border_sides().map(|s| s.0));
     for s in d.shadows.iter().rev().filter(|s| s.inset) {
         dl.box_shadow(BoxShadow::inset(inner, inner_radii, s.dx, s.dy, s.blur, s.spread, with_opacity(s.color, args.opacity)));
     }
@@ -192,7 +360,7 @@ pub(crate) fn paint_outline(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, 
     }
     let color = if o.color >> 24 == 0 { args.text_color } else { o.color };
     let r = args.rect;
-    dl.styled_box(StyledBox::outline(r, radii(ps).clamped(r.width, r.height), o.width, o.offset, border_style(o.line), with_opacity(color, args.opacity)));
+    dl.styled_box(StyledBox::outline(r, radii(ps, &r).clamped(r.width, r.height), o.width, o.offset, border_style(o.line), with_opacity(color, args.opacity)));
 }
 
 /// One background layer over the border box `r`; `inner` is the padding box.
@@ -204,6 +372,10 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, r: &Rect, inner: &Rect, ra
     if layer.fills_box() {
         if let Some(fill) = gradient_fill(&layer.image, r, opacity) {
             dl.styled_box(StyledBox { rect: *r, radii: *radii, fill, border: [BorderSide::NONE; 4] });
+        } else if let Some(picture) = conic_picture(&layer.image, r.width, r.height) {
+            let layered = dl.push_clip_radii(*r, radii);
+            dl.image_with_opacity(*r, picture, opacity);
+            dl.pop_clip_radii(layered);
         }
         return;
     }
@@ -232,6 +404,8 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, r: &Rect, inner: &Rect, ra
                         let rect = Rect::new(tile.x + tile.width * x as f32, tile.y + tile.height * y as f32, tile.width, tile.height);
                         if let Some(fill) = gradient_fill(&layer.image, &rect, opacity) {
                             dl.styled_box(StyledBox { rect, radii: Radii::ZERO, fill, border: [BorderSide::NONE; 4] });
+                        } else if let Some(picture) = conic_picture(&layer.image, rect.width, rect.height) {
+                            dl.image_with_opacity(rect, picture, opacity);
                         }
                     }
                 }
@@ -248,9 +422,9 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, r: &Rect, inner: &Rect, ra
 pub(crate) fn child_clip(ps: &PaintStyle, r: &Rect) -> (Rect, Radii) {
     let widths = ps.border_sides().map(|s| s.0);
     if widths == [0.0; 4] {
-        return (*r, radii(ps));
+        return (*r, radii(ps, r));
     }
-    (padding_box(ps, r), radii(ps).clamped(r.width, r.height).inset(widths))
+    (padding_box(ps, r), radii(ps, r).clamped(r.width, r.height).inset(widths))
 }
 
 /// True when the clip of the node's children is a layer (corners that

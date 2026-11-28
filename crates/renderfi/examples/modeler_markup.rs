@@ -17,7 +17,7 @@ fn main() {
         modeler::load_sized(&mut ui, theme, lang, 1600.0, 1000.0);
         let load_us = t.elapsed().as_micros();
         let path = format!("out/modeler-{theme}-{lang}.png");
-        let s = ui.render_to_png(path.as_ref(), 1600, 1000, 1.0).expect("write png");
+        let s = ui.render_to_image(&path, &renderfi::ImageOptions::new(1600, 1000)).expect("write png");
         println!(
             "{path}: load {load_us} us, {} nodes, update {} us (cascade+style {}, flex {}, text+positions {}), render {} us",
             s.nodes, s.layout_micros, s.style_micros, s.flex_micros, s.text_micros, s.render_micros

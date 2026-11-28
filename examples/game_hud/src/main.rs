@@ -278,7 +278,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
             }
             draw_scene(&mut hud, &game, w as f32, h as f32, 1.0)?;
             let path = dir.join(format!("{name}-{w}x{h}.png"));
-            hud.ui.render_to_png(&path, w, h, 1.0)?;
+            hud.ui.render_to_image(&path, &renderfi::ImageOptions::new(w, h))?;
             for warning in hud.ui.take_warnings() {
                 eprintln!("game-hud: {warning}");
             }

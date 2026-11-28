@@ -367,4 +367,21 @@ impl Tree {
     pub fn capacity(&self) -> usize {
         self.slots.len()
     }
+
+    /// The bytes of the tree outside its nodes: the slot table (empty
+    /// slots too) and the change lists.
+    pub fn table_bytes(&self) -> usize {
+        use rf_util::mem::vec_bytes;
+        vec_bytes(&self.slots) + vec_bytes(&self.changed) + vec_bytes(&self.detached) + vec_bytes(&self.selector_changes)
+    }
+}
+
+impl Node {
+    /// The bytes this node holds outside its slot: its child list, its
+    /// properties and their texts.
+    pub fn heap_bytes(&self) -> usize {
+        use rf_util::mem::vec_bytes;
+        let texts: usize = self.props.iter().map(|(_, v)| if let Value::String(s) = v { s.len() } else { 0 }).sum();
+        vec_bytes(&self.children) + vec_bytes(&self.props) + texts
+    }
 }

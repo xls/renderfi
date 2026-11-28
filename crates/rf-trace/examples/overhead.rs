@@ -3,7 +3,9 @@
 //!
 //!   cargo run --release -p rf-trace --example overhead
 //!
-//! Add `--features disable` to see the macros compiled out.
+//! Add `--features disable` to see the macros compiled out, and
+//! `--features alloc` for what the counting allocator adds to an
+//! allocation.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -65,4 +67,37 @@ fn main() {
     let records = collector.collect();
     println!("collect:                        {:6.2} ns per record ({records} records)", t.elapsed().as_nanos() as f64 / records.max(1) as f64);
     rf_trace::set_enabled(false);
+    #[cfg(feature = "alloc")]
+    allocator();
+}
+
+/// An allocation and its free, by the system allocator and through the
+/// counting allocator (called directly: it need not be the global one).
+#[cfg(feature = "alloc")]
+fn allocator() {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    #[inline(never)]
+    fn system(i: u64) -> u64 {
+        let layout = Layout::from_size_align(64 + (i as usize & 63), 8).unwrap();
+        unsafe {
+            let p = System.alloc(layout);
+            black_box(p);
+            System.dealloc(p, layout);
+        }
+        i
+    }
+    #[inline(never)]
+    fn counting(i: u64) -> u64 {
+        let layout = Layout::from_size_align(64 + (i as usize & 63), 8).unwrap();
+        unsafe {
+            let p = rf_trace::alloc::CountingAlloc::SYSTEM.alloc(layout);
+            black_box(p);
+            rf_trace::alloc::CountingAlloc::SYSTEM.dealloc(p, layout);
+        }
+        i
+    }
+    let plain = measure(10_000_000, system);
+    println!("alloc and free, system:         {plain:6.2} ns");
+    let counted = measure(10_000_000, counting);
+    println!("alloc and free, counted:        {counted:6.2} ns  (+{:.2} ns)", counted - plain);
 }

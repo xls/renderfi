@@ -145,12 +145,25 @@ pub struct Context {
     /// Destroyed nodes, kept while some code wants them (`track_destroyed`):
     /// the C API tells script hosts which nodes went away.
     destroyed: Option<Vec<NodeId>>,
+    /// Changed nodes, kept while some code wants them (`track_changes`).
+    changes: Option<ChangeLog>,
     /// Containers of sandboxed documents: (style scope, app styles reach in).
     /// See `set_document_scope`. Empty in apps without such documents.
     document_scopes: std::collections::HashMap<NodeId, (u32, bool)>,
     /// Class lists in use: nodes with the same `class` share one string
     /// (the rows of a list have the same few).
     class_lists: rf_util::FastSet<Arc<str>>,
+}
+
+/// See `Context::track_changes`.
+#[derive(Default)]
+struct ChangeLog {
+    /// (node, its dirty bits: what changed, see `tree::dirty`)
+    nodes: Vec<(NodeId, u8)>,
+    /// Who took the changes last (0: nobody yet).
+    reader: u64,
+    /// Some changes were dropped since the last `take_changes`.
+    lost: bool,
 }
 
 impl Context {
@@ -176,6 +189,7 @@ impl Context {
             root_changes: 0,
             mode: rf_util::Mode::from_env(cfg!(debug_assertions)),
             destroyed: None,
+            changes: None,
             document_scopes: Default::default(),
             class_lists: Default::default(),
         }
@@ -194,6 +208,38 @@ impl Context {
     /// The nodes destroyed since the last call (empty when not tracking).
     pub fn take_destroyed(&mut self) -> Vec<NodeId> {
         self.destroyed.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Keep a list of the nodes that change from now on (new, moved,
+    /// changed properties: every node a frame finds dirty), until
+    /// `take_changes`. Code that follows the tree between frames (the
+    /// widgets) then looks at these nodes only, not at all of them. Off
+    /// by default.
+    pub fn track_changes(&mut self, on: bool) {
+        match (on, &self.changes) {
+            (true, None) => self.changes = Some(ChangeLog::default()),
+            (false, Some(_)) => self.changes = None,
+            _ => {}
+        }
+    }
+
+    /// The nodes that changed since the last call by `reader` (a number
+    /// the caller picks; may name destroyed nodes, and a node more than
+    /// once), with their dirty bits (`tree::dirty`: what changed). None when the list is not complete: tracking is off, it
+    /// just started, another reader took the changes in between, or so
+    /// many piled up that they were dropped. The caller then looks at all
+    /// nodes.
+    pub fn take_changes(&mut self, reader: u64) -> Option<Vec<(NodeId, u8)>> {
+        let log = self.changes.as_mut()?;
+        let complete = log.reader == reader && !log.lost;
+        (log.reader, log.lost) = (reader, false);
+        let mut nodes = std::mem::take(&mut log.nodes);
+        if !complete {
+            return None;
+        }
+        // (and the ones changed since the last frame)
+        nodes.extend(self.tree.changed().iter().filter_map(|&id| Some((id, self.tree.get(id)?.dirty))));
+        Some(nodes)
     }
 
     /// True on the owner thread.
@@ -261,6 +307,39 @@ impl Context {
         }
     }
 
+    /// What the node tree holds, for memory reports (`rf_util::mem`):
+    /// `nodes/tree` (nodes, child lists, properties, the slot table) and
+    /// `nodes/names` (atoms and shared class lists). With `details`, the
+    /// nodes by type.
+    pub fn memory(&self, out: &mut rf_util::mem::Snapshot, details: bool) {
+        let slot = size_of::<Option<crate::tree::Node>>();
+        let mut bytes = self.tree.table_bytes();
+        let mut by_type: Vec<(usize, usize)> = Vec::new(); // by TypeId: (count, bytes)
+        for n in self.tree.iter() {
+            let heap = n.heap_bytes();
+            bytes += heap;
+            if details {
+                let i = n.ty.0 as usize;
+                if by_type.len() <= i {
+                    by_type.resize(i + 1, (0, 0));
+                }
+                by_type[i].0 += 1;
+                by_type[i].1 += slot + heap;
+            }
+        }
+        out.usage.add("nodes/tree", bytes, self.tree.len());
+        let names = self.shared.interner.read().map(|it| (it.heap_bytes(), it.len())).unwrap_or((0, 0));
+        let classes: usize = self.class_lists.iter().map(|c| c.len() + 2 * size_of::<usize>()).sum::<usize>() + rf_util::mem::set_bytes(&self.class_lists);
+        out.usage.add("nodes/names", names.0 + classes, names.1 + self.class_lists.len());
+        if details {
+            let interner = self.shared.interner.read().ok();
+            for (i, &(count, bytes)) in by_type.iter().enumerate().filter(|(_, c)| c.0 > 0) {
+                let name = self.registry.get(TypeId(i as u32)).and_then(|t| interner.as_ref()?.name(t.name).cloned());
+                out.detail("nodes/tree", name.as_deref().unwrap_or("?"), bytes, count);
+            }
+        }
+    }
+
     pub fn type_info(&self, node: NodeId) -> Option<&Arc<TypeInfo>> {
         self.registry.get(self.tree.get(node)?.ty)
     }
@@ -320,6 +399,17 @@ impl Context {
 
     /// Clear dirty bits after a frame used them.
     pub fn clear_dirty(&mut self) {
+        if let Some(log) = &mut self.changes {
+            // (nobody reads them: keep the memory bounded)
+            if log.nodes.len() > 4 * self.tree.len() + 4096 {
+                log.nodes = Vec::new();
+                log.lost = true;
+            }
+            if !log.lost {
+                let tree = &self.tree;
+                log.nodes.extend(tree.changed().iter().filter_map(|&id| Some((id, tree.get(id)?.dirty))));
+            }
+        }
         self.tree.clear_dirty();
     }
 
@@ -722,6 +812,24 @@ impl Remote {
     pub fn find_type(&self, name: impl IntoAtom) -> Option<TypeId> {
         let name = name.into_atom(&self.shared.interner);
         self.shared.registry.read().unwrap().find(name)
+    }
+
+    /// Look up an atom without creating it (any thread).
+    pub fn lookup_atom(&self, s: &str) -> Option<Atom> {
+        self.shared.interner.read().unwrap().lookup(s)
+    }
+
+    /// Check that `value` can be set as `prop` on a node of type `ty`
+    /// without setting anything: the property exists, is not read-only
+    /// and takes the value (any thread, on the registry snapshot).
+    pub fn check_value(&self, ty: TypeId, prop: Atom, value: &Value) -> Result<(), Error> {
+        let registry = self.registry();
+        let pinfo = registry.get(ty).ok_or(Error::UnknownType)?.property(prop).ok_or(Error::UnknownProperty)?;
+        if pinfo.flags & flags::READ_ONLY != 0 {
+            return Err(Error::ReadOnly);
+        }
+        let mut interner = self.shared.interner.write().unwrap();
+        coerce_prop(prop, value, &pinfo.kind, &mut interner).map(drop)
     }
 
     /// True while a node handle is valid: the node exists, or its creation

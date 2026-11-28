@@ -156,7 +156,7 @@ For big or editable tables use the data-grid widget ([data-grid.md](data-grid.md
 ### Lists
 
 Each `li` gets a first child of type `li-marker` that shows the bullet or the number. It is made and kept right after an update in which the tree or a style changed.
-Style it with the selector `li-marker` (as `::marker` on the web). `list-style: none` on the list or the item removes it.
+Style it with `li::marker` (as on the web) or the selector `li-marker`. `list-style: none` on the list or the item removes it.
 Because the marker is a child, `li > :first-child` is the marker.
 
 ## The look of a browser
@@ -205,6 +205,7 @@ The widgets send their actions (`on-change`) as everywhere else; forms do not su
 - **`::before` and `::after`** make real child nodes (of the types `pseudo-before` and `pseudo-after`), so code that lists a node's children sees them; selectors do not count them. `content` takes strings and `attr()`; `counter()` is not supported. See [CSS](css.md#before-and-after).
 - **Forms** do not submit. `input type="checkbox"`, `radio` and `range`, and `select`, are widgets of rf-widgets (see [Forms](#forms)).
 - **Old HTML** is left out: `<font>`, `<center>`, `bgcolor`, `align`, quirks mode.
+- **Modern CSS carries over**: nesting (`&`), `@font-face` (TTF, OTF and WOFF; not WOFF2), variable fonts, `@media (prefers-color-scheme: dark)` (the app can choose with `ui.set_color_scheme`), `@container`, `@layer`, `@scope`, grid areas and `repeat(auto-fill, ...)`, `conic-gradient`, `line-clamp`, `text-align: justify`, `::placeholder`, `::selection`, `:lang()`, `:dir()`. The warnings say what is left out.
 
 The full list of CSS that is and is not supported is in [css.md](css.md).
 

@@ -78,7 +78,9 @@ int setArg(asIScriptContext* context, asUINT arg, const RfPropertyField& value, 
 int setArg(asIScriptContext* context, asUINT arg, const RfContextCreateInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTypeInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfPropertyInfo& value, Holder& holder);
-int setArg(asIScriptContext* context, asUINT arg, const RfRenderToPngInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfRenderToImageInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfPropertyValue& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfNodeCreateInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDocumentPolicy& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfDocumentInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfNodeBox& value, Holder& holder);

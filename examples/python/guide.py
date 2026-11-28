@@ -30,12 +30,26 @@ def value(text):
     return v
 
 def field(name, text):
-    p, n = rf.utf8(name)
-    keep.append(p)
-    return rf.RfField(ctypes.cast(p, ctypes.POINTER(ctypes.c_char)), n, value(text))
+    f = rf.RfField(name=name, value=value(text))  # a str sets the pointer and the length
+    keep.append(f)  # it holds the bytes of name
+    return f
 
 def set_property(ctx, node, prop, text):
     check(lib.rfSetProperty(ctx, node, rf.atom(lib, ctx, prop), ctypes.byref(value(text))))
+
+def make(ctx, parent, type_name, classes=None, css=None, text=None):
+    """A node with its place and looks in one call. parent 0: no parent. None: not set."""
+    ci = rf.RfNodeCreateInfo(sType=rf.RF_STRUCTURE_TYPE_NODE_CREATE_INFO, parent=parent)
+    ci.typeName, ci.typeNameLength = rf.chars(type_name)
+    if classes is not None:
+        ci.classes, ci.classesLength = rf.chars(classes)
+    if css is not None:
+        ci.style, ci.styleLength = rf.chars(css)
+    if text is not None:
+        ci.text, ci.textLength = rf.chars(text)
+    node = rf.RfNode()
+    check(lib.rfCreateNode(ctx, ctypes.byref(ci), ctypes.byref(node)))
+    return node
 # endregion
 
 # region: py-setup
@@ -63,21 +77,17 @@ def setup(ctx):
     check(lib.rfSetData(ctx, path[0], path[1], ctypes.byref(value("Hello from Python"))))
     fields = (rf.RfField * 2)(field("name", "main.py"), field("name", "renderfi.py"))
     rows = (rf.RfRow * 2)()
-    for i, key in enumerate([b"a", b"b"]):
-        keep.append(key)
-        rows[i] = rf.RfRow(ctypes.cast(ctypes.c_char_p(key), ctypes.POINTER(ctypes.c_char)), 1, ctypes.pointer(fields[i]), 1)
+    for i, key in enumerate(["a", "b"]):
+        row = rf.RfRow(key=key, pFields=ctypes.pointer(fields[i]), fieldCount=1)
+        keep.append(row)
+        rows[i] = row
     files = rf.utf8("files")
     check(lib.rfSetList(ctx, files[0], files[1], rows, 2))
 
     # markup gives no handles to its nodes: keep the handles of nodes you make yourself
-    button, label = rf.RfNode(), rf.RfNode()
-    check(lib.rfCreateNode(ctx, rf.atom(lib, ctx, "box"), ctypes.byref(button)))
-    set_property(ctx, button, "class", "btn")
+    button = make(ctx, root, "box", classes="btn")
     set_property(ctx, button, "on-click", "go")
-    check(lib.rfCreateNode(ctx, rf.atom(lib, ctx, "text"), ctypes.byref(label)))
-    set_property(ctx, label, "text", "Go")
-    check(lib.rfAppendChild(ctx, button, label))
-    check(lib.rfAppendChild(ctx, root, button))
+    make(ctx, button, "text", text="Go")
     return root, button
 # endregion
 
@@ -97,6 +107,26 @@ def click(ctx, node):
     while lib.rfNextAction(ctx, ctypes.byref(a)) == rf.RF_SUCCESS:  # RF_EMPTY when done
         names.append(ctypes.string_at(a.name, a.nameLength).decode())  # copy: valid until the next input or update
     return names
+# endregion
+
+# region: py-bulk
+def bulk(ctx, parent):
+    """Bulk set: CSS text for a node, and many typed properties of a node in one call.
+    Each call is checked first, so a bad part changes nothing."""
+    card = make(ctx, parent, "box", classes="panel wide", css="padding: 8px 16px; margin: 0 auto")
+    css, n = rf.utf8("color: #ffa040; flex: 1")  # like the style attribute of HTML
+    check(lib.rfSetStyle(ctx, card, css, n))
+    bad, n = rf.utf8("color: #ff0000; width: wide")
+    assert lib.rfSetStyle(ctx, card, bad, n) == rf.RF_ERROR_INVALID_ARGUMENT  # the color stays
+    props = (rf.RfPropertyValue * 2)()  # a property by name, or by atom when `property` is not 0
+    for p in props:
+        p.sType = rf.RF_STRUCTURE_TYPE_PROPERTY_VALUE
+    props[0].name, props[0].nameLength = rf.chars("opacity")
+    props[0].value = value("0.9")
+    props[1].property = rf.atom(lib, ctx, "on-click")
+    props[1].value = value("open.card")
+    check(lib.rfSetProperties(ctx, card, props, 2))
+    return card
 # endregion
 
 # region: py-draw
@@ -170,22 +200,22 @@ def add_from_thread(ctx, parent):
     """Another thread may call the functions marked `any` in the spec. Its changes are
     queued, and applied together at the next rfUpdate on the owner thread."""
     def work():
-        text = rf.RfNode()
-        check(lib.rfBeginTransaction(ctx))
-        check(lib.rfCreateNode(ctx, rf.atom(lib, ctx, "text"), ctypes.byref(text)))
-        set_property(ctx, text, "text", "added from a worker thread")
-        check(lib.rfAppendChild(ctx, parent, text))
-        assert lib.rfCommitTransaction(ctx) == rf.RF_QUEUED
+        ci = rf.RfNodeCreateInfo(sType=rf.RF_STRUCTURE_TYPE_NODE_CREATE_INFO, parent=parent)
+        ci.typeName, ci.typeNameLength = rf.chars("text")
+        ci.text, ci.textLength = rf.chars("added from a worker thread")
+        text = rf.RfNode()  # the handle is valid at once
+        assert lib.rfCreateNode(ctx, ctypes.byref(ci), ctypes.byref(text)) == rf.RF_QUEUED
     t = threading.Thread(target=work)
     t.start()
     t.join()
 # endregion
 
-info = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_HEADER_VERSION, 1, 1)
+info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, workerThreads=1, loadDefaultFonts=1)
 ctx = rf.RfContext()
 check(lib.rfCreateContext(ctypes.byref(info), ctypes.byref(ctx)))
 root, button = setup(ctx)
 draw(ctx)
+bulk(ctx, root)
 assert click(ctx, button) == ["go"], "the click made no action"
 texts, top, parent = read_tree(ctx)
 assert texts == ["main.py", "renderfi.py"] and top > 0 and parent != 0, (texts, top, parent)
@@ -198,8 +228,7 @@ assert not wrappers, "the wrapper of the destroyed button was dropped"
 add_from_thread(ctx, root)
 
 os.makedirs(os.path.join(root_dir, "out"), exist_ok=True)
-out = os.path.join(root_dir, "out", "guide_python.png").encode()
-png = rf.RfRenderToPngInfo(rf.RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, None, ctypes.cast(ctypes.c_char_p(out), ctypes.POINTER(ctypes.c_char)), len(out), 480, 300, 1.0)
-check(lib.rfRenderToPng(ctx, ctypes.byref(png)))
-print("wrote", out.decode())
+out = os.path.join(root_dir, "out", "guide_python.png")
+check(lib.rfRenderToImage(ctx, ctypes.byref(rf.RfRenderToImageInfo(path=out, width=480, height=300)), None, None))
+print("wrote", out)
 lib.rfDestroyContext(ctx)

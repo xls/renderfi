@@ -246,7 +246,7 @@ fn wait_for_an_image_that_loads_on_another_thread() {
     let mut app = TestApp::markup(r#"<box><image id="pic" src="pic" style="width: 20; height: 20"/></box>"#, SIZE);
     let path = scratch("pic.png");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    renderfi::Surface::new(4, 3).write_png(&path).unwrap();
+    renderfi::Surface::new(4, 3).save(&path).unwrap();
     app.ui.load_image_file_async("pic", &path);
     app.wait_for(|a| a.ui.image_size("pic").is_some());
     assert_eq!(app.ui.image_size("pic"), Some((4, 3)));
@@ -263,7 +263,7 @@ fn screenshots_compare_with_goldens_and_write_a_diff() {
     assert_eq!((s.width() as f32, s.height() as f32), (r.width.round(), r.height.round()));
     // store a golden by hand (RF_BLESS would do the same), then compare
     std::fs::create_dir_all(scratch("golden")).unwrap();
-    s.write_png(&scratch("golden/ok.png")).unwrap();
+    s.save(&scratch("golden/ok.png")).unwrap();
     app.expect_screenshot_of(&id("ok"), &golden, "ok", Tolerance::EXACT);
     app.hover(id("ok"));
     let msg = failure(|| app.expect_screenshot_of(&id("ok"), &golden, "ok", Tolerance::EXACT));

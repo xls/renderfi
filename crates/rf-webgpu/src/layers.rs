@@ -62,7 +62,8 @@ impl WebGpuRenderer {
         let Ok(()) = textures.sync::<std::convert::Infallible>(
             &wanted,
             |width, height| {
-                let texture = js::create(js::KIND_TEXTURE, &format!(r#"{{"size":[{width},{height}],"format":"{TARGET_FORMAT}","usage":{usage}}}"#));
+                let json = format!(r#"{{"size":[{width},{height}],"format":"{TARGET_FORMAT}","usage":{usage}}}"#);
+                let texture = js::create_sized(js::KIND_TEXTURE, &json, width as usize * height as usize * 4);
                 let view = js::create(js::KIND_TEXTURE_VIEW, &format!(r#"{{"texture":{{"$":{texture}}}}}"#));
                 Ok(PoolTexture { texture, view, groups: [self.mask_group(view), self.color_group(view)] })
             },

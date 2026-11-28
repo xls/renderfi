@@ -242,7 +242,7 @@ pub fn stylesheet_errors_change_nothing() {
     let mut ui = Ui::new();
     ui.set_stylesheet("theme", ".a { color: #ff0000 }").unwrap();
     let problems = ui.set_stylesheet("theme", ".a::first-line { color: blue }").unwrap_err();
-    assert_eq!(problems[0].to_string(), "1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::part(name); the rule was skipped");
+    assert_eq!(problems[0].to_string(), "1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name); the rule was skipped");
     assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme"]); // the old sheet is still in place
 }
 ```
@@ -410,5 +410,5 @@ The test `display_frames_wake_the_loop_without_input` (in `crates/rf-platform/sr
 1. Print `ui.take_warnings()` and `ui.take_errors()` every frame while you build.
 2. `println!("{}", ui.dump_tree())` and look at the rects. A node of `0x0` or `Nx0` explains most "it is not there" problems.
 3. `println!("{}", ui.dump_accessibility())` shows which nodes take input and what they are called.
-4. Make the smallest markup that shows the problem and load it with `Ui::new()` and `render_to_png`.
+4. Make the smallest markup that shows the problem and load it with `Ui::new()` and `render_to_image`.
 5. Compare with a recipe in [the cookbook](cookbook.md). They are tested and render without warnings.

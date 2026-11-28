@@ -106,7 +106,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO = 1,
     RF_STRUCTURE_TYPE_TYPE_INFO = 2,
     RF_STRUCTURE_TYPE_PROPERTY_INFO = 3,
-    RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO = 4,
+    RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO = 4,
     RF_STRUCTURE_TYPE_TYPE_CREATE_INFO = 5,
     RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO = 6,
     RF_STRUCTURE_TYPE_INPUT_EVENT = 7,
@@ -143,6 +143,8 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_UNDO_STATE = 38,
     RF_STRUCTURE_TYPE_GRID_EVENT = 39,
     RF_STRUCTURE_TYPE_GRID_COLUMN = 40,
+    RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41,
+    RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -300,6 +302,14 @@ typedef enum RfMode {
     RF_MODE_EDITOR = 2, /* Inside an editor that shows and changes the app. Everything of debug mode holds too. */
     RF_MODE_MAX_ENUM = 0x7FFFFFFF
 } RfMode;
+
+/* The color scheme '@media (prefers-color-scheme)' sees. */
+typedef enum RfPreferredColorScheme {
+    RF_PREFERRED_COLOR_SCHEME_SYSTEM = 0, /* Follow the system (light when nothing says otherwise). */
+    RF_PREFERRED_COLOR_SCHEME_LIGHT = 1, /* Light, whatever the system says. */
+    RF_PREFERRED_COLOR_SCHEME_DARK = 2, /* Dark, whatever the system says. */
+    RF_PREFERRED_COLOR_SCHEME_MAX_ENUM = 0x7FFFFFFF
+} RfPreferredColorScheme;
 
 /* What a property affects and how it behaves. */
 typedef enum RfPropertyFlagBits {
@@ -760,16 +770,63 @@ typedef struct RfPropertyInfo {
     RfAtom category; /* The group the property belongs to in tools ('Layout', 'Text'...), or 0. */
 } RfPropertyInfo;
 
-/* Headless rendering into a PNG file. */
-typedef struct RfRenderToPngInfo {
+/* The file format of a picture from rfRenderToImage. Each value is an encoder of the image registry; a new format is a new value. */
+typedef enum RfImageFormat {
+    RF_IMAGE_FORMAT_AUTO = 0, /* From the extension of the path (.png, .jpg, .bmp, .rgba); PNG for memory output. */
+    RF_IMAGE_FORMAT_PNG = 1, /* PNG, lossless, with alpha. */
+    RF_IMAGE_FORMAT_JPEG = 2, /* JPEG, lossy (quality applies), no alpha. Needs the jpeg feature. */
+    RF_IMAGE_FORMAT_BMP = 3, /* BMP, lossless, with alpha. Needs the bmp feature. */
+    RF_IMAGE_FORMAT_RAW_RGBA8 = 4, /* Raw pixels: 4 bytes per pixel (R, G, B, A), straight alpha, rows top to bottom, no header. */
+    RF_IMAGE_FORMAT_MAX_ENUM = 0x7FFFFFFF
+} RfImageFormat;
+
+/* Headless rendering into an image file or into memory. Zero means the default for every field but width and height. */
+typedef struct RfRenderToImageInfo {
     RfStructureType sType;
     const void* pNext;
-    const char* path; /* UTF-8 file path. */
+    RfImageFormat format; /* RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output. */
+    uint32_t quality; /* 1 (smallest) to 100 (best), for lossy formats (JPEG). 0: 90. */
+    const char* path; /* UTF-8 file path. Empty: the bytes come back through ppData and pSize instead. */
     size_t pathLength;
-    uint32_t width; /* Logical width. */
-    uint32_t height; /* Logical height. */
-    float scale; /* Device pixels per logical pixel (e.g. 2.0 for HiDPI). */
-} RfRenderToPngInfo;
+    uint32_t width; /* Logical width the root is laid out in; also the width of the picture without a node. */
+    uint32_t height; /* Logical height, as width. */
+    float scale; /* Device pixels per logical pixel (e.g. 2.0 for HiDPI). 0: 1. */
+    RfNode node; /* 0: the whole root. Else only this node and its subtree, with its top left corner at the picture's; the picture has the size of the node's border box. */
+    RfBool32 useBackground; /* 1: the picture starts from background. 0: from the clear color of the context (opaque black). */
+    uint32_t background; /* The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB. */
+} RfRenderToImageInfo;
+
+/* One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`. */
+typedef struct RfPropertyValue {
+    RfStructureType sType;
+    const void* pNext;
+    RfAtom property; /* The property, as rfIntern gave it. 0: use `name` instead. */
+    const char* name; /* The property name, when `property` is 0. */
+    size_t nameLength;
+    RfValue value; /* The value (string data is copied). A NULL-typed value resets the property to the default. */
+} RfPropertyValue;
+
+/* Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs. */
+typedef struct RfNodeCreateInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* typeName; /* The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button'). */
+    size_t typeNameLength;
+    RfNode parent; /* Not 0: the node becomes a child of this node. */
+    RfBool32 hasInsertIndex; /* 0: the node is the last child of the parent. 1: it goes to insertIndex. */
+    uint32_t insertIndex; /* The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1. */
+    const char* id; /* The id property. NULL: none. */
+    size_t idLength;
+    const char* classes; /* The class list, separated by spaces ('card wide'). NULL: none. */
+    size_t classesLength;
+    const char* style; /* CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none. */
+    size_t styleLength;
+    const char* text; /* The text property. NULL: none. */
+    size_t textLength;
+    const RfPropertyValue* pProperties; /* More properties, set after the ones above, in order. NULL when propertyCount is 0. */
+    uint32_t propertyCount;
+    void* userData; /* Not NULL: the node's user data (rfSetNodeUserData). Owner thread only. */
+} RfNodeCreateInfo;
 
 /* What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags). */
 typedef enum RfDocumentFlagBits {
@@ -875,6 +932,7 @@ typedef enum RfCommandType {
     RF_COMMAND_DETACH_NODE = 4, /* Take `node` out of its parent (it stays alive). */
     RF_COMMAND_SET_ROOT = 5, /* Make `node` the root. */
     RF_COMMAND_SET_PROPERTY = 6, /* Set the property `name` of `node` to `value`; a NULL-typed value resets it. */
+    RF_COMMAND_SET_STYLE = 7, /* Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD. */
     RF_COMMAND_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfCommandType;
 
@@ -889,7 +947,7 @@ typedef struct RfCommand {
     uint32_t nodeRef; /* Not 0: instead of `node`, the node made by the CREATE_NODE command at index nodeRef - 1 of this batch. */
     uint32_t otherRef; /* Not 0: the same for `other`. */
     uint32_t index; /* INSERT_CHILD: the position. */
-    RfValue value; /* SET_PROPERTY: the value (string data is copied). */
+    RfValue value; /* SET_PROPERTY: the value. SET_STYLE: the CSS text, a STRING. String data is copied. */
 } RfCommand;
 
 /* A function of the API as rfGetProcAddress returns it: cast it to its PFN_ type to call it. */
@@ -1082,6 +1140,23 @@ typedef struct RfFileDialogInfo {
 
 /* Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun. */
 typedef RfBool32 (RF_CALL *RfFrameFn)(void* userData, RfApp app);
+
+/* A built-in skin: a whole look for every widget (docs/guide/skinning.md). */
+typedef enum RfSkin {
+    RF_SKIN_DEFAULT = 0, /* The default look, the one the Rust apps use. */
+    RF_SKIN_HARBOR = 1, /* Inspired by macOS: round push buttons, a blue focus ring. */
+    RF_SKIN_MONO = 2, /* Flat: square corners, outlines, monospace. */
+    RF_SKIN_SLATE = 3, /* Inspired by Windows 11. */
+    RF_SKIN_PLATFORM = 4, /* The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default. */
+    RF_SKIN_MAX_ENUM = 0x7FFFFFFF
+} RfSkin;
+
+/* The dark or the light side of a skin. */
+typedef enum RfColorScheme {
+    RF_COLOR_SCHEME_DARK = 0, /* The dark side (what a skin shows without a class). */
+    RF_COLOR_SCHEME_LIGHT = 1,
+    RF_COLOR_SCHEME_MAX_ENUM = 0x7FFFFFFF
+} RfColorScheme;
 
 /* What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */
 typedef enum RfTreeEventType {
@@ -1560,13 +1635,15 @@ typedef RfResult (RF_CALL *PFN_rfGetTypeInfo)(RfContext context, RfTypeId type, 
 typedef RfResult (RF_CALL *PFN_rfGetPropertyInfo)(RfContext context, RfTypeId type, uint32_t index, RfPropertyInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfBeginTransaction)(RfContext context);
 typedef RfResult (RF_CALL *PFN_rfCommitTransaction)(RfContext context);
-typedef RfResult (RF_CALL *PFN_rfCreateNode)(RfContext context, RfAtom typeName, RfNode* pNode);
+typedef RfResult (RF_CALL *PFN_rfCreateNode)(RfContext context, const RfNodeCreateInfo* pCreateInfo, RfNode* pNode);
 typedef RfResult (RF_CALL *PFN_rfDestroyNode)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfAppendChild)(RfContext context, RfNode parent, RfNode child);
 typedef RfResult (RF_CALL *PFN_rfInsertChild)(RfContext context, RfNode parent, uint32_t index, RfNode child);
 typedef RfResult (RF_CALL *PFN_rfDetachNode)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfSetRoot)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfSetProperty)(RfContext context, RfNode node, RfAtom property, const RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfSetProperties)(RfContext context, RfNode node, const RfPropertyValue* pValues, uint32_t count);
+typedef RfResult (RF_CALL *PFN_rfSetStyle)(RfContext context, RfNode node, const char* pCss, size_t cssLength);
 typedef RfResult (RF_CALL *PFN_rfGetProperty)(RfContext context, RfNode node, RfAtom property, RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfUpdate)(RfContext context, float width, float height);
 typedef RfResult (RF_CALL *PFN_rfGetLayout)(RfContext context, RfNode node, RfRect* pRect);
@@ -1614,12 +1691,13 @@ typedef RfResult (RF_CALL *PFN_rfSetPartProperty)(RfContext context, RfNode node
 typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
+typedef RfResult (RF_CALL *PFN_rfSetPreferredColorScheme)(RfContext context, RfPreferredColorScheme scheme);
 typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixelOrder order);
 typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
 typedef RfResult (RF_CALL *PFN_rfSetClipboardKeys)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfFocus)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
-typedef RfResult (RF_CALL *PFN_rfRenderToPng)(RfContext context, const RfRenderToPngInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfRenderToImage)(RfContext context, const RfRenderToImageInfo* pInfo, const uint8_t** ppData, size_t* pSize);
 typedef void (RF_CALL *PFN_rfTraceSetEnabled)(uint32_t enabled);
 typedef uint32_t (RF_CALL *PFN_rfTraceName)(const char* name, size_t nameLength);
 typedef void (RF_CALL *PFN_rfTraceBegin)(uint32_t name);
@@ -1655,6 +1733,9 @@ typedef RfResult (RF_CALL *PFN_rfEnumerateExtensions)(uint32_t* pCount, RfExtens
 typedef RfResult (RF_CALL *PFN_rfCreateApp)(const RfAppCreateInfo* pCreateInfo, RfApp* pApp);
 typedef void (RF_CALL *PFN_rfDestroyApp)(RfApp app);
 typedef RfResult (RF_CALL *PFN_rfEnableWidgets)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfSetSkin)(RfContext context, RfSkin skin);
+typedef RfResult (RF_CALL *PFN_rfSetSkinCss)(RfContext context, const char* css, size_t cssLength);
+typedef RfResult (RF_CALL *PFN_rfSetColorScheme)(RfContext context, RfColorScheme scheme);
 typedef RfResult (RF_CALL *PFN_rfDataGridSetColumnTemplate)(RfContext context, RfNode grid, uint32_t column, const char* type, size_t typeLength, const char* props, size_t propsLength);
 typedef RfResult (RF_CALL *PFN_rfTreeClear)(RfContext context, RfNode tree, uint32_t toggleCount);
 typedef RfResult (RF_CALL *PFN_rfTreeAddItem)(RfContext context, RfNode tree, uint32_t parent, const char* label, size_t labelLength, uint32_t* pItem);
@@ -2059,10 +2140,10 @@ RF_API RfResult RF_CALL rfBeginTransaction(RfContext context);
 /* Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction. [thread: any] */
 RF_API RfResult RF_CALL rfCommitTransaction(RfContext context);
 
-/* Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued. [thread: any]
+/* Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame. [thread: any]
  * pNode (out)
  */
-RF_API RfResult RF_CALL rfCreateNode(RfContext context, RfAtom typeName, RfNode* pNode);
+RF_API RfResult RF_CALL rfCreateNode(RfContext context, const RfNodeCreateInfo* pCreateInfo, RfNode* pNode);
 
 /* Destroy a node and its subtree. [thread: any] */
 RF_API RfResult RF_CALL rfDestroyNode(RfContext context, RfNode node);
@@ -2081,6 +2162,16 @@ RF_API RfResult RF_CALL rfSetRoot(RfContext context, RfNode node);
 
 /* Set a property. A NULL-typed value resets it to the default. [thread: any] */
 RF_API RfResult RF_CALL rfSetProperty(RfContext context, RfNode node, RfAtom property, const RfValue* pValue);
+
+/* Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued. [thread: any]
+ * pValues (in, len=count)
+ */
+RF_API RfResult RF_CALL rfSetProperties(RfContext context, RfNode node, const RfPropertyValue* pValues, uint32_t count);
+
+/* Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change. [thread: owner]
+ * pCss (in, len=cssLength)
+ */
+RF_API RfResult RF_CALL rfSetStyle(RfContext context, RfNode node, const char* pCss, size_t cssLength);
 
 /* Read a property (the default when unset). String data is valid until the node changes. [thread: owner, read]
  * pValue (out)
@@ -2330,6 +2421,9 @@ RF_API RfResult RF_CALL rfGetMode(RfContext context, RfMode* pMode);
 /* Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once. [thread: owner] */
 RF_API RfResult RF_CALL rfSetMode(RfContext context, RfMode mode);
 
+/* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.) [thread: owner] */
+RF_API RfResult RF_CALL rfSetPreferredColorScheme(RfContext context, RfPreferredColorScheme scheme);
+
 /* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
 RF_API RfResult RF_CALL rfSetSubpixelOrder(RfContext context, RfSubpixelOrder order);
 
@@ -2347,8 +2441,11 @@ RF_API RfResult RF_CALL rfFocus(RfContext context, RfNode node);
  */
 RF_API RfResult RF_CALL rfNextAction(RfContext context, RfAction* pAction);
 
-/* Update and render the root headlessly (CPU backend) into a PNG. [thread: owner] */
-RF_API RfResult RF_CALL rfRenderToPng(RfContext context, const RfRenderToPngInfo* pInfo);
+/* Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why. [thread: owner]
+ * ppData (out, len=pSize, optional): Memory output: the bytes of the file. NULL with a path.
+ * pSize (out, optional): Memory output: the byte count. NULL with a path.
+ */
+RF_API RfResult RF_CALL rfRenderToImage(RfContext context, const RfRenderToImageInfo* pInfo, const uint8_t** ppData, size_t* pSize);
 
 /* Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing. [thread: free] */
 RF_API void RF_CALL rfTraceSetEnabled(uint32_t enabled);
@@ -2522,8 +2619,19 @@ RF_API RfResult RF_CALL rfCreateApp(const RfAppCreateInfo* pCreateInfo, RfApp* p
 /* Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not. [thread: owner] */
 RF_API void RF_CALL rfDestroyApp(RfApp app);
 
-/* Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing. [thread: owner] [feature: widgets] */
+/* Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfEnableWidgets(RfContext context);
+
+/* Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfSetSkin(RfContext context, RfSkin skin);
+
+/* Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets. [thread: owner] [feature: widgets]
+ * css (in, len=cssLength)
+ */
+RF_API RfResult RF_CALL rfSetSkinCss(RfContext context, const char* css, size_t cssLength);
+
+/* Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfSetColorScheme(RfContext context, RfColorScheme scheme);
 
 /* Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read. [thread: owner] [feature: widgets]
  * grid (in): A data-grid node.

@@ -61,10 +61,22 @@ mod chrome;
 pub mod clock;
 pub mod startup;
 mod collect;
+#[cfg(feature = "alloc")]
+pub mod alloc;
 
 pub use buffer::{Lane, LaneKind, LaneScope, RING_RECORDS, Site, Zone, begin, counter_at, counter_id, end, event_at, frame_mark, frame_number, intern, set_thread_name};
 pub use clock::now_ns;
-pub use collect::{Capture, Collector, Event, Frame, FrameWork, Thread, Track, ZoneRec};
+pub use collect::{Capture, Collector, Event, Frame, FrameWork, Thread, Track, ZoneAlloc, ZoneRec};
+
+/// The whole heap as the counting allocator sees it: `None` without the
+/// feature `alloc`, or when `alloc::CountingAlloc` is not the
+/// global allocator.
+pub fn heap() -> Option<rf_util::mem::Heap> {
+    #[cfg(feature = "alloc")]
+    return alloc::stats();
+    #[cfg(not(feature = "alloc"))]
+    None
+}
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

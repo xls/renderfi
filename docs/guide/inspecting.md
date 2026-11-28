@@ -153,6 +153,9 @@ rf-inspect lang get menu.file                # a key in every language, and the 
 rf-inspect lang set menu.file Files --lang de    # a key's text (default: the language on show)
 rf-inspect lang keys menu                    # every key with "menu", missing ones marked
 rf-inspect lang use de                       # show another language (lang off: none)
+rf-inspect memory                            # memory by category: bytes, peak, change, leak hints
+rf-inspect memory snapshot                   # keep a snapshot (the app keeps the latest 16)
+rf-inspect memory diff                       # what grew since the snapshot, nodes by type too
 rf-inspect edit on                           # the layout editor: see editing-layouts.md
 rf-inspect edit move '#two' into '#bar' before '#one'
 rf-inspect edit diff                         # what 'edit save' would write
@@ -416,6 +419,15 @@ The languages ([themes-and-languages.md](themes-and-languages.md#change-a-text-w
 | `Language.setTranslation` | key, text, code? | Give a key a text in a language (default: the one on show). Every node with the key shows it at once. Returns `code`, `key`, `file`, `writable`, `writeBack`, and `warning` when the text drops a placeholder that the markup passes. |
 | `Language.getKeyUsage` | key | The nodes that use a key: `nodeId`, `property` (`text-key`, `label-key`...), `description`. |
 | `Language.setLanguage` | code | Show another loaded language (null: none). |
+
+Memory ([memory.md](memory.md)): where the app's memory goes and what grows.
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `Memory.getUsage` | text? | `total`, `entries` (`category`, `bytes`, `count`), `heap` when the app counts its allocations, `rows` with the `peak` of each category and its `change` since the first call, and `leakHints` (categories that only grew in the last idle samples). `text` true adds a summary. |
+| `Memory.snapshot` | details? | Keep a snapshot: the usage with details (nodes by type, images by name, widgets by type). Returns `snapshotId`, `time`, `total`; `details` true adds the whole snapshot. The latest 16 are kept. |
+| `Memory.getSnapshots` | | The snapshots kept. |
+| `Memory.diff` | from?, to?, limit? | What changed from snapshot `from` (default: the latest) to `to` (default: now): `changes` (`category`, `key`, bytes and count before and after), the largest growth first, at most `limit` (100). |
 
 The layout editor ([editing-layouts.md](editing-layouts.md)). These methods need editor mode: call `Editor.enable` first, or start the app with `RF_MODE=editor`. Each change is made in the running UI and in the text of the element's markup file, as one undo step. While the editor is on, `DOM.setAttributeValue`, `DOM.removeAttribute`, `Renderfi.setProperty`, and `CSS.setProperty`, `CSS.toggleProperty` and `CSS.setStyleText` of a node's own style (`node:<nodeId>`) write to the markup too, and changes of rules are undo steps.
 

@@ -1373,7 +1373,7 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 | `index` | 0 | the current slide, from 0. Set it from code or a binding and the carousel glides there |
 | `loop` | false | after the last slide comes the first one |
 | `autoplay` | 0 | seconds between slides. 0 is off |
-| `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides |
+| `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides. `mode` is another name for it |
 | `arrows` | true | show the two arrows |
 | `dots` | true | show one dot per slide |
 | `lazy` | 1 | how many slides on each side of the current one have a place |

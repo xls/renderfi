@@ -26,7 +26,9 @@
 //!   named as in the C++ wrapper (`rfSetProperty(ctx, ...)` ->
 //!   `ctx.setProperty(...)`). Other functions are global (`traceBegin`).
 //! - Strings in are `const string &in`; strings out are returned as `string`,
-//!   copied at once, so no library pointer reaches a script.
+//!   copied at once, so no library pointer reaches a script. Bytes out
+//!   (`const uint8_t**` + a length) are returned as `array<uint8>@`, copied
+//!   the same way.
 //! - Arrays in (`p` + `len=`) are `const array<T>@`; a fixed count
 //!   (`len=6`) is checked. The two-call idiom and out arrays sized by an in
 //!   array become a returned `array<T>@`.
@@ -704,6 +706,8 @@ enum It<'a> {
     Cb { p: &'a Param, cb: String, ud: String },
     FreeCb { p: &'a Param },
     OutStr { p: &'a Param, len: String },
+    /// Bytes the library owns (`const uint8_t** p` + `size_t* len`): copied into an array.
+    OutBytes { p: &'a Param, len: String },
     OutVal { p: &'a Param, k: Kind },
     OutSized { p: &'a Param, elem: Kind, count: String },
     OutVec { p: &'a Param, elem: Kind, count: String },
@@ -711,12 +715,13 @@ enum It<'a> {
 
 impl It<'_> {
     fn is_out(&self) -> bool {
-        matches!(self, It::OutStr { .. } | It::OutVal { .. } | It::OutSized { .. } | It::OutVec { .. })
+        matches!(self, It::OutStr { .. } | It::OutBytes { .. } | It::OutVal { .. } | It::OutSized { .. } | It::OutVec { .. })
     }
     /// The script type of an out.
     fn out_type(&self) -> String {
         match self {
             It::OutStr { .. } => "string".into(),
+            It::OutBytes { .. } => "array<uint8>@".into(),
             It::OutVal { k, .. } => k.script(),
             It::OutSized { elem, .. } | It::OutVec { elem, .. } => format!("array<{}>@", elem.script()),
             _ => String::new(),
@@ -793,6 +798,7 @@ fn classify<'a>(spec: &Spec, f: &'a Func, method: bool) -> Result<Vec<It<'a>>, S
                 _ => return Err(format!("{}: {} cannot be passed", p.name, p.ty.base)),
             },
             Dir::Out if p.ty.ptr == 2 && p.ty.base == "char" => It::OutStr { p, len: p.len.clone().ok_or("a returned string without len=")? },
+            Dir::Out if p.ty.ptr == 2 && p.ty.base == "uint8_t" => It::OutBytes { p, len: p.len.clone().ok_or("returned bytes without len=")? },
             Dir::Out if p.ty.ptr == 1 && p.len.is_some() => {
                 let l = p.len.clone().unwrap();
                 if !elem_ok(spec, &k) {
@@ -1018,6 +1024,20 @@ fn render(
                     ai += 1;
                 } else {
                     let _ = writeln!(outputs, "    std::string rv = {value};\n    gen->SetReturnObject(&rv);");
+                }
+            }
+            It::OutBytes { p, len } => {
+                let v = format!("o{idx}");
+                let _ = writeln!(pre, "    const uint8_t* {v} = nullptr;\n    size_t {v}n = 0;");
+                args.insert(p.name.clone(), format!("&{v}"));
+                args.insert(len.clone(), format!("&{v}n"));
+                let make = make_array("gen->GetEngine()", &kind(spec, "uint8_t"), &v, &format!("{v}n"), &format!("a{v}"));
+                if ref_outs {
+                    sp.push(format!("array<uint8>@ &out {}", param_name(p)));
+                    let _ = writeln!(outputs, "{make}    *static_cast<CScriptArray**>(gen->GetArgAddress({ai})) = a{v};");
+                    ai += 1;
+                } else {
+                    let _ = writeln!(outputs, "{make}    gen->SetReturnObject(a{v});\n    a{v}->Release();");
                 }
             }
             It::OutVal { p, k } => {

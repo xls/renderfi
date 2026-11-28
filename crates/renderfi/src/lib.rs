@@ -12,7 +12,7 @@
 //!     <text text-key="hello">Hello</text>
 //!   </box>"#).unwrap();
 //! ui.set_root(root).unwrap();
-//! ui.render_to_png("hello.png".as_ref(), 640, 360, 1.0).unwrap();
+//! ui.render_to_image("hello.png", &renderfi::ImageOptions::new(640, 360)).unwrap();
 //! ```
 
 mod access;
@@ -28,9 +28,11 @@ mod cpu_render;
 mod component;
 mod custom;
 mod data;
+mod declarations;
 mod clipboard;
 mod deco;
 mod edit;
+mod fontface;
 mod textfield;
 mod richtext;
 mod sandbox;
@@ -58,6 +60,7 @@ pub mod scrollbar;
 pub mod schema;
 mod targets;
 mod vectors;
+mod memory;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
@@ -67,10 +70,12 @@ pub use image_cache::ImageStats;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
+pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, parse_language, placeholders};
 pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
+pub use rf_markup::{ColorScheme, Contrast, Pointer};
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
@@ -80,6 +85,8 @@ pub use rf_core::{
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
+/// What changed in a node (`Context::take_changes`).
+pub use rf_core::tree::dirty;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
 pub use rf_core::value::parse_color;
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
@@ -87,10 +94,15 @@ pub use material::Material;
 pub use parts::{InspectBuilder, Part, PartEdit, PartPath, PartProp, PartSelector, PartSet, PartState, Picked};
 /// The clock: `Instant` that also works in a browser.
 pub use rf_util::time;
+/// Memory accounting: counters, usage, snapshots and diffs (see `Ui::memory_usage`).
+pub use rf_util::mem;
 /// The log hook: tools listen, the app and the library write lines (`log_info!` ...).
 pub use rf_util::{log, log_debug, log_error, log_info, log_warn};
 #[cfg(not(target_arch = "wasm32"))]
 pub use rf_render::FatmapRenderer;
+#[cfg(not(target_arch = "wasm32"))]
+pub use cpu_render::{ImageOptions, ImageTarget};
+pub use rf_image::ImageFormat;
 pub use rf_render::{Cmd, DisplayList, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
@@ -122,6 +134,22 @@ pub const FEATURES: &[(&str, bool)] = &[
 /// True when this build of renderfi has the Cargo feature `name`.
 pub fn has_feature(name: &str) -> bool {
     FEATURES.iter().any(|&(n, on)| n == name && on)
+}
+
+/// The settings `@media` reads that are not about the viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look {
+    system_scheme: ColorScheme,
+    forced_scheme: Option<ColorScheme>,
+    contrast: Contrast,
+    pointer: Pointer,
+    hover: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: Pointer::Fine, hover: true }
+    }
 }
 
 /// Fonts used for the `font-family`, `font-weight` and `font-style`
@@ -156,10 +184,14 @@ pub struct Ui {
     threads: u32,
     /// Named stylesheets in cascade order (later wins). A theme is one slot.
     sheets: Vec<(String, rf_markup::Stylesheet)>,
+    /// The `@font-face` rules of the sheets and their loads (fontface.rs).
+    font_faces: fontface::FontFaces,
     style_index: Option<rf_markup::StyleIndex>,
     /// The material the window shows, the last wish of the root that the
     /// app's loop took, and the color frames start from (material.rs).
     window_material: rf_util::Material,
+    /// What `@media` asks of the user and the device (see `media_env`).
+    look: Look,
     material_wish: rf_util::Material,
     clear_color: u32,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
@@ -209,7 +241,15 @@ pub struct Ui {
     generated: generated::GeneratedNodes,
     /// Why some element types are not there, by tag (markup.rs).
     missing_elements: HashMap<Box<str>, Box<str>>,
+    /// Code that runs for new nodes of some types (`set_type_hook`).
+    type_hooks: HashMap<TypeId, TypeHook>,
+    /// `RF_MEMORY_LOG`: a memory summary now and then (memory.rs).
+    memory_log: Option<Box<memory::MemoryLog>>,
 }
+
+/// Code that runs for each new node of a type, at the start of the next
+/// update (see [`Ui::set_type_hook`]).
+pub type TypeHook = std::sync::Arc<dyn Fn(&mut Ui, NodeId) + Send + Sync>;
 
 impl Ui {
     /// A UI with the bundled fonts (feature `default-fonts`) and one render thread per core.
@@ -229,8 +269,10 @@ impl Ui {
             renderer: None,
             threads,
             sheets: Vec::new(),
+            font_faces: Default::default(),
             style_index: None,
             window_material: rf_util::Material::None,
+            look: Look::default(),
             material_wish: rf_util::Material::None,
             clear_color: 0xFF00_0000,
             keyframes: HashMap::new(),
@@ -259,6 +301,8 @@ impl Ui {
             html: None,
             generated: Default::default(),
             missing_elements: HashMap::new(),
+            type_hooks: HashMap::new(),
+            memory_log: memory::MemoryLog::from_env(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -372,53 +416,21 @@ impl Ui {
     /// These are set on the node itself, so they beat stylesheet rules
     /// (like an inline `style` attribute).
     pub fn set_style(&mut self, node: NodeId, decls: &str) -> Result<(), Error> {
-        for decl in decls.split(';') {
-            let decl = decl.trim();
-            if decl.is_empty() {
-                continue;
-            }
-            let (k, v) = decl.split_once(':').ok_or(Error::InvalidArgument("expected `name: value`"))?;
-            self.set_declaration(node, k.trim(), v.trim())?;
-        }
-        Ok(())
+        let plan = plan_style(&NodeDecls { ctx: &self.ctx, node }, decls).map_err(|e| e.error)?;
+        self.apply_plan(node, plan)
     }
 
     /// Set one CSS declaration on the node, the way a stylesheet reads it:
     /// a property, or one of the web's shorthands (`flex: 1`, `margin: 0
     /// auto`, `inset: 0`), which sets its longhands.
     pub fn set_declaration(&mut self, node: NodeId, k: &str, v: &str) -> Result<(), Error> {
-        match self.ctx.set(node, k, v) {
-            // the last one wins: a shorthand takes its sides back
-            Ok(()) => {
-                for side in rf_markup::family_longhands(k) {
-                    if let Some(side) = self.ctx.lookup_atom(side)
-                        && self.ctx.get_set(node, side).is_some()
-                    {
-                        self.ctx.set(node, side, Value::Null)?;
-                    }
-                }
-                Ok(())
-            }
-            // the web's shorthands (`flex: 1`, `margin: 0 auto`) and
-            // value names (`font-weight: 600`): their longhands
-            Err(e) => {
-                let mut result = Ok(());
-                let mut any = false;
-                // initial, unset and revert take the node's own value away
-                // (inherit needs a stylesheet rule)
-                if ["initial", "unset", "revert"].iter().any(|w| v.eq_ignore_ascii_case(w)) && !matches!(e, Error::UnknownProperty) {
-                    return self.ctx.set(node, k, Value::Null);
-                }
-                let expanded = rf_markup::expand_shorthand(&k.to_ascii_lowercase(), v, &mut |name, value| {
-                    any = true;
-                    if result.is_ok() {
-                        // (a part can be a shorthand again: `border-width` of `border`)
-                        result = self.set_declaration(node, name, &value);
-                    }
-                });
-                if expanded == rf_markup::Expanded::Yes && any { result } else { Err(e) }
-            }
-        }
+        let mut plan = Vec::new();
+        plan_declaration(&NodeDecls { ctx: &self.ctx, node }, k, v, &mut plan)?;
+        self.apply_plan(node, plan)
+    }
+
+    fn apply_plan(&mut self, node: NodeId, plan: Vec<(Atom, Value)>) -> Result<(), Error> {
+        plan.into_iter().try_for_each(|(prop, value)| self.ctx.set(node, prop, value))
     }
 
     /// Make `child` the last child of `parent`. The child of a component
@@ -438,6 +450,7 @@ impl Ui {
     }
 
     pub fn destroy(&mut self, node: NodeId) -> Result<(), Error> {
+        rf_trace::zone!("ui.destroy");
         self.ctx.destroy(node)?;
         self.native_drop_dead(); // native widgets (native.rs) go with their nodes
         Ok(())
@@ -563,14 +576,70 @@ impl Ui {
         self.frame.invalidate_style();
     }
 
-    /// `@media (prefers-reduced-motion: ...)` rules are left out of the
-    /// index when they do not fit: a new setting needs a new index (only
-    /// when a sheet asks for it).
+    /// `@media` rules about the user's settings and the device
+    /// (`prefers-reduced-motion`, `prefers-color-scheme`, ...) are left out
+    /// of the index when they do not fit: a new setting needs a new index
+    /// (only when a sheet asks about such a setting).
     pub(crate) fn reduced_motion_changed(&mut self) {
-        let asks = |m: &rf_markup::MediaQuery| m.reduced_motion.is_some();
+        let asks = |m: &rf_markup::Media| m.reads_env();
         if self.sheets.iter().any(|(_, s)| s.rules.iter().any(|r| r.media.as_ref().is_some_and(asks))) {
             self.rebuild_style_index();
         }
+    }
+
+    /// What `@media` features that are not about the viewport see.
+    pub(crate) fn media_env(&self) -> rf_markup::MediaEnv {
+        rf_markup::MediaEnv {
+            mode: self.ctx.mode(),
+            reduced_motion: self.reduced_motion(),
+            material: self.window_material,
+            color_scheme: self.color_scheme(),
+            contrast: self.look.contrast,
+            hover: self.look.hover,
+            pointer: self.look.pointer,
+        }
+    }
+
+    /// Change the look and make a new index when a sheet asks about it.
+    fn set_look(&mut self, look: Look) {
+        if look != self.look {
+            self.look = look;
+            self.reduced_motion_changed();
+        }
+    }
+
+    /// The system's color scheme: light or dark. `@media
+    /// (prefers-color-scheme: dark)` rules hold for dark, unless the app
+    /// chose one with [`Ui::set_color_scheme`]. rf-app's `AppWindow` sets it
+    /// from the platform (and when the user changes it); without that it is
+    /// light (headless, tests).
+    pub fn set_system_color_scheme(&mut self, scheme: ColorScheme) {
+        self.set_look(Look { system_scheme: scheme, ..self.look });
+    }
+
+    /// The app's own choice of color scheme for `@media
+    /// (prefers-color-scheme)`: `Some(Dark)` or `Some(Light)` whatever the
+    /// system says, `None` to follow the system again.
+    pub fn set_color_scheme(&mut self, scheme: Option<ColorScheme>) {
+        self.set_look(Look { forced_scheme: scheme, ..self.look });
+    }
+
+    /// The color scheme `@media (prefers-color-scheme)` sees now.
+    pub fn color_scheme(&self) -> ColorScheme {
+        self.look.forced_scheme.unwrap_or(self.look.system_scheme)
+    }
+
+    /// The user's contrast setting, for `@media (prefers-contrast)`. rf-app
+    /// sets `More` when the system's high contrast is on.
+    pub fn set_contrast(&mut self, contrast: Contrast) {
+        self.set_look(Look { contrast, ..self.look });
+    }
+
+    /// The main pointing device, for `@media (pointer)` and `(hover)` (and
+    /// `any-pointer`, `any-hover`): a mouse is `Fine` and can hover (the
+    /// default); a touch screen is `Coarse` and cannot.
+    pub fn set_pointer(&mut self, pointer: Pointer, hover: bool) {
+        self.set_look(Look { pointer, hover, ..self.look });
     }
 
     /// Make the style index from the sheets (with the live style edits of
@@ -585,11 +654,26 @@ impl Ui {
         let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
         self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
         self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).collect::<Vec<_>>());
+        if sheets.iter().any(|s| !s.font_faces.is_empty()) {
+            self.load_font_faces(&sheets);
+        }
         // properties the selectors read: a change of one restyles the subtree
         // (also the ones inside :not(), :is(), :has() ...)
         let mut props: Vec<Atom> = Vec::new();
         for selector in sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors) {
-            selector.visit(&mut |c| props.extend(c.attrs.iter().map(|a| self.ctx.intern(a.name()))));
+            selector.visit(&mut |c| {
+                props.extend(c.attrs.iter().map(|a| self.ctx.intern(a.name())));
+                // :dir(), :lang() and :link read attributes too (:dir and :lang those above)
+                for p in &c.pseudo {
+                    let name = match p {
+                        rf_markup::PseudoClass::Dir(_) => "dir",
+                        rf_markup::PseudoClass::Lang(_) => "lang",
+                        rf_markup::PseudoClass::AnyLink => "href",
+                        _ => continue,
+                    };
+                    props.push(self.ctx.intern(name));
+                }
+            });
         }
         // `@supports (name: value)`: a property some node type has, with
         // a value it takes; or a shorthand whose longhands all do
@@ -609,7 +693,7 @@ impl Ui {
                     && all)
         };
         self.style_index = (!sheets.is_empty()).then(|| {
-            let env = rf_markup::MediaEnv { mode: self.ctx.mode(), reduced_motion: self.reduced_motion(), material: self.window_material };
+            let env = self.media_env();
             let mut index = rf_markup::StyleIndex::with_supports(&sheets, env, &supports);
             index.check_values(custom::fits);
             index
@@ -732,12 +816,49 @@ impl Ui {
         }
     }
 
+    /// Run `hook` for every new node of type `ty` (and a node moved to
+    /// another parent) at the start of the next update, before styles and
+    /// layout: a widget crate builds the parts of its widgets there, so
+    /// the first layout already has them. None takes the hook away.
+    pub fn set_type_hook(&mut self, ty: TypeId, hook: Option<TypeHook>) {
+        match hook {
+            Some(h) => self.type_hooks.insert(ty, h),
+            None => self.type_hooks.remove(&ty),
+        };
+    }
+
+    /// The hooks of the new nodes (`set_type_hook`). Nothing to do without hooks.
+    fn run_type_hooks(&mut self) {
+        if self.type_hooks.is_empty() {
+            return;
+        }
+        rf_trace::zone!("ui.type_hooks");
+        let tree = self.ctx.tree();
+        // (new and moved nodes are the ones whose selectors may match anew)
+        let new: Vec<(NodeId, TypeHook)> = tree
+            .changed()
+            .iter()
+            .filter_map(|&id| {
+                let n = tree.get(id).filter(|n| n.dirty & rf_core::tree::dirty::SELECTORS != 0)?;
+                Some((id, self.type_hooks.get(&n.ty)?.clone()))
+            })
+            .collect();
+        for (id, hook) in new {
+            if self.ctx.node(id).is_some() {
+                hook(self, id);
+            }
+        }
+    }
+
     // ---- frames -----------------------------------------------------------
 
     /// Frame boundary: apply queued changes, cascade, style and lay out.
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
         rf_trace::zone!("ui.update");
         let _start = rf_trace::startup::span("ui update");
+        if self.memory_log.is_some() {
+            self.memory_log_tick();
+        }
         rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();
@@ -749,6 +870,7 @@ impl Ui {
         self.prune_sources(); // of destroyed nodes (inspect.rs)
         self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
+        self.run_type_hooks(); // new nodes of types with a hook: before they are styled
         if self.html.is_some() {
             self.html_tables(); // the places of table cells (html.rs)
         }
@@ -1096,3 +1218,18 @@ mod rtl_tests;
 mod component_tests;
 #[cfg(test)]
 mod clipboard_tests;
+
+/// The declarations of a node that exists: its type tells what it takes.
+struct NodeDecls<'a> {
+    ctx: &'a rf_core::Context,
+    node: NodeId,
+}
+
+impl DeclTarget for NodeDecls<'_> {
+    fn property(&self, name: &str) -> Option<Atom> {
+        self.ctx.lookup_atom(name)
+    }
+    fn takes(&self, prop: Atom, value: &Value) -> Result<(), Error> {
+        self.ctx.convert(self.node, prop, value).map(drop)
+    }
+}

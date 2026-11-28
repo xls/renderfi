@@ -15,6 +15,7 @@ rf-render = { path = "../rf-render" }
 rf-text = { path = "../rf-text", default-features = false }
 rf-trace = { path = "../rf-trace" }
 rf-syslib = { path = "../rf-syslib" }
+rf-util = { path = "../rf-util" }
 
 [dev-dependencies]
 rf-widgets = { path = "../rf-widgets" }

@@ -23,7 +23,7 @@ fn main() {
     vt.feed(&demo::shell_session());
     vt.feed(&demo::vim_screen(cols, rows));
     vt.sync(&mut ui);
-    ui.render_to_png("out/vterm-vim.png".as_ref(), w, h, scale).expect("write png");
+    ui.render_to_image("out/vterm-vim.png", &renderfi::ImageOptions { scale, ..renderfi::ImageOptions::new(w, h) }).expect("write png");
 
     vt.feed(&demo::vim_exit());
     // select from "Cargo.toml" to the end of the next line
@@ -32,7 +32,7 @@ fn main() {
     sel.head = Point { line: n + 1, col: 20 };
     vt.selection = Some(sel);
     let stats = vt.sync(&mut ui);
-    let st = ui.render_to_png("out/vterm.png".as_ref(), w, h, scale).expect("write png");
+    let st = ui.render_to_image("out/vterm.png", &renderfi::ImageOptions { scale, ..renderfi::ImageOptions::new(w, h) }).expect("write png");
     println!("selected: {:?}", vt.selected_text());
     println!("rows changed {}, layout {} us, display list {} us, render {} us", stats.rows_changed, st.layout_micros, st.display_list_micros, st.render_micros);
     for warning in ui.take_warnings() {
@@ -45,7 +45,7 @@ fn main() {
     let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
     vt.feed(&demo::images_session(200, 120));
     vt.finish_images(&mut ui, w as f32, h as f32);
-    ui.render_to_png("out/vterm-images.png".as_ref(), w, h, scale).expect("write png");
+    ui.render_to_image("out/vterm-images.png", &renderfi::ImageOptions { scale, ..renderfi::ImageOptions::new(w, h) }).expect("write png");
     for warning in ui.take_warnings() {
         eprintln!("warning: {warning}");
     }

@@ -319,14 +319,21 @@ fn scroll_of(scroll: &std::collections::HashMap<NodeId, (f32, f32)>, id: NodeId)
 /// `moving`: the text is drawn off the pixel grid (see `FrameState::text_render`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, edit: Option<EditView>, scroll: &std::collections::HashMap<NodeId, (f32, f32)>, (cx, cy): (f32, f32), op: f32, moving: bool) {
-    let op = if l.placeholder { op * 0.45 } else { op };
+    // the placeholder: its own color (::placeholder), else the text color faded
+    let own_placeholder = l.placeholder && l.style.text.rare != 0 && l.style.text.rare().placeholder_color >> 24 != 0;
+    let op = if l.placeholder && !own_placeholder { op * 0.45 } else { op };
+    // what is behind selected text (::selection), else the text color at 30%
+    let selection = |color: u32| {
+        let own = if l.style.text.rare != 0 { l.style.text.rare().selection_background } else { 0 };
+        if own >> 24 != 0 { Fill::Solid(with_opacity(own, op)) } else { Fill::Solid(with_opacity(color, 0.3 * op)) }
+    };
     let Some(b) = &l.field else {
         if let Some(t) = &l.text {
             // selected plain text (select.rs): behind the glyphs, like a field's selection
             if !frame.selected.is_empty()
                 && let Some(&(a, z)) = frame.selected.get(&l.id)
             {
-                let fill = Fill::Solid(with_opacity(l.style.text.color, 0.3 * op));
+                let fill = selection(l.style.text.color);
                 for (i, ln) in t.lines.iter().enumerate().filter(|(_, ln)| a < ln.end.max(ln.start + 1) && z > ln.start) {
                     t.line_range(i, a.max(ln.start), z.min(ln.end), &mut |x0, x1| dl.rect(Rect::new(cx + x0, cy + ln.top, x1 - x0, ln.height), 0.0, fill));
                 }
@@ -354,7 +361,7 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
             // the composition sits at the caret, so the selection end moves with it
             let shift = |i: usize| if i > e.caret { i + e.preedit } else { i };
             let full = sx + l.content.width;
-            paint_range(dl, b, (shift(a), shift(z)), (top, bottom), (ox, oy), Some(full), Fill::Solid(with_opacity(color, 0.3 * op)), |r| r);
+            paint_range(dl, b, (shift(a), shift(z)), (top, bottom), (ox, oy), Some(full), selection(color), |r| r);
         }
     }
     for p in b.visible(top, bottom) {
@@ -365,6 +372,12 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
             continue;
         }
         let glyphs = &p.layout.glyphs[lines[i0].glyph_start..lines[i1 - 1].glyph_end];
+        if own_placeholder {
+            let color = with_opacity(l.style.text.rare().placeholder_color, op);
+            let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: ox + g.x, y: oy + p.top + g.y, size: g.size };
+            dl.glyphs_with(color, glyphs.iter().map(glyph).collect(), frame.text_render(&l.style.text, color, moving));
+            continue;
+        }
         paint_glyphs(frame, dl, l, glyphs, (ox, oy + p.top), p.start, b.colored, op, moving);
     }
     if b.colored && !l.placeholder
@@ -497,7 +510,7 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
     // text-shadow: under the text, the last one at the bottom (nearly no text has one)
     if !l.style.text.shadows.is_none() {
         let all: Vec<GlyphInstance> = glyphs.iter().map(glyph).collect();
-        for s in l.style.text.shadows.iter().rev() {
+        for s in l.style.text.shadows.visible().iter().rev() {
             let color = with_opacity(s.color, op);
             dl.text_shadow(color, &all, frame.text_render(&l.style.text, color, moving), s.dx, s.dy, s.blur);
         }

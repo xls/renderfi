@@ -55,7 +55,7 @@ public enum StructureType: Int32 {
     case contextCreateInfo = 1
     case typeInfo = 2
     case propertyInfo = 3
-    case renderToPngInfo = 4
+    case renderToImageInfo = 4
     case typeCreateInfo = 5
     case nativeWidgetInfo = 6
     case inputEvent = 7
@@ -92,6 +92,8 @@ public enum StructureType: Int32 {
     case undoState = 38
     case gridEvent = 39
     case gridColumn = 40
+    case propertyValue = 41
+    case nodeCreateInfo = 42
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -364,6 +366,20 @@ public enum Mode: Int32 {
     public init?(_ c: RfMode) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// The color scheme '@media (prefers-color-scheme)' sees.
+public enum PreferredColorScheme: Int32 {
+    /// Follow the system (light when nothing says otherwise).
+    case system = 0
+    /// Light, whatever the system says.
+    case light = 1
+    /// Dark, whatever the system says.
+    case dark = 2
+    /// The C value, for the C functions.
+    public var c: RfPreferredColorScheme { RfPreferredColorScheme(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfPreferredColorScheme) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// What a property affects and how it behaves.
 public struct PropertyFlags: OptionSet {
     public let rawValue: UInt32
@@ -508,6 +524,24 @@ public struct PropertyFieldFlags: OptionSet {
     public static let collapsed = PropertyFieldFlags(rawValue: 16)
 }
 
+/// The file format of a picture from rfRenderToImage. Each value is an encoder of the image registry; a new format is a new value.
+public enum ImageFormat: Int32 {
+    /// From the extension of the path (.png, .jpg, .bmp, .rgba); PNG for memory output.
+    case auto = 0
+    /// PNG, lossless, with alpha.
+    case png = 1
+    /// JPEG, lossy (quality applies), no alpha. Needs the jpeg feature.
+    case jpeg = 2
+    /// BMP, lossless, with alpha. Needs the bmp feature.
+    case bmp = 3
+    /// Raw pixels: 4 bytes per pixel (R, G, B, A), straight alpha, rows top to bottom, no header.
+    case rawRgba8 = 4
+    /// The C value, for the C functions.
+    public var c: RfImageFormat { RfImageFormat(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfImageFormat) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags).
 public struct DocumentFlags: OptionSet {
     public let rawValue: UInt32
@@ -550,6 +584,8 @@ public enum CommandType: Int32 {
     case setRoot = 5
     /// Set the property `name` of `node` to `value`; a NULL-typed value resets it.
     case setProperty = 6
+    /// Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD.
+    case setStyle = 7
     /// The C value, for the C functions.
     public var c: RfCommandType { RfCommandType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -672,6 +708,35 @@ public enum FileDialogType: Int32 {
     public var c: RfFileDialogType { RfFileDialogType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfFileDialogType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// A built-in skin: a whole look for every widget (docs/guide/skinning.md).
+public enum Skin: Int32 {
+    /// The default look, the one the Rust apps use.
+    case `default` = 0
+    /// Inspired by macOS: round push buttons, a blue focus ring.
+    case harbor = 1
+    /// Flat: square corners, outlines, monospace.
+    case mono = 2
+    /// Inspired by Windows 11.
+    case slate = 3
+    /// The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default.
+    case platform = 4
+    /// The C value, for the C functions.
+    public var c: RfSkin { RfSkin(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfSkin) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// The dark or the light side of a skin.
+public enum ColorScheme: Int32 {
+    /// The dark side (what a skin shows without a class).
+    case dark = 0
+    case light = 1
+    /// The C value, for the C functions.
+    public var c: RfColorScheme { RfColorScheme(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfColorScheme) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
@@ -991,6 +1056,15 @@ public struct Node: Hashable {
     public var isNull: Bool { handle == 0 }
 }
 
+/// A C copy of a string for a struct field: the pointer (free it with
+/// `deallocate()`) and the length in bytes.
+func copyString(_ s: String) -> (UnsafeMutablePointer<CChar>, Int) {
+    let bytes = Array(s.utf8CString)
+    let p = UnsafeMutablePointer<CChar>.allocate(capacity: bytes.count)
+    p.initialize(from: bytes, count: bytes.count)
+    return (p, bytes.count - 1)
+}
+
 /// Keeps a Swift closure behind a C callback's userData.
 final class CallbackBox<F> {
     let fn: F
@@ -1031,6 +1105,232 @@ extension Context {
 extension RfAction {
     /// The action name (the handler property's value), copied.
     public var nameText: String { name == nil ? "" : String(decoding: UnsafeRawBufferPointer(start: name, count: nameLength), as: UTF8.self) }
+}
+
+/// One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored. (the Swift form of RfInputEvent: sType is set by the functions that take it)
+public struct InputEvent {
+    public var pNext: UnsafeRawPointer?
+    public var type: InputType
+    public var x: Float
+    public var y: Float
+    public var dx: Float
+    public var dy: Float
+    /// 0 = primary, 1 = secondary, 2 = middle.
+    public var button: UInt32
+    public var key: Key
+    /// Unicode code point for RF_KEY_CHARACTER.
+    public var character: UInt32
+    /// Modifier keys held (any event type may set it).
+    public var modifiers: ModifierFlags
+    /// Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet.
+    public var pointerKind: PointerKind
+    /// Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet.
+    public var pointerId: UInt32
+    /// Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet.
+    public var pressure: Float
+    /// Pen: the angle from upright towards +x, -90 to 90 degrees. Not used yet.
+    public var tiltX: Float
+    /// Pen: the same towards +y. Not used yet.
+    public var tiltY: Float
+    /// When it happened, in nanoseconds on a monotonic clock; 0 when not known. Kept for gestures and latency measurements: not used yet.
+    public var timestampNs: UInt64
+    /// RF_INPUT_TEXT: UTF-8. RF_INPUT_DROP_ENTER: the MIME types, one per line. RF_INPUT_DROP: the MIME type.
+    public var text: String
+    /// RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput.
+    public var data: UnsafeRawPointer?
+    public var dataLength: Int
+
+    public init(pNext: UnsafeRawPointer? = nil, type: InputType = .pointerMove, x: Float = 0, y: Float = 0, dx: Float = 0, dy: Float = 0, button: UInt32 = 0, key: Key = .unknown, character: UInt32 = 0, modifiers: ModifierFlags = [], pointerKind: PointerKind = .mouse, pointerId: UInt32 = 0, pressure: Float = 0, tiltX: Float = 0, tiltY: Float = 0, timestampNs: UInt64 = 0, text: String = "", data: UnsafeRawPointer? = nil, dataLength: Int = 0) {
+        self.pNext = pNext
+        self.type = type
+        self.x = x
+        self.y = y
+        self.dx = dx
+        self.dy = dy
+        self.button = button
+        self.key = key
+        self.character = character
+        self.modifiers = modifiers
+        self.pointerKind = pointerKind
+        self.pointerId = pointerId
+        self.pressure = pressure
+        self.tiltX = tiltX
+        self.tiltY = tiltY
+        self.timestampNs = timestampNs
+        self.text = text
+        self.data = data
+        self.dataLength = dataLength
+    }
+}
+
+/// Where rfScrollTo scrolls a scroll container. (the Swift form of RfScrollToInfo: sType is set by the functions that take it)
+public struct ScrollToInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The new horizontal offset in logical pixels, used when setX is true.
+    public var x: Float
+    /// The new vertical offset, used when setY is true.
+    public var y: Float
+    public var setX: Bool
+    public var setY: Bool
+    public var behavior: ScrollBehavior
+
+    public init(pNext: UnsafeRawPointer? = nil, x: Float = 0, y: Float = 0, setX: Bool = false, setY: Bool = false, behavior: ScrollBehavior = .auto) {
+        self.pNext = pNext
+        self.x = x
+        self.y = y
+        self.setX = setX
+        self.setY = setY
+        self.behavior = behavior
+    }
+}
+
+/// How to draw or measure text in a native widget. Start from the RfWidgetState values. (the Swift form of RfTextStyle: sType is set by the functions that take it)
+public struct TextStyle {
+    public var pNext: UnsafeRawPointer?
+    /// Straight alpha 0xAARRGGBB.
+    public var color: UInt32
+    public var fontSize: Float
+    public var bold: Bool
+    public var monospace: Bool
+
+    public init(pNext: UnsafeRawPointer? = nil, color: UInt32 = 0, fontSize: Float = 0, bold: Bool = false, monospace: Bool = false) {
+        self.pNext = pNext
+        self.color = color
+        self.fontSize = fontSize
+        self.bold = bold
+        self.monospace = monospace
+    }
+}
+
+/// Parameters for rfCreateContext. (the Swift form of RfContextCreateInfo: sType is set by the functions that take it)
+public struct ContextCreateInfo {
+    /// Extension chain, NULL for now.
+    public var pNext: UnsafeRawPointer?
+    /// RF_MAKE_API_VERSION of the API the caller was written against.
+    public var apiVersion: UInt32
+    /// Render worker threads: 0 = one per CPU core, 1 = render on the calling thread.
+    public var workerThreads: UInt32
+    /// Load the bundled Noto Sans fonts.
+    public var loadDefaultFonts: Bool
+
+    public init(pNext: UnsafeRawPointer? = nil, apiVersion: UInt32 = 0, workerThreads: UInt32 = 0, loadDefaultFonts: Bool = false) {
+        self.pNext = pNext
+        self.apiVersion = apiVersion
+        self.workerThreads = workerThreads
+        self.loadDefaultFonts = loadDefaultFonts
+    }
+}
+
+/// Headless rendering into an image file or into memory. Zero means the default for every field but width and height. (the Swift form of RfRenderToImageInfo: sType is set by the functions that take it)
+public struct RenderToImageInfo {
+    public var pNext: UnsafeRawPointer?
+    /// RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output.
+    public var format: ImageFormat
+    /// 1 (smallest) to 100 (best), for lossy formats (JPEG). 0: 90.
+    public var quality: UInt32
+    /// UTF-8 file path. Empty: the bytes come back through ppData and pSize instead.
+    public var path: String
+    /// Logical width the root is laid out in; also the width of the picture without a node.
+    public var width: UInt32
+    /// Logical height, as width.
+    public var height: UInt32
+    /// Device pixels per logical pixel (e.g. 2.0 for HiDPI). 0: 1.
+    public var scale: Float
+    /// 0: the whole root. Else only this node and its subtree, with its top left corner at the picture's; the picture has the size of the node's border box.
+    public var node: Node
+    /// 1: the picture starts from background. 0: from the clear color of the context (opaque black).
+    public var useBackground: Bool
+    /// The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB.
+    public var background: UInt32
+
+    public init(pNext: UnsafeRawPointer? = nil, format: ImageFormat = .auto, quality: UInt32 = 0, path: String = "", width: UInt32 = 0, height: UInt32 = 0, scale: Float = 0, node: Node = Node.null, useBackground: Bool = false, background: UInt32 = 0) {
+        self.pNext = pNext
+        self.format = format
+        self.quality = quality
+        self.path = path
+        self.width = width
+        self.height = height
+        self.scale = scale
+        self.node = node
+        self.useBackground = useBackground
+        self.background = background
+    }
+}
+
+/// Parameters for rfCreateApp. (the Swift form of RfAppCreateInfo: sType is set by the functions that take it)
+public struct AppCreateInfo {
+    public var pNext: UnsafeRawPointer?
+    /// RF_MAKE_API_VERSION of the API the caller was written against.
+    public var apiVersion: UInt32
+    /// The app's name: screen readers say it, notifications show it.
+    public var name: String
+    /// A reverse-DNS id like 'org.example.Notes': the Wayland app id, the X11 class, the single-instance name. Empty: 'renderfi'.
+    public var id: String
+    /// The app's own version, as RF_MAKE_VERSION (for logs and the about box).
+    public var version: UInt32
+    public var renderer: RendererPreference
+    public var flags: AppFlags
+
+    public init(pNext: UnsafeRawPointer? = nil, apiVersion: UInt32 = 0, name: String = "", id: String = "", version: UInt32 = 0, renderer: RendererPreference = .auto, flags: AppFlags = []) {
+        self.pNext = pNext
+        self.apiVersion = apiVersion
+        self.name = name
+        self.id = id
+        self.version = version
+        self.renderer = renderer
+        self.flags = flags
+    }
+}
+
+/// Parameters for rfShowFileDialog. Empty strings take the system's default. (the Swift form of RfFileDialogInfo: sType is set by the functions that take it)
+public struct FileDialogInfo {
+    public var pNext: UnsafeRawPointer?
+    public var type: FileDialogType
+    /// The window it belongs to (a sheet on macOS), or NULL.
+    public var parent: OpaquePointer?
+    public var title: String
+    /// File types, one per line: 'Images|*.png;*.jpg'. A pattern with a / is a MIME type (Linux only).
+    public var filters: String
+    /// The folder it starts in.
+    public var folder: String
+    /// SAVE: the suggested file name.
+    public var name: String
+    /// The text of the OK button.
+    public var acceptLabel: String
+
+    public init(pNext: UnsafeRawPointer? = nil, type: FileDialogType = .open, parent: OpaquePointer? = nil, title: String = "", filters: String = "", folder: String = "", name: String = "", acceptLabel: String = "") {
+        self.pNext = pNext
+        self.type = type
+        self.parent = parent
+        self.title = title
+        self.filters = filters
+        self.folder = folder
+        self.name = name
+        self.acceptLabel = acceptLabel
+    }
+}
+
+/// An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic. (the Swift form of RfDiagnostic: sType is set by the functions that take it)
+public struct Diagnostic {
+    public var pNext: UnsafeRawPointer?
+    public var severity: Severity
+    /// Whose code it is about (0: the app).
+    public var owner: RfOwner
+    /// The node it is about, or 0.
+    public var node: Node
+    /// The native widget type whose callback it is about, or 0.
+    public var type: RfTypeId
+    /// UTF-8. From rfNextDiagnostic: valid until the next rfNextDiagnostic.
+    public var message: String
+
+    public init(pNext: UnsafeRawPointer? = nil, severity: Severity = .info, owner: RfOwner = 0, node: Node = Node.null, type: RfTypeId = 0, message: String = "") {
+        self.pNext = pNext
+        self.severity = severity
+        self.owner = owner
+        self.node = node
+        self.type = type
+        self.message = message
+    }
 }
 
 /// Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call.
@@ -1112,6 +1412,7 @@ public final class Context {
     /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget.
     public func registerType(_ pCreateInfo: RfTypeCreateInfo) throws -> RfTypeId {
         var pCreateInfo_ = pCreateInfo
+        pCreateInfo_.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO
         var pType_ = RfTypeId()
         let res__ = try check(rfRegisterType(handle, &pCreateInfo_, &pType_), "rfRegisterType")
         _ = res__
@@ -1155,10 +1456,12 @@ public final class Context {
         return res__
     }
 
-    /// Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued.
-    public func createNode(_ typeName: RfAtom) throws -> Node {
+    /// Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame.
+    public func createNode(_ pCreateInfo: RfNodeCreateInfo) throws -> Node {
+        var pCreateInfo_ = pCreateInfo
+        pCreateInfo_.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO
         var pNode_ = RfNode()
-        let res__ = try check(rfCreateNode(handle, typeName, &pNode_), "rfCreateNode")
+        let res__ = try check(rfCreateNode(handle, &pCreateInfo_, &pNode_), "rfCreateNode")
         _ = res__
         return Node(pNode_)
     }
@@ -1197,6 +1500,19 @@ public final class Context {
     @discardableResult public func setProperty(_ node: Node, _ property: RfAtom, _ pValue: RfValue) throws -> Int32 {
         var pValue_ = pValue
         let res__ = try check(rfSetProperty(handle, node.handle, property, &pValue_), "rfSetProperty")
+        return res__
+    }
+
+    /// Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued.
+    @discardableResult public func setProperties(_ node: Node, _ pValues: [RfPropertyValue]) throws -> Int32 {
+        let res__ = try check(rfSetProperties(handle, node.handle, pValues, UInt32(truncatingIfNeeded: pValues.count)), "rfSetProperties")
+        return res__
+    }
+
+    /// Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change.
+    @discardableResult public func setStyle(_ node: Node, _ pCss: String) throws -> Int32 {
+        let pCss_ = Array(pCss.utf8CString)
+        let res__ = try check(rfSetStyle(handle, node.handle, pCss_, pCss_.count - 1), "rfSetStyle")
         return res__
     }
 
@@ -1273,6 +1589,7 @@ public final class Context {
     /// Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md.
     @discardableResult public func loadDocument(_ container: Node, _ pInfo: RfDocumentInfo) throws -> Int32 {
         var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_DOCUMENT_INFO
         let res__ = try check(rfLoadDocument(handle, container.handle, &pInfo_), "rfLoadDocument")
         return res__
     }
@@ -1449,15 +1766,45 @@ public final class Context {
     }
 
     /// Feed an input event. Actions it triggers are read with rfNextAction.
-    @discardableResult public func input(_ pEvent: RfInputEvent) throws -> Int32 {
-        var pEvent_ = pEvent
+    @discardableResult public func input(_ pEvent: InputEvent) throws -> Int32 {
+        var pEvent_ = RfInputEvent()
+        pEvent_.pNext = pEvent.pNext
+        pEvent_.type = pEvent.type.c
+        pEvent_.x = pEvent.x
+        pEvent_.y = pEvent.y
+        pEvent_.dx = pEvent.dx
+        pEvent_.dy = pEvent.dy
+        pEvent_.button = pEvent.button
+        pEvent_.key = pEvent.key.c
+        pEvent_.character = pEvent.character
+        pEvent_.modifiers = pEvent.modifiers.rawValue
+        pEvent_.pointerKind = pEvent.pointerKind.c
+        pEvent_.pointerId = pEvent.pointerId
+        pEvent_.pressure = pEvent.pressure
+        pEvent_.tiltX = pEvent.tiltX
+        pEvent_.tiltY = pEvent.tiltY
+        pEvent_.timestampNs = pEvent.timestampNs
+        let pEvent_text_ = copyString(pEvent.text)
+        defer { pEvent_text_.0.deallocate() }
+        pEvent_.text = UnsafePointer(pEvent_text_.0)
+        pEvent_.textLength = pEvent_text_.1
+        pEvent_.data = pEvent.data
+        pEvent_.dataLength = pEvent.dataLength
+        pEvent_.sType = RF_STRUCTURE_TYPE_INPUT_EVENT
         let res__ = try check(rfInput(handle, &pEvent_), "rfInput")
         return res__
     }
 
     /// Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
-    @discardableResult public func scrollTo(_ node: Node, _ pInfo: RfScrollToInfo) throws -> Int32 {
-        var pInfo_ = pInfo
+    @discardableResult public func scrollTo(_ node: Node, _ pInfo: ScrollToInfo) throws -> Int32 {
+        var pInfo_ = RfScrollToInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.x = pInfo.x
+        pInfo_.y = pInfo.y
+        pInfo_.setX = pInfo.setX ? 1 : 0
+        pInfo_.setY = pInfo.setY ? 1 : 0
+        pInfo_.behavior = pInfo.behavior.c
+        pInfo_.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO
         let res__ = try check(rfScrollTo(handle, node.handle, &pInfo_), "rfScrollTo")
         return res__
     }
@@ -1541,6 +1888,12 @@ public final class Context {
         return res__
     }
 
+    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)
+    @discardableResult public func setPreferredColorScheme(_ scheme: PreferredColorScheme) throws -> Int32 {
+        let res__ = try check(rfSetPreferredColorScheme(handle, scheme.c), "rfSetPreferredColorScheme")
+        return res__
+    }
+
     /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
     @discardableResult public func setSubpixelOrder(_ order: SubpixelOrder) throws -> Int32 {
         let res__ = try check(rfSetSubpixelOrder(handle, order.c), "rfSetSubpixelOrder")
@@ -1574,11 +1927,28 @@ public final class Context {
         return pAction_
     }
 
-    /// Update and render the root headlessly (CPU backend) into a PNG.
-    @discardableResult public func renderToPng(_ pInfo: RfRenderToPngInfo) throws -> Int32 {
-        var pInfo_ = pInfo
-        let res__ = try check(rfRenderToPng(handle, &pInfo_), "rfRenderToPng")
-        return res__
+    /// Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why.
+    @discardableResult public func renderToImage(_ pInfo: RenderToImageInfo) throws -> [UInt8] {
+        var pInfo_ = RfRenderToImageInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.format = pInfo.format.c
+        pInfo_.quality = pInfo.quality
+        let pInfo_path_ = copyString(pInfo.path)
+        defer { pInfo_path_.0.deallocate() }
+        pInfo_.path = UnsafePointer(pInfo_path_.0)
+        pInfo_.pathLength = pInfo_path_.1
+        pInfo_.width = pInfo.width
+        pInfo_.height = pInfo.height
+        pInfo_.scale = pInfo.scale
+        pInfo_.node = pInfo.node.handle
+        pInfo_.useBackground = pInfo.useBackground ? 1 : 0
+        pInfo_.background = pInfo.background
+        pInfo_.sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO
+        var ppData_: UnsafePointer<UInt8>? = nil
+        var ppData_n = 0
+        let res__ = try check(rfRenderToImage(handle, &pInfo_, &ppData_, &ppData_n), "rfRenderToImage")
+        _ = res__
+        return ppData_ == nil ? [] : Array(UnsafeBufferPointer(start: ppData_, count: ppData_n))
     }
 
     /// The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none.
@@ -1767,9 +2137,28 @@ public final class Context {
         return pNodes_.map { Node($0) }
     }
 
-    /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing.
+    /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
     @discardableResult public func enableWidgets() throws -> Int32 {
         let res__ = try check(rfEnableWidgets(handle), "rfEnableWidgets")
+        return res__
+    }
+
+    /// Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets.
+    @discardableResult public func setSkin(_ skin: Skin) throws -> Int32 {
+        let res__ = try check(rfSetSkin(handle, skin.c), "rfSetSkin")
+        return res__
+    }
+
+    /// Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets.
+    @discardableResult public func setSkinCss(_ css: String) throws -> Int32 {
+        let css_ = Array(css.utf8CString)
+        let res__ = try check(rfSetSkinCss(handle, css_, css_.count - 1), "rfSetSkinCss")
+        return res__
+    }
+
+    /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
+    @discardableResult public func setColorScheme(_ scheme: ColorScheme) throws -> Int32 {
+        let res__ = try check(rfSetColorScheme(handle, scheme.c), "rfSetColorScheme")
         return res__
     }
 
@@ -2175,8 +2564,18 @@ public final class Context {
     }
 
     /// Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped.
-    @discardableResult public func reportDiagnostic(_ pDiagnostic: RfDiagnostic) throws -> Int32 {
-        var pDiagnostic_ = pDiagnostic
+    @discardableResult public func reportDiagnostic(_ pDiagnostic: Diagnostic) throws -> Int32 {
+        var pDiagnostic_ = RfDiagnostic()
+        pDiagnostic_.pNext = pDiagnostic.pNext
+        pDiagnostic_.severity = pDiagnostic.severity.c
+        pDiagnostic_.owner = pDiagnostic.owner
+        pDiagnostic_.node = pDiagnostic.node.handle
+        pDiagnostic_.type = pDiagnostic.type
+        let pDiagnostic_message_ = copyString(pDiagnostic.message)
+        defer { pDiagnostic_message_.0.deallocate() }
+        pDiagnostic_.message = UnsafePointer(pDiagnostic_message_.0)
+        pDiagnostic_.messageLength = pDiagnostic_message_.1
+        pDiagnostic_.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC
         let res__ = try check(rfReportDiagnostic(handle, &pDiagnostic_), "rfReportDiagnostic")
         return res__
     }
@@ -2222,6 +2621,7 @@ public final class Context {
     @discardableResult public func setTargetScene(_ name: String, _ pScene: RfScene3d, _ pDraws: [RfDraw3d]) throws -> Int32 {
         let name_ = Array(name.utf8CString)
         var pScene_ = pScene
+        pScene_.sType = RF_STRUCTURE_TYPE_SCENE_3D
         let res__ = try check(rfSetTargetScene(handle, name_, name_.count - 1, &pScene_, pDraws, UInt32(truncatingIfNeeded: pDraws.count)), "rfSetTargetScene")
         return res__
     }
@@ -2328,8 +2728,32 @@ public final class App {
 
     // rfCreateWindow: not wrapped by the rules, call the C function.
     /// Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id.
-    public func showFileDialog(_ pInfo: RfFileDialogInfo) throws -> UInt64 {
-        var pInfo_ = pInfo
+    public func showFileDialog(_ pInfo: FileDialogInfo) throws -> UInt64 {
+        var pInfo_ = RfFileDialogInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.type = pInfo.type.c
+        pInfo_.parent = pInfo.parent
+        let pInfo_title_ = copyString(pInfo.title)
+        defer { pInfo_title_.0.deallocate() }
+        pInfo_.title = UnsafePointer(pInfo_title_.0)
+        pInfo_.titleLength = pInfo_title_.1
+        let pInfo_filters_ = copyString(pInfo.filters)
+        defer { pInfo_filters_.0.deallocate() }
+        pInfo_.filters = UnsafePointer(pInfo_filters_.0)
+        pInfo_.filtersLength = pInfo_filters_.1
+        let pInfo_folder_ = copyString(pInfo.folder)
+        defer { pInfo_folder_.0.deallocate() }
+        pInfo_.folder = UnsafePointer(pInfo_folder_.0)
+        pInfo_.folderLength = pInfo_folder_.1
+        let pInfo_name_ = copyString(pInfo.name)
+        defer { pInfo_name_.0.deallocate() }
+        pInfo_.name = UnsafePointer(pInfo_name_.0)
+        pInfo_.nameLength = pInfo_name_.1
+        let pInfo_acceptLabel_ = copyString(pInfo.acceptLabel)
+        defer { pInfo_acceptLabel_.0.deallocate() }
+        pInfo_.acceptLabel = UnsafePointer(pInfo_acceptLabel_.0)
+        pInfo_.acceptLabelLength = pInfo_acceptLabel_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO
         var pRequest_ = UInt64()
         let res__ = try check(rfShowFileDialog(handle, &pInfo_, &pRequest_), "rfShowFileDialog")
         _ = res__

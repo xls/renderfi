@@ -124,7 +124,7 @@ pub type RfStructureType = i32;
 pub const RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO: RfStructureType = 1;
 pub const RF_STRUCTURE_TYPE_TYPE_INFO: RfStructureType = 2;
 pub const RF_STRUCTURE_TYPE_PROPERTY_INFO: RfStructureType = 3;
-pub const RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO: RfStructureType = 4;
+pub const RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO: RfStructureType = 4;
 pub const RF_STRUCTURE_TYPE_TYPE_CREATE_INFO: RfStructureType = 5;
 pub const RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO: RfStructureType = 6;
 pub const RF_STRUCTURE_TYPE_INPUT_EVENT: RfStructureType = 7;
@@ -161,6 +161,8 @@ pub const RF_STRUCTURE_TYPE_TARGET_PASS: RfStructureType = 37;
 pub const RF_STRUCTURE_TYPE_UNDO_STATE: RfStructureType = 38;
 pub const RF_STRUCTURE_TYPE_GRID_EVENT: RfStructureType = 39;
 pub const RF_STRUCTURE_TYPE_GRID_COLUMN: RfStructureType = 40;
+pub const RF_STRUCTURE_TYPE_PROPERTY_VALUE: RfStructureType = 41;
+pub const RF_STRUCTURE_TYPE_NODE_CREATE_INFO: RfStructureType = 42;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -380,6 +382,15 @@ pub const RF_MODE_RELEASE: RfMode = 0;
 pub const RF_MODE_DEBUG: RfMode = 1;
 /// Inside an editor that shows and changes the app. Everything of debug mode holds too.
 pub const RF_MODE_EDITOR: RfMode = 2;
+
+/// The color scheme '@media (prefers-color-scheme)' sees.
+pub type RfPreferredColorScheme = i32;
+/// Follow the system (light when nothing says otherwise).
+pub const RF_PREFERRED_COLOR_SCHEME_SYSTEM: RfPreferredColorScheme = 0;
+/// Light, whatever the system says.
+pub const RF_PREFERRED_COLOR_SCHEME_LIGHT: RfPreferredColorScheme = 1;
+/// Dark, whatever the system says.
+pub const RF_PREFERRED_COLOR_SCHEME_DARK: RfPreferredColorScheme = 2;
 
 /// What a property affects and how it behaves.
 pub type RfPropertyFlags = u32;
@@ -1026,21 +1037,93 @@ pub struct RfPropertyInfo {
     pub category: RfAtom,
 }
 
-/// Headless rendering into a PNG file.
+/// The file format of a picture from rfRenderToImage. Each value is an encoder of the image registry; a new format is a new value.
+pub type RfImageFormat = i32;
+/// From the extension of the path (.png, .jpg, .bmp, .rgba); PNG for memory output.
+pub const RF_IMAGE_FORMAT_AUTO: RfImageFormat = 0;
+/// PNG, lossless, with alpha.
+pub const RF_IMAGE_FORMAT_PNG: RfImageFormat = 1;
+/// JPEG, lossy (quality applies), no alpha. Needs the jpeg feature.
+pub const RF_IMAGE_FORMAT_JPEG: RfImageFormat = 2;
+/// BMP, lossless, with alpha. Needs the bmp feature.
+pub const RF_IMAGE_FORMAT_BMP: RfImageFormat = 3;
+/// Raw pixels: 4 bytes per pixel (R, G, B, A), straight alpha, rows top to bottom, no header.
+pub const RF_IMAGE_FORMAT_RAW_RGBA8: RfImageFormat = 4;
+
+/// Headless rendering into an image file or into memory. Zero means the default for every field but width and height.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct RfRenderToPngInfo {
+pub struct RfRenderToImageInfo {
     pub sType: RfStructureType,
     pub pNext: *const c_void,
-    /// UTF-8 file path.
+    /// RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output.
+    pub format: RfImageFormat,
+    /// 1 (smallest) to 100 (best), for lossy formats (JPEG). 0: 90.
+    pub quality: u32,
+    /// UTF-8 file path. Empty: the bytes come back through ppData and pSize instead.
     pub path: *const c_char,
     pub pathLength: usize,
-    /// Logical width.
+    /// Logical width the root is laid out in; also the width of the picture without a node.
     pub width: u32,
-    /// Logical height.
+    /// Logical height, as width.
     pub height: u32,
-    /// Device pixels per logical pixel (e.g. 2.0 for HiDPI).
+    /// Device pixels per logical pixel (e.g. 2.0 for HiDPI). 0: 1.
     pub scale: f32,
+    /// 0: the whole root. Else only this node and its subtree, with its top left corner at the picture's; the picture has the size of the node's border box.
+    pub node: RfNode,
+    /// 1: the picture starts from background. 0: from the clear color of the context (opaque black).
+    pub useBackground: RfBool32,
+    /// The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB.
+    pub background: u32,
+}
+
+/// One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfPropertyValue {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The property, as rfIntern gave it. 0: use `name` instead.
+    pub property: RfAtom,
+    /// The property name, when `property` is 0.
+    pub name: *const c_char,
+    pub nameLength: usize,
+    /// The value (string data is copied). A NULL-typed value resets the property to the default.
+    pub value: RfValue,
+}
+
+/// Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfNodeCreateInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button').
+    pub typeName: *const c_char,
+    pub typeNameLength: usize,
+    /// Not 0: the node becomes a child of this node.
+    pub parent: RfNode,
+    /// 0: the node is the last child of the parent. 1: it goes to insertIndex.
+    pub hasInsertIndex: RfBool32,
+    /// The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1.
+    pub insertIndex: u32,
+    /// The id property. NULL: none.
+    pub id: *const c_char,
+    pub idLength: usize,
+    /// The class list, separated by spaces ('card wide'). NULL: none.
+    pub classes: *const c_char,
+    pub classesLength: usize,
+    /// CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none.
+    pub style: *const c_char,
+    pub styleLength: usize,
+    /// The text property. NULL: none.
+    pub text: *const c_char,
+    pub textLength: usize,
+    /// More properties, set after the ones above, in order. NULL when propertyCount is 0.
+    pub pProperties: *const RfPropertyValue,
+    pub propertyCount: u32,
+    /// Not NULL: the node's user data (rfSetNodeUserData). Owner thread only.
+    pub userData: *mut c_void,
 }
 
 /// What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags).
@@ -1201,6 +1284,8 @@ pub const RF_COMMAND_DETACH_NODE: RfCommandType = 4;
 pub const RF_COMMAND_SET_ROOT: RfCommandType = 5;
 /// Set the property `name` of `node` to `value`; a NULL-typed value resets it.
 pub const RF_COMMAND_SET_PROPERTY: RfCommandType = 6;
+/// Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD.
+pub const RF_COMMAND_SET_STYLE: RfCommandType = 7;
 
 /// One change for rfApplyCommands. Zero it, set sType, then the fields its type uses.
 #[repr(C)]
@@ -1221,7 +1306,7 @@ pub struct RfCommand {
     pub otherRef: u32,
     /// INSERT_CHILD: the position.
     pub index: u32,
-    /// SET_PROPERTY: the value (string data is copied).
+    /// SET_PROPERTY: the value. SET_STYLE: the CSS text, a STRING. String data is copied.
     pub value: RfValue,
 }
 
@@ -1497,6 +1582,25 @@ pub struct RfFileDialogInfo {
 
 /// Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun.
 pub type RfFrameFn = Option<unsafe extern "C" fn(*mut c_void, RfApp) -> RfBool32>;
+
+/// A built-in skin: a whole look for every widget (docs/guide/skinning.md).
+pub type RfSkin = i32;
+/// The default look, the one the Rust apps use.
+pub const RF_SKIN_DEFAULT: RfSkin = 0;
+/// Inspired by macOS: round push buttons, a blue focus ring.
+pub const RF_SKIN_HARBOR: RfSkin = 1;
+/// Flat: square corners, outlines, monospace.
+pub const RF_SKIN_MONO: RfSkin = 2;
+/// Inspired by Windows 11.
+pub const RF_SKIN_SLATE: RfSkin = 3;
+/// The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default.
+pub const RF_SKIN_PLATFORM: RfSkin = 4;
+
+/// The dark or the light side of a skin.
+pub type RfColorScheme = i32;
+/// The dark side (what a skin shows without a class).
+pub const RF_COLOR_SCHEME_DARK: RfColorScheme = 0;
+pub const RF_COLOR_SCHEME_LIGHT: RfColorScheme = 1;
 
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
 pub type RfTreeEventType = i32;
@@ -2119,13 +2223,15 @@ pub type PFN_rfGetTypeInfo = unsafe extern "C" fn(RfContext, RfTypeId, *mut RfTy
 pub type PFN_rfGetPropertyInfo = unsafe extern "C" fn(RfContext, RfTypeId, u32, *mut RfPropertyInfo) -> RfResult;
 pub type PFN_rfBeginTransaction = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfCommitTransaction = unsafe extern "C" fn(RfContext) -> RfResult;
-pub type PFN_rfCreateNode = unsafe extern "C" fn(RfContext, RfAtom, *mut RfNode) -> RfResult;
+pub type PFN_rfCreateNode = unsafe extern "C" fn(RfContext, *const RfNodeCreateInfo, *mut RfNode) -> RfResult;
 pub type PFN_rfDestroyNode = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfAppendChild = unsafe extern "C" fn(RfContext, RfNode, RfNode) -> RfResult;
 pub type PFN_rfInsertChild = unsafe extern "C" fn(RfContext, RfNode, u32, RfNode) -> RfResult;
 pub type PFN_rfDetachNode = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetRoot = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetProperty = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const RfValue) -> RfResult;
+pub type PFN_rfSetProperties = unsafe extern "C" fn(RfContext, RfNode, *const RfPropertyValue, u32) -> RfResult;
+pub type PFN_rfSetStyle = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
 pub type PFN_rfGetProperty = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *mut RfValue) -> RfResult;
 pub type PFN_rfUpdate = unsafe extern "C" fn(RfContext, f32, f32) -> RfResult;
 pub type PFN_rfGetLayout = unsafe extern "C" fn(RfContext, RfNode, *mut RfRect) -> RfResult;
@@ -2173,12 +2279,13 @@ pub type PFN_rfSetPartProperty = unsafe extern "C" fn(RfContext, RfNode, *const 
 pub type PFN_rfSetDebugOverlay = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfGetMode = unsafe extern "C" fn(RfContext, *mut RfMode) -> RfResult;
 pub type PFN_rfSetMode = unsafe extern "C" fn(RfContext, RfMode) -> RfResult;
+pub type PFN_rfSetPreferredColorScheme = unsafe extern "C" fn(RfContext, RfPreferredColorScheme) -> RfResult;
 pub type PFN_rfSetSubpixelOrder = unsafe extern "C" fn(RfContext, RfSubpixelOrder) -> RfResult;
 pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResult;
 pub type PFN_rfSetClipboardKeys = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfFocus = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
-pub type PFN_rfRenderToPng = unsafe extern "C" fn(RfContext, *const RfRenderToPngInfo) -> RfResult;
+pub type PFN_rfRenderToImage = unsafe extern "C" fn(RfContext, *const RfRenderToImageInfo, *mut *const u8, *mut usize) -> RfResult;
 pub type PFN_rfTraceSetEnabled = unsafe extern "C" fn(u32);
 pub type PFN_rfTraceName = unsafe extern "C" fn(*const c_char, usize) -> u32;
 pub type PFN_rfTraceBegin = unsafe extern "C" fn(u32);
@@ -2214,6 +2321,9 @@ pub type PFN_rfEnumerateExtensions = unsafe extern "C" fn(*mut u32, *mut RfExten
 pub type PFN_rfCreateApp = unsafe extern "C" fn(*const RfAppCreateInfo, *mut RfApp) -> RfResult;
 pub type PFN_rfDestroyApp = unsafe extern "C" fn(RfApp);
 pub type PFN_rfEnableWidgets = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfSetSkin = unsafe extern "C" fn(RfContext, RfSkin) -> RfResult;
+pub type PFN_rfSetSkinCss = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfSetColorScheme = unsafe extern "C" fn(RfContext, RfColorScheme) -> RfResult;
 pub type PFN_rfDataGridSetColumnTemplate = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfTreeClear = unsafe extern "C" fn(RfContext, RfNode, u32) -> RfResult;
 pub type PFN_rfTreeAddItem = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *mut u32) -> RfResult;
@@ -2361,6 +2471,27 @@ pub unsafe extern "C" fn rfDumpAccessibility(_: RfContext, _: *mut *const c_char
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfEnableWidgets(_: RfContext) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSkin(_: RfContext, _: RfSkin) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSkinCss(_: RfContext, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetColorScheme(_: RfContext, _: RfColorScheme) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -2758,6 +2889,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfDetachNode = rfDetachNode;
         const _: $crate::generated::PFN_rfSetRoot = rfSetRoot;
         const _: $crate::generated::PFN_rfSetProperty = rfSetProperty;
+        const _: $crate::generated::PFN_rfSetProperties = rfSetProperties;
+        const _: $crate::generated::PFN_rfSetStyle = rfSetStyle;
         const _: $crate::generated::PFN_rfGetProperty = rfGetProperty;
         const _: $crate::generated::PFN_rfUpdate = rfUpdate;
         const _: $crate::generated::PFN_rfGetLayout = rfGetLayout;
@@ -2805,12 +2938,13 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetDebugOverlay = rfSetDebugOverlay;
         const _: $crate::generated::PFN_rfGetMode = rfGetMode;
         const _: $crate::generated::PFN_rfSetMode = rfSetMode;
+        const _: $crate::generated::PFN_rfSetPreferredColorScheme = rfSetPreferredColorScheme;
         const _: $crate::generated::PFN_rfSetSubpixelOrder = rfSetSubpixelOrder;
         const _: $crate::generated::PFN_rfSetTextContrast = rfSetTextContrast;
         const _: $crate::generated::PFN_rfSetClipboardKeys = rfSetClipboardKeys;
         const _: $crate::generated::PFN_rfFocus = rfFocus;
         const _: $crate::generated::PFN_rfNextAction = rfNextAction;
-        const _: $crate::generated::PFN_rfRenderToPng = rfRenderToPng;
+        const _: $crate::generated::PFN_rfRenderToImage = rfRenderToImage;
         const _: $crate::generated::PFN_rfTraceSetEnabled = rfTraceSetEnabled;
         const _: $crate::generated::PFN_rfTraceName = rfTraceName;
         const _: $crate::generated::PFN_rfTraceBegin = rfTraceBegin;
@@ -2846,6 +2980,9 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCreateApp = rfCreateApp;
         const _: $crate::generated::PFN_rfDestroyApp = rfDestroyApp;
         const _: $crate::generated::PFN_rfEnableWidgets = rfEnableWidgets;
+        const _: $crate::generated::PFN_rfSetSkin = rfSetSkin;
+        const _: $crate::generated::PFN_rfSetSkinCss = rfSetSkinCss;
+        const _: $crate::generated::PFN_rfSetColorScheme = rfSetColorScheme;
         const _: $crate::generated::PFN_rfDataGridSetColumnTemplate = rfDataGridSetColumnTemplate;
         const _: $crate::generated::PFN_rfTreeClear = rfTreeClear;
         const _: $crate::generated::PFN_rfTreeAddItem = rfTreeAddItem;
@@ -3102,7 +3239,7 @@ macro_rules! rf_proc_table {
             ("rfRedo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRedo, unsafe extern "C" fn()>(rfRedo) })),
             ("rfRegisterType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterType, unsafe extern "C" fn()>(rfRegisterType) })),
             ("rfRenderNodeToTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderNodeToTarget, unsafe extern "C" fn()>(rfRenderNodeToTarget) })),
-            ("rfRenderToPng", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderToPng, unsafe extern "C" fn()>(rfRenderToPng) })),
+            ("rfRenderToImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderToImage, unsafe extern "C" fn()>(rfRenderToImage) })),
             ("rfRenderWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderWindow, unsafe extern "C" fn()>(rfRenderWindow) })),
             ("rfReportDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReportDiagnostic, unsafe extern "C" fn()>(rfReportDiagnostic) })),
             ("rfRequestClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRequestClipboardText, unsafe extern "C" fn()>(rfRequestClipboardText) })),
@@ -3115,6 +3252,7 @@ macro_rules! rf_proc_table {
             ("rfSetAssetDirectory", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetAssetDirectory, unsafe extern "C" fn()>(rfSetAssetDirectory) })),
             ("rfSetClipboardKeys", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardKeys, unsafe extern "C" fn()>(rfSetClipboardKeys) })),
             ("rfSetClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetClipboardText, unsafe extern "C" fn()>(rfSetClipboardText) })),
+            ("rfSetColorScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetColorScheme, unsafe extern "C" fn()>(rfSetColorScheme) })),
             ("rfSetCurrentOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCurrentOwner, unsafe extern "C" fn()>(rfSetCurrentOwner) })),
             ("rfSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetData, unsafe extern "C" fn()>(rfSetData) })),
             ("rfSetDebugOverlay", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDebugOverlay, unsafe extern "C" fn()>(rfSetDebugOverlay) })),
@@ -3128,9 +3266,14 @@ macro_rules! rf_proc_table {
             ("rfSetNodesDestroyedCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetNodesDestroyedCallback, unsafe extern "C" fn()>(rfSetNodesDestroyedCallback) })),
             ("rfSetOwnerBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetOwnerBudget, unsafe extern "C" fn()>(rfSetOwnerBudget) })),
             ("rfSetPartProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPartProperty, unsafe extern "C" fn()>(rfSetPartProperty) })),
+            ("rfSetPreferredColorScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPreferredColorScheme, unsafe extern "C" fn()>(rfSetPreferredColorScheme) })),
+            ("rfSetProperties", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperties, unsafe extern "C" fn()>(rfSetProperties) })),
             ("rfSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperty, unsafe extern "C" fn()>(rfSetProperty) })),
             ("rfSetPropertySchema", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPropertySchema, unsafe extern "C" fn()>(rfSetPropertySchema) })),
             ("rfSetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetRoot, unsafe extern "C" fn()>(rfSetRoot) })),
+            ("rfSetSkin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkin, unsafe extern "C" fn()>(rfSetSkin) })),
+            ("rfSetSkinCss", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinCss, unsafe extern "C" fn()>(rfSetSkinCss) })),
+            ("rfSetStyle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStyle, unsafe extern "C" fn()>(rfSetStyle) })),
             ("rfSetStylesheet", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheet, unsafe extern "C" fn()>(rfSetStylesheet) })),
             ("rfSetStylesheetFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetStylesheetFile, unsafe extern "C" fn()>(rfSetStylesheetFile) })),
             ("rfSetSubpixelOrder", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSubpixelOrder, unsafe extern "C" fn()>(rfSetSubpixelOrder) })),
@@ -3280,6 +3423,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfDetachNode", "any"),
     ("rfSetRoot", "any"),
     ("rfSetProperty", "any"),
+    ("rfSetProperties", "any"),
+    ("rfSetStyle", "owner"),
     ("rfGetProperty", "owner"),
     ("rfUpdate", "owner"),
     ("rfGetLayout", "owner"),
@@ -3327,12 +3472,13 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetDebugOverlay", "owner"),
     ("rfGetMode", "owner"),
     ("rfSetMode", "owner"),
+    ("rfSetPreferredColorScheme", "owner"),
     ("rfSetSubpixelOrder", "owner"),
     ("rfSetTextContrast", "owner"),
     ("rfSetClipboardKeys", "owner"),
     ("rfFocus", "owner"),
     ("rfNextAction", "owner"),
-    ("rfRenderToPng", "owner"),
+    ("rfRenderToImage", "owner"),
     ("rfTraceSetEnabled", "free"),
     ("rfTraceName", "free"),
     ("rfTraceBegin", "free"),
@@ -3368,6 +3514,9 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCreateApp", "free"),
     ("rfDestroyApp", "owner"),
     ("rfEnableWidgets", "owner"),
+    ("rfSetSkin", "owner"),
+    ("rfSetSkinCss", "owner"),
+    ("rfSetColorScheme", "owner"),
     ("rfDataGridSetColumnTemplate", "owner"),
     ("rfTreeClear", "owner"),
     ("rfTreeAddItem", "owner"),
@@ -3717,14 +3866,45 @@ const _: () = {
     assert!(offset_of!(RfPropertyInfo, enumValueCount) == 104);
     assert!(offset_of!(RfPropertyInfo, doc) == 112);
     assert!(offset_of!(RfPropertyInfo, category) == 120);
-    assert!(size_of::<RfRenderToPngInfo>() == 48 && align_of::<RfRenderToPngInfo>() == 8);
-    assert!(offset_of!(RfRenderToPngInfo, sType) == 0);
-    assert!(offset_of!(RfRenderToPngInfo, pNext) == 8);
-    assert!(offset_of!(RfRenderToPngInfo, path) == 16);
-    assert!(offset_of!(RfRenderToPngInfo, pathLength) == 24);
-    assert!(offset_of!(RfRenderToPngInfo, width) == 32);
-    assert!(offset_of!(RfRenderToPngInfo, height) == 36);
-    assert!(offset_of!(RfRenderToPngInfo, scale) == 40);
+    assert!(size_of::<RfRenderToImageInfo>() == 72 && align_of::<RfRenderToImageInfo>() == 8);
+    assert!(offset_of!(RfRenderToImageInfo, sType) == 0);
+    assert!(offset_of!(RfRenderToImageInfo, pNext) == 8);
+    assert!(offset_of!(RfRenderToImageInfo, format) == 16);
+    assert!(offset_of!(RfRenderToImageInfo, quality) == 20);
+    assert!(offset_of!(RfRenderToImageInfo, path) == 24);
+    assert!(offset_of!(RfRenderToImageInfo, pathLength) == 32);
+    assert!(offset_of!(RfRenderToImageInfo, width) == 40);
+    assert!(offset_of!(RfRenderToImageInfo, height) == 44);
+    assert!(offset_of!(RfRenderToImageInfo, scale) == 48);
+    assert!(offset_of!(RfRenderToImageInfo, node) == 56);
+    assert!(offset_of!(RfRenderToImageInfo, useBackground) == 64);
+    assert!(offset_of!(RfRenderToImageInfo, background) == 68);
+    assert!(size_of::<RfPropertyValue>() == 104 && align_of::<RfPropertyValue>() == 8);
+    assert!(offset_of!(RfPropertyValue, sType) == 0);
+    assert!(offset_of!(RfPropertyValue, pNext) == 8);
+    assert!(offset_of!(RfPropertyValue, property) == 16);
+    assert!(offset_of!(RfPropertyValue, name) == 24);
+    assert!(offset_of!(RfPropertyValue, nameLength) == 32);
+    assert!(offset_of!(RfPropertyValue, value) == 40);
+    assert!(size_of::<RfNodeCreateInfo>() == 136 && align_of::<RfNodeCreateInfo>() == 8);
+    assert!(offset_of!(RfNodeCreateInfo, sType) == 0);
+    assert!(offset_of!(RfNodeCreateInfo, pNext) == 8);
+    assert!(offset_of!(RfNodeCreateInfo, typeName) == 16);
+    assert!(offset_of!(RfNodeCreateInfo, typeNameLength) == 24);
+    assert!(offset_of!(RfNodeCreateInfo, parent) == 32);
+    assert!(offset_of!(RfNodeCreateInfo, hasInsertIndex) == 40);
+    assert!(offset_of!(RfNodeCreateInfo, insertIndex) == 44);
+    assert!(offset_of!(RfNodeCreateInfo, id) == 48);
+    assert!(offset_of!(RfNodeCreateInfo, idLength) == 56);
+    assert!(offset_of!(RfNodeCreateInfo, classes) == 64);
+    assert!(offset_of!(RfNodeCreateInfo, classesLength) == 72);
+    assert!(offset_of!(RfNodeCreateInfo, style) == 80);
+    assert!(offset_of!(RfNodeCreateInfo, styleLength) == 88);
+    assert!(offset_of!(RfNodeCreateInfo, text) == 96);
+    assert!(offset_of!(RfNodeCreateInfo, textLength) == 104);
+    assert!(offset_of!(RfNodeCreateInfo, pProperties) == 112);
+    assert!(offset_of!(RfNodeCreateInfo, propertyCount) == 120);
+    assert!(offset_of!(RfNodeCreateInfo, userData) == 128);
     assert!(size_of::<RfDocumentPolicy>() == 200 && align_of::<RfDocumentPolicy>() == 8);
     assert!(offset_of!(RfDocumentPolicy, sType) == 0);
     assert!(offset_of!(RfDocumentPolicy, pNext) == 8);

@@ -149,7 +149,7 @@ The clock only moves when the test moves it. `advance(seconds)` and `tick()` (on
 
 ## Screenshots and goldens
 
-`screenshot()` renders the window, `screenshot_of(locator)` cuts out one element, `save_png(path)` writes the window. A `Golden` is a directory of stored results and a directory for the actual output of failed tests:
+`screenshot()` renders the window, `screenshot_of(locator)` cuts out one element, `save_screenshot(path)` writes the window (the format comes from the extension). A `Golden` is a directory of stored results and a directory for the actual output of failed tests:
 
 ```rust
 // from: crates/rf-testkit/tests/guide_testing.rs#goldens

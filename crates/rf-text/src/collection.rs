@@ -75,6 +75,11 @@ pub struct FontCollection {
     fonts: Vec<Font>,
     /// Lowercase family name of each font.
     names: Vec<String>,
+    /// What the app said about each font when it added it as a face of a
+    /// family (`@font-face`); `None`: read from the font.
+    faces: Vec<Option<Arc<FaceDesc>>>,
+    /// Variable font instances, shared by the clones.
+    instances: Arc<Instances>,
     fallbacks: Vec<FontId>,
     system: Option<Arc<System>>,
     /// Answers of `styled` and `family` so far.
@@ -90,6 +95,83 @@ struct Memo {
     weighted: HashMap<(u32, u16, bool), FontId>,
 }
 
+/// What `@font-face` says about a face ([`FontCollection::add_face`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceDesc {
+    /// `font-weight`: the weights the face is for (one weight: both the same).
+    pub weight: (u16, u16),
+    /// `font-style`: italic or oblique.
+    pub italic: bool,
+    /// `unicode-range`: the characters the face is used for (inclusive
+    /// ranges); empty: all it has.
+    pub ranges: Vec<(u32, u32)>,
+    /// `font-variation-settings` of the face: axis values always applied.
+    pub settings: Vec<([u8; 4], f32)>,
+}
+
+impl Default for FaceDesc {
+    fn default() -> Self {
+        FaceDesc { weight: (400, 400), italic: false, ranges: Vec::new(), settings: Vec::new() }
+    }
+}
+
+impl FaceDesc {
+    fn covers(&self, ch: char) -> bool {
+        self.ranges.is_empty() || self.ranges.iter().any(|&(a, b)| (a..=b).contains(&(ch as u32)))
+    }
+}
+
+/// Most variable font instances one collection keeps.
+const MAX_INSTANCES: usize = 4096;
+
+/// Where an instance came from: the font and its axis settings.
+type Origin = (FontId, Vec<([u8; 4], f32)>);
+
+/// (font, settings as bits) -> slot; and per slot, where it came from.
+type Known = (HashMap<(u32, Vec<(u32, u32)>), u32>, Vec<Origin>);
+
+/// Variable font instances: made once, never moved (ids point at them).
+#[derive(Default)]
+struct Instances {
+    /// (made on first use)
+    slots: OnceLock<Box<[OnceLock<Font>]>>,
+    known: std::sync::Mutex<Known>,
+}
+
+impl Instances {
+    fn font(&self, slot: u32) -> Option<&Font> {
+        self.slots.get()?.get(slot as usize)?.get()
+    }
+
+    /// The font and the settings of an instance id.
+    fn origin(&self, id: FontId) -> Option<Origin> {
+        if id.0 & FontId::INSTANCE == 0 {
+            return None;
+        }
+        let known = self.known.lock().ok()?;
+        known.1.get((id.0 & !FontId::INSTANCE) as usize).cloned()
+    }
+
+    /// The slot of `root` with `settings`, made with `make` the first time.
+    /// `None`: no room left (the font is used without the settings).
+    fn get(&self, root: FontId, settings: &[([u8; 4], f32)], make: impl FnOnce() -> Font) -> Option<u32> {
+        let key = (root.0, settings.iter().map(|s| (u32::from_be_bytes(s.0), s.1.to_bits())).collect());
+        let mut known = self.known.lock().ok()?;
+        if let Some(&slot) = known.0.get(&key) {
+            return Some(slot);
+        }
+        let slot = known.1.len();
+        if slot >= MAX_INSTANCES {
+            return None;
+        }
+        let slots = self.slots.get_or_init(|| (0..MAX_INSTANCES).map(|_| OnceLock::new()).collect());
+        let _ = slots[slot].set(make());
+        known.0.insert(key, slot as u32);
+        known.1.push((root, settings.to_vec()));
+        Some(slot as u32)
+    }
+}
+
 impl FontCollection {
     pub fn new() -> Self {
         Self::default()
@@ -97,13 +179,57 @@ impl FontCollection {
     pub fn add(&mut self, font: Font) -> FontId {
         self.names.push(font.family_name().unwrap_or_default().to_lowercase());
         self.fonts.push(font);
+        self.faces.push(None);
         self.forget();
         FontId(self.fonts.len() as u32 - 1)
+    }
+
+    /// Add a font as a face of `family` (CSS `@font-face`): the family
+    /// name, weights, style and characters come from `desc`, not from the
+    /// font. A variable font with a `wght` axis takes every weight of
+    /// `desc.weight`.
+    pub fn add_face(&mut self, font: Font, family: &str, desc: FaceDesc) -> FontId {
+        let id = self.add(font);
+        self.names[id.0 as usize] = family.to_lowercase();
+        self.faces[id.0 as usize] = Some(Arc::new(desc));
+        id
+    }
+
+    /// `base` at a place of its design space ([`Font::with_variations`]),
+    /// as an id of its own. The same settings give the same id. A font
+    /// without axes, or settings that are all the default, give `base`.
+    /// The drawing flags of `base` stay.
+    pub fn instance(&self, base: FontId, settings: &[([u8; 4], f32)]) -> FontId {
+        let Some(font) = self.get(base) else { return base };
+        if font.axes().is_empty() || settings.is_empty() {
+            return base;
+        }
+        let is_default = |s: &([u8; 4], f32)| font.axes().iter().find(|a| a.tag == s.0).is_none_or(|a| a.default == s.1.clamp(a.min, a.max));
+        if base.0 & FontId::INSTANCE == 0 && settings.iter().all(is_default) {
+            return base;
+        }
+        // (an instance of an instance is one of the font it came from)
+        let (root, mut all) = match self.instances.origin(base.face()) {
+            Some((root, own)) => (root, own),
+            None => (base.face(), Vec::new()),
+        };
+        for s in settings {
+            all.retain(|o: &([u8; 4], f32)| o.0 != s.0);
+            all.push(*s);
+        }
+        all.sort_by_key(|s| s.0);
+        let flags = base.0 & FontId::STYLE;
+        let Some(root_font) = self.get(root) else { return base };
+        let id = self.instances.get(root, &all, || root_font.with_variations(&all));
+        FontId(id.map_or(root.0, |slot| FontId::INSTANCE | slot) | flags)
     }
     /// The font of `id` (its drawing flags are ignored). A system font is
     /// opened on first use.
     #[inline]
     pub fn get(&self, id: FontId) -> Option<&Font> {
+        if id.0 & FontId::INSTANCE != 0 {
+            return self.instances.font(id.face().0 & !FontId::INSTANCE);
+        }
         if id.0 & FontId::SYSTEM != 0 {
             return self.system()?.font(id.face().0 & !FontId::SYSTEM);
         }
@@ -150,6 +276,21 @@ impl FontCollection {
         if cfg!(feature = "system-fonts") { self.system.as_ref() } else { None }
     }
 
+    /// For memory reports: (heap bytes, mapped bytes, fonts) of the added
+    /// fonts and of the system fonts opened so far.
+    pub fn memory(&self) -> (usize, usize, usize) {
+        let mut out = (0, 0, 0);
+        let mut add = |f: &Font| {
+            let (heap, mapped) = f.memory();
+            out = (out.0 + heap, out.1 + mapped, out.2 + 1);
+        };
+        self.fonts.iter().for_each(&mut add);
+        if let Some(fonts) = self.system().and_then(|s| s.fonts.get()) {
+            fonts.iter().filter_map(|f| f.get()?.as_ref()).for_each(&mut add);
+        }
+        out
+    }
+
     /// True after [`FontCollection::enable_system_fonts`].
     pub fn has_system_fonts(&self) -> bool {
         self.system().is_some()
@@ -178,6 +319,9 @@ impl FontCollection {
         let key = (base.0, bold, italic);
         if let Some(id) = self.memo.read().ok().and_then(|m| m.styled.get(&key).copied()) {
             return id;
+        }
+        if self.get(base).is_some_and(|f| f.has_axis(*b"wght")) {
+            return self.styled_weight(base, if bold { 700 } else { self.traits(base).weight }, italic);
         }
         let traits = self.traits(base);
         let weight = if bold { traits.weight.max(700) } else { traits.weight };
@@ -209,6 +353,17 @@ impl FontCollection {
             return id;
         }
         let face = FontId(base.0 & !SYNTH);
+        // a variable font with a weight axis makes every weight itself
+        if let Some(font) = self.get(face)
+            && font.has_axis(*b"wght")
+        {
+            let slant = font.has_axis(*b"ital") || font.has_axis(*b"slnt");
+            let id = self.vary(face, weight, italic).with(if italic && !slant && !font.traits().italic { FontId::OBLIQUE } else { 0 });
+            if let Ok(mut m) = self.memo.write() {
+                m.weighted.insert(key, id);
+            }
+            return id;
+        }
         let traits = self.get(face).map(Font::traits).unwrap_or_default();
         // the base itself, made bold or slanted as far as it must be
         let flags = if weight >= 600 && traits.weight < 600 { FontId::BOLD } else { 0 } | if italic && !traits.italic { FontId::OBLIQUE } else { 0 };
@@ -352,11 +507,35 @@ impl FontCollection {
         Some((Self::tagged(font, self.system_id(face, want), glyph), glyph))
     }
 
+    /// The face of `preferred`'s family for `ch`: `preferred`, unless its
+    /// `unicode-range` leaves `ch` out and another face of the family
+    /// (same slant, nearest weight) covers it.
+    fn face_for(&self, ch: char, preferred: FontId) -> FontId {
+        if self.faces.iter().all(Option::is_none) {
+            return preferred;
+        }
+        let root = self.instances.origin(preferred.face()).map_or(preferred.face(), |o| o.0);
+        let Some(Some(desc)) = (root.0 & FontId::SYSTEM == 0).then(|| self.faces.get(root.0 as usize)).flatten() else { return preferred };
+        if desc.covers(ch) {
+            return preferred;
+        }
+        let name = &self.names[root.0 as usize];
+        let weight = self.get(preferred).and_then(|f| f.variations().iter().find(|s| &s.0 == b"wght").map(|s| s.1 as u16)).unwrap_or(desc.weight.0);
+        let other = (0..self.fonts.len())
+            .filter(|&i| &self.names[i] == name && self.faces[i].as_ref().is_some_and(|d| d.covers(ch) && d.italic == desc.italic))
+            .min_by_key(|&i| weight_distance(self.face_style(i).1, weight));
+        match other {
+            Some(i) => self.vary(FontId(i as u32 | (preferred.0 & SYNTH)), weight, desc.italic),
+            None => preferred,
+        }
+    }
+
     /// Glyph for `ch`: `preferred` first, then the fallback chain, then the
     /// best system font (when they are on), else the notdef glyph (0) of
     /// `preferred`. The id that comes back says how to draw the glyph (see
     /// [`FontId`]).
     pub fn glyph_for(&self, ch: char, preferred: FontId) -> (FontId, GlyphId) {
+        let preferred = self.face_for(ch, preferred);
         if let Some(font) = self.get(preferred)
             && let Some(g) = font.glyph_id(ch)
         {
@@ -405,6 +584,52 @@ impl FontCollection {
         chain(true).unwrap_or_else(|| self.glyph_for(ch, preferred))
     }
 
+    /// The style of added font `i`: italic, and the lowest and highest
+    /// weight it is for (from `@font-face`, else from the font).
+    fn face_style(&self, i: usize) -> (bool, u16, u16) {
+        match &self.faces[i] {
+            Some(d) => (d.italic, d.weight.0, d.weight.1),
+            None => {
+                let t = self.fonts[i].traits();
+                let wght = self.fonts[i].axes().iter().find(|a| &a.tag == b"wght");
+                match wght {
+                    // a variable font is every weight of its axis
+                    Some(a) => (t.italic, a.min.max(1.0) as u16, a.max.min(1000.0) as u16),
+                    None => (t.italic, t.weight, t.weight),
+                }
+            }
+        }
+    }
+
+    /// `id` for a weight and slant, through the axes of a variable font:
+    /// `wght` takes the weight (within what the face is for), `ital` or
+    /// else `slnt` the slant; the axis values of `@font-face` come first.
+    /// The same `id` for a font without axes.
+    pub fn vary(&self, id: FontId, weight: u16, italic: bool) -> FontId {
+        let Some(font) = self.get(id) else { return id };
+        if font.axes().is_empty() {
+            return id;
+        }
+        let desc = (id.0 & (FontId::SYSTEM | FontId::INSTANCE) == 0).then(|| self.faces.get(id.face().0 as usize).cloned().flatten()).flatten();
+        let mut settings: Vec<([u8; 4], f32)> = desc.as_ref().map(|d| d.settings.clone()).unwrap_or_default();
+        if font.has_axis(*b"wght") {
+            let w = match &desc {
+                Some(d) => weight.clamp(d.weight.0, d.weight.1.max(d.weight.0)),
+                None => weight,
+            };
+            settings.push((*b"wght", w as f32));
+        }
+        if italic {
+            if font.has_axis(*b"ital") {
+                settings.push((*b"ital", 1.0));
+            } else if font.has_axis(*b"slnt") {
+                // (CSS oblique leans 14 degrees; slnt counts to the left)
+                settings.push((*b"slnt", -14.0));
+            }
+        }
+        self.instance(id, &settings)
+    }
+
     /// The font for a family name, for a weight (400 regular, 700 bold) and
     /// style: an added font of that family, else an installed one (when
     /// system fonts are on). The name is a family ("Noto Sans", any case) or
@@ -416,19 +641,20 @@ impl FontCollection {
         let name = family.to_lowercase();
         // an added font: the wanted slant first, then the nearest weight by the CSS rule
         let own = (0..self.fonts.len()).filter(|&i| self.names[i] == name).min_by_key(|&i| {
-            let t = self.fonts[i].traits();
-            (t.italic != italic, weight_distance(t.weight, weight))
+            let (it, lo, hi) = self.face_style(i);
+            (it != italic, if (lo..=hi).contains(&weight) { 0 } else { weight_distance(if weight < lo { lo } else { hi }, weight) })
         });
         let own = own.map(|i| {
-            let t = self.fonts[i].traits();
+            let (it, _, hi) = self.face_style(i);
+            let font = &self.fonts[i];
             let mut id = FontId(i as u32);
-            if weight >= 600 && t.weight < 600 {
+            if weight >= 600 && hi < 600 && !font.has_axis(*b"wght") {
                 id.0 |= FontId::BOLD;
             }
-            if italic && !t.italic {
+            if italic && !it && !font.has_axis(*b"ital") && !font.has_axis(*b"slnt") {
                 id.0 |= FontId::OBLIQUE;
             }
-            id
+            self.vary(id, weight, italic)
         });
         if let Some(id) = own
             && id.0 & SYNTH == 0
@@ -445,7 +671,7 @@ impl FontCollection {
             if m.synth_oblique {
                 id.0 |= FontId::OBLIQUE;
             }
-            Some(id)
+            Some(self.vary(id, weight, italic))
         });
         match (own, installed) {
             (Some(own), Some(sys)) => Some(if (sys.0 & SYNTH).count_ones() < (own.0 & SYNTH).count_ones() { sys } else { own }),

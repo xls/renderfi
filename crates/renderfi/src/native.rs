@@ -162,6 +162,14 @@ pub trait NativeWidget: Any + Send {
         let _ = (cx, changed);
     }
 
+    /// The bytes the widget holds outside its own struct (its rows, its
+    /// text, its caches), for memory reports (`Ui::memory_usage`). Called
+    /// only when someone asks, never in a frame. The default, 0, counts
+    /// only the struct itself.
+    fn heap_bytes(&self) -> usize {
+        0
+    }
+
     /// Describe the parts inside the widget (cells, graph nodes) to screen
     /// readers and tests. Describe what is visible, not a million cells.
     fn access(&self, cx: &WidgetCx, builder: &mut AccessBuilder) {
@@ -1384,6 +1392,32 @@ struct Slot {
     /// The caret area the widget gave for the input method (local).
     ime: Option<Rect>,
     stats: NativeStats,
+}
+
+impl NativeStore {
+    /// For memory reports: each instance with its struct, what it says it
+    /// holds (`NativeWidget::heap_bytes`) and its caches, as (node, bytes).
+    /// Its last paint is counted when its address is not in `seen` (the
+    /// frame's display list shares it).
+    pub(crate) fn memory(&self, seen: &mut rf_util::FastSet<usize>) -> Vec<(NodeId, usize)> {
+        use rf_util::mem::vec_bytes;
+        self.slots
+            .iter()
+            .flatten()
+            .map(|s| {
+                let mut bytes = size_of::<Slot>() + size_of_val(&*s.widget) + s.widget.heap_bytes() + vec_bytes(&s.props) + vec_bytes(&s.measured);
+                if seen.insert(Arc::as_ptr(&s.fragment) as usize) {
+                    bytes += s.fragment.heap_bytes(seen);
+                }
+                (s.id, bytes)
+            })
+            .collect()
+    }
+
+    /// The bytes of the instance table itself.
+    pub(crate) fn table_bytes(&self) -> usize {
+        rf_util::mem::vec_bytes(&self.slots) + rf_util::mem::vec_bytes(&self.by_type)
+    }
 }
 
 /// All native widget types and instances of one `Ui`.

@@ -28,8 +28,20 @@
 //! - `rf::NativeWidget` is a base class with virtual methods for the
 //!   callbacks of `RfNativeWidgetInfo`; `rf::registerNativeWidget<T>` fills
 //!   the C callback table with functions that call them.
+//! - A struct with an sType or a string becomes a C++ struct without the
+//!   `Rf` prefix (`RfRenderToImageInfo` -> `rf::RenderToImageInfo`): sType is
+//!   set and every other field starts at zero (pNext = nullptr), a
+//!   `const char*` + length is one `std::string_view`, and `c()` gives the C
+//!   struct. A method that takes a pointer to the C struct also takes the
+//!   C++ struct, so designated initializers work:
+//!   `ui.renderToImage({.path = "out.png", .width = 560, .height = 180})`.
+//!   The C ABI does not change: the method makes the C struct and calls the
+//!   C function.
+//! - Optional pointer parameters at the end default to nullptr. An optional
+//!   byte array out (`const uint8_t** p` + `size_t* n`) becomes a returned
+//!   `rf::Bytes` (empty when the function gave none).
 
-use crate::spec::{CType, Dir, Func, Item, Param, Spec};
+use crate::spec::{CType, Dir, Field, Func, Item, Param, Spec, Struct};
 use std::fmt::Write;
 
 fn is_string_in(p: &Param, next: Option<&Param>) -> bool {
@@ -47,10 +59,77 @@ pub(crate) fn method_name(f: &Func, prefix: &str) -> String {
 
 /// One wrapped parameter: (C++ declaration or None, C argument expression).
 enum Arg {
-    In { decl: String, pass: String },
+    /// `name` is the C++ parameter; `wrapper` the C++ struct of a struct
+    /// pointer that also takes it.
+    In { decl: String, pass: String, name: String, optional: bool, wrapper: Option<(String, String)> },
     Out { ty: String, pass: String },
     StrOut { pass: String },
     VecOut { elem: String, count: String },
+    BytesOut { pass: String },
+}
+
+/// True when field `i` is a string: `const char* x` followed by `size_t xLength`.
+fn string_field(fields: &[Field], i: usize) -> bool {
+    let f = &fields[i];
+    f.ty.base == "char"
+        && f.ty.ptr == 1
+        && f.ty.is_const
+        && f.array.is_none()
+        && fields.get(i + 1).is_some_and(|n| n.name == format!("{}Length", f.name) && n.ty.base == "size_t" && n.ty.ptr == 0)
+}
+
+/// The C++ struct of `s` (`RfRenderToImageInfo` -> `RenderToImageInfo`),
+/// for structs with an sType or a string.
+fn cpp_struct(s: &Struct) -> Option<String> {
+    let has_string = (0..s.fields.len()).any(|i| string_field(&s.fields, i));
+    (s.stype.is_some() || has_string).then(|| s.name.strip_prefix("Rf").unwrap_or(&s.name).to_string())
+}
+
+/// The C++ struct of a struct type name, if it has one.
+fn cpp_struct_of(spec: &Spec, ty: &str) -> Option<String> {
+    spec.structs().find(|s| s.name == ty).and_then(cpp_struct)
+}
+
+/// The C++ form of a struct (see the rules at the top).
+fn emit_struct(o: &mut String, s: &Struct, name: &str) {
+    let doc = s.doc.replace('\n', " ");
+    let _ = writeln!(o, "/// {doc}\n/// The C++ form of {}: `c()` gives the C struct.\nstruct {name} {{", s.name);
+    let mut body = Vec::new();
+    let mut i = 0;
+    while i < s.fields.len() {
+        let f = &s.fields[i];
+        if !f.doc.is_empty() {
+            let _ = writeln!(o, "    /// {}", f.doc.replace('\n', " "));
+        }
+        if string_field(&s.fields, i) {
+            let _ = writeln!(o, "    std::string_view {}{{}};", f.name);
+            body.push(format!("v.{0} = {0}.data(); v.{0}Length = {0}.size();", f.name));
+            i += 2;
+            continue;
+        }
+        let init = match (&s.stype, f.name.as_str()) {
+            (Some(st), "sType") => format!(" = {st}"),
+            _ if f.ty.ptr > 0 => " = nullptr".to_string(),
+            _ => "{}".to_string(),
+        };
+        match f.array {
+            Some(n) => {
+                let _ = writeln!(o, "    {} {}[{n}]{{}};", f.ty.c(), f.name);
+                body.push(format!("for (size_t i = 0; i < {n}; ++i) v.{0}[i] = {0}[i];", f.name));
+            }
+            None => {
+                let _ = writeln!(o, "    {} {}{init};", f.ty.c(), f.name);
+                body.push(format!("v.{0} = {0};", f.name));
+            }
+        }
+        i += 1;
+    }
+    let _ = writeln!(o, "    /// The C struct (the strings are not copied: keep them alive while it is used).");
+    let _ = writeln!(o, "    {0} c() const {{\n        {0} v{{}};", s.name);
+    for b in &body {
+        let _ = writeln!(o, "        {b}");
+    }
+    let _ = writeln!(o, "        return v;\n    }}\n    operator {0}() const {{ return c(); }}\n}};\n", s.name);
 }
 
 fn plain(t: &CType) -> String {
@@ -71,6 +150,12 @@ pub fn header(spec: &Spec) -> String {
         }
     }
     o.push('\n');
+    o.push_str("/// Bytes the library owns (valid as long as its function says).\nstruct Bytes {\n    const uint8_t* data = nullptr;\n    size_t size = 0;\n    const uint8_t* begin() const { return data; }\n    const uint8_t* end() const { return data + size; }\n    bool empty() const { return size == 0; }\n};\n\n");
+    for s in spec.structs() {
+        if let Some(name) = cpp_struct(s) {
+            emit_struct(&mut o, s, &name);
+        }
+    }
     o.push_str("/// An RfValue holding a string view (the view must outlive the call).\ninline RfValue value(std::string_view s) { RfValue v{}; v.type = RF_VALUE_TYPE_STRING; v.string = s.data(); v.stringLength = s.size(); return v; }\ninline RfValue value(double f) { RfValue v{}; v.type = RF_VALUE_TYPE_FLOAT; v.number[0] = f; return v; }\ninline RfValue value(bool b) { RfValue v{}; v.type = RF_VALUE_TYPE_BOOL; v.integer = b; return v; }\n\n");
 
     o.push_str("class Context {\npublic:\n");
@@ -333,7 +418,18 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
             let p = &ps[i];
             let next = ps.get(i + 1);
             if is_string_in(p, next) {
-                args.push(Arg::In { decl: format!("std::string_view {}", p.name), pass: format!("{0}.data(), {0}.size()", p.name) });
+                args.push(Arg::In { decl: format!("std::string_view {}", p.name), pass: format!("{0}.data(), {0}.size()", p.name), name: p.name.clone(), optional: false, wrapper: None });
+                i += 2;
+                continue;
+            }
+            // optional byte array out: pointer + size
+            if p.dir == Dir::Out
+                && p.optional
+                && p.ty.ptr == 2
+                && matches!(p.ty.base.as_str(), "uint8_t" | "void")
+                && next.is_some_and(|n| n.dir == Dir::Out && n.ty.base == "size_t" && n.ty.ptr == 1 && p.len.as_deref() == Some(n.name.as_str()))
+            {
+                args.push(Arg::BytesOut { pass: p.name.clone() });
                 i += 2;
                 continue;
             }
@@ -356,8 +452,22 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
                 i += 1;
                 continue;
             }
-            args.push(Arg::In { decl: format!("{} {}", plain(&p.ty), p.name), pass: p.name.clone() });
+            // a struct pointer also takes the C++ struct (an overload)
+            let wrapper = (p.dir == Dir::In && p.ty.ptr == 1 && p.ty.is_const && p.len.is_none() && !p.optional)
+                .then(|| cpp_struct_of(spec, &p.ty.base).map(|w| (w, p.ty.base.clone())))
+                .flatten();
+            args.push(Arg::In { decl: format!("{} {}", plain(&p.ty), p.name), pass: p.name.clone(), name: p.name.clone(), optional: p.optional && p.ty.ptr > 0, wrapper });
             i += 1;
+        }
+        // optional pointers at the end default to nullptr
+        let mut trailing = true;
+        for a in args.iter_mut().rev() {
+            if let Arg::In { decl, optional, .. } = a {
+                trailing &= *optional;
+                if trailing {
+                    decl.push_str(" = nullptr");
+                }
+            }
         }
         let outs = args.iter().filter(|a| !matches!(a, Arg::In { .. })).count();
         if outs > 1 {
@@ -365,6 +475,26 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
         }
         let returns_result = f.ret.base == "RfResult" && f.ret.ptr == 0;
         let decls: Vec<String> = args.iter().filter_map(|a| if let Arg::In { decl, .. } = a { Some(decl.clone()) } else { None }).collect();
+        // the overload that takes C++ structs, when there is one
+        let overload: Option<(Vec<String>, Vec<String>, Vec<String>)> = args.iter().any(|a| matches!(a, Arg::In { wrapper: Some(_), .. })).then(|| {
+            let (mut decls, mut pre, mut forward) = (Vec::new(), Vec::new(), Vec::new());
+            for a in &args {
+                if let Arg::In { decl, name, wrapper, .. } = a {
+                    match wrapper {
+                        Some((w, c)) => {
+                            decls.push(format!("const rf::{w}& {name}"));
+                            pre.push(format!("{c} {name}_ = {name}.c();"));
+                            forward.push(format!("&{name}_"));
+                        }
+                        None => {
+                            decls.push(decl.clone());
+                            forward.push(name.clone());
+                        }
+                    }
+                }
+            }
+            (decls, pre, forward)
+        });
         let doc = f.doc.replace('\n', " ");
         if !doc.is_empty() {
             let _ = writeln!(o, "{}/// {doc}", if handle.is_some() { "    " } else { "" });
@@ -375,18 +505,17 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
                 v.push(match a {
                     Arg::In { pass, .. } | Arg::Out { pass, .. } | Arg::StrOut { pass } => pass.clone(),
                     Arg::VecOut { count, .. } => format!("&{count}, out.data()"),
+                    Arg::BytesOut { pass } => format!("&{pass}, &{pass}Size"),
                 });
             }
             v.join(", ")
         };
         let name = member_name(spec, handle, f, prefix);
-        match args.iter().find(|a| !matches!(a, Arg::In { .. })) {
-            None if returns_result => {
-                let _ = writeln!(o, "{lead}RfResult {name}({}) {{ return check({ctx}, {}({}), \"{}\"); }}", decls.join(", "), f.name, call_args(&args), f.name);
-            }
-            None => {
-                let _ = writeln!(o, "{lead}{} {name}({}) {{ return {}({}); }}", plain(&f.ret), decls.join(", "), f.name, call_args(&args));
-            }
+        let call = format!("{}({})", f.name, call_args(&args));
+        let what = &f.name;
+        let (ret, body): (String, String) = match args.iter().find(|a| !matches!(a, Arg::In { .. })) {
+            None if returns_result => ("RfResult".into(), format!("return check({ctx}, {call}, \"{what}\");")),
+            None => (plain(&f.ret), format!("return {call};")),
             Some(Arg::Out { ty, pass }) => {
                 let var = pass.trim_start_matches('&');
                 // extensible structs (Vulkan style) arrive with their sType set
@@ -395,44 +524,28 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
                 // a handle that has a class comes back as the class
                 let class = wrapped_handle(spec, ty);
                 let (ret, value) = match &class {
-                    Some(c) => (c.as_str(), format!("{c}({var})")),
-                    None => (ty.as_str(), var.to_string()),
+                    Some(c) => (c.clone(), format!("{c}({var})")),
+                    None => (ty.clone(), var.to_string()),
                 };
-                let _ = writeln!(
-                    o,
-                    "{lead}{ret} {name}({}) {{ {ty} {var}{{}};{init} check({ctx}, {}({}), \"{}\"); return {value}; }}",
-                    decls.join(", "),
-                    f.name,
-                    call_args(&args),
-                    f.name
-                );
+                (ret, format!("{ty} {var}{{}};{init} check({ctx}, {call}, \"{what}\"); return {value};"))
             }
             Some(Arg::StrOut { pass }) => {
                 let var = pass.split(',').next().unwrap().trim_start_matches('&').to_string();
-                let _ = writeln!(
-                    o,
-                    "{lead}std::string_view {name}({}) {{ const char* {var} = nullptr; size_t {var}Length = 0; check({ctx}, {}({}), \"{}\"); return std::string_view({var}, {var}Length); }}",
-                    decls.join(", "),
-                    f.name,
-                    call_args(&args),
-                    f.name
-                );
+                ("std::string_view".into(), format!("const char* {var} = nullptr; size_t {var}Length = 0; check({ctx}, {call}, \"{what}\"); return std::string_view({var}, {var}Length);"))
+            }
+            Some(Arg::BytesOut { pass }) => {
+                let ty = if f.params.iter().any(|p| &p.name == pass && p.ty.base == "void") { "void" } else { "uint8_t" };
+                ("Bytes".into(), format!("const {ty}* {pass} = nullptr; size_t {pass}Size = 0; check({ctx}, {call}, \"{what}\"); return Bytes{{static_cast<const uint8_t*>({pass}), {pass}Size}};"))
             }
             Some(Arg::VecOut { elem, count }) => {
-                let first_call = call_args(&args).replace("out.data()", "nullptr");
-                let _ = writeln!(
-                    o,
-                    "{lead}std::vector<{elem}> {name}({}) {{ uint32_t {count} = 0; check({ctx}, {}({}), \"{}\"); std::vector<{elem}> out({count}); check({ctx}, {}({}), \"{}\"); out.resize({count}); return out; }}",
-                    decls.join(", "),
-                    f.name,
-                    first_call,
-                    f.name,
-                    f.name,
-                    call_args(&args),
-                    f.name
-                );
+                let first_call = call.replace("out.data()", "nullptr");
+                (format!("std::vector<{elem}>"), format!("uint32_t {count} = 0; check({ctx}, {first_call}, \"{what}\"); std::vector<{elem}> out({count}); check({ctx}, {call}, \"{what}\"); out.resize({count}); return out;"))
             }
             Some(Arg::In { .. }) => unreachable!(),
+        };
+        let _ = writeln!(o, "{lead}{ret} {name}({}) {{ {body} }}", decls.join(", "));
+        if let Some((decls, pre, forward)) = overload {
+            let _ = writeln!(o, "{lead}{ret} {name}({}) {{ {} return {name}({}); }}", decls.join(", "), pre.join(" "), forward.join(", "));
         }
     }
 }

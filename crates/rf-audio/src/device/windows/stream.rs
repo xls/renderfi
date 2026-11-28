@@ -399,10 +399,12 @@ impl Worker {
             let out = unsafe { std::slice::from_raw_parts_mut(data.cast::<f32>(), dev_n) };
             out.fill(0.0);
             cb.process(out, self.cb_ch, &info);
+            self.status.record(frames as usize, out);
         } else {
             let buf = &mut self.scratch[..n];
             buf.fill(0.0);
             cb.process(buf, self.cb_ch, &info);
+            self.status.record(frames as usize, buf);
             let src: &[f32] = if self.cb_ch == self.dev_ch {
                 buf
             } else {
@@ -415,7 +417,6 @@ impl Worker {
             convert::from_f32(src, self.format, bytes);
         }
         render.release(frames, 0)?;
-        self.status.tick();
         self.position += frames as u64;
         self.written += frames as u64;
         Ok(())
@@ -468,7 +469,7 @@ impl Worker {
                         cb.capture(buf, self.cb_ch, &info);
                     }
                 }
-                self.status.tick();
+                self.status.record(frames as usize, &[]);
                 self.position += frames as u64;
                 done += frames;
             }

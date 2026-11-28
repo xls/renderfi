@@ -235,7 +235,7 @@ impl NullClock {
                     cb.capture(buf, ch, &info);
                 }
             }
-            self.status.tick();
+            self.status.record(n, buf);
             self.position += n as u64;
             left -= n as u64;
         }

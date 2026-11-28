@@ -80,7 +80,7 @@ fn main() {
         let h = (ui.layout(doc).unwrap().rect.height + 56.0).min(16000.0);
         settle(&mut ui, &mut md, h);
         let path = format!("out/markdown-{name}.png");
-        ui.render_to_png(path.as_ref(), W as u32, h as u32, 1.0).unwrap();
+        ui.render_to_image(&path, &renderfi::ImageOptions::new(W as u32, h as u32)).unwrap();
         for w in ui.take_warnings() {
             eprintln!("warning: {w}");
         }
@@ -150,7 +150,7 @@ fn features() {
             pixels[(y * stride + x) as usize] = 0xFF00_0000 | ((x * 255 / w) << 16) | (90 << 8) | (255 - y * 255 / h);
         }
     }
-    surface.write_png(&dir.join("gradient.png")).unwrap();
+    surface.save(&dir.join("gradient.png")).unwrap();
     std::fs::write(dir.join("features.md"), FEATURES).unwrap();
     let page = r##"<box class="page"><style> .page { flex-direction: column; background-color: var(--bg); padding: 28 40 } </style>
         <markdown id="doc" src="out/markdown-features/features.md" style="max-width: 920"/></box>"##;
@@ -161,7 +161,7 @@ fn features() {
         let h = ui.layout(doc).unwrap().rect.height + 56.0;
         settle(&mut ui, &mut md, h);
         let path = format!("out/markdown-features-{name}.png");
-        ui.render_to_png(path.as_ref(), W as u32, h as u32, 1.0).unwrap();
+        ui.render_to_image(&path, &renderfi::ImageOptions::new(W as u32, h as u32)).unwrap();
         for w in ui.take_warnings() {
             eprintln!("warning: {w}");
         }

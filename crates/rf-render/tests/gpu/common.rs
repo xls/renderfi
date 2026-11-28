@@ -135,9 +135,9 @@ pub fn compare_surfaces(name: &str, want: &Surface, got: &Surface, limits: Limit
                 *p = 0xFF00_0000 | g << 16 | g << 8 | g;
             }
         }
-        want.write_png(&dir.join(format!("{name}-fatmap.png"))).unwrap();
-        got.write_png(&dir.join(format!("{name}-{FILE}.png"))).unwrap();
-        image.write_png(&dir.join(format!("{name}-diff.png"))).unwrap();
+        want.save(&dir.join(format!("{name}-fatmap.png"))).unwrap();
+        got.save(&dir.join(format!("{name}-{FILE}.png"))).unwrap();
+        image.save(&dir.join(format!("{name}-diff.png"))).unwrap();
     }
     assert!(!failed, "{name}: {NAME} differs from fatmap: {d:?}, limits {limits:?}. Images are in out/gpu/.");
     d

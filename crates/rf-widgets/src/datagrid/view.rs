@@ -1627,6 +1627,13 @@ impl NativeWidget for DataGrid {
         true
     }
 
+    /// The grid's own tables (the rows are the app's source, not counted).
+    fn heap_bytes(&self) -> usize {
+        use renderfi::mem::vec_bytes;
+        let texts = self.totals.iter().chain(&self.closed).map(String::capacity).sum::<usize>();
+        vec_bytes(&self.cols) + vec_bytes(&self.widths) + vec_bytes(&self.totals) + vec_bytes(&self.order) + vec_bytes(&self.xs) + vec_bytes(&self.rows.groups) + vec_bytes(&self.closed) + texts
+    }
+
     /// The children: template cells over their cells, the editor over
     /// the cell being edited. The rest (`<grid-template>`) is hidden.
     fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {

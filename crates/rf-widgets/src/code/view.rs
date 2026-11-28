@@ -1703,6 +1703,10 @@ impl CodeEditor {
 }
 
 impl NativeWidget for CodeEditor {
+    fn heap_bytes(&self) -> usize {
+        self.doc.heap_bytes() + renderfi::mem::vec_bytes(&self.events)
+    }
+
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         rf_trace::zone!("code-editor.paint");
         self.paint_impl(cx, p);
