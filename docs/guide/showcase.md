@@ -55,7 +55,7 @@ The Markup tab is the demo's markup. An edit builds the stage again: errors show
 
 ### Skins
 
-The skin switch calls `skin::set`, which replaces one stylesheet; the Dark switch moves the class `dark` or `light` on the root. Nothing is built again: the demo on the stage keeps its nodes and its state, and the editors keep their text. The next frame styles the app again. On a desktop Ryzen this takes about SKIN_TIME (the test `a_skin_switch_restyles_without_building_again` prints the times).
+The skin switch calls `skin::set`, which replaces one stylesheet; the Dark switch moves the class `dark` or `light` on the root. Nothing is built again: the demo on the stage keeps its nodes and its state, and the editors keep their text. The next frame styles the app again. A switch takes about 1 to 3 ms for the new sheet, the styles and the layout of the whole app with a widget demo open, before drawing (the test `a_skin_switch_restyles_without_building_again` prints the times).
 
 ## How a demo works
 
