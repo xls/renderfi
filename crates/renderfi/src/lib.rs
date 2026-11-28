@@ -1256,6 +1256,8 @@ impl Default for Ui {
 #[cfg(test)]
 mod incremental_tests;
 #[cfg(test)]
+mod cache_tests;
+#[cfg(test)]
 mod columns_tests;
 #[cfg(test)]
 mod deco_tests;

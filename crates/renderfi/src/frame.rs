@@ -1076,6 +1076,13 @@ fn ring(outer: Rect, inner: Rect) -> [Rect; 4] {
     ]
 }
 
+impl Drop for FrameState {
+    fn drop(&mut self) {
+        self.unpin_all();
+        clear_style_cache(&mut self.style_cache);
+    }
+}
+
 impl FrameState {
     /// The text of a node as a drawing in opaque colors: the mask of
     /// `background-clip: text`. `None` for a node without text.
@@ -1372,14 +1379,60 @@ fn text_direction(para: &TextStyle) -> (rf_text::Direction, bool) {
 /// boxes in the text, the alignment and the wrap width. Text that did not
 /// change is never laid out again, and nothing needs invalidating (a change
 /// makes a different key).
-#[derive(Default)]
+///
+/// The cache has a byte budget and two generations. New entries and the
+/// entries that are used go into the young one. When the young one is
+/// full, the old one is dropped and the young one becomes the old one. So
+/// the text that shows stays, and text that was not used for a while goes.
 pub(crate) struct TextCache {
+    young: TextGen,
+    old: TextGen,
+    /// The bytes one generation may hold.
+    budget: usize,
+    /// Entries dropped so far.
+    evicted: u64,
+    /// The key being built (kept to reuse its allocation).
+    key: Vec<u8>,
+}
+
+/// One generation of the text cache.
+#[derive(Default)]
+struct TextGen {
     map: FastMap<u64, Vec<CachedText>>,
     /// The widest word of a text (`widest_word`), by key.
     words: FastMap<u64, Vec<WordWidth>>,
+    /// The bytes of the entries (keys and layouts).
+    bytes: usize,
     entries: usize,
-    /// The key being built (kept to reuse its allocation).
-    key: Vec<u8>,
+}
+
+/// The bytes one generation of the text cache may hold.
+const TEXT_CACHE_BUDGET: usize = 8 << 20;
+
+impl Default for TextCache {
+    fn default() -> TextCache {
+        TextCache { young: TextGen::default(), old: TextGen::default(), budget: TEXT_CACHE_BUDGET, evicted: 0, key: Vec::new() }
+    }
+}
+
+/// The bytes a text cache entry holds: its key and its layout.
+fn text_bytes(key: &[u8], layout: &TextLayout) -> usize {
+    key.len() + size_of::<CachedText>() + size_of::<TextLayout>() + layout.heap_bytes()
+}
+
+/// The entry of `sig` in a bucket list, if it is there.
+fn find_in<V>(map: &FastMap<u64, Vec<(Box<[u8]>, V)>>, hash: u64, sig: &[u8]) -> Option<usize> {
+    map.get(&hash)?.iter().position(|(k, _)| **k == *sig)
+}
+
+/// Take the entry `i` of bucket `hash` out of `map`.
+fn take_from<V>(map: &mut FastMap<u64, Vec<(Box<[u8]>, V)>>, hash: u64, i: usize) -> (Box<[u8]>, V) {
+    let bucket = map.get_mut(&hash).expect("found before");
+    let e = bucket.swap_remove(i);
+    if bucket.is_empty() {
+        map.remove(&hash);
+    }
+    e
 }
 
 /// A text cache entry: its full key and the layout.
@@ -1393,17 +1446,65 @@ impl TextCache {
     /// For memory reports: the bytes of the entries (keys and layouts),
     /// and how many there are. The layouts' addresses go into `seen`.
     fn memory(&self, seen: &mut FastSet<usize>) -> (usize, usize) {
-        let mut bytes = rf_util::mem::map_bytes(&self.map) + rf_util::mem::map_bytes(&self.words) + self.key.capacity();
-        for (key, _) in self.words.values().flatten() {
-            bytes += key.len() + size_of::<WordWidth>();
-        }
-        for (key, layout) in self.map.values().flatten() {
-            bytes += key.len() + size_of::<CachedText>();
-            if seen.insert(Arc::as_ptr(layout) as usize) {
-                bytes += size_of::<TextLayout>() + layout.heap_bytes();
+        let mut bytes = self.key.capacity();
+        for g in [&self.young, &self.old] {
+            bytes += rf_util::mem::map_bytes(&g.map) + rf_util::mem::map_bytes(&g.words);
+            for (key, _) in g.words.values().flatten() {
+                bytes += key.len() + size_of::<WordWidth>();
+            }
+            for (key, layout) in g.map.values().flatten() {
+                bytes += key.len() + size_of::<CachedText>();
+                if seen.insert(Arc::as_ptr(layout) as usize) {
+                    bytes += size_of::<TextLayout>() + layout.heap_bytes();
+                }
             }
         }
-        (bytes, self.entries)
+        (bytes, self.young.entries + self.old.entries)
+    }
+
+    /// (entries, bytes of the entries, entries dropped so far): for tests.
+    #[cfg(test)]
+    pub(crate) fn counts(&self) -> (usize, usize, u64) {
+        (self.young.entries + self.old.entries, self.young.bytes + self.old.bytes, self.evicted)
+    }
+
+    /// Set the bytes one generation may hold (for tests).
+    #[cfg(test)]
+    pub(crate) fn set_budget(&mut self, bytes: usize) {
+        self.budget = bytes;
+    }
+
+    /// The layout of `sig`: from the young generation, or from the old
+    /// one (it moves to the young one: it is used).
+    fn find(&mut self, hash: u64, sig: &[u8]) -> Option<Arc<TextLayout>> {
+        if let Some(i) = find_in(&self.young.map, hash, sig) {
+            return Some(self.young.map[&hash][i].1.clone());
+        }
+        let i = find_in(&self.old.map, hash, sig)?;
+        let e = take_from(&mut self.old.map, hash, i);
+        let bytes = text_bytes(&e.0, &e.1);
+        self.old.bytes -= bytes;
+        self.old.entries -= 1;
+        let tl = e.1.clone();
+        self.young.map.entry(hash).or_default().push(e);
+        self.added(bytes);
+        Some(tl)
+    }
+
+    /// The widest word of `sig` (see `find`).
+    fn find_word(&mut self, hash: u64, sig: &[u8]) -> Option<f32> {
+        if let Some(i) = find_in(&self.young.words, hash, sig) {
+            return Some(self.young.words[&hash][i].1);
+        }
+        let i = find_in(&self.old.words, hash, sig)?;
+        let e = take_from(&mut self.old.words, hash, i);
+        let bytes = e.0.len() + size_of::<WordWidth>();
+        self.old.bytes -= bytes;
+        self.old.entries -= 1;
+        let w = e.1;
+        self.young.words.entry(hash).or_default().push(e);
+        self.added(bytes);
+        Some(w)
     }
 
     /// The full key of a layout as bytes (numbers as raw bytes: no
@@ -1473,7 +1574,7 @@ impl TextCache {
         let mut h = rf_util::FastHasher::default();
         h.write(&sig);
         let hash = h.finish();
-        if let Some(&(_, w)) = self.words.get(&hash).and_then(|b| b.iter().find(|(k, _)| **k == *sig)) {
+        if let Some(w) = self.find_word(hash, &sig) {
             self.key = sig;
             return w;
         }
@@ -1485,20 +1586,20 @@ impl TextCache {
                 text_layout(fonts, set, &one, &[], para, Widths::default()).width
             })
             .fold(0.0f32, f32::max);
-        self.words.entry(hash).or_default().push((sig.as_slice().into(), w));
+        self.young.words.entry(hash).or_default().push((sig.as_slice().into(), w));
+        self.added(sig.len() + size_of::<WordWidth>());
         self.key = sig;
-        self.added();
         w
     }
 
-    /// An entry was added: keep the cache bounded.
-    fn added(&mut self) {
-        self.entries += 1;
-        if self.entries > 8192 {
-            // simple bound: start over (the visible text is laid out again once)
-            self.map.clear();
-            self.words.clear();
-            self.entries = 0;
+    /// An entry of `bytes` went into the young generation: when it is
+    /// full, the old generation goes and the young one becomes the old one.
+    fn added(&mut self, bytes: usize) {
+        self.young.bytes += bytes;
+        self.young.entries += 1;
+        if self.young.bytes > self.budget {
+            let old = std::mem::replace(&mut self.old, std::mem::take(&mut self.young));
+            self.evicted += old.entries as u64;
         }
     }
 
@@ -1515,8 +1616,7 @@ impl TextCache {
         let mut h = rf_util::FastHasher::default();
         h.write(&sig);
         let hash = h.finish();
-        if let Some((_, tl)) = self.map.get(&hash).and_then(|b| b.iter().find(|(k, _)| **k == *sig)) {
-            let tl = tl.clone();
+        if let Some(tl) = self.find(hash, &sig) {
             self.key = sig;
             return tl;
         }
@@ -1529,18 +1629,18 @@ impl TextCache {
             sig[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
             let mut h = rf_util::FastHasher::default();
             h.write(&sig);
-            let free = self.map.get(&h.finish()).and_then(|b| b.iter().find(|(k, _)| **k == *sig)).map(|e| e.1.clone());
+            let free = self.find(h.finish(), &sig);
             sig[at..at + 4].copy_from_slice(&wrap.to_bits().to_le_bytes());
             if let Some(tl) = free.filter(|tl| tl.width <= wrap) {
                 self.key = sig;
                 return tl;
             }
         }
-        let bucket = self.map.entry(hash).or_default();
         let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, w));
-        bucket.push((sig.as_slice().into(), tl.clone()));
+        let bytes = text_bytes(&sig, &tl);
+        self.young.map.entry(hash).or_default().push((sig.as_slice().into(), tl.clone()));
+        self.added(bytes);
         self.key = sig;
-        self.added();
         tl
     }
 }
@@ -1798,11 +1898,33 @@ fn share_style(cache: &mut FastMap<(TypeId, usize), Arc<ComputedStyle>>, key: (T
         return c.clone();
     }
     if cache.len() >= SHEET_CACHE_MAX {
-        cache.clear();
+        clear_style_cache(cache);
     }
     let c = Arc::new(cs);
-    cache.insert(key, c.clone());
+    // (the cache holds the shared values of its styles too)
+    TextStyle::pin(c.text.handles());
+    if let Some(old) = cache.insert(key, c.clone()) {
+        TextStyle::unpin(old.text.handles());
+    }
     c
+}
+
+/// Empty the style cache (and let go of the shared values it held).
+fn clear_style_cache(cache: &mut FastMap<(TypeId, usize), Arc<ComputedStyle>>) {
+    for c in cache.values() {
+        TextStyle::unpin(c.text.handles());
+    }
+    cache.clear();
+}
+
+/// A box's style changed: it holds the shared values of the new style,
+/// not those of the old one (see `rf_core::intern`).
+#[inline]
+fn repin(old: (u32, u32), new: (u32, u32)) {
+    if old != new {
+        TextStyle::pin(new);
+        TextStyle::unpin(old);
+    }
 }
 
 /// Being the first child (1) and the last (2), as bits.
@@ -2722,7 +2844,8 @@ impl FrameState {
     /// one piece, with nothing kept from the frame before: for measuring,
     /// and for telling whether a wrong picture comes from a kept piece.
     pub(crate) fn new() -> FrameState {
-        let mut frame = FrameState { flat: std::env::var_os("RF_PAINT_FLAT").is_some_and(|v| v != "0"), ..Default::default() };
+        let mut frame = FrameState::default();
+        frame.flat = std::env::var_os("RF_PAINT_FLAT").is_some_and(|v| v != "0");
         if frame.flat {
             // nothing is kept: no need to note what changed
             frame.kept.drop_all();
@@ -2897,8 +3020,17 @@ impl FrameState {
         sheet.values.iter().find(|(a, _)| *a == prop).map(|(_, v)| v)
     }
 
+    /// Let go of the shared values the styles of the boxes hold (see
+    /// `rf_core::intern`).
+    fn unpin_all(&mut self) {
+        for l in self.layouts.iter().flatten() {
+            TextStyle::unpin(l.style.text.handles());
+        }
+    }
+
     /// Drop everything kept from earlier updates: the next one starts over.
     fn forget(&mut self) {
+        self.unpin_all();
         self.layouts.clear();
         *self.local.get_mut() = Local::default();
         self.cache.clear();
@@ -2918,7 +3050,7 @@ impl FrameState {
         self.sheets.clear();
         self.sheet_cache.clear();
         self.sheet_cache_len = 0;
-        self.style_cache.clear();
+        clear_style_cache(&mut self.style_cache);
         self.vars.clear();
         self.styled_at.clear();
         self.chunks.clear();
@@ -2965,7 +3097,9 @@ impl FrameState {
         while let Some(n) = stack.pop() {
             let Some(i) = n.index() else { continue };
             if self.layouts.get(i).is_some_and(|l| l.as_ref().is_some_and(|l| l.id == n)) {
-                self.layouts[i] = None;
+                if let Some(old) = self.layouts[i].take() {
+                    TextStyle::unpin(old.style.text.handles());
+                }
                 self.kept.forget(n);
                 self.glides.forget(n);
                 self.count -= 1;
@@ -3888,6 +4022,7 @@ impl FrameState {
                 }
                 let same = equal || same_layout(&l.style, &cs, whole_text);
                 if !equal {
+                    repin(l.style.text.handles(), cs.text.handles());
                     match self.style_cache.get(&key).filter(|c| ***c == cs) {
                         // the style of the last node like it
                         Some(c) => l.style = c.clone(),
@@ -3903,6 +4038,7 @@ impl FrameState {
             slot => {
                 self.kept.touch(id);
                 self.count += slot.is_none() as usize;
+                repin(slot.as_ref().map_or((0, 0), |old| old.style.text.handles()), cs.text.handles());
                 let zero = Rect::new(0.0, 0.0, 0.0, 0.0);
                 let mut l = NodeLayout {
                     id,
