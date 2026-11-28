@@ -956,6 +956,7 @@ impl Ui {
         if self.html.is_some() {
             self.html_tables(); // the places of table cells (html.rs)
         }
+        self.place_generated(); // ::before first, ::after last, also around new children (generated.rs)
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);

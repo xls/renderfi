@@ -177,3 +177,17 @@ fn component_instances_share_their_scoped_rules() {
     // the page's rule, not the component's
     assert_eq!(color(&ui, list[20]), GREEN);
 }
+
+#[test]
+fn alike_nodes_share_one_computed_style() {
+    // row 2 has a style property of its own: it shares with nobody
+    let ui = view(".row .label { color: #ff0000 }", &rows(4, |i| ("", if i == 2 { r#"style="padding: 3""# } else { "" })));
+    let list = children(&ui, "list");
+    let style = |n: NodeId| ui.layout(n).unwrap().style.clone();
+    let same = |a: NodeId, b: NodeId| std::sync::Arc::ptr_eq(&style(a), &style(b));
+    assert!(same(list[0], list[1]) && same(list[0], list[3]));
+    assert!(!same(list[0], list[2]));
+    assert_eq!(style(list[2]).layout.padding.top, rf_layout::Dimension::Px(3.0));
+    // the labels differ in their text only, which is no style property
+    assert!(same(label(&ui, list[0]), label(&ui, list[3])) && same(label(&ui, list[0]), label(&ui, list[2])));
+}

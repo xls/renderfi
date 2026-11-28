@@ -1862,6 +1862,19 @@ fn type_names(ctx: &Context) -> Vec<Arc<str>> {
         .collect()
 }
 
+/// (tests) What selectors can see of `el` and of the nodes above it.
+#[cfg(test)]
+fn describe_chain(el: El) -> String {
+    let mut out = String::new();
+    let mut cur = Some(el);
+    while let Some(e) = cur {
+        let n = e.node();
+        out.push_str(&format!(" <{} {:?} pos={:?} state={} scope={} ts={} outer={} empty={} props={:?}>", e.tag(), n.id, e.sibling_position(), e.state(), e.scope(), e.type_scope(), e.outer_rules(), e.first_child().is_none(), n.props));
+        cur = e.parent();
+    }
+    out
+}
+
 /// One copy of a style for the nodes that have it: a node with the `key`
 /// (its type and its sheet) gets the style the last such node got, when it
 /// is the same (siblings that match the same rules nearly always are).
@@ -3238,6 +3251,7 @@ impl FrameState {
         let index = pass.inputs.index;
         // what each node's changes restyle
         let mut invs: FastMap<NodeId, Invalidation> = FastMap::default();
+        let mut fits: Vec<bool> = Vec::new();
         for &id in ctx.tree().changed() {
             let Some(n) = ctx.node(id).filter(|n| n.dirty != 0) else { continue };
             if n.dirty & SELECTORS != 0 {
@@ -3245,10 +3259,30 @@ impl FrameState {
             } else {
                 pass.todo.push(id);
             }
+            // A span that got or lost children: its text node has boxes
+            // inside now, or has none any more (`boxed` in `style_node`).
+            if n.dirty & CHILDREN != 0
+                && is_kind(ctx, id, pass.types.span)
+                && let Some(p) = n.parent
+            {
+                pass.todo.push(p);
+            }
             if n.dirty & CHILDREN != 0
                 && let Some(index) = index
             {
                 index.invalidation(el(id), Change::Children, invs.entry(id).or_default());
+                // `:has()`: the arguments a child that came or went can match.
+                // (A node that is restyled whole under a parent whose child
+                // list changed too: that parent looks at all the nodes
+                // below it, so here only the removed children count.)
+                let rules = index.has_rules();
+                if !rules.is_empty() {
+                    let covered = n.dirty & SELECTORS != 0 && n.parent.and_then(|p| ctx.node(p)).is_some_and(|p| p.dirty & CHILDREN != 0);
+                    self.has_rules_of_children(ctx, &env, rules, id, !covered, &mut fits);
+                    for (rule, _) in rules.iter().zip(&fits).filter(|(_, fit)| **fit) {
+                        self.mark_has(ctx, index, &env, &mut pass.marks, id, rule, true);
+                    }
+                }
             }
         }
         if let Some(index) = index {
@@ -3345,6 +3379,43 @@ impl FrameState {
             if let Some(subtrees) = inv.all_children {
                 n.children.iter().for_each(|&c| mark(c, subtree_bits(subtrees)));
             }
+            // `+` and `~`: the children after the ones that came or went
+            if let Some(t) = &inv.later_children {
+                use rf_core::tree::dirty::SELECTORS;
+                // (`::before` and `::after` nodes are nobody's siblings)
+                let counted = |ty: TypeId| self.generated == 0 || ty.0.wrapping_sub(self.generated) >= 2;
+                let is_new = |c: NodeId| ctx.node(c).is_some_and(|c| c.dirty & SELECTORS != 0);
+                // the first place that changed, and how many changes
+                let (mut start, mut changes, mut added) = (usize::MAX, 0usize, false);
+                for (i, &c) in n.children.iter().enumerate() {
+                    if ctx.node(c).is_some_and(|c| c.dirty & SELECTORS != 0 && counted(c.ty)) {
+                        (start, changes, added) = (start.min(i), changes + 1, true);
+                    }
+                }
+                match ctx.tree().removed_children() {
+                    None => (start, changes) = (0, 2),
+                    Some(list) => {
+                        for r in list.iter().filter(|r| r.parent == node && counted(r.ty)) {
+                            (start, changes, added) = (start.min(r.index as usize), changes + 1, false);
+                        }
+                    }
+                }
+                if changes > 0 {
+                    // one change: the next ones only, as far as `+` reaches
+                    let (from, count) = match changes {
+                        1 => (start + added as usize, inv.later_reach as usize),
+                        _ => (start, usize::MAX),
+                    };
+                    for &c in n.children.iter().skip(from).take(count).filter(|c| !is_new(**c)) {
+                        if t.matches(el(c)) {
+                            mark(c, MATCH);
+                        }
+                        if t.depth > 0 {
+                            below(c, t, t.depth, &mut mark);
+                        }
+                    }
+                }
+            }
             if inv.first_child.is_some() || inv.last_child.is_some() {
                 let (first, last) = self.edge_children(n, ctx);
                 let bits = |subtrees: Option<bool>| subtrees.map_or(0, subtree_bits);
@@ -3358,43 +3429,111 @@ impl FrameState {
                 }
             }
         }
-        // `:has()`: the nodes above (and before, with `+` or `~` inside it)
-        // whose `:has()` compound fits, as far up as the `:has()` can
-        // reach; each one restyles what its rule reaches from it
-        if let Some(h) = &inv.has {
-            let mut subjects: Vec<NodeId> = Vec::new();
-            let mut subject = |s: NodeId| {
-                if index.is_has_subject(el(s)) {
-                    subjects.push(s);
-                }
-            };
-            // a child list change: the parent itself, and its children
-            // (one before the new child can have `:has(+ ...)`)
-            if ctx.tree().get(node).is_some_and(|n| n.dirty & rf_core::tree::dirty::CHILDREN != 0) {
-                subject(node);
-                if h.siblings {
-                    ctx.node(node).iter().flat_map(|n| n.children.iter()).for_each(|&c| subject(c));
+        // `:has()`: the subjects of the arguments that can see the change
+        for &r in &inv.has {
+            if let Some(rule) = index.has_rules().get(r as usize) {
+                self.mark_has(ctx, index, env, marks, node, rule, false);
+            }
+        }
+    }
+
+    /// A change at `node` that the `:has()` argument `rule` can see: find
+    /// the subjects, the nodes above (and before, with `+` or `~` in the
+    /// argument) that the compound with the `:has()` fits, as far up as the
+    /// argument reaches. Each one restyles what its rule reaches from it.
+    /// `children`: the child list of `node` changed (else `node` itself).
+    #[allow(clippy::too_many_arguments)]
+    fn mark_has(&self, ctx: &Context, index: &StyleIndex, env: &ElEnv, marks: &mut FastMap<NodeId, u8>, node: NodeId, rule: &rf_markup::HasRule, children: bool) {
+        let el = |id: NodeId| El { ctx, id, env };
+        let mut subjects: Vec<NodeId> = Vec::new();
+        let mut subject = |s: NodeId| {
+            if rule.is_subject(el(s)) {
+                subjects.push(s);
+            }
+        };
+        let mut up = rule.up;
+        if children {
+            // the parent itself, and its children (one before the new
+            // child can have `:has(+ ...)`)
+            subject(node);
+            if rule.siblings {
+                ctx.node(node).iter().flat_map(|n| n.children.iter()).for_each(|&c| subject(c));
+            }
+            up = rule.up_from_parent();
+        }
+        // the levels above, `up` at most
+        let (mut level, mut i) = (node, 0u32);
+        loop {
+            if rule.siblings
+                && let Some(p) = ctx.node(level).and_then(|n| n.parent).and_then(|p| ctx.node(p))
+            {
+                p.children.iter().take_while(|&&c| c != level).for_each(|&c| subject(c));
+            }
+            if i >= up || i as usize >= rf_markup::MAX_DEPTH * 4 {
+                break;
+            }
+            let Some(p) = ctx.node(level).and_then(|n| n.parent) else { break };
+            subject(p);
+            level = p;
+            i += 1;
+        }
+        for s in subjects {
+            self.mark_invalidation(ctx, index, env, marks, s, &rule.at_subject);
+        }
+    }
+
+    /// The child list of `parent` changed: which `:has()` arguments
+    /// (`rules`) can a child that was added or removed match? Only those
+    /// can make a subject start or stop matching. `added`: look at the new
+    /// children too (else only at the removed ones).
+    fn has_rules_of_children(&self, ctx: &Context, env: &ElEnv, rules: &[rf_markup::HasRule], parent: NodeId, added: bool, fits: &mut Vec<bool>) {
+        use rf_core::tree::dirty::SELECTORS;
+        fits.clear();
+        fits.resize(rules.len(), false);
+        // the children taken out, as they were
+        match ctx.tree().removed_children() {
+            None => fits.fill(true),
+            Some(list) => {
+                for c in list.iter().filter(|c| c.parent == parent && (self.generated == 0 || c.ty.0.wrapping_sub(self.generated) >= 2)) {
+                    let tag = env.type_names.get(c.ty.0 as usize).map_or("", |s| &**s);
+                    for (rule, fit) in rules.iter().zip(fits.iter_mut()) {
+                        // (below a child that had children could be anything)
+                        *fit = *fit || c.changed || (c.deep && !rule.shallow) || rule.could_match(tag, c.id.as_str(), c.class.as_str());
+                    }
                 }
             }
-            // the levels above, `up` at most
-            let (mut level, mut i) = (node, 0u32);
-            loop {
-                if h.siblings
-                    && let Some(p) = ctx.node(level).and_then(|n| n.parent).and_then(|p| ctx.node(p))
-                {
-                    p.children.iter().take_while(|&&c| c != level).for_each(|&c| subject(c));
-                }
-                if i >= h.up || i as usize >= rf_markup::MAX_DEPTH * 4 {
-                    break;
-                }
-                let Some(p) = ctx.node(level).and_then(|n| n.parent) else { break };
-                subject(p);
-                level = p;
-                i += 1;
+        }
+        if !added {
+            return;
+        }
+        // the new children
+        let test = |id: NodeId, top: bool, fits: &mut Vec<bool>| {
+            let e = El { ctx, id, env };
+            for (rule, fit) in rules.iter().zip(fits.iter_mut()) {
+                *fit = *fit || ((top || !rule.shallow) && rule.could_match(e.tag(), e.id(), e.attr("class")));
             }
-            for s in subjects {
-                self.mark_invalidation(ctx, index, env, marks, s, &h.at_subject);
+        };
+        let mut stack: Vec<NodeId> = Vec::new();
+        for &c in ctx.node(parent).iter().flat_map(|n| n.children.iter()) {
+            if let Some(n) = ctx.node(c).filter(|n| n.dirty & SELECTORS != 0 && (self.generated == 0 || n.ty.0.wrapping_sub(self.generated) >= 2)) {
+                test(c, true, fits);
+                stack.extend(n.children.iter().copied());
             }
+        }
+        // what is below them: some nodes of it (when there are more, any
+        // of them may match)
+        let mut budget = 64;
+        while let Some(id) = stack.pop() {
+            if rules.iter().zip(fits.iter()).all(|(rule, fit)| *fit || rule.shallow) {
+                return;
+            }
+            if budget == 0 {
+                rules.iter().zip(fits.iter_mut()).for_each(|(rule, fit)| *fit |= !rule.shallow);
+                return;
+            }
+            budget -= 1;
+            test(id, false, fits);
+            stack.extend(ctx.node(id).iter().flat_map(|n| n.children.iter()));
         }
     }
 
@@ -3426,21 +3565,7 @@ impl FrameState {
                         let mut fresh = Vec::new();
                         index.matching_stable_into(el, pass.viewport, filter, &mut fresh);
                         if fresh != matched {
-                            let describe = |n: NodeId| {
-                                let mut out = String::new();
-                                let mut cur = Some(El { id: n, ..el });
-                                while let Some(e) = cur {
-                                    if ctx.node(e.id).is_none() {
-                                        out.push_str(" <gone>");
-                                        break;
-                                    }
-                                    out.push_str(&format!(" <{} class={:?} pos={:?} state={} scope={} ts={}>", e.tag(), e.attr("class"), e.sibling_position(), e.state(), e.scope(), e.type_scope()));
-                                    cur = e.parent();
-                                }
-                                out
-                            };
-                            let origin = pass.memo.origin(chain);
-                            panic!("match memo: another result for node {node:?} chain {chain}: fresh {fresh:?} kept {matched:?}\n now:{}\n kept from {origin:?}:{}", describe(node), origin.map(describe).unwrap_or_default());
+                            panic!("match memo: another result for node {node:?} chain {chain}: fresh {fresh:?} kept {matched:?}\n now: {}\n kept: {}", describe_chain(el), pass.memo.origin(chain));
                         }
                     }
                 }
@@ -3449,7 +3574,7 @@ impl FrameState {
                     if chain != NO_CHAIN {
                         pass.memo.put(chain, &matched);
                         #[cfg(test)]
-                        pass.memo.note_origin(chain, node);
+                        pass.memo.note_origin(chain, describe_chain(el));
                     }
                 }
             }
@@ -4340,7 +4465,7 @@ impl FrameState {
             memo_hits: 0,
         };
         if let Some(index) = inputs.index {
-            pass.memo.prepare(ctx, index);
+            pass.memo.prepare(ctx, index, pass.viewport);
         }
         let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::AUTO, pointer: 0, inert: false };
         if all {

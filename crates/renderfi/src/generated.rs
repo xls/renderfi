@@ -60,6 +60,35 @@ impl Ui {
         }
     }
 
+    /// Before the styles of a frame: put the generated nodes of the nodes
+    /// whose child list changed back in the first and in the last place
+    /// (the app may have put children around them). The selectors count
+    /// on these places: with a `::before` node between two children, a
+    /// sibling combinator or a `:has()` would not see past it, and what
+    /// was styled then would stay wrong.
+    pub(crate) fn place_generated(&mut self) {
+        if self.generated.of.is_empty() {
+            return;
+        }
+        let tree = self.ctx.tree();
+        let hosts: Vec<(NodeId, [Option<NodeId>; 2])> = tree
+            .changed()
+            .iter()
+            .filter(|&&id| tree.get(id).is_some_and(|n| n.dirty & rf_core::tree::dirty::CHILDREN != 0))
+            .filter_map(|&id| Some((id, *self.generated.of.get(&id)?)))
+            .collect();
+        for (host, nodes) in hosts {
+            for (k, g) in nodes.into_iter().enumerate() {
+                let Some(g) = g.filter(|&g| self.ctx.node(g).is_some_and(|n| n.parent == Some(host))) else { continue };
+                let children = self.ctx.node(host).map_or(&[][..], |n| &n.children);
+                let in_place = if k == 0 { children.first() == Some(&g) } else { children.last() == Some(&g) };
+                if !in_place {
+                    let _ = self.ctx.insert_child(host, if k == 0 { 0 } else { usize::MAX }, g);
+                }
+            }
+        }
+    }
+
     /// Give the nodes styled in the last update the generated children
     /// their rules ask for. True when one was made, changed or removed.
     pub(crate) fn sync_generated(&mut self) -> bool {

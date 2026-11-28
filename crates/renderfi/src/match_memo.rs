@@ -16,7 +16,7 @@
 
 use crate::frame::El;
 use rf_core::builtin::atoms;
-use rf_core::{Atom, NodeId, Value};
+use rf_core::{Atom, Value};
 use rf_markup::Element;
 use rf_util::FastMap;
 use std::hash::Hasher;
@@ -55,6 +55,8 @@ pub(crate) struct MatchMemo {
     edges: bool,
     empty: bool,
     state_bits: u32,
+    /// The viewport size the rules were matched for (`@media`), as bits.
+    viewport: (u32, u32),
     /// Own keys by hash, with their numbers.
     keys: FastMap<u64, Vec<(OwnKey, u32)>>,
     key_count: u32,
@@ -62,9 +64,9 @@ pub(crate) struct MatchMemo {
     chains: FastMap<(u32, u32), u32>,
     /// The stable rules per chain (at chain number - 1).
     rules: Vec<Option<Box<[(u64, u32)]>>>,
-    /// (tests) The node each kept result was matched for.
+    /// (tests) What each kept result was matched for.
     #[cfg(test)]
-    origins: FastMap<u32, NodeId>,
+    origins: FastMap<u32, String>,
 }
 
 impl MatchMemo {
@@ -78,7 +80,8 @@ impl MatchMemo {
 
     /// Before a style pass with `index`: note what its stable selectors
     /// read. When that changed (or the memo grew too big), start over.
-    pub(crate) fn prepare(&mut self, ctx: &rf_core::Context, index: &rf_markup::StyleIndex) {
+    pub(crate) fn prepare(&mut self, ctx: &rf_core::Context, index: &rf_markup::StyleIndex, viewport: (f32, f32)) {
+        let viewport = (viewport.0.to_bits(), viewport.1.to_bits());
         let inputs = index.stable_inputs();
         let mut read: Vec<bool> = Vec::with_capacity(self.read.len());
         let mut mark = |a: Atom| {
@@ -101,11 +104,11 @@ impl MatchMemo {
                 }
             }
         }
-        let same = read == self.read && self.edges == inputs.edges && self.empty == inputs.empty && self.state_bits == index.state_bits();
+        let same = read == self.read && self.edges == inputs.edges && self.empty == inputs.empty && self.state_bits == index.state_bits() && self.viewport == viewport;
         if !same || self.rules.len() > MAX_CHAINS {
             self.clear();
             self.read = read;
-            (self.edges, self.empty, self.state_bits) = (inputs.edges, inputs.empty, index.state_bits());
+            (self.edges, self.empty, self.state_bits, self.viewport) = (inputs.edges, inputs.empty, index.state_bits(), viewport);
         }
     }
 
@@ -137,13 +140,13 @@ impl MatchMemo {
     }
 
     #[cfg(test)]
-    pub(crate) fn note_origin(&mut self, chain: u32, node: NodeId) {
-        self.origins.insert(chain, node);
+    pub(crate) fn note_origin(&mut self, chain: u32, what: String) {
+        self.origins.insert(chain, what);
     }
 
     #[cfg(test)]
-    pub(crate) fn origin(&self, chain: u32) -> Option<NodeId> {
-        self.origins.get(&chain).copied()
+    pub(crate) fn origin(&self, chain: u32) -> &str {
+        self.origins.get(&chain).map_or("", |s| s)
     }
 
     /// The number of the own key of `el`. None for a `::before` or
@@ -161,11 +164,17 @@ impl MatchMemo {
         match node.parent.and_then(|p| el.ctx.node(p)) {
             None => flags |= ROOT | FIRST | LAST,
             Some(p) if self.edges => {
-                let counted = |c: &&NodeId| !el.is_generated(**c);
-                if p.children.iter().find(counted) == Some(&el.id) {
+                // As `El::sibling_position` counts (the matcher asks it): a
+                // `::before` node in the first place and an `::after` node
+                // in the last place do not count. (A node the app just put
+                // before or after them is not the first or last yet.)
+                let c = &p.children;
+                let before = c.first().is_some_and(|&x| el.is_generated(x)) as usize;
+                let after = (c.len() > before && c.last().is_some_and(|&x| el.is_generated(x))) as usize;
+                if c.get(before) == Some(&el.id) {
                     flags |= FIRST;
                 }
-                if p.children.iter().rev().find(counted) == Some(&el.id) {
+                if c.len() > after && c.get(c.len() - 1 - after) == Some(&el.id) {
                     flags |= LAST;
                 }
             }

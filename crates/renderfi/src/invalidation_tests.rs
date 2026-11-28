@@ -192,6 +192,126 @@ fn has_with_a_child_combinator_looks_at_the_parent_only() {
 }
 
 #[test]
+fn has_looks_at_what_the_new_and_the_removed_children_are() {
+    let (mut ui, list, rows) = ui("#list:has(> .overlay:not(.hidden)) .label { color: #ff0000 } .label { color: #00ff00 }");
+    let label = ui.context().node(rows[0]).unwrap().children[1];
+    let red = |ui: &Ui| ui.layout(label).unwrap().style.text.color == 0xFFFF_0000;
+    let add = |ui: &mut Ui, class: &str| {
+        let n = ui.context_mut().create("box").unwrap();
+        ui.set(n, "class", class).unwrap();
+        ui.append_child(list, n).unwrap();
+        n
+    };
+    // a child that cannot match `.overlay`: only the new node is styled
+    let toast = add(&mut ui, "toast");
+    assert_eq!(work(&mut ui).1, 1, "the new node only");
+    // and nothing when it goes away
+    ui.destroy(toast).unwrap();
+    assert_eq!(work(&mut ui).1, 0);
+    // an overlay comes: the labels; it goes: the labels again
+    let overlay = add(&mut ui, "big overlay");
+    assert_eq!(work(&mut ui).1, 4, "the new node and the 3 labels");
+    assert!(red(&ui));
+    ui.destroy(overlay).unwrap();
+    assert_eq!(work(&mut ui).1, 3, "the 3 labels");
+    assert!(!red(&ui));
+    // an overlay that loses its class and is removed in the same frame
+    let overlay = add(&mut ui, "overlay");
+    work(&mut ui);
+    assert!(red(&ui));
+    ui.remove_class(overlay, "overlay").unwrap();
+    ui.destroy(overlay).unwrap();
+    work(&mut ui);
+    assert!(!red(&ui));
+    // an overlay inside a new child is no child of the list
+    let wrap = add(&mut ui, "wrap");
+    let inner = ui.context_mut().create("box").unwrap();
+    ui.set(inner, "class", "overlay").unwrap();
+    ui.append_child(wrap, inner).unwrap();
+    assert_eq!(work(&mut ui).1, 2, "the two new nodes");
+    assert!(!red(&ui));
+    // moved up into the list, and away again
+    ui.append_child(list, inner).unwrap();
+    work(&mut ui);
+    assert!(red(&ui));
+    ui.append_child(wrap, inner).unwrap();
+    work(&mut ui);
+    assert!(!red(&ui));
+}
+
+#[test]
+fn has_with_a_descendant_combinator_looks_below_the_changed_children() {
+    let (mut ui, list, rows) = ui(".list:has(.deep) { padding: 2 } .row:has(> .badge > .mark) .label { color: #ff0000 }");
+    // a subtree with a `.deep` inside comes and goes
+    let wrap = ui.context_mut().create("box").unwrap();
+    let inner = ui.context_mut().create("box").unwrap();
+    ui.set(inner, "class", "deep").unwrap();
+    ui.append_child(wrap, inner).unwrap();
+    let badge = ui.context().node(rows[1]).unwrap().children[2];
+    ui.append_child(badge, wrap).unwrap();
+    work(&mut ui);
+    assert_eq!(padding(&ui, list), rf_layout::Dimension::Px(2.0));
+    ui.destroy(wrap).unwrap();
+    work(&mut ui);
+    assert_eq!(padding(&ui, list), rf_layout::Dimension::Px(0.0));
+    // two levels below the subject: the row's label, not the others
+    let label = |ui: &Ui, row: usize| ui.layout(ui.context().node(rows[row]).unwrap().children[1]).unwrap().style.text.color;
+    let mark = ui.context_mut().create("box").unwrap();
+    ui.set(mark, "class", "mark").unwrap();
+    ui.append_child(badge, mark).unwrap();
+    assert_eq!(work(&mut ui).1, 2, "the new node and the label of its row");
+    assert!(label(&ui, 0) != 0xFFFF_0000 && label(&ui, 1) == 0xFFFF_0000);
+    ui.destroy(mark).unwrap();
+    assert_eq!(work(&mut ui).1, 1, "the label");
+    assert!(label(&ui, 1) != 0xFFFF_0000);
+    // a plain node there changes nothing
+    let plain = ui.context_mut().create("box").unwrap();
+    ui.append_child(badge, plain).unwrap();
+    assert_eq!(work(&mut ui).1, 1, "the new node only");
+}
+
+#[test]
+fn a_new_or_removed_node_restyles_the_siblings_after_it() {
+    let (mut ui, list, rows) = ui(".hot + .row { padding: 5 } .row { padding: 1 }");
+    let px = rf_layout::Dimension::Px;
+    let add = |ui: &mut Ui, at: usize| {
+        let n = ui.context_mut().create("box").unwrap();
+        ui.set(n, "class", "hot").unwrap();
+        ui.insert_child(list, at, n).unwrap();
+        n
+    };
+    // before the second row: that row is right after it now
+    let hot = add(&mut ui, 1);
+    assert_eq!(work(&mut ui).1, 2, "the new node and the row after it");
+    assert_eq!([padding(&ui, rows[0]), padding(&ui, rows[1]), padding(&ui, rows[2])], [px(1.0), px(5.0), px(1.0)]);
+    // moved to the front: the first row is after it, the second no more
+    ui.insert_child(list, 0, hot).unwrap();
+    work(&mut ui);
+    assert_eq!([padding(&ui, rows[0]), padding(&ui, rows[1]), padding(&ui, rows[2])], [px(5.0), px(1.0), px(1.0)]);
+    // removed: the row after it
+    ui.destroy(hot).unwrap();
+    assert_eq!(work(&mut ui).1, 1, "the row that was after it");
+    assert_eq!(padding(&ui, rows[0]), px(1.0));
+    // at the end: nothing is after it
+    add(&mut ui, 9);
+    assert_eq!(work(&mut ui).1, 1, "the new node only");
+}
+
+#[test]
+fn a_new_node_restyles_what_a_later_sibling_combinator_reaches() {
+    let (mut ui, list, rows) = ui(".hot ~ .row .label { color: #ff0000 } .label { color: #00ff00 }");
+    let color = |ui: &Ui, row: usize| ui.layout(ui.context().node(rows[row]).unwrap().children[1]).unwrap().style.text.color;
+    let hot = ui.context_mut().create("box").unwrap();
+    ui.set(hot, "class", "hot").unwrap();
+    ui.insert_child(list, 1, hot).unwrap();
+    assert_eq!(work(&mut ui).1, 3, "the new node and the labels of the 2 rows after it");
+    assert_eq!([color(&ui, 0), color(&ui, 1), color(&ui, 2)], [0xFF00_FF00, 0xFFFF_0000, 0xFFFF_0000]);
+    ui.destroy(hot).unwrap();
+    assert_eq!(work(&mut ui).1, 2, "the 2 labels");
+    assert_eq!(color(&ui, 2), 0xFF00_FF00);
+}
+
+#[test]
 fn nth_child_restyles_every_child_when_the_list_changes() {
     let (mut ui, list, rows) = ui(".row:nth-child(2n) { padding: 3 }");
     assert_eq!(padding(&ui, rows[1]), rf_layout::Dimension::Px(3.0));

@@ -33,7 +33,7 @@ pub use shorthand::{ANIMATION_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand 
 
 pub use media::{ColorScheme, Contrast, Media, Pointer};
 
-pub use invalidation::{AncestorFilter, Change, HasReach, Invalidation, Targets};
+pub use invalidation::{AncestorFilter, Change, HasRule, Invalidation, Targets};
 
 pub use rf_util::{Material, MaterialQuery, Mode};
 
@@ -1391,6 +1391,14 @@ impl StyleIndex {
     /// its style.
     pub fn is_has_subject<E: Element>(&self, element: E) -> bool {
         self.inner.is_has_subject(element)
+    }
+
+    /// Every `:has()` argument of the rules. [`Invalidation::has`] names
+    /// them by their place in this list. After a child list change, ask
+    /// each one whether a child that was added or removed can match it
+    /// ([`HasRule::could_match`]).
+    pub fn has_rules(&self) -> &[HasRule] {
+        &self.inner.sets.has_rules
     }
 
     /// True if some rule has a compound with a state (`:hover` ...) left
