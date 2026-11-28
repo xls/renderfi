@@ -14,15 +14,10 @@ use super::*;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-/// True when `RF_AUDIO_LOG` is set to something other than empty, `0`,
-/// `false` or `off`. Read once.
+/// True when `RF_AUDIO_LOG` is on (`1`). Read once.
 pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("RF_AUDIO_LOG").map(|v| is_on(&v)).unwrap_or(false))
-}
-
-fn is_on(v: &str) -> bool {
-    !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "off" | "no")
+    *ON.get_or_init(|| rf_util::env::on("RF_AUDIO_LOG"))
 }
 
 /// Prints one diagnostic line when `RF_AUDIO_LOG` is on. Not for the audio
@@ -124,15 +119,6 @@ fn report(status: std::sync::Weak<StreamStatus>, dir: Direction, rate: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn values_that_turn_it_on() {
-        assert!(is_on("1"));
-        assert!(is_on("yes"));
-        assert!(!is_on("0"));
-        assert!(!is_on(""));
-        assert!(!is_on("OFF"));
-    }
 
     #[test]
     fn peaks_as_text() {

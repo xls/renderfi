@@ -105,8 +105,8 @@ pub enum GridEvent {
     CellAction { row: usize, col: usize, name: Arc<str>, event: &'static str },
 }
 
-/// Register the `data-grid` type. [`crate::register`] calls it.
-pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
+/// Register the `data-grid` type. [`crate::install`] calls it.
+pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
     let s = |name: &str| prop(name, Kind::String, "");
     let props = vec![
         prop("row-height", Kind::Float, 24.0),

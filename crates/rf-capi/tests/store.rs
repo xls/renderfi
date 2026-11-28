@@ -61,7 +61,7 @@ unsafe fn text_of(q: RfStoreQuery, row: u32, name: &str) -> String {
 #[test]
 fn a_store_from_c() {
     unsafe {
-        let dir = std::env::var_os("RF_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("rf-capi-store-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rf-capi-store-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.to_string_lossy().into_owned();
         let info = RfStoreInfo { sType: RF_STRUCTURE_TYPE_STORE_INFO, pNext: std::ptr::null(), backend: RF_STORE_BACKEND_LOG, path: path.as_ptr() as *const c_char, pathLength: path.len() };

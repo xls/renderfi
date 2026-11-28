@@ -135,7 +135,7 @@ A language emitter is one more file in `crates/rf-gen/src`:
   gives it the same look as the Rust apps (the default skin, its theme
   colors, the dock's tabs and drag preview); a script picks another skin
   with `ui.setSkin(RF_SKIN_HARBOR)` and the light side with
-  `ui.setColorScheme(RF_COLOR_SCHEME_LIGHT)`. Scripts style their own UI with
+  `ui.setSkinScheme(RF_SKIN_SCHEME_LIGHT)`. Scripts style their own UI with
   the theme variables (`var(--panel)`, `var(--accent)`, ...), as
   `modeler.as` does;
 - loads each script file as a **plugin**: an owner (`rfCreateOwner`), a
@@ -202,7 +202,7 @@ ui.registerWidget(info, "Meter");
 
 The methods are the callback fields of `RfNativeWidgetInfo` and
 `RfNativeWidgetInspectInfo` by name (`measure`, `paint`, `event`, `cursor`,
-`propsChanged`, `access`, `layout`, `inspect`, `setPart`); `as.predefined`
+`propsChanged`, `access`, `layout`, `inspect`, `setRegion`); `as.predefined`
 lists their exact signatures under `interface NativeWidget`. Each one is
 optional: a missing method is a NULL callback, so only a class with
 `layout` places its children itself. `void create(Widget@)` runs once for

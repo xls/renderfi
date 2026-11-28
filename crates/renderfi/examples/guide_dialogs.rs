@@ -210,7 +210,7 @@ const CANVAS: &str = r##"
 /// Open the menu at the pointer when the area gets a right-click (button 1).
 /// The chosen menu item comes back from `Widgets::input` as a normal "click" action.
 pub fn context_action(ui: &mut Ui, widgets: &mut Widgets, a: &Action) {
-    if &*a.name == "area.press" && a.button == 1 {
+    if &*a.name == "area.press" && a.button == PointerButton::Secondary {
         let menu = ui.find("area-menu").unwrap();
         widgets.open_context_menu(ui, menu, a.x, a.y).unwrap();
     }

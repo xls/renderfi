@@ -118,11 +118,11 @@ impl Dock {
         let column = zone.is_column();
         let before = matches!(zone, Zone::Left | Zone::Top);
         let size = self.final_flex(ui, target);
-        let split = parent(ui, target).ok_or(Error::InvalidHandle)?;
+        let split = parent(ui, target).ok_or(Error::InvalidHandle { node: target })?;
         if is(ui, split, self.n.split) && self.is_column(ui, split) == column {
             // the split already runs this way: the new area takes half of the target's share
             let handle = self.new_handle(ui, column)?;
-            let at = children(ui, split).iter().position(|&k| k == target).ok_or(Error::InvalidHandle)? + usize::from(!before);
+            let at = children(ui, split).iter().position(|&k| k == target).ok_or(Error::NO_NODE)? + usize::from(!before);
             for (i, node) in (if before { [new, handle] } else { [handle, new] }).into_iter().enumerate() {
                 ui.insert_child(split, at + i, node)?;
             }
@@ -175,7 +175,7 @@ impl Dock {
             return self.sync_tabs(ui, item);
         };
         let kids = children(ui, split);
-        let i = kids.iter().position(|&k| k == item).ok_or(Error::InvalidHandle)?;
+        let i = kids.iter().position(|&k| k == item).ok_or(Error::NO_NODE)?;
         let handle = kids[if i == 0 { 1 } else { i - 1 }];
         ui.destroy(handle)?;
         ui.destroy(item)?;
@@ -208,7 +208,7 @@ impl Dock {
         }
         // the children take the place of `inner`, which is then empty
         let moved = children(ui, inner).to_vec();
-        let at = children(ui, outer).iter().position(|&k| k == inner).ok_or(Error::InvalidHandle)?;
+        let at = children(ui, outer).iter().position(|&k| k == inner).ok_or(Error::NO_NODE)?;
         for (i, &node) in moved.iter().enumerate() {
             ui.insert_child(outer, at + i, node)?;
         }

@@ -6,10 +6,9 @@ use rf_util::Rng;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// A fresh folder for one test: in `RF_TEST_TMP` when set, else in the
-/// temporary folder.
+/// A fresh folder for one test, in the temporary folder (TMPDIR).
 fn temp_dir(name: &str) -> PathBuf {
-    let base = std::env::var_os("RF_TEST_TMP").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let base = std::env::temp_dir();
     let dir = base.join(format!("rf-store-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

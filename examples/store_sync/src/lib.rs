@@ -96,14 +96,13 @@ pub struct Issues {
 /// Where the app keeps its data: `RF_STORE_DIR`, else a folder in the
 /// system's temporary folder.
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("RF_STORE_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("renderfi-store-sync"))
+    rf_util::env::text("RF_STORE_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("renderfi-store-sync"))
 }
 
 /// A `Ui` with the widgets, the theme and the app's markup.
 pub fn ui() -> Ui {
     let mut ui = Ui::new();
-    rf_widgets::register(&mut ui).expect("widget types");
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).expect("widget style");
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).expect("widgets");
     ui.set_stylesheet("theme", THEME).expect("theme");
     let root = ui.load_markup(MARKUP).expect("markup");
     ui.set_root(root).expect("root");

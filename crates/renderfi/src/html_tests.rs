@@ -275,6 +275,6 @@ fn form_widgets_need_rf_widgets() {
     ];
     for (src, what) in cases {
         let e = ui.load_markup(&format!(r#"<link rel="preset" href="html"><div>{src}</div>"#)).unwrap_err();
-        assert!(e.iter().any(|d| d.message.contains(what) && d.message.contains("rf_widgets::register")), "{src}: {e:?}");
+        assert!(e.iter().any(|d| d.message.contains(what) && d.message.contains("Widgets::install")), "{src}: {e:?}");
     }
 }

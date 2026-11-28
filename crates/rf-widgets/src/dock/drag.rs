@@ -108,9 +108,9 @@ impl Dock {
     // ---- handles ----------------------------------------------------------
 
     pub(super) fn resize_start(&mut self, ui: &mut Ui, a: &Action) -> Result<(), Error> {
-        let split = parent(ui, a.node).ok_or(Error::InvalidHandle)?;
+        let split = parent(ui, a.node).ok_or(Error::InvalidHandle { node: a.node })?;
         let kids = children(ui, split);
-        let i = kids.iter().position(|&k| k == a.node).ok_or(Error::InvalidHandle)?;
+        let i = kids.iter().position(|&k| k == a.node).ok_or(Error::NO_NODE)?;
         let nodes = [kids[i - 1], kids[i + 1]];
         // sizes must be final and must follow the pointer without a transition
         self.frame(ui);

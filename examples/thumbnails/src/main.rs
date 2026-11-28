@@ -387,7 +387,7 @@ fn wheel(ui: &mut Ui, grid: NodeId, painter: &mut Painter) {
     let first = ui.scroll_offset(grid).1;
     let mut last = first;
     // RF_LOAD_TRACE=1: the rf-trace zones of the UI thread in these frames
-    let mut collector = std::env::var_os("RF_LOAD_TRACE").map(|_| {
+    let mut collector = rf_util::env::on("RF_LOAD_TRACE").then(|| {
         rf_trace::set_enabled(true);
         rf_trace::set_thread_name("ui");
         rf_trace::Collector::new(60.0)

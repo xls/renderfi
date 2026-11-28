@@ -32,7 +32,7 @@ impl NativeWidget for Knobs {
         }
     }
 
-    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+    fn set_region(&mut self, cx: &mut WidgetCx, part: &RegionPath, name: &str, value: &Value) -> Result<(), String> {
         let i = part.index("knob").filter(|&i| i < self.values.len()).ok_or("no such knob")?;
         if name != "value" {
             return Err(format!("no property {name}"));
@@ -95,8 +95,8 @@ fn ui() -> (Ui, NodeId, NodeId) {
 #[test]
 fn a_widget_describes_its_parts_in_window_coordinates() {
     let (ui, k, _) = ui();
-    let parts = ui.parts(k).expect("a native widget has parts");
-    let text = parts_text(&parts);
+    let parts = ui.regions(k).expect("a native widget has parts");
+    let text = regions_text(&parts);
     assert_eq!(
         text,
         "\
@@ -108,20 +108,20 @@ knob#2 \"Knob 3\" [90 10 30x30]
   thumb#0 [100 20 10x10]
 "
     );
-    let knob = Part::find(&parts, "knob:1").unwrap();
+    let knob = Region::find(&parts, "knob:1").unwrap();
     assert_eq!(knob.prop("value").unwrap().value, Value::Float(1.0));
     assert_eq!(knob.prop("mode").unwrap().type_name(), "choice");
     assert_eq!(knob.vars, vec![("--knob-color".to_string(), "#ff8800".to_string())]);
-    assert!(Part::find(&parts, "knob:1/thumb:0").is_some());
-    assert!(Part::find(&parts, "knob:7").is_none());
+    assert!(Region::find(&parts, "knob:1/thumb:0").is_some());
+    assert!(Region::find(&parts, "knob:7").is_none());
 }
 
 #[test]
 fn the_default_parts_are_the_screen_reader_nodes() {
     let (ui, _, c) = ui();
-    let parts = ui.parts(c).unwrap();
+    let parts = ui.regions(c).unwrap();
     assert_eq!(
-        parts_text(&parts),
+        regions_text(&parts),
         "\
 grid#1 \"Cells\" [10 50 100x40]
   cell#10 \"A1\" [10 50 50x20]
@@ -129,7 +129,7 @@ grid#1 \"Cells\" [10 50 100x40]
   scrollbar#20 \"Scroll\" [10 80 100x10]
 "
     );
-    let cell = Part::find(&parts, "grid:1/cell:11").unwrap();
+    let cell = Region::find(&parts, "grid:1/cell:11").unwrap();
     assert_eq!(cell.prop("value").unwrap().value, Value::from("7"));
     assert_eq!(cell.access, 11);
 }
@@ -137,38 +137,38 @@ grid#1 \"Cells\" [10 50 100x40]
 #[test]
 fn a_scroll_bar_from_accessibility_is_set_through_its_number() {
     let (mut ui, _, c) = ui();
-    assert_eq!(ui.set_part_property(c, "grid:1/scrollbar:20", "position", Value::from("0.75")), Ok(PartSet::Done));
+    assert_eq!(ui.set_region_property(c, "grid:1/scrollbar:20", "position", Value::from("0.75")), Ok(RegionSet::Done));
     let log: Vec<String> = ui.take_actions().iter().map(|a| a.payload.as_str().unwrap_or("").to_string()).collect();
     assert_eq!(log, vec!["20:0.75".to_string()]);
     // a value from accessibility that has no number cannot be set
-    assert!(ui.set_part_property(c, "grid:1/cell:10", "value", Value::from("x")).is_err());
+    assert!(ui.set_region_property(c, "grid:1/cell:10", "value", Value::from("x")).is_err());
 }
 
 #[test]
 fn a_change_goes_through_the_widget() {
     let (mut ui, k, _) = ui();
     // text from a tool is brought to the property's type
-    assert_eq!(ui.set_part_property(k, "knob:2", "value", Value::from("4.5")), Ok(PartSet::Done));
+    assert_eq!(ui.set_region_property(k, "knob:2", "value", Value::from("4.5")), Ok(RegionSet::Done));
     let actions = ui.take_actions();
     assert_eq!(actions.len(), 1);
     assert_eq!(&*actions[0].name, "knob.changed");
     assert_eq!(actions[0].payload, Value::from("2=4.5"));
-    let parts = ui.parts(k).unwrap();
-    assert_eq!(Part::find(&parts, "knob:2").unwrap().prop("value").unwrap().value, Value::Float(4.5));
+    let parts = ui.regions(k).unwrap();
+    assert_eq!(Region::find(&parts, "knob:2").unwrap().prop("value").unwrap().value, Value::Float(4.5));
     // what cannot be done says why
-    assert!(ui.set_part_property(k, "knob:2", "value", Value::from("loud")).unwrap_err().contains("number"));
-    assert!(ui.set_part_property(k, "knob:2", "mode", Value::from("hard")).unwrap_err().contains("cannot be changed"));
-    assert!(ui.set_part_property(k, "knob:9", "value", Value::Float(1.0)).unwrap_err().contains("no part"));
-    assert!(ui.set_part_property(k, "nonsense", "value", Value::Float(1.0)).is_err());
+    assert!(ui.set_region_property(k, "knob:2", "value", Value::from("loud")).unwrap_err().contains("number"));
+    assert!(ui.set_region_property(k, "knob:2", "mode", Value::from("hard")).unwrap_err().contains("cannot be changed"));
+    assert!(ui.set_region_property(k, "knob:9", "value", Value::Float(1.0)).unwrap_err().contains("no part"));
+    assert!(ui.set_region_property(k, "nonsense", "value", Value::Float(1.0)).is_err());
 }
 
 #[test]
 fn a_pick_finds_the_deepest_part() {
     let (ui, k, c) = ui();
-    assert_eq!(ui.part_at(k, 65.0, 25.0).as_deref(), Some("knob:1/thumb:0"));
-    assert_eq!(ui.part_at(k, 52.0, 12.0).as_deref(), Some("knob:1"));
-    assert_eq!(ui.part_at(k, 45.0, 12.0), None);
-    assert_eq!(ui.part_at(c, 70.0, 55.0).as_deref(), Some("grid:1/cell:11"));
+    assert_eq!(ui.region_at(k, 65.0, 25.0).as_deref(), Some("knob:1/thumb:0"));
+    assert_eq!(ui.region_at(k, 52.0, 12.0).as_deref(), Some("knob:1"));
+    assert_eq!(ui.region_at(k, 45.0, 12.0), None);
+    assert_eq!(ui.region_at(c, 70.0, 55.0).as_deref(), Some("grid:1/cell:11"));
 }
 
 #[test]
@@ -179,15 +179,15 @@ fn parts_are_built_only_when_a_tool_asks() {
         let _ = ui.render(200, 150, 1.0);
     }
     assert_eq!(ui.native_stats(k).unwrap().inspects, 0, "no tool asked: inspect is never called");
-    let _ = ui.parts(k);
+    let _ = ui.regions(k);
     assert_eq!(ui.native_stats(k).unwrap().inspects, 1);
 }
 
 #[test]
 fn part_selectors() {
     let (ui, k, _) = ui();
-    let parts = ui.parts(k).unwrap();
-    let find = |s: &str| PartSelector::parse(s).unwrap().select(&parts);
+    let parts = ui.regions(k).unwrap();
+    let find = |s: &str| RegionSelector::parse(s).unwrap().select(&parts);
     assert_eq!(find("knob"), vec!["knob:0", "knob:1", "knob:2"]);
     assert_eq!(find("knob#2"), vec!["knob:2"]);
     assert_eq!(find("knob[value=1.0]"), vec!["knob:1"]);
@@ -205,67 +205,67 @@ fn part_selectors() {
     assert_eq!(find("knob[missing]"), Vec::<String>::new());
     assert_eq!(find("knob > knob"), Vec::<String>::new());
     // a node selector, then the part selector
-    assert_eq!(ui.select_parts("#k >> knob#1 thumb").unwrap(), vec![(k, "knob:1/thumb:0".to_string())]);
-    assert_eq!(ui.select_parts("knob[value=2]").unwrap(), vec![(k, "knob:2".to_string())]);
+    assert_eq!(ui.select_regions("#k >> knob#1 thumb").unwrap(), vec![(k, "knob:1/thumb:0".to_string())]);
+    assert_eq!(ui.select_regions("knob[value=2]").unwrap(), vec![(k, "knob:2".to_string())]);
     // bad selectors say what is wrong
     for bad in ["", "knob[", "knob[value", "> knob", "knob >", "knob:shiny", "knob % x"] {
-        assert!(PartSelector::parse(bad).is_err(), "{bad:?} should not parse");
+        assert!(RegionSelector::parse(bad).is_err(), "{bad:?} should not parse");
     }
-    assert_eq!(PartSelector::parse("lane[layer=2]  key[time=1.5]:selected").unwrap().to_string(), "lane[layer=\"2\"] key[time=\"1.5\"]:selected");
+    assert_eq!(RegionSelector::parse("lane[layer=2]  key[time=1.5]:selected").unwrap().to_string(), "lane[layer=\"2\"] key[time=\"1.5\"]:selected");
 }
 
 #[test]
 fn paths_name_parts() {
-    let p = PartPath::parse("layer:2/lane:0/key:17").unwrap();
+    let p = RegionPath::parse("layer:2/lane:0/key:17").unwrap();
     assert_eq!(p.kind(), "key");
     assert_eq!(p.index("layer"), Some(2));
     assert_eq!(p.id("key"), Some("17"));
     assert_eq!(p.id("cell"), None);
     assert_eq!(p.to_string(), "layer:2/lane:0/key:17");
-    assert!(PartPath::parse("layer").is_none());
+    assert!(RegionPath::parse("layer").is_none());
 }
 
 #[test]
 fn a_part_host_gives_parts_in_its_frame() {
     let (mut ui, k, _) = ui();
     let host = ui.context().node(k).and_then(|n| n.parent).unwrap();
-    ui.set_part_host(host, true);
-    assert!(!ui.parts_wanted(host), "nobody asked yet");
+    ui.set_region_host(host, true);
+    assert!(!ui.regions_wanted(host), "nobody asked yet");
     // a tool asks: nothing yet, and the host is asked
-    assert!(ui.parts(host).is_none());
-    assert!(ui.parts_wanted(host) && ui.parts_pending(host));
-    let version = ui.parts_version();
+    assert!(ui.regions(host).is_none());
+    assert!(ui.regions_wanted(host) && ui.regions_pending(host));
+    let version = ui.regions_version();
     // the host's frame: it gives the parts and takes the changes
-    ui.put_parts(host, |_, b| {
+    ui.put_regions(host, |_, b| {
         b.begin("lane", 3, Rect::new(0.0, 0.0, 50.0, 10.0));
         b.edit("mute", false);
         b.end();
     });
-    assert!(!ui.parts_wanted(host));
-    assert_eq!(ui.parts_version(), version + 1);
-    let parts = ui.cached_parts(host).unwrap();
-    assert_eq!(parts_text(&parts), "lane#3 [0 0 50x10]\n");
+    assert!(!ui.regions_wanted(host));
+    assert_eq!(ui.regions_version(), version + 1);
+    let parts = ui.cached_regions(host).unwrap();
+    assert_eq!(regions_text(&parts), "lane#3 [0 0 50x10]\n");
     // the same parts again change nothing for tools
-    let _ = ui.parts(host);
-    ui.put_parts(host, |_, b| {
+    let _ = ui.regions(host);
+    ui.put_regions(host, |_, b| {
         b.begin("lane", 3, Rect::new(0.0, 0.0, 50.0, 10.0));
         b.edit("mute", false);
         b.end();
     });
-    assert_eq!(ui.parts_version(), version + 1);
+    assert_eq!(ui.regions_version(), version + 1);
     // a change waits for the host's next frame
-    assert_eq!(ui.set_part_property(host, "lane:3", "mute", Value::from("true")), Ok(PartSet::Queued));
-    let edits = ui.take_part_edits(host);
-    assert_eq!(edits, vec![PartEdit { path: PartPath::parse("lane:3").unwrap(), name: "mute".into(), value: Value::Bool(true) }]);
-    assert!(ui.take_part_edits(host).is_empty());
+    assert_eq!(ui.set_region_property(host, "lane:3", "mute", Value::from("true")), Ok(RegionSet::Queued));
+    let edits = ui.take_region_edits(host);
+    assert_eq!(edits, vec![RegionEdit { path: RegionPath::parse("lane:3").unwrap(), name: "mute".into(), value: Value::Bool(true) }]);
+    assert!(ui.take_region_edits(host).is_empty());
 }
 
 #[test]
 fn a_part_is_marked_in_the_picture() {
     let (mut ui, k, _) = ui();
-    let parts = ui.parts(k).unwrap();
-    let r = Part::find(&parts, "knob:1").unwrap().rect;
-    ui.highlight_part(k, r, "knob:1");
+    let parts = ui.regions(k).unwrap();
+    let r = Region::find(&parts, "knob:1").unwrap().rect;
+    ui.highlight_region(k, r, "knob:1");
     assert_eq!(ui.highlight().and_then(|h| h.part), Some(r));
     ui.set_highlight(None);
     assert!(ui.highlight().is_none());
@@ -284,7 +284,7 @@ fn host_ui() -> (Ui, NodeId, NodeId) {
     let root = ui.add(None, "box", "width: 400; height: 300").unwrap();
     ui.set_root(root).unwrap();
     let host = boxed(&mut ui, root, Rect::new(0.0, 0.0, 300.0, 100.0));
-    ui.set_part_host(host, true);
+    ui.set_region_host(host, true);
     (ui, root, host)
 }
 
@@ -297,7 +297,7 @@ fn a_pick_gets_the_deepest_node_or_part() {
     let toggle = boxed(&mut ui, row, Rect::new(250.0, 5.0, 20.0, 20.0));
     boxed(&mut ui, host, Rect::new(50.0, 50.0, 10.0, 10.0));
     ui.update(400.0, 300.0);
-    ui.put_parts(host, |_, b| {
+    ui.put_regions(host, |_, b| {
         b.begin("row", 0, Rect::new(0.0, 0.0, 300.0, 30.0));
         b.begin("toggle", "", Rect::new(250.0, 5.0, 20.0, 20.0));
         b.node(toggle);
@@ -306,15 +306,15 @@ fn a_pick_gets_the_deepest_node_or_part() {
         b.begin("key", 7, Rect::new(50.0, 50.0, 10.0, 10.0));
         b.end();
     });
-    let part = |p: &str| Some(Picked::Part(host, p.to_string()));
+    let part = |p: &str| Some(Picked::Region(host, p.to_string()));
     // the row's own box is the row part
     assert_eq!(ui.pick_at(100.0, 15.0), part("row:0"));
     // a smaller node inside the row wins
     assert_eq!(ui.pick_at(210.0, 15.0), Some(Picked::Node(button)));
     // a node a part holds wins over that part
     assert_eq!(ui.pick_at(255.0, 15.0), Some(Picked::Node(toggle)));
-    assert_eq!(ui.part_holding(toggle), Some((host, "row:0/toggle:0".to_string())));
-    assert_eq!(ui.part_holding(button), None);
+    assert_eq!(ui.region_holding(toggle), Some((host, "row:0/toggle:0".to_string())));
+    assert_eq!(ui.region_holding(button), None);
     // a part as large as the node is the node's part
     assert_eq!(ui.pick_at(55.0, 55.0), part("key:7"));
     // no part there: the node
@@ -358,7 +358,7 @@ fn a_pick_always_gets_the_deepest_item_at_the_point() {
             let (pr, hold) = if r.one_in(2) { (screen[k], (k > 0 && r.one_in(2)).then_some(nodes[k])) } else { (random_rect(&mut r, 300.0, 100.0), None) };
             plan.push((depth, pr, hold));
         }
-        ui.put_parts(host, |_, b| {
+        ui.put_regions(host, |_, b| {
             let mut open = 0;
             for &(depth, pr, hold) in &plan {
                 while open > depth {
@@ -372,7 +372,7 @@ fn a_pick_always_gets_the_deepest_item_at_the_point() {
                 open += 1;
             }
         });
-        let parts = ui.cached_parts(host).unwrap();
+        let parts = ui.cached_regions(host).unwrap();
         for _ in 0..200 {
             let (x, y) = (r.below(300) as f32 + 0.5, r.below(100) as f32 + 0.5);
             let at = ui.node_at(x, y).unwrap();
@@ -382,17 +382,17 @@ fn a_pick_always_gets_the_deepest_item_at_the_point() {
             let mut holder = None;
             let mut cur = Some(at);
             while let Some(n) = cur.filter(|&n| n != host && holder.is_none()) {
-                holder = Part::holding(&parts, n);
+                holder = Region::holding(&parts, n);
                 cur = ui.context().node(n).and_then(|n| n.parent);
             }
             // the deepest part that may compete: inside the holder, else any
             let deepest = match &holder {
-                Some(o) => Part::at(&Part::find(&parts, o).unwrap().children, x, y).map(|sub| format!("{o}/{sub}")),
-                None => Part::at(&parts, x, y),
+                Some(o) => Region::at(&Region::find(&parts, o).unwrap().children, x, y).map(|sub| format!("{o}/{sub}")),
+                None => Region::at(&parts, x, y),
             };
             match &got {
-                Picked::Part(h, path) => {
-                    let p = Part::find(&parts, path).unwrap();
+                Picked::Region(h, path) => {
+                    let p = Region::find(&parts, path).unwrap();
                     assert_eq!(*h, host);
                     // the deepest part at the point (inside the part that holds the node)...
                     assert_eq!(deepest.as_deref(), Some(path.as_str()), "round {round} at ({x}, {y})");
@@ -403,7 +403,7 @@ fn a_pick_always_gets_the_deepest_item_at_the_point() {
                     assert_eq!(*n, at, "round {round} at ({x}, {y})");
                     // no part that may compete is inside the node
                     if let Some(path) = &deepest {
-                        let p = Part::find(&parts, path).unwrap();
+                        let p = Region::find(&parts, path).unwrap();
                         assert!(at != host, "round {round} at ({x}, {y}): a part on the host itself");
                         assert!(!contains(at_rect, p.rect), "round {round} at ({x}, {y}): {path} {:?} is inside {at:?} {at_rect:?}", p.rect);
                     }

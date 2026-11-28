@@ -123,7 +123,7 @@ fn frame(store: &mut Store, ui: &mut Ui, list: &mut ListView, grid: &mut GridVie
 // endregion
 
 fn main() {
-    let dir = std::env::var_os("RF_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("rf-store-guide-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("rf-store-guide-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut store = open_store(&dir);
     add_some(&mut store);
@@ -131,7 +131,7 @@ fn main() {
     from_a_thread(&mut store);
     undo_redo(&mut store);
     let mut ui = Ui::new();
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let root = ui.load_markup(r#"<box style="flex-direction: column"><repeat each={todos}><text text={item.title}/></repeat><data-grid id="grid" style="height: 300"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
     let _widgets = Widgets::new(&mut ui).unwrap();

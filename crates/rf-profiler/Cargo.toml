@@ -6,6 +6,7 @@ license.workspace = true
 description = "A profiler viewer for rf-trace made with renderfi: frame bars, a flame chart, a zone table and counter graphs, as an overlay or a panel in any app"
 
 [dependencies]
+rf-util = { path = "../rf-util" }
 renderfi = { path = "../renderfi" }
 rf-widgets = { path = "../rf-widgets" }
 rf-timeline = { path = "../rf-timeline" }

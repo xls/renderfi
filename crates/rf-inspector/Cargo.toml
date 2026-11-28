@@ -6,6 +6,7 @@ license.workspace = true
 description = "The renderfi inspector: element tree, styles with live edits, computed style, box model, accessibility and properties of a running app. Made with renderfi; the first client of the inspection protocol."
 
 [dependencies]
+rf-util = { path = "../rf-util" }
 renderfi = { path = "../renderfi" }
 rf-trace = { path = "../rf-trace" }
 rf-tool = { path = "../rf-tool" }

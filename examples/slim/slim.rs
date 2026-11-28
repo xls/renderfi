@@ -37,8 +37,7 @@ const FORM: &str = r##"
 
 fn main() {
     let mut ui = Ui::new();
-    rf_widgets::register(&mut ui).expect("widget types");
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).expect("widget style");
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).expect("widget types");
     let root = ui.load_markup(FORM).unwrap_or_else(|e| panic!("form: {e:?}"));
     ui.set_root(root).unwrap();
     ui.update(520.0, 360.0);

@@ -67,7 +67,7 @@ fn fake(name: &str, script: &str) -> Fake {
     lsp.refresh_delay = Duration::from_millis(1);
     lsp.add_folder(&dir);
     let mut ui = Ui::with_threads(1);
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let root = ui.load_markup(EDITORS).unwrap();
     ui.set_root(root).unwrap();
     let t = TestApp::new(ui, Host { lsp, events: Vec::new() }, (800.0, 600.0));
@@ -451,7 +451,7 @@ fn real_server(program: &str, root: &Path, file: &Path, text: &str, hover_at: us
     let mut lsp = Lsp::new(Config::defaults());
     lsp.add_folder(root);
     let mut ui = Ui::with_threads(1);
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let r = ui.load_markup(EDITORS).unwrap();
     ui.set_root(r).unwrap();
     let mut t = TestApp::new(ui, Host { lsp, events: Vec::new() }, (800.0, 600.0));

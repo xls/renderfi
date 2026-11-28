@@ -67,6 +67,7 @@ dependencies = [
  "rf-testkit",
  "rf-timeline",
  "rf-trace",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -91,6 +92,7 @@ dependencies = [
  "rf-app",
  "rf-bundle",
  "rf-platform",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -171,6 +173,7 @@ version = "0.1.0"
 dependencies = [
  "rf-dbus",
  "rf-syslib",
+ "rf-util",
 ]
 
 [[package]]
@@ -271,6 +274,9 @@ dependencies = [
 [[package]]
 name = "rf-image"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-inspect"
@@ -311,6 +317,7 @@ dependencies = [
  "rf-testkit",
  "rf-tool",
  "rf-trace",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -396,6 +403,7 @@ dependencies = [
  "rf-timeline",
  "rf-tool",
  "rf-trace",
+ "rf-util",
  "rf-vulkan",
  "rf-widgets",
 ]
@@ -472,6 +480,7 @@ dependencies = [
  "renderfi",
  "rf-layout",
  "rf-render",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -557,6 +566,7 @@ dependencies = [
  "rf-markdown",
  "rf-platform",
  "rf-testkit",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -568,6 +578,7 @@ dependencies = [
  "rf-app",
  "rf-bundle",
  "rf-platform",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -602,6 +613,7 @@ dependencies = [
  "rf-app",
  "rf-platform",
  "rf-trace",
+ "rf-util",
 ]
 
 [[package]]
@@ -614,6 +626,7 @@ dependencies = [
  "rf-profiler",
  "rf-term",
  "rf-trace",
+ "rf-util",
 ]
 
 [[package]]
