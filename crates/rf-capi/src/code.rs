@@ -64,205 +64,225 @@ pub unsafe extern "C" fn rfCodeEditorRegister(context: RfContext) -> RfResult {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorSetText(context: RfContext, node: RfNode, text: *const c_char, textLength: usize) -> RfResult {
-    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    with_editor(context, node, |ui, n| {
-        code::set_text(ui, n, text);
-        RF_SUCCESS
+    guard(|| {
+        let Some(text) = (unsafe { str_arg(text, textLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        with_editor(context, node, |ui, n| {
+            code::set_text(ui, n, text);
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorGetText(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    if pText.is_null() || pLength.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
-    }
-    with_editor(context, node, |ui, n| {
-        let text = code::text(ui, n).unwrap_or_default();
-        QUEUES.with(|q| {
-            let mut q = q.borrow_mut();
-            let e = q.entry((context as usize, node)).or_default();
-            e.text = text;
-            unsafe {
-                *pText = e.text.as_ptr() as *const c_char;
-                *pLength = e.text.len();
-            }
-        });
-        RF_SUCCESS
+    guard(|| {
+        if pText.is_null() || pLength.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        with_editor(context, node, |ui, n| {
+            let text = code::text(ui, n).unwrap_or_default();
+            QUEUES.with(|q| {
+                let mut q = q.borrow_mut();
+                let e = q.entry((context as usize, node)).or_default();
+                e.text = text;
+                unsafe {
+                    *pText = e.text.as_ptr() as *const c_char;
+                    *pLength = e.text.len();
+                }
+            });
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorSetLanguage(context: RfContext, node: RfNode, language: *const c_char, languageLength: usize) -> RfResult {
-    let Some(lang) = (unsafe { str_arg(language, languageLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    with_editor(context, node, |ui, n| if code::set_language(ui, n, lang) { RF_SUCCESS } else { RF_ERROR_INVALID_ARGUMENT })
+    guard(|| {
+        let Some(lang) = (unsafe { str_arg(language, languageLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        with_editor(context, node, |ui, n| if code::set_language(ui, n, lang) { RF_SUCCESS } else { RF_ERROR_INVALID_ARGUMENT })
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorSetDiagnostics(context: RfContext, node: RfNode, pDiagnostics: *const RfCodeDiagnostic, diagnosticCount: u32) -> RfResult {
-    let items = unsafe { slice(pDiagnostics, diagnosticCount) };
-    let mut out = Vec::with_capacity(items.len());
-    for d in items {
-        if d.sType != RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC {
-            return fail(RF_ERROR_INVALID_ARGUMENT, "rfCodeEditorSetDiagnostics: RfCodeDiagnostic.sType must be RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC");
+    guard(|| {
+        let items = unsafe { slice(pDiagnostics, diagnosticCount) };
+        let mut out = Vec::with_capacity(items.len());
+        for d in items {
+            if d.sType != RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfCodeEditorSetDiagnostics: RfCodeDiagnostic.sType must be RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC");
+            }
+            let severity = match d.severity {
+                RF_CODE_SEVERITY_ERROR => Severity::Error,
+                RF_CODE_SEVERITY_WARNING => Severity::Warning,
+                RF_CODE_SEVERITY_INFO => Severity::Info,
+                RF_CODE_SEVERITY_HINT => Severity::Hint,
+                _ => return RF_ERROR_INVALID_ARGUMENT,
+            };
+            let text = |p: *const c_char, n: usize| if p.is_null() { Some("") } else { unsafe { str_arg(p, n) } };
+            let (Some(message), Some(source)) = (text(d.message, d.messageLength), text(d.source, d.sourceLength)) else { return RF_ERROR_INVALID_ARGUMENT };
+            out.push(Diagnostic { start: pos(&d.start), end: pos(&d.end), severity, message: message.into(), source: source.into() });
         }
-        let severity = match d.severity {
-            RF_CODE_SEVERITY_ERROR => Severity::Error,
-            RF_CODE_SEVERITY_WARNING => Severity::Warning,
-            RF_CODE_SEVERITY_INFO => Severity::Info,
-            RF_CODE_SEVERITY_HINT => Severity::Hint,
-            _ => return RF_ERROR_INVALID_ARGUMENT,
-        };
-        let text = |p: *const c_char, n: usize| if p.is_null() { Some("") } else { unsafe { str_arg(p, n) } };
-        let (Some(message), Some(source)) = (text(d.message, d.messageLength), text(d.source, d.sourceLength)) else { return RF_ERROR_INVALID_ARGUMENT };
-        out.push(Diagnostic { start: pos(&d.start), end: pos(&d.end), severity, message: message.into(), source: source.into() });
-    }
-    with_editor(context, node, |ui, n| {
-        code::set_diagnostics(ui, n, out);
-        RF_SUCCESS
+        with_editor(context, node, |ui, n| {
+            code::set_diagnostics(ui, n, out);
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorSetMarkers(context: RfContext, node: RfNode, pMarkers: *const RfCodeMarker, markerCount: u32) -> RfResult {
-    let mut out = Vec::new();
-    for m in unsafe { slice(pMarkers, markerCount) } {
-        if m.sType != RF_STRUCTURE_TYPE_CODE_MARKER {
-            return fail(RF_ERROR_INVALID_ARGUMENT, "rfCodeEditorSetMarkers: RfCodeMarker.sType must be RF_STRUCTURE_TYPE_CODE_MARKER");
+    guard(|| {
+        let mut out = Vec::new();
+        for m in unsafe { slice(pMarkers, markerCount) } {
+            if m.sType != RF_STRUCTURE_TYPE_CODE_MARKER {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfCodeEditorSetMarkers: RfCodeMarker.sType must be RF_STRUCTURE_TYPE_CODE_MARKER");
+            }
+            let kind = match m.kind {
+                RF_CODE_MARKER_BREAKPOINT => MarkerKind::Breakpoint,
+                RF_CODE_MARKER_BREAKPOINT_DISABLED => MarkerKind::BreakpointDisabled,
+                RF_CODE_MARKER_BOOKMARK => MarkerKind::Bookmark,
+                RF_CODE_MARKER_ADDED => MarkerKind::Added,
+                RF_CODE_MARKER_MODIFIED => MarkerKind::Modified,
+                RF_CODE_MARKER_DELETED => MarkerKind::Deleted,
+                RF_CODE_MARKER_CURRENT => MarkerKind::Current,
+                _ => return RF_ERROR_INVALID_ARGUMENT,
+            };
+            out.push(Marker { line: m.line as usize, kind });
         }
-        let kind = match m.kind {
-            RF_CODE_MARKER_BREAKPOINT => MarkerKind::Breakpoint,
-            RF_CODE_MARKER_BREAKPOINT_DISABLED => MarkerKind::BreakpointDisabled,
-            RF_CODE_MARKER_BOOKMARK => MarkerKind::Bookmark,
-            RF_CODE_MARKER_ADDED => MarkerKind::Added,
-            RF_CODE_MARKER_MODIFIED => MarkerKind::Modified,
-            RF_CODE_MARKER_DELETED => MarkerKind::Deleted,
-            RF_CODE_MARKER_CURRENT => MarkerKind::Current,
-            _ => return RF_ERROR_INVALID_ARGUMENT,
-        };
-        out.push(Marker { line: m.line as usize, kind });
-    }
-    with_editor(context, node, |ui, n| {
-        code::set_markers(ui, n, out);
-        RF_SUCCESS
+        with_editor(context, node, |ui, n| {
+            code::set_markers(ui, n, out);
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorSetFoldRanges(context: RfContext, node: RfNode, pRanges: *const RfCodeFoldRange, rangeCount: u32) -> RfResult {
-    let ranges = unsafe { slice(pRanges, rangeCount) }.iter().map(|r| (r.firstLine as usize, r.lastLine as usize)).collect();
-    with_editor(context, node, |ui, n| {
-        code::set_fold_ranges(ui, n, ranges);
-        RF_SUCCESS
+    guard(|| {
+        let ranges = unsafe { slice(pRanges, rangeCount) }.iter().map(|r| (r.firstLine as usize, r.lastLine as usize)).collect();
+        with_editor(context, node, |ui, n| {
+            code::set_fold_ranges(ui, n, ranges);
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorFold(context: RfContext, node: RfNode, line: u32, fold: RfBool32) -> RfResult {
-    with_editor(context, node, |ui, n| {
-        let done = if fold != 0 { code::fold(ui, n, line as usize, None) } else { code::unfold(ui, n, line as usize) };
-        if done { RF_SUCCESS } else { RF_EMPTY }
+    guard(|| {
+        with_editor(context, node, |ui, n| {
+            let done = if fold != 0 { code::fold(ui, n, line as usize, None) } else { code::unfold(ui, n, line as usize) };
+            if done { RF_SUCCESS } else { RF_EMPTY }
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorPaste(context: RfContext, node: RfNode, text: *const c_char, textLength: usize) -> RfResult {
-    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    with_editor(context, node, |ui, n| {
-        code::paste(ui, n, text);
-        RF_SUCCESS
+    guard(|| {
+        let Some(text) = (unsafe { str_arg(text, textLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        with_editor(context, node, |ui, n| {
+            code::paste(ui, n, text);
+            RF_SUCCESS
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorApplyEdits(context: RfContext, node: RfNode, pEdits: *const RfCodeTextEdit, editCount: u32) -> RfResult {
-    let mut edits = Vec::new();
-    for e in unsafe { slice(pEdits, editCount) } {
-        let text = if e.text.is_null() { Some("") } else { unsafe { str_arg(e.text, e.textLength) } };
-        let Some(text) = text.filter(|_| e.start <= e.end) else { return RF_ERROR_INVALID_ARGUMENT };
-        edits.push(TextEdit::new(e.start as usize, e.end as usize, text));
-    }
-    with_editor(context, node, |ui, n| if code::apply_edits(ui, n, edits) { RF_SUCCESS } else { RF_EMPTY })
+    guard(|| {
+        let mut edits = Vec::new();
+        for e in unsafe { slice(pEdits, editCount) } {
+            let text = if e.text.is_null() { Some("") } else { unsafe { str_arg(e.text, e.textLength) } };
+            let Some(text) = text.filter(|_| e.start <= e.end) else { return RF_ERROR_INVALID_ARGUMENT };
+            edits.push(TextEdit::new(e.start as usize, e.end as usize, text));
+        }
+        with_editor(context, node, |ui, n| if code::apply_edits(ui, n, edits) { RF_SUCCESS } else { RF_EMPTY })
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorNextEvent(context: RfContext, node: RfNode, pEvent: *mut RfCodeEvent) -> RfResult {
-    if pEvent.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
-    }
-    with_editor(context, node, |ui, n| {
-        let new = code::take_events(ui, n);
-        for ev in &new {
-            crate::lsp::handle(context, ui, n, ev);
+    guard(|| {
+        if pEvent.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
         }
-        QUEUES.with(|q| {
-            let mut q = q.borrow_mut();
-            let e = q.entry((context as usize, node)).or_default();
-            e.events.extend(new);
-            e.last = e.events.pop_front();
-            let Some(ev) = &e.last else { return RF_EMPTY };
-            let mut out = RfCodeEvent {
-                sType: RF_STRUCTURE_TYPE_CODE_EVENT,
-                pNext: std::ptr::null(),
-                r#type: RF_CODE_EVENT_CHANGE,
-                offset: 0,
-                removed: 0,
-                start: RfCodePosition { line: 0, column: 0 },
-                end: RfCodePosition { line: 0, column: 0 },
-                startUtf16: 0,
-                endUtf16: 0,
-                line: 0,
-                trigger: 0,
-                text: std::ptr::null(),
-                textLength: 0,
-            };
-            let mut text = |s: &str| (out.text, out.textLength) = (s.as_ptr() as *const c_char, s.len());
-            match ev {
-                CodeEvent::Change(c) => {
-                    text(&c.text);
-                    (out.offset, out.removed) = (c.offset as u64, c.removed as u64);
-                    (out.start, out.end) = (c_pos(c.start), c_pos(c.end));
-                    (out.startUtf16, out.endUtf16) = (c.start_utf16 as u32, c.end_utf16 as u32);
-                }
-                CodeEvent::Resync => out.r#type = RF_CODE_EVENT_RESYNC,
-                CodeEvent::Cursor => out.r#type = RF_CODE_EVENT_CURSOR,
-                CodeEvent::Save => out.r#type = RF_CODE_EVENT_SAVE,
-                CodeEvent::Copy(s) => {
-                    text(s);
-                    out.r#type = RF_CODE_EVENT_COPY;
-                }
-                CodeEvent::Cut(s) => {
-                    text(s);
-                    out.r#type = RF_CODE_EVENT_CUT;
-                }
-                CodeEvent::Paste => out.r#type = RF_CODE_EVENT_PASTE,
-                CodeEvent::Find { replace } => out.r#type = if *replace { RF_CODE_EVENT_REPLACE } else { RF_CODE_EVENT_FIND },
-                CodeEvent::Completion { offset, trigger } => {
-                    out.r#type = RF_CODE_EVENT_COMPLETION;
-                    (out.offset, out.trigger) = (*offset as u64, trigger.map_or(0, |c| c as u32));
-                }
-                CodeEvent::Hover { offset } => {
-                    out.r#type = RF_CODE_EVENT_HOVER;
-                    out.offset = *offset as u64;
-                }
-                CodeEvent::Signature { offset, trigger } => {
-                    out.r#type = RF_CODE_EVENT_SIGNATURE;
-                    (out.offset, out.trigger) = (*offset as u64, trigger.map_or(0, |c| c as u32));
-                }
-                CodeEvent::Definition { offset } => {
-                    out.r#type = RF_CODE_EVENT_DEFINITION;
-                    out.offset = *offset as u64;
-                }
-                CodeEvent::CompletionAccepted { index } => {
-                    out.r#type = RF_CODE_EVENT_COMPLETION_ACCEPTED;
-                    out.offset = *index as u64;
-                }
-                CodeEvent::GutterClick { line } => {
-                    out.r#type = RF_CODE_EVENT_GUTTER_CLICK;
-                    out.line = *line as u32;
-                }
+        with_editor(context, node, |ui, n| {
+            let new = code::take_events(ui, n);
+            for ev in &new {
+                crate::lsp::handle(context, ui, n, ev);
             }
-            unsafe { *pEvent = out };
-            RF_SUCCESS
+            QUEUES.with(|q| {
+                let mut q = q.borrow_mut();
+                let e = q.entry((context as usize, node)).or_default();
+                e.events.extend(new);
+                e.last = e.events.pop_front();
+                let Some(ev) = &e.last else { return RF_EMPTY };
+                let mut out = RfCodeEvent {
+                    sType: RF_STRUCTURE_TYPE_CODE_EVENT,
+                    pNext: std::ptr::null(),
+                    r#type: RF_CODE_EVENT_CHANGE,
+                    offset: 0,
+                    removed: 0,
+                    start: RfCodePosition { line: 0, column: 0 },
+                    end: RfCodePosition { line: 0, column: 0 },
+                    startUtf16: 0,
+                    endUtf16: 0,
+                    line: 0,
+                    trigger: 0,
+                    text: std::ptr::null(),
+                    textLength: 0,
+                };
+                let mut text = |s: &str| (out.text, out.textLength) = (s.as_ptr() as *const c_char, s.len());
+                match ev {
+                    CodeEvent::Change(c) => {
+                        text(&c.text);
+                        (out.offset, out.removed) = (c.offset as u64, c.removed as u64);
+                        (out.start, out.end) = (c_pos(c.start), c_pos(c.end));
+                        (out.startUtf16, out.endUtf16) = (c.start_utf16 as u32, c.end_utf16 as u32);
+                    }
+                    CodeEvent::Resync => out.r#type = RF_CODE_EVENT_RESYNC,
+                    CodeEvent::Cursor => out.r#type = RF_CODE_EVENT_CURSOR,
+                    CodeEvent::Save => out.r#type = RF_CODE_EVENT_SAVE,
+                    CodeEvent::Copy(s) => {
+                        text(s);
+                        out.r#type = RF_CODE_EVENT_COPY;
+                    }
+                    CodeEvent::Cut(s) => {
+                        text(s);
+                        out.r#type = RF_CODE_EVENT_CUT;
+                    }
+                    CodeEvent::Paste => out.r#type = RF_CODE_EVENT_PASTE,
+                    CodeEvent::Find { replace } => out.r#type = if *replace { RF_CODE_EVENT_REPLACE } else { RF_CODE_EVENT_FIND },
+                    CodeEvent::Completion { offset, trigger } => {
+                        out.r#type = RF_CODE_EVENT_COMPLETION;
+                        (out.offset, out.trigger) = (*offset as u64, trigger.map_or(0, |c| c as u32));
+                    }
+                    CodeEvent::Hover { offset } => {
+                        out.r#type = RF_CODE_EVENT_HOVER;
+                        out.offset = *offset as u64;
+                    }
+                    CodeEvent::Signature { offset, trigger } => {
+                        out.r#type = RF_CODE_EVENT_SIGNATURE;
+                        (out.offset, out.trigger) = (*offset as u64, trigger.map_or(0, |c| c as u32));
+                    }
+                    CodeEvent::Definition { offset } => {
+                        out.r#type = RF_CODE_EVENT_DEFINITION;
+                        out.offset = *offset as u64;
+                    }
+                    CodeEvent::CompletionAccepted { index } => {
+                        out.r#type = RF_CODE_EVENT_COMPLETION_ACCEPTED;
+                        out.offset = *index as u64;
+                    }
+                    CodeEvent::GutterClick { line } => {
+                        out.r#type = RF_CODE_EVENT_GUTTER_CLICK;
+                        out.line = *line as u32;
+                    }
+                }
+                unsafe { *pEvent = out };
+                RF_SUCCESS
+            })
         })
     })
 }

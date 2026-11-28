@@ -52,60 +52,66 @@ pub unsafe extern "C" fn rfTreeClear(context: RfContext, tree: RfNode, toggleCou
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTreeAddItem(context: RfContext, tree: RfNode, parent: u32, label: *const c_char, labelLength: usize, pItem: *mut u32) -> RfResult {
-    let Some(label) = (unsafe { str_arg(label, labelLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-    unsafe {
-        with_model(context, tree, |m| {
-            let parent = (parent != NO_ITEM).then_some(ItemId(parent));
-            if parent.is_some_and(|p| !m.contains(p)) {
-                return fail(RF_ERROR_INVALID_ARGUMENT, "rfTreeAddItem: no such parent item");
-            }
-            let id = m.add(parent, label);
-            if let Some(out) = pItem.as_mut() {
-                *out = id.0;
-            }
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        let Some(label) = (unsafe { str_arg(label, labelLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        unsafe {
+            with_model(context, tree, |m| {
+                let parent = (parent != NO_ITEM).then_some(ItemId(parent));
+                if parent.is_some_and(|p| !m.contains(p)) {
+                    return fail(RF_ERROR_INVALID_ARGUMENT, "rfTreeAddItem: no such parent item");
+                }
+                let id = m.add(parent, label);
+                if let Some(out) = pItem.as_mut() {
+                    *out = id.0;
+                }
+                RF_SUCCESS
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTreeRemoveItem(context: RfContext, tree: RfNode, item: u32) -> RfResult {
-    unsafe {
-        with_model(context, tree, |m| {
-            m.remove(ItemId(item));
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        unsafe {
+            with_model(context, tree, |m| {
+                m.remove(ItemId(item));
+                RF_SUCCESS
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTreeSetItem(context: RfContext, tree: RfNode, item: u32, name: *const c_char, nameLength: usize, pValue: *const RfValue) -> RfResult {
-    let (Some(name), Some(value)) = (unsafe { str_arg(name, nameLength) }, unsafe { pValue.as_ref() }.and_then(value_from_c)) else { return RF_ERROR_INVALID_ARGUMENT };
-    unsafe {
-        with_model(context, tree, |m| {
-            let id = ItemId(item);
-            if !m.contains(id) {
-                return fail(RF_ERROR_INVALID_ARGUMENT, "rfTreeSetItem: no such item");
-            }
-            let on = || matches!(value, Value::Bool(true)) || value.as_f32().is_some_and(|v| v != 0.0);
-            let text = || value.as_str().unwrap_or_default().to_string();
-            match name {
-                "label" => m.item_mut(id).label = text(),
-                "icon" => m.item_mut(id).icon = text().into(),
-                "kind" => m.item_mut(id).kind = text().into(),
-                "expanded" => m.set_expanded(id, on()),
-                "lazy" => m.item_mut(id).lazy = on(),
-                "selected" => drop(m.set_selected(id, on())),
-                "active" => m.set_active(on().then_some(id)),
-                "data" => m.item_mut(id).data = value.as_f32().map_or(0, |v| v as u64),
-                _ => match name.strip_prefix("toggle").and_then(|k| k.parse::<usize>().ok()).filter(|&k| k < 32) {
-                    Some(k) => m.set_flag(id, k, on()),
-                    None => m.set_field(id, name, value.clone()),
-                },
-            }
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        let (Some(name), Some(value)) = (unsafe { str_arg(name, nameLength) }, unsafe { pValue.as_ref() }.and_then(value_from_c)) else { return RF_ERROR_INVALID_ARGUMENT };
+        unsafe {
+            with_model(context, tree, |m| {
+                let id = ItemId(item);
+                if !m.contains(id) {
+                    return fail(RF_ERROR_INVALID_ARGUMENT, "rfTreeSetItem: no such item");
+                }
+                let on = || matches!(value, Value::Bool(true)) || value.as_f32().is_some_and(|v| v != 0.0);
+                let text = || value.as_str().unwrap_or_default().to_string();
+                match name {
+                    "label" => m.item_mut(id).label = text(),
+                    "icon" => m.item_mut(id).icon = text().into(),
+                    "kind" => m.item_mut(id).kind = text().into(),
+                    "expanded" => m.set_expanded(id, on()),
+                    "lazy" => m.item_mut(id).lazy = on(),
+                    "selected" => drop(m.set_selected(id, on())),
+                    "active" => m.set_active(on().then_some(id)),
+                    "data" => m.item_mut(id).data = value.as_f32().map_or(0, |v| v as u64),
+                    _ => match name.strip_prefix("toggle").and_then(|k| k.parse::<usize>().ok()).filter(|&k| k < 32) {
+                        Some(k) => m.set_flag(id, k, on()),
+                        None => m.set_field(id, name, value.clone()),
+                    },
+                }
+                RF_SUCCESS
+            })
+        }
+    })
 }
 
 fn event_to_c(e: Option<&TreeEvent>) -> RfTreeEvent {

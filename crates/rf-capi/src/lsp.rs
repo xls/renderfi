@@ -68,36 +68,38 @@ unsafe impl Sync for Wake {}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLanguageServerConfigure(context: RfContext, configPath: *const c_char, configPathLength: usize, workspace: *const c_char, workspaceLength: usize) -> RfResult {
-    let (Some(config_path), Some(ws)) = (unsafe { str_arg(configPath, configPathLength) }, unsafe { str_arg(workspace, workspaceLength) }) else {
-        return RF_ERROR_INVALID_ARGUMENT;
-    };
     guard(|| {
-        if let Err(r) = unsafe { owner_ui(context) } {
-            return r;
-        }
-        let mut config = Config::defaults();
-        let mut problems = Vec::new();
-        if !config_path.is_empty() {
-            match std::fs::read_to_string(config_path) {
-                Ok(text) => {
-                    if let Err(e) = config.merge(&text, true) {
-                        problems.push(format!("{config_path}: {e}"));
+        let (Some(config_path), Some(ws)) = (unsafe { str_arg(configPath, configPathLength) }, unsafe { str_arg(workspace, workspaceLength) }) else {
+            return RF_ERROR_INVALID_ARGUMENT;
+        };
+        guard(|| {
+            if let Err(r) = unsafe { owner_ui(context) } {
+                return r;
+            }
+            let mut config = Config::defaults();
+            let mut problems = Vec::new();
+            if !config_path.is_empty() {
+                match std::fs::read_to_string(config_path) {
+                    Ok(text) => {
+                        if let Err(e) = config.merge(&text, true) {
+                            problems.push(format!("{config_path}: {e}"));
+                        }
                     }
+                    Err(e) => return fail(RF_ERROR_IO, format!("{config_path}: {e}")),
                 }
-                Err(e) => return fail(RF_ERROR_IO, format!("{config_path}: {e}")),
             }
-        }
-        if !ws.is_empty() {
-            config.merge_file(&Path::new(ws).join(rf_lsp::config::WORKSPACE_FILE), false, &mut problems);
-        }
-        with_client(context, |c| {
-            c.lsp.shutdown();
-            c.lsp.set_config(config);
             if !ws.is_empty() {
-                c.lsp.add_folder(Path::new(ws));
+                config.merge_file(&Path::new(ws).join(rf_lsp::config::WORKSPACE_FILE), false, &mut problems);
             }
-        });
-        if problems.is_empty() { RF_SUCCESS } else { fail(RF_ERROR_INVALID_ARGUMENT, problems.join("\n")) }
+            with_client(context, |c| {
+                c.lsp.shutdown();
+                c.lsp.set_config(config);
+                if !ws.is_empty() {
+                    c.lsp.add_folder(Path::new(ws));
+                }
+            });
+            if problems.is_empty() { RF_SUCCESS } else { fail(RF_ERROR_INVALID_ARGUMENT, problems.join("\n")) }
+        })
     })
 }
 
@@ -118,35 +120,41 @@ pub unsafe extern "C" fn rfLanguageServerSetWakeCallback(context: RfContext, cal
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorStartLanguageServer(context: RfContext, node: RfNode, path: *const c_char, pathLength: usize) -> RfResult {
-    let Some(path) = (unsafe { str_arg(path, pathLength) }).filter(|p| !p.is_empty()) else { return RF_ERROR_INVALID_ARGUMENT };
-    with_editor(context, node, |ui, n| if with_client(context, |c| c.lsp.open(ui, n, Path::new(path))) { RF_SUCCESS } else { RF_EMPTY })
+    guard(|| {
+        let Some(path) = (unsafe { str_arg(path, pathLength) }).filter(|p| !p.is_empty()) else { return RF_ERROR_INVALID_ARGUMENT };
+        with_editor(context, node, |ui, n| if with_client(context, |c| c.lsp.open(ui, n, Path::new(path))) { RF_SUCCESS } else { RF_EMPTY })
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorStopLanguageServer(context: RfContext, node: RfNode) -> RfResult {
-    with_editor(context, node, |_, n| {
-        with_client(context, |c| {
-            let had = c.lsp.serves(n);
-            c.lsp.close(n);
-            if had { RF_SUCCESS } else { RF_EMPTY }
+    guard(|| {
+        with_editor(context, node, |_, n| {
+            with_client(context, |c| {
+                let had = c.lsp.serves(n);
+                c.lsp.close(n);
+                if had { RF_SUCCESS } else { RF_EMPTY }
+            })
         })
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCodeEditorGetLanguageServerStatus(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    if pText.is_null() || pLength.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
-    }
-    with_editor(context, node, |_, n| {
-        with_client(context, |c| {
-            c.status = c.lsp.status_text(n);
-            unsafe {
-                *pText = c.status.as_ptr() as *const c_char;
-                *pLength = c.status.len();
-            }
-        });
-        RF_SUCCESS
+    guard(|| {
+        if pText.is_null() || pLength.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        with_editor(context, node, |_, n| {
+            with_client(context, |c| {
+                c.status = c.lsp.status_text(n);
+                unsafe {
+                    *pText = c.status.as_ptr() as *const c_char;
+                    *pLength = c.status.len();
+                }
+            });
+            RF_SUCCESS
+        })
     })
 }
 

@@ -33,6 +33,8 @@ mod lsp;
 mod lsp;
 mod native;
 mod owner;
+#[cfg(test)]
+mod panic_tests;
 mod reads;
 mod scene;
 mod schema;
@@ -249,8 +251,30 @@ unsafe fn owner_ui<'a>(context: RfContext) -> Result<(&'a CContext, &'a mut Ui),
     Ok((c, unsafe { c.ui() }))
 }
 
+/// The prologue of every exported function: a panic must not cross the C
+/// boundary (that ends the process). It becomes `RF_ERROR_INTERNAL`, and
+/// rfGetLastError gives its message. rf-gen checks that every exported
+/// function starts with `guard` or `guard_or`.
 fn guard(f: impl FnOnce() -> RfResult) -> RfResult {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or(RF_ERROR_INTERNAL)
+    guard_or(RF_ERROR_INTERNAL, f)
+}
+
+/// [`guard`] for a function that returns no result code: `fallback` when
+/// it panics.
+fn guard_or<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+    match catch_unwind(AssertUnwindSafe(|| {
+        #[cfg(test)]
+        panic_tests::maybe_panic();
+        f()
+    })) {
+        Ok(v) => v,
+        Err(payload) => {
+            let what = payload.downcast_ref::<&str>().copied().or_else(|| payload.downcast_ref::<String>().map(String::as_str)).unwrap_or("unknown panic");
+            // (the cell may be in use by the call that panicked)
+            let _ = LAST_ERROR.try_with(|e| e.try_borrow_mut().map(|mut e| *e = format!("internal error (a panic): {what}")));
+            fallback
+        }
+    }
 }
 
 unsafe fn ctx_ref<'a>(c: RfContext) -> Option<&'a CContext> {
@@ -489,7 +513,9 @@ fn after_update(c: &CContext, ui: &mut Ui) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rfGetApiVersion() -> u32 {
-    RF_HEADER_VERSION
+    guard_or(0, || {
+        RF_HEADER_VERSION
+    })
 }
 
 /// Can a caller written for `version` use this library? The same major
@@ -579,14 +605,16 @@ static SCHEMA: &str = include_str!("../../../docs/api.json");
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetSchemaJson(_context: RfContext, pJson: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    if pJson.is_null() || pLength.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
-    }
-    unsafe {
-        *pJson = SCHEMA.as_ptr() as *const c_char;
-        *pLength = SCHEMA.len();
-    }
-    RF_SUCCESS
+    guard(|| {
+        if pJson.is_null() || pLength.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        unsafe {
+            *pJson = SCHEMA.as_ptr() as *const c_char;
+            *pLength = SCHEMA.len();
+        }
+        RF_SUCCESS
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -629,83 +657,85 @@ pub unsafe extern "C" fn rfEnumerateTypes(context: RfContext, pCount: *mut u32, 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const RfTypeCreateInfo, pType: *mut RfTypeId) -> RfResult {
-    use renderfi::{Kind, PropDesc};
     guard(|| {
-        let (c, ui) = match unsafe { owner_ui(context) } {
-            Ok(v) => v,
-            Err(r) => return r,
-        };
-        let Some(ci) = (unsafe { pCreateInfo.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
-        if ci.sType != RF_STRUCTURE_TYPE_TYPE_CREATE_INFO {
-            return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: sType must be RF_STRUCTURE_TYPE_TYPE_CREATE_INFO");
-        }
-        let text = |p: *const c_char, n: usize| unsafe { str_arg(p, n) };
-        let slice = |p: *const RfPropertyDesc, n: u32| if n == 0 || p.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(p, n as usize) } };
-        let (Some(name), Some(base), Some(doc)) = (text(ci.name, ci.nameLength), text(ci.base, ci.baseLength), text(ci.doc, ci.docLength)) else {
-            return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: name, base and doc must be UTF-8");
-        };
-        if name.is_empty() {
-            return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: a type needs a name");
-        }
-        let mut props = Vec::new();
-        for d in slice(ci.pProperties, ci.propertyCount) {
-            if d.sType != RF_STRUCTURE_TYPE_PROPERTY_DESC {
-                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: RfPropertyDesc.sType must be RF_STRUCTURE_TYPE_PROPERTY_DESC");
+        use renderfi::{Kind, PropDesc};
+        guard(|| {
+            let (c, ui) = match unsafe { owner_ui(context) } {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            let Some(ci) = (unsafe { pCreateInfo.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+            if ci.sType != RF_STRUCTURE_TYPE_TYPE_CREATE_INFO {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: sType must be RF_STRUCTURE_TYPE_TYPE_CREATE_INFO");
             }
-            let (Some(pname), Some(pdoc), Some(words), Some(category)) = (text(d.name, d.nameLength), text(d.doc, d.docLength), text(d.keywords, d.keywordsLength), text(d.category, d.categoryLength)) else {
-                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: property strings must be UTF-8");
+            let text = |p: *const c_char, n: usize| unsafe { str_arg(p, n) };
+            let slice = |p: *const RfPropertyDesc, n: u32| if n == 0 || p.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(p, n as usize) } };
+            let (Some(name), Some(base), Some(doc)) = (text(ci.name, ci.nameLength), text(ci.base, ci.baseLength), text(ci.doc, ci.docLength)) else {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: name, base and doc must be UTF-8");
             };
-            let kind = match (d.valueType, kind_from_c(d.valueType)) {
-                (RF_VALUE_TYPE_ATOM, _) => Kind::Enum(words.split('|').map(|w| ui.context().intern(w.trim())).collect()),
-                (_, Some(k)) => k,
-                _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: unsupported property value type"),
-            };
-            let Some(default) = value_from_c(&d.defaultValue) else {
-                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: bad default value");
-            };
-            props.push(PropDesc { name: pname.into(), kind, default, flags: d.flags, doc: pdoc.into(), category: category.into() });
-        }
-        let fields = if ci.defaultCount == 0 || ci.pDefaults.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(ci.pDefaults, ci.defaultCount as usize) } };
-        let mut defaults = Vec::with_capacity(fields.len());
-        for f in fields {
-            let (Some(fname), Some(v)) = (text(f.name, f.nameLength), value_from_c(&f.value)) else {
-                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: bad default");
-            };
-            defaults.push((fname, v));
-        }
-        let descs = if ci.eventCount == 0 || ci.pEvents.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(ci.pEvents, ci.eventCount as usize) } };
-        let mut events = Vec::with_capacity(descs.len());
-        for e in descs {
-            if e.sType != RF_STRUCTURE_TYPE_EVENT_DESC {
-                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: RfEventDesc.sType must be RF_STRUCTURE_TYPE_EVENT_DESC");
+            if name.is_empty() {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: a type needs a name");
             }
-            let (Some(ename), Some(handler), Some(edoc)) = (text(e.name, e.nameLength), text(e.handler, e.handlerLength), text(e.doc, e.docLength)) else {
-                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: event strings must be UTF-8");
-            };
-            let payload = match e.payloadType {
-                RF_VALUE_TYPE_NULL => None,
-                t => match kind_from_c(t) {
-                    Some(k) => Some(k),
-                    None => return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: unsupported event payload type"),
-                },
-            };
-            events.push(renderfi::EventDesc { name: ename.into(), handler: handler.into(), payload, doc: edoc.into() });
-        }
-        let base = if base.is_empty() { "node" } else { base };
-        match ui.context_mut().add_type_with_events(name, base, doc, &defaults, props, events) {
-            Ok(t) => {
-                if let Some(out) = unsafe { pType.as_mut() } {
-                    *out = t.0 as RfTypeId;
+            let mut props = Vec::new();
+            for d in slice(ci.pProperties, ci.propertyCount) {
+                if d.sType != RF_STRUCTURE_TYPE_PROPERTY_DESC {
+                    return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: RfPropertyDesc.sType must be RF_STRUCTURE_TYPE_PROPERTY_DESC");
                 }
-                owner::track(c, || owner::Reg::Type(t));
-                // callbacks chained to pNext: a native widget
-                match unsafe { native::find_in_chain::<RfNativeWidgetInfo>(ci.pNext, RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO) } {
-                    Some(info) => native::make_native(c, ui, t, name, info),
-                    None => RF_SUCCESS,
-                }
+                let (Some(pname), Some(pdoc), Some(words), Some(category)) = (text(d.name, d.nameLength), text(d.doc, d.docLength), text(d.keywords, d.keywordsLength), text(d.category, d.categoryLength)) else {
+                    return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: property strings must be UTF-8");
+                };
+                let kind = match (d.valueType, kind_from_c(d.valueType)) {
+                    (RF_VALUE_TYPE_ATOM, _) => Kind::Enum(words.split('|').map(|w| ui.context().intern(w.trim())).collect()),
+                    (_, Some(k)) => k,
+                    _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: unsupported property value type"),
+                };
+                let Some(default) = value_from_c(&d.defaultValue) else {
+                    return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: bad default value");
+                };
+                props.push(PropDesc { name: pname.into(), kind, default, flags: d.flags, doc: pdoc.into(), category: category.into() });
             }
-            Err(e) => fail(err(&e), format!("rfRegisterType '{name}': {e}")),
-        }
+            let fields = if ci.defaultCount == 0 || ci.pDefaults.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(ci.pDefaults, ci.defaultCount as usize) } };
+            let mut defaults = Vec::with_capacity(fields.len());
+            for f in fields {
+                let (Some(fname), Some(v)) = (text(f.name, f.nameLength), value_from_c(&f.value)) else {
+                    return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: bad default");
+                };
+                defaults.push((fname, v));
+            }
+            let descs = if ci.eventCount == 0 || ci.pEvents.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(ci.pEvents, ci.eventCount as usize) } };
+            let mut events = Vec::with_capacity(descs.len());
+            for e in descs {
+                if e.sType != RF_STRUCTURE_TYPE_EVENT_DESC {
+                    return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: RfEventDesc.sType must be RF_STRUCTURE_TYPE_EVENT_DESC");
+                }
+                let (Some(ename), Some(handler), Some(edoc)) = (text(e.name, e.nameLength), text(e.handler, e.handlerLength), text(e.doc, e.docLength)) else {
+                    return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: event strings must be UTF-8");
+                };
+                let payload = match e.payloadType {
+                    RF_VALUE_TYPE_NULL => None,
+                    t => match kind_from_c(t) {
+                        Some(k) => Some(k),
+                        None => return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: unsupported event payload type"),
+                    },
+                };
+                events.push(renderfi::EventDesc { name: ename.into(), handler: handler.into(), payload, doc: edoc.into() });
+            }
+            let base = if base.is_empty() { "node" } else { base };
+            match ui.context_mut().add_type_with_events(name, base, doc, &defaults, props, events) {
+                Ok(t) => {
+                    if let Some(out) = unsafe { pType.as_mut() } {
+                        *out = t.0 as RfTypeId;
+                    }
+                    owner::track(c, || owner::Reg::Type(t));
+                    // callbacks chained to pNext: a native widget
+                    match unsafe { native::find_in_chain::<RfNativeWidgetInfo>(ci.pNext, RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO) } {
+                        Some(info) => native::make_native(c, ui, t, name, info),
+                        None => RF_SUCCESS,
+                    }
+                }
+                Err(e) => fail(err(&e), format!("rfRegisterType '{name}': {e}")),
+            }
+        })
     })
 }
 
@@ -1060,17 +1090,19 @@ pub unsafe extern "C" fn rfRenderToImage(context: RfContext, pInfo: *const RfRen
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetLastError(_context: RfContext, pMessage: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    if pMessage.is_null() || pLength.is_null() {
-        return RF_ERROR_INVALID_ARGUMENT;
-    }
-    LAST_ERROR.with(|e| {
-        let e = e.borrow();
-        unsafe {
-            *pMessage = e.as_ptr() as *const c_char;
-            *pLength = e.len();
+    guard(|| {
+        if pMessage.is_null() || pLength.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
         }
-    });
-    RF_SUCCESS
+        LAST_ERROR.with(|e| {
+            let e = e.borrow();
+            unsafe {
+                *pMessage = e.as_ptr() as *const c_char;
+                *pLength = e.len();
+            }
+        });
+        RF_SUCCESS
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1290,15 +1322,17 @@ pub unsafe extern "C" fn rfGetDocument(context: RfContext, node: RfNode, pContai
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetAssetDirectory(context: RfContext, path: *const c_char, pathLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| {
-            if !std::path::Path::new(p).is_dir() {
-                return fail(RF_ERROR_IO, format!("rfSetAssetDirectory: '{p}' is not a folder"));
-            }
-            ui.set_assets_or_env(renderfi::DirAssets::new(p));
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| {
+                if !std::path::Path::new(p).is_dir() {
+                    return fail(RF_ERROR_IO, format!("rfSetAssetDirectory: '{p}' is not a folder"));
+                }
+                ui.set_assets_or_env(renderfi::DirAssets::new(p));
+                RF_SUCCESS
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1326,30 +1360,34 @@ pub unsafe extern "C" fn rfLoadMarkupFile(context: RfContext, path: *const c_cha
 #[cfg(feature = "components")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLoadComponents(context: RfContext, source: *const c_char, sourceLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (source, sourceLength), (source, sourceLength), |ui, src, _| match ui.load_components(src) {
-            Ok(types) => {
-                types.into_iter().for_each(|t| owner::track_in(context, || owner::Reg::Type(t)));
-                RF_SUCCESS
-            }
-            Err(d) => fail_diags(&d),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (source, sourceLength), (source, sourceLength), |ui, src, _| match ui.load_components(src) {
+                Ok(types) => {
+                    types.into_iter().for_each(|t| owner::track_in(context, || owner::Reg::Type(t)));
+                    RF_SUCCESS
+                }
+                Err(d) => fail_diags(&d),
+            })
+        }
+    })
 }
 
 #[cfg(feature = "components")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLoadComponentsFile(context: RfContext, path: *const c_char, pathLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| match ui.load_components_file(p) {
-            Ok(types) => {
-                types.into_iter().for_each(|t| owner::track_in(context, || owner::Reg::Type(t)));
-                RF_SUCCESS
-            }
-            Err(d) if d.len() == 1 && d[0].message.ends_with("not found in the assets") => fail(RF_ERROR_IO, d[0].message.clone()),
-            Err(d) => fail_diags(&d),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| match ui.load_components_file(p) {
+                Ok(types) => {
+                    types.into_iter().for_each(|t| owner::track_in(context, || owner::Reg::Type(t)));
+                    RF_SUCCESS
+                }
+                Err(d) if d.len() == 1 && d[0].message.ends_with("not found in the assets") => fail(RF_ERROR_IO, d[0].message.clone()),
+                Err(d) => fail_diags(&d),
+            })
+        }
+    })
 }
 
 #[cfg(feature = "components")]
@@ -1368,25 +1406,29 @@ pub unsafe extern "C" fn rfEnumerateComponents(context: RfContext, pCount: *mut 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetStylesheetFile(context: RfContext, name: *const c_char, nameLength: usize, path: *const c_char, pathLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (name, nameLength), (path, pathLength), |ui, n, p| match ui.set_stylesheet_file(n, p) {
-            Ok(()) => {
-                owner::track_in(context, || owner::Reg::Sheet(n.to_string()));
-                RF_SUCCESS
-            }
-            Err(e) => fail(RF_ERROR_IO, e),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (name, nameLength), (path, pathLength), |ui, n, p| match ui.set_stylesheet_file(n, p) {
+                Ok(()) => {
+                    owner::track_in(context, || owner::Reg::Sheet(n.to_string()));
+                    RF_SUCCESS
+                }
+                Err(e) => fail(RF_ERROR_IO, e),
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfLoadLanguageFile(context: RfContext, code: *const c_char, codeLength: usize, path: *const c_char, pathLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (code, codeLength), (path, pathLength), |ui, c, p| match ui.load_language_file(c, p) {
-            Ok(()) => RF_SUCCESS,
-            Err(e) => fail(RF_ERROR_IO, e),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (code, codeLength), (path, pathLength), |ui, c, p| match ui.load_language_file(c, p) {
+                Ok(()) => RF_SUCCESS,
+                Err(e) => fail(RF_ERROR_IO, e),
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1449,45 +1491,53 @@ unsafe fn two_strings(context: RfContext, a: (*const c_char, usize), b: (*const 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetStylesheet(context: RfContext, name: *const c_char, nameLength: usize, css: *const c_char, cssLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (name, nameLength), (css, cssLength), |ui, n, c| match ui.set_stylesheet(n, c) {
-            Ok(()) => {
-                owner::track_in(context, || owner::Reg::Sheet(n.to_string()));
-                RF_SUCCESS
-            }
-            Err(d) => fail_diags(&d),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (name, nameLength), (css, cssLength), |ui, n, c| match ui.set_stylesheet(n, c) {
+                Ok(()) => {
+                    owner::track_in(context, || owner::Reg::Sheet(n.to_string()));
+                    RF_SUCCESS
+                }
+                Err(d) => fail_diags(&d),
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetLanguageText(context: RfContext, code: *const c_char, codeLength: usize, table: *const c_char, tableLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (code, codeLength), (table, tableLength), |ui, c, t| {
-            ui.set_language_text(c, t);
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (code, codeLength), (table, tableLength), |ui, c, t| {
+                ui.set_language_text(c, t);
+                RF_SUCCESS
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfUseLanguage(context: RfContext, code: *const c_char, codeLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (code, codeLength), (code, codeLength), |ui, code, _| match ui.use_language(code) {
-            Ok(()) => RF_SUCCESS,
-            Err(why) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfUseLanguage: {why}")),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (code, codeLength), (code, codeLength), |ui, code, _| match ui.use_language(code) {
+                Ok(()) => RF_SUCCESS,
+                Err(why) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfUseLanguage: {why}")),
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfAddSvg(context: RfContext, name: *const c_char, nameLength: usize, source: *const c_char, sourceLength: usize) -> RfResult {
-    unsafe {
-        two_strings(context, (name, nameLength), (source, sourceLength), |ui, n, src| match ui.add_svg(n, src) {
-            Ok(()) => RF_SUCCESS,
-            Err(e) => fail(RF_ERROR_PARSE, format!("{}:{}: {}", e.line, e.col, e.message)),
-        })
-    }
+    guard(|| {
+        unsafe {
+            two_strings(context, (name, nameLength), (source, sourceLength), |ui, n, src| match ui.add_svg(n, src) {
+                Ok(()) => RF_SUCCESS,
+                Err(e) => fail(RF_ERROR_PARSE, format!("{}:{}: {}", e.line, e.col, e.message)),
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1544,12 +1594,16 @@ unsafe fn size_target(context: RfContext, name: *const c_char, name_length: usiz
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfCreateTarget(context: RfContext, name: *const c_char, nameLength: usize, width: u32, height: u32) -> RfResult {
-    unsafe { size_target(context, name, nameLength, width, height, false) }
+    guard(|| {
+        unsafe { size_target(context, name, nameLength, width, height, false) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfResizeTarget(context: RfContext, name: *const c_char, nameLength: usize, width: u32, height: u32) -> RfResult {
-    unsafe { size_target(context, name, nameLength, width, height, true) }
+    guard(|| {
+        unsafe { size_target(context, name, nameLength, width, height, true) }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1872,28 +1926,34 @@ unsafe fn dump(context: RfContext, pText: *mut *const c_char, pLength: *mut usiz
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDumpTree(context: RfContext, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    unsafe { dump(context, pText, pLength, Ui::dump_tree) }
+    guard(|| {
+        unsafe { dump(context, pText, pLength, Ui::dump_tree) }
+    })
 }
 
 #[cfg(feature = "accessibility")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDumpAccessibility(context: RfContext, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    unsafe { dump(context, pText, pLength, Ui::dump_accessibility) }
+    guard(|| {
+        unsafe { dump(context, pText, pLength, Ui::dump_accessibility) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDumpParts(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    let mut found = false;
-    let r = unsafe {
-        dump(context, pText, pLength, |ui| match ui.parts(NodeId(node)) {
-            Some(parts) => {
-                found = true;
-                renderfi::parts::parts_text(&parts)
-            }
-            None => String::new(),
-        })
-    };
-    if r == RF_SUCCESS && !found { RF_EMPTY } else { r }
+    guard(|| {
+        let mut found = false;
+        let r = unsafe {
+            dump(context, pText, pLength, |ui| match ui.parts(NodeId(node)) {
+                Some(parts) => {
+                    found = true;
+                    renderfi::parts::parts_text(&parts)
+                }
+                None => String::new(),
+            })
+        };
+        if r == RF_SUCCESS && !found { RF_EMPTY } else { r }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1974,21 +2034,23 @@ fn mode_from_c(mode: RfMode) -> Option<renderfi::Mode> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetSubpixelOrder(context: RfContext, order: RfSubpixelOrder) -> RfResult {
-    use renderfi::SubpixelOrder;
-    let order = match order {
-        RF_SUBPIXEL_ORDER_UNKNOWN | RF_SUBPIXEL_ORDER_NONE => None,
-        RF_SUBPIXEL_ORDER_RGB => Some(SubpixelOrder::Rgb),
-        RF_SUBPIXEL_ORDER_BGR => Some(SubpixelOrder::Bgr),
-        RF_SUBPIXEL_ORDER_VERTICAL_RGB => Some(SubpixelOrder::VRgb),
-        RF_SUBPIXEL_ORDER_VERTICAL_BGR => Some(SubpixelOrder::VBgr),
-        _ => return RF_ERROR_INVALID_ARGUMENT,
-    };
-    guard(|| match unsafe { owner_ui(context) } {
-        Ok((_, ui)) => {
-            ui.set_subpixel_order(order);
-            RF_SUCCESS
-        }
-        Err(r) => r,
+    guard(|| {
+        use renderfi::SubpixelOrder;
+        let order = match order {
+            RF_SUBPIXEL_ORDER_UNKNOWN | RF_SUBPIXEL_ORDER_NONE => None,
+            RF_SUBPIXEL_ORDER_RGB => Some(SubpixelOrder::Rgb),
+            RF_SUBPIXEL_ORDER_BGR => Some(SubpixelOrder::Bgr),
+            RF_SUBPIXEL_ORDER_VERTICAL_RGB => Some(SubpixelOrder::VRgb),
+            RF_SUBPIXEL_ORDER_VERTICAL_BGR => Some(SubpixelOrder::VBgr),
+            _ => return RF_ERROR_INVALID_ARGUMENT,
+        };
+        guard(|| match unsafe { owner_ui(context) } {
+            Ok((_, ui)) => {
+                ui.set_subpixel_order(order);
+                RF_SUCCESS
+            }
+            Err(r) => r,
+        })
     })
 }
 
@@ -2176,17 +2238,23 @@ pub unsafe extern "C" fn rfTraceName(name: *const c_char, nameLength: usize) -> 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceBegin(name: u32) {
-    rf_trace::begin(name);
+    guard_or((), || {
+        rf_trace::begin(name);
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceEnd() {
-    rf_trace::end();
+    guard_or((), || {
+        rf_trace::end();
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTraceCounter(name: u32, value: f64) {
-    rf_trace::counter_id(name, value);
+    guard_or((), || {
+        rf_trace::counter_id(name, value);
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2217,8 +2285,10 @@ pub unsafe extern "C" fn rfTraceSave(path: *const c_char, pathLength: usize) -> 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetProcAddress(name: *const c_char, nameLength: usize) -> RfVoidFunction {
-    let name = unsafe { str_arg(name, nameLength) }?;
-    PROC_TABLE.binary_search_by_key(&name, |(n, _)| n).ok().and_then(|i| PROC_TABLE[i].1)
+    guard_or(None, || {
+        let name = unsafe { str_arg(name, nameLength) }?;
+        PROC_TABLE.binary_search_by_key(&name, |(n, _)| n).ok().and_then(|i| PROC_TABLE[i].1)
+    })
 }
 
 /// The parts of this build (see RfFeatureFlags): the library's own
@@ -2266,25 +2336,29 @@ fn features() -> RfFeatureFlags {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetFeatures(pFeatures: *mut RfFeatureFlags) -> RfResult {
-    match unsafe { pFeatures.as_mut() } {
-        Some(f) => {
-            *f = features();
-            RF_SUCCESS
+    guard(|| {
+        match unsafe { pFeatures.as_mut() } {
+            Some(f) => {
+                *f = features();
+                RF_SUCCESS
+            }
+            None => RF_ERROR_INVALID_ARGUMENT,
         }
-        None => RF_ERROR_INVALID_ARGUMENT,
-    }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *mut RfExtensionProperties) -> RfResult {
-    // no extensions yet: the count is always 0
-    match unsafe { pCount.as_mut() } {
-        Some(n) => {
-            *n = 0;
-            RF_SUCCESS
+    guard(|| {
+        // no extensions yet: the count is always 0
+        match unsafe { pCount.as_mut() } {
+            Some(n) => {
+                *n = 0;
+                RF_SUCCESS
+            }
+            None => RF_ERROR_INVALID_ARGUMENT,
         }
-        None => RF_ERROR_INVALID_ARGUMENT,
-    }
+    })
 }
 
 // The compiler rejects the build if any function differs from the spec.

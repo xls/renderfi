@@ -37,6 +37,10 @@ fn main() -> ExitCode {
         eprintln!("rf-gen: {e}");
         return ExitCode::FAILURE;
     }
+    if let Err(e) = check_guards(&root, &spec) {
+        eprintln!("rf-gen: {e}");
+        return ExitCode::FAILURE;
+    }
     if let Err(e) = check_abi_change(&root, &spec) {
         eprintln!("rf-gen: {e}");
         return ExitCode::FAILURE;
@@ -80,6 +84,62 @@ fn check_features(root: &Path, spec: &spec::Spec) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Every exported function of rf-capi starts with its panic guard
+/// (`guard` or `guard_or` in crates/rf-capi/src/lib.rs): a panic must not
+/// cross the C boundary.
+fn check_guards(root: &Path, spec: &spec::Spec) -> Result<(), String> {
+    let dir = root.join("crates/rf-capi/src");
+    let mut sources = Vec::new();
+    let entries = std::fs::read_dir(&dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "rs") && path.file_name().is_some_and(|n| n != "generated.rs") {
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            sources.push((path, text));
+        }
+    }
+    let mut missing = Vec::new();
+    for f in spec.funcs() {
+        let needle = format!("extern \"C\" fn {}(", f.name);
+        for (path, text) in &sources {
+            let Some(at) = text.find(&needle) else { continue };
+            if !guarded(&text[at + needle.len()..]) {
+                missing.push(format!("{} ({})", f.name, rel(root, path)));
+            }
+        }
+    }
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("exported functions without a panic guard (start the body with `guard(|| ...)` or `guard_or(...)`): {}", missing.join(", ")))
+    }
+}
+
+/// Does the function whose parameter list starts `rest` begin its body
+/// with a guard?
+fn guarded(rest: &str) -> bool {
+    // the end of the parameter list, then the brace of the body
+    let mut depth = 1;
+    let mut end = None;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(end) = end else { return false };
+    let Some(open) = rest[end..].find('{') else { return false };
+    let body = rest[end + open + 1..].trim_start();
+    body.starts_with("guard(") || body.starts_with("guard_or(") || body.starts_with("let _ = guard(")
 }
 
 /// The names of a Cargo.toml's `[features]` table.
