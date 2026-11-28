@@ -1,6 +1,6 @@
 //! CSS nesting: `&`, nested rules and nested at-rules.
 
-use rf_markup::{MediaQuery, Stylesheet, parse_stylesheet, parse_stylesheet_partial};
+use rf_markup::{Media, MediaQuery, Stylesheet, parse_stylesheet, parse_stylesheet_partial};
 
 fn sheet(src: &str) -> Stylesheet {
     parse_stylesheet(src).unwrap_or_else(|e| panic!("unexpected errors: {e:#?}"))
@@ -65,7 +65,7 @@ fn nested_media_supports_and_layer() {
     let s = sheet(".a { color: red; @media (min-width: 600px) { color: blue; .b { x: 1 } } @supports (display: grid) { display: grid } @layer base { y: 2 } }");
     let r = rules(&s);
     assert_eq!(r, [".a (0, 1, 0) { color: red }", ".a (0, 1, 0) { color: blue }", ".a .b (0, 2, 0) { x: 1 }", ".a (0, 1, 0) { display: grid }", ".a (0, 1, 0) { y: 2 }"]);
-    assert_eq!(s.rules[1].media, Some(MediaQuery { min_width: Some(600.0), ..MediaQuery::default() }));
+    assert_eq!(s.rules[1].media, Some(Media::Query(MediaQuery { min_width: Some(600.0), ..MediaQuery::default() })));
     assert_eq!(s.rules[2].media, s.rules[1].media);
     assert!(s.rules[3].at.as_ref().unwrap().supports.is_some());
     assert_eq!(s.rules[4].at.as_ref().unwrap().layer.as_deref(), Some("base"));
@@ -75,7 +75,7 @@ fn nested_media_supports_and_layer() {
 #[test]
 fn media_inside_media() {
     let s = sheet("@media (min-width: 100px) { @media (max-width: 200px) { .a { x: 1 } } }");
-    assert_eq!(s.rules[0].media, Some(MediaQuery { min_width: Some(100.0), max_width: Some(200.0), ..MediaQuery::default() }));
+    assert_eq!(s.rules[0].media, Some(Media::Query(MediaQuery { min_width: Some(100.0), max_width: Some(200.0), ..MediaQuery::default() })));
 }
 
 #[test]
@@ -93,4 +93,15 @@ fn errors() {
     // `&` outside of a rule
     let (_, e) = parse_stylesheet_partial("& .a { x: 1 }");
     assert_eq!(e.len(), 1);
+}
+
+#[test]
+fn scope_rules() {
+    let s = sheet("@scope (.card) { padding: 4px; .title { x: 1 } :scope > .foot { y: 2 } }");
+    assert_eq!(rules(&s), [".card (0, 1, 0) { padding: 4px }", ".card .title (0, 2, 0) { x: 1 }", ".card > .foot (0, 2, 0) { y: 2 }"]);
+    let (s, e) = parse_stylesheet_partial("@scope (.card) to (.body) { .t { x: 1 } }");
+    assert_eq!(e.len(), 1, "the lower limit is reported");
+    assert_eq!(rules(&s), [".card .t (0, 2, 0) { x: 1 }"]);
+    let (_, e) = parse_stylesheet_partial("@scope { .t { x: 1 } }");
+    assert!(e[0].message.contains("@scope needs a selector"));
 }

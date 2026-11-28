@@ -223,6 +223,10 @@ pub enum TrackSize {
     MaxContent,
     /// `minmax(min, max)`. A `Fr` minimum or a nested `MinMax` counts as `Auto`.
     MinMax(Box<TrackSize>, Box<TrackSize>),
+    /// `fit-content(limit)` (`Px` or `Percent`): like `auto`, but the
+    /// track grows no wider than the limit (unless its content's minimum
+    /// needs more).
+    FitContent(Box<TrackSize>),
 }
 
 impl TrackSize {
@@ -242,6 +246,59 @@ pub enum GridLine {
     Line(i32),
     /// `span n` (n >= 1).
     Span(u32),
+    /// A named line (`grid-row-start: main`), the `nth` one with that name
+    /// (negative: counted from the end). The names are kept as hashes
+    /// ([`name_hash`]): `name`, and `name-start` and `name-end`, which
+    /// an area of `grid-template-areas` gives its edges. `main` as a start
+    /// line is the line `main-start` when there is one, else `main`.
+    Named { name: u32, start: u32, end: u32, nth: i16 },
+}
+
+/// The hash a line or area name is kept as (FNV-1a of the name).
+pub fn name_hash(name: &str) -> u32 {
+    name.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+}
+
+/// `repeat(auto-fill | auto-fit, tracks)` in a track list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AutoRepeat {
+    /// Where the repeated tracks go in the list (an index of `tracks`).
+    pub at: usize,
+    /// `auto-fit`: repeated tracks that no item is in are dropped.
+    pub fit: bool,
+    pub tracks: Vec<TrackSize>,
+}
+
+/// A track list as written: the tracks, the names of the lines
+/// (`[main-start] 1fr [main-end]`), and an automatic repeat.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrackList {
+    pub tracks: Vec<TrackSize>,
+    /// (name hash, line index from 0). Names inside an automatic repeat
+    /// are left out.
+    pub names: Vec<(u32, usize)>,
+    pub auto: Option<AutoRepeat>,
+}
+
+/// `grid-template-areas`: the named areas, as line indices from 0.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GridAreas {
+    pub rows: usize,
+    pub columns: usize,
+    /// (hashes of `name`, `name-start`, `name-end`; column lines
+    /// start..end; row lines start..end).
+    pub areas: Vec<([u32; 3], (usize, usize), (usize, usize))>,
+}
+
+/// The rarer parts of a grid container: line names, areas and automatic
+/// repeats ([`GridTemplate::extra`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GridExtra {
+    /// Line names per axis ([columns, rows]): (name hash, line index from 0).
+    pub names: [Vec<(u32, usize)>; 2],
+    pub areas: GridAreas,
+    /// `repeat(auto-fill | auto-fit, ...)` per axis.
+    pub auto: [Option<AutoRepeat>; 2],
 }
 
 /// `grid-column` / `grid-row`: start and end line of a grid item.
@@ -361,6 +418,8 @@ pub struct GridTemplate {
     pub auto_flow: GridAutoFlow,
     /// Default inline-axis alignment of the items in their areas.
     pub justify_items: AlignItems,
+    /// Line names, areas, automatic repeats (`None`: none of them).
+    pub extra: Option<Box<GridExtra>>,
 }
 
 impl GridTemplate {
@@ -371,7 +430,15 @@ impl GridTemplate {
         auto_rows: TrackSize::Auto,
         auto_flow: GridAutoFlow::Row,
         justify_items: AlignItems::Stretch,
+        extra: None,
     };
+}
+
+impl GridTemplate {
+    /// The rarer parts, to change them.
+    pub fn extra_mut(&mut self) -> &mut GridExtra {
+        self.extra.get_or_insert_default()
+    }
 }
 
 impl Default for GridTemplate {
@@ -669,7 +736,7 @@ pub fn compute_layout_sized<T: LayoutTree>(
     algo::compute_sized(tree, root, size, parent, fixed, cache)
 }
 
-pub use parse::{parse_placement, parse_track, parse_tracks};
+pub use parse::{parse_areas, parse_placement, parse_track, parse_track_list, parse_tracks};
 
 /// Most grid tracks per axis that line numbers, spans and `repeat()` can
 /// reach, so bad input cannot allocate huge grids.

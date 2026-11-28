@@ -298,3 +298,41 @@ fn escapes_in_names() {
     assert_eq!(one(r".\31 0").parts[0].classes, ["10"], "a class that starts with a digit");
     assert!(parse_selectors("a\\").is_err());
 }
+
+#[test]
+fn dir_lang_links_and_target() {
+    use rf_markup::matches;
+    let mut t = Tree::new();
+    let root = t.add(None, "box", None, "");
+    t.set_attr(root, "lang", "en-US");
+    let rtl = t.add(Some(root), "box", None, "");
+    t.set_attr(rtl, "dir", "rtl");
+    t.set_attr(rtl, "lang", "fr");
+    let inner = t.add(Some(rtl), "text", None, "");
+    let link = t.add(Some(root), "a", None, "");
+    t.set_attr(link, "href", "#x");
+    let plain = t.add(Some(root), "a", None, "");
+    let sel = |s: &str| parse_selectors(s).unwrap().remove(0);
+    assert!(matches(&sel(":dir(rtl)"), t.el(inner)) && !matches(&sel(":dir(rtl)"), t.el(link)));
+    assert!(matches(&sel(":dir(ltr)"), t.el(link)));
+    assert!(matches(&sel(":lang(en)"), t.el(link)) && matches(&sel(":lang(de, EN-us)"), t.el(link)));
+    assert!(matches(&sel(":lang(fr)"), t.el(inner)) && !matches(&sel(":lang(e)"), t.el(link)));
+    assert!(matches(&sel("a:link"), t.el(link)) && matches(&sel(":any-link"), t.el(link)) && !matches(&sel(":link"), t.el(plain)));
+    assert!(!matches(&sel(":visited"), t.el(link)));
+    t.nodes[plain].state = state::TARGET;
+    assert!(matches(&sel(":target"), t.el(plain)) && !matches(&sel(":target"), t.el(link)));
+    assert_eq!(sel("a:any-link:lang(en):dir(rtl)").to_string(), "a:any-link:lang(en):dir(rtl)");
+    assert!(parse_selectors(":dir(up)").is_err());
+}
+
+#[test]
+fn placeholder_selection_and_marker() {
+    let s = parse_stylesheet("input::placeholder { color: #888; font-style: italic } ::selection { background: #4a8cff80; color: white } li::marker { color: red }").unwrap();
+    let d = |i: usize| s.rules[i].declarations.iter().map(|d| format!("{}={}", d.name, d.value)).collect::<Vec<_>>().join(" ");
+    assert_eq!(s.rules[0].selectors[0].to_string(), "input");
+    assert_eq!(d(0), "placeholder-color=#888");
+    assert_eq!(d(1), "selection-background-color=#4a8cff80 selection-color=white");
+    assert_eq!(s.rules[2].selectors[0].to_string(), "li::marker");
+    let (_, e) = rf_markup::parse_stylesheet_partial("::placeholder { width: 10px } .a, .b::selection { color: red }");
+    assert_eq!(e.len(), 2, "{e:?}");
+}

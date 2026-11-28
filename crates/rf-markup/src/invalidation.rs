@@ -478,6 +478,8 @@ impl Sets {
                     }
                     PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::OnlyOfType => note(&mut self.structure.all),
                     PseudoClass::Empty => self.structure.parent.merge(&inv),
+                    // (an attribute above: the engine restyles the subtree of a node whose dir, lang or href changes)
+                    PseudoClass::Dir(_) | PseudoClass::Lang(_) | PseudoClass::AnyLink | PseudoClass::Visited | PseudoClass::Target => {}
                     PseudoClass::Nth(nth) => {
                         note(&mut self.structure.all);
                         if let Some(of) = &nth.of {

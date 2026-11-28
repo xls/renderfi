@@ -442,11 +442,13 @@ pub struct TextStyle {
     /// (`tnum`) when it has them, else the digits 0 to 9 all take the width
     /// of the widest one.
     pub tabular: bool,
+    /// Extra pixels after every space (CSS `word-spacing`).
+    pub word_spacing: f32,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
-        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false }
+        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000, rise: 0.0, tabular: false, word_spacing: 0.0 }
     }
 }
 
@@ -467,6 +469,9 @@ pub enum TextAlign {
     End,
     Left,
     Right,
+    /// Lines that wrapped fill the width: the room left is shared by the
+    /// spaces. The last line of a paragraph starts at the start side.
+    Justify,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -495,6 +500,9 @@ pub struct LayoutOptions {
     /// Spaces at the end of a line take room and go to the next line
     /// instead of hanging out (CSS `white-space: break-spaces`).
     pub break_spaces: bool,
+    /// A soft hyphen (U+00AD) is no place to break (CSS `hyphens: none`).
+    /// By default a line may break there, and then shows a hyphen.
+    pub no_hyphens: bool,
 }
 
 /// CSS `word-break`.
@@ -776,6 +784,36 @@ impl TextLayout {
         Some(out)
     }
 
+    /// This layout cut to its first `lines` lines, the last of them ending
+    /// with "…" (CSS `line-clamp`). `None` when it has no more lines, or
+    /// right-to-left parts or boxes: then nothing is cut. `width`: the
+    /// width the "…" must fit in.
+    pub fn clamped(&self, fonts: &FontCollection, lines: usize, width: f32) -> Option<TextLayout> {
+        if lines == 0 || self.lines.len() <= lines || !self.runs.is_empty() || !self.inlines.is_empty() {
+            return None;
+        }
+        let last = self.lines[lines - 1];
+        // the last line alone, with a terminator, then cut with "…"
+        let mut one = TextLayout { glyphs: self.glyphs[last.glyph_start..last.glyph_end].to_vec(), lines: vec![last], height: last.height, text_len: self.text_len, ..TextLayout::default() };
+        let prev = *self.glyphs.get(last.glyph_end.checked_sub(1)?)?;
+        let (font, space) = fonts.glyph_for(' ', prev.font.face());
+        one.glyphs.push(PositionedGlyph { font, glyph: space, x: last.x + last.width, ..prev });
+        one.lines[0].glyph_start = 0;
+        one.lines[0].glyph_end = one.glyphs.len();
+        // (a line that fits still gets its "…": the text goes on)
+        let cut = one.ellipsize(fonts, (width - 0.01).min(last.width - 0.02).max(0.0)).or_else(|| one.ellipsize(fonts, width))?;
+        let mut out = TextLayout { glyphs: self.glyphs[..last.glyph_start].to_vec(), lines: self.lines[..lines].to_vec(), text_len: self.text_len, ..TextLayout::default() };
+        let start = out.glyphs.len();
+        out.glyphs.extend_from_slice(&cut.glyphs);
+        let l = &mut out.lines[lines - 1];
+        l.glyph_start = start;
+        l.glyph_end = out.glyphs.len();
+        l.width = cut.lines[0].width;
+        out.width = out.lines.iter().fold(0.0f32, |w, l| w.max(l.width));
+        out.height = last.top + last.height - self.lines[0].top;
+        Some(out)
+    }
+
     /// Byte offset of the caret position closest to (x, y).
     ///
     /// The line is chosen by `y` (clamped to the first/last line), then the caret
@@ -840,6 +878,11 @@ pub fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOptions) -
 /// [`TextLayout::inlines`]. Carets and hit testing do not see the boxes.
 pub fn layout_inline(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBox], options: &LayoutOptions) -> TextLayout {
     layout::layout(fonts, spans, inlines, options, &Features::default())
+}
+
+/// [`layout_inline`] with a choice of OpenType features.
+pub fn layout_inline_features(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBox], options: &LayoutOptions, features: &Features) -> TextLayout {
+    layout::layout(fonts, spans, inlines, options, features)
 }
 
 /// Like [`layout`], with a choice of OpenType features.

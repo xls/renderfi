@@ -4,7 +4,7 @@
 
 use crate::cursor::{Cursor, MAX_DIAGNOSTICS, diag};
 use crate::selector::parse_selector_list;
-use crate::{DeclSpan, Declaration, Diagnostic, MaterialQuery, MediaQuery, Mode, Pos, Rule, RuleSpan, Selector, SheetSpans, Span, Stylesheet};
+use crate::{DeclSpan, Declaration, Diagnostic, MediaQuery, Pos, Rule, RuleSpan, Selector, SheetSpans, Span, Stylesheet};
 
 /// Parse a whole stylesheet. `base` is the position of the first char of
 /// `src`. `spans`: keep byte spans; the number is the byte offset of `src`
@@ -30,7 +30,7 @@ pub(crate) fn parse_declarations_at(src: &str, base: Pos) -> (Vec<Declaration>, 
 /// The blocks around the rules being parsed.
 #[derive(Clone, Default)]
 struct Scope {
-    media: Option<MediaQuery>,
+    media: Option<crate::Media>,
     at: Option<std::sync::Arc<crate::AtRules>>,
 }
 
@@ -39,7 +39,7 @@ impl Scope {
     fn with(&self, change: impl FnOnce(&mut crate::AtRules)) -> Scope {
         let mut at = self.at.as_deref().cloned().unwrap_or_default();
         change(&mut at);
-        Scope { media: self.media, at: Some(std::sync::Arc::new(at)) }
+        Scope { media: self.media.clone(), at: Some(std::sync::Arc::new(at)) }
     }
 }
 
@@ -259,10 +259,17 @@ impl<'a> CssParser<'a> {
             None => parse_selector_list(prelude, pos),
             Some(parent) => nested_selectors(parent, prelude, pos),
         };
+        let selectors = selectors.and_then(|s| element_pseudo(s, pos));
         match selectors {
-            Ok(selectors) => {
+            Ok((selectors, pseudo)) => {
                 let selectors_span = self.span(start, start + prelude.trim_end().len());
+                let first = out.len();
                 self.rule_body(scope, &selectors, Some((start, selectors_span)), pos, open, out);
+                if let Some(pseudo) = pseudo {
+                    for r in &mut out[first..] {
+                        rename_for(pseudo, &mut r.declarations, &mut |p, m| self.diags.push(diag(p, m)));
+                    }
+                }
             }
             Err(d) => {
                 let msg = format!("{}; the rule was skipped", d.message);
@@ -353,7 +360,7 @@ impl<'a> CssParser<'a> {
             spans.rules.resize(out.len(), RuleSpan { first_decl: first_decl as u32, ..RuleSpan::default() });
             spans.rules.push(RuleSpan { rule: block, selectors: Span::default(), block, first_decl: first_decl as u32 });
         }
-        out.push(Rule { selectors: selectors.to_vec(), declarations, media: scope.media, pos, at: scope.at.clone() });
+        out.push(Rule { selectors: selectors.to_vec(), declarations, media: scope.media.clone(), pos, at: scope.at.clone() });
         out.len() - 1
     }
 
@@ -453,7 +460,35 @@ impl<'a> CssParser<'a> {
                     }
                 }
             }
-            ("supports" | "container" | "property", None) => self.error(pos, format!("@{name} needs a '{{ ... }}' block")),
+            ("scope", Some(open)) => {
+                // @scope (start) [to (end)] { rules }: the rules as if nested in `start`
+                let p = prelude.trim();
+                let (start, end) = match p.find(") to") {
+                    Some(at) => (&p[..=at], Some(p[at + 4..].trim())),
+                    None => (p, None),
+                };
+                let inner = start.trim().strip_prefix('(').and_then(|s| s.strip_suffix(')'));
+                let parsed = match inner {
+                    Some(sel) => match parent {
+                        Some(outer) => nested_selectors(outer, sel, pos),
+                        None => parse_selector_list(sel, pos),
+                    },
+                    None => Err(diag(pos, "@scope needs a selector in parentheses: @scope (.card) { ... }; @scope without one is not supported")),
+                };
+                match parsed {
+                    Ok(root) => {
+                        if end.is_some() {
+                            self.error(pos, "the lower limit of @scope ('to (...)') is not supported; the rules hold in the whole subtree of the scope");
+                        }
+                        self.group_block(scope, Some(&root), pos, open, out);
+                    }
+                    Err(d) => {
+                        self.error(d.pos, format!("{}; the @scope block was skipped", d.message));
+                        self.skip_block(open);
+                    }
+                }
+            }
+            ("supports" | "container" | "property" | "scope", None) => self.error(pos, format!("@{name} needs a '{{ ... }}' block")),
             _ => return false,
         }
         true
@@ -518,7 +553,7 @@ impl<'a> CssParser<'a> {
                 "page" => "; there is no printing: leave it out",
                 _ => "",
             };
-            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face{hint}"));
+            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope{hint}"));
             if has_block {
                 self.skip_block(open);
             }
@@ -528,13 +563,15 @@ impl<'a> CssParser<'a> {
             self.error(pos, "@media needs a '{ ... }' block of rules");
             return;
         }
-        match parse_media(prelude, prelude_pos) {
+        match crate::media::parse_media_list(prelude, prelude_pos) {
             // @media inside @media: both must hold
-            Ok(mq) => match scope.media.map_or(Some(mq), |outer| outer.and(&mq)) {
-                Some(media) => self.group_block(&Scope { media: Some(media), at: scope.at.clone() }, parent, pos, open, out),
-                // (two conditions that never hold together)
-                None => self.skip_block(open),
-            },
+            Ok(mq) => {
+                let media = match scope.media.clone() {
+                    Some(outer) => outer.and(mq),
+                    None => mq,
+                };
+                self.group_block(&Scope { media: Some(media), at: scope.at.clone() }, parent, pos, open, out)
+            }
             Err(d) => {
                 let msg = format!("{}; the @media block was skipped", d.message);
                 self.error(d.pos, msg);
@@ -714,6 +751,50 @@ impl<'a> CssParser<'a> {
     }
 }
 
+/// `::placeholder` and `::selection` rules become rules for the element
+/// itself (their declarations get other names, see [`rename_for`]). All
+/// selectors of the list must be of the same kind.
+fn element_pseudo(mut selectors: Vec<Selector>, pos: Pos) -> Result<(Vec<Selector>, Option<crate::Generated>), Diagnostic> {
+    use crate::Generated;
+    let kind = |s: &Selector| s.parts.last().and_then(|c| c.generated).filter(|g| matches!(g, Generated::Placeholder | Generated::Selection));
+    let first = selectors.first().and_then(kind);
+    if selectors.iter().any(|s| kind(s) != first) {
+        return Err(diag(pos, "::placeholder and ::selection cannot share a selector list with other selectors; write a rule of their own"));
+    }
+    if first.is_some() {
+        for s in &mut selectors {
+            if let Some(c) = s.parts.last_mut() {
+                c.generated = None;
+            }
+        }
+    }
+    Ok((selectors, first))
+}
+
+/// The declarations of a `::placeholder` or `::selection` rule as the
+/// element's own: `color` is `placeholder-color` or `selection-color`,
+/// `background-color` (and `background`) is `selection-background-color`.
+/// Other properties are left out with a warning.
+fn rename_for(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn: &mut dyn FnMut(Pos, String)) {
+    let placeholder = pseudo == crate::Generated::Placeholder;
+    decls.retain_mut(|d| {
+        let to = match (d.name.as_str(), placeholder) {
+            ("color", true) => "placeholder-color",
+            ("color", false) => "selection-color",
+            ("background-color", false) => "selection-background-color",
+            // (the longhands of `background`: only its color counts)
+            ("background-image" | "background-size" | "background-position" | "background-repeat" | "background-gradient-to" | "background-origin" | "background-clip", false) => return false,
+            ("opacity" | "font-style" | "font-weight", true) => return false,
+            (n, _) => {
+                warn(d.pos, format!("'{n}' does nothing in a {} rule; it takes color{}", if placeholder { "::placeholder" } else { "::selection" }, if placeholder { "" } else { " and background-color" }));
+                return false;
+            }
+        };
+        d.name = to.to_string();
+        true
+    });
+}
+
 /// The selectors of a nested rule (CSS nesting): `prelude` with `&` for
 /// the selectors of the rule around it, `parent`. A selector without `&`
 /// gets one in front (`.b` is `& .b`, `> .b` is `& > .b`).
@@ -730,6 +811,8 @@ pub(crate) fn nested_selectors(parent: &[Selector], prelude: &str, pos: Pos) -> 
     let one_compound = parent.len() == 1 && parent[0].parts.len() == 1;
     let mut out = Vec::new();
     for item in split_top_level(prelude, ',') {
+        // (`:scope` in @scope is the scope's root: the same as `&`)
+        let item = item.replace(":scope", "&");
         let item = item.trim();
         if item.is_empty() {
             return Err(diag(pos, "expected a selector, found nothing"));
@@ -869,190 +952,6 @@ fn top_level_rfind_bang(v: &str) -> Option<usize> {
     last
 }
 
-/// Parse an `@media` prelude: `[screen|all and] (feature: Npx) [and (...)]*`.
-pub(crate) fn parse_media(src: &str, base: Pos) -> Result<MediaQuery, Diagnostic> {
-    const SUPPORTED: &str =
-        "supported: (min-width: Npx), (max-width: Npx), (min-height: Npx), (max-height: Npx), (renderfi-mode: release|debug|editor), (prefers-reduced-motion: reduce|no-preference), (window-material: none|blur|mica|acrylic|vibrancy|any) joined with 'and'";
-    let mut c = Cursor::new(src, base);
-    let mut mq = MediaQuery::default();
-    let mut had_type = false;
-    let mut any = false;
-    loop {
-        c.skip_ws();
-        let pos = c.pos();
-        match c.peek() {
-            None if any || had_type => return Ok(mq),
-            None => return Err(diag(base, format!("@media needs a condition; {SUPPORTED}"))),
-            Some(',') => {
-                return Err(diag(
-                    pos,
-                    "comma-separated media queries are not supported; write one @media block per query",
-                ));
-            }
-            Some('(') => {
-                c.bump();
-                c.skip_ws();
-                let name_start = c.i;
-                while c.peek().is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '-') {
-                    c.bump();
-                }
-                let name = c.src[name_start..c.i].to_ascii_lowercase();
-                c.skip_ws();
-                // the range form: (width > 400px), (height <= 90px)
-                if matches!(name.as_str(), "width" | "height" | "inline-size" | "block-size") {
-                    range_feature(&mut c, &name, &mut mq, pos)?;
-                    any = true;
-                    c.skip_ws();
-                    if !c.eof() && !c.starts_with_ci("and") && c.peek() != Some(',') {
-                        return Err(diag(c.pos(), format!("expected 'and' between media conditions; {SUPPORTED}")));
-                    }
-                    continue;
-                }
-                let is_mode = name == "renderfi-mode";
-                let is_material = name == "window-material";
-                let is_motion = name == "prefers-reduced-motion";
-                let mut unused = None;
-                let slot = match name.as_str() {
-                    "min-width" => &mut mq.min_width,
-                    "max-width" => &mut mq.max_width,
-                    "min-height" => &mut mq.min_height,
-                    "max-height" => &mut mq.max_height,
-                    _ if is_mode || is_material || is_motion => &mut unused,
-                    _ => return Err(diag(pos, format!("unsupported media feature '({name})'; {SUPPORTED}"))),
-                };
-                if c.peek() != Some(':') {
-                    return Err(diag(c.pos(), format!("expected ':' after '{name}'")));
-                }
-                c.bump();
-                c.skip_ws();
-                let vpos = c.pos();
-                let v_start = c.i;
-                while c.peek().is_some_and(|ch| ch != ')') {
-                    c.bump();
-                }
-                let v = c.src[v_start..c.i].trim();
-                if c.peek() != Some(')') {
-                    return Err(diag(pos, "unclosed '(' in @media; add ')'"));
-                }
-                c.bump();
-                if is_mode {
-                    // how the app runs (`Mode`): release, debug or editor
-                    let mode = Mode::parse(v).ok_or_else(|| diag(vpos, format!("'{v}' is not a mode; write release, debug or editor")))?;
-                    if mq.mode.is_some_and(|m| m != mode) {
-                        return Err(diag(vpos, "two different modes in one @media never hold together"));
-                    }
-                    mq.mode = Some(mode);
-                } else if is_material {
-                    // what the OS draws behind the window (`Material`)
-                    let material = MaterialQuery::parse(v).ok_or_else(|| diag(vpos, format!("'{v}' is not a window material; write none, blur, mica, acrylic, vibrancy or any")))?;
-                    if mq.material.is_some_and(|m| m != material) {
-                        return Err(diag(vpos, "two different window materials in one @media never hold together"));
-                    }
-                    mq.material = Some(material);
-                } else if is_motion {
-                    // the user's "reduce motion" setting (`MediaEnv::reduced_motion`)
-                    let reduce = match v.to_ascii_lowercase().as_str() {
-                        "reduce" => true,
-                        "no-preference" => false,
-                        _ => return Err(diag(vpos, format!("'{v}' is not a value of prefers-reduced-motion; write reduce or no-preference"))),
-                    };
-                    if mq.reduced_motion.is_some_and(|r| r != reduce) {
-                        return Err(diag(vpos, "reduce and no-preference in one @media never hold together"));
-                    }
-                    mq.reduced_motion = Some(reduce);
-                } else {
-                    let px = parse_px(v).ok_or_else(|| diag(vpos, format!("'{v}' is not a valid length for '{name}'; write a number with 'px' (e.g. 600px)")))?;
-                    // Several bounds of the same kind: keep the tightest one.
-                    let is_min = name.starts_with("min");
-                    *slot = Some(match *slot {
-                        Some(old) if is_min => old.max(px),
-                        Some(old) => old.min(px),
-                        None => px,
-                    });
-                }
-                any = true;
-            }
-            Some(_) => {
-                let word_start = c.i;
-                while c.peek().is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '-') {
-                    c.bump();
-                }
-                let word = c.src[word_start..c.i].to_ascii_lowercase();
-                match word.as_str() {
-                    "and" if any || had_type => {
-                        had_type = false;
-                        c.skip_ws();
-                        if c.peek() != Some('(') {
-                            return Err(diag(c.pos(), "expected '(' after 'and'"));
-                        }
-                        continue;
-                    }
-                    "screen" | "all" if !any && !had_type => {
-                        had_type = true;
-                        continue;
-                    }
-                    "" => {
-                        let ch = c.peek().unwrap_or(' ');
-                        return Err(diag(pos, format!("unexpected '{ch}' in @media; {SUPPORTED}")));
-                    }
-                    "not" | "or" => return Err(diag(pos, format!("'{word}' is not supported in @media; {SUPPORTED}"))),
-                    _ => return Err(diag(pos, format!("unsupported media type or keyword '{word}'; {SUPPORTED}"))),
-                }
-            }
-        }
-        // After a feature: only 'and' or the end may follow.
-        c.skip_ws();
-        if !c.eof() && !c.starts_with_ci("and") && c.peek() != Some(',') {
-            return Err(diag(c.pos(), format!("expected 'and' between media conditions; {SUPPORTED}")));
-        }
-    }
-}
-
-/// `(width > 400px)` and its relatives, after the name: the operator, the
-/// length and the `)`.
-fn range_feature(c: &mut Cursor, name: &str, mq: &mut MediaQuery, pos: Pos) -> Result<(), Diagnostic> {
-    let op_start = c.i;
-    while c.peek().is_some_and(|ch| matches!(ch, '<' | '>' | '=' | ':')) {
-        c.bump();
-    }
-    let op = &c.src[op_start..c.i];
-    let v_start = c.i;
-    while c.peek().is_some_and(|ch| ch != ')') {
-        c.bump();
-    }
-    let v = c.src[v_start..c.i].trim();
-    if c.peek() != Some(')') {
-        return Err(diag(pos, "unclosed '(' in the condition; add ')'"));
-    }
-    c.bump();
-    let px = parse_px(v).ok_or_else(|| diag(pos, format!("'{v}' is not a valid length for '{name}'; write a number with 'px' (e.g. 600px)")))?;
-    let (min, max) = if matches!(name, "width" | "inline-size") { (&mut mq.min_width, &mut mq.max_width) } else { (&mut mq.min_height, &mut mq.max_height) };
-    let (low, high) = match op {
-        ">=" => (Some(px), None),
-        ">" => (Some(px.next_up()), None),
-        "<=" => (None, Some(px)),
-        "<" => (None, Some(px.next_down())),
-        "=" | ":" => (Some(px), Some(px)),
-        _ => return Err(diag(pos, format!("expected <, <=, >, >= or = after '{name}', found '{op}'"))),
-    };
-    if let Some(l) = low {
-        *min = Some(min.map_or(l, |old| old.max(l)));
-    }
-    if let Some(h) = high {
-        *max = Some(max.map_or(h, |old| old.min(h)));
-    }
-    Ok(())
-}
-
-fn parse_px(v: &str) -> Option<f32> {
-    let num = match v.strip_suffix("px").or_else(|| v.strip_suffix("PX")) {
-        Some(n) => n,
-        None if v.parse::<f32>().ok() == Some(0.0) => v,
-        None => return None,
-    };
-    num.parse::<f32>().ok().filter(|n| n.is_finite())
-}
-
 impl MediaQuery {
     /// True when a viewport of `(width, height)` px satisfies every bound.
     /// Bounds are inclusive, like CSS (`min-width: 600px` matches 600).
@@ -1062,6 +961,13 @@ impl MediaQuery {
             && self.max_width.is_none_or(|m| w <= m)
             && self.min_height.is_none_or(|m| h >= m)
             && self.max_height.is_none_or(|m| h <= m)
+            && self.orientation.is_none_or(|landscape| landscape == (w > h))
+            && (self.min_aspect.is_none() && self.max_aspect.is_none() || self.aspect_fits(w, h))
+    }
+
+    fn aspect_fits(&self, w: f32, h: f32) -> bool {
+        let r = if h > 0.0 { w / h } else { f32::INFINITY };
+        self.min_aspect.is_none_or(|m| r >= m) && self.max_aspect.is_none_or(|m| r <= m)
     }
 
     /// The query that holds when both hold (`@media` inside `@media`), or
@@ -1087,6 +993,13 @@ impl MediaQuery {
             mode: same(self.mode, other.mode).ok()?,
             material: same(self.material, other.material).ok()?,
             reduced_motion: same(self.reduced_motion, other.reduced_motion).ok()?,
+            orientation: same(self.orientation, other.orientation).ok()?,
+            min_aspect: tight(self.min_aspect, other.min_aspect, f32::max),
+            max_aspect: tight(self.max_aspect, other.max_aspect, f32::min),
+            color_scheme: same(self.color_scheme, other.color_scheme).ok()?,
+            contrast: same(self.contrast, other.contrast).ok()?,
+            hover: same(self.hover, other.hover).ok()?,
+            pointer: same(self.pointer, other.pointer).ok()?,
         })
     }
 }

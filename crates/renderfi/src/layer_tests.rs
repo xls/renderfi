@@ -367,11 +367,11 @@ fn masks_and_shapes_cut_the_picture() {
 
 #[test]
 fn wrong_effect_values_warn_and_count_as_not_set() {
-    let mut ui = ui_with(".panel { filter: blur(4px) glow(2); clip-path: star(5); mask-image: conic-gradient(red, blue) }", PANEL);
+    let mut ui = ui_with(".panel { filter: blur(4px) glow(2); clip-path: star(5); mask-image: sweep-gradient(red, blue) }", PANEL);
     let panel = ui.find("panel").unwrap();
     assert!(ui.layout(panel).unwrap().style.paint.effects.is_none());
     let w = ui.take_warnings().join("\n");
     assert!(w.contains("filter: 'glow' is not one of blur"), "{w}");
     assert!(w.contains("clip-path: 'star(5)' is not none, inset(...)"), "{w}");
-    assert!(w.contains("mask-image: 'conic-gradient(red, blue)' is not none"), "{w}");
+    assert!(w.contains("mask-image: 'sweep-gradient(red, blue)' is not none"), "{w}");
 }

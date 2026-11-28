@@ -205,6 +205,11 @@ RF_MODE_RELEASE = 0
 RF_MODE_DEBUG = 1
 RF_MODE_EDITOR = 2
 
+RfColorScheme = ctypes.c_int32
+RF_COLOR_SCHEME_SYSTEM = 0
+RF_COLOR_SCHEME_LIGHT = 1
+RF_COLOR_SCHEME_DARK = 2
+
 RfPropertyFlags = ctypes.c_uint32
 RF_PROPERTY_LAYOUT_BIT = 1
 RF_PROPERTY_PAINT_BIT = 2
@@ -1386,6 +1391,7 @@ _SIGNATURES = {
     "rfSetDebugOverlay": (RfResult, [RfContext, RfBool32]),
     "rfGetMode": (RfResult, [RfContext, ctypes.POINTER(RfMode)]),
     "rfSetMode": (RfResult, [RfContext, RfMode]),
+    "rfSetColorScheme": (RfResult, [RfContext, RfColorScheme]),
     "rfSetSubpixelOrder": (RfResult, [RfContext, RfSubpixelOrder]),
     "rfSetTextContrast": (RfResult, [RfContext, ctypes.c_float]),
     "rfSetClipboardKeys": (RfResult, [RfContext, RfBool32]),

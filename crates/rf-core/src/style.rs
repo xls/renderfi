@@ -23,6 +23,8 @@ pub enum TextAlign {
     End,
     Left,
     Right,
+    /// Lines that wrap fill the width.
+    Justify,
 }
 
 /// `unicode-bidi`: how the text of a text node is ordered.
@@ -773,8 +775,8 @@ impl PaintStyle {
     /// is put on screen (`opacity`, `transform`, `filter`,
     /// `backdrop-filter`, `mix-blend-mode`, `will-change`).
     pub fn same_content(&self, other: &PaintStyle) -> bool {
-        fn shape(p: &PaintStyle) -> (Option<&MaskImage>, Option<&ClipPath>) {
-            p.effects.as_ref().map_or((None, None), |e| (e.mask.as_ref(), e.clip_path.as_ref()))
+        fn shape(p: &PaintStyle) -> (Option<&MaskImage>, Option<crate::effects::MaskPlace>, Option<&ClipPath>) {
+            p.effects.as_ref().map_or((None, None, None), |e| (e.mask.as_ref(), Some(e.mask_place), e.clip_path.as_ref()))
         }
         self.background == other.background
             && self.gradient_to == other.gradient_to
@@ -816,8 +818,14 @@ impl PaintStyle {
     /// left, each (across, down). A corner without a radius of its own has
     /// `border-radius`.
     pub fn radii(&self) -> [[f32; 2]; 4] {
+        self.radii_in(0.0, 0.0)
+    }
+
+    /// [`PaintStyle::radii`] of a border box of `width` and `height`:
+    /// a percentage is of the width across and of the height down.
+    pub fn radii_in(&self, width: f32, height: f32) -> [[f32; 2]; 4] {
         let all = [self.border_radius; 2];
-        self.deco.as_ref().map_or([all; 4], |d| d.corners.map(|c| c.unwrap_or(all)))
+        self.deco.as_ref().map_or([all; 4], |d| d.corners.map(|c| c.map_or(all, |[a, b]| [a.resolve(width), b.resolve(height)])))
     }
 
     /// The sides of the border as they are drawn: top, right, bottom,
@@ -1084,6 +1092,27 @@ pub struct TextRare {
     pub variations: u16,
     /// `font-feature-settings`: a number for [`tag_settings`]; 0: normal.
     pub features: u16,
+    /// `word-spacing` in px.
+    pub word_spacing: f32,
+    /// `line-clamp`: most lines shown; 0: all. Not inherited.
+    pub line_clamp: u16,
+    /// `placeholder-color`, `selection-color`, `selection-background-color`
+    /// (alpha 0: not set).
+    pub placeholder_color: u32,
+    pub selection_color: u32,
+    pub selection_background: u32,
+    /// The `TextRare::NO_*` and `BALANCE` bits (`hyphens`, `text-wrap`,
+    /// `font-variant-ligatures`).
+    pub flags: u8,
+}
+
+impl TextRare {
+    /// `hyphens: none`.
+    pub const NO_HYPHENS: u8 = 1;
+    /// `text-wrap: balance`.
+    pub const BALANCE: u8 = 2;
+    /// `font-variant-ligatures: none` (or `no-common-ligatures`).
+    pub const NO_LIGATURES: u8 = 4;
 }
 
 /// Every different list of `font-variation-settings` and
@@ -1224,6 +1253,19 @@ impl TextStyle {
         table.get(self.rare as usize - 1).copied().unwrap_or_default()
     }
 
+    /// `font-variation-settings` of the style.
+    pub fn variations(&self) -> TagSettings {
+        if self.rare == 0 { Vec::new() } else { tag_settings(self.rare().variations) }
+    }
+
+    /// Set `font-variation-settings` (an animation does).
+    pub fn set_variations(&mut self, list: TagSettings) {
+        let n = tag_list_number(list);
+        if n != 0 || self.rare != 0 {
+            self.set_rare(|r| r.variations = n);
+        }
+    }
+
     /// Change the rare values. (More than 65535 different sets: the new
     /// one is dropped.)
     fn set_rare(&mut self, change: impl FnOnce(&mut TextRare)) {
@@ -1279,6 +1321,10 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
     cs.text.bidi = UnicodeBidi::Normal;
     cs.text.bits &= !TextStyle::ELLIPSIS;
     cs.text.rise = 0.0;
+    // (line-clamp is not inherited)
+    if cs.text.rare != 0 && cs.text.rare().line_clamp != 0 {
+        cs.text.set_rare(|r| r.line_clamp = 0);
+    }
     // A type that overrides an inherited property's default (like `b` for
     // font-weight) uses that default instead of the parent's value, the way a
     // browser's built-in stylesheet does.
@@ -1290,6 +1336,7 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
     // `currentColor` in the other values read them.
     let is_root = env.rem.is_nan();
     let mut local = LenEnv::new(parent_text.font_size, if is_root { TextStyle::ROOT.font_size } else { env.rem }, env.viewport);
+    local.container = env.container;
     // (a value of `Null` in the sheet is CSS `inherit` for a text property)
     for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR)) {
         match value {
@@ -1362,6 +1409,8 @@ fn is_deco(name: Atom) -> bool {
             | a::BACKGROUND_SIZE
             | a::BACKGROUND_POSITION
             | a::BACKGROUND_REPEAT
+            | a::BACKGROUND_CLIP
+            | a::BACKGROUND_ORIGIN
             | a::BOX_SHADOW
             | a::BORDER_STYLE
             | a::BORDER_TOP_WIDTH
@@ -1389,7 +1438,7 @@ fn is_deco(name: Atom) -> bool {
 
 /// The effect properties (see `effects.rs`).
 fn is_effect(name: Atom) -> bool {
-    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE)
+    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::MASK_SIZE | a::MASK_POSITION | a::MASK_REPEAT | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE)
 }
 
 impl StyleBase {
@@ -1404,7 +1453,9 @@ impl StyleBase {
             match p.name {
                 name if is_effect(name) && declared => own.push(name),
                 a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY
-                | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC | a::FONT_VARIATION_SETTINGS | a::FONT_FEATURE_SETTINGS => {
+                | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC | a::FONT_VARIATION_SETTINGS | a::FONT_FEATURE_SETTINGS
+                | a::WORD_SPACING | a::LINE_CLAMP | a::HYPHENS | a::TEXT_WRAP | a::FONT_VARIANT_LIGATURES
+                | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -1447,6 +1498,8 @@ struct Late<'v> {
     deco: Option<Vec<(Atom, &'v Value)>>,
     /// `text-shadow`, when the node or the sheet sets it.
     text_shadow: Option<&'v Value>,
+    /// `border-radius` as a percentage (of each side of the box).
+    radius: Option<crate::effects::Len>,
     /// See `StyleBase::own`.
     own: &'v [Atom],
     /// `overflow-x` and `overflow-y`, where set after `overflow`.
@@ -1468,12 +1521,13 @@ struct Late<'v> {
 struct Logical {
     margin: (Option<L::Dimension>, Option<L::Dimension>),
     padding: (Option<L::Dimension>, Option<L::Dimension>),
+    inset: (Option<L::Dimension>, Option<L::Dimension>),
 }
 
 impl Logical {
     /// Put the values on the sides they mean in a style with direction `rtl`.
     fn apply(&self, s: &mut L::Style) {
-        for (edges, (start, end)) in [(&mut s.margin, self.margin), (&mut s.padding, self.padding)] {
+        for (edges, (start, end)) in [(&mut s.margin, self.margin), (&mut s.padding, self.padding), (&mut s.inset, self.inset)] {
             let (left, right) = if s.rtl { (end, start) } else { (start, end) };
             if let Some(d) = left {
                 edges.left = d;
@@ -1583,7 +1637,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::COLUMN_RULE_WIDTH => late.rule.0 = num(value, env),
         a::COLUMN_RULE_STYLE => late.rule.1 = !matches!(atom(v()), a::NONE | a::HIDDEN),
         a::COLUMN_RULE_COLOR => late.rule.2 = Some(color(value, current)),
-        a::MARGIN_INLINE_START | a::MARGIN_INLINE_END | a::PADDING_INLINE_START | a::PADDING_INLINE_END => {
+        a::MARGIN_INLINE_START | a::MARGIN_INLINE_END | a::PADDING_INLINE_START | a::PADDING_INLINE_END | a::INSET_INLINE_START | a::INSET_INLINE_END => {
             // (auto: not set; a later value that is auto takes an earlier one back)
             let d = Some(len(value, env)).filter(|d| *d != L::Dimension::Auto);
             if d.is_some() || late.logical.is_some() {
@@ -1592,7 +1646,9 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                     a::MARGIN_INLINE_START => l.margin.0 = d,
                     a::MARGIN_INLINE_END => l.margin.1 = d,
                     a::PADDING_INLINE_START => l.padding.0 = d,
-                    _ => l.padding.1 = d,
+                    a::PADDING_INLINE_END => l.padding.1 = d,
+                    a::INSET_INLINE_START => l.inset.0 = d,
+                    _ => l.inset.1 = d,
                 }
             }
         }
@@ -1650,8 +1706,29 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         // grid: track lists and placements are CSS strings parsed by rf-layout
         // (an invalid value falls back to the default, like an invalid CSS
         // declaration). `finish` drops them from boxes that are no grid.
-        a::GRID_TEMPLATE_COLUMNS => s.grid_mut().columns = L::parse_tracks(text()).unwrap_or_default(),
-        a::GRID_TEMPLATE_ROWS => s.grid_mut().rows = L::parse_tracks(text()).unwrap_or_default(),
+        a::GRID_TEMPLATE_COLUMNS | a::GRID_TEMPLATE_ROWS => {
+            let k = (name == a::GRID_TEMPLATE_ROWS) as usize;
+            let list = L::parse_track_list(text()).unwrap_or_else(|e| {
+                late.space_warnings.push(format!("{}: {e}", if k == 0 { "grid-template-columns" } else { "grid-template-rows" }));
+                L::TrackList::default()
+            });
+            let g = s.grid_mut();
+            if k == 0 { g.columns = list.tracks } else { g.rows = list.tracks }
+            if !list.names.is_empty() || list.auto.is_some() || g.extra.is_some() {
+                let e = g.extra_mut();
+                e.names[k] = list.names;
+                e.auto[k] = list.auto;
+            }
+        }
+        a::GRID_TEMPLATE_AREAS => match L::parse_areas(text()) {
+            Ok(areas) => {
+                let g = s.grid_mut();
+                if !areas.areas.is_empty() || g.extra.is_some() {
+                    g.extra_mut().areas = areas;
+                }
+            }
+            Err(e) => late.space_warnings.push(e),
+        },
         a::GRID_AUTO_COLUMNS => s.grid_mut().auto_columns = L::parse_track(text()).unwrap_or_default(),
         a::GRID_AUTO_ROWS => s.grid_mut().auto_rows = L::parse_track(text()).unwrap_or_default(),
         a::GRID_AUTO_FLOW => {
@@ -1664,8 +1741,13 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         }
         a::JUSTIFY_ITEMS => s.grid_mut().justify_items = items(atom(v())),
         // placement is kept on every node: its parent may be a grid
-        a::GRID_COLUMN => s.grid_column = L::parse_placement(text()).unwrap_or(L::GridPlacement::AUTO),
-        a::GRID_ROW => s.grid_row = L::parse_placement(text()).unwrap_or(L::GridPlacement::AUTO),
+        a::GRID_COLUMN | a::GRID_ROW => {
+            let p = L::parse_placement(text()).unwrap_or_else(|e| {
+                late.space_warnings.push(format!("{}: {e}", if name == a::GRID_COLUMN { "grid-column" } else { "grid-row" }));
+                L::GridPlacement::AUTO
+            });
+            if name == a::GRID_COLUMN { s.grid_column = p } else { s.grid_row = p }
+        }
         a::GRID_ROW_START | a::GRID_ROW_END | a::GRID_COLUMN_START | a::GRID_COLUMN_END if !text().trim().is_empty() => {
             let k = [a::GRID_ROW_START, a::GRID_ROW_END, a::GRID_COLUMN_START, a::GRID_COLUMN_END].iter().position(|x| *x == name).unwrap_or(0);
             // (one line: a placement without a `/`)
@@ -1733,7 +1815,18 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
         }
         a::BORDER_COLOR => cs.paint.border_color = color(value, current),
-        a::BORDER_RADIUS => cs.paint.border_radius = num(value, env).unwrap_or(0.0).max(0.0),
+        a::BORDER_RADIUS => match value {
+            // a percentage of the box: a radius per corner, worked out when the size is known
+            Value::Length(l) if matches!(l.unit, LengthUnit::Percent | LengthUnit::Calc) => {
+                cs.paint.border_radius = 0.0;
+                let (percent, px) = dimension(*l).linear().unwrap_or((0.0, 0.0));
+                late.radius = Some(crate::effects::Len { px, percent });
+            }
+            _ => {
+                cs.paint.border_radius = num(value, env).unwrap_or(0.0).max(0.0);
+                late.radius = None;
+            }
+        },
         a::OPACITY => cs.paint.opacity = num_or_percent(value, env, 1.0).unwrap_or(1.0).clamp(0.0, 1.0),
         a::WINDOW_MATERIAL => cs.paint.window_material = window_material(value),
         // (`currentColor` here is the parent's color: the value so far)
@@ -1779,6 +1872,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 x if x == a::END => TextAlign::End,
                 x if x == a::LEFT => TextAlign::Left,
                 x if x == a::RIGHT => TextAlign::Right,
+                x if x == a::JUSTIFY => TextAlign::Justify,
                 _ => TextAlign::Start,
             }
         }
@@ -1881,6 +1975,53 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
             None => late.space_warnings.push(format!("{}: '{}' is not a list like '\"wght\" 650, \"wdth\" 80'", if name == a::FONT_VARIATION_SETTINGS { "font-variation-settings" } else { "font-feature-settings" }, text())),
         },
+        a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR => {
+            let c = color(value, current);
+            if c != 0 || cs.text.rare != 0 {
+                cs.text.set_rare(|r| match name {
+                    a::PLACEHOLDER_COLOR => r.placeholder_color = c,
+                    a::SELECTION_COLOR => r.selection_color = c,
+                    _ => r.selection_background = c,
+                });
+            }
+        }
+        a::WORD_SPACING => {
+            let px = num(value, env).filter(|v| v.is_finite()).unwrap_or(0.0);
+            if px != 0.0 || cs.text.rare != 0 {
+                cs.text.set_rare(|r| r.word_spacing = px);
+            }
+        }
+        a::LINE_CLAMP => {
+            let t = text().trim();
+            let n = match t {
+                "" | "none" => Some(0),
+                _ => t.parse::<u16>().ok().filter(|n| *n > 0),
+            };
+            match n {
+                Some(n) => {
+                    if n != 0 || cs.text.rare != 0 {
+                        cs.text.set_rare(|r| r.line_clamp = n);
+                    }
+                }
+                None => late.space_warnings.push(format!("line-clamp: '{t}' is not none or a whole number above 0")),
+            }
+        }
+        a::HYPHENS | a::TEXT_WRAP | a::FONT_VARIANT_LIGATURES => {
+            let (bit, on) = match name {
+                a::HYPHENS => (TextRare::NO_HYPHENS, atom(v()) == a::NONE),
+                a::TEXT_WRAP => {
+                    let x = atom(v());
+                    if x == a::NOWRAP {
+                        cs.text.nowrap = true;
+                    }
+                    (TextRare::BALANCE, x == a::BALANCE)
+                }
+                _ => (TextRare::NO_LIGATURES, text().split_whitespace().any(|w| w == "none" || w == "no-common-ligatures")),
+            };
+            if on || (cs.text.rare != 0 && cs.text.rare().flags & bit != 0) {
+                cs.text.set_rare(|r| r.flags = if on { r.flags | bit } else { r.flags & !bit });
+            }
+        }
         a::FONT_VARIANT_NUMERIC => {
             let on = text().split_ascii_whitespace().any(|w| w == "tabular-nums");
             cs.text.set_bits(TextStyle::TABULAR, if on { TextStyle::TABULAR } else { 0 });
@@ -2000,6 +2141,13 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, warnings: &mut Vec<String>) {
         cs.paint.deco = deco(&set, warnings);
         cs.sync_border();
     }
+    // border-radius: 50%: the corners without a radius of their own
+    if let Some(r) = late.radius {
+        let d = cs.paint.deco_mut();
+        for c in d.corners.iter_mut().filter(|c| c.is_none()) {
+            *c = Some([r, r]);
+        }
+    }
     if let Some(value) = late.text_shadow {
         match TextShadows::parse(value.as_str().unwrap_or_default(), cs.text.color) {
             Ok(shadows) => cs.text.shadows = shadows,
@@ -2028,10 +2176,36 @@ fn deco(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<BoxDec
         Ok(layers) => d.layers = layers,
         Err(w) => warnings.push(w),
     }
+    // where each layer is painted and measured from (comma lists that repeat)
+    let boxes = |name: Atom, text_ok: bool, what: &str, warnings: &mut Vec<String>| match crate::deco::BgBox::parse_list(text(name), text_ok) {
+        Some(l) => l,
+        None => {
+            warnings.push(format!("{what}: '{}' is not a list of border-box, padding-box, content-box{}", text(name), if text_ok { " or text" } else { "" }));
+            Vec::new()
+        }
+    };
+    let clips = boxes(a::BACKGROUND_CLIP, true, "background-clip", warnings);
+    let origins = boxes(a::BACKGROUND_ORIGIN, false, "background-origin", warnings);
+    for (i, l) in d.layers.iter_mut().enumerate() {
+        if !clips.is_empty() {
+            l.clip = clips[i % clips.len()];
+        }
+        if !origins.is_empty() {
+            l.origin = origins[i % origins.len()];
+        }
+    }
+    if !clips.is_empty() {
+        d.color_clip = clips[(d.layers.len().max(1) - 1) % clips.len()];
+    }
     let line = |x: Atom| match x {
-        a::NONE => Line::None,
+        a::NONE | a::HIDDEN => Line::None,
         a::DASHED => Line::Dashed,
         a::DOTTED => Line::Dotted,
+        a::DOUBLE => Line::Double,
+        a::GROOVE => Line::Groove,
+        a::RIDGE => Line::Ridge,
+        a::INSET => Line::Inset,
+        a::OUTSET => Line::Outset,
         _ => Line::Solid,
     };
     for (name, value) in set {
@@ -2065,9 +2239,9 @@ fn deco(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<BoxDec
                         None => warnings.push(format!("'{string}' is not a color")),
                     }
                 } else if let Some(i) = place([a::BORDER_TOP_LEFT_RADIUS, a::BORDER_TOP_RIGHT_RADIUS, a::BORDER_BOTTOM_RIGHT_RADIUS, a::BORDER_BOTTOM_LEFT_RADIUS]) {
-                    match crate::deco::parse_corner(string) {
+                    match crate::deco::parse_corner_len(string) {
                         Some(c) => d.corners[i] = Some(c),
-                        None => warnings.push(format!("'{string}' is not a corner radius (one or two lengths)")),
+                        None => warnings.push(format!("'{string}' is not a corner radius (one or two lengths or percentages)")),
                     }
                 }
             }
@@ -2135,6 +2309,18 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
             a::FILTER => read(FilterList::parse_as("filter", text).map(|l| e.filter = l)),
             a::BACKDROP_FILTER => read(FilterList::parse_as("backdrop-filter", text).map(|l| e.backdrop = l)),
             a::MASK_IMAGE => read(MaskImage::parse(text).map(|m| e.mask = m)),
+            a::MASK_SIZE => match crate::deco::parse_size(&text.to_ascii_lowercase()) {
+                Some(size) => e.mask_place.size = size,
+                None => warnings.push(format!("mask-size: '{text}' is not auto, cover, contain or one or two lengths")),
+            },
+            a::MASK_POSITION => match crate::deco::parse_position(&text.to_ascii_lowercase()) {
+                Some((x, y)) => (e.mask_place.x, e.mask_place.y) = (x, y),
+                None => warnings.push(format!("mask-position: '{text}' is not one or two of left, center, right, top, bottom or a length")),
+            },
+            a::MASK_REPEAT => match crate::deco::parse_repeat(&text.to_ascii_lowercase()) {
+                Some((x, y)) => (e.mask_place.repeat_x, e.mask_place.repeat_y) = (x, y),
+                None => warnings.push(format!("mask-repeat: '{text}' is not repeat, no-repeat, repeat-x or repeat-y")),
+            },
             a::CLIP_PATH => read(ClipPath::parse(text).map(|c| e.clip_path = c)),
             a::WILL_CHANGE => e.will_change = NodeEffects::parse_will_change(text),
             a::MIX_BLEND_MODE => {
@@ -2144,6 +2330,10 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
             }
             _ => {}
         }
+    }
+    // (a place without a mask image is nothing)
+    if e.mask.is_none() {
+        e.mask_place = Default::default();
     }
     (!e.is_none()).then(|| Box::new(e))
 }

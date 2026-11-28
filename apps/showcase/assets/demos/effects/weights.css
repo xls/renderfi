@@ -1,5 +1,6 @@
-/* Font weights from 100 to 900, and a variable font whose weight axis
-   animates. */
+/* Font weights from 100 to 900, and a weight that animates: font-weight
+   and the wght axis of font-variation-settings (a variable font follows
+   the axis; another font switches to its bold face at 600). */
 .e-weights text { font-size: 18 }
 .e-weights .vary { font-size: 30; animation: e-weights-vary 2s ease-in-out infinite alternate }
-@keyframes e-weights-vary { from { font-variation-settings: "wght" 100 } to { font-variation-settings: "wght" 900 } }
+@keyframes e-weights-vary { from { font-weight: 100; font-variation-settings: "wght" 100 } to { font-weight: 900; font-variation-settings: "wght" 900 } }

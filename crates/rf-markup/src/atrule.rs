@@ -134,9 +134,9 @@ pub(crate) fn parse_container(src: &str, pos: Pos) -> Result<ContainerQuery, Dia
     if name.contains(char::is_whitespace) || name.eq_ignore_ascii_case("not") {
         return Err(diag(pos, format!("'{name}' is not a container name; write @container [name] (min-width: 400px)")));
     }
-    let size = crate::css::parse_media(&s[open..], pos)?;
-    if size.mode.is_some() || size.reduced_motion.is_some() {
-        return Err(diag(pos, "(renderfi-mode: ...) and (prefers-reduced-motion: ...) belong in @media, not in @container"));
+    let size = crate::media::parse_condition(&s[open..], pos)?;
+    if size.reads_env() {
+        return Err(diag(pos, "only sizes, orientation and aspect-ratio go in @container; (prefers-...), (hover), (pointer), (renderfi-mode) and the like belong in @media"));
     }
     Ok(ContainerQuery { name: (!name.is_empty()).then(|| name.to_string()), size })
 }
@@ -378,7 +378,8 @@ mod tests {
     #[test]
     fn container_conditions() {
         let c = parse_container("card (min-width: 400px)", Pos::default()).unwrap();
-        assert_eq!((c.name.as_deref(), c.size.min_width), (Some("card"), Some(400.0)));
+        assert_eq!(c.name.as_deref(), Some("card"));
+        assert!(matches!(&c.size, crate::Media::Query(q) if q.min_width == Some(400.0)));
         assert!(c.matches((400.0, 0.0)) && !c.matches((399.0, 0.0)));
         let c = parse_container("(width > 400px) and (max-height: 90px)", Pos::default()).unwrap();
         assert!(c.name.is_none());
@@ -387,6 +388,8 @@ mod tests {
         assert!(c.matches((300.0, 0.0)) && !c.matches((300.5, 0.0)));
         assert!(parse_container("card", Pos::default()).is_err());
         assert!(parse_container("a b (min-width: 1px)", Pos::default()).is_err());
+        let c = parse_container("(orientation: portrait) or (not (min-width: 500px))", Pos::default()).unwrap();
+        assert!(c.matches((600.0, 700.0)) && c.matches((400.0, 100.0)) && !c.matches((600.0, 100.0)));
     }
 
     #[test]

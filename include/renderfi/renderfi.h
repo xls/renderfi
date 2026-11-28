@@ -292,6 +292,14 @@ typedef enum RfMode {
     RF_MODE_MAX_ENUM = 0x7FFFFFFF
 } RfMode;
 
+/* The color scheme '@media (prefers-color-scheme)' sees. */
+typedef enum RfColorScheme {
+    RF_COLOR_SCHEME_SYSTEM = 0, /* Follow the system (light when nothing says otherwise). */
+    RF_COLOR_SCHEME_LIGHT = 1, /* Light, whatever the system says. */
+    RF_COLOR_SCHEME_DARK = 2, /* Dark, whatever the system says. */
+    RF_COLOR_SCHEME_MAX_ENUM = 0x7FFFFFFF
+} RfColorScheme;
+
 /* What a property affects and how it behaves. */
 typedef enum RfPropertyFlagBits {
     RF_PROPERTY_LAYOUT_BIT = 0x00000001, /* Changing it invalidates layout. */
@@ -1326,6 +1334,7 @@ typedef RfResult (RF_CALL *PFN_rfSetPartProperty)(RfContext context, RfNode node
 typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
+typedef RfResult (RF_CALL *PFN_rfSetColorScheme)(RfContext context, RfColorScheme scheme);
 typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixelOrder order);
 typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
 typedef RfResult (RF_CALL *PFN_rfSetClipboardKeys)(RfContext context, RfBool32 enabled);
@@ -1980,6 +1989,9 @@ RF_API RfResult RF_CALL rfGetMode(RfContext context, RfMode* pMode);
 
 /* Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once. [thread: owner] */
 RF_API RfResult RF_CALL rfSetMode(RfContext context, RfMode mode);
+
+/* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. [thread: owner] */
+RF_API RfResult RF_CALL rfSetColorScheme(RfContext context, RfColorScheme scheme);
 
 /* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
 RF_API RfResult RF_CALL rfSetSubpixelOrder(RfContext context, RfSubpixelOrder order);

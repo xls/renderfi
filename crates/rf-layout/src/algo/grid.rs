@@ -10,8 +10,11 @@
 //!   (`justify_content` / `align_content`) and self alignment
 //!   (`justify_items` / `justify_self`, `align_items` / `align_self`).
 //!
-//! Not supported: named lines and areas, `repeat(auto-fill | auto-fit)`,
-//! `fit-content()`, subgrid, baseline alignment, `order`.
+//! - named lines, `grid-template-areas` (an area names the lines at its
+//!   edges `name-start` and `name-end`), `repeat(auto-fill | auto-fit)`
+//!   and `fit-content()`.
+//!
+//! Not supported: subgrid, baseline alignment, `span name`.
 //!
 //! Notes:
 //! - `JustifyContent::FlexStart` (the default) stands for CSS `normal`, which
@@ -46,7 +49,7 @@ impl Sz {
                 base.and_then(|b| finite(b * p / 100.0)).map_or(Sz::Auto, |v| Sz::Fixed(v.max(0.0)))
             }
             TrackSize::Fr(f) => Sz::Fr(san(f).max(0.0)),
-            TrackSize::Auto | TrackSize::MinMax(..) => Sz::Auto,
+            TrackSize::Auto | TrackSize::MinMax(..) | TrackSize::FitContent(_) => Sz::Auto,
             TrackSize::MinContent => Sz::MinContent,
             TrackSize::MaxContent => Sz::MaxContent,
         }
@@ -59,6 +62,8 @@ impl Sz {
 struct Track {
     min: Sz,
     max: Sz,
+    /// `fit-content(limit)`: the growth limit is at most this.
+    fit: Option<f32>,
     base: f32,
     /// Growth limit (may be infinite while sizing).
     limit: f32,
@@ -72,13 +77,18 @@ struct Track {
 
 impl Track {
     fn new(t: &TrackSize, base: Option<f32>) -> Track {
-        let (min, max) = match t {
-            TrackSize::MinMax(a, b) => (Sz::of(a, base), Sz::of(b, base)),
-            t => (Sz::of(t, base), Sz::of(t, base)),
+        let (min, max, fit) = match t {
+            TrackSize::MinMax(a, b) => (Sz::of(a, base), Sz::of(b, base), None),
+            // auto up to the limit: minmax(auto, max-content), capped
+            TrackSize::FitContent(l) => (Sz::Auto, Sz::MaxContent, match Sz::of(l, base) {
+                Sz::Fixed(v) => Some(v),
+                _ => None,
+            }),
+            t => (Sz::of(t, base), Sz::of(t, base), None),
         };
         // `1fr` alone means minmax(auto, 1fr); a flexible minimum is invalid.
         let min = if let Sz::Fr(_) = min { Sz::Auto } else { min };
-        Track { min, max, base: 0.0, limit: 0.0, pos: 0.0, planned: 0.0, inc: 0.0, frozen: false }
+        Track { min, max, fit, base: 0.0, limit: 0.0, pos: 0.0, planned: 0.0, inc: 0.0, frozen: false }
     }
     fn fr(&self) -> Option<f32> {
         if let Sz::Fr(f) = self.max { Some(f) } else { None }
@@ -123,11 +133,11 @@ struct GridItem<N> {
 }
 
 impl<N> GridItem<N> {
-    fn new(node: N, cs: &Style, grid: &Style, base_w: Option<f32>, explicit: [usize; 2]) -> GridItem<N> {
+    fn new(node: N, cs: &Style, grid: &Style, base_w: Option<f32>, explicit: [usize; 2], names: &[Vec<(u32, usize)>; 2]) -> GridItem<N> {
         let m = margins(cs, base_w);
         GridItem {
             node,
-            lines: [resolve_lines(cs.grid_column, explicit[0]), resolve_lines(cs.grid_row, explicit[1])],
+            lines: [resolve_lines(cs.grid_column, explicit[0], &names[0]), resolve_lines(cs.grid_row, explicit[1], &names[1])],
             span: [(0, 1); 2],
             msum: [m.v.left + m.v.right, m.v.top + m.v.bottom],
             m,
@@ -145,18 +155,25 @@ impl<N> GridItem<N> {
 
 /// Definite start line (0-based, negative = before the explicit grid) and
 /// span on one axis (CSS Grid 8.3).
-fn resolve_lines(p: GridPlacement, explicit: usize) -> (Option<i32>, u32) {
+/// `names`: the line names of the axis (name hash, line index), in line order.
+fn resolve_lines(p: GridPlacement, explicit: usize, names: &[(u32, usize)]) -> (Option<i32>, u32) {
     let n = explicit as i32;
-    let line = |l: GridLine| match l {
+    // the nth line called `hash` (from the end when nth < 0)
+    let find = |hash: u32, nth: i16| -> Option<i32> {
+        let mut lines = names.iter().filter(|(h, _)| *h == hash).map(|(_, i)| *i as i32);
+        if nth > 0 { lines.nth(nth as usize - 1) } else { lines.rev().nth((-nth) as usize - 1) }
+    };
+    let line = |l: GridLine, end: bool| match l {
         GridLine::Line(k) if k > 0 => Some(k.min(MAX_LINE) - 1),
         GridLine::Line(k) if k < 0 => Some(n + 1 + k.max(-MAX_LINE)),
+        GridLine::Named { name, start, end: end_name, nth } => find(if end { end_name } else { start }, nth).or_else(|| find(name, nth)),
         _ => None,
     };
     let span = |l: GridLine| match l {
         GridLine::Span(s) => Some(s.clamp(1, MAX_LINE as u32)),
         _ => None,
     };
-    match (line(p.start), line(p.end)) {
+    match (line(p.start, false), line(p.end, true)) {
         (Some(a), Some(b)) if a == b => (Some(a), 1),
         (Some(a), Some(b)) => (Some(a.min(b)), a.abs_diff(b).min(MAX_LINE as u32)),
         (Some(a), None) => (Some(a), span(p.end).unwrap_or(1)),
@@ -306,6 +323,88 @@ fn place_items<N>(items: &mut [GridItem<N>], explicit: [usize; 2], flow: GridAut
         }
     }
     (count, off)
+}
+
+/// One axis of a grid with its automatic repeat worked out: the tracks,
+/// the line names (in line order) and the repeated tracks (first index,
+/// count, `auto-fit`).
+struct Axis<'a> {
+    tracks: std::borrow::Cow<'a, [TrackSize]>,
+    names: Vec<(u32, usize)>,
+    repeat: Option<(usize, usize, bool)>,
+}
+
+/// The tracks of axis `a` (0: columns) of `gt` for a content box of
+/// `room` (`None`: not known; one repetition).
+fn axis<'a>(gt: &'a crate::GridTemplate, a: usize, room: Option<f32>, gap: f32, base: Option<f32>) -> Axis<'a> {
+    let tracks: &[TrackSize] = if a == 0 { &gt.columns } else { &gt.rows };
+    let Some(extra) = gt.extra.as_deref() else { return Axis { tracks: tracks.into(), names: Vec::new(), repeat: None } };
+    let mut names = extra.names[a].clone();
+    let mut out: std::borrow::Cow<[TrackSize]> = tracks.into();
+    let mut repeat = None;
+    if let Some(r) = &extra.auto[a] {
+        // CSS Grid 7.2.3.2: as many as fit, each track at its fixed size
+        let fixed = |t: &TrackSize| -> f32 {
+            let one = |t: &TrackSize| match Sz::of(t, base) {
+                Sz::Fixed(v) => Some(v),
+                _ => None,
+            };
+            match t {
+                TrackSize::MinMax(lo, hi) => one(hi).or_else(|| one(lo)).unwrap_or(0.0),
+                TrackSize::FitContent(l) => one(l).unwrap_or(0.0),
+                t => one(t).unwrap_or(0.0),
+            }
+        };
+        let each: f32 = r.tracks.iter().map(fixed).sum::<f32>() + gap * r.tracks.len() as f32;
+        let others: f32 = tracks.iter().map(fixed).sum::<f32>() + gap * tracks.len() as f32;
+        let count = match room {
+            Some(room) if each > 0.0 => (((room + gap - others) / each).floor() as i64).max(1) as usize,
+            _ => 1,
+        };
+        let count = count.min((crate::MAX_TRACKS.saturating_sub(tracks.len()) / r.tracks.len()).max(1));
+        let mut list = tracks[..r.at.min(tracks.len())].to_vec();
+        for _ in 0..count {
+            list.extend(r.tracks.iter().cloned());
+        }
+        list.extend(tracks[r.at.min(tracks.len())..].iter().cloned());
+        let added = count * r.tracks.len();
+        for n in names.iter_mut().filter(|n| n.1 > r.at) {
+            n.1 += added;
+        }
+        repeat = Some((r.at, added, r.fit));
+        out = list.into();
+    }
+    // the edges of the areas are lines `name-start` and `name-end`
+    for (hash, cols, rows) in &extra.areas.areas {
+        let (s, e) = if a == 0 { *cols } else { *rows };
+        names.push((hash[1], s));
+        names.push((hash[2], e));
+    }
+    names.sort_by_key(|n| n.1);
+    Axis { tracks: out, names, repeat }
+}
+
+/// `auto-fit`: drop the repeated tracks no item is in, and move the items
+/// after them. `repeat`: (first index after the offset, count).
+fn collapse<N>(tracks: &mut Vec<Track>, items: &mut [GridItem<N>], a: usize, (first, count): (usize, usize)) {
+    let used = |i: usize, items: &[GridItem<N>]| items.iter().any(|it| (it.span[a].0..it.span[a].1).contains(&i));
+    let keep: Vec<bool> = (0..tracks.len()).map(|i| !(first..first + count).contains(&i) || used(i, items)).collect();
+    if keep.iter().all(|k| *k) {
+        return;
+    }
+    // new index of each old line
+    let mut at = Vec::with_capacity(keep.len() + 1);
+    let mut n = 0;
+    for k in &keep {
+        at.push(n);
+        n += *k as usize;
+    }
+    at.push(n);
+    for it in items.iter_mut() {
+        it.span[a] = (at[it.span[a].0], at[it.span[a].1]);
+    }
+    let mut k = keep.iter();
+    tracks.retain(|_| *k.next().unwrap_or(&true));
 }
 
 fn make_tracks(template: &[TrackSize], auto: &TrackSize, off: usize, count: usize, base: Option<f32>) -> Vec<Track> {
@@ -467,23 +566,31 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         let bx = &f.bx;
         let gt = style.grid();
-        let explicit = [gt.columns.len(), gt.rows.len()];
+        let gap = [san(style.gap.width).max(0.0), san(style.gap.height).max(0.0)];
+        // automatic repeats, line names and areas (nearly no grid has them)
+        let cols = axis(gt, 0, f.inner.width.or(f.max_inner.width), gap[0], f.pct.width);
+        let rows = axis(gt, 1, f.inner.height.or(f.max_inner.height), gap[1], f.pct.height);
+        let areas = gt.extra.as_deref().map_or((0, 0), |e| (e.areas.columns, e.areas.rows));
+        let explicit = [cols.tracks.len().max(areas.0), rows.tracks.len().max(areas.1)];
+        let names = [cols.names, rows.names];
         let mut items = Vec::with_capacity(self.tree.child_count(node));
         let mut ordered = false;
         let (abs, hidden) = self.split(node, |c, cs| {
             ordered |= cs.order != 0;
-            items.push(GridItem::new(c, cs, style, f.pct.width, explicit));
+            items.push(GridItem::new(c, cs, style, f.pct.width, explicit, &names));
         });
         if ordered {
             let tree = self.tree;
             items.sort_by_key(|it: &GridItem<T::NodeId>| tree.style(it.node).order); // (stable)
         }
         let (count, off) = place_items(&mut items, explicit, gt.auto_flow);
-        let mut g = Grid {
-            tracks: [make_tracks(&gt.columns, &gt.auto_columns, off[0], count[0], f.pct.width), make_tracks(&gt.rows, &gt.auto_rows, off[1], count[1], f.pct.height)],
-            items,
-            gap: [san(style.gap.width).max(0.0), san(style.gap.height).max(0.0)],
-        };
+        let mut tracks = [make_tracks(&cols.tracks, &gt.auto_columns, off[0], count[0], f.pct.width), make_tracks(&rows.tracks, &gt.auto_rows, off[1], count[1], f.pct.height)];
+        for (a, r) in [cols.repeat, rows.repeat].into_iter().enumerate() {
+            if let Some((first, n, true)) = r {
+                collapse(&mut tracks[a], &mut items, a, (first + off[a], n));
+            }
+        }
+        let mut g = Grid { tracks, items, gap };
 
         // --- Columns --------------------------------------------------------
         // `FlexStart` is the default and stands for CSS `normal` (= stretch).
@@ -654,6 +761,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         for t in tracks.iter_mut() {
             if !t.limit.is_finite() {
                 t.limit = t.base;
+            }
+            // fit-content(): no wider than the limit, unless the minimum needs it
+            if let Some(cap) = t.fit {
+                t.limit = t.limit.min(cap).max(t.base);
             }
         }
 

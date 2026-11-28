@@ -25,10 +25,13 @@ mod css;
 mod cursor;
 mod invalidation;
 mod markup;
+mod media;
 mod selector;
 mod shorthand;
 
 pub use shorthand::{ANIMATION_LONGHANDS, Expanded, TRANSITION_LONGHANDS, expand as expand_shorthand, family_longhands, join_lists};
+
+pub use media::{ColorScheme, Contrast, Media, Pointer};
 
 pub use invalidation::{AncestorFilter, Change, HasReach, Invalidation, Targets};
 
@@ -440,6 +443,19 @@ pub enum PseudoClass {
     /// `:has(> a, + b, c)`: one of the relative selectors finds a node
     /// (below the element, or after it for `+` and `~`).
     Has(Vec<Relative>),
+    /// `:dir(rtl)` (true) or `:dir(ltr)`: the `dir` attribute of the
+    /// element or the nearest element above it with one (ltr without one).
+    Dir(bool),
+    /// `:lang(en, fr-CA)`: the `lang` attribute of the element or the
+    /// nearest element above it with one is one of these, or starts with
+    /// one and `-` (any case).
+    Lang(Vec<String>),
+    /// `:link`, `:any-link`: an element with an `href`.
+    AnyLink,
+    /// `:visited`: never (an app has no history of visits).
+    Visited,
+    /// `:target`: the node the app named as the target (`Ui::set_target`).
+    Target,
 }
 
 /// The argument of `:nth-child(2n+1 of .x)` and its relatives: the
@@ -524,14 +540,21 @@ pub struct Compound {
     pub generated: Option<Generated>,
 }
 
-/// The two generated nodes an element can have: `::before` and `::after`.
-/// The engine makes each as a real child node whose tag is
-/// [`Generated::tag`]; a `::before` rule matches that child when the rest
-/// of the selector matches its parent.
+/// The pseudo-elements. `::before` and `::after` are generated nodes: the
+/// engine makes each as a real child node whose tag is [`Generated::tag`];
+/// a `::before` rule matches that child when the rest of the selector
+/// matches its parent. `::marker` is the same for the marker child of a
+/// list item (`li-marker`, which the HTML preset makes). `::placeholder`
+/// and `::selection` never reach the index: the sheet's rules for them
+/// become rules for the element itself, with `placeholder-color`,
+/// `selection-color` and `selection-background-color`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Generated {
     Before,
     After,
+    Marker,
+    Placeholder,
+    Selection,
 }
 
 impl Generated {
@@ -540,7 +563,14 @@ impl Generated {
         match self {
             Generated::Before => "pseudo-before",
             Generated::After => "pseudo-after",
+            Generated::Marker => "li-marker",
+            Generated::Placeholder | Generated::Selection => "",
         }
+    }
+
+    /// `::before` or `::after`: a node the engine makes for the `content`.
+    pub fn makes_node(self) -> bool {
+        matches!(self, Generated::Before | Generated::After)
     }
 }
 
@@ -656,25 +686,60 @@ pub struct MediaQuery {
     /// ([`MediaEnv::reduced_motion`]). Like `mode`, the index leaves the
     /// other rules out.
     pub reduced_motion: Option<bool>,
+    /// `(orientation: landscape)` is `Some(true)` (width at least the height).
+    pub orientation: Option<bool>,
+    /// `aspect-ratio` bounds (width / height).
+    pub min_aspect: Option<f32>,
+    pub max_aspect: Option<f32>,
+    /// `(prefers-color-scheme: ...)` ([`MediaEnv::color_scheme`]).
+    pub color_scheme: Option<ColorScheme>,
+    /// `(prefers-contrast: ...)` ([`MediaEnv::contrast`]).
+    pub contrast: Option<Contrast>,
+    /// `(hover: hover)` is `Some(true)`, `(hover: none)` `Some(false)`
+    /// ([`MediaEnv::hover`]; `any-hover` is the same).
+    pub hover: Option<bool>,
+    /// `(pointer: ...)` ([`MediaEnv::pointer`]; `any-pointer` is the same).
+    pub pointer: Option<Pointer>,
 }
 
 /// What the `@media` features that do not depend on the viewport ask:
 /// how the app runs, what the user asked for and what the window shows.
 /// [`StyleIndex::with_supports`] leaves out the rules whose query does not
 /// fit, so a change of one of these needs a new index.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MediaEnv {
     pub mode: Mode,
     /// The user asked for less motion: `(prefers-reduced-motion: reduce)`.
     pub reduced_motion: bool,
     /// The material the OS draws behind the window: `(window-material: ...)`.
     pub material: Material,
+    /// Light or dark: `(prefers-color-scheme: ...)`. Light without a
+    /// system that says otherwise (and headless).
+    pub color_scheme: ColorScheme,
+    /// `(prefers-contrast: ...)`.
+    pub contrast: Contrast,
+    /// The pointer can hover (a mouse): `(hover: hover)`.
+    pub hover: bool,
+    /// How exact the pointer is: `(pointer: fine)`.
+    pub pointer: Pointer,
+}
+
+impl Default for MediaEnv {
+    fn default() -> Self {
+        MediaEnv { mode: Mode::default(), reduced_motion: false, material: Material::default(), color_scheme: ColorScheme::Light, contrast: Contrast::NoPreference, hover: true, pointer: Pointer::Fine }
+    }
 }
 
 impl MediaEnv {
     /// True when the parts of `mq` that do not depend on the viewport hold.
     pub fn fits(&self, mq: &MediaQuery) -> bool {
-        mq.mode.is_none_or(|wanted| self.mode.fits(wanted)) && mq.reduced_motion.is_none_or(|wanted| wanted == self.reduced_motion) && mq.material.is_none_or(|wanted| wanted.fits(self.material))
+        mq.mode.is_none_or(|wanted| self.mode.fits(wanted))
+            && mq.reduced_motion.is_none_or(|wanted| wanted == self.reduced_motion)
+            && mq.material.is_none_or(|wanted| wanted.fits(self.material))
+            && mq.color_scheme.is_none_or(|wanted| wanted == self.color_scheme)
+            && mq.contrast.is_none_or(|wanted| wanted == self.contrast)
+            && mq.hover.is_none_or(|wanted| wanted == self.hover)
+            && mq.pointer.is_none_or(|wanted| wanted == self.pointer)
     }
 }
 
@@ -683,7 +748,7 @@ pub struct Rule {
     pub selectors: Vec<Selector>,
     pub declarations: Vec<Declaration>,
     /// Set for rules inside an `@media` block.
-    pub media: Option<MediaQuery>,
+    pub media: Option<Media>,
     pub pos: Pos,
     /// Set for rules inside `@layer`, `@supports` or `@container` blocks
     /// (shared by the rules of one block).
@@ -722,7 +787,7 @@ pub enum Supports {
 pub struct ContainerQuery {
     pub name: Option<String>,
     /// The bounds, for the container's content box (`mode` is not used).
-    pub size: MediaQuery,
+    pub size: Media,
 }
 
 /// `@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }`
@@ -931,8 +996,8 @@ pub fn parse_declarations(src: &str) -> Result<Vec<Declaration>, Vec<Diagnostic>
 
 /// Parse an `@media` condition, the text between `@media` and `{`:
 /// `"(min-width: 600px) and (renderfi-mode: debug)"`.
-pub fn parse_media_query(src: &str) -> Result<MediaQuery, Diagnostic> {
-    css::parse_media(src, Pos { line: 1, col: 1 })
+pub fn parse_media_query(src: &str) -> Result<Media, Diagnostic> {
+    media::parse_media_list(src, Pos { line: 1, col: 1 })
 }
 
 /// The condition as CSS text: `(min-width: 600px) and (renderfi-mode: debug)`.
@@ -947,8 +1012,33 @@ impl fmt::Display for MediaQuery {
             self.mode.map(|m| format!("(renderfi-mode: {})", m.name())),
             self.reduced_motion.map(|r| format!("(prefers-reduced-motion: {})", if r { "reduce" } else { "no-preference" })),
             self.material.map(|m| format!("(window-material: {})", m.name())),
+            self.orientation.map(|l| format!("(orientation: {})", if l { "landscape" } else { "portrait" })),
+            self.min_aspect.map(|r| format!("(min-aspect-ratio: {r})")),
+            self.max_aspect.map(|r| format!("(max-aspect-ratio: {r})")),
+            self.color_scheme.map(|c| format!("(prefers-color-scheme: {})", if c == ColorScheme::Dark { "dark" } else { "light" })),
+            self.contrast.map(|c| {
+                let v = match c {
+                    Contrast::NoPreference => "no-preference",
+                    Contrast::More => "more",
+                    Contrast::Less => "less",
+                    Contrast::Custom => "custom",
+                };
+                format!("(prefers-contrast: {v})")
+            }),
+            self.hover.map(|h| format!("(hover: {})", if h { "hover" } else { "none" })),
+            self.pointer.map(|p| {
+                let v = match p {
+                    Pointer::None => "none",
+                    Pointer::Coarse => "coarse",
+                    Pointer::Fine => "fine",
+                };
+                format!("(pointer: {v})")
+            }),
         ];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
+        if parts.is_empty() {
+            return f.write_str("all");
+        }
         f.write_str(&parts.join(" and "))
     }
 }
@@ -981,6 +1071,8 @@ pub mod state {
     pub const FOCUS_VISIBLE: u32 = 2048;
     /// `:placeholder-shown`.
     pub const PLACEHOLDER_SHOWN: u32 = 4096;
+    /// `:target`.
+    pub const TARGET: u32 = 16384;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).
@@ -1166,7 +1258,7 @@ impl StyleIndex {
 
     /// True when some rule is in an `@container` block.
     pub fn has_container_queries(&self) -> bool {
-        !self.inner.containers.is_empty()
+        !self.inner.containers.is_empty() || self.inner.cq_units
     }
 
     /// Which `@container` queries a container with these names (space

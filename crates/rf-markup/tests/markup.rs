@@ -338,9 +338,8 @@ fn attribute_errors() {
     let e = one_error("<x a=/>");
     assert_eq!(e.message, "missing value after 'a='; write a=\"...\"");
 
-    let e = one_error("<x a:b=\"1\"/>");
-    assert!(e.message.starts_with("unexpected ':' in <x>"), "{}", e.message);
-    assert_eq!(e.pos, pos(1, 5));
+    // (one colon between two parts is a name: `xlink:href`; a colon at the end is not)
+    assert!(!errors("<x a:=\"1\"/>").is_empty());
 }
 
 #[test]
