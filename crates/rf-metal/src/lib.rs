@@ -585,7 +585,9 @@ unsafe impl rf_render::gpu::Device for MetalDevice {
         unsafe { msg![(): self.encoder, "setRenderPipelineState:", pipeline.0 => Id] };
     }
 
-    /// Texture 0: mask page, texture 1: color page.
+    /// Texture 0: mask page, texture 1: color page. (The texture is only
+    /// given to Metal, never read here.)
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     fn bind(&mut self, _slot: usize, index: usize, texture: Id) {
         unsafe { msg![(): self.encoder, "setFragmentTexture:atIndex:", texture => Id, index => usize] };
     }

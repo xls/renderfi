@@ -24,7 +24,7 @@ use crate::scene3d::Scene3d;
 use rf_trace::Site;
 
 /// Where a pass of a frame draws.
-pub enum PassTarget<'a, D: Device + ?Sized> {
+pub enum PassTarget<'a, D: Device> {
     /// The frame's attachment.
     Frame(&'a D::Attachment),
     /// A pool texture of effect layers.
@@ -32,7 +32,7 @@ pub enum PassTarget<'a, D: Device + ?Sized> {
 }
 
 /// What a copy into a [`Device::ReadBuffer`] reads.
-pub enum CopySource<'a, D: Device + ?Sized> {
+pub enum CopySource<'a, D: Device> {
     /// The frame's attachment, after the frame's passes (the offscreen
     /// picture).
     Frame(&'a D::Attachment),

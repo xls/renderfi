@@ -489,10 +489,11 @@ fn a_window_frame_runs_the_hook_at_the_present_and_a_skipped_frame_records_nothi
     let fonts = FontCollection::new();
     let mut window = Win::default();
     let mut seen = Vec::new();
-    let mut before = |w: u32, h: u32| seen.push((w, h));
-    let mut hook = PresentHook { wait: true, before: Some(&mut before) };
-    gpu.present_frame(&mut window, &rects(), None, &fonts, (40, 30), 1.0, 0xFF00_0000, &mut hook).unwrap();
-    drop(hook);
+    {
+        let mut before = |w: u32, h: u32| seen.push((w, h));
+        let mut hook = PresentHook { wait: true, before: Some(&mut before) };
+        gpu.present_frame(&mut window, &rects(), None, &fonts, (40, 30), 1.0, 0xFF00_0000, &mut hook).unwrap();
+    }
     assert_eq!(seen, [(40, 30)]);
     let log = take(&mut gpu);
     assert!(in_order(&log, &["wait 0", "acquire 40x30", "begin 0", "pass 0 into 900 40x30 clear", "present 0 wait=true"]), "{log:#?}");

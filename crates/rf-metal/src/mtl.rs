@@ -25,7 +25,6 @@ pub const FORMAT_DEPTH32: usize = 252;
 pub const USAGE_SHADER_READ: usize = 1;
 pub const USAGE_RENDER_TARGET: usize = 4;
 // MTLStorageMode
-pub const STORAGE_MANAGED: usize = 1;
 pub const STORAGE_PRIVATE: usize = 2;
 #[cfg(target_os = "ios")]
 pub const STORAGE_MEMORYLESS: usize = 3;
