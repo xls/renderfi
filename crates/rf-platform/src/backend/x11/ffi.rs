@@ -17,8 +17,20 @@ pub type KeySym = c_ulong;
 pub type GC = *mut c_void;
 pub type XIM = *mut c_void;
 pub type XIC = *mut c_void;
-/// `int (*)(Display *, XErrorEvent *)`; the event is not read.
+/// `int (*)(Display *, XErrorEvent *)`.
 pub type XErrorHandler = Option<unsafe extern "C" fn(*mut Display, *mut c_void) -> c_int>;
+
+/// What an error handler gets (Xlib.h).
+#[repr(C)]
+pub struct XErrorEvent {
+    pub type_: c_int,
+    pub display: *mut Display,
+    pub resourceid: XID,
+    pub serial: c_ulong,
+    pub error_code: c_uchar,
+    pub request_code: c_uchar,
+    pub minor_code: c_uchar,
+}
 
 // Event types.
 pub const KEY_PRESS: c_int = 2;

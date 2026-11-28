@@ -158,7 +158,6 @@ fn last_panic() -> String {
 /// next rfNextAction frees the text of the one before. An app that takes all
 /// actions first and reads them after reads freed memory.
 #[test]
-#[ignore = "bug: RfAction.name dangles after the next rfNextAction"]
 fn action_name_is_valid_until_the_next_update() {
     unsafe {
         let ctx = context();
@@ -185,33 +184,79 @@ fn action_name_is_valid_until_the_next_update() {
 struct UndoDestroy {
     ctx: RfContext,
     freed_inside_callback: bool,
+    usable_inside_callback: bool,
 }
 
 unsafe extern "C" fn undo_destroys_context(data: *mut c_void, _redo: RfBool32) -> RfResult {
     let st = unsafe { &mut *(data as *mut UndoDestroy) };
-    record(true);
+    // (the test records frees around the whole rfUndoPush)
     unsafe { rfDestroyContext(st.ctx) };
-    record(false);
+    unsafe { rfDestroyContext(st.ctx) }; // a second call does nothing
     st.freed_inside_callback = was_freed(st.ctx as usize);
+    // the handle is still good until rfUndoPush returns
+    st.usable_inside_callback = unsafe { atom(st.ctx, "still-alive") } != 0;
     RF_SUCCESS
 }
 
-/// BUG: rfDestroyContext is refused inside native widget callbacks (the
-/// `busy` counter), but not inside an undo callback: `Undo::running` is not
-/// looked at. The context is freed while rfUndoPush / rfUndo / rfRedo still
-/// use it (`u.running.set(false)`, `stack.record`): a use after free.
+/// WAS A BUG: rfDestroyContext inside an undo callback freed the context
+/// while rfUndoPush / rfUndo / rfRedo still used it: a use after free.
+/// The rule now: a destroy call for a context that is in use waits. The
+/// context is destroyed when the function that runs the callback returns.
 #[test]
-#[ignore = "bug: rfDestroyContext inside an undo callback frees the context in use"]
-fn destroy_context_inside_an_undo_callback_is_refused() {
+fn destroy_context_inside_an_undo_callback_is_deferred() {
     unsafe {
         let ctx = context();
-        let mut st = UndoDestroy { ctx, freed_inside_callback: false };
+        let mut st = UndoDestroy { ctx, freed_inside_callback: false, usable_inside_callback: false };
         let (label, n) = s("step");
         // (quarantine keeps the freed context readable, so this test itself is safe)
+        record(true);
         let r = rfUndoPush(ctx, label, n, 0, Some(undo_destroys_context), &mut st as *mut UndoDestroy as *mut c_void, None, 1);
+        record(false);
         assert_eq!(r, RF_SUCCESS);
         assert!(!st.freed_inside_callback, "rfDestroyContext freed the context while rfUndoPush was running its callback");
-        rfDestroyContext(ctx);
+        assert!(st.usable_inside_callback, "the context is usable until rfUndoPush returns");
+        assert!(was_freed(ctx as usize), "the context is destroyed when rfUndoPush returns");
+    }
+}
+
+struct PaintDestroy {
+    ctx: RfContext,
+    freed_inside_callback: bool,
+    paints: u32,
+}
+
+unsafe extern "C" fn paint_destroys_context(instance: *mut c_void, _w: RfWidget, _p: RfPainter) {
+    let st = unsafe { &mut *(instance as *mut PaintDestroy) };
+    st.paints += 1;
+    unsafe { rfDestroyContext(st.ctx) };
+    st.freed_inside_callback |= was_freed(st.ctx as usize);
+}
+
+/// The same rule for a native widget callback: rfDestroyContext there
+/// used to do nothing at all (a void function that was refused). Now the
+/// context is destroyed when the function that runs the callback returns
+/// (here rfRenderToImage).
+#[test]
+fn destroy_context_inside_a_widget_callback_is_deferred() {
+    unsafe {
+        let ctx = context();
+        let mut st = PaintDestroy { ctx, freed_inside_callback: false, paints: 0 };
+        let table = RfNativeWidgetInfo { paint: Some(paint_destroys_context), ..native_table(&mut st as *mut PaintDestroy as *mut c_void) };
+        assert_eq!(register_native(ctx, "bh-suicide", &table), RF_SUCCESS);
+        let mut root = 0;
+        let (m, n) = s(r#"<box><bh-suicide style="width: 10; height: 10"/></box>"#);
+        assert_eq!(rfLoadMarkup(ctx, m, n, &mut root), RF_SUCCESS);
+        assert_eq!(rfSetRoot(ctx, root), RF_SUCCESS);
+        assert_eq!(rfUpdate(ctx, 400.0, 300.0), RF_SUCCESS);
+        let info = image_info(64, 48, 1.0);
+        let (mut data, mut size): (*const u8, usize) = (std::ptr::null(), 0);
+        record(true);
+        let r = rfRenderToImage(ctx, &info, &mut data, &mut size);
+        record(false);
+        assert_eq!(r, RF_SUCCESS, "{}", last_error());
+        assert!(st.paints > 0, "the widget was painted");
+        assert!(!st.freed_inside_callback, "the context was freed inside the paint callback");
+        assert!(was_freed(ctx as usize), "the context is destroyed when rfRenderToImage returns");
     }
 }
 
@@ -237,7 +282,6 @@ unsafe extern "C" fn free_calls_undo(data: *mut c_void) {
 /// calls rfUndoPush gets a second `&mut UndoStack` while `record_at` is in
 /// the middle of its work.
 #[test]
-#[ignore = "bug: free callbacks of rfUndoEndGroup can re-enter the undo stack"]
 fn undo_free_callback_in_end_group_cannot_reenter() {
     unsafe {
         let ctx = context();
@@ -355,20 +399,18 @@ struct FrameDestroy {
 unsafe extern "C" fn frame_destroys_app(data: *mut c_void, app: RfApp) -> RfBool32 {
     let st = unsafe { &mut *(data as *mut FrameDestroy) };
     st.calls += 1;
-    record(true);
+    // (the test records frees around the whole rfRun)
     unsafe { rfDestroyApp(app) };
-    record(false);
     st.freed_inside_callback = was_freed(app as usize);
-    0
+    1 // "go on": rfRun stops all the same, because the app is going away
 }
 
-/// BUG: the frame callback of rfRun "may call anything" (comment in rfRun),
-/// and rfRun and rfPollEvents are refused there (`in_frame`). rfDestroyApp
-/// is not: it frees the app, and rfRun goes on to write `in_frame` and
-/// `quit` into the freed app.
+/// WAS A BUG: rfDestroyApp inside the frame callback of rfRun freed the
+/// app, and rfRun went on to write `in_frame` and `quit` into the freed
+/// app. The rule now: the destroy waits. rfRun returns after the callback,
+/// and the app (with its windows) is destroyed when rfRun returns.
 #[test]
-#[ignore = "bug: rfDestroyApp inside the frame callback of rfRun frees the app in use"]
-fn destroy_app_inside_the_frame_callback_is_refused() {
+fn destroy_app_inside_the_frame_callback_is_deferred() {
     unsafe {
         let app = headless_app(RF_RENDERER_PREFERENCE_CPU);
         let ctx = context();
@@ -379,11 +421,63 @@ fn destroy_app_inside_the_frame_callback_is_refused() {
         // (the headless loop sleeps until something happens: an event and a wake are waiting)
         test_inject(app, win, rf_platform::Event::Focused { window: rf_platform::WindowId(0), focused: true });
         rfWakeApp(app);
-        assert_eq!(rfRun(app, Some(frame_destroys_app), &mut st as *mut FrameDestroy as *mut c_void), RF_SUCCESS);
-        assert_eq!(st.calls, 1);
+        record(true);
+        let r = rfRun(app, Some(frame_destroys_app), &mut st as *mut FrameDestroy as *mut c_void);
+        record(false);
+        assert_eq!(r, RF_SUCCESS);
+        assert_eq!(st.calls, 1, "rfRun stops after the callback that destroyed the app");
         assert!(!st.freed_inside_callback, "rfDestroyApp freed the app while rfRun was running");
-        rfDestroyApp(app);
+        assert!(was_freed(app as usize), "the app is destroyed when rfRun returns");
+        assert!(was_freed(win as usize), "and its window with it");
         rfDestroyContext(ctx);
+    }
+}
+
+struct DrawDestroy {
+    app: RfApp,
+    win: RfWindow,
+    ctx: RfContext,
+    freed_inside_callback: bool,
+    paints: u32,
+}
+
+unsafe extern "C" fn paint_destroys_everything(instance: *mut c_void, _w: RfWidget, _p: RfPainter) {
+    let st = unsafe { &mut *(instance as *mut DrawDestroy) };
+    st.paints += 1;
+    unsafe {
+        rfDestroyWindow(st.win);
+        rfDestroyApp(st.app);
+        rfDestroyContext(st.ctx);
+    }
+    st.freed_inside_callback |= was_freed(st.win as usize) || was_freed(st.app as usize) || was_freed(st.ctx as usize);
+}
+
+/// The destroy functions inside an engine callback while a window draws:
+/// the window, the app and the context are all in use. They used to be
+/// refused without a word (void functions). Now each one is destroyed
+/// when rfRenderWindow returns.
+#[test]
+fn destroy_inside_a_window_draw_is_deferred() {
+    unsafe {
+        let app = headless_app(RF_RENDERER_PREFERENCE_CPU);
+        let ctx = context();
+        let mut st = DrawDestroy { app, win: std::ptr::null_mut(), ctx, freed_inside_callback: false, paints: 0 };
+        let table = RfNativeWidgetInfo { paint: Some(paint_destroys_everything), ..native_table(&mut st as *mut DrawDestroy as *mut c_void) };
+        assert_eq!(register_native(ctx, "bh-ender", &table), RF_SUCCESS);
+        let mut root = 0;
+        let (m, n) = s(r#"<box><bh-ender style="width: 10; height: 10"/></box>"#);
+        assert_eq!(rfLoadMarkup(ctx, m, n, &mut root), RF_SUCCESS);
+        assert_eq!(rfSetRoot(ctx, root), RF_SUCCESS);
+        let mut win: RfWindow = std::ptr::null_mut();
+        assert_eq!(rfCreateWindow(app, &window_info(ctx, 64, 64), &mut win), RF_SUCCESS);
+        st.win = win;
+        record(true);
+        let r = rfRenderWindow(win);
+        record(false);
+        assert!(r >= 0, "rfRenderWindow: {r} ({})", last_error());
+        assert!(st.paints > 0, "the widget was painted");
+        assert!(!st.freed_inside_callback, "an object was freed inside the paint callback");
+        assert!(was_freed(win as usize) && was_freed(app as usize) && was_freed(ctx as usize), "window, app and context are destroyed when rfRenderWindow returns");
     }
 }
 
@@ -394,7 +488,6 @@ fn destroy_app_inside_the_frame_callback_is_refused() {
 /// (a headless window wider than 32767 pixels); any other panic in a frame
 /// has the same effect.
 #[test]
-#[ignore = "bug: a panic in a window draw leaves the app busy for ever"]
 fn a_failed_window_draw_does_not_lock_the_app() {
     catch_panics();
     unsafe {
@@ -418,7 +511,6 @@ fn a_failed_window_draw_does_not_lock_the_app() {
 /// freed window; any window function called with `event.window` reads
 /// freed memory.
 #[test]
-#[ignore = "bug: queued app events keep the handle of a destroyed window"]
 fn events_of_a_destroyed_window_are_dropped() {
     use rf_platform as pf;
     unsafe {
@@ -492,7 +584,6 @@ fn native_table(user: *mut c_void) -> RfNativeWidgetInfo {
 /// refresh. A widget destroyed before it got another callback is destroyed
 /// with the OLD destroy function and the OLD userData.
 #[test]
-#[ignore = "bug: a native widget is destroyed with the callback table from before the reload"]
 fn a_reloaded_native_type_destroys_with_the_new_table() {
     unsafe {
         let ctx = context();
@@ -558,7 +649,6 @@ unsafe fn register_plain(ctx: RfContext, name: &str, base: &str) -> RfResult {
 /// chain have no end (`Registry::is_a`, the native widget lookup
 /// `factory` in renderfi/src/native.rs): the next rfUpdate hangs.
 #[test]
-#[ignore = "bug: rfRegisterType takes a cycle of base types; a later frame never ends"]
 fn a_cycle_of_base_types_is_refused() {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || unsafe {
@@ -1068,7 +1158,8 @@ unsafe fn rough_widget(widget: RfWidget, kind: &'static str) {
                     let (p, n) = s("<box/>");
                     let mut root = 0;
                     assert_eq!(rfLoadMarkup(ctx, p, n, &mut root), RF_ERROR_BUSY);
-                    rfDestroyContext(ctx); // refused: the widget is in use
+                    // (rfDestroyContext here is not refused: it waits, see
+                    // `destroy_context_inside_a_widget_callback_is_deferred`)
                     let mut ud = std::ptr::null_mut();
                     if rfGetNodeUserData(ctx, st.node, &mut ud) != RF_SUCCESS {
                         // the node of this callback is not a live node

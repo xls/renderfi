@@ -27,9 +27,23 @@
 //! Threads: everything runs on the app's owner thread. While the app hands
 //! events to windows or draws them (`busy`), engine callbacks may run C
 //! code; app and window functions called from there return
-//! RF_ERROR_BUSY, so a window is never changed while it is in use.
+//! RF_ERROR_BUSY, so a window is never changed while it is in use. The
+//! context of the window is marked busy for the same time, so that code
+//! gets RF_ERROR_BUSY from the context's owner functions too.
+//!
+//! Destroy calls are the exception: they never fail. `rfDestroyApp`,
+//! `rfDestroyWindow` and `rfDestroyContext` for an object that is in use
+//! (from the frame callback of `rfRun`, from an engine callback) wait
+//! until the function that uses the object returns (defer.rs).
+//!
+//! A panic that is caught at the boundary leaves no mark behind: `busy`
+//! and the other "in use" marks are taken off by guards (`AppBusy`,
+//! `Busy`, `Reset`), and a window that was taken out for a call is put
+//! back.
 
 use crate::generated::*;
+use crate::defer::{self, Dead};
+use crate::native::Busy;
 use crate::{CContext, after_update, before_update, ctx_ref, fail, guard, str_arg, ui_input, version_supported, version_text};
 use renderfi::{Action, Input, Ui};
 use rf_app::{AppWindow, Renderer, WindowUi, rf_access, rf_services};
@@ -136,7 +150,38 @@ pub(crate) struct CApp {
     /// Events are being handed to windows, or a window draws: C code may
     /// run from engine callbacks, and must not change windows now.
     busy: Cell<bool>,
+    /// rfRun is on the stack.
+    in_run: Cell<bool>,
+    /// rfDestroyApp was called. While the app is in use the destroy waits
+    /// (defer.rs); rfRun returns as soon as it can.
+    dying: Cell<bool>,
     state: UnsafeCell<AppState>,
+}
+
+/// Marks the app busy while it lives. Taken off on every way out, also a
+/// panic: a caught panic must not leave the app busy for ever.
+struct AppBusy<'a>(&'a Cell<bool>);
+
+impl<'a> AppBusy<'a> {
+    fn enter(a: &'a CApp) -> AppBusy<'a> {
+        a.busy.set(true);
+        AppBusy(&a.busy)
+    }
+}
+
+impl Drop for AppBusy<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+/// Sets a flag back to false on every way out.
+struct Reset<'a>(&'a Cell<bool>);
+
+impl Drop for Reset<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
 }
 
 // Other threads only read `magic` and use `waker` and `quit`.
@@ -151,6 +196,10 @@ impl CApp {
     fn st(&self) -> &mut AppState {
         // SAFETY: see above.
         unsafe { &mut *self.state.get() }
+    }
+    /// Does a library function on the stack work with the app now?
+    pub(crate) fn in_use(&self) -> bool {
+        self.busy.get() || self.in_run.get()
     }
 }
 
@@ -172,6 +221,17 @@ pub(crate) struct CWindow {
     files_offered: bool,
     /// The window (not a node) takes the drag: a drop is a FILE_DROP.
     file_drag: bool,
+    /// rfDestroyWindow was called while the app was busy: the destroy waits (defer.rs).
+    dying: bool,
+}
+
+impl CWindow {
+    /// Does a library function on the stack work with the window now? (The
+    /// app hands out events or draws; that can be this window.)
+    pub(crate) fn in_use(&self) -> bool {
+        // SAFETY: the window's app lives longer than the window.
+        unsafe { (*self.app).busy.get() }
+    }
 }
 
 /// Run `f` with the GPU render targets of the window that shows `c`. None
@@ -220,12 +280,20 @@ unsafe fn open_window<'a>(window: RfWindow) -> Result<(&'a CApp, &'a mut CWindow
 
 /// Run `f` with an open window.
 fn with_window(window: RfWindow, f: impl FnOnce(&mut AppWindow<CtxUi>, &mut CWindow) -> RfResult) -> RfResult {
+    /// Puts the platform window back on every way out, also a panic.
+    struct Back(*mut CWindow, Option<AppWindow<CtxUi>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            // SAFETY: the handle outlives the call (destroy calls wait or are refused).
+            unsafe { (*self.0).win = self.1.take() };
+        }
+    }
     guard(|| match unsafe { open_window(window) } {
         Ok((_, w)) => {
-            let mut aw = w.win.take().expect("open");
-            let r = f(&mut aw, w);
-            w.win = Some(aw);
-            r
+            let wp: *mut CWindow = w;
+            // SAFETY: `wp` is the window of the handle; one reference at a time.
+            let mut back = Back(wp, unsafe { (*wp).win.take() });
+            f(back.1.as_mut().expect("open"), unsafe { &mut *wp })
         }
         Err(r) => r,
     })
@@ -305,6 +373,8 @@ pub unsafe extern "C" fn rfCreateApp(pCreateInfo: *const RfAppCreateInfo, pApp: 
             waker: state.platform.waker(),
             quit: AtomicBool::new(false),
             busy: Cell::new(false),
+            in_run: Cell::new(false),
+            dying: Cell::new(false),
             state: UnsafeCell::new(state),
         });
         unsafe { *pApp = Box::into_raw(app) as RfApp };
@@ -315,21 +385,43 @@ pub unsafe extern "C" fn rfCreateApp(pCreateInfo: *const RfAppCreateInfo, pApp: 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDestroyApp(app: RfApp) {
     let _ = guard(|| {
-        let a = match unsafe { app_ref(app) } {
-            Ok(a) => a,
-            Err(r) => return r,
-        };
-        for w in a.st().windows.clone() {
-            destroy_window(a, w);
+        // SAFETY: a handle from rfCreateApp (the magic catches some misuse).
+        let a = unsafe { (app as *const CApp).as_ref() };
+        let Some(a) = a.filter(|a| a.magic == APP_MAGIC) else { return RF_ERROR_INVALID_HANDLE };
+        if std::thread::current().id() != a.owner {
+            return fail(RF_ERROR_WRONG_THREAD, "rfDestroyApp: only on the thread that made the app");
+        }
+        if a.dying.replace(true) {
+            return RF_SUCCESS; // asked for already: it is on its way
         }
         let p = app as *mut CApp;
-        // SAFETY: made by rfCreateApp; no window points at it any more.
-        unsafe {
-            (*p).magic = 0;
-            drop(Box::from_raw(p));
+        if a.in_use() {
+            // Called from the frame callback of rfRun or from an engine
+            // callback: a function on the stack still works with the app.
+            // rfRun returns as soon as it can, and the app is destroyed
+            // when that function returns.
+            a.quit.store(true, Ordering::Relaxed);
+            defer::later(Dead::App(p));
+            return RF_SUCCESS;
         }
+        // SAFETY: made by rfCreateApp, on its owner thread, not in use.
+        unsafe { destroy_app(p) };
         RF_SUCCESS
     });
+}
+
+/// Free an app with its windows. Owner thread; nothing on the stack uses it.
+pub(crate) unsafe fn destroy_app(p: *mut CApp) {
+    // SAFETY: see the caller.
+    let a = unsafe { &*p };
+    for w in a.st().windows.clone() {
+        destroy_window(a, w);
+    }
+    // SAFETY: made by rfCreateApp; no window points at it any more.
+    unsafe {
+        (*p).magic = 0;
+        drop(Box::from_raw(p));
+    }
 }
 
 #[cfg(feature = "widgets")]
@@ -551,6 +643,7 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             scale,
             files_offered: false,
             file_drag: false,
+            dying: false,
         }));
         st.windows.push(w);
         c.window.set(w);
@@ -559,10 +652,13 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
     })
 }
 
-/// Close a window and free it.
+/// Close a window and free it. The app's events that name the window go
+/// too: the app must never get the handle of a freed window.
 fn destroy_window(a: &CApp, w: *mut CWindow) {
+    defer::forget(Dead::Window(w)); // (a destroy that waited: it happens now)
     let st = a.st();
     st.windows.retain(|x| *x != w);
+    st.events.retain(|e| e.window != w as RfWindow);
     // SAFETY: made by rfCreateWindow, freed only here.
     let mut b = unsafe { Box::from_raw(w) };
     close(st, &mut b);
@@ -591,14 +687,35 @@ pub(crate) fn context_destroyed(c: &CContext) {
     close(a.st(), w);
 }
 
+/// A destroy that waited (defer.rs). Owner thread; the app is not busy.
+pub(crate) unsafe fn destroy_window_now(w: *mut CWindow) {
+    // SAFETY: the window is alive (see the caller) and its app outlives it.
+    destroy_window(unsafe { &*(*w).app }, w);
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDestroyWindow(window: RfWindow) {
-    let _ = guard(|| match unsafe { window_ref(window) } {
-        Ok((a, w)) => {
-            destroy_window(a, w);
-            RF_SUCCESS
+    let _ = guard(|| {
+        // SAFETY: a handle from rfCreateWindow (the magic catches some misuse).
+        let w = unsafe { (window as *mut CWindow).as_mut() };
+        let Some(w) = w.filter(|w| w.magic == WINDOW_MAGIC) else { return RF_ERROR_INVALID_HANDLE };
+        // SAFETY: the window's app lives longer than the window.
+        let a = unsafe { &*w.app };
+        if std::thread::current().id() != a.owner {
+            return fail(RF_ERROR_WRONG_THREAD, "rfDestroyWindow: only on the thread that made the app");
         }
-        Err(r) => r,
+        if std::mem::replace(&mut w.dying, true) {
+            return RF_SUCCESS; // asked for already: it is on its way
+        }
+        if a.busy.get() {
+            // Called from an engine callback while the app hands out
+            // events or draws: the window may be the one in use. It is
+            // destroyed when that is over.
+            defer::later(Dead::Window(w));
+            return RF_SUCCESS;
+        }
+        destroy_window(a, w);
+        RF_SUCCESS
     });
 }
 
@@ -833,7 +950,7 @@ fn pump(a: &CApp, limit: Option<Duration>) {
     let st = a.st();
     let timeout = wait_time(st, limit);
     let events = st.platform.wait_events(timeout);
-    a.busy.set(true);
+    let _busy = AppBusy::enter(a);
     for e in events {
         dispatch(st, a, e);
     }
@@ -869,6 +986,7 @@ fn pump(a: &CApp, limit: Option<Duration>) {
         if asked.is_empty() {
             continue;
         }
+        let _in_use = Busy::enter(&c.busy); // the window works with the context's Ui
         let ui = aw.ui.ui_mut();
         let asked = match unsafe { &mut *c.widgets.get() } {
             Some(widgets) => widgets.handle_all(ui, asked),
@@ -876,7 +994,6 @@ fn pump(a: &CApp, limit: Option<Duration>) {
         };
         unsafe { (*c.actions.get()).0.extend(asked) };
     }
-    a.busy.set(false);
 }
 
 /// One window event: to the add-ins' own windows, the window, the app's events.
@@ -891,6 +1008,10 @@ fn dispatch(st: &mut AppState, a: &CApp, e: pf::Event) {
     let (Some(aw), Some(c)) = (w.win.as_mut(), unsafe { w.ctx.as_ref() }) else { return };
     let handle = wp as RfWindow;
     let event = |ty| AppEvent::new(ty, handle);
+    // The window works with the context's Ui: C code that runs meanwhile
+    // (engine callbacks) gets RF_ERROR_BUSY from the context's owner
+    // functions, and a destroy of the context waits.
+    let _in_use = Busy::enter(&c.busy);
     let actions = match &e {
         pf::Event::CloseRequested { .. } => {
             st.events.push_back(event(RF_APP_EVENT_CLOSE_REQUESTED));
@@ -951,11 +1072,16 @@ fn render(a: &CApp, wp: *mut CWindow) -> bool {
     if c.is_busy() {
         return false; // (cannot happen on the owner thread outside callbacks)
     }
-    a.busy.set(true);
+    // Both marks are guards: a panic in the draw (caught at the boundary)
+    // takes them off, so the app and the context stay usable. The context
+    // is marked too, because the window works with its Ui: a target
+    // renderer of the app that runs in the draw must not change or destroy
+    // the context under it.
+    let _busy = AppBusy::enter(a);
+    let _in_use = Busy::enter(&c.busy);
     before_update(c, aw.ui.ui_mut());
     let drew = aw.draw();
     aw.update_access(&mut st.access, drew);
-    a.busy.set(false);
     drew
 }
 
@@ -966,26 +1092,35 @@ pub unsafe extern "C" fn rfRun(app: RfApp, frame: RfFrameFn, userData: *mut std:
             Ok(a) => a,
             Err(r) => return r,
         };
-        if a.st().in_frame {
+        if a.in_run.get() {
             return fail(RF_ERROR_BUSY, "rfRun: called from inside the frame callback");
         }
+        // While rfRun is on the stack the app is in use: rfDestroyApp from
+        // the frame callback waits until rfRun returns (defer.rs).
+        a.in_run.set(true);
+        let _in_run = Reset(&a.in_run);
         // draw first: windows show their UI before the first event
         for w in a.st().windows.clone() {
             render(a, w);
         }
+        // `defer::here()`: between the steps nothing is in use, so contexts
+        // and windows whose destroy call had to wait are destroyed now.
+        defer::here();
         while !should_quit(a) && !a.st().windows.is_empty() {
             pump(a, None);
+            defer::here();
             if let Some(f) = frame {
                 a.st().in_frame = true;
                 // no borrow of the app is held here: the callback may call anything
                 let go_on = unsafe { f(userData, app) };
                 a.st().in_frame = false;
-                if go_on == 0 {
+                if go_on == 0 || a.dying.get() {
                     break;
                 }
             }
             for w in a.st().windows.clone() {
                 render(a, w);
+                defer::here();
             }
         }
         a.quit.store(false, Ordering::Relaxed); // a later rfRun runs again

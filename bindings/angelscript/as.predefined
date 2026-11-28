@@ -611,7 +611,7 @@ class Context {
     string getAtomName(const string &in atom);
     // Two-call idiom: pass NULL to get the count, then an array.
     array<TypeId>@ enumerateTypes();
-    // Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget.
+    // Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT.
     TypeId registerType(const TypeCreateInfo &in createInfo);
     // Look a type up by name.
     TypeId findType(Atom name);
@@ -900,7 +900,7 @@ class Context {
     void dataGridGetSelection(Node grid, uint &out activeRow, uint &out activeColumn, array<GridRange>@ &out ranges);
     // Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE.
     void dataGridPaste(Node grid, const string &in text);
-    // Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group.
+    // Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns.
     void undoPush(const string &in label, uint64 mergeKey, UndoFn@+ callback, bool applyNow);
     // Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo.
     bool undo();
@@ -1267,7 +1267,7 @@ class ScrollToInfo {
 // Something the user did that the app may act on (see the on-* properties).
 class Action {
     ActionEvent event;
-    // The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate.
+    // The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it.
     string name;
     // The node with the handler.
     Node node;

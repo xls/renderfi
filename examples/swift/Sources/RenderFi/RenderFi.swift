@@ -1558,7 +1558,7 @@ public final class Context {
         return Array(buf__.prefix(Int(pCount_)))
     }
 
-    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget.
+    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT.
     public func registerType(_ pCreateInfo: RfTypeCreateInfo) throws -> RfTypeId {
         var pCreateInfo_ = pCreateInfo
         pCreateInfo_.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO

@@ -450,7 +450,7 @@ typedef struct RfAction {
     RfStructureType sType;
     const void* pNext;
     RfActionEvent event;
-    const char* name; /* The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate. */
+    const char* name; /* The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it. */
     size_t nameLength;
     RfNode node; /* The node with the handler. */
     RfNode target; /* The deepest node under the pointer (the drop target for drag-end). */
@@ -1875,7 +1875,7 @@ RF_API uint32_t RF_CALL rfGetApiVersion(void);
  */
 RF_API RfResult RF_CALL rfCreateContext(const RfContextCreateInfo* pCreateInfo, RfContext* pContext);
 
-/* Destroy a context and everything it owns. [thread: owner] */
+/* Destroy a context and everything it owns. Allowed inside a callback of the context (a native widget, the destroy callback, an undo step) and while its window handles events or draws: then the context is destroyed when the function that uses it returns, and the handle is valid until then. Do not use the handle after that. [thread: owner] */
 RF_API void RF_CALL rfDestroyContext(RfContext context);
 
 /* The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime. [thread: free, read]
@@ -1901,7 +1901,7 @@ RF_API RfResult RF_CALL rfGetAtomName(RfContext context, RfAtom atom, const char
  */
 RF_API RfResult RF_CALL rfEnumerateTypes(RfContext context, uint32_t* pCount, RfTypeId* pTypes);
 
-/* Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. [thread: owner]
+/* Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT. [thread: owner]
  * pType (out)
  */
 RF_API RfResult RF_CALL rfRegisterType(RfContext context, const RfTypeCreateInfo* pCreateInfo, RfTypeId* pType);
@@ -2655,7 +2655,7 @@ RF_API RfResult RF_CALL rfEnumerateExtensions(uint32_t* pCount, RfExtensionPrope
  */
 RF_API RfResult RF_CALL rfCreateApp(const RfAppCreateInfo* pCreateInfo, RfApp* pApp);
 
-/* Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not. [thread: owner] */
+/* Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not. Allowed inside the frame callback of rfRun and inside engine callbacks: then rfRun returns as soon as it can, the app is destroyed when the function that uses it returns, and the handle is valid until then. [thread: owner] */
 RF_API void RF_CALL rfDestroyApp(RfApp app);
 
 /* Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin. [thread: owner] [feature: widgets] */
@@ -2799,7 +2799,7 @@ RF_API RfResult RF_CALL rfInstallTools(RfContext context, const RfToolsInfo* pIn
  */
 RF_API RfResult RF_CALL rfCreateWindow(RfApp app, const RfWindowCreateInfo* pCreateInfo, RfWindow* pWindow);
 
-/* Close a window. Its context stays (show it in another window, or destroy it). Destroying a context closes its window; the handle stays valid until rfDestroyWindow. [thread: owner] */
+/* Close a window. Its context stays (show it in another window, or destroy it). Destroying a context closes its window; the handle stays valid until rfDestroyWindow. The events of the window that still wait for rfNextAppEvent are dropped, so no event names a destroyed window. Inside an engine callback while the app hands out events or draws, the window is destroyed when that step is over. [thread: owner] */
 RF_API void RF_CALL rfDestroyWindow(RfWindow window);
 
 /* Size, scale, place, visibility, focus and fullscreen of a window. [thread: owner, read]
@@ -2852,7 +2852,7 @@ RF_API RfResult RF_CALL rfShowFileDialog(RfApp app, const RfFileDialogInfo* pInf
  */
 RF_API RfResult RF_CALL rfOpenUrl(RfApp app, const char* url, size_t urlLength, uint64_t* pRequest);
 
-/* Take the next app or window event, or RF_EMPTY. [thread: owner] [may return RF_EMPTY]
+/* Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. [thread: owner] [may return RF_EMPTY]
  * pEvent (out, life=next)
  */
 RF_API RfResult RF_CALL rfNextAppEvent(RfApp app, RfAppEvent* pEvent);
@@ -2996,7 +2996,7 @@ RF_API RfResult RF_CALL rfDataGridGetSelection(RfContext context, RfNode grid, u
  */
 RF_API RfResult RF_CALL rfDataGridPaste(RfContext context, RfNode grid, const char* text, size_t textLength);
 
-/* Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. [thread: owner]
+/* Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns. [thread: owner]
  * label (in, len=labelLength): What an Edit menu shows after 'Undo': 'Move Cube' (or a language key).
  * mergeKey (in): 0: never merge.
  * userData (in, optional): Passed to callback and to freeData.

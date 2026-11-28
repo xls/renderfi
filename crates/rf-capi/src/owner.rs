@@ -210,8 +210,11 @@ fn remove(c: &CContext, ui: &mut Ui, regs: Vec<Reg>) {
             Reg::Image(name) => ui.remove_image(&name),
             Reg::Drawing(name) => ui.remove_drawing(&name),
             Reg::Target(name) => {
+                let cpu_drawn = crate::scene::remove_target(c, &name);
                 if ui.target_size(&name).is_some() {
                     ui.destroy_target(&name);
+                } else if cpu_drawn {
+                    ui.remove_image(&name);
                 }
             }
             Reg::Mesh(name) => crate::scene::remove_mesh(c, &name),

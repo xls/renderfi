@@ -2041,7 +2041,7 @@ def property_grid_next_event(lib, context, grid):
     return pEvent
 
 def next_app_event(lib, app):
-    """Take the next app or window event, or RF_EMPTY. Returns None for RF_EMPTY."""
+    """Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. Returns None for RF_EMPTY."""
     pEvent = RfAppEvent()
     if _ok(lib, None, lib.rfNextAppEvent(app, ctypes.byref(pEvent)), "rfNextAppEvent") == RF_EMPTY:
         return None
