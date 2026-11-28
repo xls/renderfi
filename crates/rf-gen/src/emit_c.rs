@@ -33,7 +33,7 @@ pub fn header(spec: &Spec) -> String {
                 doc_line(&mut o, doc, "");
                 let _ = writeln!(o, "typedef {} {name};\n", ty.c());
             }
-            Item::Handle { name, dispatchable, doc } => {
+            Item::Handle(crate::spec::Handle { name, dispatchable, doc, .. }) => {
                 doc_line(&mut o, doc, "");
                 if *dispatchable {
                     let _ = writeln!(o, "typedef struct {name}_T* {name};\n");

@@ -1069,8 +1069,8 @@ class App {
     uint64 openUrl(const string &in url);
     // Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer).
     void wake();
-    // End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread.
-    bool quit();
+    // End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread.
+    void quit();
 }
 
 // A native window that shows one context. Owned by the app's thread.

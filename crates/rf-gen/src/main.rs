@@ -14,6 +14,8 @@ mod emit_json;
 mod emit_python;
 mod emit_rust;
 mod emit_swift;
+mod marks;
+mod model;
 mod spec;
 
 use std::path::{Path, PathBuf};

@@ -111,7 +111,7 @@ fn imported(t: &CType, spec: &Spec) -> Option<String> {
         other => other,
     }
     .to_string();
-    let dispatchable = spec.items.iter().any(|i| matches!(i, Item::Handle { name, dispatchable: true, .. } if *name == t.base));
+    let dispatchable = spec.items.iter().any(|i| matches!(i, Item::Handle(crate::spec::Handle { name, dispatchable: true, .. }) if *name == t.base));
     Some(match (t.ptr, t.base.as_str()) {
         (0, "void") => return None,
         (0, _) if dispatchable => "OpaquePointer?".into(),
@@ -647,7 +647,7 @@ pub fn binding(spec: &Spec) -> String {
     // classes for the handles made by an rfCreate function and freed by an
     // rfDestroy one (RfApp, RfWindow): they own the handle
     for item in &spec.items {
-        let Item::Handle { name, dispatchable: true, doc } = item else { continue };
+        let Item::Handle(crate::spec::Handle { name, dispatchable: true, doc, .. }) = item else { continue };
         let Some(stem) = name.strip_prefix("Rf").filter(|s| *s != "Context") else { continue };
         let destroy = format!("rfDestroy{stem}");
         if !spec.funcs().any(|f| f.name == destroy) || !spec.funcs().any(|f| f.name == format!("rfCreate{stem}")) {
@@ -674,7 +674,7 @@ pub fn binding(spec: &Spec) -> String {
 
     o.push_str("/// The functions that take no handle.\nextension RenderFi {\n");
     for f in spec.funcs() {
-        let takes_handle = f.params.first().is_some_and(|p| p.ty.ptr == 0 && spec.items.iter().any(|i| matches!(i, Item::Handle { name, .. } if *name == p.ty.base)));
+        let takes_handle = f.params.first().is_some_and(|p| p.ty.ptr == 0 && spec.items.iter().any(|i| matches!(i, Item::Handle(crate::spec::Handle { name, .. }) if *name == p.ty.base)));
         if !takes_handle && f.name != "rfCreateContext" {
             emit_fn(&mut o, spec, f, None, "    ");
         }

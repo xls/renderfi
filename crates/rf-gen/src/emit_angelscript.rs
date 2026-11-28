@@ -208,7 +208,7 @@ fn kind(spec: &Spec, base: &str) -> Kind {
                 }
                 return Kind::Enum { c: base.into() };
             }
-            Item::Handle { name, dispatchable, .. } if name == base => {
+            Item::Handle(crate::spec::Handle { name, dispatchable, .. }) if name == base => {
                 return if *dispatchable {
                     let made = spec.funcs().any(|f| f.name == format!("rfCreate{}", sname(base)));
                     Kind::Handle { c: base.into(), scoped: !made }
@@ -487,7 +487,7 @@ pub fn generate(spec: &Spec) -> Output {
 
     // handles
     for i in &spec.items {
-        if let Item::Handle { name, dispatchable, doc } = i {
+        if let Item::Handle(crate::spec::Handle { name, dispatchable, doc, .. }) = i {
             let s = sname(name);
             if *dispatchable {
                 regs.ref_types.push((s, one_line(doc)));
@@ -2132,24 +2132,27 @@ mod tests {
     fn rules() {
         let spec = crate::spec::parse(
             r#"api t 0.1.0
-handle RfContext dispatchable ""
-handle RfNode u64 ""
+handle RfContext dispatchable own=caller destroy=rfDestroyContext ""
+handle RfNode u64 own=weak ""
 enum RfResult int32_t ""
   RF_SUCCESS 0 ""
   RF_EMPTY 3 ""
 end
-callback RfTickFn -> void ""
+callback RfTickFn -> void thread=owner reenter=all ""
   in void* userData ""
   in uint32_t count ""
 end
 fn rfCreateContext -> RfResult thread=free ""
-  out RfContext* pContext ""
+  out RfContext* pContext destroy=rfDestroyContext ""
 end
-fn rfFind -> RfResult thread=owner "Node 0 and RF_EMPTY when there is none."
+fn rfDestroyContext -> void thread=owner ""
+  in RfContext context ""
+end
+fn rfFind -> RfResult thread=owner empty "Node 0 and RF_EMPTY when there is none."
   in RfContext context ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
-  out RfNode* pNode ""
+  out RfNode* pNode nullable ""
 end
 fn rfSum -> RfResult thread=owner ""
   in RfContext context ""

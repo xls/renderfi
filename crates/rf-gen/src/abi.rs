@@ -42,7 +42,7 @@ fn named_sizes(spec: &Spec) -> HashMap<String, (usize, usize)> {
                 let v = m[&ty.base];
                 m.insert(name.clone(), v);
             }
-            Item::Handle { name, .. } => {
+            Item::Handle(crate::spec::Handle { name, .. }) => {
                 m.insert(name.clone(), (8, 8)); // a pointer or a u64
             }
             Item::Enum(e) => {
@@ -104,7 +104,7 @@ pub fn manifest(spec: &Spec) -> String {
             Item::Typedef { name, ty, .. } => {
                 let _ = writeln!(o, "typedef {name} {}", ty.c());
             }
-            Item::Handle { name, dispatchable, .. } => {
+            Item::Handle(crate::spec::Handle { name, dispatchable, .. }) => {
                 let _ = writeln!(o, "handle {name} {}", if *dispatchable { "pointer" } else { "uint64_t" });
             }
             Item::Enum(e) => {

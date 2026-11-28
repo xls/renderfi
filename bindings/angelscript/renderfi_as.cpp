@@ -4456,7 +4456,6 @@ void g_rfQuit(asIScriptGeneric* gen) {
     RfApp self = static_cast<RfApp>(gen->GetObject());
     RfResult r = rfQuit(self);
     if (r < 0) { fail("rfQuit", r); return; }
-    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfCodeEditorRegister(asIScriptGeneric* gen) {
@@ -6460,7 +6459,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"App", "uint64 openUrl(const string &in url)", g_rfOpenUrl, 0},
         {"Window", "bool render()", g_rfRenderWindow, 0},
         {"App", "void wake()", g_rfWakeApp, 0},
-        {"App", "bool quit()", g_rfQuit, 0},
+        {"App", "void quit()", g_rfQuit, 0},
         {"Context", "void codeEditorRegister()", g_rfCodeEditorRegister, RF_FEATURE_CODE_EDITOR_BIT},
         {"Context", "void codeEditorSetText(Node node, const string &in text)", g_rfCodeEditorSetText, RF_FEATURE_CODE_EDITOR_BIT},
         {"Context", "string codeEditorGetText(Node node)", g_rfCodeEditorGetText, RF_FEATURE_CODE_EDITOR_BIT},

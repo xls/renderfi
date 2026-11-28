@@ -2101,7 +2101,7 @@
     {"kind": "function", "name": "rfWakeApp", "returns": "RfResult", "thread": "free", "read": false, "feature": null, "doc": "Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer).", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfQuit", "returns": "RfResult", "thread": "free", "read": false, "feature": null, "doc": "End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread.", "params": [
+    {"kind": "function", "name": "rfQuit", "returns": "RfResult", "thread": "free", "read": false, "feature": null, "doc": "End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread.", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfCodeSeverity", "type": "int32_t", "doc": "How bad a diagnostic is.", "values": [

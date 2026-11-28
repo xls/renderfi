@@ -57,7 +57,7 @@ pub fn capi(spec: &Spec) -> String {
                 doc_comment(&mut o, doc);
                 let _ = writeln!(o, "pub type {name} = {};\n", rust_ty(ty));
             }
-            Item::Handle { name, dispatchable, doc } => {
+            Item::Handle(crate::spec::Handle { name, dispatchable, doc, .. }) => {
                 doc_comment(&mut o, doc);
                 if *dispatchable {
                     let _ = writeln!(o, "#[repr(C)]\npub struct {name}_T {{\n    _private: [u8; 0],\n}}");

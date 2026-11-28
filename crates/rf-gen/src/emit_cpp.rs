@@ -169,7 +169,7 @@ pub fn header(spec: &Spec) -> String {
     // a class per other dispatchable handle; a class comes after the
     // classes its methods return
     let mut todo: Vec<(&String, &String)> = spec.items.iter().filter_map(|i| match i {
-        Item::Handle { name, dispatchable: true, doc } if name != "RfContext" => Some((name, doc)),
+        Item::Handle(crate::spec::Handle { name, dispatchable: true, doc, .. }) if name != "RfContext" => Some((name, doc)),
         _ => None,
     }).collect();
     let mut done: Vec<String> = Vec::new();
@@ -236,7 +236,7 @@ fn returned_handles(spec: &Spec, handle: &str) -> Vec<String> {
 /// -> `Widget`), if `ty` is one.
 fn wrapped_handle(spec: &Spec, ty: &str) -> Option<String> {
     spec.items.iter().find_map(|i| match i {
-        Item::Handle { name, dispatchable: true, .. } if name == ty && name != "RfContext" => Some(name.strip_prefix("Rf").unwrap_or(name).to_string()),
+        Item::Handle(crate::spec::Handle { name, dispatchable: true, .. }) if name == ty && name != "RfContext" => Some(name.strip_prefix("Rf").unwrap_or(name).to_string()),
         _ => None,
     })
 }
@@ -354,7 +354,7 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
 
 /// True when `f` takes a handle first (it is a method of that handle's class).
 fn takes_handle(spec: &Spec, f: &Func) -> bool {
-    f.params.first().is_some_and(|p| p.ty.ptr == 0 && spec.items.iter().any(|i| matches!(i, Item::Handle { name, .. } if *name == p.ty.base)))
+    f.params.first().is_some_and(|p| p.ty.ptr == 0 && spec.items.iter().any(|i| matches!(i, Item::Handle(crate::spec::Handle { name, .. }) if *name == p.ty.base)))
 }
 
 /// The group of a free function: the word after "rf" (`rfTraceBegin` -> "Trace").

@@ -2836,7 +2836,7 @@ public final class App {
         return res__
     }
 
-    /// End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread.
+    /// End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread.
     @discardableResult public func quit() throws -> Int32 {
         let res__ = try check(rfQuit(handle), "rfQuit")
         return res__

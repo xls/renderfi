@@ -2384,7 +2384,7 @@ public:
     RfResult pollEvents(uint64_t timeoutNs) { return check(nullptr, rfPollEvents(h_, timeoutNs), "rfPollEvents"); }
     /// Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer).
     RfResult wake() { return check(nullptr, rfWakeApp(h_), "rfWakeApp"); }
-    /// End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread.
+    /// End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread.
     RfResult quit() { return check(nullptr, rfQuit(h_), "rfQuit"); }
 
 private:

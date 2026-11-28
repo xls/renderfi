@@ -38,7 +38,7 @@ pub fn schema(spec: &Spec) -> String {
             Item::Typedef { name, ty, doc } => {
                 format!("{{\"kind\": \"typedef\", \"name\": {}, \"type\": {}, \"doc\": {}}}", q(name), q(&ty.c()), q(doc))
             }
-            Item::Handle { name, dispatchable, doc } => format!(
+            Item::Handle(crate::spec::Handle { name, dispatchable, doc, .. }) => format!(
                 "{{\"kind\": \"handle\", \"name\": {}, \"dispatchable\": {dispatchable}, \"doc\": {}}}",
                 q(name),
                 q(doc)

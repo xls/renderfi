@@ -2854,7 +2854,7 @@ RF_API RfResult RF_CALL rfRenderWindow(RfWindow window);
 /* Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer). [thread: free] */
 RF_API RfResult RF_CALL rfWakeApp(RfApp app);
 
-/* End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread. [thread: free] */
+/* End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread. [thread: free] */
 RF_API RfResult RF_CALL rfQuit(RfApp app);
 
 /* Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. [thread: owner] [feature: code-editor] */

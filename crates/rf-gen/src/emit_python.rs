@@ -114,7 +114,7 @@ pub fn binding(spec: &Spec) -> String {
             Item::Typedef { name, ty, .. } => {
                 let _ = writeln!(o, "{name} = {}", ct(ty, spec));
             }
-            Item::Handle { name, dispatchable, .. } => {
+            Item::Handle(crate::spec::Handle { name, dispatchable, .. }) => {
                 if *dispatchable {
                     let _ = writeln!(o, "{name} = ctypes.c_void_p");
                 } else {
