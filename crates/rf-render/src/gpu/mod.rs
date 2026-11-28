@@ -386,11 +386,17 @@ pub struct BuilderOptions {
     /// page drawn least recently instead (`Sprites::set_image_budget`), so
     /// scrolling through many photos does not reset the atlas.
     pub atlas_budget: usize,
+    /// The time new still pictures may take per frame (scaled and copied
+    /// into the atlas for the upload); the ones after it come in later
+    /// frames ([`BuildStats::images_waiting`]). `None`: no limit (the
+    /// default, for offscreen renders and tests). A window host sets it
+    /// and draws another frame while pictures wait (rf-app does).
+    pub upload_budget: Option<std::time::Duration>,
 }
 
 impl Default for BuilderOptions {
     fn default() -> Self {
-        BuilderOptions { page_size: 2048, atlas_budget: 64 << 20 }
+        BuilderOptions { page_size: 2048, atlas_budget: 64 << 20, upload_budget: None }
     }
 }
 
@@ -422,6 +428,9 @@ pub struct BuildStats {
     pub glyph_micros: u128,
     /// Times the atlas was dropped because it was over budget.
     pub atlas_resets: usize,
+    /// New pictures left out of the frame: over
+    /// [`BuilderOptions::upload_budget`]. Draw another frame for them.
+    pub images_waiting: usize,
     pub micros: u128,
 }
 
@@ -483,6 +492,7 @@ impl Builder {
                 // drawn page makes room for new ones before a full reset
                 let mut s = Sprites::new(options.page_size);
                 s.set_image_budget(options.atlas_budget / 2);
+                s.set_upload_budget(options.upload_budget);
                 s
             },
             instances: Vec::new(),
@@ -638,6 +648,7 @@ impl Builder {
             clips: self.clips.len(),
             sprites_drawn: self.sprites.take_drawn(),
             atlas_resets: self.stats.atlas_resets,
+            images_waiting: self.sprites.take_waiting(),
             micros: t0.elapsed().as_micros(),
         };
         rf_trace::counter!("sprites drawn", self.stats.sprites_drawn);

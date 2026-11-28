@@ -558,6 +558,7 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-platform",
+ "rf-trace",
 ]
 
 [[package]]

@@ -2769,6 +2769,16 @@ impl FrameState {
         self.layout_dirty.push(node);
     }
 
+    /// A picture arrived for the `image` node `node`, and the node's size
+    /// does not depend on it: the node shows it without a new layout.
+    /// False when the node has no layout (then it needs one).
+    pub(crate) fn show_image(&mut self, node: NodeId, image: Arc<rf_render::Image>) -> bool {
+        let Some(l) = node.index().and_then(|i| self.layouts.get_mut(i)).and_then(Option::as_mut).filter(|l| l.id == node) else { return false };
+        l.edit_rare(false, |r| r.image = Some(Graphic::Pixels(image)));
+        self.kept.touch(node);
+        true
+    }
+
     pub(crate) fn text_cache(&self) -> &RefCell<TextCache> {
         &self.text_cache
     }
