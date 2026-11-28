@@ -121,3 +121,114 @@ fn dialogs_stay_in_place_in_the_tree_and_show_in_the_top_layer() {
     t.click((x, y));
     assert_eq!(t.ui.get(inner, "value"), Ok(Value::from("b")));
 }
+
+/// Every kind of popup, each from a widget in a scoped part of the page
+/// that clips (`overflow: hidden`, 26 pixels high).
+const KINDS: &str = r##"
+<box id="root" style="flex-direction: column; width: 100%; height: 100%; padding: 10; gap: 8; align-items: flex-start">
+  <style>
+    .scoped { --accent: #ff0000; color: #00ff00 }
+    .scoped popup { background-color: #0000ff; padding: 6; border-width: 0; border-radius: 0; box-shadow: none }
+    .scoped tooltip { background-color: #ff00ff }
+    .scoped drawer { background-color: #00ffff }
+  </style>
+  <box id="scope" class="scoped" style="flex-direction: row; gap: 6; width: 780; height: 26; overflow: hidden; align-items: flex-start">
+    <select id="select" value="a" style="width: 90; height: 22"><option value="a">Apple</option><option value="b">Banana</option></select>
+    <combo-box id="combo" value="a" style="width: 110; height: 22"><option value="a">Apple</option><option value="b">Banana</option></combo-box>
+    <date-picker id="date" value="2026-11-27" style="width: 130; height: 22"/>
+    <color-picker id="color" value="#ff0000" style="width: 40; height: 22"/>
+    <menu-bar style="height: 22"><menu id="menu" title="File"><menu-item on-click="new">New</menu-item><menu-item on-click="open">Open</menu-item></menu></menu-bar>
+    <input id="field" text="abc" style="width: 80; height: 22"/>
+    <box id="area" style="width: 40; height: 22"/>
+    <context-menu id="context"><menu-item on-click="one">One</menu-item><menu-item on-click="two">Two</menu-item></context-menu>
+    <drawer id="drawer" modal title="Drawer" style="width: 200"><button id="inside" style="height: 20"/></drawer>
+  </box>
+  <box id="cover" style="width: 780; height: 500; z-index: 5; background-color: #888888"/>
+</box>"##;
+
+/// The first node of type `ty` below `root`.
+fn descendant(t: &Test, root: NodeId, ty: &str) -> NodeId {
+    let ctx = t.ui.context();
+    let want = ctx.registry().find(ctx.intern(ty)).unwrap_or_else(|| panic!("no type {ty}"));
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        let node = ctx.node(n).unwrap();
+        if node.ty == want {
+            return n;
+        }
+        stack.extend(node.children.iter().rev());
+    }
+    panic!("no {ty} below the node");
+}
+
+/// The open popup has the scoped styles, lies in the top layer, reaches
+/// out of the clipping scope, is hit first and is drawn over the cover.
+fn check_popup(t: &mut Test, what: &str) {
+    let scope = t.by_id("scope");
+    t.update();
+    let popup = t.popup().unwrap_or_else(|| panic!("{what}: no popup is open"));
+    assert!(tree::inside(&t.ui, popup, scope), "{what}: the popup is in the scoped part of the page");
+    assert!(t.ui.in_top_layer(popup), "{what}: in the top layer");
+    assert_eq!(color(t, popup, "background-color"), BLUE, "{what}: the scoped rule matches");
+    assert_eq!(color(t, popup, "color"), GREEN, "{what}: the scoped color is inherited");
+    assert_eq!(t.ui.css_var(popup, "--accent"), Some("#ff0000"), "{what}: the scoped variable reaches it");
+    let (p, c) = (t.rect_of(popup), t.rect_of(scope));
+    assert!(p.y + p.height > c.y + c.height + 10.0, "{what}: it reaches out of the clip: {p:?} {c:?}");
+    // a point in its padding, below the scope's box
+    let (x, y) = (p.x + 3.0, p.y + p.height - 3.0);
+    assert!(y > c.y + c.height, "{what}: the point is outside the scope");
+    let hit = t.ui.hit_test(x, y).unwrap_or_else(|| panic!("{what}: nothing hit"));
+    assert!(tree::inside(&t.ui, hit, popup), "{what}: the popup is hit first");
+    t.advance(1.0); // (popups fade in)
+    let shot = t.screenshot();
+    assert_eq!(shot.pixel(x as u32, y as u32) & 0xFF_FFFF, 0x00_00FF, "{what}: drawn over the cover, outside the clip");
+    t.app.close_popup(&mut t.ui);
+    t.update();
+    assert!(t.popup().is_none());
+}
+
+#[test]
+fn every_kind_of_popup_takes_the_scoped_styles_and_draws_outside_a_clipping_owner() {
+    let mut t = Test::open(KINDS);
+    // lists and panels that open with a click on the widget
+    for id in ["select", "color", "menu"] {
+        t.click(t.at(id));
+        check_popup(&mut t, id);
+    }
+    // ... or on a part of it
+    for (id, part) in [("combo", "combo-arrow"), ("date", "date-button")] {
+        let button = descendant(&t, t.by_id(id), part);
+        t.click(t.center_of(button));
+        check_popup(&mut t, id);
+    }
+    // a context menu of the app
+    let (ctx, at) = (t.by_id("context"), t.at("area"));
+    t.app.open_context_menu(&mut t.ui, ctx, at.0, at.1).unwrap();
+    check_popup(&mut t, "context menu");
+    // the edit menu of a text field (made by the widgets)
+    t.right_click(t.at("field"));
+    check_popup(&mut t, "edit menu");
+    // a tooltip
+    let select = t.by_id("select");
+    t.ui.set(select, "tooltip", "Pick one").unwrap();
+    t.update();
+    let (x, y) = t.at("select");
+    t.input(Input::PointerMove { x, y });
+    t.advance(1.0);
+    let tip = t.app.tooltip_node().expect("the tooltip shows");
+    assert!(tree::inside(&t.ui, tip, t.by_id("scope")) && t.ui.in_top_layer(tip));
+    assert_eq!(color(&t, tip, "background-color"), Value::Color(0xFFFF_00FF));
+    // a modal drawer: at the window's edge, over the cover, the focus scope
+    let drawer = t.by_id("drawer");
+    t.app.set_drawer_open(&mut t.ui, drawer, true).unwrap();
+    t.update();
+    t.advance(1.0); // (it slides in)
+    assert!(tree::inside(&t.ui, drawer, t.by_id("scope")));
+    assert_eq!(color(&t, drawer, "background-color"), Value::Color(0xFF00_FFFF));
+    assert_eq!(t.ui.modal_scope(), Some(drawer));
+    let r = t.rect_of(drawer);
+    assert!(r.x.abs() < 1.0 && r.height > 500.0, "the drawer fills the window's left edge: {r:?}");
+    let (x, y) = (r.x + r.width - 4.0, 400.0);
+    assert!(tree::inside(&t.ui, t.ui.hit_test(x, y).unwrap(), drawer), "the drawer is hit first");
+    assert_eq!(t.screenshot().pixel(x as u32, y as u32) & 0xFF_FFFF, 0x00_FFFF, "the drawer is drawn over the cover");
+}

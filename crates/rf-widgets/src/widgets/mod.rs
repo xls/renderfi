@@ -1377,6 +1377,12 @@ impl Widgets {
             ui.set(node, atoms::TOP_LAYER, false)?;
             return Ok(node);
         }
+        let parent = self.overlay_parent(ui, owner)?;
+        ui.add(Some(parent), ty, "")
+    }
+
+    /// Where the overlay of `owner` goes in the tree (see `add_overlay`).
+    pub(crate) fn overlay_parent(&self, ui: &Ui, owner: NodeId) -> Result<NodeId, Error> {
         let root = ui.context().root().ok_or(Error::InvalidHandle)?;
         let plain = |n: NodeId| {
             let ctx = ui.context();
@@ -1392,7 +1398,7 @@ impl Widgets {
         if let Some(scope) = ui.modal_scope().filter(|&s| !inside(ui, parent, s)) {
             parent = scope;
         }
-        ui.add(Some(parent), ty, "")
+        Ok(parent)
     }
 
     /// Make a filled popup the open one and give it the keyboard focus.

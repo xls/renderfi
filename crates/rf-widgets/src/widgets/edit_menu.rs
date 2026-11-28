@@ -130,6 +130,17 @@ impl Widgets {
         // plain text: only Copy and Select All
         let commands: &[EditCommand] = if matches!(target, EditTarget::Text(..)) { &[EditCommand::Copy, EditCommand::SelectAll] } else { &EditCommand::ALL };
         let menu = self.edit_menu_nodes(ui, commands)?;
+        // the menu goes near what was clicked, so the styles of that part
+        // of the page reach its list (see `add_overlay`)
+        let (EditTarget::Field(at, _) | EditTarget::Text(at, _)) = target;
+        // (in a sandboxed document that keeps its popups, it stays at the root as before)
+        let home = match ui.document_popup_scope(at) {
+            Some(_) => ui.context().root().ok_or(Error::InvalidHandle)?,
+            None => self.overlay_parent(ui, at)?,
+        };
+        if crate::tree::parent(ui, menu) != Some(home) {
+            ui.append_child(home, menu)?;
+        }
         let keys = ui.edit_keys();
         for &(item, command) in &self.edit_menu.items {
             ui.set(item, atoms::DISABLED, !target.can(ui, command))?;
