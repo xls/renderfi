@@ -7,10 +7,14 @@
 //! - Block containers (`div`, `section`, `li`, `td` ...) are boxes with
 //!   `display: block`. Text and inline elements written straight inside
 //!   one become a text node (as browsers make anonymous boxes).
-//! - `p`, `h1` to `h6`, `a`, `label`, `button` and `pre` are text nodes;
-//!   `strong`, `em`, `u` ... are rich text spans. Spans do not nest in the
-//!   tree: a span inside a span becomes a span beside it that carries the
-//!   look of the outer one.
+//! - `p`, `h1` to `h6`, `pre` and `caption` are text nodes; `strong`,
+//!   `em`, `u` ... are rich text spans, and spans nest like the elements.
+//!   `a` and `label` are text nodes with `display: inline`: inside text
+//!   they flow in it like a span (a link breaks across lines and stays one
+//!   link); alone, or with another `display`, they are boxes.
+//! - A `button` is a box (a flex row that centers its content), so it can
+//!   hold an icon and text like on the web; its content is built like a
+//!   block's. With rf-widgets it is the `button` widget, built the same way.
 //! - Tables are grids: a `table` is one grid; its row groups and rows
 //!   have `display: contents`, so the cells are the grid's items. The
 //!   preset gives every cell its place (`grid-row`, `grid-column`) from
@@ -20,7 +24,7 @@
 
 use crate::{Diagnostic, Error, FrameStats, Kind, NodeId, PropDesc, TypeId, Ui, Value, atoms};
 use rf_core::Atom;
-use rf_markup::{AttrValue, Document, NodeKind};
+use rf_markup::{Document, NodeKind};
 use rf_util::FastSet;
 use std::sync::Arc;
 
@@ -52,6 +56,7 @@ const STYLES: &str = "
   dd { margin-left: 40px }
   hr { height: 1px; margin: 0.5em 0; background-color: currentColor; opacity: 0.4 }
   pre { font-family: mono; white-space: pre }
+  a, label { display: inline }
   a { color: #0000ee; text-decoration: underline; cursor: pointer }
   strong, th { font-weight: bold }
   em, cite, dfn, var { font-style: italic }
@@ -62,11 +67,33 @@ const STYLES: &str = "
   sub { font-size: 0.83em; vertical-align: sub }
   sup { font-size: 0.83em; vertical-align: super }
   mark { color: black; background-color: yellow }
-  button { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; text-align: center; cursor: default }
+  button { display: inline-flex; align-items: center; justify-content: center; padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; text-align: center; cursor: default }
   table { display: grid; grid-auto-columns: minmax(0, 1fr) }
   thead, tbody, tfoot, tr { display: contents }
   td, th { padding: 1px }
   th, caption { text-align: center }
+  [hidden] { display: none }
+  form { display: block }
+  fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border-width: 2px; border-color: #c0c0c0 }
+  legend { padding: 0 2px }
+  details:not([open]) > :not(summary) { display: none }
+  summary { cursor: pointer }
+  summary::before { content: '\\25B8  ' }
+  details[open] > summary::before { content: '\\25BE  ' }
+  video { width: 300px; height: 150px; background-color: black }
+  audio { width: 300px; height: 54px; background-color: #f1f3f4 }
+  file-input { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; white-space: nowrap }
+  progress, meter { width: 10em; height: 1em }
+}
+";
+
+/// The look of the preset's own `dialog` (rf-widgets' dialog has its own):
+/// in the middle of the window, over a dimmed page when it is modal.
+const DIALOG_STYLES: &str = "
+@layer preset-html {
+  dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 1em; border-width: 1px; border-color: black; background-color: white; color: black }
+  dialog:not([open]) { display: none }
+  dialog[modal] { box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.1) }
 }
 ";
 
@@ -76,30 +103,19 @@ const BLOCKS: &[&str] = &[
     "tr", "td", "th", "hr", "meta",
 ];
 /// Text nodes: they hold text, spans and inline boxes.
-const TEXTS: &[&str] = &["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "caption", "figcaption", "title", "a", "label", "button", "li-marker"];
-/// The text nodes that sit in a line of text when they are inside text.
+const TEXTS: &[&str] = &["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "caption", "figcaption", "title", "a", "label", "li-marker"];
+/// The nodes that sit in a line of text when they are inside text.
 const INLINE_TEXTS: &[&str] = &["a", "label", "button"];
 /// Rich text spans (`span`, `b`, `i` and `code` are built in).
-const SPANS: &[&str] = &["strong", "em", "u", "s", "small", "mark", "sub", "sup", "br", "abbr", "cite", "dfn", "var", "kbd", "samp", "del", "ins", "q", "time"];
-
-/// The look a span hands to the spans written inside it (they become
-/// spans beside it): what its tag means in the preset's sheet.
-fn implied_style(tag: &str) -> &'static str {
-    match tag {
-        "b" | "strong" => "font-weight: bold",
-        "i" | "em" | "cite" | "dfn" | "var" => "font-style: italic",
-        "u" | "ins" => "text-decoration: underline",
-        "s" | "del" => "text-decoration: line-through",
-        "code" | "kbd" | "samp" => "font-family: mono",
-        "small" => "font-size: 0.83em",
-        "mark" => "color: black; background-color: yellow",
-        _ => "",
-    }
-}
+const SPANS: &[&str] = &["strong", "em", "u", "s", "small", "mark", "sub", "sup", "br", "abbr", "cite", "dfn", "var", "kbd", "samp", "del", "ins", "q", "time", "wbr"];
 
 /// The state of the preset in one `Ui`.
 pub(crate) struct Html {
+    /// The types whose content is built like a block's (`html_children`):
+    /// the blocks and `button`.
     blocks: FastSet<TypeId>,
+    /// The type of `button` (the preset's or the widget of rf-widgets).
+    pub(crate) button: Option<TypeId>,
     /// Types that sit in a line of text: the inline text nodes, images and fields.
     inline: FastSet<TypeId>,
     li: TypeId,
@@ -115,6 +131,26 @@ pub(crate) struct Html {
     placed: u64,
     colspan: Atom,
     rowspan: Atom,
+    /// The type of `label`.
+    pub(crate) label: Option<TypeId>,
+    /// (label, the control it names), found again when the tree's
+    /// structure changed (html_forms.rs).
+    pub(crate) labels: Vec<(NodeId, NodeId)>,
+    /// The `form` type, when the preset made it (with rf-app-kit's forms,
+    /// `form` is theirs and they submit it: html_forms.rs).
+    pub(crate) own_form: Option<TypeId>,
+    /// The type of `form`, whoever made it.
+    pub(crate) form: Option<TypeId>,
+    /// Combo-boxes of `<input list>` and the id of their datalist, until
+    /// the page is built (html_elements.rs).
+    pub(crate) lists: Vec<(NodeId, String)>,
+    /// The `min` of meters, until they are built.
+    pub(crate) meter_min: Vec<(NodeId, f64)>,
+    /// The node with `autofocus`: it gets the focus after the next update.
+    pub(crate) autofocus: Option<NodeId>,
+    /// The first value of each field of the preset's forms, for a reset:
+    /// (field, (its property, the value)).
+    pub(crate) first: Vec<(NodeId, (Atom, Value))>,
 }
 
 /// Indexes into `Html::table`.
@@ -134,7 +170,7 @@ impl Ui {
     pub fn use_html_preset(&mut self) {
         if !cfg!(feature = "html-preset") {
             // the HTML element names then get an error that says why
-            for tag in BLOCKS.iter().chain(TEXTS).chain(SPANS) {
+            for tag in BLOCKS.iter().chain(TEXTS).chain(SPANS).chain(&["button", "img"]) {
                 self.explain_missing_element(tag, "the HTML preset needs the renderfi feature 'html-preset', which this build leaves out");
             }
             return;
@@ -150,28 +186,34 @@ impl Ui {
                 let _ = ui.ctx.add_type(name, base, doc, defaults, props);
             }
         };
+        // (rf-app-kit's forms have their own `form`)
+        let had_form = self.ctx.registry().find(self.ctx.intern("form")).is_some();
         for &name in BLOCKS {
             let props = match name {
                 "td" | "th" => vec![text("colspan").with_doc("How many columns the cell takes."), text("rowspan").with_doc("How many rows the cell takes (0: to the end of its row group)."), text("scope")],
                 "ul" | "ol" | "li" => vec![text("list-style-type").with_doc("The marker of list items: disc, circle, square, decimal, none, or any text in quotes. Empty: from the list (ul: disc, ol: decimal).")],
                 "meta" => vec![text("charset"), text("name"), text("content"), text("http-equiv")],
-                "form" => vec![text("action"), text("method")],
+                "form" => vec![
+                    text("action"),
+                    text("method"),
+                    text("on-submit").with_doc("Action name sent (event 'submit', payload: the form's data) when the form is submitted: Enter in a field, a submit button. Default: the action 'submit'."),
+                    text("on-reset").with_doc("Action name sent (event 'reset') after a reset button put the fields back. Default: the action 'reset'."),
+                ],
                 _ => Vec::new(),
             };
             add(self, name, "box", "HTML preset: a block.", &block, props);
         }
+        // (with rf-widgets, `button` is its widget: a box too)
+        let button = [("role", Value::from("button")), ("focusable", Value::Bool(true))];
+        add(self, "button", "box", "HTML preset: a button. A box that holds text, icons and other elements.", &button, vec![text("type"), text("name"), text("value")]);
         for &name in TEXTS {
             let (mut defaults, mut props) = (Vec::new(), Vec::new());
             match name {
                 "a" => {
-                    props = vec![text("href").with_doc("Where the link goes. The click sends the action 'link'; the app reads href from the target node."), text("target"), text("rel")];
+                    props = vec![text("href").with_doc("Where the link goes. The click sends the action 'link' with the href as its payload; the action's node has target and rel."), text("target"), text("rel")];
                     defaults = vec![("on-click", Value::from("link")), ("role", Value::from("link"))];
                 }
                 "label" => props = vec![text("for").with_doc("id of the field the label names.")],
-                "button" => {
-                    props = vec![text("type"), text("name"), text("value")];
-                    defaults = vec![("role", Value::from("button")), ("focusable", Value::Bool(true))];
-                }
                 "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => defaults = vec![("role", Value::from("heading")), ("level", Value::Int(name[1..].parse().unwrap_or(1)))],
                 _ => {}
             }
@@ -181,15 +223,28 @@ impl Ui {
             add(self, name, "span", "HTML preset: rich text.", &[], Vec::new());
         }
         add(self, "img", "image", "HTML preset: an image.", &[], vec![text("alt").with_doc("Text for when the image cannot be seen.")]);
+        // forms, media, details, dialog (html_elements.rs)
+        let had_dialog = self.ctx.registry().find(self.ctx.intern("dialog")).is_some();
+        self.html_more_types();
 
         let find = |ui: &Ui, name: &str| ui.ctx.registry().find(ui.ctx.intern(name));
         let set = |ui: &Ui, names: &[&str]| names.iter().filter_map(|n| find(ui, n)).collect::<FastSet<TypeId>>();
         let (Some(li), Some(marker)) = (find(self, "li"), find(self, "li-marker")) else { return };
         let Ok(table) = ["table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th"].map(|n| find(self, n).ok_or(())).into_iter().collect::<Result<Vec<_>, ()>>() else { return };
         let mut inline = set(self, INLINE_TEXTS);
-        inline.extend(set(self, &["img", "image", "svg", "input", "select"]));
+        inline.extend(set(self, &["img", "image", "svg", "input", "select", "output", "file-input", "progress", "meter"]));
+        let mut blocks = set(self, BLOCKS);
+        // (the preset's own; a widget of the name builds its content itself)
+        blocks.extend(set(self, &["fieldset", "details", "video", "audio"]));
+        if !had_dialog {
+            blocks.extend(find(self, "dialog"));
+        }
+        let button = find(self, "button");
+        blocks.extend(button);
+        let own_form = if had_form { None } else { find(self, "form") };
         self.html = Some(Box::new(Html {
-            blocks: set(self, BLOCKS),
+            blocks,
+            button,
             inline,
             li,
             marker,
@@ -200,8 +255,17 @@ impl Ui {
             placed: u64::MAX,
             colspan: self.ctx.intern("colspan"),
             rowspan: self.ctx.intern("rowspan"),
+            label: find(self, "label"),
+            labels: Vec::new(),
+            own_form,
+            form: find(self, "form"),
+            lists: Vec::new(),
+            meter_min: Vec::new(),
+            autofocus: None,
+            first: Vec::new(),
         }));
-        let (sheet, _) = rf_markup::parse_stylesheet_partial(STYLES);
+        let styles = if had_dialog { STYLES.to_string() } else { format!("{STYLES}{DIALOG_STYLES}") };
+        let (sheet, _) = rf_markup::parse_stylesheet_partial(&styles);
         self.sheets.insert(0, (SHEET.to_string(), sheet));
         self.rebuild_style_index();
     }
@@ -230,81 +294,6 @@ impl Ui {
         }
     }
 
-    /// The type an HTML element is made as, when it is not its tag: an
-    /// `input` of type `checkbox`, `radio` or `range` is the widget of
-    /// rf-widgets (`checkbox`, `radio`, `slider`). Without rf-widgets, these
-    /// and `select` are errors that say so.
-    pub(crate) fn html_type(&self, tag: &str, attrs: &[rf_markup::Attr]) -> Result<Option<&'static str>, String> {
-        let widget = |what: &str, ty: &'static str| match self.ctx.registry().find(self.ctx.intern(ty)) {
-            Some(_) => Ok(Some(ty)),
-            None => Err(format!("{what} is the '{ty}' widget of rf-widgets: register the widgets before the markup is loaded (rf_widgets::register(&mut ui) in Rust)")),
-        };
-        match tag {
-            "input" => match attrs.iter().find(|a| a.name == "type").map(|a| &a.value) {
-                Some(AttrValue::String(t)) => match t.as_str() {
-                    "checkbox" => widget("<input type=\"checkbox\">", "checkbox"),
-                    "radio" => widget("<input type=\"radio\">", "radio"),
-                    "range" => widget("<input type=\"range\">", "slider"),
-                    _ => Ok(None),
-                },
-                _ => Ok(None),
-            },
-            "select" => widget("<select>", "select").map(|_| None),
-            _ => Ok(None),
-        }
-    }
-
-    /// An attribute HTML writes differently: `Some` when it was handled here.
-    pub(crate) fn html_attr(&mut self, node: NodeId, tag: &str, name: &str, value: &AttrValue) -> Option<Result<(), String>> {
-        if !self.html_preset() {
-            return None;
-        }
-        // (the option's select takes it when its children are made: `html_select`)
-        if (tag, name) == ("option", "selected") {
-            return Some(Ok(()));
-        }
-        let AttrValue::String(v) = value else { return None };
-        // an input that is a widget (see `html_type`), not a text field
-        let field = tag != "input" || self.is_type(node, atoms::INPUT);
-        match (tag, name) {
-            ("input", "type") => Some(match v.as_str() {
-                "text" | "email" | "search" | "tel" | "url" | "number" => Ok(()),
-                "checkbox" | "radio" | "range" if !field => Ok(()),
-                "password" => self.ctx.set(node, "password", true).map_err(|e| e.to_string()),
-                other => Err(format!("<input type=\"{other}\"> is not in the HTML preset; use a widget of rf-widgets (checkbox, radio, slider) or a text field")),
-            }),
-            // a radio stores its value; a checkbox has none (forms do not submit)
-            ("input", "value") if !field => Some(match self.ctx.type_info(node).is_some_and(|t| t.property(self.ctx.intern("value")).is_some()) {
-                true => self.ctx.set(node, "value", v.as_str()).map_err(|e| e.to_string()),
-                false => Ok(()),
-            }),
-            // radios with one name are one group
-            ("input", "name") if !field && self.ctx.type_info(node).is_some_and(|t| t.property(self.ctx.intern("name")).is_some()) => Some(self.ctx.set(node, "name", v.as_str()).map_err(|e| e.to_string())),
-            ("input" | "textarea", "value") => Some(self.ctx.set(node, atoms::TEXT, v.as_str()).map_err(|e| e.to_string())),
-            // (forms do not submit: a field needs no name)
-            ("input" | "textarea" | "select", "name" | "autocomplete") => Some(Ok(())),
-            _ => None,
-        }
-    }
-
-    /// After the options of a `select` were made: the select's value is
-    /// that of its first option with `selected`.
-    pub(crate) fn html_select(&mut self, doc: &Arc<Document>, i: usize, select: NodeId) {
-        let attr = |c: usize, name: &str| match &doc.nodes[c].kind {
-            NodeKind::Element { tag, attrs } if tag == "option" => attrs.iter().find(|a| a.name == name).map(|a| a.value.clone()),
-            _ => None,
-        };
-        let Some(c) = doc.nodes[i].children.iter().copied().find(|&c| attr(c, "selected").is_some()) else { return };
-        let value = match attr(c, "value") {
-            Some(AttrValue::String(v)) => v,
-            _ => doc.nodes[c].children.iter().filter_map(|&t| match &doc.nodes[t].kind {
-                NodeKind::Text(t) => Some(t.trim()),
-                _ => None,
-            }).collect::<Vec<_>>().join(" "),
-        };
-        let _ = self.ctx.set(select, "value", value);
-    }
-
     /// Build the children of block container `i` (an HTML block) into
     /// `node`. Blocks become children. A run of text and inline elements
     /// with text in it becomes one text node, so it flows in lines. In a
@@ -312,9 +301,12 @@ impl Ui {
     /// grid item, or a block), a span in a text node of its own.
     pub(crate) fn html_children(&mut self, doc: &Arc<Document>, i: usize, node: NodeId, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) {
         let kids = &doc.nodes[i].children;
+        // a button is a flex row: each box in it (an icon, say) is an item
+        // of its own, and only text and spans flow together
+        let flex = self.html.as_ref().is_some_and(|h| h.button.is_some() && self.ctx.node(node).map(|n| n.ty) == h.button);
         let inline = |ui: &Ui, c: usize| match &doc.nodes[c].kind {
             NodeKind::Text(_) => true,
-            NodeKind::Element { tag, .. } => ui.type_of(tag).is_some_and(|t| ui.is_span_type(t) || ui.html.as_ref().is_some_and(|h| h.inline.contains(&t))),
+            NodeKind::Element { tag, .. } => ui.type_of(tag).is_some_and(|t| ui.is_span_type(t) || (!flex && ui.html.as_ref().is_some_and(|h| h.inline.contains(&t)))),
         };
         let blank = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim().is_empty());
         let mut k = 0;
@@ -375,7 +367,7 @@ impl Ui {
                     let t = if n == last { t.trim_end() } else { t };
                     pieces.extend(self.html_text(atoms::SPAN, t, doc, c, errors, created));
                 }
-                NodeKind::Element { .. } => self.html_inline(doc, c, "", errors, created, &mut pieces),
+                NodeKind::Element { .. } => pieces.extend(self.build_element(doc, c, errors, created)),
             }
             for p in pieces {
                 let _ = self.ctx.append_child(line, p);
@@ -385,46 +377,6 @@ impl Ui {
 
     fn html_text(&mut self, ty: Atom, text: &str, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
         self.text_child(ty, text, doc, i, errors, created)
-    }
-
-    /// Build inline element `c` for a line of text. A span with elements
-    /// inside does not nest: its own text becomes spans of its type, and
-    /// the spans inside it come beside them with `carried` (the look of
-    /// the spans around) plus this span's look as their style.
-    pub(crate) fn html_inline(&mut self, doc: &Arc<Document>, c: usize, carried: &str, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>, out: &mut Vec<NodeId>) {
-        let NodeKind::Element { tag, attrs } = &doc.nodes[c].kind else { return };
-        let is_span = self.type_of(tag).is_some_and(|t| self.is_span_type(t));
-        let nested = doc.nodes[c].children.iter().any(|&k| matches!(doc.nodes[k].kind, NodeKind::Element { .. }));
-        // (documents that are not trusted go the checked way, element by element)
-        if !is_span || (!nested && carried.is_empty()) || self.sandbox.building.is_some() {
-            out.extend(self.build_element(doc, c, errors, created));
-            return;
-        }
-        let own = attrs.iter().find(|a| a.name == "style").and_then(|a| match &a.value {
-            AttrValue::String(s) => Some(s.as_str()),
-            _ => None,
-        });
-        let inner = format!("{carried};{};{}", implied_style(tag), own.unwrap_or(""));
-        let mut first = true;
-        for &k in &doc.nodes[c].children {
-            match &doc.nodes[k].kind {
-                NodeKind::Text(t) => {
-                    let Ok(n) = self.ctx.create(tag.as_str()) else { continue };
-                    created.push(n);
-                    self.note_source(n, doc, c);
-                    let _ = self.set_style(n, carried);
-                    for a in attrs.iter().filter(|a| first || a.name != "id") {
-                        if let Err(e) = self.apply_attr(n, a) {
-                            errors.push(Diagnostic { pos: a.pos, message: self.explain_attr_error(n, &a.name, &e) });
-                        }
-                    }
-                    let _ = self.ctx.set(n, atoms::TEXT, t.as_str());
-                    first = false;
-                    out.push(n);
-                }
-                NodeKind::Element { .. } => self.html_inline(doc, k, &inner, errors, created, out),
-            }
-        }
     }
 
     /// The marker of list item `li`: its `list-style-type` (set on the
@@ -463,6 +415,7 @@ impl Ui {
         let scanned = version != h.structure;
         if scanned {
             h.items = self.ctx.tree().iter().filter(|n| n.ty == h.li).map(|n| n.id).collect();
+            h.labels = self.html_labels(h.label);
             h.structure = version;
         }
         let mut changed = false;
@@ -479,7 +432,15 @@ impl Ui {
             // (the markers are no list items: the list is still right)
             h.structure = self.ctx.structure_version();
         }
+        let focus = h.autofocus.take();
         self.html = Some(h);
+        if scanned {
+            // the fields and buttons of forms send their actions (html_forms.rs)
+            changed |= self.html_wire_forms();
+        }
+        if let Some(f) = focus {
+            self.focus(Some(f));
+        }
         changed
     }
 

@@ -74,13 +74,15 @@ fn a_page_of_html_lays_out_like_html() {
     let h1 = style("title");
     assert_eq!((h1.text.font_size, h1.text.bold()), (32.0, true), "2em of the browser's 16 px");
     assert_eq!(style("intro").layout.margin.top, L::Dimension::Px(16.0));
-    // inline elements are pieces of the paragraph's text; a span in a span comes beside it
-    assert_eq!(kids(&ui, id("intro")), ["span", "b", "i", "span", "a", "span"]);
-    let nested = ui.context().node(id("intro")).unwrap().children[2];
+    // inline elements are pieces of the paragraph's text; spans nest like the elements
+    assert_eq!(kids(&ui, id("intro")), ["span", "b", "span", "a", "span"]);
+    let b = ui.context().node(id("intro")).unwrap().children[1];
+    assert_eq!(kids(&ui, b), ["span", "i"]);
+    let nested = ui.context().node(b).unwrap().children[1];
     let s = ui.layout(nested).unwrap().style.text;
-    assert!(s.bold() && s.italic, "the inner span keeps the look of the outer one");
+    assert!(s.bold() && s.italic, "the inner span inherits the look of the outer one");
     assert_eq!(ui.layout(id("intro")).unwrap().text.as_ref().unwrap().lines.len(), 1);
-    // the link is a box in the line: it can be clicked
+    // the link is a piece of the line: it has the box of the paragraph
     let link = rect(&ui, "link");
     assert!(link.2 > 10.0 && link.1 >= intro.1 && link.1 + link.3 <= intro.1 + intro.3 + 1.0, "{link:?} in {intro:?}");
     assert_eq!(ui.get(id("link"), "href").unwrap(), Value::from("https://example.com"));
@@ -116,8 +118,8 @@ fn a_page_of_html_lays_out_like_html() {
 fn clicking_a_link_sends_an_action() {
     let (mut ui, _) = load(PAGE);
     let link = ui.find("link").unwrap();
-    let r = ui.layout(link).unwrap().rect;
-    let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    // (a point on its letters: the link is a piece of the paragraph's text)
+    let (x, y) = crate::html_elements_tests::piece_point(&ui, link, 0);
     ui.input(Input::PointerMove { x, y });
     ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
     let actions = ui.input(Input::PointerUp { x, y, button: PointerButton::Primary });
