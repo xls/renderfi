@@ -634,17 +634,48 @@ fn a_skin_switch_restyles_without_building_again() {
 
 /// The skin written from scratch is scoped to its card (`.retro`): the
 /// list of its select is in the top layer near the select, so it takes
-/// that skin (its `--popup` variable), not the skin of the switch.
+/// that skin (the cream `--popup`, black text and lines, the mono font,
+/// the pink accent on the chosen row), not the skin of the switch.
 #[test]
 fn the_custom_skin_styles_the_list_of_its_select() {
+    use renderfi::Value;
     let mut t = open_app();
     open_demo(&mut t, "skinning/custom");
     t.click(css(".copy .retro select").first());
+    t.advance(1.0); // (the list fades in)
     let popup = t.app.0.widgets.popup_node().expect("the list is open");
     assert!(t.ui.in_top_layer(popup));
     let retro = t.ui.select(".copy .retro").unwrap()[0];
     assert!(rf_widgets::tree::inside(&t.ui, popup, retro), "the list lies in the retro card");
-    assert_eq!(t.ui.computed(popup, "background-color"), Some(renderfi::Value::Color(0xFFFF_F6D6)), "the retro --popup");
+    let look = |n, p: &str| t.ui.computed(n, p);
+    const BLACK: Option<Value> = Some(Value::Color(0xFF11_1111));
+    assert_eq!(look(popup, "background-color"), Some(Value::Color(0xFFFF_F6D6)), "the retro --popup");
+    assert_eq!(look(popup, "color"), BLACK);
+    assert_eq!(look(popup, "border-color"), BLACK);
+    assert_eq!(t.ui.layout(popup).unwrap().style.layout.border.left, 2.0, "the retro border");
+    assert_eq!(look(popup, "font-family"), Some(Value::from("mono")));
+    // the rows: the chosen one ("Solid") has the retro accent, both the mono font
+    let rows = t.ui.context().node(popup).unwrap().children.clone();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(look(rows[1], "background-color"), Some(Value::Color(0xFFFF_4F9A)), "the chosen row has the retro accent");
+    assert_eq!(look(rows[1], "color"), BLACK, "the retro --accent-fg");
+    assert_eq!(look(rows[0], "color"), BLACK);
+    for row in rows {
+        let text = t.ui.context().node(row).unwrap().children[0];
+        assert_eq!(look(text, "font-family"), Some(Value::from("mono")));
+    }
+    // the picture: cream inside the list, pink on the chosen row
+    let (p, r) = (t.ui.screen_rect(popup).unwrap(), t.ui.screen_rect(rows_of(&t, popup)[1]).unwrap());
+    let shot = t.screenshot();
+    if let Some(dir) = std::env::var_os("RF_SHOT_DIR") {
+        shot.save(&std::path::Path::new(&dir).join("custom-skin-list.png")).unwrap();
+    }
+    assert_eq!(shot.pixel((p.x + p.width - 6.0) as u32, (p.y + 6.0) as u32) & 0xFF_FFFF, 0xFF_F6D6, "the list is cream");
+    assert_eq!(shot.pixel((r.x + r.width - 6.0) as u32, (r.y + 4.0) as u32) & 0xFF_FFFF, 0xFF_4F9A, "the chosen row is pink");
+}
+
+fn rows_of(t: &TestApp<App>, popup: renderfi::NodeId) -> Vec<renderfi::NodeId> {
+    t.ui.context().node(popup).unwrap().children.clone()
 }
 
 /// Golden frames of a few widget demos in each skin (dark): the text of
