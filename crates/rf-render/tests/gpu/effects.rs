@@ -422,6 +422,83 @@ fn masks_match() {
     compare(&mut gpu, "fx-mask-blend", &dl, &FontCollection::new(), 150, 150, 1.0, Limits { exact: 4, edge_fraction: 0.01, worst: 6 });
 }
 
+/// The showcase's mask demo as a small UI: a list whose lines fade out
+/// at its bottom (`mask-image` on the list, so its text fades too), and a
+/// title with a moving shine (`mask-size` and an animated `mask-position`).
+const MASKED_UI: &str = "
+    .root { width: 360; height: 300; padding: 10; gap: 10; flex-direction: column; background-color: #000 }
+    .list { flex-direction: column; width: 300; height: 180; overflow: hidden; border-radius: 8; background-color: #3050a0;
+            mask-image: linear-gradient(to bottom, black 60%, transparent) }
+    .line { height: 30; padding: 0 12; align-items: center; flex-shrink: 0; color: #fff }
+    .shine { font-size: 32; font-weight: bold; color: #fff; align-self: flex-start;
+             mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.4) 30%, black 50%, rgba(0, 0, 0, 0.4) 70%);
+             mask-size: 200% 100%; animation: sweep 2s linear infinite }
+    @keyframes sweep { from { mask-position: 100% 0 } to { mask-position: -100% 0 } }";
+
+const MASKED_MARKUP: &str = r#"<box class="root"><box class="list">
+    <box class="line"><text>WWWWWWWWWWWW</text></box><box class="line"><text>WWWWWWWWWWWW</text></box>
+    <box class="line"><text>WWWWWWWWWWWW</text></box><box class="line"><text>WWWWWWWWWWWW</text></box>
+    <box class="line"><text>WWWWWWWWWWWW</text></box><box class="line"><text>WWWWWWWWWWWW</text></box>
+    </box><text class="shine">WWWWWWWW</text></box>"#;
+
+/// The brightest green channel in the rows `y0..y1` and columns `x0..x1`.
+fn brightest(s: &rf_render::Surface, x0: u32, x1: u32, y0: u32, y1: u32) -> u32 {
+    (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| (s.pixel(x, y) >> 8) & 0xFF).max().unwrap_or(0)
+}
+
+/// What the masked UI must show: the list's top line at full strength,
+/// its last line nearly gone (text and background), and the bright part
+/// of the title (`title`) at `shine`, a part of its width.
+fn check_masked(name: &str, s: &rf_render::Surface, title: Rect, shine: f32) {
+    // the list is at 10,10 300 x 180: lines of 30 px
+    let top = brightest(s, 10, 310, 15, 35);
+    let last = brightest(s, 10, 310, 165, 188);
+    assert!(top > 200, "{name}: the first line shows ({top})");
+    assert!(last * 3 < top, "{name}: the last line fades out: {last} of {top}");
+    let panel = |y: u32| s.pixel(300, y) & 0xFF;
+    assert!(panel(20) > 0x90 && panel(186) < 0x20, "{name}: the background fades too: {:x} -> {:x}", panel(20), panel(186));
+    // the title in 8 columns: the brightest one is where the mask's middle is
+    let step = title.width / 8.0;
+    let column = |i: usize| {
+        let x = title.x + step * i as f32;
+        brightest(s, x as u32, (x + step) as u32, title.y as u32, (title.y + title.height) as u32)
+    };
+    let columns: Vec<u32> = (0..8).map(column).collect();
+    let (best, _) = columns.iter().enumerate().max_by_key(|(_, v)| **v).unwrap();
+    let want = (shine * 8.0) as usize;
+    assert!(best.abs_diff(want) <= 1, "{name}: the shine is near column {want}, not {best}: {columns:?}");
+    let dim = *columns.iter().min().unwrap();
+    assert!(dim * 2 < columns[best], "{name}: away from the shine the title is dim: {columns:?}");
+}
+
+/// `mask-image` on a box masks its whole subtree (children and text),
+/// and `mask-size` with an animated `mask-position` moves the mask: the
+/// GPU and fatmap agree, and both show it.
+#[test]
+fn a_masked_subtree_fades_its_children_and_text() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut ui = renderfi::Ui::with_threads(0);
+    ui.set_stylesheet("masked", MASKED_UI).unwrap();
+    let root = ui.load_markup(MASKED_MARKUP).unwrap();
+    ui.set_root(root).unwrap();
+    // the animation starts at 0
+    ui.set_time(0.0);
+    ui.prepare_frame(360.0, 300.0);
+    let title = ui.screen_rect(ui.select(".shine").unwrap()[0]).unwrap();
+    // (time, where the shine is across the title: the mask is twice as
+    // wide as the title, and its middle moves by two widths in 2 s)
+    for (at, shine) in [(0.25, 0.25), (0.5, 0.5), (0.75, 0.75)] {
+        ui.set_time(at);
+        let (list, fonts) = ui.prepare_frame(360.0, 300.0);
+        let name = format!("fx-masked-ui-{at}");
+        let (_, got) = compare_on(&mut gpu, &name, list, fonts, 360, 300, 1.0, CLEAR, SHAPES);
+        let mut want = rf_render::Surface::new(360, 300);
+        rf_render::FatmapRenderer::new(0).render(list, fonts, &mut want, 1.0, CLEAR);
+        check_masked(&format!("{name} fatmap"), &want, title, shine);
+        check_masked(&format!("{name} gpu"), &got, title, shine);
+    }
+}
+
 #[test]
 fn nested_layers_match() {
     let Some(mut gpu) = renderer() else { return };
