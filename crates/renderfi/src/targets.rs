@@ -39,7 +39,9 @@ impl Ui {
         let (width, height) = (width.min(MAX_TARGET_SIDE), height.min(MAX_TARGET_SIDE));
         let same = self.images.get(name).is_some_and(|i| i.target_name().is_some() && (i.width, i.height) == (width, height));
         if !same {
-            self.images.insert(name.to_string(), Arc::new(Image::target(name, width, height)));
+            if self.images.insert(name.to_string(), Arc::new(Image::target(name, width, height))).is_none() {
+                self.assets.registered += 1;
+            }
             self.frame.invalidate(); // the natural size may change the layout
         }
     }

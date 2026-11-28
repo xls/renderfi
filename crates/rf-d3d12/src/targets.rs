@@ -17,20 +17,14 @@
 //!   with the same code that draws a window frame.
 //!
 //! The names, sizes and states of the targets, and which of them a frame
-//! must fill, are shared code (`rf_render::gpu::TargetTable`); this file
+//! must fill, are shared code (`rf_render::gpu::GpuRenderer`); this file
 //! makes the textures and records the passes.
-//!
-//! A renderer without targets holds an empty map and no Direct3D objects.
 
-use crate::device::{DescriptorHeap, Error, Gpu, HostBuffer, full_area};
-use crate::mesh3d::Mesh3d;
-use crate::renderer::{Attachment, D3d12Renderer, ROOT_CLIPS, ROOT_COLOR, ROOT_CONSTANTS, ROOT_MASK, TARGET_FORMAT};
+use crate::device::{DescriptorHeap, Error, HostBuffer, full_area};
+use crate::renderer::{D3d12Device, Pipeline, ROOT_CLIPS, ROOT_COLOR, ROOT_CONSTANTS, ROOT_MASK, TARGET_FORMAT};
 use crate::sys::*;
-use rf_render::DisplayList;
-use rf_render::gpu::{Clip, FRAMES_IN_FLIGHT, Instance, PipelineKind, RenderTargets, TargetFill, TargetTable, TargetWork, as_bytes, mipmap_quads};
+use rf_render::gpu::{Clip, FRAMES_IN_FLIGHT, Instance, TargetFill, as_bytes, mipmap_quads};
 use rf_render::mip::{level_count, level_size};
-use rf_render::scene3d::Scene3d;
-use rf_text::FontCollection;
 use std::ffi::c_void;
 
 /// What a custom target renderer gets: raw Direct3D 12 pointers, with the
@@ -81,13 +75,15 @@ pub type TargetRenderer = rf_render::gpu::TargetRenderer<TargetPass>;
 pub(crate) const MOST_MIP_VIEWS: u32 = 14;
 
 /// The texture of a target and its views.
-struct TargetTexture {
-    texture: Com<ID3D12Resource>,
+pub struct TargetTexture {
+    pub(crate) texture: Com<ID3D12Resource>,
     /// Slot in the heap of texture views: binds it, with all its mip
     /// levels, to the UI pixel shader.
     shader_view: u32,
+    /// How that slot is bound.
+    pub(crate) binding: D3D12_GPU_DESCRIPTOR_HANDLE,
     /// Slot in the heap of render target views: to draw into its first level.
-    target_view: u32,
+    pub(crate) target_view: u32,
     width: u32,
     height: u32,
     /// For each mip level below the first: (the slot of a texture view of
@@ -99,22 +95,36 @@ struct TargetTexture {
     mip_data: HostBuffer,
 }
 
-/// What `make_mipmaps` needs from the renderer.
-struct MipmapPass<'a> {
-    gpu: &'a Gpu,
-    cmd: &'a ID3D12GraphicsCommandList,
-    texture_views: &'a DescriptorHeap,
-    target_views: &'a DescriptorHeap,
-    root_signature: *const ID3D12RootSignature,
-    /// The plain UI pipeline for `TARGET_FORMAT`.
-    pipeline: *const ID3D12PipelineState,
-    /// The view of no texture that the mask slot gets.
-    empty_mask: D3D12_GPU_DESCRIPTOR_HANDLE,
-}
-
 impl TargetTexture {
+    /// A texture of `width x height` with all mip levels, and its views.
+    pub(crate) fn new(device: &mut D3d12Device, width: u32, height: u32) -> Result<TargetTexture, Error> {
+        let gpu = device.gpu.clone();
+        let levels = level_count(width, height);
+        // at rest a target is in the state the UI pass reads it in
+        let state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        let texture = gpu.create_texture_with(width, height, TARGET_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, 1, levels, state, None)?;
+        let (quads, clip) = mipmap_quads(width, height);
+        let mut mip_data = gpu.create_host_buffer(size_of_val(&quads[..]) + size_of::<Clip>(), false)?;
+        mip_data.write(0, as_bytes(&quads));
+        mip_data.write(size_of_val(&quads[..]), as_bytes(&[clip]));
+        let (texture_views, target_views) = (&mut device.texture_views, &mut device.target_views);
+        // The heaps have room for every view of every target (`MOST_MIP_VIEWS`).
+        let (shader_view, target_view) = (texture_views.allocate()?, target_views.allocate()?);
+        let binding = texture_views.gpu(shader_view);
+        let mut new = TargetTexture { texture, shader_view, binding, target_view, width, height, level_views: Vec::new(), mip_data };
+        gpu.write_levels_srv(texture_views, new.shader_view, Some(&new.texture), TARGET_FORMAT, 0, levels);
+        gpu.write_rtv(target_views, new.target_view, &new.texture);
+        for level in 1..levels.min(MOST_MIP_VIEWS + 1) {
+            let (source, level_view) = (texture_views.allocate()?, target_views.allocate()?);
+            gpu.write_levels_srv(texture_views, source, Some(&new.texture), TARGET_FORMAT, level - 1, 1);
+            gpu.write_level_rtv(target_views, level_view, &new.texture, TARGET_FORMAT, level);
+            new.level_views.push((source, level_view));
+        }
+        Ok(new)
+    }
+
     /// The views go back to their heaps. The GPU must be idle.
-    fn release(&self, texture_views: &mut DescriptorHeap, target_views: &mut DescriptorHeap) {
+    pub(crate) fn release(&self, texture_views: &mut DescriptorHeap, target_views: &mut DescriptorHeap) {
         texture_views.release(self.shader_view);
         target_views.release(self.target_view);
         for (source, level) in &self.level_views {
@@ -128,24 +138,26 @@ impl TargetTexture {
     /// UI pipeline: one quad that shows the level before, with linear
     /// filtering. The whole texture is in the pixel shader state before
     /// and after. The UI pass sets all of its state again afterwards.
-    fn make_mipmaps(&self, pass: &MipmapPass) {
-        let (gpu, cmd, texture) = (pass.gpu, pass.cmd, self.texture.as_ptr());
+    pub(crate) fn make_mipmaps(&self, device: &D3d12Device, pipeline: Pipeline) {
+        let (gpu, cmd, texture) = (&device.gpu, &device.cmd, self.texture.as_ptr());
+        let (texture_views, target_views) = (&device.texture_views, &device.target_views);
         let quads = self.level_views.len();
         let clips = self.mip_data.address + (quads * size_of::<Instance>()) as u64;
         unsafe {
-            cmd.SetDescriptorHeaps(1, &pass.texture_views.raw());
-            cmd.SetGraphicsRootSignature(pass.root_signature);
+            cmd.SetDescriptorHeaps(1, &texture_views.raw());
+            cmd.SetGraphicsRootSignature(device.root_signature.as_ptr());
             cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            cmd.SetPipelineState(pass.pipeline);
+            cmd.SetPipelineState(pipeline.0);
             cmd.SetGraphicsRootShaderResourceView(ROOT_CLIPS, clips);
-            cmd.SetGraphicsRootDescriptorTable(ROOT_MASK, pass.empty_mask);
+            // the mask slot gets the view of no texture
+            cmd.SetGraphicsRootDescriptorTable(ROOT_MASK, texture_views.gpu(device.empty_views[0]));
         }
         for (i, (source, level_view)) in self.level_views.iter().enumerate() {
             let level = i as u32 + 1;
             let (width, height) = level_size(self.width, self.height, level);
             let (viewport, area) = full_area(width, height);
             let size = [width as f32, height as f32];
-            let view = pass.target_views.cpu(*level_view);
+            let view = target_views.cpu(*level_view);
             // the quad of this level
             let vertices = D3D12_VERTEX_BUFFER_VIEW {
                 BufferLocation: self.mip_data.address + (i * size_of::<Instance>()) as u64,
@@ -161,7 +173,7 @@ impl TargetTexture {
                 cmd.RSSetScissorRects(1, &area);
                 cmd.IASetVertexBuffers(0, 1, &vertices);
                 cmd.SetGraphicsRoot32BitConstants(ROOT_CONSTANTS, 2, size.as_ptr() as *const c_void, 0);
-                cmd.SetGraphicsRootDescriptorTable(ROOT_COLOR, pass.texture_views.gpu(*source));
+                cmd.SetGraphicsRootDescriptorTable(ROOT_COLOR, texture_views.gpu(*source));
                 cmd.DrawInstanced(4, 1, 0, 0);
             }
             gpu.transition_part(cmd, texture, level, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -169,239 +181,42 @@ impl TargetTexture {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Targets {
-    table: TargetTable<TargetTexture, TargetPass>,
-    /// Made with the first scene.
-    mesh3d: Option<Mesh3d>,
-    /// What to bind for each target the current frame shows, by index into
-    /// `Builder::targets`.
-    pub frame_views: Vec<D3D12_GPU_DESCRIPTOR_HANDLE>,
-}
-
-impl D3d12Renderer {
-    /// Make the render target `name`, or give it a new size in device pixels
-    /// (its content is lost and it becomes dirty). The same size again does
-    /// nothing. A frame that shows a target calls this by itself.
-    pub fn create_target(&mut self, name: &str, width: u32, height: u32) -> Result<(), Error> {
-        let (width, height) = (width.max(1), height.max(1));
-        if self.targets.table.has_size(name, width, height) {
-            return Ok(());
+/// Record the pass that fills one target with its scene or its custom
+/// renderer. The texture is read by the UI shader before and after.
+pub(crate) fn fill(device: &mut D3d12Device, slot: usize, texture: &TargetTexture, width: u32, height: u32, fill: &mut TargetFill<TargetPass>) -> Result<(), Error> {
+    let (gpu, cmd) = (device.gpu.clone(), device.cmd.clone());
+    let resource = texture.texture.as_ptr();
+    let pass = TargetPass {
+        device: gpu.device.as_raw(),
+        queue: gpu.queue.as_raw(),
+        command_list: cmd.as_raw(),
+        resource: texture.texture.as_raw(),
+        render_target_view: device.target_views.cpu(texture.target_view).ptr,
+        format: TARGET_FORMAT,
+        width,
+        height,
+        frame_index: slot as u32,
+        frames_in_flight: FRAMES_IN_FLIGHT as u32,
+    };
+    gpu.transition(&cmd, resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    let drawn = match fill {
+        TargetFill::Scene(scene) => device.mesh3d.as_mut().expect("made by prepare_scenes").draw(&gpu, &cmd, &pass, scene),
+        TargetFill::Custom(renderer) => {
+            renderer(&pass);
+            Ok(())
         }
-        self.targets.table.room_for(name).map_err(Error::Unsupported)?;
-        let gpu = self.gpu.clone();
-        // Make everything new first: when a step fails, the target keeps
-        // what it has.
-        let levels = level_count(width, height);
-        // at rest a target is in the state the UI pass reads it in
-        let state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        let texture = gpu.create_texture_with(width, height, TARGET_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, 1, levels, state, None)?;
-        let (quads, clip) = mipmap_quads(width, height);
-        let mut mip_data = gpu.create_host_buffer(size_of_val(&quads[..]) + size_of::<Clip>(), false)?;
-        mip_data.write(0, as_bytes(&quads));
-        mip_data.write(size_of_val(&quads[..]), as_bytes(&[clip]));
-        // no frame may still use the old texture or its views
-        if let Some(old) = self.targets.table.map.get_mut(name).and_then(|t| t.texture.take()) {
-            gpu.wait_idle();
-            old.release(&mut self.texture_views, &mut self.target_views);
-        }
-        // The heaps have room for every view of every target (`MOST_MIP_VIEWS`).
-        let mut new = TargetTexture { texture, shader_view: self.texture_views.allocate()?, target_view: self.target_views.allocate()?, width, height, level_views: Vec::new(), mip_data };
-        gpu.write_levels_srv(&self.texture_views, new.shader_view, Some(&new.texture), TARGET_FORMAT, 0, levels);
-        gpu.write_rtv(&self.target_views, new.target_view, &new.texture);
-        for level in 1..levels.min(MOST_MIP_VIEWS + 1) {
-            let (source, level_view) = (self.texture_views.allocate()?, self.target_views.allocate()?);
-            gpu.write_levels_srv(&self.texture_views, source, Some(&new.texture), TARGET_FORMAT, level - 1, 1);
-            gpu.write_level_rtv(&self.target_views, level_view, &new.texture, TARGET_FORMAT, level);
-            new.level_views.push((source, level_view));
-        }
-        self.targets.table.set_texture(name, new, width, height);
-        Ok(())
-    }
-
-    /// Free the target's texture and forget its scene and renderer.
-    pub fn destroy_target(&mut self, name: &str) {
-        if let Some(texture) = self.targets.table.map.remove(name).and_then(|t| t.texture) {
-            self.gpu.wait_idle();
-            texture.release(&mut self.texture_views, &mut self.target_views);
-        }
-    }
-
-    /// Size of the target's texture in device pixels.
-    pub fn target_size(&self, name: &str) -> Option<(u32, u32)> {
-        self.targets.table.size(name)
-    }
-
-    /// The target's scene or custom renderer draws again in the next frame
-    /// that shows the target.
-    pub fn mark_target_dirty(&mut self, name: &str) {
-        self.targets.table.mark_dirty(name);
-    }
-
-    /// Fill the target with a 3D scene: 4x MSAA, depth tested, the same
-    /// picture as `Soft3d::render`. Marks the target dirty. The texture may
-    /// be made later (by `create_target` or by the first frame that shows it).
-    pub fn set_target_scene(&mut self, name: &str, scene: Scene3d) {
-        self.targets.table.set_fill(name, TargetFill::Scene(scene));
-    }
-
-    /// Fill the target with app code (see [`TargetPass`] for the rules). It
-    /// is called in each frame that shows the target while it is dirty.
-    /// `None` removes the renderer.
-    pub fn set_target_renderer(&mut self, name: &str, renderer: Option<TargetRenderer>) {
-        self.targets.table.set_fill(name, renderer.map_or(TargetFill::None, TargetFill::Custom));
-    }
-
-    /// Draw `list` into the target now (UI to texture: thumbnails, cached
-    /// panels, effects). `scale` = device pixels per logical pixel; `clear`
-    /// is straight alpha 0xAARRGGBB. Does not wait for the GPU.
-    pub fn render_to_target(&mut self, name: &str, list: &DisplayList, fonts: &FontCollection, scale: f32, clear: u32) -> Result<(), Error> {
-        let missing = || Error::Unsupported(format!("no render target named '{name}' (make it with create_target)"));
-        let target = self.targets.table.map.get(name).ok_or_else(missing)?;
-        let texture = target.texture.as_ref().ok_or_else(missing)?;
-        let attachment = Attachment {
-            texture: texture.texture.as_ptr(),
-            view: self.target_views.cpu(texture.target_view),
-            format: TARGET_FORMAT,
-            width: target.width,
-            height: target.height,
-            state: D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-        };
-        let slot = self.begin_frame()?;
-        self.record(slot, &attachment, list, fonts, scale, clear)?;
-        self.submit(slot)?;
-        if let Some(target) = self.targets.table.map.get_mut(name) {
-            target.filled();
-        }
-        Ok(())
-    }
-
-    /// Before the frame's commands are recorded: make or resize the
-    /// textures of the targets the frame shows, and the shared 3D images.
-    pub(crate) fn prepare_targets(&mut self) -> Result<(), Error> {
-        for i in 0..self.builder.targets().len() {
-            let image = self.builder.targets()[i].clone();
-            if let Some(name) = image.target_name() {
-                self.create_target(name, image.width, image.height)?;
-            }
-        }
-        // the largest dirty scene of this frame
-        let shown = self.builder.targets().iter().filter_map(|image| image.target_name().map(|name| &**name));
-        let scene_size = self.targets.table.scene_size(shown);
-        if let Some((width, height)) = scene_size {
-            let gpu = self.gpu.clone();
-            if self.targets.mesh3d.is_none() {
-                self.targets.mesh3d = Some(Mesh3d::new(&gpu)?);
-            }
-            self.targets.mesh3d.as_mut().expect("made above").prepare(&gpu, width, height)?;
-        }
-        Ok(())
-    }
-
-    /// Inside the frame's command list, before the UI pass: run the scenes
-    /// and custom renderers of the dirty targets this frame shows, and note
-    /// which view shows each target. `attachment` is the texture the frame
-    /// draws into: a target cannot show itself. Returns how many targets
-    /// were filled.
-    pub(crate) fn fill_targets(&mut self, slot: usize, attachment: *const ID3D12Resource) -> Result<usize, Error> {
-        let gpu = self.gpu.clone();
-        let cmd = self.cmd.clone();
-        // mipmaps are drawn with the plain UI pipeline
-        let minified = self.builder.targets_minified().contains(&true);
-        let mip_pipeline = if minified { self.pipeline(TARGET_FORMAT, PipelineKind::Plain)? } else { std::ptr::null() };
-        let empty = self.texture_views.gpu(self.empty_views[1]); // the transparent color texture
-        let (texture_views, target_views) = (&self.texture_views, &self.target_views);
-        let mipmaps = MipmapPass {
-            gpu: &gpu,
-            cmd: &cmd,
-            texture_views,
-            target_views,
-            root_signature: self.root_signature.as_ptr(),
-            pipeline: mip_pipeline,
-            empty_mask: texture_views.gpu(self.empty_views[0]),
-        };
-        let Targets { table, mesh3d, frame_views } = &mut self.targets;
-        let timing = &mut self.timing;
-        table.fill_shown(
-            self.builder.targets(),
-            self.builder.targets_minified(),
-            frame_views,
-            empty,
-            |texture| texture.texture.as_ptr() != attachment,
-            |texture| texture_views.gpu(texture.shader_view),
-            |job| {
-                let fill = match job.work {
-                    TargetWork::Fill(fill) => fill,
-                    TargetWork::Mipmaps => {
-                        timing.begin(slot, &cmd, rf_trace::site!("gpu.mipmaps"));
-                        job.texture.make_mipmaps(&mipmaps);
-                        timing.end(slot, &cmd);
-                        return Ok(());
-                    }
-                };
-                let texture = job.texture.texture.as_ptr();
-                let pass = TargetPass {
-                    device: gpu.device.as_raw(),
-                    queue: gpu.queue.as_raw(),
-                    command_list: cmd.as_raw(),
-                    resource: job.texture.texture.as_raw(),
-                    render_target_view: target_views.cpu(job.texture.target_view).ptr,
-                    format: TARGET_FORMAT,
-                    width: job.width,
-                    height: job.height,
-                    frame_index: slot as u32,
-                    frames_in_flight: FRAMES_IN_FLIGHT as u32,
-                };
-                gpu.transition(&cmd, texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
-                let site = if matches!(fill, TargetFill::Scene(_)) { rf_trace::site!("gpu.mesh3d") } else { rf_trace::site!("gpu.target") };
-                timing.begin(slot, &cmd, site);
-                let drawn = match fill {
-                    TargetFill::Scene(scene) => mesh3d.as_mut().expect("made by prepare_targets").draw(&gpu, &cmd, &pass, scene),
-                    TargetFill::Custom(renderer) => {
-                        renderer(&pass);
-                        Ok(())
-                    }
-                    TargetFill::None => Ok(()),
-                };
-                gpu.transition(&cmd, texture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-                timing.end(slot, &cmd);
-                drawn
-            },
-        )
-    }
-}
-
-impl RenderTargets for D3d12Renderer {
-    type Error = Error;
-    type Pass = TargetPass;
-
-    fn create_target(&mut self, name: &str, width: u32, height: u32) -> Result<(), Error> {
-        D3d12Renderer::create_target(self, name, width, height)
-    }
-    fn destroy_target(&mut self, name: &str) {
-        D3d12Renderer::destroy_target(self, name)
-    }
-    fn target_size(&self, name: &str) -> Option<(u32, u32)> {
-        D3d12Renderer::target_size(self, name)
-    }
-    fn mark_target_dirty(&mut self, name: &str) {
-        D3d12Renderer::mark_target_dirty(self, name)
-    }
-    fn render_to_target(&mut self, name: &str, list: &DisplayList, fonts: &FontCollection, scale: f32, clear: u32) -> Result<(), Error> {
-        D3d12Renderer::render_to_target(self, name, list, fonts, scale, clear)
-    }
-    fn set_target_scene(&mut self, name: &str, scene: Scene3d) {
-        D3d12Renderer::set_target_scene(self, name, scene)
-    }
-    fn set_target_renderer(&mut self, name: &str, renderer: Option<TargetRenderer>) {
-        D3d12Renderer::set_target_renderer(self, name, renderer)
-    }
+        TargetFill::None => Ok(()),
+    };
+    gpu.transition(&cmd, resource, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    drawn
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::D3d12Options;
+    use crate::{D3d12Options, D3d12Renderer};
+    use rf_render::DisplayList;
+    use rf_text::FontCollection;
     use rf_render::{Image, Rect};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -425,7 +240,7 @@ mod tests {
                 return;
             }
         };
-        let device = Expected(gpu.gpu.device.as_raw());
+        let device = Expected(gpu.device().gpu.device.as_raw());
         let calls = Arc::new(AtomicU32::new(0));
         let seen = calls.clone();
         gpu.set_target_renderer(
@@ -459,6 +274,6 @@ mod tests {
         gpu.set_target_renderer("mine", None);
         let picture = gpu.render_to_surface(&list, &fonts, 64, 48, 1.0, 0xFF00_0000).unwrap();
         assert_eq!((picture.rows().next().unwrap()[0], calls.load(Ordering::Relaxed)), (0xFFFF_8000, 2));
-        assert_eq!(gpu.debug_errors(), 0);
+        assert_eq!(gpu.device().debug_errors(), 0);
     }
 }

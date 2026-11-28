@@ -85,8 +85,8 @@ box #root [0 0 860x640]
       text [205 37.5 29x15] text="Scale" text-key="tool.scale" shown="Scale"
     toolbar-separator .separator [257 34 1x22]
     select #mode .mode [270 34 120x22] focusable=false on-change="mode" tooltip="Object mode or edit mode (Tab)" tooltip-key="tip.mode" value="object"
-      select-text [279 37.5 88x15] part="text" text="Object Mode" text-key="mode.object" shown="Object Mode"
-      svg .select-arrow [371 38 14x14] part="arrow" src="rf-down"
+      select-text [279 37.5 90x15] part="text" text="Object Mode" text-key="mode.object" shown="Object Mode"
+      svg .select-arrow [373 39 12x12] part="arrow" src="rf-down"
       option [270 34 0x0] text="Object Mode" text-key="mode.object" value="object" shown="Object Mode"
       option [270 34 0x0] text="Edit Mode" text-key="mode.edit" value="edit" shown="Edit Mode"
     button .button [396 32.5 58x25] checked=true focusable=false group="elem" on-click="elem.vert" tooltip="Select vertices (1)" tooltip-key="tip.vert"
@@ -101,8 +101,8 @@ box #root [0 0 860x640]
         toggle-knob [591 39 12x12] part="knob"
       check-label [622 37.5 29x15] part="label" text="Snap" text-key="tool.snap" shown="Snap"
     select #snap-to .short [657 34 86x22] focusable=false on-change="snap-to" tooltip="What a move snaps to" tooltip-key="tip.snap-to" value="grid"
-      select-text [666 37.5 54x15] part="text" text="Grid" text-key="snap.grid" shown="Grid"
-      svg .select-arrow [724 38 14x14] part="arrow" src="rf-down"
+      select-text [666 37.5 56x15] part="text" text="Grid" text-key="snap.grid" shown="Grid"
+      svg .select-arrow [726 39 12x12] part="arrow" src="rf-down"
       option [657 34 0x0] text="Grid" text-key="snap.grid" value="grid" shown="Grid"
       option [657 34 0x0] text="Vertex" text-key="snap.vertex" value="vertex" shown="Vertex"
     select #pivot .medium [0 26 0x0] display=none focusable=false on-change="pivot" tooltip="The point a turn or a scale goes around" tooltip-key="tip.pivot" value="median"
@@ -125,7 +125,7 @@ box #root [0 0 860x640]
       option [0 26 0x0] text="Blender Mouse" text-key="nav.blender" value="blender" shown="Blender Mouse"
       option [0 26 0x0] text="Maya Mouse" text-key="nav.maya" value="maya" shown="Maya Mouse"
     toolbar-overflow [749 32 22x26] display=flex focusable=false part="overflow"
-      svg [753 38 14x14] part="icon" src="rf-more"
+      svg [754 39 12x12] part="icon" src="rf-more"
   dock #dock .dock-animate [0 64 860x554]
     dock-split [0 64 860x554] axis=column flex-direction=column
       dock-split [0 64 860x178] axis=row flex-direction=row
@@ -150,7 +150,7 @@ box #root [0 0 860x640]
               button .tool [7 72 0x0] display=none focusable=false label-key="mesh.loop-cut" on-click="mesh.loop-cut" tooltip="Loop Cut (Ctrl+R)" tooltip-key="tip.loop-cut"
                 svg .icon [7 72 0x0] src="knife"
               toolbar-overflow [10 186 26x22] display=flex focusable=false part="overflow"
-                svg [16 190 14x14] part="icon" src="rf-more"
+                svg [17 191 12x12] part="icon" src="rf-more"
         dock-handle [46 64 4x178]
         dock-area [50 64 566x178] active=0
           dock-tabs [50 64 566x22] part="tabs"
@@ -164,8 +164,8 @@ box #root [0 0 860x640]
                 box .view-title [61 95 134x20]
                   text .name [61 97.5 22x15] text="Top" text-key="view.top" shown="Top"
                   select .view-shading [91 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [100 98 72x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
-                    svg .select-arrow [176 98 14x14] part="arrow" src="rf-down"
+                    select-text [100 98 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [179 99.5 11x11] part="arrow" src="rf-down"
                     option [91 95 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
                     option [91 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
                     option [91 95 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
@@ -174,8 +174,8 @@ box #root [0 0 860x640]
                 box .view-title [343 95 145x20]
                   text .name [343 97.5 33x15] text="Front" text-key="view.front" shown="Front"
                   select .view-shading [384 95 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [393 98 72x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
-                    svg .select-arrow [469 98 14x14] part="arrow" src="rf-down"
+                    select-text [393 98 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [472 99.5 11x11] part="arrow" src="rf-down"
                     option [384 95 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
                     option [384 95 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
                     option [384 95 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
@@ -185,8 +185,8 @@ box #root [0 0 860x640]
                 box .view-title [61 172 145x20]
                   text .name [61 174.5 33x15] text="Right" text-key="view.right" shown="Right"
                   select .view-shading [102 172 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [111 175 72x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
-                    svg .select-arrow [187 175 14x14] part="arrow" src="rf-down"
+                    select-text [111 175 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [190 176.5 11x11] part="arrow" src="rf-down"
                     option [102 172 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
                     option [102 172 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
                     option [102 172 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
@@ -195,8 +195,8 @@ box #root [0 0 860x640]
                 box .view-title [343 172 182x20]
                   text .name [343 174.5 70x15] text="Perspective" text-key="view.persp" shown="Perspective"
                   select .view-shading [421 172 104x20] on-change="view.shading" tooltip="Viewport shading (Z)" tooltip-key="tip.shading" value="solid"
-                    select-text [430 175 72x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
-                    svg .select-arrow [506 175 14x14] part="arrow" src="rf-down"
+                    select-text [430 175 75x14] part="text" text="Solid" text-key="shading.solid" shown="Solid"
+                    svg .select-arrow [509 176.5 11x11] part="arrow" src="rf-down"
                     option [421 172 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
                     option [421 172 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
                     option [421 172 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
@@ -282,74 +282,74 @@ box #root [0 0 860x640]
               property-grid #props [620 264 240x12] label-key="panel.properties" on-change="props" schema=""
                 prop-search [620 264 0x0] display=none part="search" placeholder="Search…" placeholder-key="property.search"
                 prop-category [626 270 228x24]
-                  svg .prop-twirl [632 275 14x14] part="twirl" src="rf-down"
-                  prop-title [650 274.5 62x15] part="title" text="Transform" text-key="panel.transform" shown="Transform"
+                  svg .prop-twirl [632 276 12x12] part="twirl" src="rf-down"
+                  prop-title [648 274.5 62x15] part="title" text="Transform" text-key="panel.transform" shown="Transform"
                 prop-body [626 298 228x86]
                   prop-row [634 304 212x22]
                     prop-label [634 307.5 72x15] part="label" text="Location" text-key="field.location" shown="Location"
                     prop-cells [710 305 136x20] part="cells"
                       number-field [710 305 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
-                        number-arrow .dec [711 306 14x18] left=0px part="arrow dec"
-                          svg [712 309 12x12] part="icon" src="rf-left"
+                        number-arrow .dec [711 306 14x18] part="arrow dec"
+                          svg [712.5 309.5 11x11] part="icon" src="rf-left"
                         number-label [710 305 0x0] display=none part="label"
-                        number-value [711 308 40.666668x14] part="value" text="0.00 m"
-                        number-arrow .inc [737.6667 306 14x18] part="arrow inc" right=0px
-                          svg [738.6667 309 12x12] part="icon" src="rf-right"
+                        number-value [725 308 12.666668x14] part="value" text="0.00 m"
+                        number-arrow .inc [737.6667 306 14x18] part="arrow inc"
+                          svg [739.1667 309.5 11x11] part="icon" src="rf-right"
                         number-editor [710 305 0x0] part="editor"
                       number-field [756.6667 305 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=1.25 value-text="1.25 m"
-                        number-arrow .dec [757.6667 306 14x18] left=0px part="arrow dec"
-                          svg [758.6667 309 12x12] part="icon" src="rf-left"
+                        number-arrow .dec [757.6667 306 14x18] part="arrow dec"
+                          svg [759.1667 309.5 11x11] part="icon" src="rf-left"
                         number-label [756.6667 305 0x0] display=none part="label"
-                        number-value [757.6667 308 40.666668x14] part="value" text="1.25 m"
-                        number-arrow .inc [784.3334 306 14x18] part="arrow inc" right=0px
-                          svg [785.3334 309 12x12] part="icon" src="rf-right"
+                        number-value [771.6667 308 12.666668x14] part="value" text="1.25 m"
+                        number-arrow .inc [784.3334 306 14x18] part="arrow inc"
+                          svg [785.8334 309.5 11x11] part="icon" src="rf-right"
                         number-editor [756.6667 305 0x0] part="editor"
                       number-field [803.3333 305 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
-                        number-arrow .dec [804.3333 306 14x18] left=0px part="arrow dec"
-                          svg [805.3333 309 12x12] part="icon" src="rf-left"
+                        number-arrow .dec [804.3333 306 14x18] part="arrow dec"
+                          svg [805.8333 309.5 11x11] part="icon" src="rf-left"
                         number-label [803.3333 305 0x0] display=none part="label"
-                        number-value [804.3333 308 40.666668x14] part="value" text="0.00 m"
-                        number-arrow .inc [831 306 14x18] part="arrow inc" right=0px
-                          svg [832 309 12x12] part="icon" src="rf-right"
+                        number-value [818.3333 308 12.666668x14] part="value" text="0.00 m"
+                        number-arrow .inc [831 306 14x18] part="arrow inc"
+                          svg [832.5 309.5 11x11] part="icon" src="rf-right"
                         number-editor [803.3333 305 0x0] part="editor"
                   prop-row [634 330 212x22]
                     prop-label [634 333.5 72x15] part="label" text="Rotation" text-key="field.rotation" shown="Rotation"
                     prop-cells [710 331 136x20] part="cells"
                       number-field [710 331 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=0 step=5 unit="°" value=0 value-text="0°"
-                        number-arrow .dec [711 332 14x18] left=0px part="arrow dec"
-                          svg [712 335 12x12] part="icon" src="rf-left"
+                        number-arrow .dec [711 332 14x18] part="arrow dec"
+                          svg [712.5 335.5 11x11] part="icon" src="rf-left"
                         number-label [710 331 0x0] display=none part="label"
-                        number-value [711 334 40.666668x14] part="value" text="0°"
-                        number-arrow .inc [737.6667 332 14x18] part="arrow inc" right=0px
-                          svg [738.6667 335 12x12] part="icon" src="rf-right"
+                        number-value [725 334 12.666668x14] part="value" text="0°"
+                        number-arrow .inc [737.6667 332 14x18] part="arrow inc"
+                          svg [739.1667 335.5 11x11] part="icon" src="rf-right"
                         number-editor [710 331 0x0] part="editor"
                       number-field [756.6667 331 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=0 step=5 unit="°" value=45 value-text="45°"
-                        number-arrow .dec [757.6667 332 14x18] left=0px part="arrow dec"
-                          svg [758.6667 335 12x12] part="icon" src="rf-left"
+                        number-arrow .dec [757.6667 332 14x18] part="arrow dec"
+                          svg [759.1667 335.5 11x11] part="icon" src="rf-left"
                         number-label [756.6667 331 0x0] display=none part="label"
-                        number-value [757.6667 334 40.666668x14] part="value" text="45°"
-                        number-arrow .inc [784.3334 332 14x18] part="arrow inc" right=0px
-                          svg [785.3334 335 12x12] part="icon" src="rf-right"
+                        number-value [771.6667 334 12.666668x14] part="value" text="45°"
+                        number-arrow .inc [784.3334 332 14x18] part="arrow inc"
+                          svg [785.8334 335.5 11x11] part="icon" src="rf-right"
                         number-editor [756.6667 331 0x0] part="editor"
                       number-field [803.3333 331 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=0 step=5 unit="°" value=0 value-text="0°"
-                        number-arrow .dec [804.3333 332 14x18] left=0px part="arrow dec"
-                          svg [805.3333 335 12x12] part="icon" src="rf-left"
+                        number-arrow .dec [804.3333 332 14x18] part="arrow dec"
+                          svg [805.8333 335.5 11x11] part="icon" src="rf-left"
                         number-label [803.3333 331 0x0] display=none part="label"
-                        number-value [804.3333 334 40.666668x14] part="value" text="0°"
-                        number-arrow .inc [831 332 14x18] part="arrow inc" right=0px
-                          svg [832 335 12x12] part="icon" src="rf-right"
+                        number-value [818.3333 334 12.666668x14] part="value" text="0°"
+                        number-arrow .inc [831 332 14x18] part="arrow inc"
+                          svg [832.5 335.5 11x11] part="icon" src="rf-right"
                         number-editor [803.3333 331 0x0] part="editor"
                   prop-row [634 356 212x22]
                 prop-category [626 388 228x24]
-                  svg .prop-twirl [632 393 14x14] part="twirl" src="rf-down"
-                  prop-title [650 392.5 51x15] part="title" text="Material" text-key="panel.material" shown="Material"
+                  svg .prop-twirl [632 394 12x12] part="twirl" src="rf-down"
+                  prop-title [648 392.5 51x15] part="title" text="Material" text-key="panel.material" shown="Material"
                 prop-body [626 416 228x86]
                   prop-row [634 422 212x22]
                   prop-row [634 448 212x22]
                   prop-row [634 474 212x22]
                 prop-category [626 506 228x24]
-                  svg .prop-twirl [632 511 14x14] part="twirl" src="rf-down"
-                  prop-title [650 510.5 57x15] part="title" text="Modifiers" text-key="panel.modifiers" shown="Modifiers"
+                  svg .prop-twirl [632 512 12x12] part="twirl" src="rf-down"
+                  prop-title [648 510.5 57x15] part="title" text="Modifiers" text-key="panel.modifiers" shown="Modifiers"
                 prop-body [626 534 228x60]
                   prop-row [634 540 212x22]
                   prop-row [634 566 212x22]
@@ -370,12 +370,12 @@ box #root [0 0 860x640]
               text [113 275.5 14x15] text=">|"
             text .frame-label [156 275.5 36x15] text="Frame" text-key="anim.frame.label" shown="Frame"
             number-field #frame .frame [198 273 64x20] max=250 min=0 on-change="anim.frame" precision=0 speed=0.25 step=1 tooltip="Current frame" tooltip-key="tip.frame" value=62 value-text="62"
-              number-arrow .dec [199 274 14x18] left=0px part="arrow dec"
-                svg [200 277 12x12] part="icon" src="rf-left"
+              number-arrow .dec [199 274 14x18] part="arrow dec"
+                svg [200.5 277.5 11x11] part="icon" src="rf-left"
               number-label [198 273 0x0] display=none part="label"
-              number-value [199 276 62x14] part="value" text="62"
-              number-arrow .inc [247 274 14x18] part="arrow inc" right=0px
-                svg [248 277 12x12] part="icon" src="rf-right"
+              number-value [213 276 34x14] part="value" text="62"
+              number-arrow .inc [247 274 14x18] part="arrow inc"
+                svg [248.5 277.5 11x11] part="icon" src="rf-right"
               number-editor [198 273 0x0] part="editor"
             text .frame-total [268 275.5 36x15] text="/ 250" text-args="total=250" text-key="anim.frame.total" shown="/ 250"
             box .spacer [310 283 542x0]
@@ -475,19 +475,19 @@ box #root [0 0 860x640]
                     text [154 375 42x14] text="Position"
                   box .tl-values [254 374 138x16]
                     number-field .tl-value [254 374 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" part="field value" precision=1 step=1 unit="" value=960 value-text="960.0"
-                      number-arrow .dec [254 374 0x0] left=0px part="arrow dec"
+                      number-arrow .dec [254 374 0x0] part="arrow dec"
                         svg [254 374 0x0] part="icon" src="rf-left"
                       number-label [254 374 0x0] display=none part="label"
                       number-value [258 375 33x14] part="value" text="960.0"
-                      number-arrow .inc [254 374 0x0] part="arrow inc" right=0px
+                      number-arrow .inc [254 374 0x0] part="arrow inc"
                         svg [254 374 0x0] part="icon" src="rf-right"
                       number-editor [254 374 0x0] part="editor"
                     number-field .tl-value [297 374 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" part="field value" precision=1 step=1 unit="" value=525.92 value-text="525.9"
-                      number-arrow .dec [297 374 0x0] left=0px part="arrow dec"
+                      number-arrow .dec [297 374 0x0] part="arrow dec"
                         svg [297 374 0x0] part="icon" src="rf-left"
                       number-label [297 374 0x0] display=none part="label"
                       number-value [301 375 33x14] part="value" text="525.9"
-                      number-arrow .inc [297 374 0x0] part="arrow inc" right=0px
+                      number-arrow .inc [297 374 0x0] part="arrow inc"
                         svg [297 374 0x0] part="icon" src="rf-right"
                       number-editor [297 374 0x0] part="editor"
                 box .tl-row .tl-prop [0 394 400x22] checked=false height=22px on-click="timeline:row"
@@ -501,11 +501,11 @@ box #root [0 0 860x640]
                     text [154 398 40x14] text="Opacity"
                   box .tl-values [254 397 138x16]
                     number-field .tl-value [254 397 35x16] max=100 min=0 on-change="timeline:value" part="field value" precision=0 step=1 unit="%" value=100.00000000000003 value-text="100%"
-                      number-arrow .dec [254 397 0x0] left=0px part="arrow dec"
+                      number-arrow .dec [254 397 0x0] part="arrow dec"
                         svg [254 397 0x0] part="icon" src="rf-left"
                       number-label [254 397 0x0] display=none part="label"
                       number-value [258 398 27x14] part="value" text="100%"
-                      number-arrow .inc [254 397 0x0] part="arrow inc" right=0px
+                      number-arrow .inc [254 397 0x0] part="arrow inc"
                         svg [254 397 0x0] part="icon" src="rf-right"
                       number-editor [254 397 0x0] part="editor"
                 box .tl-row .tl-track [0 417 400x24] checked=false height=24px on-click="timeline:row"
@@ -563,11 +563,11 @@ box #root [0 0 860x640]
                     text [154 446 44x14] text="Rotation"
                   box .tl-values [254 445 138x16]
                     number-field .tl-value [254 445 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" part="field value" precision=1 step=1 unit="°" value=84.55515151515152 value-text="84.6°"
-                      number-arrow .dec [254 445 0x0] left=0px part="arrow dec"
+                      number-arrow .dec [254 445 0x0] part="arrow dec"
                         svg [254 445 0x0] part="icon" src="rf-left"
                       number-label [254 445 0x0] display=none part="label"
                       number-value [258 446 33x14] part="value" text="84.6°"
-                      number-arrow .inc [254 445 0x0] part="arrow inc" right=0px
+                      number-arrow .inc [254 445 0x0] part="arrow inc"
                         svg [254 445 0x0] part="icon" src="rf-right"
                       number-editor [254 445 0x0] part="editor"
                 box .tl-row .tl-prop [0 465 400x22] checked=false height=22px on-click="timeline:row"
@@ -581,11 +581,11 @@ box #root [0 0 860x640]
                     text [154 469 27x14] text="Scale"
                   box .tl-values [254 468 138x16]
                     number-field .tl-value [254 468 28x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" part="field value" precision=0 step=1 unit="%" value=94.08 value-text="94%"
-                      number-arrow .dec [254 468 0x0] left=0px part="arrow dec"
+                      number-arrow .dec [254 468 0x0] part="arrow dec"
                         svg [254 468 0x0] part="icon" src="rf-left"
                       number-label [254 468 0x0] display=none part="label"
                       number-value [258 469 20x14] part="value" text="94%"
-                      number-arrow .inc [254 468 0x0] part="arrow inc" right=0px
+                      number-arrow .inc [254 468 0x0] part="arrow inc"
                         svg [254 468 0x0] part="icon" src="rf-right"
                       number-editor [254 468 0x0] part="editor"
                 box .tl-row .tl-track [0 488 400x24] checked=false height=24px on-click="timeline:row"

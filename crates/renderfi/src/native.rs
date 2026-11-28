@@ -1733,8 +1733,9 @@ impl<'a> PaintHook<'a> {
         // local coordinates stay sharp
         let s = if a.scale > 0.0 { a.scale } else { 1.0 };
         let origin = (((l.content.x - a.off.0) * s).round() / s, ((l.content.y - a.off.1) * s).round() / s);
-        let r = a.rect;
-        let radius = l.style.paint.border_radius;
+        // nothing shows outside the node's padding box (not over its border)
+        let (r, radii) = crate::deco::child_clip(&l.style.paint, &a.rect);
+        let radius = radii.clamped(r.width, r.height).0.iter().map(|c| c[0].min(c[1])).fold(f32::INFINITY, f32::min);
         let key = PaintKey {
             size: (l.content.width, l.content.height),
             scale: a.scale,
@@ -1770,7 +1771,6 @@ impl<'a> PaintHook<'a> {
             }
             let fragment = Arc::get_mut(&mut slot.fragment).expect("not shared");
             fragment.clear();
-            // nothing shows outside the node's box
             fragment.push_clip(r, radius);
             let cur = [1.0, 0.0, 0.0, 1.0, origin.0, origin.1];
             let mut painter = Painter { dl: fragment, text, images: a.images, vectors: self.vectors, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };

@@ -470,12 +470,13 @@ every Objective-C program calls methods.
 - **Memory is shared with the CPU** on Apple GPUs. The instance and clip
   tables are copied once, into the buffers the GPU reads. Atlas texels go
   from the CPU page into the texture with `replaceRegion` (no staging
-  buffer). A picture is read back with one copy, from the texture into the
-  `Surface`.
+  buffer). A picture is read back by a blit into a buffer the CPU reads
+  (the same path as the pixels of render targets).
 - **Frames in flight:** two. Before a frame reuses a slot it waits for the
   command buffer that used the slot before (`waitUntilCompleted`). That is
   what a fence does in Vulkan, and it needs no blocks.
-- **Windows:** `create_view_target(NSView*)` puts a new `CAMetalLayer` into
+- **Windows:** `MetalDevice::create_view_target(NSView*)` (through
+  `renderer.device_mut()`) puts a new `CAMetalLayer` into
   the view; `create_layer_target` takes a layer of the host. `present`
   gives the drawables the size of each frame in device pixels and the
   layer the scale, takes the next drawable as late as possible and shows it
@@ -487,9 +488,10 @@ every Objective-C program calls methods.
   texture. The multisampled images are kept per target size.
 - **Custom renderers** get the `MTLDevice`, the frame's `MTLCommandBuffer`
   and the target's `MTLTexture` (`rf_metal::TargetPass`).
-- **Shaders:** `shaders/msl/ui.metal` and `mesh3d.metal`, translated by hand
-  from the GLSL with the same functions (the list is at the head of each
-  file). They are compiled when the renderer starts and kept per device.
+- **Shaders:** `shaders/msl/ui.metal` is made from the GLSL UI shaders by
+  rf-shadergen (`cargo run -p rf-shadergen`; do not edit it). `mesh3d.metal`
+  is still translated by hand from the GLSL, with the same functions. They
+  are compiled when the renderer starts and kept per device.
   `scripts/compile_metal_shaders.sh` makes `.metallib` files on a Mac; when
   they exist, the next build puts them into the program and nothing is
   compiled at run time.

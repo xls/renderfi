@@ -6,7 +6,7 @@ use std::fmt;
 use crate::cursor::{Cursor, diag};
 use crate::{Generated, AttrMatch, AttrOp, Combinator, Compound, Diagnostic, Element, Nth, Pos, PseudoClass, Relative, Selector, state};
 
-const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :dir(), :lang(), :link, :any-link, :visited, :target, :loading, :broken, :host";
+const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :read-only, :read-write, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :dir(), :lang(), :link, :any-link, :visited, :target, :loading, :broken, :host";
 
 /// The most compound selectors (the parts between combinators) of one selector.
 const MAX_PARTS: usize = 256;
@@ -536,6 +536,8 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "focus-visible" => PseudoClass::FocusVisible,
         "placeholder-shown" => PseudoClass::PlaceholderShown,
         "enabled" => PseudoClass::Enabled,
+        "read-write" => PseudoClass::ReadWrite,
+        "read-only" => PseudoClass::ReadOnly,
         "only-child" => PseudoClass::OnlyChild,
         "first-of-type" => PseudoClass::FirstOfType,
         "last-of-type" => PseudoClass::LastOfType,
@@ -656,6 +658,8 @@ impl fmt::Display for PseudoClass {
             PseudoClass::FocusVisible => ":focus-visible",
             PseudoClass::PlaceholderShown => ":placeholder-shown",
             PseudoClass::Enabled => ":enabled",
+            PseudoClass::ReadWrite => ":read-write",
+            PseudoClass::ReadOnly => ":read-only",
             PseudoClass::OnlyChild => ":only-child",
             PseudoClass::FirstOfType => ":first-of-type",
             PseudoClass::LastOfType => ":last-of-type",
@@ -1001,6 +1005,8 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
                 PseudoClass::FocusWithin => st & state::FOCUS_WITHIN != 0,
                 PseudoClass::PlaceholderShown => el.placeholder_shown(),
                 PseudoClass::Enabled => st & state::DISABLED == 0,
+                PseudoClass::ReadWrite => st & state::READ_WRITE != 0,
+                PseudoClass::ReadOnly => st & state::READ_WRITE == 0,
                 PseudoClass::OnlyChild => el.sibling_position().1 == 1,
                 PseudoClass::FirstOfType => !has_type_sibling(el, true),
                 PseudoClass::LastOfType => !has_type_sibling(el, false),

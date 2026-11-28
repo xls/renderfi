@@ -43,6 +43,8 @@ const BEHAVIOUR: &[(&str, &str)] = &[
     ("multiple", "how many sections may be open: it counts at the next click"),
     ("tab-inserts", "what the Tab key does"),
     ("read-only", "typing is refused"),
+    ("readonly", "typing is refused; the text still selects"),
+    ("user-select", "it decides what the mouse selects"),
     ("use-tabs", "what the Tab key inserts"),
     ("tab-size", "the width of tabs, and the text has none"),
     ("multi-cursor-modifier", "the key for more carets"),
