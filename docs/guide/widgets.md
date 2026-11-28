@@ -9,21 +9,20 @@ One call puts the widgets into a UI: `Widgets::install`. It adds the node types 
 
 ```rust
 // from: crates/renderfi/examples/guide_widgets.rs#widgets-wiring
-/// What an app does with widgets, in order. `events` are the `Input`s of one frame.
+/// What an app does with widgets. `events` are the `Input`s of one frame.
 pub fn wiring(events: Vec<Input>) -> Vec<String> {
     let mut ui = Ui::new();
-    rf_widgets::register(&mut ui).unwrap(); // 1. the widget types, before any markup that uses them
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap(); // 2. the default look, before your own sheets
+    // one call: the widget types, the default look and the widgets' behaviour
+    let mut widgets = Widgets::install(&mut ui, &WidgetsInfo::default()).unwrap();
     let root = ui.load_markup(r#"<box><slider id="volume" max="100" step="1" value="50" on-change="volume" style="width: 200"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
-    let mut widgets = Widgets::new(&mut ui).unwrap(); // 3. builds the parts of the widgets that are in the tree
-    ui.update(400.0, 100.0); // the parts need a layout before the first input
+    ui.update(400.0, 100.0); // the widgets need a layout before the first input
     widgets.frame(&mut ui);
 
     let mut app_actions = Vec::new();
     for event in events {
-        // 4. Widgets::input is Ui::input plus the widgets' behavior. It returns the actions for the app:
-        //    value changes and chosen menu items, but not the widgets' own internal actions.
+        // Widgets::input is Ui::input plus the widgets' behavior. It returns the actions for the app:
+        // value changes and chosen menu items, but not the widgets' own internal actions.
         for action in widgets.input(&mut ui, event) {
             if &*action.name == "volume" {
                 app_actions.push(format!("volume = {}", slider::value(&ui, action.node)));
@@ -31,13 +30,13 @@ pub fn wiring(events: Vec<Input>) -> Vec<String> {
         }
     }
     ui.update(400.0, 100.0);
-    widgets.frame(&mut ui); // 5. after every update: new widgets, popups, tooltips. true = draw again
+    widgets.frame(&mut ui); // after every update: new widgets, popups, tooltips. true = draw again
     app_actions
 }
 ```
 
 - `Widgets::install(&mut ui, &WidgetsInfo::default())` adds the node types of every widget group (the form widgets, the dock, the data grid, the code editor, the node graph) and the default look. `WidgetsInfo` has one switch per group and one for the look (`style`). Call it before you load markup that uses the widgets. Load your own stylesheets after it, so that they can change the look.
-- There is no order rule between `install` and the markup. Widgets that are in the tree get their parts at once. Widgets that come later get them at the next update.
+- The node types must be there before the markup. The `Widgets` object may come before or after it (`Widgets::new`). Widgets that are in the tree get their parts at once. Widgets that come later get them at the next update.
 - Code that only draws (a test, a renderer) needs no `Widgets`: `rf_widgets::install(&mut ui, &info)` adds the types and the look. `Widgets::new(&mut ui)` makes the `Widgets` for a UI that has them.
 - Give the input to `widgets.input(&mut ui, event)`. It returns the actions for your app: value changes, chosen menu items, and every action that is not a widget's own (those start with `widget:`).
 - A call to `ui.input(event)` does not break the widgets. The widgets' own actions are kept, and the widgets take them at the next `widgets.handle` or `widgets.frame`. But `widgets.input` is the direct way: it also takes the keys that a widget needs first (Escape in a field, menu shortcuts).
@@ -50,6 +49,28 @@ pub fn wiring(events: Vec<Input>) -> Vec<String> {
 
 ```rust
 // from: crates/renderfi/examples/guide_widgets.rs#widgets-attached
+/// The same app with the widgets inside the UI: `Ui::input` and `Ui::update` are all it calls.
+pub fn wiring_attached(events: Vec<Input>) -> Vec<String> {
+    let mut ui = Ui::new();
+    Widgets::install(&mut ui, &WidgetsInfo::default()).unwrap().attach(&mut ui);
+    let root = ui.load_markup(r#"<box><slider id="volume" max="100" step="1" value="50" on-change="volume" style="width: 200"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 100.0);
+
+    let mut app_actions = Vec::new();
+    for event in events {
+        for action in ui.input(event) {
+            if &*action.name == "volume" {
+                app_actions.push(format!("volume = {}", slider::value(&ui, action.node)));
+            }
+        }
+    }
+    ui.update(400.0, 100.0);
+    // a call that needs the widgets themselves
+    let popup_open = Widgets::with(&mut ui, |widgets, _ui| widgets.popup_open());
+    assert_eq!(popup_open, Some(false));
+    app_actions
+}
 ```
 
 - `ui.input` runs the widgets and returns the actions for the app, as `widgets.input` does.
@@ -235,10 +256,11 @@ A number like in Blender. Drag left or right to change it (hold Shift for ten ti
 | `unit` | empty | text after the number |
 | `text`, `text-key` | empty | a label on the left |
 | `validate` | empty | form validation: app validators by name ([App kit](app-kit.md#form-validation)) |
+| `readonly` | false | like a readonly input: the number shows and its text can be selected and copied, but there is no dragging, typing, arrows or keys. The field has the class `readonly` |
 
 The number is written the active language's way: `1,25 m` when the language table has `locale.decimal = ,` (see [App kit](app-kit.md#numbers-and-dates)). Typed numbers can use a point or a comma.
 
-The field has the class `editing` while typing. Helpers: `number::value`, `number::set_value`, `number::format_number(v, precision, unit)` (English), `number::format_number_in(&ui.locale(), v, precision, unit)`.
+The arrows have a room of their own at the two ends, so the label and the number never lie under them. They show on hover and hide while typing. The field has the class `editing` while typing. Helpers: `number::value`, `number::set_value`, `number::format_number(v, precision, unit)` (English), `number::format_number_in(&ui.locale(), v, precision, unit)`.
 
 ## checkbox and toggle
 
@@ -530,7 +552,7 @@ Shortcuts work while no text is typed and no popup is open. Disabled items are s
 
 ### The edit menu
 
-A right click on a text field (`input`), a text area (`textarea`, rich or plain) or a `code-editor` opens the edit menu by itself: Undo, Redo, Cut, Copy, Paste and Select All. The field gets the focus; a click outside its selection moves the caret there first. Cut and Copy are off when nothing is selected (and always in a password). Each item shows the keys of the platform (`Ctrl+C`, or `Cmd+C` on macOS), and a chosen item does what those keys do (`Ui::edit_command`): the clipboard goes through the window, as for the keys (see [the app loop](app-loop.md#clipboard)).
+A right click on a text field (`input`), a text area (`textarea`, rich or plain) or a `code-editor` opens the edit menu by itself: Undo, Redo, Cut, Copy, Paste and Select All. In a `readonly` field only Copy and Select All are on. A right click on plain text that can be selected (a label, a value, a message) opens a short menu: Copy (the selected text; off when nothing is selected) and Select All (all text of the UI, or of the `user-select: contain` box around the click). The field gets the focus; a click outside its selection moves the caret there first. Cut and Copy are off when nothing is selected (and always in a password). Each item shows the keys of the platform (`Ctrl+C`, or `Cmd+C` on macOS), and a chosen item does what those keys do (`Ui::edit_command`): the clipboard goes through the window, as for the keys (see [the app loop](app-loop.md#clipboard)).
 
 It opens only when the app does not take the right click itself:
 
@@ -538,7 +560,22 @@ It opens only when the app does not take the right click itself:
 - a widget that opens its own menu (a property grid) wins;
 - `widgets.set_edit_menu(false)` turns it off for an app with menus of its own.
 
+A property grid's menu has Copy and Select All first when the click was on text (a read-only value, a text field), and then its own items (Copy value, Paste value, Reset to default).
+
 The items have the language keys `rf.edit.undo`, `rf.edit.redo`, `rf.edit.cut`, `rf.edit.copy`, `rf.edit.paste` and `rf.edit.select-all`. `rf_widgets::LANG_EN` and `LANG_DE` have them; add your language's lines to your table. The menu is a `context-menu` with the id `rf-edit-menu`, made at the first right click, so skins style it like every menu.
+
+### Selecting text
+
+As in a browser, the user can select plain text with the mouse and copy it (Ctrl+C or Cmd+C, or the edit menu): labels, values, messages, the text in panels and dialogs. The mouse shows the text cursor over it. Widget chrome is left out, the way browsers leave out the text of buttons and controls: these types have `user-select: none` as a type default (`rf_widgets::tree::NO_TEXT_SELECT`):
+
+- buttons: `button`, `dialog-button`, `toast-action`, `search-clear`, `password-toggle`, `crumb`, `crumb-more`, `carousel-arrow`, `carousel-dots`;
+- controls with their labels: `select`, `checkbox`, `toggle`, `radio`, `segmented`, `slider`, `number-field` (unless `readonly`), `color-picker`, `time-picker`;
+- menus and popups: `menu-bar`, `menu`, `menu-item`, `context-menu`, `popup`, `tooltip`;
+- strips, bars and headers: `tab-strip`, `toolbar`, `accordion-header`, `prop-category`, the group rows of a property grid, `dialog-header` (the title bar), `dock-tabs`, `dock-handle` (the splitters), `time-ruler`, `timeline`;
+- rows that a press selects: `tree-row`, `tree-columns`;
+- the calendar: `calendar-day`, `calendar-nav`, `calendar-today`.
+
+A stylesheet can turn it back on (`button { user-select: text }`) or off for more (`.toolbar-label { user-select: none }`). Widgets that paint in code (the data grid, the code editor, the node graph, the 3D views) keep their own behavior. A press that starts a drag never selects: a node with `on-drag` (a slider, a dock tab, the node graph, the timeline's keys) or `draggable`, and a `scroll-drag: mouse` container (a carousel). Text fields always have their own selection. The property grid shows a read-only number as a `readonly` number-field and a read-only text as a `readonly` input, so their values can be selected and copied; other read-only editors (a checkbox, a select, a color) are disabled.
 
 ## time-ruler
 
@@ -585,7 +622,7 @@ A whole timeline editor in the style of After Effects and Final Cut Pro, from th
 The node is empty in markup. `TimelineView::new` fills it and shows a `Timeline` (the data: tracks, properties, keyframes; it has no UI types):
 
 ```text
-rf_widgets::register(&mut ui)?;
+let mut widgets = Widgets::install(&mut ui, &WidgetsInfo::default())?;
 rf_timeline::register(&mut ui)?;                              // the node types and icons
 ui.set_stylesheet("timeline", rf_timeline::STYLE)?;           // after the widgets' style
 let mut model = rf_timeline::demo::timeline();                // or your own Timeline
@@ -1392,6 +1429,7 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 | `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides. `mode` is another name for it |
 | `arrows` | true | show the two arrows |
 | `dots` | true | show one dot per slide |
+| `indicator` | | how the dots show where the slides are: `dots` or `worm` (`blob` is another name). Empty: the CSS variable `--carousel-indicator` decides, else `dots` |
 | `lazy` | 1 | how many slides on each side of the current one have a place |
 | `on-change` | | the action sent when the current slide changes (event `emit`, the payload is the index) |
 
@@ -1402,18 +1440,21 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 - **Keys.** Left and Right (also Page Up and Page Down) go one slide. Home and End go to the first and the last slide. Space pauses and resumes autoplay.
 - **Autoplay waits** while the pointer is over the carousel, while the keyboard focus is in it, and after Space paused it. It never runs when the user asked for less motion (`ui.set_reduced_motion`). Then glides also jump. The app can sleep between slides: `ui.next_frame_in()` gives the time of the next one.
 - **Lazy slides.** Only the slides near the current one have a place. The others are hidden and their images are not loaded or decoded. "Near" is `lazy` slides on each side (two for `coverflow`), counted from the current slide and from the slide a motion goes to.
-- **Parts.** The arrows are `carousel-arrow` nodes with the class `prev` or `next`. The dots are `carousel-dot` nodes in a `carousel-dots` row. The dot of the current slide has the class `selected`. `Widgets` makes the parts. An app without `Widgets` calls `carousel::sync(ui, node)`.
+- **Parts.** The arrows are `carousel-arrow` nodes with the class `prev` or `next`. The dots are `carousel-dot` nodes in a `carousel-dots` row. The dot of the current slide has the class `selected`. The lit dot is three `carousel-blob` nodes over the dots (the classes `tail`, `bridge` and `head`). `Widgets` makes the parts. An app without `Widgets` calls `carousel::sync(ui, node)`.
+- **The lit dot follows the slides in the same frame.** A drag, a fling, a glide, a key or a change from code moves it at once. It does not wait until the slides come to rest. `indicator: dots` moves the light from one dot over to the next one: the lit dot fades out and gets smaller, the next one fades in and grows. `indicator: worm` stretches one blob from the dot to the next one like a drop of liquid: in the first half of the way the head moves on, in the second half the tail follows. Fully stretched, the middle is thinner. From the last dot to the first one (with `loop`) the light fades over. When the user asks for less motion, the nearest dot is lit and nothing stretches.
+- **Style the dots** with the variables `--carousel-dot-size` (8), `--carousel-dot-gap` (6), `--carousel-dot-color` (the dots), `--carousel-dot-active-color` (the lit dot) and `--carousel-dots` (the row behind them). The carousel reads the size and the gap to place the lit dot, so set them with the variables, not with `width` on `carousel-dot`.
+- **Tools.** The inspector shows the part `indicator` with its `progress` (2.37: a bit past the third dot) and one `blob` part per piece. `carousel::indicator(ui, node)` gives the same to tests.
 - **Screen readers** find the buttons "Previous slide" and "Next slide", one tab per slide ("Slide 2 of 5", the current one selected) and the slides in view as groups with the same names. Give a slide a `label` of its own to name it.
-- **Cost.** While the slides move, each one is a kept picture. A frame of a swipe or a glide does no style and no layout work, and records no slide again. At rest the current slide is drawn in place with sharp text.
+- **Cost.** While the slides move, each one is a kept picture. A frame of a swipe or a glide does no style and no layout work, and records no slide again. The lit dot is moved the same way. At rest the current slide is drawn in place with sharp text.
 
 ```css
-carousel { --carousel-effect: coverflow; perspective: 900 }
+carousel { --carousel-effect: coverflow; --carousel-indicator: worm; perspective: 900 }
+carousel { --carousel-dot-size: 10; --carousel-dot-gap: 8; --carousel-dot-active-color: #ffcc00 }
 carousel-arrow { background-color: #00000080; border-radius: 4 }
-carousel-dot.selected { background-color: #ffcc00 }
 carousel::part(dots) { background-color: transparent }
 ```
 
-Helpers: `carousel::index(ui, node)`, `carousel::go_to(ui, node, 2)`, `carousel::next(ui, node)`, `carousel::previous(ui, node)`, `carousel::position(ui, node)`.
+Helpers: `carousel::index(ui, node)`, `carousel::go_to(ui, node, 2)`, `carousel::next(ui, node)`, `carousel::previous(ui, node)`, `carousel::position(ui, node)`, `carousel::indicator(ui, node)`.
 
 Limits: a drag that ends over the node it started on still counts as a click on that node. There is no live region yet.
 
@@ -1699,6 +1740,8 @@ The part names are a public interface: they do not change. A part has two spelli
 
 A `::part()` rule wins over a rule with the type name or the class, whatever their specificity, as for [components](components.md#scoped-style). In a `::part()` selector, a state is a state of the widget: `checkbox:checked::part(box)`. For a state of the part itself (`tree-row.open`), or of a node between the widget and the part, use the type name.
 
+**Icons and room.** Every icon part is a slot of `--icon-size` (`1em` by default): the picture is fitted into it, so a large SVG never makes a control larger. The fixed parts of a field (icons, arrows, buttons) keep their size, the text part gets narrower and ends with an ellipsis, and no two parts lie on each other. See [icon slots](skinning.md#icons).
+
 The tables below list the parts per widget. The columns are:
 
 - **parts**: the selectors;
@@ -1720,7 +1763,7 @@ The tables below list the parts per widget. The columns are:
 | `radio`, `radio-group` | `radio-group`, `radio`, `radio-circle`, `radio-dot`, `radio-label` | `:hover`, `:focus`, `:focus-visible`, `:checked`, `:disabled` | none (the dot is a box) | all CSS | nothing |
 | `segmented` | `segmented`, `segment`, `segmented-thumb` | `segment:hover`, `:checked`, `:focus-visible`, `:disabled` | your own `svg` children | all CSS. the thumb's `left` and `width` follow the chosen segment | the thumb is behind the segments |
 | `slider` | `slider`, `slider-track`, `slider-fill`, `slider-rail`, `slider-thumb` | `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled`, `.mixed` | none | all CSS. `slider-rail { right: <thumb width> }`. `--slider-halo`, `--slider-halo-active`, `--slider-thumb-hover`, `--slider-thumb-shadow` | horizontal only. fill and thumb are placed in percent |
-| `number-field` | `number-field`, `number-label`, `number-value`, `number-arrow` (`.dec`, `.inc`), `number-editor` | `:hover`, `:focus`, `:disabled`, `.editing` | `number-arrow.dec > svg` (`rf-left`), `number-arrow.inc > svg` (`rf-right`) | all CSS | the arrows lie over the ends of the field |
+| `number-field` | `number-field`, `number-label`, `number-value`, `number-arrow` (`.dec`, `.inc`), `number-editor` | `:hover`, `:focus`, `:disabled`, `.editing` | `number-arrow.dec > svg` (`rf-left`), `number-arrow.inc > svg` (`rf-right`) | all CSS | the arrows have their own room at the ends |
 | `color-picker` | `color-picker`, `color-swatch`. in the popup `.color-main`, `color-sv`, `color-hue`, `color-cursor` (`.sv`, `.hue`), `.color-bottom`, `.color-preview`, `color-hex` | `:hover`, `:focus-visible`, `.open`, `.mixed` | none | all CSS (sizes of `color-sv` and `color-hue` too). `--color-cursor`, `--color-cursor-shadow` | the colors of the square and the strip are the picked color |
 | `combo-box` | `combo-box`, `combo-input`, `combo-arrow`. the list is a `popup.combo-popup` | `:hover`, `.open`, `:disabled` | `combo-arrow` (`rf-down`) | all CSS | nothing |
 | `date-picker` | `date-picker`, `date-input`, `date-button`. in the popup `.calendar-header`, `calendar-nav` (`.prev`, `.next`), `.calendar-title`, `.calendar-grid`, `.calendar-weekday`, `.calendar-week`, `calendar-day`, `calendar-today` | `:hover`, `.open`. `calendar-day:hover`, `.today`, `.selected`, `.cursor`, `.outside`, `:disabled` | `date-button` (`rf-calendar`), `calendar-nav.prev` (`rf-left`), `calendar-nav.next` (`rf-right`) | all CSS | seven days per row |

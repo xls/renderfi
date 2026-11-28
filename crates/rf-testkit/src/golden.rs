@@ -107,7 +107,7 @@ impl Check<'_> {
         }
         if std::fs::read_to_string(&path).unwrap_or_default() != actual {
             self.golden.write_out(&format!("{}.png", self.name), |p| surface.save(p));
-            self.problems.push("hash: the pixels changed".into());
+            self.problems.push(format!("hash: the pixels changed (new hash {})", actual.trim()));
         }
         self
     }

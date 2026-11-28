@@ -384,7 +384,8 @@ fn the_effect_comes_from_css() {
     // while they move each is a kept picture with its opacity
     let list = t.ui.display_list().clone();
     let fades: Vec<f32> = list.cmds.iter().filter_map(|c| if let Cmd::PushLayer(l) = c { Some(l.opacity) } else { None }).collect();
-    assert_eq!(fades, [1.0, 0.5]);
+    // (then the two blobs of the lit dot, half way from one dot to the next)
+    assert_eq!(fades, [1.0, 0.5, 0.5, 0.5]);
     let fills: Vec<u32> = list.flatten().cmds.iter().filter_map(|c| if let Cmd::Rect { fill: Fill::Solid(c), rect, .. } = c { (rect.width == 400.0).then_some(*c) } else { None }).collect();
     assert_eq!(fills, [0xFFC0_392B, 0xFF29_80B9], "{fills:x?}");
     let s1 = t.by_id("s1");
@@ -476,7 +477,7 @@ fn a_gliding_slide_is_not_styled_laid_out_or_recorded_again() {
     };
     let mut kept = chunks(&mut t);
     kept.sort();
-    assert_eq!(kept.len(), 2, "the two slides in view are kept pictures");
+    assert_eq!(kept.len(), 4, "the two slides in view and the two lit dots are kept pictures");
     let c = t.by_id("c");
     let before = t.ui.native_stats(c).unwrap();
     let mut frames = 0;
@@ -523,4 +524,300 @@ fn golden_coverflow() {
     let mut t = Test::with_widgets(ui, &markup(r#"index="2""#, 5, |i| format!(r#"<text text="Slide {}" style="color: #ffffff; font-size: 24"/>"#, i + 1)), (W, H));
     t.move_to((600.0, 500.0));
     golden().check("carousel-coverflow").hash(&t.ui.render(420, 220, 1.0)).finish();
+}
+
+// The lit dot (the page indicator).
+
+type Lit = (f32, [(renderfi::Rect, f32); 3]);
+
+/// The lit dot as the carousel sees it: progress and the tail, bridge and
+/// head (local rectangles, opacity).
+fn lit(t: &mut Test) -> Lit {
+    let c = t.by_id("c");
+    carousel::indicator(&mut t.ui, c).expect("the carousel has dots")
+}
+
+/// The blob nodes: tail, bridge, head.
+fn blobs(t: &Test) -> [NodeId; 3] {
+    ["tail", "bridge", "head"].map(|k| t.node(&css(&format!("carousel-blob.{k}"))))
+}
+
+/// The rectangles of the dot nodes.
+fn dot_rects(t: &Test) -> Vec<renderfi::Rect> {
+    t.resolve(&css("carousel-dot")).iter().map(|f| t.rect_of(f.node)).collect()
+}
+
+fn middle(r: &renderfi::Rect) -> (f32, f32) {
+    (r.x + r.width / 2.0, r.y + r.height / 2.0)
+}
+
+/// Draw a frame and check that the lit dot agrees with the track now: its
+/// progress is the track's place, its shape is the one for that place, and
+/// the blob nodes are drawn where the shape says (the carousel is at 0, 0).
+fn lit_follows(t: &mut Test, kind: carousel::Indicator, looping: bool, count: usize) -> Lit {
+    t.ui.display_list();
+    let (pos, _) = position(t);
+    let now = lit(t);
+    assert_eq!(now.0, carousel::dot_progress(pos, count, looping), "the progress is the track's place");
+    let want = carousel::indicator_shape(kind, pos, count, looping, false, 8.0, 14.0);
+    for (k, node) in blobs(t).into_iter().enumerate() {
+        let (r, opacity) = now.1[k];
+        assert_eq!(opacity, want[k].opacity, "blob {k} at {pos}");
+        assert!((r.width - want[k].width).abs() < 1e-3 && (r.height - want[k].height).abs() < 1e-3, "blob {k} at {pos}: {r:?} {:?}", want[k]);
+        if opacity > 0.0 {
+            let drawn = t.ui.screen_rect(node).unwrap();
+            let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+            assert!(near(drawn.x, r.x) && near(drawn.y, r.y) && near(drawn.width, r.width) && near(drawn.height, r.height), "blob {k} at {pos}: drawn {drawn:?}, wanted {r:?}");
+        }
+    }
+    now
+}
+
+#[test]
+fn the_lit_dot_sits_on_the_dots() {
+    let mut t = open(r#"indicator="worm""#, 5);
+    let dots = dot_rects(&t);
+    assert_eq!(dots.len(), 5);
+    let (progress, shape) = lit_follows(&mut t, carousel::Indicator::Worm, false, 5);
+    assert_eq!(progress, 0.0);
+    assert_eq!(middle(&shape[0].0), middle(&dots[0]), "on the first dot");
+    assert_eq!(shape[0].0.width, dots[0].width);
+    assert_eq!((shape[1].1, shape[2].1), (0.0, 0.0), "one blob at rest");
+    // the dots and the lit dot follow the CSS variables
+    let c = t.by_id("c");
+    t.ui.set_stylesheet("page", "#c { --carousel-dot-size: 12; --carousel-dot-gap: 10 }").unwrap();
+    t.frame();
+    let dot3 = dot_rects(&t)[3];
+    assert_eq!(dot3.width, 12.0);
+    assert!(carousel::go_to(&mut t.ui, c, 3));
+    run(&mut t, 1.0);
+    let (progress, shape) = lit(&mut t);
+    assert_eq!(progress, 3.0);
+    assert_eq!((middle(&shape[0].0), shape[0].0.width), (middle(&dot3), 12.0));
+    // the parts for tools
+    let parts = t.ui.regions(c).unwrap();
+    let ind = renderfi::Region::find(&parts, "indicator:0").expect("an indicator part");
+    assert_eq!(ind.prop("progress").unwrap().value, Value::Float(3.0));
+    assert_eq!(ind.prop("indicator").unwrap().value, Value::from("worm"));
+    assert_eq!(ind.children.len(), 3);
+    assert_eq!(ind.children[0].nodes, vec![t.node(&css("carousel-blob.tail"))]);
+    assert_eq!(middle(&ind.rect), middle(&dot3));
+}
+
+#[test]
+fn the_lit_dot_follows_a_drag_and_a_glide_in_the_same_frame() {
+    let mut t = open(r#"indicator="worm""#, 4);
+    let dots = dot_rects(&t);
+    // a drag (above the arrows): each move shows at once, before any time passes
+    t.send(Input::PointerMove { x: 380.0, y: 60.0 });
+    t.send(Input::PointerDown { x: 380.0, y: 60.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    for step in 1..=12 {
+        t.send(Input::PointerMove { x: 380.0 - step as f32 * 20.0, y: 60.0 });
+        let (progress, shape) = lit_follows(&mut t, carousel::Indicator::Worm, false, 4);
+        assert!((progress - step as f32 * 20.0 / 400.0).abs() < 1e-5, "step {step}: {progress}");
+        // the head leads: half way the worm reaches the next dot
+        if progress >= 0.5 {
+            assert!((middle(&shape[2].0).0 - middle(&dots[1]).0).abs() < 1e-3, "step {step}: {shape:?}");
+        }
+    }
+    assert_eq!(index(&mut t), 0, "still on the first slide");
+    // let go at 0.6: it glides on to slide 1, and the worm moves every frame
+    t.send(Input::PointerUp { x: 140.0, y: 60.0, button: PointerButton::Primary });
+    let mut last = lit_follows(&mut t, carousel::Indicator::Worm, false, 4).0;
+    let mut frames = 0;
+    while position(&mut t).1 {
+        t.advance(1.0 / 60.0);
+        let (progress, _) = lit_follows(&mut t, carousel::Indicator::Worm, false, 4);
+        assert!(progress >= last, "it goes one way: {last} then {progress}");
+        last = progress;
+        frames += 1;
+        assert!(frames < 120, "it comes to rest");
+    }
+    assert!(frames > 3, "a glide of some frames");
+    let (progress, shape) = lit_follows(&mut t, carousel::Indicator::Worm, false, 4);
+    assert_eq!((progress, index(&mut t)), (1.0, 1));
+    assert_eq!(middle(&shape[0].0), middle(&dots[1]));
+
+    // keys, with the dots kind
+    let c = t.by_id("c");
+    t.ui.set(c, "indicator", "dots").unwrap();
+    t.frame();
+    lit_follows(&mut t, carousel::Indicator::Dots, false, 4);
+    t.focus(&id("c"));
+    t.key(Key::Right);
+    for _ in 0..40 {
+        t.advance(1.0 / 60.0);
+        lit_follows(&mut t, carousel::Indicator::Dots, false, 4);
+    }
+    assert_eq!(index(&mut t), 2);
+}
+
+#[test]
+fn a_looping_lit_dot_fades_from_the_last_dot_to_the_first() {
+    let mut t = open(r#"indicator="worm" loop="true""#, 4);
+    t.focus(&id("c"));
+    t.key(Key::Left);
+    let mut seen = false;
+    for _ in 0..40 {
+        t.advance(1.0 / 60.0);
+        let (progress, shape) = lit_follows(&mut t, carousel::Indicator::Worm, true, 4);
+        if progress > 3.0 {
+            // between the last dot and the first one: no worm across the row
+            seen = true;
+            assert_eq!(shape[1].1, 0.0);
+            assert!((shape[0].1 + shape[2].1 - 1.0).abs() < 1e-5, "{shape:?}");
+            assert!(shape[2].0.x < shape[0].0.x, "the head is on the first dot");
+        }
+    }
+    assert!(seen);
+    assert_eq!(index(&mut t), 3);
+}
+
+#[test]
+fn less_motion_lights_the_nearest_dot_without_a_stretch() {
+    let mut t = open(r#"indicator="worm""#, 4);
+    t.ui.set_reduced_motion(true);
+    let dots = dot_rects(&t);
+    t.send(Input::PointerMove { x: 380.0, y: 60.0 });
+    t.send(Input::PointerDown { x: 380.0, y: 60.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    for (x, dot) in [(260.0, 0), (170.0, 1), (140.0, 1)] {
+        t.send(Input::PointerMove { x, y: 60.0 });
+        t.ui.display_list();
+        let (_, shape) = lit(&mut t);
+        assert_eq!((shape[0].1, shape[1].1, shape[2].1), (1.0, 0.0, 0.0), "one blob, no stretch at {x}");
+        assert_eq!(middle(&shape[0].0), middle(&dots[dot]), "on dot {dot} at {x}");
+        let drawn = t.ui.screen_rect(blobs(&t)[0]).unwrap();
+        assert_eq!(middle(&drawn), middle(&dots[dot]));
+    }
+    // the shape: a step, never a stretch
+    for p in [0.1, 0.3, 0.49, 0.51, 0.75] {
+        let s = carousel::indicator_shape(carousel::Indicator::Worm, p, 4, false, true, 8.0, 14.0);
+        assert_eq!((s[0].x, s[0].width, s[1].opacity, s[2].opacity), (if p < 0.5 { 0.0 } else { 14.0 }, 8.0, 0.0, 0.0), "{p}");
+    }
+}
+
+#[test]
+fn moving_the_lit_dot_costs_no_layout() {
+    // every slide has a place (lazy), so a frame only moves kept pictures
+    let mut t = open(r#"indicator="worm" lazy="4""#, 4);
+    run(&mut t, 0.1);
+    let c = t.by_id("c");
+    let before = t.ui.native_stats(c).unwrap();
+    let check = |t: &mut Test, what: &str| {
+        t.ui.update(W, H);
+        let stats = t.ui.stats();
+        assert!(!stats.relayout && stats.styled == 0, "{what}: {stats:?}");
+        t.ui.display_list();
+    };
+    // a drag over half a slide
+    t.send(Input::PointerMove { x: 380.0, y: 60.0 });
+    t.send(Input::PointerDown { x: 380.0, y: 60.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    check(&mut t, "press");
+    for step in 1..=10 {
+        t.send(Input::PointerMove { x: 380.0 - step as f32 * 25.0, y: 60.0 });
+        check(&mut t, &format!("drag {step}"));
+    }
+    t.send(Input::PointerUp { x: 130.0, y: 60.0, button: PointerButton::Primary });
+    let mut frames = 0;
+    while position(&mut t).1 {
+        t.ui.set_time(t.now() + 1.0 / 60.0);
+        check(&mut t, &format!("glide {frames}"));
+        frames += 1;
+        assert!(frames < 120);
+    }
+    assert!(frames > 3);
+    let after = t.ui.native_stats(c).unwrap();
+    assert_eq!(after.layouts, before.layouts, "the carousel was not laid out again");
+    assert_eq!(lit(&mut t).0, 1.0);
+}
+
+#[test]
+fn golden_lit_dot_shapes() {
+    // the worm and the dots at 0, a quarter, half way, three quarters and
+    // on the next dot: the blobs as drawn (window coordinates)
+    let mut out = String::new();
+    for kind in ["worm", "dots"] {
+        for p in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+            let mut t = open(&format!(r#"indicator="{kind}""#), 4);
+            let from = 390.0;
+            t.send(Input::PointerMove { x: from, y: 60.0 });
+            t.send(Input::PointerDown { x: from, y: 60.0, button: PointerButton::Primary, mods: Modifiers::default() });
+            if p > 0.0 {
+                t.send(Input::PointerMove { x: from - p * 400.0, y: 60.0 });
+            }
+            t.ui.display_list();
+            let (progress, shape) = lit(&mut t);
+            out += &format!("{kind} {progress}\n");
+            for (k, node) in blobs(&t).into_iter().enumerate() {
+                let name = ["tail", "bridge", "head"][k];
+                if shape[k].1 > 0.0 {
+                    let r = t.ui.screen_rect(node).unwrap();
+                    out += &format!("  {name} [{:.2} {:.2} {:.2}x{:.2}] opacity {:.2}\n", r.x, r.y, r.width, r.height, shape[k].1);
+                } else {
+                    out += &format!("  {name} hidden\n");
+                }
+            }
+        }
+    }
+    golden().check("carousel-lit-dot").text("txt", &out).finish();
+}
+
+/// The cover flow demo of the showcase, as it is.
+fn coverflow_demo() -> (Test, NodeId) {
+    let mut ui = Test::widgets_ui();
+    ui.set_stylesheet("page", include_str!("../../../apps/showcase/assets/demos/effects/coverflow.css")).unwrap();
+    let mut t = Test::with_widgets(ui, include_str!("../../../apps/showcase/assets/demos/effects/coverflow.rfml"), (W, H));
+    t.expect_no_problems();
+    let c = t.node(&css("carousel"));
+    (t, c)
+}
+
+/// The lit dot of the demo after a drawn frame: progress, and whether the
+/// worm is stretched.
+fn demo_lit(t: &mut Test, c: NodeId) -> (f32, bool) {
+    t.ui.display_list();
+    let (progress, shape) = carousel::indicator(&mut t.ui, c).unwrap();
+    let (pos, _) = carousel::position(&mut t.ui, c).unwrap();
+    assert_eq!(progress, carousel::dot_progress(pos, 7, true), "the progress is the track's place");
+    (progress, shape[1].1 > 0.0 && shape[1].0.width > 1.0)
+}
+
+#[test]
+fn the_cover_flow_demo_morphs_its_lit_dot_while_it_moves() {
+    let (mut t, c) = coverflow_demo();
+    // the demo uses the worm
+    let parts = t.ui.regions(c).unwrap();
+    let ind = renderfi::Region::find(&parts, "indicator:0").unwrap();
+    assert_eq!(ind.prop("indicator").unwrap().value, Value::from("worm"));
+    assert_eq!(demo_lit(&mut t, c).0, 3.0);
+
+    // from code: the lit dot moves in many small steps, stretched on the way
+    assert!(carousel::next(&mut t.ui, c));
+    let mut seen = vec![demo_lit(&mut t, c)];
+    while carousel::position(&mut t.ui, c).unwrap().1 {
+        t.advance(1.0 / 60.0);
+        seen.push(demo_lit(&mut t, c));
+        assert!(seen.len() < 120);
+    }
+    let between = seen.iter().filter(|(p, _)| *p > 3.0 && *p < 4.0).count();
+    let stretched = seen.iter().filter(|(_, s)| *s).count();
+    assert!(between >= 5 && stretched >= 3, "{seen:?}");
+    assert!(seen.windows(2).all(|w| w[1].0 >= w[0].0), "one way: {seen:?}");
+    assert_eq!(seen.last().unwrap().0, 4.0);
+
+    // a drag: every move moves the lit dot at once, long before it lands
+    let r = t.rect_of(c);
+    let (x, y) = (r.x + r.width - 30.0, r.y + 30.0);
+    t.send(Input::PointerMove { x, y });
+    t.send(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+    let mut drag = Vec::new();
+    for step in 1..=10 {
+        t.send(Input::PointerMove { x: x - step as f32 * 25.0, y });
+        drag.push(demo_lit(&mut t, c));
+    }
+    assert!(drag.windows(2).all(|w| w[1].0 > w[0].0), "each move moves it: {drag:?}");
+    assert!(drag.iter().filter(|(_, s)| *s).count() >= 5, "stretched while dragged: {drag:?}");
+    t.send(Input::PointerUp { x: x - 250.0, y, button: PointerButton::Primary });
+    run(&mut t, 1.0);
+    assert_eq!(demo_lit(&mut t, c), (5.0, false));
 }

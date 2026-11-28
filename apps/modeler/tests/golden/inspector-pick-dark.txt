@@ -78,7 +78,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           box .ins-grow [1096 428.4 287x0]
           text .ins-place [1389 421.4 0x14] text=""
         box [991 437.4 398x20]
-          input #ins-r23 .ins-add [1010 439.4 195x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
+          input #ins-r23 .ins-add [1010 439.4 379x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
         text .ins-selector [991 457.4 398x14] text="}"
       box .ins-rule [981 477.4 418x142]
         box .ins-rule-head [991 481.4 398x18]
@@ -102,7 +102,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           text .ins-prop [1010 562.4 66x14] text="font-size:"
           input #ins-r31 .ins-value [1080 560.4 309x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="12"
         box [991 579.4 398x20]
-          input #ins-r32 .ins-add [1010 581.4 195x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
+          input #ins-r32 .ins-add [1010 581.4 379x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
         text .ins-selector [991 599.4 398x14] text="}"
       box .ins-rule [981 619.4 418x362]
         box .ins-rule-head [991 623.4 398x18]
@@ -170,5 +170,5 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           text .ins-prop [1010 924.4 99x14] text="--selection-fg:"
           input #ins-r62 .ins-value [1113 922.4 276x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#ffffff"
         box [991 941.4 398x20]
-          input #ins-r63 .ins-add [1010 943.4 195x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
+          input #ins-r63 .ins-add [1010 943.4 379x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
         text .ins-selector [991 961.4 398x14] text="}"

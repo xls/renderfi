@@ -477,6 +477,9 @@ impl Ui {
 
     pub(crate) fn explain_attr_error(&self, name: &str, e: &Error) -> String {
         match e {
+            Error::UnknownProperty { .. } if name.eq_ignore_ascii_case("contenteditable") => {
+                "contenteditable is not supported: use a textarea (with rich for styled text) or the code editor".to_string()
+            }
             Error::UnknownProperty { nearest: Some(n), .. } => format!("unknown attribute '{name}'; did you mean '{n}'?"),
             Error::UnknownProperty { .. } => format!("unknown attribute '{name}'"),
             Error::TypeMismatch { expected, got, .. } => format!("attribute '{name}': expected a {expected} value, got {got}"),

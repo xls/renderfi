@@ -430,6 +430,19 @@ fn read_only_editors_take_no_input() {
     t.drag_mods(from, (from.0 + 40.0, from.1), Modifiers::default());
     assert!(t.app.property_events(grid).is_empty());
     assert_eq!(number::value(&t.ui, mass), 12.0);
+    // but its number is text to select and copy, as a browser's readonly input
+    let r = t.rect_of(mass);
+    t.drag_mods((r.x + 2.0, from.1), (r.x + r.width - 2.0, from.1), Modifiers::default());
+    let shown = t.ui.selected_text().unwrap_or_default();
+    assert!(shown.starts_with("12"), "{shown:?}");
+    // its menu: Copy (the selection) and Select All, then the grid's own items
+    t.mouse_down_with(from, PointerButton::Secondary, Modifiers::default());
+    t.input(Input::PointerUp { x: from.0, y: from.1, button: PointerButton::Secondary });
+    assert_eq!(t.row_texts(), ["Copy", "Select All", "Copy value", "Paste value", "Reset to default"]);
+    let rows = t.rows();
+    t.click(t.center_of(rows[0]));
+    assert_eq!(t.ui.take_clipboard_requests(), [renderfi::ClipboardRequest::Set { primary: false, clip: renderfi::Clip { text: shown, html: None } }]);
+    assert!(t.app.property_events(grid).is_empty());
 }
 
 #[test]

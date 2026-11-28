@@ -42,7 +42,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Math typesetting (`rf-math`): MathML Core and a TeX subset, OpenType MATH layout, inline and display, in Markdown | done |
 | Complex shaping for Indic scripts (GSUB/GPOS beyond Latin) | later |
 | Variable fonts (fvar/gvar), font features in CSS (`font-feature-settings`) | later |
-| Effect layers: correct group opacity, CSS `filter`, `backdrop-filter` (glass, kept while nothing behind it changes), masks, blend modes | done (css.md, Effects). Later: `mask-size` and `mask-position`, the blend modes hue, saturation, color and luminosity, a kept backdrop inside a layer or a 3D transform |
+| Effect layers: correct group opacity, CSS `filter`, `backdrop-filter` (glass, kept while nothing behind it changes), masks, blend modes | done (css.md, Effects). Later: the blend modes hue, saturation, color and luminosity, a kept backdrop inside a layer or a 3D transform |
 | CSS 3D transforms: `perspective`, `rotateX/Y`, `translateZ`, `matrix3d`; plus `matrix` and skew | done |
 | Transparent windows and OS materials (Mica/Acrylic, macOS vibrancy, Wayland/KDE blur), also in the C API | done on Linux; Windows and macOS are written and compile, not yet run on a real machine |
 | Styled boxes: `clip-path`, a border per side (solid, dashed, dotted), a radius per corner, `outline`, gradients and pictures as `background-image` in layers, several and inset box shadows, `text-shadow`, `font-weight` 100 to 900, the `border`, `outline` and `background` shorthands; all of it blends in transitions and keyframes; the effects gallery (`cargo run -p effects`) | done. Later: dashes that follow round corners, `conic-gradient`, `border-image`, the `wght` axis of variable fonts, more than two text shadows |

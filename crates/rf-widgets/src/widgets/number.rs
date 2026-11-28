@@ -17,9 +17,15 @@
 //!
 //! Parts: `number-arrow.dec`, `number-label` (the `text`), `number-value`,
 //! `number-arrow.inc`, and `number-editor` (an input, shown while typing).
-//! The arrows lie over the ends of the field, so the number gets the whole
-//! width; the default look shows them only on hover.
+//! The arrows have a room of their own at the ends, so no text ever lies
+//! under them; the default look shows them only on hover, and hides them
+//! while typing (the text field then gets the whole width).
 //! The field has the class `editing` while typing.
+//!
+//! With `readonly` the field only shows the number, like a readonly input:
+//! the user can select and copy its text (and the right-click menu has
+//! Copy and Select All), but not drag, type or step it. It then has the
+//! class `readonly` and no arrows.
 
 use super::{Names, Widgets, parts};
 use crate::tree::{copy_props, number, parent, string};
@@ -95,12 +101,10 @@ pub(crate) fn parse(text: &str, unit: &str) -> Option<f64> {
 pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     if !parts::built(ui, field, n.number_arrow) {
         let dec = parts::add(ui, field, DEC, "number-arrow", "dec")?;
-        ui.set(dec, atoms::LEFT, 0.0)?;
         parts::icon(ui, dec, 0, "rf-left", "")?;
         parts::add(ui, field, LABEL, "number-label", "")?;
         parts::add(ui, field, VALUE, "number-value", "")?;
         let inc = parts::add(ui, field, INC, "number-arrow", "inc")?;
-        ui.set(inc, atoms::RIGHT, 0.0)?;
         parts::icon(ui, inc, 0, "rf-right", "")?;
         parts::add(ui, field, EDITOR, "number-editor", "")?;
     }
@@ -109,9 +113,36 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     let has_label = ui.context().get_set(label, atoms::TEXT).is_some() || ui.context().get_set(label, atoms::TEXT_KEY).is_some();
     let editing = ui.has_class(field, "editing");
     parts::show(ui, label, has_label && !editing)?;
+    set_readonly(ui, n, field)?;
     let text = format_number_in(&ui.locale(), number(ui, field, n.value), precision(ui, n, field), &string(ui, field, n.unit));
     ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.as_str())?;
     ui.set(field, atoms::VALUE_TEXT, text)
+}
+
+/// True when the field has `readonly`.
+pub(crate) fn is_readonly(ui: &Ui, n: &Names, field: NodeId) -> bool {
+    ui.get(field, n.readonly) == Ok(Value::Bool(true))
+}
+
+/// Follow `readonly`: the field takes no drags and clicks, its arrows
+/// hide, and its number is text the user can select (the text cursor
+/// shows over it). Only a change touches the nodes.
+fn set_readonly(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
+    let on = is_readonly(ui, n, field);
+    if ui.has_class(field, "readonly") == on {
+        return Ok(());
+    }
+    ui.set_class(field, "readonly", on)?;
+    // set: the type's handlers and cursor are off; unset: the type's again
+    let off = |v: &'static str| if on { Value::from(v) } else { Value::Null };
+    ui.set(field, atoms::ON_CLICK, off(""))?;
+    ui.set(field, atoms::ON_DRAG, off(""))?;
+    ui.set(field, atoms::CURSOR, off("auto"))?;
+    ui.set(field, atoms::USER_SELECT, off("text"))?;
+    for i in [DEC, INC] {
+        parts::show(ui, parts::part(ui, field, i)?, !on)?;
+    }
+    ui.set(parts::part(ui, field, VALUE)?, atoms::POINTER_EVENTS, off("auto"))
 }
 
 /// Show `text` in place of the number (a property grid shows "—" for a
@@ -146,6 +177,9 @@ impl Widgets {
     }
 
     pub(crate) fn number_key(&mut self, ui: &mut Ui, field: NodeId, key: &Key) -> Result<bool, Error> {
+        if is_readonly(ui, &self.n, field) {
+            return Ok(false);
+        }
         let step = self.step_of(ui, field);
         let v = value(ui, field);
         match key {
@@ -186,7 +220,7 @@ impl Widgets {
 
     /// Turn the field into a text field with the whole number selected.
     pub(crate) fn start_edit(&mut self, ui: &mut Ui, field: NodeId) -> Result<(), Error> {
-        if self.edit == Some(field) {
+        if self.edit == Some(field) || is_readonly(ui, &self.n, field) {
             return Ok(());
         }
         self.commit_edit(ui)?;

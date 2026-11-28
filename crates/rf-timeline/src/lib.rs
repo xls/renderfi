@@ -104,11 +104,11 @@ pub(crate) mod action {
 }
 
 /// Register the timeline node types and icons. Call it once, after
-/// `rf_widgets::register` and before loading markup with a `<timeline>`.
+/// `Widgets::install` and before loading markup with a `<timeline>`.
 pub fn register(ui: &mut Ui) -> Result<(), Error> {
     icons::register(ui)?;
     let ctx = ui.context_mut();
-    add_type(ctx, "timeline", "box", "A timeline editor. Give the node to TimelineView::new, which fills it.", &[("on-key", action::KEYBOARD), ("flex-direction", "row"), ("overflow", "hidden")], vec![])?;
+    add_type(ctx, "timeline", "box", "A timeline editor. Give the node to TimelineView::new, which fills it.", &[("on-key", action::KEYBOARD), ("flex-direction", "row"), ("overflow", "hidden"), ("user-select", "none")], vec![])?;
     // what every node of these types has is a default of the type, so the
     // many key nodes carry only their place, icon and state
     let part = |name: &'static str| [("position", "absolute"), ("on-press", name), ("on-click", name), ("on-drag", name), ("focusable", "false"), ("cursor", "pointer")];

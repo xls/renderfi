@@ -555,3 +555,29 @@ fn attaching_again_adds_nothing() {
     second.move_panel(&mut t.ui, b, a_area, Zone::Center).unwrap();
     assert_eq!(second.save(&t.ui), "row(200:[a,b]@1 [c])");
 }
+
+#[test]
+fn dragging_a_tab_or_a_splitter_does_not_select_text() {
+    let mut t = Test::open(
+        r#"
+    <dock id="dock">
+      <dock-split>
+        <dock-area size="200"><dock-panel id="a" title="A"><text id="words" text="some words here"/></dock-panel><dock-panel id="b" title="B"/></dock-area>
+        <dock-area><dock-panel id="c" title="C"/></dock-area>
+      </dock-split>
+    </dock>"#,
+    );
+    t.update();
+    let words = t.by_id("words");
+    let r = t.rect_of(words);
+    // the panel's own text selects
+    t.drag2((r.x + 1.0, r.y + r.height * 0.5), (r.x + r.width - 1.0, r.y + r.height * 0.5));
+    assert_eq!(t.ui.selected_text().as_deref(), Some("some words here"));
+    // a tab dragged over the text of a panel: a dock drag, no text selection
+    t.drag2(t.tab("b"), (r.x + r.width * 0.5, r.y + r.height * 0.5));
+    assert!(t.ui.text_selection().is_empty(), "{:?}", t.ui.selected_text());
+    t.update();
+    // the splitter between the areas
+    t.drag2((202.0, 300.0), (150.0, 300.0));
+    assert!(t.ui.text_selection().is_empty(), "{:?}", t.ui.selected_text());
+}

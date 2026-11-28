@@ -455,8 +455,9 @@ impl<U: WindowUi> AppWindow<U> {
             follow_ui(ui, &mut self.window, &mut self.last_cursor);
         }
         self.clock.end(&mut self.window, &mut self.renderer, self.ui.ui(), drew);
-        // a frame that the GPU could not show is drawn again
-        self.force |= self.renderer.take_skipped();
+        // a frame that the GPU could not show is drawn again, and so is
+        // one that left new pictures for later (its upload budget)
+        self.force |= self.renderer.take_skipped() || self.renderer.images_waiting();
         drew
     }
 
@@ -614,9 +615,18 @@ pub enum Renderer {
     Threaded {
         thread: Box<RenderThread>,
         cpu: CpuTarget,
-        /// A frame could not be shown: draw it again.
-        skipped: bool,
+        /// What the last frames of the thread ask for.
+        redo: Redo,
     },
+}
+
+/// What a frame of the render thread asks for: draw again.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Redo {
+    /// A frame could not be shown: draw it again.
+    skipped: bool,
+    /// The last frame left new pictures for later (the upload budget).
+    waiting: bool,
 }
 
 /// The render targets of a window's GPU renderer, wherever it runs:
@@ -817,7 +827,7 @@ impl Renderer {
         // (the web has no threads: the work runs here too)
         let inline = platform.backend() == pf::Backend::Headless || cfg!(target_arch = "wasm32");
         let thread = RenderThread::start(backend, name, platform.waker(), inline);
-        Renderer::Threaded { thread: Box::new(thread), cpu: CpuTarget::default(), skipped: false }
+        Renderer::Threaded { thread: Box::new(thread), cpu: CpuTarget::default(), redo: Redo::default() }
     }
 
     /// How frames go to the display (a GPU renderer; the CPU renderer has
@@ -863,7 +873,18 @@ impl Renderer {
         match self {
             Renderer::Gpu { target, .. } => target.skipped(),
             Renderer::Cpu(..) => false,
-            Renderer::Threaded { skipped, .. } => std::mem::take(skipped),
+            Renderer::Threaded { redo, .. } => std::mem::take(&mut redo.skipped),
+        }
+    }
+
+    /// The last frame left new pictures out (the GPU's upload budget,
+    /// `BuilderOptions::upload_budget`): they come in the next frames, so
+    /// draw on. [`AppWindow`] and [`FrameClock`] do.
+    pub fn images_waiting(&self) -> bool {
+        match self {
+            Renderer::Gpu { gpu, .. } => images_waiting(gpu),
+            Renderer::Cpu(..) => false,
+            Renderer::Threaded { redo, .. } => redo.waiting,
         }
     }
 
@@ -873,9 +894,9 @@ impl Renderer {
     /// wakes the loop when there is something to take. Does nothing
     /// without a render thread.
     pub fn finish(&mut self, window: &mut pf::Window) {
-        let Renderer::Threaded { thread, cpu, skipped } = self else { return };
+        let Renderer::Threaded { thread, cpu, redo } = self else { return };
         while let Some(done) = thread.poll() {
-            finish_frame(done, thread.is_gpu, cpu, skipped, Vec::new(), window, window.scale());
+            finish_frame(done, thread.is_gpu, cpu, redo, Vec::new(), window, window.scale());
         }
     }
 
@@ -899,7 +920,7 @@ impl Renderer {
         match kind {
             RendererKind::Cpu => rf_render::CPU_RENDERER.then(Renderer::cpu),
             // Vulkan, Metal or Direct3D 12: the one this build has.
-            kind if kind == GPU_KIND => match GpuRenderer::new(&GpuOptions::default()) {
+            kind if kind == GPU_KIND => match GpuRenderer::new(&window_gpu_options()) {
                 // `on_window` gives the CPU renderer when it has no surface:
                 // that is "cannot run here" for this kind.
                 Ok(gpu) => Some(Renderer::on_window(Box::new(gpu), window)).filter(|r| !matches!(r, Renderer::Cpu(..))),
@@ -922,7 +943,7 @@ impl Renderer {
     /// must not use one Vulkan queue at the same time).
     pub fn for_window(&self, window: &pf::Window) -> Renderer {
         let mut renderer = match self {
-            Renderer::Gpu { gpu, .. } => match gpu.share_device(&GpuOptions::default()) {
+            Renderer::Gpu { gpu, .. } => match gpu.share_device(&window_gpu_options()) {
                 Ok(g) => Renderer::on_window(Box::new(g), window),
                 Err(e) => {
                     note!("no second {GPU_API} renderer ({e}); using the CPU renderer");
@@ -956,19 +977,19 @@ impl Renderer {
     fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
         let target = match window.raw_handle() {
             #[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
-            pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
+            pf::RawHandle::Wayland { display, surface } => gpu.device_mut().create_wayland_target(display, surface),
             #[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
-            pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
+            pf::RawHandle::Xlib { display, window } => gpu.device_mut().create_xlib_target(display, window as _),
             #[cfg(windows)]
-            pf::RawHandle::Win32 { hwnd, .. } => gpu.create_hwnd_target(hwnd),
+            pf::RawHandle::Win32 { hwnd, .. } => gpu.device_mut().create_hwnd_target(hwnd),
             // SAFETY: the platform gives its live view, and windows are made
             // and drawn on the main thread.
             #[cfg(target_os = "macos")]
-            pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.create_view_target(ns_view) },
+            pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.device_mut().create_view_target(ns_view) },
             #[cfg(target_os = "ios")]
-            pf::RawHandle::UiKit { ui_view } => unsafe { gpu.create_view_target(ui_view) },
+            pf::RawHandle::UiKit { ui_view } => unsafe { gpu.device_mut().create_view_target(ui_view) },
             #[cfg(target_arch = "wasm32")]
-            pf::RawHandle::Web => gpu.create_canvas_target(),
+            pf::RawHandle::Web => gpu.device_mut().create_canvas_target(),
             _ => return Renderer::cpu(),
         };
         match target {
@@ -1116,7 +1137,7 @@ impl Renderer {
                 }
                 cpu.show(overlays, window, scale)
             }
-            Renderer::Threaded { thread, cpu, skipped } => {
+            Renderer::Threaded { thread, cpu, redo } => {
                 ui.set_pixel_scale(scale);
                 let mut ops = thread.take_ops();
                 let surface = if thread.is_gpu {
@@ -1155,14 +1176,14 @@ impl Renderer {
                     // the new frame after the ack: see `Renderer::Gpu` for
                     // the way without a render thread.)
                     for done in thread.wait() {
-                        finish_frame(done, true, cpu, skipped, Vec::new(), window, scale);
+                        finish_frame(done, true, cpu, redo, Vec::new(), window, scale);
                     }
                 }
                 window.will_present(pw, ph);
                 thread.submit(FramePacket { ops, list, fonts, width: pw, height: ph, scale, clear, transparent, surface });
                 if waits {
                     for done in thread.wait() {
-                        finish_frame(done, false, cpu, skipped, std::mem::take(&mut late), window, scale);
+                        finish_frame(done, false, cpu, redo, std::mem::take(&mut late), window, scale);
                     }
                 }
                 Ok(())
@@ -1286,14 +1307,15 @@ fn log_present(window: &pf::Window, took: std::time::Duration) {
     });
 }
 
-fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarget, skipped: &mut bool, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) {
+fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarget, redo: &mut Redo, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) {
     if let Some(e) = &done.error {
         note!("render failed: {e}");
     }
     if is_gpu {
         wait_on_swapchain(window, done.waitable);
+        redo.waiting = done.waiting;
         match done.skipped {
-            true => *skipped = true,
+            true => redo.skipped = true,
             // the swapchain committed a frame: popups waiting for it open
             false => window.frame_presented_at(done.at),
         }
@@ -1321,36 +1343,17 @@ type ToolOverlay<'a> = (&'a renderfi::DisplayList, &'a mut rf_trace::Lane);
 /// Present the frame's list on the window's swapchain, with the
 /// profiler's viewer on top when it is open. `size` is the window size in
 /// device pixels. `before(width, height)` runs right before the frame goes
-/// to the window system, with the size of the swapchain image (see
+/// to the window system, with the size of the window image (see
 /// `pf::Window::will_present`); `wait`: the GPU finishes the frame first.
 ///
-/// Vulkan draws the viewer's list after the app's and times it on the lane
-/// "GPU tools", so it does not count as the app's GPU time.
-#[cfg(not(any(target_vendor = "apple", windows, target_arch = "wasm32")))]
+/// The viewer's list is drawn after the app's, and timed on the lane "GPU
+/// tools" where the backend has GPU times, so it does not count as the
+/// app's GPU time.
 #[allow(clippy::too_many_arguments)]
 fn present_gpu(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, overlay: Option<ToolOverlay>, fonts: &renderfi::FontCollection, size: (u32, u32), scale: f32, clear: u32, wait: bool, before: &mut dyn FnMut(u32, u32)) -> Result<(), String> {
-    let overlay = overlay.map(|(list, lane)| rf_vulkan::Overlay { list, lane });
-    let mut hook = rf_vulkan::PresentHook { wait, before: Some(before) };
+    let overlay = overlay.map(|(list, lane)| rf_render::Overlay { list, lane });
+    let mut hook = rf_render::gpu::PresentHook { wait, before: Some(before) };
     gpu.present_frame(target, list, overlay, fonts, size, scale, clear, &mut hook).map_err(|e| e.to_string())
-}
-
-/// [`present_gpu`] for Metal, Direct3D 12 and WebGPU: `before` runs before
-/// the present (only Wayland needs it at the commit itself, and `wait`).
-/// The viewer is drawn in one list: the app's is copied with the viewer's
-/// after it (on the profiler's lane), and the viewer's GPU time is not
-/// split from the app's yet.
-#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
-#[allow(clippy::too_many_arguments)]
-fn present_gpu(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, overlay: Option<ToolOverlay>, fonts: &renderfi::FontCollection, size: (u32, u32), scale: f32, clear: u32, wait: bool, before: &mut dyn FnMut(u32, u32)) -> Result<(), String> {
-    let _ = wait;
-    let both = overlay.map(|(over, lane)| {
-        let _lane = lane.enter();
-        let mut both = list.clone();
-        both.list(std::sync::Arc::new(over.clone()), (0.0, 0.0));
-        both
-    });
-    before(size.0, size.1);
-    gpu.present(target, both.as_ref().unwrap_or(list), fonts, size.0, size.1, scale, clear).map_err(|e| e.to_string())
 }
 
 /// The platform's stripe layout as the UI wants it (`None`: gray text).
@@ -1379,6 +1382,26 @@ pub fn map_button(b: pf::MouseButton) -> PointerButton {
         pf::MouseButton::Middle => PointerButton::Middle,
         pf::MouseButton::Other(n) => PointerButton::Other(n),
     }
+}
+
+/// The time new pictures may take in one frame of a window
+/// (`BuilderOptions::upload_budget`): many pictures that arrive at once
+/// (a grid of photos that scrolls) are spread over a few frames, and no
+/// frame waits for all of them.
+pub const IMAGE_UPLOAD_BUDGET: std::time::Duration = std::time::Duration::from_millis(2);
+
+/// The options of a GPU renderer that draws a window: the defaults, with
+/// the [`IMAGE_UPLOAD_BUDGET`].
+fn window_gpu_options() -> GpuOptions {
+    let mut options = GpuOptions::default();
+    options.builder.upload_budget = Some(IMAGE_UPLOAD_BUDGET);
+    options
+}
+
+/// The GPU renderer's last frame left new pictures out (over its upload
+/// budget).
+pub(crate) fn images_waiting(gpu: &GpuRenderer) -> bool {
+    gpu.build_stats().images_waiting > 0
 }
 
 /// What made a wheel event, for the scroll physics.
@@ -1565,6 +1588,10 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
 pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
     ui.set_reduced_motion(look.reduced_motion);
     ui.set_jump_to_click(look.scroll_jump);
+    // `RF_SMOOTH_WHEEL=0`: wheel notches jump instead of gliding
+    if rf_util::env::flag("RF_SMOOTH_WHEEL") == Some(false) {
+        ui.set_scroll_config(renderfi::ScrollConfig { smooth_wheel: false, ..ui.scroll_config() });
+    }
     ui.set_system_color_scheme(if look.dark { renderfi::ColorScheme::Dark } else { renderfi::ColorScheme::Light });
     ui.set_contrast(if look.high_contrast { renderfi::Contrast::More } else { renderfi::Contrast::NoPreference });
 }

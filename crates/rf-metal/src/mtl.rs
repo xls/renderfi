@@ -25,7 +25,6 @@ pub const FORMAT_DEPTH32: usize = 252;
 pub const USAGE_SHADER_READ: usize = 1;
 pub const USAGE_RENDER_TARGET: usize = 4;
 // MTLStorageMode
-pub const STORAGE_MANAGED: usize = 1;
 pub const STORAGE_PRIVATE: usize = 2;
 #[cfg(target_os = "ios")]
 pub const STORAGE_MEMORYLESS: usize = 3;
@@ -130,6 +129,15 @@ impl Buffer {
         self.buffer.as_ref().map_or(std::ptr::null_mut(), Obj::id)
     }
 
+    /// The bytes of the buffer (after the GPU finished writing them).
+    pub fn bytes(&self) -> &[u8] {
+        if self.contents.is_null() {
+            return &[];
+        }
+        // SAFETY: the contents are `size` bytes and live as long as the buffer.
+        unsafe { std::slice::from_raw_parts(self.contents, self.size) }
+    }
+
     pub fn write(&mut self, offset: usize, data: &[u8]) {
         assert!(offset + data.len() <= self.size, "write past the end of a Metal buffer");
         // SAFETY: the range is inside the buffer, checked above.
@@ -170,11 +178,22 @@ impl Gpu {
         }
     }
 
-    /// A buffer of `size` bytes.
+    /// A buffer of `size` bytes that the CPU writes.
     pub fn buffer(&self, size: usize) -> Result<Buffer, Error> {
+        self.buffer_with(size, BUFFER_SHARED_WRITE_COMBINED)
+    }
+
+    /// A buffer of `size` bytes that the CPU reads (pixels copied back):
+    /// shared memory with the CPU's cache, which is fast to read.
+    pub fn read_buffer(&self, size: usize) -> Result<Buffer, Error> {
+        self.buffer_with(size, 0)
+    }
+
+    /// A buffer with these `MTLResourceOptions`.
+    fn buffer_with(&self, size: usize, options: usize) -> Result<Buffer, Error> {
         let size = size.max(4);
         unsafe {
-            let id = msg![Id: self.device.id(), "newBufferWithLength:options:", size => usize, BUFFER_SHARED_WRITE_COMBINED => usize];
+            let id = msg![Id: self.device.id(), "newBufferWithLength:options:", size => usize, options => usize];
             let buffer = made("newBufferWithLength", id, std::ptr::null_mut())?;
             let contents = msg![*mut c_void: buffer.id(), "contents"] as *mut u8;
             Ok(Buffer { buffer: Some(buffer), contents, size })

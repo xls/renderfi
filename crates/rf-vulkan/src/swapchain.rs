@@ -12,10 +12,8 @@
 
 use crate::gpu::{Error, Gpu, check, enumerate};
 use crate::vk::*;
-use crate::{Attachment, VulkanRenderer};
+use crate::{Attachment, VulkanDevice};
 use rf_render::gpu::PresentMode;
-use rf_render::{DisplayList, Overlay};
-use rf_text::FontCollection;
 use std::ffi::{c_ulong, c_void};
 use std::ptr::null;
 use std::sync::Arc;
@@ -64,31 +62,11 @@ pub struct SwapchainTarget {
 // SAFETY: as for the renderer: plain handles, used through `&mut`.
 unsafe impl Send for SwapchainTarget {}
 
-/// What [`VulkanRenderer::present_frame`] does right before the frame
-/// goes to the window system.
-///
-/// Why: on Wayland the window must say how the compositor shows a buffer
-/// (`wp_viewport`) and which configure the frame answers
-/// (`xdg_surface.ack_configure`) before the commit, and the commit happens
-/// inside `vkQueuePresentKHR`. With `wait`, the GPU has finished the frame
-/// when `before` runs: the compositor (which holds a commit until its
-/// buffer is drawn) then applies the ack and the new buffer together, and
-/// never shows the old frame in a window of the new size.
-#[derive(Default)]
-pub struct PresentHook<'a> {
-    /// Wait until the GPU has drawn the frame before `before` and the present.
-    pub wait: bool,
-    /// Called with the size of the swapchain image (device pixels) right
-    /// before the present. Not called when no image came in time
-    /// ([`SwapchainTarget::skipped`]): then nothing is presented.
-    pub before: Option<&'a mut dyn FnMut(u32, u32)>,
-}
-
 fn missing(what: &str) -> Error {
     Error::Unsupported(format!("{what} is not available in this Vulkan instance or device"))
 }
 
-impl VulkanRenderer {
+impl VulkanDevice {
     /// A target for a Wayland window. `display` is the `wl_display*` and
     /// `surface` the `wl_surface*`. Both must outlive the target.
     pub fn create_wayland_target(&mut self, display: *mut c_void, surface: *mut c_void) -> Result<SwapchainTarget, Error> {
@@ -171,133 +149,79 @@ impl VulkanRenderer {
         }
         Ok(target)
     }
+}
 
-    /// Draw `list` into the window and show it. `width` and `height` are the
-    /// window size in device pixels; a change makes a new swapchain.
-    /// `scale` = device pixels per logical pixel; `clear` is straight alpha
-    /// 0xAARRGGBB. Waits for the GPU when it is two frames behind, and for
-    /// the window's next image at most [`ACQUIRE_TIMEOUT`] (then the frame
-    /// is left out: [`SwapchainTarget::skipped`]).
-    #[allow(clippy::too_many_arguments)]
-    pub fn present(
-        &mut self,
-        target: &mut SwapchainTarget,
-        list: &DisplayList,
-        fonts: &FontCollection,
-        width: u32,
-        height: u32,
-        scale: f32,
-        clear: u32,
-    ) -> Result<(), Error> {
-        self.present_with_overlay(target, list, None, fonts, width, height, scale, clear)
-    }
-
-    /// [`VulkanRenderer::present`] with a tool's picture on top (the
-    /// profiler's overlay, from a UI of its own that shares `fonts`). Its
-    /// CPU work is recorded on the overlay's lane and its GPU time on the
-    /// lane "GPU tools", so neither counts as the app's.
-    #[allow(clippy::too_many_arguments)]
-    pub fn present_with_overlay(
-        &mut self,
-        target: &mut SwapchainTarget,
-        list: &DisplayList,
-        overlay: Option<Overlay>,
-        fonts: &FontCollection,
-        width: u32,
-        height: u32,
-        scale: f32,
-        clear: u32,
-    ) -> Result<(), Error> {
-        self.present_frame(target, list, overlay, fonts, (width, height), scale, clear, &mut PresentHook::default())
-    }
-
-    /// [`VulkanRenderer::present_with_overlay`] with a [`PresentHook`]:
-    /// code that runs right before the frame is given to the window system
-    /// (`vkQueuePresentKHR`, which commits it on Wayland), after the GPU
-    /// work was submitted (or done, with `PresentHook::wait`). `size` is
-    /// the window size in device pixels.
-    #[allow(clippy::too_many_arguments)]
-    pub fn present_frame(
-        &mut self,
-        target: &mut SwapchainTarget,
-        list: &DisplayList,
-        overlay: Option<Overlay>,
-        fonts: &FontCollection,
-        size: (u32, u32),
-        scale: f32,
-        clear: u32,
-        hook: &mut PresentHook,
-    ) -> Result<(), Error> {
-        let (width, height) = size;
-        if width == 0 || height == 0 {
-            return Ok(()); // a minimized window: nothing to draw
-        }
+impl SwapchainTarget {
+    /// Get the next image for the frame of `slot`: `size` is the window
+    /// size in device pixels; a change makes a new swapchain. Waits for the
+    /// window's next image at most [`ACQUIRE_TIMEOUT`]; `None` when none
+    /// came (the frame is left out: [`SwapchainTarget::skipped`]).
+    pub(crate) fn acquire(&mut self, slot: usize, size: (u32, u32)) -> Result<Option<Attachment>, Error> {
         let gpu = self.gpu.clone();
         let fns = gpu.swapchain_fns.as_ref().ok_or_else(|| missing("VK_KHR_swapchain"))?;
-        let slot = self.begin_frame()?;
         let mut index = 0;
         // Two tries: a swapchain that turns out to be out of date is made again once.
-        rf_trace::zone!(acquire = "vk.acquire");
+        rf_trace::zone!("vk.acquire");
         for attempt in 0.. {
-            if target.stale || target.requested != (width, height) {
-                target.recreate(width, height)?;
+            if self.stale || self.requested != size {
+                self.recreate(size.0, size.1)?;
             }
-            let result = unsafe {
-                (fns.vkAcquireNextImageKHR)(gpu.device, target.swapchain, ACQUIRE_TIMEOUT, target.acquired[slot], VK_NULL_HANDLE, &mut index)
-            };
-            target.skipped = result == VK_TIMEOUT || result == VK_NOT_READY;
-            if target.skipped {
-                // No image in time: nothing was recorded and the slot's
-                // semaphore is untouched. The caller draws again later.
-                return Ok(());
+            let result = unsafe { (fns.vkAcquireNextImageKHR)(gpu.device, self.swapchain, ACQUIRE_TIMEOUT, self.acquired[slot], VK_NULL_HANDLE, &mut index) };
+            self.skipped = result == VK_TIMEOUT || result == VK_NOT_READY;
+            if self.skipped {
+                // No image in time: the slot's semaphore is untouched.
+                return Ok(None);
             }
             if result == VK_ERROR_OUT_OF_DATE_KHR && attempt == 0 {
-                target.stale = true;
+                self.stale = true;
                 continue;
             }
             // "suboptimal" still gave an image: draw it, then make a new swapchain
-            target.stale = check("vkAcquireNextImageKHR", result)? == VK_SUBOPTIMAL_KHR;
+            self.stale = check("vkAcquireNextImageKHR", result)? == VK_SUBOPTIMAL_KHR;
             break;
         }
-        drop(acquire);
         let image = index as usize;
-        let attachment = Attachment {
-            image: target.images[image],
-            view: target.views[image],
-            format: target.format.format,
-            width: target.width,
-            height: target.height,
+        Ok(Some(Attachment {
+            image: self.images[image],
+            view: self.views[image],
+            format: self.format.format,
+            width: self.width,
+            height: self.height,
             final_layout: VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-        };
-        self.record(slot, &attachment, list, overlay, fonts, scale, clear)?;
-        self.submit(slot, &[target.acquired[slot]], &[target.drawn[image]])?;
-        if hook.wait {
-            // the frame is drawn before the window system hears of it
-            rf_trace::zone!("vk.wait_before_present");
-            gpu.wait_idle();
-        }
-        if let Some(before) = hook.before.as_mut() {
-            before(target.width, target.height);
-        }
+            image_index: index,
+        }))
+    }
+
+    /// Signaled when the image of the frame of `slot` is ready.
+    pub(crate) fn acquired(&self, slot: usize) -> VkSemaphore {
+        self.acquired[slot]
+    }
+
+    /// Signaled when the frame that draws image `index` is drawn.
+    pub(crate) fn drawn(&self, index: usize) -> VkSemaphore {
+        self.drawn[index]
+    }
+
+    /// Give image `index` to the window system (after its frame was submitted).
+    pub(crate) fn show(&mut self, index: u32) -> Result<(), Error> {
+        let fns = self.gpu.swapchain_fns.as_ref().ok_or_else(|| missing("VK_KHR_swapchain"))?;
         let info = VkPresentInfoKHR {
             waitSemaphoreCount: 1,
-            pWaitSemaphores: &target.drawn[image],
+            pWaitSemaphores: &self.drawn[index as usize],
             swapchainCount: 1,
-            pSwapchains: &target.swapchain,
+            pSwapchains: &self.swapchain,
             pImageIndices: &index,
             ..Default::default()
         };
         rf_trace::zone!("vk.present");
-        let result = unsafe { (fns.vkQueuePresentKHR)(gpu.queue, &info) };
+        let result = unsafe { (fns.vkQueuePresentKHR)(self.gpu.queue, &info) };
         if result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR {
-            target.stale = true;
+            self.stale = true;
             return Ok(());
         }
         check("vkQueuePresentKHR", result).map(drop)
     }
-}
 
-impl SwapchainTarget {
     /// The size of the swapchain images in device pixels (0 before the first frame).
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)

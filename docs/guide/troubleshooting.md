@@ -41,7 +41,7 @@ pub fn button_needs_widgets() {
     let problems = ui.load_markup("<box><button/></box>").unwrap_err();
     assert_eq!(problems[0].to_string(), "1:6: unknown element <button>");
 
-    rf_widgets::register(&mut ui).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     assert!(ui.load_markup("<box><button/></box>").is_ok());
 }
 ```

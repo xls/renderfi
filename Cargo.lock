@@ -422,6 +422,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-shadergen"
+version = "0.1.0"
+
+[[package]]
 name = "rf-svg"
 version = "0.1.0"
 
@@ -569,6 +573,8 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-platform",
+ "rf-trace",
+ "rf-util",
 ]
 
 [[package]]

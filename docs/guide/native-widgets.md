@@ -708,7 +708,7 @@ pub fn mixer_parts() -> Vec<String> {
 
 ## A real one: the node graph
 
-`rf_widgets::nodegraph` is a node editor written this way: nodes with ports, curved wires, drag to move and connect, middle drag to pan, the wheel to zoom. Register it with `rf_widgets::nodegraph::register(&mut ui)`.
+`rf_widgets::nodegraph` is a node editor written this way: nodes with ports, curved wires, drag to move and connect, middle drag to pan, the wheel to zoom. `Widgets::install` adds it (`WidgetsInfo::node_graph`, with the Cargo feature `node-graph`).
 
 ```html
 <box style="flex-direction: column; height: 300">

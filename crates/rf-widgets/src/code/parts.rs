@@ -15,7 +15,7 @@ use renderfi::{InspectBuilder, RegionPath, Value};
 
 const GUTTER_VARS: &[&str] = &["--code-gutter", "--code-line-number", "--code-line-number-active", "--code-marker-width", "--code-fold-width", "--code-change-width"];
 const LINE_VARS: &[&str] = &["--code-bg", "--code-fg", "--code-current-line", "--code-indent-guide", "--code-folded"];
-const FOLD_VARS: &[&str] = &["--code-fold", "--code-icon-fold-open", "--code-icon-fold-closed"];
+const FOLD_VARS: &[&str] = &["--code-fold", "--code-icon-fold-open", "--code-icon-fold-closed", "--icon-size"];
 const SEL_VARS: &[&str] = &["--code-selection", "--code-selection-other"];
 const MINIMAP_VARS: &[&str] = &["--code-minimap", "--code-minimap-slider"];
 const POPUP_VARS: &[&str] = &["--code-popup", "--code-popup-fg", "--code-popup-border", "--code-popup-selected", "--code-popup-radius"];

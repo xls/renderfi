@@ -53,9 +53,7 @@ pub const BASE_CSS: &str = r#"
 /// Load your markup into it, then make `Widgets::new(&mut ui)`.
 pub fn base_ui() -> Ui {
     let mut ui = Ui::new();
-    rf_widgets::dock::register(&mut ui).unwrap();
-    rf_widgets::register(&mut ui).unwrap();
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     ui.set_stylesheet("theme", THEME_DARK).unwrap();
     ui.set_stylesheet("base", BASE_CSS).unwrap();
     ui
