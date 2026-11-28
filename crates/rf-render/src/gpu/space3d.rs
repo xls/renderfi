@@ -44,9 +44,23 @@
 //!   further `PushTransform3d` with perspective inside it sees the clip as
 //!   its bounding box.
 //! - The renderer does not sort by depth: list order is paint order.
+//!
+//! # Cuts
+//!
+//! A `PushTransform3d` with a `cut` shows only a part of its plane (planes
+//! of one 3D space that cross, see `crate::bsp`). The lines of the cut are
+//! turned into lines of device pixels when the group opens. They sit in a
+//! clip table entry of their own (four lines: `bounds`, `round`, `local`,
+//! `transform`), and the group's entry has the index of that entry in
+//! `cut`. Every group opened inside takes the lines over. The fragment
+//! shader tests the middle of the pixel against each line: in or out, no
+//! soft edge, so the two parts of a plane meet with no gap. A group with a
+//! cut always has a transform for the shaders (the identity when it has
+//! none), because only the shader for transforms reads the clip table.
 
 use super::{Builder, Clip, EVERYTHING, Space, bounding_box};
-use crate::effect::{self, Homography, Matrix3d};
+use super::boxes::ZERO;
+use crate::effect::{self, Cut, Homography, MAX_CUT, Matrix3d, NO_CUT};
 use crate::{IDENTITY, Transform, invert, is_axis_aligned, mul};
 
 /// An open `PushTransform3d`.
@@ -106,12 +120,63 @@ impl Builder {
     /// `Cmd::PushTransform3d`. `off` moves the commands (logical pixels),
     /// as in `walk`. Kept out of `walk`, so that loop stays small.
     #[inline(never)]
-    pub(super) fn open_3d(&mut self, matrix: &Matrix3d, flatten: bool, backface_hidden: bool, animating: bool, off: (f32, f32), scale: f32) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_3d(&mut self, matrix: &Matrix3d, flatten: bool, backface_hidden: bool, animating: bool, cut: Option<&Cut>, off: (f32, f32), scale: f32) {
         match effect::to_2d(matrix) {
             // a 2D matrix that no 3D parent can tilt: the 2D way
-            Some(t) if !backface_hidden && (flatten || self.planes.is_empty()) => self.open_2d(&t, animating, off, scale),
-            _ => self.push_3d(matrix, flatten, backface_hidden, animating, off, scale),
+            Some(t) if cut.is_none() && !backface_hidden && (flatten || self.planes.is_empty()) => self.open_2d(&t, animating, off, scale),
+            _ => {
+                self.push_3d(matrix, flatten, backface_hidden, animating, off, scale);
+                if let Some(cut) = cut {
+                    self.cut_group(cut, scale);
+                }
+            }
         }
+    }
+
+    /// Cut the group that was just opened (`Cmd::PushTransform3d::cut`):
+    /// the lines of `cut` are in the logical pixels inside the push.
+    #[cold]
+    fn cut_group(&mut self, cut: &Cut, scale: f32) {
+        let (group, space) = self.top();
+        if space == Space::Hidden {
+            return;
+        }
+        let mut clip = self.clips[group];
+        // the lines of the cuts around it come first
+        let (mut lines, mut count) = ([NO_CUT; MAX_CUT], 0);
+        if clip.cut[0] != 0.0 {
+            let above = &self.clips[clip.cut[0] as usize];
+            for l in [above.bounds, above.round, above.local, above.transform] {
+                if [l[0], l[1], l[2]] != NO_CUT {
+                    lines[count] = [l[0], l[1], l[2]];
+                    count += 1;
+                }
+            }
+        }
+        // (the group's local pixels are the logical ones times the scale)
+        let own = cut.map(|l| if l == NO_CUT { l } else { [l[0], l[1], l[2] * scale] });
+        effect::device_cut(&clip.homography(), &own, &mut lines, &mut count);
+        if count == 0 {
+            return;
+        }
+        let at = self.clips.len();
+        let top = self.clip_stack.last_mut().expect("the group was just opened");
+        // the shaders pack the index of an entry with a transform into 16 bits
+        if at >= 1 << 16 {
+            top.1 = Space::Hidden;
+            return;
+        }
+        // An entry of its own for the group, with a transform: the shader
+        // for transforms is the one that reads the lines.
+        *top = (at as u32, if space == Space::Device { Space::Fixed } else { space });
+        clip.cut = [(at + 1) as f32, 0.0, 0.0, 0.0];
+        if clip.transformed == 0.0 {
+            clip.transformed = 1.0;
+        }
+        self.clips.push(clip);
+        let line = |i: usize| [lines[i][0], lines[i][1], lines[i][2], 0.0];
+        self.clips.push(Clip { bounds: line(0), round: line(1), local: line(2), transform: line(3), ..ZERO });
     }
 
     /// A `PushTransform3d` that is not plain 2D.

@@ -22,14 +22,12 @@
 //! use rf_timeline::{Event, TimelineView};
 //! use rf_widgets::Widgets;
 //! let mut ui = Ui::new();
-//! rf_widgets::register(&mut ui).unwrap();
+//! let mut widgets = Widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
 //! rf_timeline::register(&mut ui).unwrap();
-//! ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
 //! ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
 //! let root = ui.load_markup(r#"<box><timeline id="tl" style="flex-grow: 1"/></box>"#).unwrap();
 //! ui.set_root(root).unwrap();
 //! ui.update(1200.0, 600.0);
-//! let mut widgets = Widgets::new(&mut ui).unwrap();
 //! let mut model = rf_timeline::demo::timeline();
 //! let node = ui.find("tl").unwrap();
 //! let mut timeline = TimelineView::new(&mut ui, &widgets, node, &model).unwrap();
@@ -106,7 +104,7 @@ pub(crate) mod action {
 }
 
 /// Register the timeline node types and icons. Call it once, after
-/// `rf_widgets::register` and before loading markup with a `<timeline>`.
+/// `Widgets::install` and before loading markup with a `<timeline>`.
 pub fn register(ui: &mut Ui) -> Result<(), Error> {
     icons::register(ui)?;
     let ctx = ui.context_mut();

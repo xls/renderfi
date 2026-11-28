@@ -352,14 +352,14 @@ impl TermView {
     pub fn read_theme(&mut self, ui: &mut Ui) {
         self.palette = Some(Palette::from_css(ui, self.root));
         let var = |ui: &Ui, env: &str, name: &str| std::env::var(env).ok().filter(|v| !v.trim().is_empty()).or_else(|| ui.css_var(self.root, name).map(|v| v.trim().trim_matches('"').to_string()));
-        let family = var(ui, "RF_TERM_FONT", "--term-font-family").unwrap_or_else(|| "monospace".into());
+        let family = var(ui, "VTERM_FONT", "--term-font-family").unwrap_or_else(|| "monospace".into());
         if self.family.as_ref() != Some(&family) {
             crate::fonts::use_family(ui, &family);
             self.family = Some(family);
         }
-        let points = var(ui, "RF_TERM_FONT_SIZE", "--term-font-size").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).unwrap_or(9.0);
+        let points = var(ui, "VTERM_FONT_SIZE", "--term-font-size").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).unwrap_or(9.0);
         // plain glyph coverage by default, as other terminals draw text
-        let contrast = var(ui, "RF_TERM_TEXT_CONTRAST", "--term-text-contrast").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+        let contrast = var(ui, "VTERM_TEXT_CONTRAST", "--term-text-contrast").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
         ui.set_text_contrast(contrast);
         let scale = self.images.scale;
         let mono = ui.font_set().map(|s| s.mono);
@@ -407,8 +407,8 @@ impl TermView {
         let fx = (x - l.content.x) / m.cell_w;
         let fy = (y - l.content.y) / m.cell_h;
         let cx = if round { fx.round() } else { fx.floor() };
-        let max_x = if round { cols } else { cols - 1 };
-        (cx.clamp(0.0, max_x as f32) as usize, (fy.floor().clamp(0.0, (rows - 1) as f32)) as usize)
+        let max_x = if round { cols } else { cols.saturating_sub(1) };
+        (cx.clamp(0.0, max_x as f32) as usize, (fy.floor().clamp(0.0, rows.saturating_sub(1) as f32)) as usize)
     }
 
     /// Show or hide the cursor for blinking (paint only).

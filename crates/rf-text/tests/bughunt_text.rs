@@ -460,7 +460,7 @@ fn use_font(data: Vec<u8>, r: &mut Rng) -> bool {
         let mut s = Sink(0);
         let _ = f.outline(g, &mut s);
         let _ = f.outline_fitted(g, &fit, &mut s);
-        let _ = f.outline_styled(g, &fit, true, true, &mut s);
+        let _ = f.outline_styled(g, &fit, 300, true, &mut s);
         let _ = f.component_count(g);
         let _ = f.kerning(g, GlyphId(glyphs[0]));
         let _ = f.kerning(GlyphId(36), g);
@@ -549,7 +549,7 @@ fn fuzz_font(path: &str, seeds: std::ops::Range<u64>) {
             }
             _ => {
                 // break bytes inside one table, mostly near its start (headers, offsets, counts)
-                let (_, off, len) = *r.pick(&tabs);
+                let (_, off, len) = *r.pick(tabs);
                 if len == 0 || off + len > data.len() {
                     return;
                 }

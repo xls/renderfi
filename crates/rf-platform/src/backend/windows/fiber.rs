@@ -79,7 +79,7 @@ impl Fibers {
     /// `entry` must never return, and `param` must stay valid as long as
     /// the pump can run (until [`Fibers::delete`]).
     pub unsafe fn start(&self, entry: unsafe extern "system" fn(*mut c_void), param: *mut c_void) -> bool {
-        if std::env::var_os("RF_WIN32_FIBERS").is_some_and(|v| v == "0") {
+        if rf_util::env::flag("RF_WIN32_FIBERS") == Some(false) {
             return false;
         }
         // SAFETY: plain Win32 calls. ConvertThreadToFiber fails (null) on a

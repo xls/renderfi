@@ -353,18 +353,19 @@ impl Widgets {
                 if i >= t.rows.len() {
                     return Ok(());
                 }
+                use renderfi::PointerButton::{Primary, Secondary};
                 match (a.button, part) {
-                    (0, Part::Twirl) => {
+                    (Primary, Part::Twirl) => {
                         let open = t.is_open(t.rows[i].id);
                         self.tree_toggle_row(ui, ti, i, !open, a.mods.shift);
                     }
-                    (0, Part::Toggle(_) | Part::Widget) => {}
-                    (0, Part::Row) => {
+                    (Primary, Part::Toggle(_) | Part::Widget) => {}
+                    (Primary, Part::Row) => {
                         t.pressed = Some(t.rows[i].id);
                         let changed = t.select_by_pointer(i, a.mods);
                         self.changed_selection(ui, ti, changed);
                     }
-                    (1, _) => {
+                    (Secondary, _) => {
                         // right-click: the item becomes the selection unless it is in it
                         let id = t.rows[i].id;
                         let changed = if t.model.is_selected(id) {
@@ -393,11 +394,11 @@ impl Widgets {
                 // empty space below the rows
                 self.commit_rename(ui)?;
                 let t = &mut self.trees[ti];
-                if a.button == 0 && !a.mods.ctrl && !a.mods.shift && !t.model.selection().is_empty() {
+                if a.button == renderfi::PointerButton::Primary && !a.mods.ctrl && !a.mods.shift && !t.model.selection().is_empty() {
                     t.model.clear_selection();
                     t.stale = true;
                     self.changed_selection(ui, ti, true);
-                } else if a.button == 1 {
+                } else if a.button == renderfi::PointerButton::Secondary {
                     self.tree_emit(ui, ti, tn.on_context_menu, "context-menu", TreeEvent::ContextMenu { item: None }, Some((a.x, a.y)));
                 }
             }

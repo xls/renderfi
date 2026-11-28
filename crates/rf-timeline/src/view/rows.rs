@@ -121,7 +121,7 @@ pub(super) fn tone(color: u32, f: f32) -> u32 {
 }
 
 fn part(ui: &Ui, root: NodeId, class: &str) -> Result<NodeId, Error> {
-    find_class(ui, root, class).ok_or(Error::InvalidHandle)
+    find_class(ui, root, class).ok_or(Error::NO_NODE)
 }
 
 fn add_option(ui: &mut Ui, select: NodeId, value: &str, text: &str) -> Result<(), Error> {

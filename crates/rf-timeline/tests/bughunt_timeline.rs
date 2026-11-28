@@ -19,7 +19,6 @@ const CTRL: Modifiers = Modifiers { shift: false, ctrl: true, alt: false, logo: 
 /// `f64::clamp` panics. It hits every user of the axis that shows the
 /// whole range: the chart's Home key, zooming all the way out.
 #[test]
-#[ignore = "bug: TimeAxis::set_view panics on the full range (float rounding, clamp min > max)"]
 fn axis_set_view_full_range() {
     let mut a = TimeAxis::new(0.1, 0.7, 0.01);
     a.set_view(0.1, 0.7);
@@ -28,7 +27,6 @@ fn axis_set_view_full_range() {
 
 /// The same through `zoom_by`: zoom out when all is in view already.
 #[test]
-#[ignore = "bug: TimeAxis::zoom_by panics at the widest zoom (float rounding, clamp min > max)"]
 fn axis_zoom_out_at_the_limit() {
     let mut a = TimeAxis::new(0.1, 0.7, 0.01);
     a.zoom_by(0.5, 0.4);
@@ -39,7 +37,6 @@ fn axis_zoom_out_at_the_limit() {
 
 /// How often it happens: ranges with two decimals.
 #[test]
-#[ignore = "bug: TimeAxis::set_view panics on the full range (float rounding, clamp min > max)"]
 fn axis_full_range_many() {
     let mut panics = 0;
     let mut tried = 0;
@@ -73,7 +70,6 @@ fn small(end: f64) -> Timeline {
 /// `last - (last - first) < first`, so zooming out when all frames are in
 /// view panics. The `-` key is enough.
 #[test]
-#[ignore = "bug: timeline of 48 frames panics on zoom out (TimeAxis clamp min > max)"]
 fn timeline_zoom_out_48_frames() {
     let mut h = Harness::new(small(48.0), DARK, W, H);
     let view = h.rect(h.node("tl-view"));
@@ -89,7 +85,6 @@ fn timeline_zoom_out_48_frames() {
 /// The same when the app shows a model again (`sync` sets the range and
 /// keeps the view).
 #[test]
-#[ignore = "bug: TimelineView::sync panics for a timeline of 48 frames (TimeAxis clamp min > max)"]
 fn timeline_sync_48_frames() {
     let mut h = Harness::new(small(48.0), DARK, W, H);
     h.view.sync(&mut h.ui, &h.widgets, &h.model).unwrap();
@@ -101,7 +96,6 @@ fn timeline_sync_48_frames() {
 /// frame (a timeline of one frame: start == end, or a work area the app
 /// set to one frame) min > max and `f64::clamp` panics on the first drag.
 #[test]
-#[ignore = "bug: dragging a work area handle of a one-frame work area panics (clamp min > max)"]
 fn work_area_of_one_frame_drag() {
     let mut model = demo::timeline();
     model.work_area = (250.0, 250.0);
@@ -117,7 +111,6 @@ fn work_area_of_one_frame_drag() {
 /// A timeline of one frame (start == end): the wheel zoom hits the axis bug
 /// above (min = -0.012, max = -0.01200000000000001).
 #[test]
-#[ignore = "bug: a one-frame timeline panics on zoom (TimeAxis clamp min > max)"]
 fn one_frame_timeline_probe() {
     for (start, end) in [(0.0, 0.0), (10.0, 10.0), (0.0, 1.0), (-5.0, 5.0)] {
         let mut model = Timeline::new(24.0, start, end);

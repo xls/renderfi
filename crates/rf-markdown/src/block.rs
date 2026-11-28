@@ -53,7 +53,7 @@ pub fn parse(src: &str) -> Vec<TopBlock> {
     let lines: Vec<String> = src.lines().map(expand_tabs).collect();
     let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
     let mut out = Vec::new();
-    Parser { lines: &refs }.blocks(0, refs.len(), &mut |block, from, to| {
+    Parser { lines: &refs, depth: 0 }.blocks(0, refs.len(), &mut |block, from, to| {
         let mut h = DefaultHasher::new();
         refs[from..to].hash(&mut h);
         out.push(TopBlock { hash: h.finish(), lines: (from, to), block });
@@ -64,9 +64,15 @@ pub fn parse(src: &str) -> Vec<TopBlock> {
 /// Parse lines into blocks (for nested content).
 pub fn parse_lines(lines: &[&str]) -> Vec<Block> {
     let mut out = Vec::new();
-    Parser { lines }.blocks(0, lines.len(), &mut |b, _, _| out.push(b));
+    Parser { lines, depth: 0 }.blocks(0, lines.len(), &mut |b, _, _| out.push(b));
     out
 }
+
+/// How deep block quotes and lists can be inside each other. The parser
+/// and every user of the blocks call themselves once per level, so text
+/// from outside must not choose the depth. Deeper quotes and lists are
+/// read as plain paragraphs.
+pub const MAX_NESTING: usize = 32;
 
 /// Tabs in the indentation to spaces, to the next multiple of 4 (what the
 /// block rules need). Tabs after the first other character stay.
@@ -92,8 +98,11 @@ fn indent(line: &str) -> usize {
     line.len() - line.trim_start_matches(' ').len()
 }
 
+/// A blank line holds only spaces and tabs (CommonMark). A Unicode space
+/// like U+00A0 is text, so byte offsets after a blank test stay on
+/// character boundaries.
 fn is_blank(line: &str) -> bool {
-    line.trim().is_empty()
+    line.bytes().all(|b| b.is_ascii_whitespace())
 }
 
 /// `###` heading: (level, text).
@@ -234,6 +243,8 @@ pub fn split_row(line: &str) -> Vec<String> {
 
 struct Parser<'a> {
     lines: &'a [&'a str],
+    /// How many quotes and list items are around these lines.
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -332,14 +343,18 @@ impl Parser<'_> {
                 i += 1;
                 continue;
             }
-            if line.trim_start().starts_with('>') {
+            // (at the depth limit, quotes and lists are paragraph text)
+            let nest = self.depth < MAX_NESTING;
+            if nest && line.trim_start().starts_with('>') {
                 let (inner, end) = self.quote_lines(i, to);
                 let refs: Vec<&str> = inner.iter().map(String::as_str).collect();
-                emit(Block::Quote(parse_lines(&refs)), start, end);
+                let mut blocks = Vec::new();
+                Parser { lines: &refs, depth: self.depth + 1 }.blocks(0, refs.len(), &mut |b, _, _| blocks.push(b));
+                emit(Block::Quote(blocks), start, end);
                 i = end;
                 continue;
             }
-            if let Some(marker) = list_marker(line) {
+            if let Some(marker) = list_marker(line).filter(|_| nest) {
                 let (block, end) = self.list(i, to, marker);
                 emit(block, start, end);
                 i = end;
@@ -497,7 +512,7 @@ impl Parser<'_> {
                 // loose when a blank line stands between two blocks of the item
                 let mut blocks = Vec::new();
                 let mut last_end = None;
-                Parser { lines: &refs }.blocks(0, refs.len(), &mut |b, from, end| {
+                Parser { lines: &refs, depth: self.depth + 1 }.blocks(0, refs.len(), &mut |b, from, end| {
                     if last_end.is_some_and(|e| from > e) {
                         tight = false;
                     }

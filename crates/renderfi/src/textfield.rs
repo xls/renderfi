@@ -266,7 +266,8 @@ impl FieldCache {
             // paragraph is laid out from the buffer again at the next update
             let i = f.doc.paragraph_of(caret);
             if let Some((start, p)) = f.doc.paragraph(i) {
-                let at = caret.saturating_sub(start).min(p.len());
+                // (the caret is from before the app set another text: fit it)
+                let at = p.text.floor_char_boundary(caret.saturating_sub(start));
                 let mut t = p.slice(0, at);
                 t.push(pre, &p.attrs_at(at));
                 t.push_rich(&p.slice(at, p.len()));

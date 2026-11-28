@@ -1,5 +1,6 @@
 //! Small helpers shared by renderfi crates, so no crate keeps its own copy.
 
+pub mod env;
 pub mod json;
 pub mod mem;
 pub mod log;
@@ -7,6 +8,8 @@ mod material;
 pub mod time;
 mod mode;
 pub mod paths;
+pub mod suggest;
+pub mod text;
 pub mod uri;
 
 pub use json::Json;
@@ -113,4 +116,99 @@ impl Rng {
     pub fn pick<'a, T>(&mut self, of: &'a [T]) -> &'a T {
         &of[self.below(of.len())]
     }
+    /// Text of up to `pieces` hard pieces of Unicode, for tests that feed
+    /// random text to parsers and editors: characters of 2, 3 and 4 bytes,
+    /// combining marks, emoji joined with zero width joiners, flags, right
+    /// to left text and its control characters, odd spaces and line breaks.
+    pub fn unicode(&mut self, pieces: usize) -> String {
+        (0..self.below(pieces + 1)).map(|_| *self.pick(UNICODE_PIECES)).collect()
+    }
 }
+
+/// The pieces of [`Rng::unicode`].
+pub const UNICODE_PIECES: &[&str] = &[
+    "a",
+    "b ",
+    "Z",
+    "0",
+    " ",
+    "\n",
+    "\r\n",
+    "\t",
+    // 2, 3 and 4 bytes
+    "\u{e9}",
+    "\u{df}",
+    "\u{130}",
+    "\u{4e2d}\u{6587}",
+    "\u{65e5}\u{672c}\u{8a9e}",
+    "\u{1F600}",
+    "\u{1D11E}",
+    // combining marks: one, many, and one with nothing before it
+    "e\u{301}",
+    "a\u{300}\u{301}\u{302}\u{303}",
+    "\u{301}",
+    "\u{20dd}",
+    // emoji: a joined family, a skin tone, a flag, half a flag, a keycap, a variation selector
+    "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+    "\u{1F44D}\u{1F3FD}",
+    "\u{1F1E9}\u{1F1EA}",
+    "\u{1F1E9}",
+    "1\u{FE0F}\u{20E3}",
+    "\u{2764}\u{FE0F}",
+    "\u{200D}",
+    "\u{FE0F}",
+    // right to left text and the bidi controls
+    "\u{5d0}\u{5d1}\u{5d2} ",
+    "\u{627}\u{644}\u{633}\u{644}\u{627}\u{645} ",
+    "\u{202E}",
+    "\u{2067}",
+    "\u{2069}",
+    "\u{200F}",
+    // spaces and breaks that are not ASCII
+    "\u{a0}",
+    "\u{3000}",
+    "\u{2028}",
+    "\u{2029}",
+    "\u{85}",
+    "\u{feff}",
+    "\u{ad}",
+    // the ends of the planes, and controls
+    "\u{0}",
+    "\u{7f}",
+    "\u{fffd}",
+    "\u{10FFFF}",
+    // letters that change length with their case
+    "\u{fb03}",
+    "\u{1e9e}",
+    // characters that parsers give a meaning
+    "&",
+    "<",
+    ">",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    "\"",
+    "'",
+    "\\",
+    "/",
+    "*",
+    "_",
+    "`",
+    "#",
+    "-",
+    ":",
+    ";",
+    "%",
+    "$",
+    "=",
+    ",",
+    ".",
+    "|",
+    "^",
+    "~",
+    "@",
+    "!",
+];

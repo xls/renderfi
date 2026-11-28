@@ -316,7 +316,7 @@ const KINDS: &[&str] = &["box", "box", "box", "text", "text", "span", "b", "i", 
 /// values are left out, so that a run can find the next bug. `RF_KNOWN=1`
 /// puts them back.
 fn known_bugs() -> bool {
-    std::env::var("RF_KNOWN").is_ok_and(|v| v == "1")
+    rf_util::env::on("RF_KNOWN")
 }
 
 /// - `column-rule`: one line per column up to a child far away (no end).
@@ -480,11 +480,10 @@ fn run_case(seed: u64, case: u64) {
 /// `bughunt_core.rs`): the blur overflow (also through keyframes), the
 /// endless column rules, and blurs that take more than 15 s (case 367).
 #[test]
-#[ignore = "bug: blur overflow and slow blurs in the CPU effect code; long run"]
 fn a_random_ui_with_hard_values_never_panics() {
     let seed = env_number("RF_SEED", 0xB06_0001);
     let cases = env_number("RF_CASES", 400);
-    let only = std::env::var("RF_ONLY").ok().and_then(|v| v.parse::<u64>().ok());
+    let only = rf_util::env::number::<u64>("RF_ONLY");
     if let Some(case) = only {
         run_case(seed, case);
         return;

@@ -267,7 +267,6 @@ fn step(p: &mut Page, r: &mut Rng) {
 }
 
 #[test]
-#[ignore = "not run yet: this file was never built (the build queue was too long)"]
 fn fuzz_fields() {
     fuzz(0..1500, |seed| {
         let mut r = Rng::new(seed);
@@ -340,7 +339,6 @@ fn fuzz_field_undo_round_trip() {
 /// the new text at the old caret: a panic when that is inside a character
 /// (frame.rs `pieces`: `&base[..at]`).
 #[test]
-#[ignore = "bug: IME composition after the app set another text panics in update"]
 fn preedit_after_the_app_set_another_text() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "padding: 10").unwrap();
@@ -363,7 +361,6 @@ fn preedit_after_the_app_set_another_text() {
 /// HTML ends with a character of more than one byte, that end is inside
 /// it: a panic. Clipboard HTML comes from other programs.
 #[test]
-#[ignore = "bug: pasted HTML that ends inside a tag panics"]
 fn paste_html_that_ends_inside_a_tag() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "padding: 10").unwrap();
@@ -458,7 +455,6 @@ fn line_separator_in_a_one_line_input() {
 
 /// The same in a textarea (textfield.rs `layout`: `p.slice(0, at)`).
 #[test]
-#[ignore = "bug: IME composition after the app set another text panics in update"]
 fn preedit_in_a_textarea_after_the_app_set_another_text() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "padding: 10").unwrap();

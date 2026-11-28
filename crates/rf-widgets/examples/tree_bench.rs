@@ -54,8 +54,7 @@ fn main() {
 
 fn bench(template: &str) {
     let mut ui = Ui::with_threads(1);
-    rf_widgets::register(&mut ui).unwrap();
-    ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     // a small indent in the template run: the labels stay in their column
     let indent = if template.is_empty() { 16 } else { 4 };
     let markup = format!(r#"<box style="padding: 4; flex-direction: column"><box on-click="pad" style="height: 20"/><tree-view id="tree" indent="{indent}" style="flex-grow: 1" on-change="sel">{template}</tree-view></box>"#);

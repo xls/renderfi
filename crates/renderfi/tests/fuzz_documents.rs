@@ -11,7 +11,7 @@
 //! - the app around it keeps its own styles.
 //!
 //! The run is the same every time. A longer one:
-//! `RF_FUZZ_ITERS=200000 RF_FUZZ_SEED=7 cargo test --release -p renderfi --test fuzz_documents -- --nocapture`
+//! `RF_CASES=200000 RF_SEED=7 cargo test --release -p renderfi --test fuzz_documents -- --nocapture`
 
 use renderfi::{AssetSource, DocumentLimits, DocumentPolicy, DocumentSource, Input, Modifiers, NodeId, OriginPolicy, PayloadKind, PointerButton, Ui};
 use std::borrow::Cow;
@@ -373,7 +373,9 @@ fn app(seed: u64) -> (Ui, NodeId, NodeId) {
     let mut ui = Ui::with_threads(1);
     ui.set_time(0.0);
     ui.set_assets(FakeLoader { seed });
-    ui.set_stylesheet("app", "#title { width: 60; height: 20; background-color: #224466 } .heading { color: #ffffff }").unwrap();
+    // (`user-select: none`: the clicks of the test itself must not select
+    // the app's title, which would change the picture of the app)
+    ui.set_stylesheet("app", "#title { width: 60; height: 20; background-color: #224466; user-select: none } .heading { color: #ffffff }").unwrap();
     let root = ui
         .load_markup(
             r#"<box id="root" style="width: 200; height: 150; background-color: #102030">
@@ -465,6 +467,10 @@ fn run(seed: u64, baseline: &[u32]) -> (bool, usize) {
         1 => DocumentSource::Markup { text: &text, base: Some("fuzz/doc.rfml") },
         _ => DocumentSource::Markup { text: &text, base: Some(r.pick(&["https://site.example/ui/doc.rfml", "doc.rfml", "rfdoc1://b/x", "file:///tmp/x", "::"])) },
     };
+    if rf_util::env::on("RF_FUZZ_DUMP") {
+        // for a failing seed: `RF_FUZZ_DUMP=1 RF_FUZZ_SEED=n RF_FUZZ_ITERS=1 ... -- --nocapture`
+        eprintln!("seed {seed}: {source:?}\n{policy:?}");
+    }
     let loaded = ui.load_document(frame, source, &policy).is_ok();
 
     // let the "files" arrive and the images decode (never for ever)
@@ -528,6 +534,10 @@ fn run(seed: u64, baseline: &[u32]) -> (bool, usize) {
         for a in &actions {
             let from_document = ui.context().node(a.node).is_some() && ui.document_of(a.node).is_some();
             assert!(!from_document || matches!(&*a.name, "ok" | "ok-text"), "seed {seed}: action '{}' left the document", a.name);
+            // also with a node of the app as its node (the container, for
+            // `on-load` and `on-error` of an include or a link at the top
+            // of the document): the app itself sends only "app-title"
+            assert!(matches!(&*a.name, "ok" | "ok-text" | "app-title"), "seed {seed}: action '{}' left the document with a node of the app", a.name);
             if &*a.name == "app-title" {
                 assert_eq!(a.node, title);
             }
@@ -538,14 +548,17 @@ fn run(seed: u64, baseline: &[u32]) -> (bool, usize) {
     let _ = ui.take_blocked_actions();
     // unloading leaves the app as it was
     ui.unload_document(frame);
-    assert_eq!(picture(&mut ui), baseline, "seed {seed}: the app is not as before after unloading");
+    let after = picture(&mut ui);
+    if let Some(i) = (0..after.len()).find(|&i| after[i] != baseline[i]) {
+        panic!("seed {seed}: the app is not as before after unloading: the pixel at {},{} is {:08x}, was {:08x}", i % 200, i / 200, after[i], baseline[i]);
+    }
     (loaded, count)
 }
 
 #[test]
 fn random_documents_stay_in_the_sandbox() {
-    let iters: u64 = std::env::var("RF_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
-    let first: u64 = std::env::var("RF_FUZZ_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let iters: u64 = rf_util::env::number("RF_CASES").unwrap_or(400);
+    let first: u64 = rf_util::env::number("RF_SEED").unwrap_or(1);
     let baseline = {
         let (mut ui, _, _) = app(0);
         picture(&mut ui)
@@ -568,7 +581,7 @@ fn random_documents_stay_in_the_sandbox() {
 /// The parsers alone, with plain random bytes and damaged text: no panic.
 #[test]
 fn random_text_does_not_crash_the_parsers() {
-    let iters: u64 = std::env::var("RF_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
+    let iters: u64 = rf_util::env::number("RF_CASES").unwrap_or(400);
     for seed in 1..=iters * 5 {
         let mut r = Rng::new(seed ^ 0xabcdef);
         let mut text = String::new();

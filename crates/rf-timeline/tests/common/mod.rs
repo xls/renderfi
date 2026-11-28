@@ -29,10 +29,9 @@ impl Harness {
     pub fn new(model: Timeline, theme: &str, width: f32, height: f32) -> Harness {
         let mut ui = Ui::with_threads(0);
         ui.set_time(0.0);
-        rf_widgets::register(&mut ui).unwrap();
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
         rf_timeline::register(&mut ui).unwrap();
         ui.set_stylesheet("theme", theme).unwrap();
-        ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
         ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap_or_else(|e| panic!("timeline.css: {e:#?}"));
         ui.set_stylesheet("page", PAGE_STYLE).unwrap();
         let root = ui.load_markup(PAGE).unwrap();

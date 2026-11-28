@@ -84,8 +84,19 @@ impl Pixels {
     }
 }
 
+/// The largest standard deviation (pixels) of a blur. A larger one counts
+/// as this: it is wider than the largest surface, where every blur gives
+/// one flat color, and the tap counts stay inside `i32`.
+pub const MAX_BLUR: f32 = 32768.0;
+
+/// `sigma` inside the limit (NaN is no blur).
+fn limit(sigma: f32) -> f32 {
+    if sigma.is_nan() { 0.0 } else { sigma.min(MAX_BLUR) }
+}
+
 /// How often a blur with `sigma` (pixels) halves the picture first.
 pub fn blur_levels(sigma: f32) -> u32 {
+    let sigma = limit(sigma);
     let mut k = 0;
     while sigma / (1u32 << k) as f32 > 4.0 && k < 12 {
         k += 1;
@@ -100,6 +111,7 @@ pub const MIN_BLUR: f32 = 0.05;
 /// taps of the Gaussian in full size pixels, and one small pixel for the
 /// bilinear read.
 pub fn blur_reach(sigma: f32) -> u32 {
+    let sigma = limit(sigma);
     if sigma < MIN_BLUR {
         return 0;
     }
@@ -114,9 +126,9 @@ pub fn filter_reach(ops: &[FilterOp], scale: f32) -> u32 {
         .map(|op| match *op {
             FilterOp::Blur(sigma) => blur_reach(sigma * scale),
             FilterOp::Color(_) => 0,
-            FilterOp::DropShadow { dx, dy, blur, .. } => blur_reach(blur * scale) + shadow_offset(dx, dy, scale).map(i32::unsigned_abs).into_iter().max().unwrap_or(0),
+            FilterOp::DropShadow { dx, dy, blur, .. } => blur_reach(blur * scale).saturating_add(shadow_offset(dx, dy, scale).map(i32::unsigned_abs).into_iter().max().unwrap_or(0)),
         })
-        .sum()
+        .fold(0, u32::saturating_add)
 }
 
 /// The most halvings any blur of the filter does. A layer's picture starts
@@ -210,8 +222,10 @@ pub fn halve(p: &Pixels, edge: Edge) -> Pixels {
 
 /// The weights of the Gaussian for the taps 0 to `r` (the same on both sides).
 pub fn gaussian_weights(sigma: f32) -> Vec<f32> {
+    let sigma = limit(sigma);
     let r = (3.0 * sigma).ceil() as i32;
-    let w: Vec<f32> = (0..=r).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp()).collect();
+    // (the square as a float: `i * i` does not fit an i32 for a wide blur)
+    let w: Vec<f32> = (0..=r).map(|i| (-(i as f32 * i as f32) / (2.0 * sigma * sigma)).exp()).collect();
     let sum: f32 = w[0] + 2.0 * w[1..].iter().sum::<f32>();
     w.into_iter().map(|v| v / sum).collect()
 }
@@ -265,6 +279,7 @@ pub fn bilinear(p: &Pixels, x: f32, y: f32, edge: Edge) -> [f32; 4] {
 /// A Gaussian blur with standard deviation `sigma` in pixels (see the
 /// module text). The result has the size of `p`.
 pub fn blur(p: &Pixels, sigma: f32, edge: Edge) -> Pixels {
+    let sigma = limit(sigma);
     if sigma < MIN_BLUR || p.data.is_empty() {
         return p.clone();
     }

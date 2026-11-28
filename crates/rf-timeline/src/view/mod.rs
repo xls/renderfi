@@ -193,7 +193,7 @@ impl TimelineView {
         let id = node.index().unwrap_or(0) as u32;
         // the splitter finds the left side by id
         let markup = SKELETON.replace("{id}", &id.to_string());
-        let inner = ui.load_markup(&markup).map_err(|_| Error::InvalidArgument("the timeline markup does not load: call rf_widgets::register and rf_timeline::register first"))?;
+        let inner = ui.load_markup(&markup).map_err(|_| Error::InvalidArgument("the timeline markup does not load: call Widgets::install and rf_timeline::register first"))?;
         // the skeleton's root only wraps the parts
         for part in tree::children(ui, inner).to_vec() {
             ui.append_child(node, part)?;
@@ -251,7 +251,7 @@ impl TimelineView {
         };
         tree::show(ui, n.marquee, false)?;
         // tools ask the view for its parts (parts.rs)
-        ui.set_part_host(node, true);
+        ui.set_region_host(node, true);
         let graph = graph::Graph::new(ui, node, id)?;
         let mut view = TimelineView {
             id,
@@ -446,7 +446,7 @@ impl TimelineView {
                 self.graph_sync(ui, model)
             }
             ("nav" | "nav-start" | "nav-end", _) if drag => self.nav_drag(ui, widgets, name, a),
-            ("nav-jump", "press") if a.button == 0 && a.target == a.node => self.nav_jump(ui, widgets, a),
+            ("nav-jump", "press") if a.button == renderfi::PointerButton::Primary && a.target == a.node => self.nav_jump(ui, widgets, a),
             ("work" | "work-start" | "work-end", _) if drag => self.work_drag(ui, model, name, a),
             ("marker", _) if drag => self.marker_drag(ui, model, a),
             // rows

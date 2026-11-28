@@ -3,7 +3,7 @@
 //! selectors in find and click, picks on parts, and a part host that
 //! gives its parts in its frame while a remote client waits.
 
-use renderfi::native::{InspectBuilder, NativeWidget, Painter, PartPath, WidgetCx, prop};
+use renderfi::native::{InspectBuilder, NativeWidget, Painter, RegionPath, WidgetCx, prop};
 use renderfi::{Input, Kind, Modifiers, NodeId, PointerButton, Rect, Ui, Value};
 use rf_inspect::{Agent, Client, Json, Server, ServerOptions};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -38,7 +38,7 @@ impl NativeWidget for Pads {
         }
     }
 
-    fn set_part(&mut self, cx: &mut WidgetCx, part: &PartPath, name: &str, value: &Value) -> Result<(), String> {
+    fn set_region(&mut self, cx: &mut WidgetCx, part: &RegionPath, name: &str, value: &Value) -> Result<(), String> {
         let i = part.index("pad").filter(|&i| i < 2).ok_or("no such pad")?;
         let (Value::Float(v), "level") = (value, name) else { return Err("no such property".into()) };
         // (the app keeps the old value for undo)
@@ -62,7 +62,7 @@ fn ui() -> Ui {
     ui.set_root(root).unwrap();
     ui.update(400.0, 300.0);
     let host = ui.find("host").unwrap();
-    ui.set_part_host(host, true);
+    ui.set_region_host(host, true);
     ui
 }
 
@@ -79,15 +79,15 @@ struct Host {
 
 impl Host {
     fn frame(&mut self, ui: &mut Ui) {
-        for e in ui.take_part_edits(self.node) {
+        for e in ui.take_region_edits(self.node) {
             if let (Some(i), Value::Bool(on)) = (e.path.index("lane"), e.value) {
                 self.mute[i] = on;
             }
         }
-        if ui.parts_wanted(self.node) {
+        if ui.regions_wanted(self.node) {
             let r = ui.screen_rect(self.node).unwrap();
             let mute = self.mute;
-            ui.put_parts(self.node, |_, b| {
+            ui.put_regions(self.node, |_, b| {
                 for (i, m) in mute.iter().enumerate() {
                     b.begin("lane", i, Rect::new(r.x, r.y + i as f32 * 10.0, r.width, 10.0));
                     b.edit("mute", *m);
@@ -254,8 +254,8 @@ fn row_ui() -> (Ui, NodeId, NodeId, NodeId) {
     ui.set_root(root).unwrap();
     ui.update(400.0, 300.0);
     let (row, toggle, name) = (ui.find("row").unwrap(), ui.find("toggle").unwrap(), ui.find("name").unwrap());
-    ui.set_part_host(row, true);
-    ui.put_parts(row, |ui, b| {
+    ui.set_region_host(row, true);
+    ui.put_regions(row, |ui, b| {
         b.begin("layer", 0, ui.screen_rect(row).unwrap());
         b.begin("switch", "visible", ui.screen_rect(toggle).unwrap());
         b.node(toggle);
@@ -289,7 +289,7 @@ fn real_nodes_a_part_holds_show_under_it() {
     // without parts the tree is the plain node tree
     let plain = agent.call(&mut ui, "DOM.describeNode", &obj(&[("nodeId", Json::Int(row.0 as i64)), ("depth", Json::Int(1)), ("parts", false.into())])).unwrap();
     assert_eq!(plain.get("node").get("childNodeCount").as_u64(), Some(2));
-    assert_eq!(ui.part_holding(toggle), Some((row, "layer:0/switch:visible".to_string())));
+    assert_eq!(ui.region_holding(toggle), Some((row, "layer:0/switch:visible".to_string())));
 }
 
 #[test]

@@ -166,12 +166,13 @@ impl MemoryLog {
 
     /// `RF_MEMORY_LOG` set: a log with its period.
     pub(crate) fn from_env() -> Option<Box<MemoryLog>> {
-        let v = std::env::var("RF_MEMORY_LOG").ok()?;
-        let v = v.trim();
-        if v.is_empty() || v == "0" {
-            return None;
-        }
-        Some(Box::new(MemoryLog::new(v.parse::<f64>().unwrap_or(5.0))))
+        // (`1` is "on": every 5 seconds)
+        let seconds = match rf_util::env::number::<f64>("RF_MEMORY_LOG")? {
+            s if s <= 0.0 => return None,
+            1.0 => 5.0,
+            s => s,
+        };
+        Some(Box::new(MemoryLog::new(seconds)))
     }
 
     fn summary(&mut self, now: f64, usage: &Usage, activity: u64) -> String {

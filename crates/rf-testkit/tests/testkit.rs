@@ -111,7 +111,7 @@ fn clicks_send_the_actions_of_the_element() {
     assert!(!app.click(id("ok")).has("ok.twice"));
     assert!(app.double_click(id("ok")).has("ok.twice"));
     let a = app.right_click(id("ok"));
-    assert_eq!(a.expect_event("ok.press", "press").button, 1);
+    assert_eq!(a.expect_event("ok.press", "press").button, PointerButton::Secondary);
     let a = app.click_with(id("ok"), PointerButton::Primary, Modifiers { shift: true, ..Modifiers::default() });
     assert!(a.expect("ok").mods.shift);
     assert_eq!(app.take_log().len(), 12);

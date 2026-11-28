@@ -258,7 +258,6 @@ fn undo_free_callback_in_end_group_cannot_reenter() {
 /// legal size times a legal scale panics. The boundary turns the panic into
 /// RF_ERROR_INTERNAL; the caller gets no message about the limit.
 #[test]
-#[ignore = "bug: rfRenderToImage panics for width * scale above 32767"]
 fn render_to_image_checks_the_scaled_size() {
     catch_panics();
     unsafe {
@@ -301,7 +300,6 @@ unsafe fn draw(mesh: &str) -> RfDraw3d {
 /// (RF_ERROR_INTERNAL). Before that the function removed the target
 /// (`ui.remove_image(name)`), so the failed call also destroys the target.
 #[test]
-#[ignore = "bug: rfSetTargetScene panics for a target wider than 32767 and loses the target"]
 fn set_target_scene_on_a_wide_target() {
     catch_panics();
     unsafe {
@@ -603,7 +601,6 @@ unsafe fn widgets_context(markup: &str) -> RfContext {
 /// a language server are UTF-16, so a caller that converts them wrong hits
 /// this at once. The panic is caught (RF_ERROR_INTERNAL).
 #[test]
-#[ignore = "bug: rfCodeEditorApplyEdits panics for an offset inside a character"]
 fn code_editor_edit_inside_a_character() {
     catch_panics();
     unsafe {
@@ -626,7 +623,6 @@ fn code_editor_edit_inside_a_character() {
 /// its node for the call and is not put back, so from then on every
 /// rfCodeEditor function says "not a code-editor node".
 #[test]
-#[ignore = "bug: rfCodeEditorFold of a line past the end panics, and the editor is gone after it"]
 fn code_editor_fold_of_a_line_past_the_end() {
     catch_panics();
     unsafe {
@@ -672,7 +668,6 @@ fn dock_remove_the_last_panel_of_a_split_with_one_area() {
 /// 32767 at most. A long list (40000 pixels tall) cannot be saved as an
 /// image: the call panics, caught as RF_ERROR_INTERNAL.
 #[test]
-#[ignore = "bug: rfRenderToImage of a node taller than 32767 pixels panics"]
 fn render_to_image_of_a_tall_node() {
     catch_panics();
     unsafe {
@@ -698,7 +693,6 @@ fn render_to_image_of_a_tall_node() {
 /// a character of more than one byte, `col - 1` is inside that character
 /// and the slice panics. No misuse is needed: paste or type "é" and draw.
 #[test]
-#[ignore = "bug: the code editor panics in paint with the caret after a character of more than one byte"]
 fn code_editor_caret_after_a_wide_character() {
     catch_panics();
     unsafe {
@@ -985,7 +979,7 @@ unsafe fn rough_widget(widget: RfWidget, kind: &'static str) {
                     let (mut w, mut h) = (0.0, 0.0);
                     rfWidgetMeasureText(widget, p, n, if chance(3) { std::ptr::null() } else { &style }, wf(), &mut w, &mut h);
                 }
-                3 | 4 | 5 => {
+                3..=5 => {
                     let (p, n) = wstr();
                     let (style, _) = rough_style();
                     let mut layout: RfTextLayout = std::ptr::null_mut();
@@ -1097,7 +1091,7 @@ unsafe fn rough_widget(widget: RfWidget, kind: &'static str) {
                 }
                 21 => {
                     let (p, n) = wstr();
-                    rfWidgetSetPartError(widget, p, n);
+                    rfWidgetSetRegionError(widget, p, n);
                 }
                 22 => {
                     // handles of the wrong kind
@@ -1275,8 +1269,8 @@ unsafe extern "C" fn rough_inspect(_i: *mut c_void, widget: RfWidget, builder: R
     }
 }
 
-unsafe extern "C" fn rough_set_part(_i: *mut c_void, widget: RfWidget, _path: *const c_char, _pn: usize, _name: *const c_char, _nn: usize, _v: *const RfValue) -> RfResult {
-    unsafe { rough_widget(widget, "setPart") };
+unsafe extern "C" fn rough_set_region(_i: *mut c_void, widget: RfWidget, _path: *const c_char, _pn: usize, _name: *const c_char, _nn: usize, _v: *const RfValue) -> RfResult {
+    unsafe { rough_widget(widget, "setRegion") };
     pick(&[RF_SUCCESS, RF_ERROR_INVALID_ARGUMENT])
 }
 
@@ -1284,7 +1278,7 @@ unsafe extern "C" fn rough_set_part(_i: *mut c_void, widget: RfWidget, _path: *c
 /// `bh-fzl` (places its children itself).
 unsafe fn register_rough(ctx: RfContext) {
     // the structs must live until rfRegisterType returns only
-    let tools = RfNativeWidgetInspectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO, pNext: std::ptr::null(), inspect: Some(rough_inspect), setPart: Some(rough_set_part) };
+    let tools = RfNativeWidgetInspectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO, pNext: std::ptr::null(), inspect: Some(rough_inspect), setRegion: Some(rough_set_region) };
     let mut table = native_table(std::ptr::null_mut());
     table.pNext = &tools as *const RfNativeWidgetInspectInfo as *const c_void;
     table.measure = Some(rough_measure);
@@ -1356,12 +1350,12 @@ fn native_widget_callbacks_with_bad_arguments() {
                 }
                 3 => {
                     let (mut t, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
-                    note_result("rfDumpParts", rfDumpParts(ctx, pick(&ids), &mut t, &mut n));
+                    note_result("rfDumpRegions", rfDumpRegions(ctx, pick(&ids), &mut t, &mut n));
                 }
                 4 => {
                     let ((p, n), (q, m)) = (wstr(), wstr());
                     let v = wvalue();
-                    note_result("rfSetPartProperty", rfSetPartProperty(ctx, pick(&ids), p, n, q, m, &v));
+                    note_result("rfSetRegionProperty", rfSetRegionProperty(ctx, pick(&ids), p, n, q, m, &v));
                 }
                 _ => {
                     let mut a: RfAction = std::mem::zeroed();
@@ -1779,7 +1773,7 @@ unsafe fn fuzz_step() -> (&'static str, RfResult) {
                 let sane = !chance(10);
                 (e.x, e.y) = if sane { (below(400) as f32, below(300) as f32) } else { (wf(), wf()) };
                 (e.dx, e.dy) = (wf(), wf());
-                e.button = pick(&[0u32, 0, 0, 1, 2, 3, 70_000, u32::MAX]);
+                e.button = pick(&[0i32, 0, 0, 1, 2, 3, 70_000, i32::MAX, -1]);
                 e.key = below(18) as RfKey;
                 e.character = pick(&['a' as u32, 'z' as u32, ' ' as u32, 0x1F389, 0xD800, 0x11_0000, 0, 1, 12, 255, 300, 8, 127, 0x202E]);
                 e.modifiers = rnd() as u32 & 0x1F;
@@ -1975,7 +1969,7 @@ unsafe fn fuzz_step() -> (&'static str, RfResult) {
                 match below(3) {
                     0 => go!("rfDumpTree", rfDumpTree(ctx, &mut p, &mut n)),
                     1 => go!("rfDumpAccessibility", rfDumpAccessibility(ctx, &mut p, &mut n)),
-                    _ => go!("rfDumpParts", rfDumpParts(ctx, node, &mut p, &mut n)),
+                    _ => go!("rfDumpRegions", rfDumpRegions(ctx, node, &mut p, &mut n)),
                 }
             }
             81 => match below(6) {
@@ -2246,7 +2240,7 @@ unsafe fn fuzz_step() -> (&'static str, RfResult) {
             100 => {
                 let ((p, n), (q, m)) = (wstr(), wstr());
                 let v = wvalue();
-                go!("rfSetPartProperty", rfSetPartProperty(ctx, node, p, n, q, m, &v))
+                go!("rfSetRegionProperty", rfSetRegionProperty(ctx, node, p, n, q, m, &v))
             }
             101 => {
                 let mut r = wrect();

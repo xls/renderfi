@@ -266,7 +266,7 @@ impl Registry {
         let base = match &desc.base {
             Some(b) => {
                 let a = interner.intern(b);
-                Some(*self.by_name.get(&a).ok_or(Error::UnknownType)?)
+                Some(*self.by_name.get(&a).ok_or_else(|| self.unknown_type(b, interner))?)
             }
             None => None,
         };
@@ -350,6 +350,31 @@ impl Registry {
         self.node
     }
 
+    /// The error for a type name that is not registered: it carries the
+    /// name and the closest registered name.
+    #[cold]
+    pub fn unknown_type(&self, name: &str, interner: &Interner) -> Error {
+        let names: Vec<&str> = self.types.iter().filter_map(|t| interner.name(t.name)).map(|n| &**n).collect();
+        Error::unknown_type(name, names)
+    }
+
+    /// The error for a property that type `ty` does not have: it carries
+    /// both names and the closest property of the type.
+    #[cold]
+    pub fn unknown_property(&self, ty: TypeId, prop: Atom, interner: &Interner) -> Error {
+        let name = interner.name(prop).map_or("", |n| &**n);
+        match self.get(ty) {
+            Some(t) => Error::unknown_property(interner.name(t.name).map_or("", |n| &**n), name, t.props.iter().filter_map(|p| interner.name(p.name)).map(|n| &**n)),
+            None => self.unknown_type_id(ty),
+        }
+    }
+
+    /// The error for a type id that no type has.
+    #[cold]
+    pub fn unknown_type_id(&self, ty: TypeId) -> Error {
+        Error::UnknownType { name: format!("#{}", ty.0).into(), nearest: None }
+    }
+
     pub fn find(&self, name: Atom) -> Option<TypeId> {
         self.by_name.get(&name).copied()
     }
@@ -386,18 +411,18 @@ pub fn coerce_prop(name: Atom, v: &Value, kind: &Kind, interner: &mut Interner) 
     match (name, v) {
         // `line-height: 20px` is 20 px; a plain number is a multiple of the font size
         (crate::builtin::atoms::LINE_HEIGHT, Value::String(s)) if s.trim_end().len() > 2 && s.trim_end().as_bytes()[s.trim_end().len() - 2..].eq_ignore_ascii_case(b"px") => {
-            let l = Length::parse(&s.trim().to_ascii_lowercase()).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
+            let l = Length::parse(&s.trim().to_ascii_lowercase()).ok_or_else(|| Error::mismatch(kind.name(), v.kind_name()))?;
             Ok(Value::Length(l))
         }
         // `vertical-align: 4px` or `20%` raises by that much; else a keyword
         (crate::builtin::atoms::VERTICAL_ALIGN, Value::String(s)) if s.trim_start().starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.')) || s.trim_start().starts_with("calc(") => {
-            let l = Length::parse(s).filter(|l| l.unit != crate::value::LengthUnit::Auto).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
+            let l = Length::parse(s).filter(|l| l.unit != crate::value::LengthUnit::Auto).ok_or_else(|| Error::mismatch(kind.name(), v.kind_name()))?;
             Ok(Value::Length(l))
         }
         (crate::builtin::atoms::VERTICAL_ALIGN, Value::Length(l)) if l.value.is_finite() => Ok(Value::Length(*l)),
         // `aspect-ratio: 16 / 9` is the number 16 / 9; `auto` is 0 (none)
         (crate::builtin::atoms::ASPECT_RATIO, Value::String(s)) => {
-            let ratio = aspect_ratio(s).ok_or(Error::TypeMismatch { expected: kind.name(), got: v.kind_name() })?;
+            let ratio = aspect_ratio(s).ok_or_else(|| Error::mismatch(kind.name(), v.kind_name()))?;
             Ok(Value::Float(ratio))
         }
         // `column-count: auto` is 0
@@ -432,7 +457,15 @@ fn aspect_ratio(s: &str) -> Option<f64> {
 /// numbers become pixel lengths, "4 8" becomes edges, "#fff" a color,
 /// keywords are checked against the allowed values.
 pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, Error> {
-    let mismatch = || Error::TypeMismatch { expected: kind.name(), got: v.kind_name() };
+    let mismatch = || Error::mismatch(kind.name(), v.kind_name());
+    // a value with brackets nested deeper than the limit is no value: the
+    // value parsers call themselves once per level. (Plain text is not parsed.)
+    if let Value::String(s) = v
+        && !matches!(kind, Kind::String)
+        && rf_util::text::nested_deeper_than(s, rf_util::text::MAX_NESTING)
+    {
+        return Err(mismatch());
+    }
     Ok(match (kind, v) {
         (_, Value::Null) => Value::Null,
         (Kind::Bool, Value::Bool(b)) => Value::Bool(*b),

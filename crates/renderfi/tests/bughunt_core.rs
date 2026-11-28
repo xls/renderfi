@@ -162,7 +162,6 @@ fn a_nan_delay_does_not_poison_the_style() {
 /// `c.rest()[..2]` (rf-markup selector.rs:446). Byte 2 is inside the
 /// letter, so the slice panics.
 #[test]
-#[ignore = "bug: ':nth-child(2 o + a non-ASCII letter)' panics the selector parser"]
 fn nth_child_with_o_before_a_non_ascii_letter_is_an_error_not_a_panic() {
     let mut ui = Ui::with_threads(1);
     let r = ui.set_stylesheet("t", "box:nth-child(2 o\u{e9}) { width: 1 }");
@@ -173,7 +172,6 @@ fn nth_child_with_o_before_a_non_ascii_letter_is_an_error_not_a_panic() {
 /// (lib.rs:620) tests for `attr(` with `rest[..5]`. Byte 5 is inside the
 /// letter.
 #[test]
-#[ignore = "bug: 'content: abcd + a non-ASCII letter' panics when the ::before node is made"]
 fn content_with_a_non_ascii_letter_at_byte_four_does_not_panic() {
     let mut ui = Ui::with_threads(1);
     ui.set_stylesheet("t", ".x::before { content: abcd\u{e9} }").unwrap();
@@ -359,7 +357,6 @@ fn a_clamp_length_survives_many_other_expressions() {
 /// The random test found it: the root with `width: calc(10vw + 2em)` at a
 /// font size of 15.6 px (61.2 px wide) and `clip-path: circle(40%)`.
 #[test]
-#[ignore = "bug: hit test panics on a clip-path circle with a fractional size (clamp with min > max)"]
 fn hit_test_of_a_clip_path_circle_does_not_panic() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "align-items: flex-start").unwrap();
@@ -433,15 +430,13 @@ fn column_rules_are_bounded() {
     assert!(commands < 100, "the display list has {commands} commands for a box with two columns");
 }
 
-/// `filter: blur(1e30px)`. `blur_reach` (rf-render effect_cpu.rs:107)
-/// adds 1 to a number that is already `u32::MAX`, and `gaussian_weights`
-/// (effect_cpu.rs:214) squares an `i32` tap index that is too large. A
-/// debug build panics. A release build wraps: the reach becomes 0 and
-/// `gaussian_weights` asks for `i32::MAX` taps (8 GB). So this test is
-/// for debug builds only.
-#[cfg(debug_assertions)]
+/// `filter: blur(1e30px)`. Was a bug: `blur_reach` (rf-render
+/// effect_cpu.rs) added 1 to a number that was already `u32::MAX`, and
+/// `gaussian_weights` squared an `i32` tap index that was too large. A
+/// debug build panicked. A release build wrapped and asked for `i32::MAX`
+/// taps (8 GB). Now a style keeps a blur of at most
+/// `rf_core::effects::MAX_BLUR`, and the effect code has its own limit.
 #[test]
-#[ignore = "bug: a very large blur overflows in the CPU effect code (panic in debug, 8 GB in release)"]
 fn a_very_large_blur_does_not_overflow() {
     for decl in ["filter: blur(1e30px)", "filter: drop-shadow(0 0 1e30px #ff0000)", "backdrop-filter: blur(1e30px)", "filter: blur(70000000px)"] {
         let mut ui = Ui::with_threads(1);
@@ -460,7 +455,6 @@ fn a_very_large_blur_does_not_overflow() {
 /// 32767 pixels. A size that passes the check and is over that limit
 /// (here 16384 x 4) is a panic, not the `InvalidInput` the doc promises.
 #[test]
-#[ignore = "bug: render_to_image panics for width * scale over 32767"]
 fn render_to_image_gives_an_error_for_a_picture_that_is_too_wide() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "").unwrap();
@@ -474,7 +468,6 @@ fn render_to_image_gives_an_error_for_a_picture_that_is_too_wide() {
 /// The same for a picture of one node: its size comes from the layout.
 /// A long list (40000 px high) is a normal node.
 #[test]
-#[ignore = "bug: render_to_image of a node higher than 32767 px panics"]
 fn render_to_image_gives_an_error_for_a_node_that_is_too_high() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "align-items: flex-start").unwrap();
@@ -488,7 +481,6 @@ fn render_to_image_gives_an_error_for_a_node_that_is_too_high() {
 
 /// The same for a render target that the CPU path fills.
 #[test]
-#[ignore = "bug: a render target larger than 32767 px panics on the CPU path"]
 fn a_render_target_that_is_too_large_does_not_panic() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "").unwrap();
@@ -504,7 +496,6 @@ fn a_render_target_that_is_too_large_does_not_panic() {
 /// matcher compares `l[..w.len()]` (selector.rs:993): one byte of a
 /// letter that has two.
 #[test]
-#[ignore = "bug: ':lang(x)' panics on a node whose lang starts with a non-ASCII letter"]
 fn lang_selector_against_a_non_ascii_lang_does_not_panic() {
     let mut ui = Ui::with_threads(1);
     ui.set_stylesheet("t", "box:lang(x) { width: 10 }").unwrap();

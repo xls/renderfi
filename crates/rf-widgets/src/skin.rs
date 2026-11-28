@@ -15,7 +15,7 @@
 //! use renderfi::Ui;
 //! use rf_widgets::skin::{self, Scheme, Skin};
 //! let mut ui = Ui::new();
-//! rf_widgets::register(&mut ui).unwrap();
+//! rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
 //! skin::set(&mut ui, Skin::Harbor).unwrap();      // the default look and the skin
 //! skin::set_scheme(&mut ui, Scheme::Dark);        // every skin has a light and a dark side
 //! // a skin of your own, from a file that reloads when it changes:

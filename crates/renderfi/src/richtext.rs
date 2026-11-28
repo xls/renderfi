@@ -139,7 +139,9 @@ impl Ui {
         if let Some(e) = self.input.edit.as_mut().filter(|e| e.node == node) {
             (e.caret, e.anchor, e.upstream) = (caret, caret, false);
         }
-        self.field_changed(node, change, true)
+        let mut out = self.field_changed(node, change, true);
+        self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
+        out
     }
 
     /// The selection of the edited field for the clipboard: its text, and
@@ -334,9 +336,12 @@ pub(crate) fn from_html(html: &str) -> RichText {
             continue;
         }
         if rest.starts_with('<') && rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!') {
-            let end = rest.find('>').unwrap_or(rest.len() - 1);
-            let inside = &rest[1..end];
-            rest = &rest[end + 1..];
+            // (a tag that is not closed runs to the end of the text)
+            let (inside, after) = match rest.find('>') {
+                Some(end) => (&rest[1..end], &rest[end + 1..]),
+                None => (&rest[1..], ""),
+            };
+            rest = after;
             let closing = inside.starts_with('/');
             let body = inside.trim_start_matches('/');
             let name: String = body.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();

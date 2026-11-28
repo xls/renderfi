@@ -251,6 +251,10 @@ impl From<Color> for Value {
 /// not a color by itself: see [`crate::types::coerce`].)
 pub fn parse_color(s: &str) -> Option<u32> {
     let s = s.trim();
+    // (`color-mix()` holds colors: one call per level)
+    if rf_util::text::nested_deeper_than(s, rf_util::text::MAX_NESTING) {
+        return None;
+    }
     if let Some(h) = s.strip_prefix('#') {
         if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;

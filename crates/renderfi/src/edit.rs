@@ -539,6 +539,12 @@ impl Ui {
     /// breaks and control characters; a textarea keeps line breaks (as
     /// `\n`) and tabs.
     pub fn insert_text(&mut self, s: &str) -> Vec<Action> {
+        let mut out = self.insert_text_now(s);
+        self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
+        out
+    }
+
+    fn insert_text_now(&mut self, s: &str) -> Vec<Action> {
         self.input.serial += 1; // pasted text is input too (see `input_serial`)
         // (a focused native widget, such as a code editor, gets it as text)
         let Some(e) = self.edit_state() else { return self.native_text(s) };
@@ -828,7 +834,7 @@ impl Ui {
     /// The action for handler property `prop` on `node` itself (no bubbling).
     fn handler(&self, node: NodeId, prop: Atom, event: &'static str) -> Option<Action> {
         let name = self.handler_of(node, prop)?;
-        Some(Action { name, event, node, target: node, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null })
+        Some(Action { name, event, node, target: node, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null })
     }
 }
 

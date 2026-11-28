@@ -20,6 +20,7 @@ rf-bundle = { path = "../../crates/rf-bundle" }
 # sockets, D-Bus). It has every widget group: the Widgets demos show them
 # all. Native builds have everything: the second table adds it.
 [dependencies]
+rf-util = { path = "../../crates/rf-util" }
 renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "bidi", "components", "html-preset", "animations"] }
 rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic", "skins", "code-editor", "tree-view", "data-grid", "property-grid", "dock", "pickers", "node-graph"] }
 rf-app = { path = "../../crates/rf-app", default-features = false }
