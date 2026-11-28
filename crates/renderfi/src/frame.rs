@@ -642,7 +642,7 @@ pub(crate) struct FrameState {
     /// The paint order of the children of each 3D space, kept while their
     /// planes stay the same: (node, planes, order). See
     /// `FrameState::depth_order`.
-    pub(crate) space_orders: RefCell<Vec<(NodeId, Vec<rf_render::bsp::Quad>, Arc<crate::space3d::SpaceOrder>)>>,
+    pub(crate) space_orders: RefCell<Vec<crate::space3d::KeptOrder>>,
     /// What each subtree can draw, for culling (see `ink_of`): (epoch, bounds).
     ink: Vec<(u32, Bounds)>,
     warnings: Vec<String>,

@@ -45,6 +45,10 @@ pub(crate) struct SpaceOrder {
     pub crossing: bool,
 }
 
+/// The order of one 3D space as it is kept: the node, the planes of its
+/// children and their order.
+pub(crate) type KeptOrder = (NodeId, Vec<Quad>, Arc<SpaceOrder>);
+
 /// The children of a node in paint order, when that is not the tree's.
 pub(crate) struct ChildOrder {
     /// Each child once, from back to front.
