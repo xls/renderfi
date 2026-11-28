@@ -89,6 +89,15 @@ impl Timing {
         }
     }
 
+    /// Open a zone of a tool's work (the profiler's overlay): it goes to
+    /// the lane "GPU tools". Closed by [`Timing::end`].
+    pub fn begin_tool(&mut self, slot: usize, cmd: &ID3D12GraphicsCommandList, site: &'static Site) {
+        let Some(t) = &mut self.0 else { return };
+        if let Some(query) = t.zones.begin_tool(slot, site) {
+            t.stamp(slot, cmd, query);
+        }
+    }
+
     /// Close the zone opened last.
     pub fn end(&mut self, slot: usize, cmd: &ID3D12GraphicsCommandList) {
         let Some(t) = &mut self.0 else { return };

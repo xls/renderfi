@@ -470,12 +470,13 @@ every Objective-C program calls methods.
 - **Memory is shared with the CPU** on Apple GPUs. The instance and clip
   tables are copied once, into the buffers the GPU reads. Atlas texels go
   from the CPU page into the texture with `replaceRegion` (no staging
-  buffer). A picture is read back with one copy, from the texture into the
-  `Surface`.
+  buffer). A picture is read back by a blit into a buffer the CPU reads
+  (the same path as the pixels of render targets).
 - **Frames in flight:** two. Before a frame reuses a slot it waits for the
   command buffer that used the slot before (`waitUntilCompleted`). That is
   what a fence does in Vulkan, and it needs no blocks.
-- **Windows:** `create_view_target(NSView*)` puts a new `CAMetalLayer` into
+- **Windows:** `MetalDevice::create_view_target(NSView*)` (through
+  `renderer.device_mut()`) puts a new `CAMetalLayer` into
   the view; `create_layer_target` takes a layer of the host. `present`
   gives the drawables the size of each frame in device pixels and the
   layer the scale, takes the next drawable as late as possible and shows it
