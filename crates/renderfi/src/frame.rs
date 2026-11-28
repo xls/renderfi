@@ -4007,8 +4007,8 @@ impl FrameState {
         // Alike nodes (the same type and sheet, the same inherited text, no
         // style property set on the node itself) get one shared style: it
         // is computed once (see `ComputeCache`).
-        let shareable = moved.is_none() && transition.is_none() && animation.is_none() && id != pass.root && (self.contained.is_empty() || !self.contained.contains_key(&id)) && self.computed.plain(node_props);
-        let found = match shareable {
+        let alike = moved.is_none() && transition.is_none() && animation.is_none() && id != pass.root && (self.contained.is_empty() || !self.contained.contains_key(&id));
+        let found = match alike && self.computed.plain(node_props) {
             true => self.computed.get(ty, sheet.as_ref(), &parent.text, &env),
             false => None,
         };
@@ -4022,7 +4022,8 @@ impl FrameState {
                 let warned = pass.warnings.len();
                 let computed = &mut self.computed;
                 let cs = Arc::new(style::compute_layered_own(ctx, id, &parent.text, values, &env, &mut pass.warnings, &mut |a, used| computed.learn(a, used)));
-                if shareable && pass.warnings.len() == warned && self.computed.plain(node_props) {
+                // (the first node of a kind teaches which of its values are style properties)
+                if alike && pass.warnings.len() == warned && self.computed.plain(node_props) {
                     self.computed.put(ty, sheet.as_ref(), &parent.text, &env, &cs);
                 }
                 cs

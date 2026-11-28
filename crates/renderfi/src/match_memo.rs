@@ -29,6 +29,10 @@ pub(crate) const TOP: u32 = 0;
 /// The memo starts over when it holds more chains than this.
 const MAX_CHAINS: usize = 1 << 16;
 
+/// The stable rules that match a node: cascade key and rule number, in
+/// cascade order (as `StyleIndex::matching_stable_into` gives them).
+type Rules = Box<[(u64, u32)]>;
+
 /// What the stable selectors can read of one node (not of its ancestors).
 #[derive(PartialEq)]
 struct OwnKey {
@@ -63,7 +67,7 @@ pub(crate) struct MatchMemo {
     /// (parent's chain, own key) -> chain number.
     chains: FastMap<(u32, u32), u32>,
     /// The stable rules per chain (at chain number - 1).
-    rules: Vec<Option<Box<[(u64, u32)]>>>,
+    rules: Vec<Option<Rules>>,
     /// (tests) What each kept result was matched for.
     #[cfg(test)]
     origins: FastMap<u32, String>,
