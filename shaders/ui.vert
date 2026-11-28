@@ -23,6 +23,7 @@ struct Clip {
     vec4 rest;      // x y = e f of the transform, z = corner radius of `round_rect`, w = i of the transform (1 in 2D), 0 without one
     vec4 round_space; // device pixels to the pixels of `round_rect`: a b c d
     vec4 round_rest;  // x y = e f of `round_space`, z w = g h of the transform (perspective, 0 in 2D)
+    vec4 cut;         // x = the entry with the lines that cut the group, 0 for none (see ui.frag)
 };
 layout(std430, set = 0, binding = 0) readonly buffer Clips {
     Clip clips[];

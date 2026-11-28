@@ -361,7 +361,7 @@ typedef struct RfChildPlacement {
 
 /* How the placed children of a native widget are drawn together (RfChildSpace.flags). */
 typedef enum RfChildSpaceFlagBits {
-    RF_CHILD_SPACE_SHARED_BIT = 0x00000001, /* The children are in one 3D space, like the children of a transform-style: preserve-3d node: painted from back to front by the depth of the middle of each box, and the front one gets the pointer. Planes that cross are not split. */
+    RF_CHILD_SPACE_SHARED_BIT = 0x00000001, /* The children are in one 3D space, like the children of a transform-style: preserve-3d node: painted from back to front by the depth of the middle of each box. Children whose planes cross are drawn in parts, so each one is in front where it is nearer to the eye. The child that is nearest to the eye under the pointer gets it. */
     RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT = 0x00000002, /* A child that shows its back is not drawn and not hit. */
     RF_CHILD_SPACE_ANIMATING_BIT = 0x00000004, /* The transforms change from frame to frame: the engine keeps the picture of each placed child and only moves it (text in it is gray while it moves). Clear it when the motion ends. */
     RF_CHILD_SPACE_ORIGIN_BIT = 0x00000008, /* originX and originY are set. Without it the eye looks at the middle of the content box. */

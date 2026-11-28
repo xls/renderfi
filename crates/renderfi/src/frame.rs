@@ -387,8 +387,57 @@ fn outside(ink: Bounds, off: (f32, f32), clip: Bounds) -> bool {
     ink[0] - off.0 - CULL_MARGIN >= clip[2] || ink[2] - off.0 + CULL_MARGIN <= clip[0] || ink[1] - off.1 - CULL_MARGIN >= clip[3] || ink[3] - off.1 + CULL_MARGIN <= clip[1]
 }
 
-const POP_CLIP: u8 = 1;
-const POP_TRANSFORM: u8 = 2;
+/// A node whose children are drawn in parts (they cross in 3D,
+/// space3d.rs), while the display list is built. Every child is recorded
+/// once, one after the other. Then `close` puts the parts in paint order.
+struct Parted {
+    /// The children in the order they are recorded.
+    children: Vec<NodeId>,
+    /// Where the commands of each child start in the list, as far as the
+    /// children are recorded.
+    starts: Vec<usize>,
+    /// The parts in paint order: the child (an index into `children`) and
+    /// the lines that cut the part out of it (`None`: all of it).
+    parts: Vec<(usize, Option<Box<rf_render::effect::Cut>>)>,
+}
+
+impl Parted {
+    /// All children are recorded at the end of `dl`: put their parts there
+    /// instead, in paint order. A child with one part keeps its commands
+    /// as they are. A child with more parts becomes a list of its own, and
+    /// each part is that list inside a `PushTransform3d` with the part's
+    /// cut and no transform of its own.
+    fn close(self, dl: &mut DisplayList) {
+        let Some(&first) = self.starts.first() else { return };
+        let mut rest: Vec<rf_render::Cmd> = dl.cmds.drain(first..).collect();
+        // the commands of each child: taken from the back
+        let mut own: Vec<Vec<rf_render::Cmd>> = vec![Vec::new(); self.children.len()];
+        for (child, start) in self.starts.iter().enumerate().rev() {
+            own[child] = rest.split_off(start - first);
+        }
+        let mut uses = vec![0u32; self.children.len()];
+        for (child, _) in &self.parts {
+            uses[*child] += 1;
+        }
+        let mut shared: Vec<Option<Arc<DisplayList>>> = vec![None; self.children.len()];
+        for (child, cut) in self.parts {
+            if own[child].is_empty() && shared[child].is_none() {
+                continue; // it draws nothing
+            }
+            if uses[child] < 2 {
+                dl.cmds.append(&mut own[child]);
+                continue;
+            }
+            let list = shared[child].get_or_insert_with(|| Arc::new(DisplayList { cmds: std::mem::take(&mut own[child]) })).clone();
+            dl.cmds.push(rf_render::Cmd::PushTransform3d { matrix: rf_render::effect::IDENTITY3D, flatten: false, backface_hidden: false, animating: false, cut });
+            dl.cmds.push(rf_render::Cmd::List { list, offset: (0.0, 0.0) });
+            dl.cmds.push(rf_render::Cmd::PopTransform);
+        }
+    }
+}
+
+const POP_CLIP: u16 = 1;
+const POP_TRANSFORM: u16 = 2;
 
 /// A layer node whose subtree is being recorded (see layers.rs).
 struct OpenChunk {
@@ -402,20 +451,23 @@ struct OpenChunk {
     opacity: f32,
 }
 /// The clip a native widget gave a child it placed (`NodeLayout::clip`).
-const POP_OWN_CLIP: u8 = 4;
+const POP_OWN_CLIP: u16 = 4;
 /// Close the node's recording and add its layer (see layers.rs).
-const POP_LAYER: u8 = 8;
+const POP_LAYER: u16 = 8;
 /// Pop the rounded clip of a `clip-path: inset()` or `circle()`.
-const POP_SHAPE: u8 = 16;
+const POP_SHAPE: u16 = 16;
 /// The five bits above: an entry with one of them leaves a node.
-const POPS: u8 = 31;
+const POPS: u16 = 31;
 /// Entering a node on the way to a lifted one (`Visit::Toward`), and
 /// leaving such a node: nothing of its own is drawn.
-const PASS: u8 = 32;
+const PASS: u16 = 32;
 /// Entering a lifted node from its layer (`Visit::Lifted`).
-const LIFTED: u8 = 64;
+const LIFTED: u16 = 64;
 /// The node's commands may become a kept piece (`Kept::close`).
-const CLOSE_KEPT: u8 = 128;
+const CLOSE_KEPT: u16 = 128;
+/// An entry of its own, right after the children of a node whose children
+/// are drawn in parts (space3d.rs): put the parts in paint order.
+const CLOSE_PARTS: u16 = 256;
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -587,6 +639,10 @@ pub(crate) struct FrameState {
     /// Some node was `transform-style: preserve-3d` (it stays set): a
     /// transformed node then looks at its parent (space3d.rs).
     pub(crate) spaces: bool,
+    /// The paint order of the children of each 3D space, kept while their
+    /// planes stay the same: (node, planes, order). See
+    /// `FrameState::depth_order`.
+    pub(crate) space_orders: RefCell<Vec<crate::space3d::KeptOrder>>,
     /// What each subtree can draw, for culling (see `ink_of`): (epoch, bounds).
     ink: Vec<(u32, Bounds)>,
     warnings: Vec<String>,
@@ -5185,6 +5241,9 @@ impl FrameState {
         // the open `preserve-3d` nodes with their matrix in the 3D space
         // (space3d.rs). Empty in a frame without one.
         let mut spaces: Vec<(NodeId, rf_render::Matrix3d)> = Vec::new();
+        // the open nodes whose children are drawn in parts (space3d.rs):
+        // nearly always empty
+        let mut parted: Vec<Parted> = Vec::new();
         // The frame's list is built from kept pieces (kept.rs); the list of
         // a subtree (a render target) is not.
         let mut keep = self.paint_root.is_none() && !self.flat;
@@ -5221,6 +5280,17 @@ impl FrameState {
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
             let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view)];
             while let Some((id, parent_opacity, mut off, leave, mut snapping, target, mut quiet, clip)) = stack.pop() {
+                if let Some(p) = parted.last_mut() {
+                    if leave == CLOSE_PARTS {
+                        // all children of `id` are in the list: now their parts, in paint order
+                        parted.pop().expect("it is the last one").close(&mut dl);
+                        continue;
+                    }
+                    // a child of the node is entered: its commands start here
+                    if leave == 0 && p.children.get(p.starts.len()) == Some(&id) {
+                        p.starts.push(dl.cmds.len());
+                    }
+                }
                 if leave == 0 && clip != ALL && outside(self.ink_of(ctx, &mut ink, id), off, clip) {
                     continue;
                 }
@@ -5552,7 +5622,14 @@ impl FrameState {
                 // the order of the children: the one their widget asked for,
                 // in a 3D space from back to front, else the tree's
                 let ordered = self.paint_order(ctx, scroll, id, l, child_off, spaces.last().filter(|(node, _)| *node == id).map(|(_, m)| m));
-                for &c in ordered.as_deref().unwrap_or(&n.children).iter().rev() {
+                if let Some(parts) = ordered.as_ref().and_then(|o| o.parts()) {
+                    // Children that cross in 3D: each child is recorded
+                    // once, and the entry below puts the parts in order.
+                    let children = ordered.as_ref().map_or(&[][..], |o| &o.order[..]);
+                    parted.push(Parted { children: children.to_vec(), starts: Vec::with_capacity(children.len()), parts: parts.map(|(child, cut)| (child, cut.map(|c| Box::new(*c)))).collect() });
+                    stack.push((id, op, child_off, CLOSE_PARTS, snapping, NodeId::NULL, quiet, ALL));
+                }
+                for &c in ordered.as_ref().map_or(&n.children, |o| &o.order).iter().rev() {
                     stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet, clip));
                 }
                 if let Some(layer) = layer {
@@ -5846,14 +5923,15 @@ impl FrameState {
     /// the order the widget that placed them asked for, or in a 3D space
     /// from back to front (`space`: the node's matrix in that space).
     #[inline]
-    fn paint_order(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32), space: Option<&rf_render::Matrix3d>) -> Option<Vec<NodeId>> {
+    fn paint_order(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32), space: Option<&rf_render::Matrix3d>) -> Option<crate::space3d::ChildOrder> {
         if l.child_space().is_some()
             && let Some(order) = self.placed_order(ctx, scroll, id, l, off)
         {
             return Some(order);
         }
-        let space = space.filter(|_| ctx.node(id).is_some_and(|n| n.children.len() > 1))?;
-        Some(self.depth_order(ctx, scroll, id, space, off))
+        let children = &ctx.node(id).filter(|n| n.children.len() > 1)?.children;
+        let found = self.depth_order(ctx, scroll, id, children, space?, off);
+        Some(crate::space3d::ChildOrder { order: found.order.iter().map(|&i| children[i as usize]).collect(), sorted: children.len(), space: Some(found), placed: false })
     }
 
     /// `all`: nodes that ignore the pointer count too. The walk is the
@@ -5966,8 +6044,29 @@ impl FrameState {
         // children paint after their parent, so the last child is on top
         // (the order: their widget's, in a 3D space the front child last)
         let ordered = self.paint_order(ctx, scroll, id, l, child_off, inner.as_ref().map(|s| &s.matrix));
-        for &c in ordered.as_deref().unwrap_or(&ctx.node(id)?.children).iter().rev() {
+        let children = ordered.as_ref().map_or(&ctx.node(id)?.children[..], |o| &o.order[..]);
+        // Children that cross in 3D have no one order: under the pointer
+        // the one nearest to the eye is hit (after the ones painted over them).
+        let crossing = ordered.as_ref().filter(|o| o.crossing()).map_or(0, |o| o.sorted);
+        for &c in children[crossing..].iter().rev() {
             if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, Visit::Tree, inner.as_ref()) {
+                return Some(h);
+            }
+        }
+        if crossing > 0 {
+            // the 3D space of the children, and the pointer in it
+            let (space, point) = inner.as_ref().filter(|_| !ordered.as_ref().is_some_and(|o| o.placed)).map_or((rf_render::effect::IDENTITY3D, (x, y)), |s| (s.matrix, s.point));
+            let mut nearest: Option<(f32, NodeId)> = None;
+            for &c in &children[..crossing] {
+                if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, Visit::Tree, inner.as_ref()) {
+                    let depth = self.depth_under(ctx, scroll, c, &space, child_off, point);
+                    // (at the same depth the one painted later)
+                    if nearest.is_none_or(|n| depth >= n.0) {
+                        nearest = Some((depth, h));
+                    }
+                }
+            }
+            if let Some((_, h)) = nearest {
                 return Some(h);
             }
         }
