@@ -5173,8 +5173,9 @@ impl FrameState {
             }
             let l = self.layout(n);
             // (a clipping node's children draw inside its box; a piece of
-            // text draws nothing itself, but a box inside it does)
-            let below = l.is_some_and(|l| l.style.layout.display != L::Display::None && !l.style.paint.clip);
+            // text draws nothing itself, but a box inside it does, also
+            // when the piece has `overflow`: it has no box to clip with)
+            let below = l.is_some_and(|l| l.style.layout.display != L::Display::None && (!l.style.paint.clip || l.is_span));
             let children = ctx.node(n).map_or(&[][..], |x| &x.children);
             if !done && below && children.iter().any(|&c| get(ink, c).is_none()) {
                 todo.push((n, true));
