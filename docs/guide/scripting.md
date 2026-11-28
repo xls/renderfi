@@ -110,7 +110,13 @@ A language emitter is one more file in `crates/rf-gen/src`:
 
 - embeds AngelScript with the `string`, `array`, math and `throw` add-ons,
   registers the generated API, and gives scripts `Context@ ui` and `print`;
-- builds a shell with a box `host-main` for the scripts' UI;
+- builds a shell with a box `host-main` for the scripts' UI. `rfEnableWidgets`
+  gives it the same look as the Rust apps (the default skin, its theme
+  colors, the dock's tabs and drag preview); a script picks another skin
+  with `ui.setSkin(RF_SKIN_HARBOR)` and the light side with
+  `ui.setColorScheme(RF_COLOR_SCHEME_LIGHT)`. Scripts style their own UI with
+  the theme variables (`var(--panel)`, `var(--accent)`, ...), as
+  `modeler.as` does;
 - loads each script file as a **plugin**: an owner (`rfCreateOwner`), a
   module, then the script's `void load()` with the owner current;
 - gives every action (`rfNextAction`) to every plugin's
@@ -152,7 +158,7 @@ ntdll.lib bcrypt.lib`. On 64-bit ARM Windows add `/DAS_MAX_PORTABILITY`.
 |---|---|
 | `hello.as` | markup, a button and a counter; `onAction`; a script error (the Crash button) becomes a diagnostic and the host goes on |
 | `widget.as` | a native widget class (`class Meter : NativeWidget`) with `measure`, `paint`, `event` and `access`, registered with `ui.registerWidget(info, "Meter")`; it throws when its `fail` property is set |
-| `plugin.as` | an editor plugin: a dock panel, a menu item and a property grid for a type the script defines; unloading removes all of it |
+| `plugin.as` | an editor plugin: a dock panel (a new area under the editor's properties, so it adds to the editor and hides nothing), a menu item and a property grid for a type the script defines; unloading removes all of it |
 | `modeler.as` | the start of a modeler: a dock with an outliner (tree-view), a 3D viewport (a render target with a scene: one cube mesh drawn per object, the selection outlined) and a property panel; selecting in the outliner shows the object, edits in the panel change the scene |
 
 ### Native widgets in script

@@ -1118,6 +1118,23 @@ typedef struct RfFileDialogInfo {
 /* Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun. */
 typedef RfBool32 (RF_CALL *RfFrameFn)(void* userData, RfApp app);
 
+/* A built-in skin: a whole look for every widget (docs/guide/skinning.md). */
+typedef enum RfSkin {
+    RF_SKIN_DEFAULT = 0, /* The default look, the one the Rust apps use. */
+    RF_SKIN_HARBOR = 1, /* Inspired by macOS: round push buttons, a blue focus ring. */
+    RF_SKIN_MONO = 2, /* Flat: square corners, outlines, monospace. */
+    RF_SKIN_SLATE = 3, /* Inspired by Windows 11. */
+    RF_SKIN_PLATFORM = 4, /* The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default. */
+    RF_SKIN_MAX_ENUM = 0x7FFFFFFF
+} RfSkin;
+
+/* The dark or the light side of a skin. */
+typedef enum RfColorScheme {
+    RF_COLOR_SCHEME_DARK = 0, /* The dark side (what a skin shows without a class). */
+    RF_COLOR_SCHEME_LIGHT = 1,
+    RF_COLOR_SCHEME_MAX_ENUM = 0x7FFFFFFF
+} RfColorScheme;
+
 /* What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */
 typedef enum RfTreeEventType {
     RF_TREE_EVENT_NONE = 0, /* No event yet. */
@@ -1692,6 +1709,9 @@ typedef RfResult (RF_CALL *PFN_rfEnumerateExtensions)(uint32_t* pCount, RfExtens
 typedef RfResult (RF_CALL *PFN_rfCreateApp)(const RfAppCreateInfo* pCreateInfo, RfApp* pApp);
 typedef void (RF_CALL *PFN_rfDestroyApp)(RfApp app);
 typedef RfResult (RF_CALL *PFN_rfEnableWidgets)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfSetSkin)(RfContext context, RfSkin skin);
+typedef RfResult (RF_CALL *PFN_rfSetSkinCss)(RfContext context, const char* css, size_t cssLength);
+typedef RfResult (RF_CALL *PFN_rfSetColorScheme)(RfContext context, RfColorScheme scheme);
 typedef RfResult (RF_CALL *PFN_rfDataGridSetColumnTemplate)(RfContext context, RfNode grid, uint32_t column, const char* type, size_t typeLength, const char* props, size_t propsLength);
 typedef RfResult (RF_CALL *PFN_rfTreeClear)(RfContext context, RfNode tree, uint32_t toggleCount);
 typedef RfResult (RF_CALL *PFN_rfTreeAddItem)(RfContext context, RfNode tree, uint32_t parent, const char* label, size_t labelLength, uint32_t* pItem);
@@ -2569,8 +2589,19 @@ RF_API RfResult RF_CALL rfCreateApp(const RfAppCreateInfo* pCreateInfo, RfApp* p
 /* Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not. [thread: owner] */
 RF_API void RF_CALL rfDestroyApp(RfApp app);
 
-/* Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing. [thread: owner] [feature: widgets] */
+/* Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfEnableWidgets(RfContext context);
+
+/* Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfSetSkin(RfContext context, RfSkin skin);
+
+/* Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets. [thread: owner] [feature: widgets]
+ * css (in, len=cssLength)
+ */
+RF_API RfResult RF_CALL rfSetSkinCss(RfContext context, const char* css, size_t cssLength);
+
+/* Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfSetColorScheme(RfContext context, RfColorScheme scheme);
 
 /* Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read. [thread: owner] [feature: widgets]
  * grid (in): A data-grid node.
