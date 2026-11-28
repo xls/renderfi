@@ -424,7 +424,8 @@ impl Parted {
     /// instead, in paint order. A child with one part keeps its commands
     /// as they are. A child with more parts becomes a list of its own, and
     /// each part is that list inside a `PushTransform3d` with the part's
-    /// cut and no transform of its own.
+    /// cut and no transform of its own. A child that is in no part comes
+    /// after all parts.
     fn close(self, dl: &mut DisplayList) {
         let Some(&first) = self.starts.first() else { return };
         let mut rest: Vec<rf_render::Cmd> = dl.cmds.drain(first..).collect();
@@ -450,6 +451,12 @@ impl Parted {
             dl.cmds.push(rf_render::Cmd::PushTransform3d { matrix: rf_render::effect::IDENTITY3D, flatten: false, backface_hidden: false, animating: false, cut });
             dl.cmds.push(rf_render::Cmd::List { list, offset: (0.0, 0.0) });
             dl.cmds.push(rf_render::Cmd::PopTransform);
+        }
+        // The children that are in no part are not in the 3D space (the
+        // ones a widget listed in its paint order: the arrows and dots of
+        // a carousel). They are painted after the space, as recorded.
+        for (child, _) in uses.iter().enumerate().filter(|(_, n)| **n == 0) {
+            dl.cmds.append(&mut own[child]);
         }
     }
 }
