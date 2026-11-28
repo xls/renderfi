@@ -46,7 +46,7 @@ its limit.
 | build | what is in | binary | resident |
 |---|---|---|---|
 | hello | core only: `font-sans`, PNG; rf-app without tools, GPU renderer only | 3.88 MB | 6 MB |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 3.86 MB | 7 MB |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 3.95 MB | 7 MB |
 | slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 4.19 MB | 10 MB |
 | full | the modeler: every feature, every widget, the tools (`dist`) | 12.95 MB | 77 MB |
 
@@ -272,7 +272,8 @@ draws the arena as one display list into a render target (rounded
 rectangles only, so the GPU draws boxes and fills no paths), copies the
 game state into the HUD (only the values that changed) and draws the
 frame: the scene under the HUD. When the program ends it prints how long
-its frames took on the CPU. `--shots DIR` plays five scripted scenes with
+its frames took on the CPU (`--demo` lets the game play itself, for a
+busy screen). `--shots DIR` plays five scripted scenes with
 a fixed seed and clock (a fight, overdrive, the inventory, the pause menu,
 game over) and saves pictures, with no window. The tests play the game
 headless with a fixed seed: they move, shoot and kill, take damage, use
@@ -287,6 +288,7 @@ is still the HUD over a scripted demo, not the game. The top of
 ```sh
 cargo run --release -p game-hud
 cargo run --release -p game-hud -- --shots out/game_hud   # PNGs of five scenes, no window
+cargo run --release -p game-hud -- --demo                 # the game plays itself
 scripts/build_c_example.sh game_hud
 ```
 

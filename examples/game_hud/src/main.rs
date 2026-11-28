@@ -4,6 +4,7 @@
 //!   RF_AUTOCLOSE_MS=3000 cargo run --release -p game-hud   # closes itself
 //!   RF_PLATFORM=headless RF_AUTOCLOSE_MS=1000 ...           # no window at all
 //!   cargo run --release -p game-hud -- --shots out/game_hud # PNGs, no window
+//!   cargo run --release -p game-hud -- --demo               # the game plays itself
 //!
 //! The game is a top-down arena shooter (game.rs). How to play:
 //! - WASD or the arrows move, the mouse aims, the left button fires (hold
@@ -105,6 +106,10 @@ struct Running {
 /// calls its parts, one turn at a time (in a browser the page does).
 struct App {
     game: Game,
+    /// `--demo`: the autopilot of game.rs plays (to watch, and to measure
+    /// frames with a busy screen).
+    #[cfg_attr(not(feature = "shots"), allow(dead_code))]
+    demo: bool,
     running: Option<Running>,
     /// Why the loop ended, when it ended with an error.
     failed: Rc<RefCell<Option<Error>>>,
@@ -119,6 +124,13 @@ impl App {
         let scale = r.window.scale();
         let (w, h) = (pw as f32 / scale, ph as f32 / scale);
         game.view = (w, h);
+        #[cfg(feature = "shots")]
+        if self.demo {
+            if game.mode == game::Mode::Over {
+                game.restart();
+            }
+            game.autopilot();
+        }
         // 2. fixed ticks: the world moves the same at any frame rate
         let elapsed = r.start.elapsed().as_secs_f64();
         r.simulated = r.simulated.max(elapsed - CATCH_UP);
@@ -223,14 +235,14 @@ impl rf_app::App for App {
 
     fn exit(&mut self, _platform: &mut pf::Platform) {
         if let Some(r) = &self.running {
-            print_times(&r.times);
+            print_times(&r.times, r.window.physical_size());
         }
     }
 }
 
 /// How long the frames took on the CPU: the mean and the slowest but one
 /// in a hundred, for the game with the HUD and for the renderer.
-fn print_times(times: &[(u32, u32)]) {
+fn print_times(times: &[(u32, u32)], (w, h): (u32, u32)) {
     // the first frames load fonts and fill caches: they do not count
     let times = times.get(30.min(times.len())..).unwrap_or_default();
     if times.is_empty() {
@@ -244,7 +256,7 @@ fn print_times(times: &[(u32, u32)]) {
     };
     let (game, render) = (stats(|t| t.0), stats(|t| t.1));
     eprintln!(
-        "game-hud: {} frames; CPU per frame: game + scene + HUD {:.2} ms (99%: {:.2} ms), renderer {:.2} ms (99%: {:.2} ms)",
+        "game-hud: {} frames at {w} x {h}; CPU per frame: game + scene + HUD {:.2} ms (99%: {:.2} ms), renderer {:.2} ms (99%: {:.2} ms)",
         times.len(),
         game.0,
         game.1,
@@ -263,8 +275,9 @@ fn main() -> Result<(), Error> {
             return shots(dir.as_ref());
         }
     }
+    let demo = cfg!(feature = "shots") && std::env::args().any(|a| a == "--demo");
     let failed = Rc::new(RefCell::new(None));
-    rf_app::run(App { game: Game::new(SEED), running: None, failed: failed.clone() })?;
+    rf_app::run(App { game: Game::new(SEED), demo, running: None, failed: failed.clone() })?;
     failed.take().map_or(Ok(()), Err)
 }
 
@@ -379,7 +392,7 @@ mod tests {
 
     fn app() -> (pf::Platform, App, pf::WindowId) {
         let mut platform = pf::Platform::headless();
-        let mut app = App { game: Game::new(SEED), running: None, failed: Rc::new(RefCell::new(None)) };
+        let mut app = App { game: Game::new(SEED), demo: false, running: None, failed: Rc::new(RefCell::new(None)) };
         app.init(&mut platform).unwrap();
         let window = app.running.as_ref().unwrap().window.id();
         (platform, app, window)

@@ -1149,7 +1149,7 @@ impl Game {
 
     /// The next wave is wave `n`, and it comes soon (for pictures of later
     /// waves).
-    #[cfg(any(test, feature = "shots"))]
+    #[cfg(any(test, all(feature = "shots", not(target_arch = "wasm32"))))]
     pub fn skip_to_wave(&mut self, n: u32) {
         (self.wave, self.wave_break, self.to_spawn) = (n - 1, 0.5, 0);
     }
