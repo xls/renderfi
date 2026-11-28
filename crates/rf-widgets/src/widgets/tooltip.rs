@@ -54,10 +54,12 @@ impl Widgets {
         self.tip.blocked = true;
     }
 
-    /// The node with a tooltip at or above `node`.
+    /// The node with a tooltip at or above `node` (also the `title` of an
+    /// HTML page).
     fn tip_owner(&self, ui: &Ui, node: NodeId) -> Option<NodeId> {
         let has = |n: NodeId, prop| matches!(ui.context().get_set(n, prop), Some(Value::String(s)) if !s.is_empty());
-        ancestors(ui, node).find(|&n| has(n, self.n.tooltip) || has(n, self.n.tooltip_key))
+        let title = ui.context().lookup_atom("title");
+        ancestors(ui, node).find(|&n| has(n, self.n.tooltip) || has(n, self.n.tooltip_key) || title.is_some_and(|t| has(n, t)))
     }
 
     /// The tooltip node that shows now, if any.
@@ -101,6 +103,12 @@ impl Widgets {
         let tip = ui.add(Some(root), "tooltip", "")?;
         let text = ui.add(Some(tip), "text", "")?;
         copy_props(ui, owner, text, &[(self.n.tooltip, atoms::TEXT), (self.n.tooltip_key, atoms::TEXT_KEY)])?;
+        // (an HTML title)
+        if let Some(t) = ui.context().lookup_atom("title").and_then(|t| ui.context().get_set(owner, t).cloned())
+            && ui.context().get_set(owner, self.n.tooltip).is_none()
+        {
+            ui.set(text, atoms::TEXT, t)?;
+        }
         // under the pointer, or above it: the gap on both sides; at the
         // side of an item of a vertical toolbar
         let gap = var_number(ui, owner, "--tooltip-gap", POINTER_GAP as f64) as f32;

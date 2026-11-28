@@ -105,22 +105,34 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 |---|---|
 | `div`, `section`, `header`, `footer`, `nav`, `main`, `article`, `aside`, `form`, `blockquote`, `figure`, `body`, `html` | a box with `display: block` |
 | `p`, `h1` to `h6`, `pre`, `caption`, `figcaption` | a text node (a block of text) |
-| `span`, `b`, `strong`, `i`, `em`, `u`, `s`, `small`, `code`, `mark`, `sub`, `sup`, `kbd`, `samp`, `del`, `ins`, `abbr`, `cite`, `q`, `time` | rich text inside a text node |
+| `span`, `b`, `strong`, `i`, `em`, `u`, `s`, `small`, `code`, `mark`, `sub`, `sup`, `kbd`, `samp`, `del`, `ins`, `abbr`, `cite`, `q`, `time` | rich text inside a text node; they nest like the elements |
 | `br` | a line break in the text |
-| `a` | a text node that sits in the line; a click sends the action `link` (or the one in `on-click`); read `href` from the target |
+| `a` | a text node with `display: inline`: in text it flows like a span and breaks across lines; it is one link on every line (hover, click, focus). A click (or Enter) sends the action `link` (or the one in `on-click`) with the `href` as its payload; the action's node has `target` and `rel` |
 | `img` | an `image`, with `src`, `alt`, `width`, `height` |
 | `ul`, `ol`, `li` | blocks; each `li` gets a marker child of type `li-marker` (`list-style-type`: `disc`, `circle`, `square`, `decimal`, `none`, or a text in quotes) |
 | `dl`, `dt`, `dd`, `hr` | blocks |
-| `button` | a text node that looks like a button (or the `button` widget of rf-widgets, when widgets are on) |
+| `button` | a box (`display: inline-flex`, the content centered) that holds text, icons and other elements; with rf-widgets the `button` widget, built the same way. Enter or Space on a focused one clicks it. In a form it submits (see [Forms](#forms)) |
 | `input` | the text field; `type` can be `text`, `password`, `email`, `search`, `tel`, `url`, `number`; `value` is its text |
-| `input type="checkbox"`, `"radio"`, `"range"`, `select` with `option` | the `checkbox`, `radio`, `slider` and `select` widgets of rf-widgets (see [Forms](#forms)) |
-| `textarea`, `label` | the multi-line field; a text node (`for` is kept, it does nothing yet) |
+| `input type="checkbox"`, `"radio"`, `"range"`, `"number"`, `"date"`, `"time"`, `"color"`, `select` with `option` | widgets of rf-widgets (see [Forms](#forms)) |
+| `input type="file"`, `"hidden"` | a button that asks the app for a file dialog; a node that is not shown (see [Forms](#forms)) |
+| `textarea` | the multi-line field |
+| `label` | a text node with `display: inline`; it names its control and a click on it works the control (see [Forms](#forms)) |
+| `fieldset`, `legend` | a block with a frame (role `group`); a text node that names the fieldset |
+| `output` | a text node (role `status`) |
+| `progress`, `meter` | the `progress` widget of rf-widgets (a meter is a bar from `min` to `max`) |
+| `datalist` | the suggestions of an `<input list="id">`, which is the `combo-box` widget of rf-widgets |
+| `details`, `summary` | a block that opens and closes (`open`); a click on the summary toggles it and sends `on-toggle` |
+| `dialog` | the `dialog` widget of rf-widgets, or without it a box that shows while `open` is set; `modal` makes it modal (see [Dialogs](#dialogs)) |
+| `picture`, `source` | the `img` inside gets the first `srcset` URL of the first `source` whose `type` can be read |
+| `svg` with SVG markup inside | the `svg` node; the markup is its picture (`<svg viewBox=".."><path d=".."/></svg>`) |
+| `video`, `audio` | a placeholder that shows the `poster`; media does not play yet (a warning says so) |
 | `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`, `caption` | the table is a grid, the cells are its items: see below |
 | `head`, `title`, `meta` | read and not shown |
 | `<!DOCTYPE html>` | skipped |
 | `<script>` | an error: there is no scripting. Use actions. |
+| `iframe`, `canvas` drawing from script, `object`, `embed`, `template`, `slot` (web components) | not supported: for other documents load them as a sandboxed document ([assets](assets.md#loading-remote-ui-safely)); for components use renderfi's `<component>` ([components](components.md)) |
 
-`<br>`, `<img>`, `<input>`, `<hr>` and `<meta>` need no `/>` once the preset line was read.
+`<br>`, `<img>`, `<input>`, `<hr>`, `<meta>`, `<wbr>` and `<source>` need no `/>` once the preset line was read.
 Every other element needs its end tag (`<li>one</li>`, not `<li>one`).
 
 ### Text in blocks
@@ -129,8 +141,10 @@ In HTML text can stand anywhere. In renderfi text is in text nodes. The preset c
 
 - Text and inline elements written straight in a block (`<div>Total: <b>12</b></div>`) become one text node, so they flow in lines. A block between them splits the text in two text nodes.
 - Inline elements with no text between them (`<div><span>A</span> <span>B</span></div>`) stay separate children. So a flex or grid container gets one item per element, as on the web. In a plain block they stack; put them in a `<p>` to flow them in one line.
-- Rich text does not nest in the tree. `<b>bold <i>both</i></b>` becomes a `b` and an `i` side by side, and the `i` gets the look of the `b` (bold) as its style. Only the look that comes from the tag and from a `style` attribute is handed on, not what a rule gives the outer element (`.note b` styles the `b`, not the `i` inside it).
-- A link (`a`), a `label` and a `button` are boxes in the line: they do not break across two lines.
+- Inline elements nest as they are written. `<b>bold <i>both</i></b>` is a `b` that holds a span (`bold `) and an `i`; the `i` inherits from the `b` as on the web, also what a rule gives the `b` (`.note b { color: red }` makes the `i` red too).
+- A link (`a`) and a `label` have `display: inline`: in text they are pieces of it and break across lines. A link is one link on all its lines: hover, click, focus and the accessibility tree see one node. An element inside a link (`<a><b>Docs</b></a>`) is the link: a click on it sends the link's action. With another `display` (`a.btn { display: inline-block; padding: 4px 8px }`) the link is a box in the line.
+- A `button` is a box in the line (`inline-flex`): it does not break.
+- A box inside a piece of text (`<a><svg>...</svg> Docs</a>`, `<span><img></span>`) flows where it stands.
 
 Nodes made from code are not rearranged: add a `text` node for text.
 
@@ -185,16 +199,71 @@ With rf-widgets, HTML's form controls are its widgets:
 | `<input type="checkbox" checked>` | `checkbox` (`checked`) |
 | `<input type="radio" name="size" value="s">` | `radio`; radios with the same `name` in one `form` (or in the page) are one group: a click checks one and unchecks the others |
 | `<input type="range" min="0" max="10" step="1" value="4">` | `slider` (`min`, `max`, `step`, `value`) |
+| `<input type="number" min="0" max="10" step="0.5" value="2">` | `number-field` (drag or type a number) |
+| `<input type="date" min=".." max=".." value="2026-11-28">` | `date-picker` (ISO dates) |
+| `<input type="time" value="09:30">` | `time-picker` |
+| `<input type="color" value="#3366cc">` | `color-picker` |
+| `<input list="cities">` with `<datalist id="cities"><option value="Berlin"></option></datalist>` | `combo-box`; the datalist's options are its suggestions |
 | `<select><option value="a">A</option><option selected>B</option></select>` | `select` with `option` children; the `selected` option gives the select its `value` |
+| `<progress value="30" max="100">`, `<progress>` | `progress`; without a value it is `indeterminate` |
+| `<meter min="10" max="20" value="15">` | `progress`, from `min` to `max` (`low`, `high`, `optimum` are left out) |
 
-Register the widgets before the markup is loaded (`rf_widgets::register(&mut ui)` in Rust, then `Widgets::new` after it). Without them these elements are errors that say so.
-The widgets send their actions (`on-change`) as everywhere else; forms do not submit.
+Register the widgets before the markup is loaded (`rf_widgets::register(&mut ui)` in Rust, then `Widgets::new` after it). Without them checkbox, radio, range, select, datalist, progress and meter are errors that say so; `number` is a text field, and `date`, `time` and `color` are text fields in the ISO form with a warning that names the widget.
+`datetime-local`, `month` and `week` are text fields in the ISO form (`2026-11-28T09:30`, `2026-11`, `2026-W48`) with a warning: use a date-picker and a time-picker side by side.
+The widgets send their actions (`on-change`) as everywhere else.
+
+Other form elements:
+
+- `<fieldset>` is a block with a frame; its `<legend>` names it for screen readers. `disabled` on it turns off what is inside.
+- `<output>` is a text node with the role `status`.
+- `<input type="hidden" name="token" value="..">` is not shown; its name and value are part of the form's data.
+- `<input type="file" accept="image/*" multiple on-change="picked">` is a button. A click sends the action `html:file`. With rf-app, `HtmlFiles` opens the desktop's file dialog for it (with `accept` as filters) and, when the user chose, sets the input's `files` (one path per line), shows the names and returns the input's `on-change` action with the paths as payload. Without rf-app, handle `html:file` yourself and set `files`.
+
+### Labels
+
+`<label for="email">Email</label>` names the control with that id; a label around a control (`<label><input type="checkbox"> Remember me</label>`) names the control inside it.
+A click on the label (not on the control) focuses a text field or clicks any other control (a checkbox toggles, a radio is checked, a button is pressed). Screen readers hear the label's text as the control's name (`ui.accessible_name(node)`).
+
+### Submit and reset
+
+A `button` in a `form` submits it, unless it has `type="button"` or an `on-click` of its own; `type="reset"` resets it. Enter in a text field of a form submits it too.
+
+- In a form of the preset these become the form's own actions. Submit sends the form's `on-submit` (default `submit`), event `"submit"`, node: the form, payload: the form's data URL-encoded (`email=a%40b.c&plan=pro`). `ui.form_data(form)` gives the same data as `(name, value)` pairs: every named field in tree order, but not disabled fields and not unchecked checkboxes and radios (a checked one sends its `value`, or `on`). Reset gives every field its first value back and sends the form's `on-reset` (default `reset`).
+- The fields are not checked there. **Validation is rf-app-kit's**: call `rf_app_kit::form::register(&mut ui)` before the markup is loaded, so `form` is its form, and pass the actions through `Forms::filter`. Then `required`, `pattern`, `min`, `max`, `step`, `minlength` and `maxlength` (and `type="email"` and `"url"`, which add a pattern) are checked; the fields match `:valid`, `:invalid` and `:user-invalid`; `Forms::error(field)` gives the message (a `field-error` node can show it); the first wrong field gets the focus; and only a right form sends its `on-submit` (with the same payload). See [App kit](app-kit.md#form-validation). Without rf-app-kit, a submitted form with such rules gives a warning that says so.
+
+### Dialogs
+
+`<dialog>` is the dialog widget of rf-widgets when the widgets are registered (`open`, `modal`, `title`, buttons: see [Widgets](widgets.md)). Without them it is a box in the middle of the window that shows while `open` is set.
+`showModal()` is the attribute `modal` with `open`: the dialog is a focus scope (Tab stays inside, the rest of the page is inert), the page behind is dimmed, and Escape closes it and sends its `on-close` (default `close`). `close()` is `ui.set(dialog, "open", false)`.
+
+### details and summary
+
+`<details>` shows only its `<summary>` until it is `open`. A click on the summary (or Enter on it) toggles `open` and sends the details' `on-toggle` (default `toggle`), event `"toggle"`, with the new state as payload. The summary shows a triangle (`summary::before`).
+
+## Attributes
+
+| HTML | in renderfi |
+|---|---|
+| `id`, `class`, `style` | the same |
+| `data-*` | kept as text on any node: `ui.get(node, "data-id")`, CSS `[data-state="open"]`, `content: attr(data-label)` |
+| `aria-*` | kept as written (CSS `[aria-expanded="true"]` works), and mapped: `aria-label` is `label`, `aria-labelledby` `labelled-by`, `aria-describedby` `described-by`, `aria-controls` `controls`, `aria-activedescendant` `active-descendant`, `aria-expanded` `expanded`, `aria-selected` `selected`, `aria-checked` `checked`, `aria-level` `level`, `aria-modal` `modal`. `aria-hidden="true"` leaves the node and what is inside it out of the accessibility tree; `aria-disabled="true"` makes it disabled for screen readers only; `aria-live="polite"` and `"assertive"` give the role `status` and `alert` |
+| `role` | the role of the same name; `presentation` is `none`, `img` `image`, `main`, `banner`, `article` and the other landmarks `region`. An unknown role gives a warning |
+| `title` | kept; with rf-widgets it is the tooltip |
+| `hidden` | `display: none` (a rule of yours can show it again, as on the web) |
+| `tabindex` | `0` and up: Tab can reach it (`focusable`); `-1`: Tab skips it, code can still focus it. A positive order is not supported (a warning): Tab follows the tree |
+| `autofocus` | the node gets the focus after the first update |
+| `disabled`, `readonly`, `required`, `placeholder`, `pattern`, `min`, `max`, `step` | the properties of the same name (`readonly`: the user cannot change the text) |
+| `maxlength`, `minlength` | `max-length`, `min-length` (form validation; typing more is not blocked) |
+| `name`, `value`, `checked`, `selected`, `type`, `for`, `href`, `target` | as on the web (see [Forms](#forms) and the link row above) |
+| `multiple` on `select` | not supported (a warning): a select holds one value; use checkboxes |
+| `loading`, `decoding`, `crossorigin`, `referrerpolicy`, `rel`, `download`, `autocomplete`, `inputmode`, `spellcheck`, `translate` | kept as text, no effect |
+| any other attribute | left out with a warning that names it (an error without the preset) |
 
 ## What is different from a browser
 
 - **No JavaScript.** Elements send actions (`on-click="save"`); the app handles them in Rust, C or another language. `onclick` and other handler attributes are errors.
 - **`box-sizing` is `border-box`** for every element, as in most modern stylesheets. `box-sizing: content-box` is there when a rule needs it.
-- **Text is in text nodes** (see above). Inline elements do not nest, and links do not break across lines.
+- **Text is in text nodes** (see above). Inline elements nest and links break across lines, but the border, padding and margin of an inline element are not drawn (its color, font, decoration and background are). Give it `display: inline-block` for a box. A focused link shows `:focus-visible` styles of its text (color, decoration); `outline` is not drawn around its pieces.
 - **No floats and no table layout.** Use Flex and Grid.
 - **`z-index`** works on every node; a positioned node without one is not lifted above later nodes. Write `z-index: 0` for that.
 - **`display: contents`** keeps the box around the children, so its background and hover show (the web draws nothing for it).
@@ -203,8 +272,9 @@ The widgets send their actions (`on-change`) as everywhere else; forms do not su
 - **Text selects as in a browser** with the preset: its sheet sets `user-select: text` on the root, so the user can select and copy text with the mouse (`user-select: none` turns it off). A selection covers whole text nodes between its ends, and the keyboard does not select. Without the preset, text is not selectable unless a sheet says so. See [CSS](css.md#text-extras).
 - **A box has one overflow mode**: the stronger of `overflow-x` and `overflow-y`.
 - **`::before` and `::after`** make real child nodes (of the types `pseudo-before` and `pseudo-after`), so code that lists a node's children sees them; selectors do not count them. `content` takes strings and `attr()`; `counter()` is not supported. See [CSS](css.md#before-and-after).
-- **Forms** do not submit. `input type="checkbox"`, `radio` and `range`, and `select`, are widgets of rf-widgets (see [Forms](#forms)).
-- **Old HTML** is left out: `<font>`, `<center>`, `bgcolor`, `align`, quirks mode.
+- **Forms** do not go to a server. A submit is an action with the form's data; the app sends it where it wants. Validation is rf-app-kit's. Many input types are widgets of rf-widgets (see [Forms](#forms)).
+- **Media**: `<video>` and `<audio>` do not play; they are placeholders (a warning says so). Play sound with rf-audio.
+- **Old HTML** is left out: `<font>`, `<center>`, `<big>`, `<tt>`, `<strike>`, `<marquee>`, `bgcolor`, `align`, quirks mode. Their errors name what to write instead. So are `<iframe>`, `<object>` and `<embed>`: load another document as a sandboxed document.
 - **Modern CSS carries over**: nesting (`&`), `@font-face` (TTF, OTF and WOFF; not WOFF2), variable fonts, `@media (prefers-color-scheme: dark)` (the app can choose with `ui.set_color_scheme`), `@container`, `@layer`, `@scope`, grid areas and `repeat(auto-fill, ...)`, `conic-gradient`, `line-clamp`, `text-align: justify`, `::placeholder`, `::selection`, `:lang()`, `:dir()`. The warnings say what is left out.
 
 The full list of CSS that is and is not supported is in [css.md](css.md).
@@ -215,6 +285,9 @@ The full list of CSS that is and is not supported is in [css.md](css.md).
 2. Remove `<script>` elements. Turn every handler into an action: `onclick="..."` becomes `on-click="name"`.
 3. Close every element (`</li>`, `</p>`), and quote every attribute value.
 4. Load it. The errors name the line and column and say what to write instead.
-5. Call `ui.take_warnings()` after the first update: it lists every CSS property or value that was skipped.
+5. Call `ui.take_warnings()` after the first update: it lists every CSS property or value that was skipped, every attribute that was left out, and the elements that are placeholders (`video`) or fallbacks (`input type="date"` without rf-widgets).
 6. Replace floats and table tricks with Flex or Grid.
 7. The page looks like a browser's (16 px, black on white); set a root font size and colors for the app's theme.
+8. Forms: register rf-widgets (date, time, color, number, checkbox, radio, range, select, progress) and rf-app-kit's forms (validation) before loading. Handle the form's `on-submit` action: its payload is the form's data. With rf-app, give the actions to `HtmlFiles` for file inputs.
+9. Turn `<video>` and `<audio>` into the app's own media code; they only show a poster.
+10. React output: `className` becomes `class`, `htmlFor` becomes `for`, and `style={{...}}` becomes CSS text. JSX that the build turned into HTML is the input of this page, not the JSX.

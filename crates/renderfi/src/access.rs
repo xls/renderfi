@@ -276,9 +276,18 @@ impl Ui {
         {
             // (a node a native widget placed may be cut away whole: out of view)
             let cut = |l: &crate::NodeLayout| l.clip().is_some_and(|k| !(k.x < l.rect.width && k.y < l.rect.height && k.x + k.width > 0.0 && k.y + k.height > 0.0));
-            let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.is_span && !l.inert && !cut(l));
+            let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.inert && !cut(l));
+            // a piece of text is part of its text node's text; one that
+            // takes the pointer (a link) is a node of its own; boxes in
+            // pieces (an icon in a link) are there either way
+            if visible && self.layout(c).is_some_and(|l| l.is_span && l.ignores_pointer) {
+                if self.ctx.node(c).is_some_and(|n| !n.children.is_empty()) {
+                    out.extend(self.access_inside(c, in_leaf, active));
+                }
+                return;
+            }
             let outside = scope.is_some_and(|s| !self.in_scope(c) && !self.ctx.tree().is_ancestor(c, s));
-            if !visible || outside {
+            if !visible || outside || self.html_aria(c, "aria-hidden") {
                 return;
             }
             // (a node hidden with `visibility` is nothing on its own; what
@@ -303,7 +312,7 @@ impl Ui {
     }
 
     /// The role of `node`, or None if it means nothing on its own.
-    fn access_role(&self, node: NodeId) -> Option<String> {
+    pub(crate) fn access_role(&self, node: NodeId) -> Option<String> {
         let explicit = match self.ctx.get_set(node, atoms::ROLE).cloned().or_else(|| self.ctx.type_default(node, atoms::ROLE)) {
             Some(Value::Atom(a)) if a != atoms::AUTO => self.ctx.atom_name(a).map(|s| s.to_string()),
             _ => None,
@@ -368,7 +377,12 @@ impl Ui {
         // by their contents, only leaf-like roles are.
         let mut relations = Vec::new();
         // labelled-by names a node by id; else the text just before a node with a value
-        let label_node = self.own_string(node, atoms::LABELLED_BY).and_then(|id| self.find(&id)).or_else(|| value.as_ref().and_then(|_| self.labelling_sibling(node)));
+        // (with the HTML preset: a <label> for it, html_forms.rs)
+        let label_node = self
+            .own_string(node, atoms::LABELLED_BY)
+            .and_then(|id| self.find(&id))
+            .or_else(|| self.html.as_ref().and_then(|_| self.html_label_for(node)))
+            .or_else(|| value.as_ref().and_then(|_| self.labelling_sibling(node)));
         if let Some(l) = label_node {
             relations.push((Relation::LabelledBy, l));
         }
@@ -420,7 +434,7 @@ impl Ui {
         n.value = value;
         n.multiline = self.is_textarea(node);
         n.focused = self.focused() == Some(node) || self.editing() == Some(node) || active == Some(node);
-        n.disabled = self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true));
+        n.disabled = self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true)) || self.html_aria(node, "aria-disabled");
         n.checked = checked;
         n.expanded = expanded;
         n.level = level;
@@ -460,9 +474,8 @@ impl Ui {
                 continue;
             }
             if self.is_type(n, atoms::TEXT) && !self.is_type(n, atoms::INPUT) {
-                let t = crate::frame::resolve_text(&self.ctx, n, self.languages.active_table());
-                let rich: String = self.ctx.node(n).map(|x| x.children.iter().filter_map(|&c| self.ctx.get_set(c, atoms::TEXT).and_then(Value::as_str)).collect()).unwrap_or_default();
-                let t = if t.is_empty() { rich } else { t.into_owned() };
+                // (its pieces too, also the ones inside pieces)
+                let t = self.frame.laid_text(&self.ctx, n, self.languages.active_table());
                 if !t.trim().is_empty() {
                     parts.push(t.trim().to_string());
                 }

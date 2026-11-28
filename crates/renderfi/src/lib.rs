@@ -41,6 +41,9 @@ mod frame;
 mod kept;
 mod generated;
 mod html;
+mod html_elements;
+mod html_forms;
+pub use html_forms::{RESET as FORM_RESET, SUBMIT as FORM_SUBMIT, encode_form_data};
 mod input;
 mod layers;
 mod placing;
@@ -1200,6 +1203,8 @@ mod kept_tests;
 mod glide_tests;
 #[cfg(test)]
 mod html_tests;
+#[cfg(test)]
+mod html_elements_tests;
 #[cfg(test)]
 mod web_tests;
 #[cfg(test)]

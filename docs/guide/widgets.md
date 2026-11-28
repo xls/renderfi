@@ -135,6 +135,7 @@ A `box` that is a row, centers its children vertically (`align-items: center`), 
 | `group` | in a [toolbar](#toolbar): buttons with the same group are exclusive |
 
 The tooltip is a `tooltip` node at the end of the root. It sits under the pointer, or above when there is no room. A press hides it. Use `widgets.wake_at()` in your loop so it shows without more input.
+In an HTML page (the HTML preset), the `title` attribute of any element is its tooltip too.
 
 ## select
 

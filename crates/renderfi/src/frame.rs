@@ -961,6 +961,7 @@ fn by_depth(ctx: &Context, nodes: impl Iterator<Item = NodeId>) -> Vec<NodeId> {
 fn same_layout(old: &ComputedStyle, new: &ComputedStyle, whole_text: bool) -> bool {
     let (a, b) = (&new.text, &old.text);
     new.layout == old.layout
+        && new.inline == old.inline
         && a.font_size == b.font_size
         && a.weight == b.weight
         && a.italic == b.italic
@@ -1570,25 +1571,29 @@ impl TextTypes {
 /// An IME composition shown inside a text field: (field, caret byte, text).
 pub(crate) type Ime<'a> = Option<(NodeId, usize, &'a str)>;
 
-/// What a text node shows: its span children if it has any (rich text), else
-/// its own text (or an input's placeholder). Its other children are boxes
-/// that flow in the text, each where it stands among the spans (after the
-/// node's own text when there are no spans). Text fields have no boxes.
+/// What a text node shows: its pieces if it has any (rich text), else its
+/// own text (or an input's placeholder). Pieces are spans and text nodes
+/// with `display: inline` (see [`flows`]), and the pieces inside them, in
+/// tree order: a piece's own text comes before its children. Its other
+/// children, and those of its pieces, are boxes that flow in the text,
+/// each where it stands among the pieces (after the node's own text when
+/// there are no pieces). Text fields have no boxes. `styles` gives a
+/// node's text style and whether it has `display: inline`.
 fn pieces<'a>(
     ctx: &'a Context,
     node: NodeId,
     ime: Ime<'_>,
     language: Option<&'a HashMap<String, String>>,
     types: TextTypes,
-    styles: &dyn Fn(NodeId) -> Option<TextStyle>,
+    styles: &dyn Fn(NodeId) -> Option<(TextStyle, bool)>,
 ) -> Pieces<'a> {
     let children = ctx.node(node).map(|n| n.children.as_slice()).unwrap_or(&[]);
-    let is_span = |c: NodeId| is_kind(ctx, c, types.span);
-    let rich = children.iter().any(|&c| is_span(c));
+    let flowing = |c: NodeId| flows(ctx, c, types, styles(c).is_some_and(|s| s.1));
+    let rich = children.iter().any(|&c| flowing(c));
     let boxes = !children.is_empty() && !is_kind(ctx, node, types.input);
     let mut out = Pieces { list: Vec::new(), placeholder: false, inlines: Vec::new() };
     if !rich {
-        let own = styles(node).unwrap_or(TextStyle::ROOT);
+        let own = styles(node).map_or(TextStyle::ROOT, |s| s.0);
         let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
         let hidden = !placeholder && is_password(ctx, node);
         if hidden {
@@ -1613,24 +1618,83 @@ fn pieces<'a>(
     }
     if rich || boxes {
         let mut at = out.list.first().map_or(0, |p| p.text.len());
-        for &c in children {
-            if !is_span(c) {
-                if boxes {
-                    // (a ::before node stands before the node's own text)
-                    let first = types.before.is_some() && ctx.node(c).map(|n| n.ty) == types.before;
-                    out.inlines.push((if first { 0 } else { at }, c));
-                }
-            } else if let Some(style) = styles(c) {
-                let mut text = resolve_text(ctx, c, language);
-                if style.bits & TextStyle::TRANSFORM != 0 {
-                    text = transform_text(text, style.bits & TextStyle::TRANSFORM);
-                }
-                at += text.len();
-                out.list.push(Piece { text, style, node: c });
-            }
-        }
+        add_pieces(ctx, children, 0, language, types, styles, boxes, &mut at, &mut out);
     }
     out
+}
+
+/// The pieces and boxes of `children` for [`pieces`]: `start` is where the
+/// text of the node they are in starts (a `::before` box stands there).
+#[allow(clippy::too_many_arguments)]
+fn add_pieces<'a>(
+    ctx: &'a Context,
+    children: &'a [NodeId],
+    start: usize,
+    language: Option<&'a HashMap<String, String>>,
+    types: TextTypes,
+    styles: &dyn Fn(NodeId) -> Option<(TextStyle, bool)>,
+    boxes: bool,
+    at: &mut usize,
+    out: &mut Pieces<'a>,
+) {
+    for &c in children {
+        let style = styles(c);
+        if !flows(ctx, c, types, style.is_some_and(|s| s.1)) {
+            if boxes {
+                // (a ::before node stands before the text of the node it is in)
+                let first = types.before.is_some() && ctx.node(c).map(|n| n.ty) == types.before;
+                out.inlines.push((if first { start } else { *at }, c));
+            }
+            continue;
+        }
+        let Some((style, _)) = style else { continue };
+        let kids = ctx.node(c).map_or(&[][..], |n| n.children.as_slice());
+        // a text node with pieces inside shows them, not its own text (as a
+        // text node at the top does); a span shows its text, then its pieces
+        let own = is_kind(ctx, c, types.span) || !kids.iter().any(|&k| flows(ctx, k, types, styles(k).is_some_and(|s| s.1)));
+        let mut text = if own { resolve_text(ctx, c, language) } else { Cow::Borrowed("") };
+        if style.bits & TextStyle::TRANSFORM != 0 {
+            text = transform_text(text, style.bits & TextStyle::TRANSFORM);
+        }
+        let begin = *at;
+        *at += text.len();
+        out.list.push(Piece { text, style, node: c });
+        if !kids.is_empty() {
+            add_pieces(ctx, kids, begin, language, types, styles, boxes, at, out);
+        }
+    }
+}
+
+/// Does `node` flow in a text node it is in (as a piece of its text): a
+/// span, or a text node (not a field) with `display: inline` (`inline`)?
+fn flows(ctx: &Context, node: NodeId, types: TextTypes, inline: bool) -> bool {
+    is_kind(ctx, node, types.span) || (inline && is_kind(ctx, node, types.text) && !is_kind(ctx, node, types.input))
+}
+
+/// Is `node` inside a text node: is its parent one, or a span inside one?
+/// (A span among boxes is a box itself.)
+fn in_text(ctx: &Context, node: NodeId, types: TextTypes) -> bool {
+    let mut at = node;
+    while let Some(p) = ctx.node(at).and_then(|n| n.parent) {
+        if is_kind(ctx, p, types.text) {
+            return true;
+        }
+        if !is_kind(ctx, p, types.span) {
+            return false;
+        }
+        at = p;
+    }
+    false
+}
+
+/// A piece of text that takes the pointer: one with a handler of its own
+/// (a link), set on it or by its type. Other pieces leave the pointer to
+/// the text node they are in.
+fn takes_pointer(ctx: &Context, node: NodeId) -> bool {
+    [atoms::ON_CLICK, atoms::ON_PRESS, atoms::ON_HOVER, atoms::ON_DOUBLE_CLICK].into_iter().any(|h| {
+        let set = ctx.get_set(node, h).cloned().or_else(|| ctx.type_default(node, h));
+        set.is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+    })
 }
 
 /// The text a text node shows: the translation of `text-key` if there is one,
@@ -2085,7 +2149,7 @@ impl<'a> Adapter<'a> {
     }
 
     fn pieces(&self, node: NodeId) -> Pieces<'a> {
-        pieces(self.ctx, node, self.ime, self.language, self.types, &|n| self.computed(n).map(|c| c.text))
+        pieces(self.ctx, node, self.ime, self.language, self.types, &|n| self.computed(n).map(|c| (c.text, c.inline)))
     }
 
     /// The text of `node` laid out for a wrap width, with its boxes.
@@ -2794,7 +2858,7 @@ impl FrameState {
     /// `text-transform`) as one string: the offsets of its layout are
     /// offsets in it.
     pub(crate) fn laid_text(&self, ctx: &Context, node: NodeId, language: Option<&HashMap<String, String>>) -> String {
-        let styles = |n: NodeId| self.layout_style(n).map(|c| c.text);
+        let styles = |n: NodeId| self.layout_style(n).map(|c| (c.text, c.inline));
         pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
     }
 
@@ -3717,8 +3781,12 @@ impl FrameState {
                 set.remove(&id);
             }
         }
-        // a span in a text node has no box of its own to point at
-        let span = is_kind(ctx, id, pass.types.span) && ctx.node(id).and_then(|n| n.parent).is_some_and(|p| is_kind(ctx, p, pass.types.text));
+        // a span in a text node (or a text node with `display: inline` in
+        // one) has no box of its own: it is part of the text around it
+        let span = flows(ctx, id, pass.types, cs.inline) && in_text(ctx, id, pass.types);
+        // the pointer can point at a piece of text that does something
+        // (a link): one with a handler of its own
+        let ignores = ignores || (span && !takes_pointer(ctx, id));
         // (a node of a sandboxed document cannot make the app around it inert)
         let sandboxed = ctx.node(id).is_some_and(|n| !n.host.is_null() && ctx.document_scope(n.host).is_some());
         let modal = !span && !sandboxed && matches!(prop(OWN_MODAL), Some(Value::Bool(true)));
@@ -3781,7 +3849,7 @@ impl FrameState {
                     self.layout_dirty.push(id);
                 }
                 l.cursor = cursor;
-                l.ignores_pointer = ignores || span;
+                l.ignores_pointer = ignores;
                 l.pointer = pointer;
                 l.edges = edges;
                 (l.inert, l.modal) = (inert, modal);
@@ -3814,7 +3882,7 @@ impl FrameState {
                     style: share_style(&mut self.style_cache, key, cs),
                     text: None,
                     cursor,
-                    ignores_pointer: ignores || span,
+                    ignores_pointer: ignores,
                     pointer,
                     edges,
                     inert,
@@ -3854,7 +3922,7 @@ impl FrameState {
         // a text node with boxes inside (most nodes: no children, or not text)
         let is = |ty, kind: Option<TypeId>| kind.is_some_and(|k| ctx.registry().is_a(ty, k));
         let types = pass.types;
-        let boxed = ctx.node(id).is_some_and(|n| !n.children.is_empty() && is(n.ty, types.text) && !is(n.ty, types.input) && n.children.iter().any(|&c| !is_kind(ctx, c, types.span)));
+        let boxed = ctx.node(id).is_some_and(|n| !n.children.is_empty() && is(n.ty, types.text) && !is(n.ty, types.input) && n.children.iter().any(|&c| !is_kind(ctx, c, types.span) || ctx.node(c).is_some_and(|c| !c.children.is_empty())));
         if boxed {
             self.boxed.insert(id);
         } else if !self.boxed.is_empty() {
@@ -4513,7 +4581,7 @@ impl FrameState {
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
-                    let style_of = |n: NodeId| if n == id { Some(own) } else { self.layout_style(n).map(|c| c.text) };
+                    let style_of = |n: NodeId| if n == id { Some((own, false)) } else { self.layout_style(n).map(|c| (c.text, c.inline)) };
                     let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
                     let mut end = 0;
@@ -4611,7 +4679,7 @@ impl FrameState {
             for &(_, sp) in nl.spans() {
                 if let Some(s) = self.layouts.get_mut(sp.index().unwrap()).and_then(|s| s.as_mut()).filter(|s| s.id == sp) {
                     self.kept.touch(sp);
-                    (s.rect, s.content, s.placed, s.is_span, s.ignores_pointer) = (rect, content, true, true, true);
+                    (s.rect, s.content, s.placed, s.is_span) = (rect, content, true, true);
                     // nothing of a box (it may have been one, elsewhere)
                     (s.content_size, s.text, s.placeholder, s.field, s.transform_animating, s.layout_animating) = ((0.0, 0.0), None, false, None, false, false);
                     s.edit_rare(true, |r| {
@@ -4631,12 +4699,20 @@ impl FrameState {
                 }
             }
             if full && let Some(n) = ctx.node(id) {
-                // what is in a text node but not part of its text has no place:
-                // the children of spans, and the children of a text field
+                // what is in a text node but neither a piece of its text nor
+                // a box in it has no place (the children of a text field)
+                let mut below: Vec<NodeId> = Vec::new();
                 for &c in &n.children {
                     if nl.spans().iter().any(|s| s.1 == c) {
-                        let below = ctx.node(c).map_or(&[][..], |n| &n.children);
-                        below.iter().for_each(|&c| self.unplace(ctx, c));
+                        below.extend(ctx.node(c).map_or(&[][..], |n| &n.children));
+                    } else if !nl.inlines().contains(&c) {
+                        self.unplace(ctx, c);
+                    }
+                }
+                // (the pieces inside pieces: nested spans, links)
+                while let Some(c) = below.pop() {
+                    if nl.spans().iter().any(|s| s.1 == c) {
+                        below.extend(ctx.node(c).map_or(&[][..], |n| &n.children));
                     } else if !nl.inlines().contains(&c) {
                         self.unplace(ctx, c);
                     }
@@ -4973,8 +5049,9 @@ impl FrameState {
                 continue;
             }
             let l = self.layout(n);
-            // (a clipping node's children draw inside its box)
-            let below = l.is_some_and(|l| l.style.layout.display != L::Display::None && !l.is_span && !l.style.paint.clip);
+            // (a clipping node's children draw inside its box; a piece of
+            // text draws nothing itself, but a box inside it does)
+            let below = l.is_some_and(|l| l.style.layout.display != L::Display::None && !l.style.paint.clip);
             let children = ctx.node(n).map_or(&[][..], |x| &x.children);
             if !done && below && children.iter().any(|&c| get(ink, c).is_none()) {
                 todo.push((n, true));
@@ -5166,7 +5243,15 @@ impl FrameState {
                     }
                     continue;
                 }
-                if l.style.layout.display == L::Display::None || l.is_span {
+                if l.style.layout.display == L::Display::None {
+                    continue;
+                }
+                if l.is_span {
+                    // a piece of text is drawn by its text node; a box in it
+                    // (an icon in a link) is drawn here, in tree order
+                    if let Some(n) = ctx.node(id).filter(|n| !n.children.is_empty()) {
+                        stack.extend(n.children.iter().rev().map(|&c| (c, parent_opacity, off, 0, snapping, NodeId::NULL, quiet, clip)));
+                    }
                     continue;
                 }
                 // a lifted node waits for its layer
@@ -5727,8 +5812,17 @@ impl FrameState {
     /// `space`: the 3D space of the parent, when it is `preserve-3d`.
     fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32), all: bool, visit: Visit, space: Option<&crate::space3d::Space>) -> Option<NodeId> {
         let l = self.layout(id)?;
-        if l.style.layout.display == L::Display::None || l.is_span {
+        if l.style.layout.display == L::Display::None {
             return None;
+        }
+        if l.is_span {
+            // a piece of text is found by its text node (`piece_at`); a box
+            // in it (an icon in a link) is hit like any child
+            if let Visit::Toward(to) = visit {
+                let next = child_toward(ctx, id, to);
+                return self.hit(ctx, scroll, next, x, y, off, all, if next == to { Visit::Lifted } else { Visit::Toward(to) }, space);
+            }
+            return ctx.node(id)?.children.iter().rev().find_map(|&c| self.hit(ctx, scroll, c, x, y, off, all, Visit::Tree, space));
         }
         // a child its widget placed with opacity 0 is not there
         if l.placing().is_some_and(|p| p.opacity <= 0.0) {
@@ -5831,7 +5925,47 @@ impl FrameState {
             return Some(h);
         }
         // (a hidden node, `visibility`, has a box but nothing to hit)
-        (inside && !l.style.text.hidden && (all || !l.ignores_pointer)).then_some(id)
+        if !inside || l.style.text.hidden {
+            return None;
+        }
+        // a piece of the text that takes the pointer (a link)
+        if !l.spans().is_empty()
+            && let Some(p) = self.piece_at(ctx, id, l, x - r.x, y - r.y)
+        {
+            return Some(p);
+        }
+        (all || !l.ignores_pointer).then_some(id)
+    }
+
+    /// The piece of text node `id` under (x, y), a point in its border box,
+    /// when that piece or one around it inside the text takes the pointer
+    /// (see `takes_pointer`): the innermost piece there. Only a point on
+    /// the letters counts, not the space after the end of a line.
+    fn piece_at(&self, ctx: &Context, id: NodeId, l: &NodeLayout, x: f32, y: f32) -> Option<NodeId> {
+        let takes = |s: NodeId| self.layout(s).is_some_and(|s| !s.ignores_pointer);
+        // (most rich text has no such piece)
+        if !l.spans().iter().any(|&(_, s)| takes(s)) {
+            return None;
+        }
+        let t = l.text.as_ref()?;
+        let (x, y) = (x - (l.content.x - l.rect.x), y - (l.content.y - l.rect.y));
+        let line = t.lines.iter().find(|ln| y >= ln.top && y < ln.top + ln.height)?;
+        if x < line.x || x > line.x + line.width {
+            return None;
+        }
+        // the letter under the point: the last one that starts before it
+        let glyphs = t.glyphs.get(line.glyph_start..line.glyph_end)?;
+        let at = glyphs.iter().filter(|g| g.x <= x).max_by(|a, b| a.x.total_cmp(&b.x))?.cluster;
+        let &(_, piece) = l.spans().iter().find(|&&(end, _)| end > at)?;
+        // it, or a piece around it (a link around a bold word)
+        let mut n = piece;
+        while n != id {
+            if takes(n) {
+                return Some(piece);
+            }
+            n = ctx.node(n)?.parent?;
+        }
+        None
     }
 
     pub fn dump(&self, ctx: &Context, language: Option<&HashMap<String, String>>) -> String {
