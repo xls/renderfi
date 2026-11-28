@@ -67,6 +67,7 @@ struct Clip {
     rest: vec4f, // w: i of the transform (1 in 2D)
     round_space: vec4f,
     round_rest: vec4f, // z w: g h of the transform (perspective, 0 in 2D)
+    cut: vec4f, // x: the entry with the lines that cut the group, 0 for none
 }
 @group(0) @binding(0) var<storage, read> clips: array<Clip>;
 // #endif
@@ -348,6 +349,26 @@ fn transformed(p: vec2f) -> vec4f {
         color = filtered(u_color, q) * v_color0;
     }
     return color * transformed_clip(p, q, clip);
+}
+
+// 1 when the pixel is part of its group, 0 when the group's cut takes it
+// away (a plane of a 3D space drawn in parts: rf-render/src/bsp.rs). The
+// entry `cut.x` holds four lines of device pixels (a b c: the kept side is
+// a x + b y + c >= 0) in `bounds`, `round_rect`, `local` and `transform`.
+// The middle of the pixel is in or out. Two parts of one plane have the
+// same line with opposite signs, so they meet with no gap.
+fn cut_keeps(p: vec2f) -> f32 {
+    if ((v_kind & KIND_TRANSFORMED) == 0u) {
+        return 1.0;
+    }
+    let clip: Clip = clips[v_kind >> CLIP_SHIFT];
+    if (clip.cut.x == 0.0) {
+        return 1.0;
+    }
+    let lines: Clip = clips[u32(clip.cut.x)];
+    let at: vec3f = vec3f(p, 1.0);
+    let side: f32 = min(min(dot(lines.bounds.xyz, at), dot(lines.round_rect.xyz, at)), min(dot(lines.local.xyz, at), dot(lines.transform.xyz, at)));
+    return select(0.0, 1.0, side >= 0.0);
 }
 // #endif
 
@@ -815,13 +836,17 @@ fn main(in: Varyings) -> @location(0) vec4f {
     let p: vec2f = in.position.xy; // the pixel center
 // #ifdef EFFECTS
     if ((v_kind & 0xFFu) >= KIND_LAYER) {
+        // (some effect instances are drawn with the blend off: no pixel is written)
+        if (cut_keeps(p) == 0.0) {
+            discard;
+        }
         out_color = effect(p);
         return out_color;
     }
 // #endif
 // #ifdef TRANSFORMS
     if (v_kind >= KIND_LOCAL) {
-        out_color = transformed(p);
+        out_color = transformed(p) * cut_keeps(p);
         return out_color;
     }
 // #endif

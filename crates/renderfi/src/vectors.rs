@@ -20,6 +20,18 @@ impl VectorImage {
         Ok(VectorImage { width: picture.width, height: picture.height, picture })
     }
 
+    /// [`VectorImage::parse`] for an SVG that is not trusted: the
+    /// pictures inside it may have `max_pixels` pixels together.
+    pub(crate) fn parse_limited(src: &str, max_pixels: u64) -> Result<VectorImage, rf_svg::Error> {
+        let picture = Picture::with_pixel_limit(&rf_svg::parse(src)?, max_pixels);
+        Ok(VectorImage { width: picture.width, height: picture.height, picture })
+    }
+
+    /// About the bytes the picture holds (paths and pixels).
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        self.picture.memory_bytes()
+    }
+
     /// Draw into `dl`, fitted and centered in `rect`. `current_color` is the
     /// SVG's `currentColor`.
     pub fn draw(&self, dl: &mut DisplayList, rect: Rect, current_color: u32, opacity: f32) {
@@ -109,6 +121,11 @@ impl VectorStore {
 
     pub fn add(&mut self, name: &str, image: VectorImage) {
         self.named.insert(name.to_string(), Arc::new(image));
+    }
+
+    /// Forget a registered picture.
+    pub(crate) fn remove(&mut self, name: &str) {
+        self.named.remove(name);
     }
 
     /// Resolve a `src` value: inline source or a registered name.

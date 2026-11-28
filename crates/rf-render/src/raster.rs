@@ -41,8 +41,13 @@ pub fn surfaces_created() -> u64 {
 }
 
 impl Surface {
+    /// The most pixels a surface has on one side.
+    pub const MAX_SIDE: u32 = 32767;
+
+    /// A new surface. Panics for a side of 0 or more than
+    /// [`Surface::MAX_SIDE`]: check a size that comes from outside first.
     pub fn new(width: u32, height: u32) -> Surface {
-        assert!(width > 0 && height > 0 && width <= 32767 && height <= 32767, "surface size out of range");
+        assert!(width > 0 && height > 0 && width <= Self::MAX_SIDE && height <= Self::MAX_SIDE, "surface size out of range");
         let id = SURFACES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         Surface { width, height, pixels: vec![0; width as usize * height as usize], id }
     }

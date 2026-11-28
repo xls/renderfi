@@ -17,3 +17,7 @@ color-emoji = []
 system-fonts = []
 
 [dependencies]
+
+[dev-dependencies]
+# Random Unicode text for the fuzz tests.
+rf-util = { path = "../rf-util" }

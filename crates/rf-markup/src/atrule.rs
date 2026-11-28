@@ -36,6 +36,7 @@ pub(crate) fn parse_supports(src: &str, pos: Pos) -> Result<Supports, Diagnostic
     if s.is_empty() {
         return Err(diag(pos, "@supports needs a condition: @supports (display: grid) { ... }"));
     }
+    crate::media::too_deep(s, pos)?;
     condition(s).ok_or_else(|| diag(pos, format!("'{s}' is not a condition of @supports; write (property: value), with not, and, or")))
 }
 
@@ -127,6 +128,7 @@ impl Supports {
 /// `inline-size`, `block-size`).
 pub(crate) fn parse_container(src: &str, pos: Pos) -> Result<ContainerQuery, Diagnostic> {
     let s = src.trim();
+    crate::media::too_deep(s, pos)?;
     let Some(open) = s.find('(') else {
         return Err(diag(pos, "@container needs a size condition: @container (min-width: 400px) { ... }"));
     };

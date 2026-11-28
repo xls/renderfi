@@ -270,7 +270,8 @@ impl Doc {
                     let t = self.line(l);
                     let s = self.line_start(l);
                     if all {
-                        let at = leading_ws(t).len();
+                        // (as `all` found the mark: after any white space, also a Unicode space)
+                        let at = t.len() - t.trim_start().len();
                         let n = lc.len() + t[at + lc.len()..].starts_with(' ') as usize;
                         edits.push(TextEdit::new(s + at, s + at + n, ""));
                     } else {
@@ -410,7 +411,7 @@ impl Doc {
         let line = self.line(p.line).to_string();
         let mut at = None;
         for col in [Some(p.col), p.col.checked_sub(1)].into_iter().flatten() {
-            if let Some(c) = line[col.min(line.len())..].chars().next().filter(|_| line.is_char_boundary(col))
+            if let Some(c) = line.get(col..).and_then(|rest| rest.chars().next())
                 && brackets.iter().any(|b| (b.0 == c || b.1 == c) && b.0 != b.1)
                 && !skip(&toks, col)
             {
