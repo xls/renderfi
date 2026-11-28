@@ -497,6 +497,7 @@ impl<U: WindowUi> AppWindow<U> {
         let active = access.is_active();
         let mut w = access.window(self.access_key());
         w.set_window(&self.title, self.focused);
+        w.set_native(native_window(&self.window));
         if active {
             w.set_geometry(self.window.screen_position(), self.window.scale());
             w.update(self.ui.ui(), drew);
@@ -551,7 +552,8 @@ pub enum RendererKind {
     D3d12,
     /// `rf-webgpu`: a browser.
     WebGpu,
-    /// fatmap on the CPU: works everywhere, also without a GPU.
+    /// fatmap on the CPU: works everywhere, also without a GPU (when the
+    /// build has it: the feature `cpu-renderer`, never on the web).
     Cpu,
 }
 
@@ -712,9 +714,10 @@ impl CpuTarget {
     /// tools' overlays on top.
     fn show(&mut self, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) -> Result<(), String> {
         // The web build has no CPU renderer (it draws with WebGPU only, see
-        // docs/platforms/web.md): there is nothing to show.
-        if cfg!(target_arch = "wasm32") {
-            return Err("this build has no CPU renderer: the web needs WebGPU".into());
+        // docs/platforms/web.md), and a native build may leave it out (the
+        // feature `cpu-renderer`): there is nothing to show.
+        if !rf_render::CPU_RENDERER {
+            return Err(NO_CPU_RENDERER.into());
         }
         let Some(s) = self.surface.as_ref() else { return Ok(()) };
         let (pw, ph) = (s.width(), s.height());
@@ -737,9 +740,9 @@ impl CpuTarget {
         for OverlayFrame { ui: viewer, mut lane } in overlays {
             let _lane = lane.enter();
             rf_trace::zone!("tool.draw");
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
             viewer.render_over(composed, scale);
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]
             let _ = (viewer, scale);
         }
         let (pixels, stride) = composed.pixels();
@@ -756,8 +759,18 @@ impl CpuTarget {
     }
 }
 
+/// The error of a window that has no renderer: no GPU renderer could
+/// start, and this build has no CPU renderer to fall back to.
+pub const NO_CPU_RENDERER: &str = if cfg!(target_arch = "wasm32") {
+    "this build has no CPU renderer: the web needs WebGPU"
+} else {
+    "no usable GPU, and this build has no CPU renderer to fall back to (turn on the Cargo feature `cpu-renderer` of rf-app)"
+};
+
 impl Renderer {
-    /// The CPU renderer (fatmap). It works for every window.
+    /// The CPU renderer (fatmap). It works for every window. Without the
+    /// feature `cpu-renderer` (and on the web) it draws nothing: each
+    /// frame fails with [`NO_CPU_RENDERER`].
     pub fn cpu() -> Renderer {
         Renderer::Cpu(CpuTarget::default())
     }
@@ -795,10 +808,10 @@ impl Renderer {
         let name = self.name();
         let backend = match self {
             Renderer::Gpu { gpu, target } => Backend::Gpu { gpu, target },
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
             Renderer::Cpu(..) => Backend::Cpu(Box::new(rf_render::FatmapRenderer::new(cpu_threads))),
-            // the web build has no CPU renderer to move
-            #[cfg(target_arch = "wasm32")]
+            // the web build (and a build without `cpu-renderer`) has no CPU renderer to move
+            #[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]
             cpu @ Renderer::Cpu(..) => {
                 let _ = cpu_threads;
                 return cpu;
@@ -819,8 +832,8 @@ impl Renderer {
             Renderer::Cpu(..) => {}
             Renderer::Threaded { thread, .. } => {
                 thread.call(move |b| {
-                    // (the web build's backend is always the GPU)
-                    #[cfg_attr(target_arch = "wasm32", allow(irrefutable_let_patterns))]
+                    // (without the CPU renderer the backend is always the GPU)
+                    #[cfg_attr(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))), allow(irrefutable_let_patterns))]
                     if let Backend::Gpu { target, .. } = b {
                         target.set_present_mode(mode);
                     }
@@ -876,10 +889,11 @@ impl Renderer {
     pub fn new(window: &pf::Window) -> Renderer {
         let _start = rf_trace::startup::span("renderer");
         let forced = std::env::var("RF_RENDERER").ok().and_then(|v| RendererKind::parse(&v));
-        let mut renderer = RendererKind::order(&window.raw_handle(), forced)
-            .iter()
-            .find_map(|kind| Renderer::try_new(*kind, window))
-            .unwrap_or(Renderer::cpu());
+        let mut renderer = RendererKind::order(&window.raw_handle(), forced).iter().find_map(|kind| Renderer::try_new(*kind, window)).unwrap_or_else(|| {
+            // only without the CPU renderer: it always starts
+            note!("{NO_CPU_RENDERER}");
+            Renderer::cpu()
+        });
         renderer.set_present_mode(AppOptions { render_thread: false, present_mode: None }.present_mode());
         renderer
     }
@@ -887,7 +901,7 @@ impl Renderer {
     /// One kind of renderer for the window. `None`: it cannot run here.
     fn try_new(kind: RendererKind, window: &pf::Window) -> Option<Renderer> {
         match kind {
-            RendererKind::Cpu => Some(Renderer::cpu()),
+            RendererKind::Cpu => rf_render::CPU_RENDERER.then(Renderer::cpu),
             // Vulkan, Metal or Direct3D 12: the one this build has.
             kind if kind == GPU_KIND => match GpuRenderer::new(&GpuOptions::default()) {
                 // `on_window` gives the CPU renderer when it has no surface:
@@ -983,6 +997,7 @@ impl Renderer {
     pub fn name(&self) -> String {
         match self {
             Renderer::Gpu { gpu, .. } => format!("{GPU_API} on {}", gpu.device_name()),
+            Renderer::Cpu(..) if !rf_render::CPU_RENDERER => "none (no GPU, no CPU renderer)".into(),
             Renderer::Cpu(..) => "CPU (fatmap)".into(),
             Renderer::Threaded { thread, .. } if thread.is_threaded() => format!("{}, render thread", thread.name),
             Renderer::Threaded { thread, .. } => thread.name.clone(),
@@ -1102,7 +1117,7 @@ impl Renderer {
             }
             Renderer::Cpu(cpu) => {
                 cpu.surface_for(pw, ph);
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
                 if let CpuTarget { surface: Some(s), damage, .. } = cpu {
                     ui.render_changes_into(s, scale, damage);
                 }
@@ -1117,7 +1132,7 @@ impl Renderer {
                     None
                 } else {
                     // their pixels are images of the UI: they stay here
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
                     ui.fill_cpu_targets();
                     cpu.surface_for(pw, ph);
                     cpu.surface.take()
@@ -1575,9 +1590,21 @@ pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
 }
 
 pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
+    access.set_native(native_window(window));
     if access.is_active() {
         access.set_geometry(window.screen_position(), window.scale());
         access.update(ui, drew);
+    }
+}
+
+/// The OS window behind `window` for the screen reader bridge: UIA and
+/// NSAccessibility answer through it (see `rf_access::Native`).
+pub fn native_window(window: &pf::Window) -> rf_access::Native {
+    match window.raw_handle() {
+        pf::RawHandle::Win32 { hwnd, .. } => rf_access::Native::Win32 { hwnd: hwnd as usize },
+        pf::RawHandle::AppKit { ns_view, ns_window } => rf_access::Native::AppKit { view: ns_view as usize, window: ns_window as usize },
+        pf::RawHandle::Web => rf_access::Native::Web,
+        _ => rf_access::Native::None,
     }
 }
 

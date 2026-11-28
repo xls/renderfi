@@ -3,7 +3,7 @@ name = "rf-access"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Screen reader bridges for renderfi's accessibility tree: AT-SPI2 on Linux, others later"
+description = "Screen reader bridges for renderfi's accessibility tree: AT-SPI2 (Linux), UI Automation (Windows), NSAccessibility (macOS), a DOM copy (web)"
 
 [features]
 default = ["bridge"]
@@ -17,6 +17,9 @@ rf-util = { path = "../rf-util" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rf-dbus = { path = "../rf-dbus" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rf-objc = { path = "../rf-objc" }
 
 [dev-dependencies]
 # The tests use renderfi with its default features (fonts).

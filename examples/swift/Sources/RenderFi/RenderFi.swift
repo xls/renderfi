@@ -621,6 +621,7 @@ public struct FeatureFlags: OptionSet {
     public static let psd = FeatureFlags(rawValue: 4194304)
     public static let hdr = FeatureFlags(rawValue: 8388608)
     public static let dds = FeatureFlags(rawValue: 16777216)
+    public static let cpuRenderer = FeatureFlags(rawValue: 33554432)
 }
 
 /// Which renderer the windows of an app use.
@@ -629,7 +630,7 @@ public enum RendererPreference: Int32 {
     case auto = 0
     /// The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr).
     case gpu = 1
-    /// The CPU renderer (fatmap): the same pixels everywhere, no GPU needed.
+    /// The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. rfCreateApp returns RF_ERROR_FEATURE_NOT_PRESENT when the library has no CPU renderer (RF_FEATURE_CPU_RENDERER_BIT).
     case cpu = 2
     /// The C value, for the C functions.
     public var c: RfRendererPreference { RfRendererPreference(rawValue: .init(truncatingIfNeeded: rawValue)) }
@@ -2617,7 +2618,7 @@ public final class Context {
         return res__
     }
 
-    /// Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Call it again when anything in the scene changes.
+    /// Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes.
     @discardableResult public func setTargetScene(_ name: String, _ pScene: RfScene3d, _ pDraws: [RfDraw3d]) throws -> Int32 {
         let name_ = Array(name.utf8CString)
         var pScene_ = pScene

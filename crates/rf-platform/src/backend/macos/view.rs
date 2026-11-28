@@ -659,6 +659,59 @@ extern "C" fn answer_yes_to(_this: Id, _cmd: Sel, _arg: Id) -> Bool {
 }
 
 // ---------------------------------------------------------------------
+// Screen readers (NSAccessibility)
+// ---------------------------------------------------------------------
+//
+// The view itself is not an accessibility element. A screen reader bridge
+// (rf-access) hangs the root element of the window's accessibility tree
+// on the view with `rf_objc::set_accessibility_root` (an associated
+// object), so rf-access needs no dependency on this crate. The view's child is then that root, and hit tests and the focus
+// go to it. Without a root the view answers as a plain NSView.
+
+/// The root element rf-access hung on the view, or nil.
+fn access_root(this: Id) -> Id {
+    // SAFETY: a live view.
+    unsafe { rf_objc::accessibility_root(this) }
+}
+
+extern "C" fn access_children(this: Id, _cmd: Sel) -> Id {
+    let root = access_root(this);
+    // SAFETY: a live view, and a live root (the view retains it).
+    unsafe {
+        if root.is_null() {
+            return rf_objc::msg_super![Id; this, class!("NSView"), "accessibilityChildren"];
+        }
+        rf_objc::ns_array(&[root])
+    }
+}
+
+extern "C" fn access_hit_test(this: Id, _cmd: Sel, point: NSPoint) -> Id {
+    let root = access_root(this);
+    // SAFETY: as in `access_children`.
+    unsafe {
+        if root.is_null() {
+            return rf_objc::msg_super![Id; this, class!("NSView"), "accessibilityHitTest:", point];
+        }
+        msg![Id; root, "accessibilityHitTest:", point]
+    }
+}
+
+extern "C" fn access_focused(this: Id, _cmd: Sel) -> Id {
+    let root = access_root(this);
+    // SAFETY: as in `access_children`.
+    unsafe {
+        if root.is_null() {
+            return rf_objc::msg_super![Id; this, class!("NSView"), "accessibilityFocusedUIElement"];
+        }
+        msg![Id; root, "accessibilityFocusedUIElement"]
+    }
+}
+
+extern "C" fn answer_no(_this: Id, _cmd: Sel) -> Bool {
+    NO
+}
+
+// ---------------------------------------------------------------------
 // NSDraggingDestination (drops from other apps)
 // ---------------------------------------------------------------------
 
@@ -857,6 +910,12 @@ fn build_class() -> Class {
         // the target of the view's CADisplayLink (the frame clock)
         b.add_method(sel!("rfDisplayFrame:"), imp!(display_frame: WithId), &[VOID, ID]);
         b.add_method(sel!("viewDidChangeEffectiveAppearance"), imp!(view_changed_appearance: Plain), &[VOID]);
+
+        // screen readers: the root element rf-access hangs on the view
+        b.add_method(sel!("isAccessibilityElement"), imp!(answer_no: Flag), &[BOOL]);
+        b.add_method(sel!("accessibilityChildren"), imp!(access_children: extern "C" fn(Id, Sel) -> Id), &[ID]);
+        b.add_method(sel!("accessibilityHitTest:"), imp!(access_hit_test: extern "C" fn(Id, Sel, NSPoint) -> Id), &[ID, NSPOINT]);
+        b.add_method(sel!("accessibilityFocusedUIElement"), imp!(access_focused: extern "C" fn(Id, Sel) -> Id), &[ID]);
 
         // mouse
         for name in [sel!("mouseDown:"), sel!("mouseUp:"), sel!("rightMouseDown:"), sel!("rightMouseUp:"), sel!("otherMouseDown:"), sel!("otherMouseUp:")] {
