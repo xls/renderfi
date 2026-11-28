@@ -122,6 +122,26 @@ impl Item {
     pub fn is_cell(&self) -> bool {
         matches!(self.role.as_str(), "cell" | "gridcell" | "columnheader" | "rowheader")
     }
+
+    /// A live region: what shows in it is read out when it changes, as in
+    /// ARIA. `status` and `log` (a toast, a progress line) wait until the
+    /// screen reader is quiet; `alert` speaks at once.
+    pub fn live(&self) -> Option<Live> {
+        match self.role.as_str() {
+            "status" | "log" => Some(Live::Polite),
+            "alert" => Some(Live::Assertive),
+            _ => None,
+        }
+    }
+}
+
+/// How a live region is read out (see [`Item::live`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Live {
+    /// After what the screen reader says now.
+    Polite,
+    /// At once, cutting in.
+    Assertive,
 }
 
 /// A number value with its range.
@@ -429,6 +449,33 @@ impl Snapshot {
     pub fn table_of(&self, id: AccessId) -> Option<&Item> {
         self.ancestor(id, Item::is_table)
     }
+
+    /// A snapshot made of `items` (in tree order, the root first), for
+    /// tests of the backends.
+    #[cfg(test)]
+    pub(crate) fn from_items(items: Vec<Item>, focus: Option<AccessId>, caret: Option<Caret>) -> Snapshot {
+        let index = items.iter().enumerate().map(|(i, it)| (it.id, i)).collect();
+        Snapshot { items, index, focus, caret }
+    }
+
+    /// What a live region says: its name, else the names and values of
+    /// what is inside it, in tree order, joined by spaces. Buttons and
+    /// other things to press (a toast's close button) are not read.
+    pub fn live_text(&self, id: AccessId) -> String {
+        let Some(item) = self.get(id) else { return String::new() };
+        if !item.name.is_empty() {
+            return item.name.clone();
+        }
+        let mut parts: Vec<&str> = Vec::new();
+        for i in self.walk(id, |i| !i.actions.is_empty()).into_iter().filter(|i| i.actions.is_empty()) {
+            for t in [Some(i.name.as_str()), i.value.as_deref()].into_iter().flatten() {
+                if !t.trim().is_empty() {
+                    parts.push(t.trim());
+                }
+            }
+        }
+        parts.join(" ")
+    }
 }
 
 /// The relation `r` as seen from the node that has it.
@@ -521,6 +568,9 @@ pub enum Change {
     Caret(AccessId),
     /// The selected text of a field changed.
     TextSelection(AccessId),
+    /// A live region ([`Item::live`]) shows new text, or appeared with
+    /// text: say `text`.
+    Announce { id: AccessId, text: String, live: Live },
 }
 
 /// What changed from `old` to `new`, in an order that can be announced:
@@ -533,7 +583,17 @@ pub fn diff(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
         out.push(Change::Children { parent: None, removed: a.map(|a| (0, a)).into_iter().collect(), added: b.map(|b| (0, b)).into_iter().collect() });
     }
     let mut selection_parents = Vec::new();
+    let mut announce = Vec::new();
     for n in &new.items {
+        // a live region (not one inside another: that one says it all)
+        if let Some(live) = n.live()
+            && new.ancestor(n.id, |a| a.live().is_some()).is_none()
+        {
+            let text = new.live_text(n.id);
+            if !text.is_empty() && old.get(n.id).is_none_or(|_| old.live_text(n.id) != text) {
+                announce.push(Change::Announce { id: n.id, text, live });
+            }
+        }
         let Some(o) = old.get(n.id) else { continue };
         if o.children != n.children {
             out.push(children_change(n.id, &o.children, &n.children));
@@ -577,6 +637,7 @@ pub fn diff(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
             out.push(Change::TextSelection(c.node));
         }
     }
+    out.extend(announce);
     out
 }
 

@@ -194,8 +194,22 @@ fn packed_deltas(d: &[u8], o: &mut usize, count: usize) -> Option<Vec<f32>> {
 /// The moves of the `points.len()` points of glyph `gid` at `coords`, added
 /// to `out` (one (dx, dy) per point). `points` are the default places, and
 /// `ends` the last point of each contour (for interpolation; empty for a
-/// composite glyph, whose "points" are its components).
+/// composite glyph, whose "points" are its components). `None`: the data
+/// is damaged, and `out` is left as it was (the default outline).
 pub(crate) fn glyph_deltas(gvar: &[u8], gid: u16, coords: &[f32], points: &[(f32, f32)], ends: &[usize], out: &mut [(f32, f32)]) -> Option<()> {
+    let mut moves = vec![(0.0f32, 0.0f32); out.len()];
+    deltas_of(gvar, gid, coords, points, ends, &mut moves)?;
+    if moves.iter().any(|d| !d.0.is_finite() || !d.1.is_finite()) {
+        return None;
+    }
+    for (o, d) in out.iter_mut().zip(&moves) {
+        o.0 += d.0;
+        o.1 += d.1;
+    }
+    Some(())
+}
+
+fn deltas_of(gvar: &[u8], gid: u16, coords: &[f32], points: &[(f32, f32)], ends: &[usize], out: &mut [(f32, f32)]) -> Option<()> {
     let axis_count = u16_at(gvar, 4)? as usize;
     let shared_count = u16_at(gvar, 6)? as usize;
     let shared_off = u32_at(gvar, 8)? as usize;

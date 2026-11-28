@@ -98,6 +98,12 @@ export async function instantiate(wasm, host) {
     rf_web_fullscreen: (on) => host.fullscreen(on !== 0),
     rf_web_focus_canvas: () => host.focus(),
 
+    // the screen reader's copy of the tree (crates/rf-access/src/backend/web.rs);
+    // a host without `access` (a test) has none
+    rf_access_ready: (active) => host.access?.ready(active !== 0),
+    rf_access_apply: (ptr, len) => host.access?.apply(text(ptr, len)),
+    rf_access_timer: (ms) => (host.accessTimer ?? accessTimer)(ms, () => exports.rf_access_refresh()),
+
     // fetch (crates/rf-http/src/web.rs)
     rf_http_fetch: (id, ptr, len) => {
       const url = text(ptr, len);
@@ -192,6 +198,13 @@ export async function instantiate(wasm, host) {
   };
 }
 
+/** One timer of the page: a new call replaces the last one. */
+let accessTimerId = 0;
+function accessTimer(ms, f) {
+  clearTimeout(accessTimerId);
+  accessTimerId = setTimeout(f, ms);
+}
+
 /** Modifier keys as the bits of `rf_web_pointer` and `rf_web_key`. */
 function modifiers(e, mac) {
   // On a Mac the Command key does what Ctrl does elsewhere (copy, paste,
@@ -206,7 +219,7 @@ function modifiers(e, mac) {
  * keyboard, and the browser's own functions. `connect(runtime)` adds the
  * DOM event listeners once the program exists.
  */
-export function domHost(canvas, gpu) {
+export function domHost(canvas, gpu, options = {}) {
   const mac = /Mac|iPhone|iPad/.test(navigator.platform ?? "");
   // The keyboard focus is on a hidden text field: only a text field gets
   // `input` and composition events (typed text, IME, phone keyboards).
@@ -219,6 +232,8 @@ export function domHost(canvas, gpu) {
   field.inputMode = "none";
   field.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none;resize:none;font-size:16px";
   document.body.appendChild(field);
+  // the screen reader's copy of the tree (see `screenReader`)
+  const access = options.accessibility === "off" ? null : screenReader(canvas, field, options);
 
   const channel = new MessageChannel();
   let woken = null;
@@ -236,6 +251,7 @@ export function domHost(canvas, gpu) {
   const host = {
     gpu,
     field,
+    access,
     now: () => performance.now(),
     log: (level, s) => [console.log, console.warn, console.error][level]?.(s),
     requestFrame(f) {
@@ -303,9 +319,11 @@ export function domHost(canvas, gpu) {
       const size = () => {
         const r = canvas.getBoundingClientRect();
         x.rf_web_resize(r.width, r.height, window.devicePixelRatio || 1);
+        access?.place();
       };
       size();
       new ResizeObserver(size).observe(canvas);
+      if (access) window.addEventListener("scroll", () => access.place(), { passive: true, capture: true });
       // the scale changes when the window moves to another screen or the page is zoomed
       const watchScale = () => {
         matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener("change", () => (size(), watchScale()), { once: true });
@@ -352,32 +370,48 @@ export function domHost(canvas, gpu) {
         pasteKey = false;
         if (handled) e.preventDefault();
       };
-      field.addEventListener("keydown", key(true));
-      field.addEventListener("keyup", key(false));
+      // typed text and the IME, from the hidden field or a text field of
+      // the screen reader's copy
       let composed = false;
-      field.addEventListener("input", (e) => {
+      /** Sends typed text; true while the IME composes (the field keeps its text). */
+      const typed = (e) => {
         const composing = e.isComposing || e.inputType === "insertCompositionText" || e.inputType === "insertFromComposition";
         if (!composing && !composed && e.inputType === "insertText" && e.data) x.rf_web_text(...runtime.giveText(e.data));
-        if (!composing) field.value = "";
-      });
-      field.addEventListener("compositionupdate", (e) => x.rf_web_composition(0, ...runtime.giveText(e.data)));
-      field.addEventListener("compositionend", (e) => {
+        return composing;
+      };
+      const composition = (e) => x.rf_web_composition(0, ...runtime.giveText(e.data));
+      const compositionEnd = (e) => {
         x.rf_web_composition(1, ...runtime.giveText(e.data));
-        field.value = "";
         // some browsers send the composed text once more as an `input` event
         composed = true;
         setTimeout(() => (composed = false), 0);
-      });
-      field.addEventListener("paste", (e) => {
+      };
+      const paste = (e) => {
         e.preventDefault();
         const read = reads.shift();
         if (read) {
           clearTimeout(read.timer);
           read.answer(e.clipboardData?.getData("text/plain") ?? null);
         }
+      };
+      field.addEventListener("keydown", key(true));
+      field.addEventListener("keyup", key(false));
+      field.addEventListener("input", (e) => {
+        if (!typed(e)) field.value = "";
       });
+      field.addEventListener("compositionupdate", composition);
+      field.addEventListener("compositionend", (e) => {
+        compositionEnd(e);
+        field.value = "";
+      });
+      field.addEventListener("paste", paste);
+      // the app has the keyboard while the field or the copy has the focus
+      const ours = (el) => el === field || (access?.layer.contains(el) ?? false);
       field.addEventListener("focus", () => x.rf_web_focus(1));
-      field.addEventListener("blur", () => x.rf_web_focus(0));
+      field.addEventListener("blur", (e) => {
+        if (!ours(e.relatedTarget)) x.rf_web_focus(0);
+      });
+      access?.connect(runtime, { key, typed, composition, compositionEnd, paste, ours, focus: (on) => x.rf_web_focus(on ? 1 : 0) });
 
       // drags from other programs: text, or files as blob: URLs
       const files = (e) => (Array.from(e.dataTransfer?.types ?? []).includes("Files") ? 1 : 0);
@@ -406,6 +440,316 @@ export function domHost(canvas, gpu) {
     },
   };
   return host;
+}
+
+/**
+ * Screen reader support: a copy of the app's accessibility tree in the
+ * page, which the browser gives to the screen reader. The program sends
+ * edits of the copy (crates/rf-access/src/backend/web_map.rs says what
+ * they are) and gets the screen reader's clicks, focus moves and new
+ * values back as event lines.
+ *
+ * - It costs nothing until it is turned on. By default
+ *   (`accessibility: "auto"`) the layer has one hidden button, "Turn on
+ *   screen reader support", which a screen reader finds first; pressing it
+ *   turns the copy on. `"on"` turns it on at the start, `"off"` never.
+ * - The layer lies over the canvas with the same box. It is not drawn
+ *   (opacity 0) and takes no pointer events, but it is not `display:none`
+ *   or `visibility:hidden`, so screen readers read it and their focus box
+ *   is where the app draws the node.
+ * - The focus follows the app: when the app's focus moves, the element of
+ *   the node gets the DOM focus, if the app had the keyboard (the hidden
+ *   text field or the layer had the focus).
+ * - The keyboard keeps working: keys on the layer go to the same handler
+ *   as keys on the hidden field. A text field of the app is a real
+ *   `<input>` or `<textarea>` in the copy; typed text and the IME go to the
+ *   app as from the hidden field, and the field then shows the app's own
+ *   text and caret again (the app decides what a key does).
+ * - Two hidden live regions (polite and assertive) say what the app's
+ *   live regions (`status`, `alert`) show.
+ *
+ * `keyboard` (from `domHost`) has the handlers of the hidden field.
+ */
+export function screenReader(canvas, field, options = {}) {
+  const doc = canvas.ownerDocument;
+  const mode = options.accessibility ?? "auto";
+  const hidden = "position:absolute;left:0;top:0;width:1px;height:1px;margin:0;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap";
+  const layer = doc.createElement("div");
+  layer.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;margin:0;padding:0;opacity:0;pointer-events:none";
+  const root = doc.createElement("div");
+  root.style.cssText = "position:absolute;left:0;top:0;width:0;height:0";
+  layer.appendChild(root);
+  if (canvas.parentNode) canvas.after(layer);
+  else doc.body.appendChild(layer);
+
+  let runtime = null;
+  let keyboard = null;
+  let ready = false;
+  let wanted = mode === "on";
+  let on = false;
+  let button = null;
+  const regions = {};
+  const els = new Map();
+  let applying = false;
+  let appFocus = null;
+
+  const send = (line) => runtime.exports.rf_access_event(...runtime.giveText(line));
+  /** The element of the copy at or above `target`. */
+  const mirrorOf = (target) => {
+    for (let el = target; el && el !== layer; el = el.parentNode) if (el.id && els.get(el.id) === el) return el;
+    return null;
+  };
+  const isField = (el) => el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type !== "range");
+  // offsets: the program counts characters, the DOM UTF-16 units
+  const units = (s, chars) => {
+    let i = 0;
+    for (const c of s) {
+      if (chars-- <= 0) break;
+      i += c.length;
+    }
+    return i;
+  };
+  const chars = (s, units) => Array.from(s.slice(0, units)).length;
+  const select = (el) => {
+    if (el.rfSel && doc.activeElement === el) el.setSelectionRange(units(el.value, el.rfSel[0]), units(el.value, el.rfSel[1]));
+  };
+  /** A field shows the app's text and caret again (after typing, which the app may refuse). */
+  const sync = (el) => {
+    if (el.rfComposing) return;
+    if (el.value !== (el.rfValue ?? "")) el.value = el.rfValue ?? "";
+    select(el);
+  };
+
+  const turnOn = () => {
+    if (on || !runtime) return;
+    on = true;
+    button?.remove();
+    button = null;
+    for (const live of ["polite", "assertive"]) {
+      const region = doc.createElement("div");
+      region.setAttribute("aria-live", live);
+      region.style.cssText = hidden;
+      layer.appendChild(region);
+      regions[live] = region;
+    }
+    runtime.exports.rf_access_enable();
+  };
+
+  const setAttrs = (el, attrs) => {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "value" && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+        el.rfValue = v ?? "";
+        if (!el.rfComposing && el.value !== el.rfValue) el.value = el.rfValue;
+      } else if (v == null) el.removeAttribute(k);
+      else el.setAttribute(k, v);
+    }
+  };
+  const place = (el, [x, y, w, h]) => {
+    const s = el.style;
+    s.left = `${x}px`;
+    s.top = `${y}px`;
+    s.width = `${w}px`;
+    s.height = `${h}px`;
+  };
+  const setText = (el, text) => {
+    if (!el.rfText) el.rfText = el.insertBefore(doc.createTextNode(""), el.firstChild);
+    el.rfText.data = text;
+  };
+  const insert = (el, parent, index) => {
+    const p = parent == null ? root : els.get(parent);
+    p.insertBefore(el, p.children[index] ?? null);
+  };
+  const make = (tag) => {
+    const el = doc.createElement(tag === "range" ? "input" : tag);
+    if (tag === "range") el.type = "range";
+    if (tag === "input") el.type = "text";
+    el.style.cssText = "position:absolute;margin:0;padding:0;border:0;box-sizing:border-box";
+    return el;
+  };
+  const focus = (id) => {
+    appFocus = id;
+    const active = doc.activeElement;
+    // only when the app has the keyboard: the page's other parts keep theirs
+    if (active !== field && !layer.contains(active)) return;
+    const el = id == null ? null : els.get(id);
+    if (el) {
+      if (active !== el) el.focus({ preventScroll: true });
+      select(el);
+    } else if (active !== field) {
+      field.focus({ preventScroll: true });
+    }
+  };
+  const say = (live, text) => {
+    const region = regions[live];
+    // the same text again: a change the screen reader hears
+    region.textContent = region.textContent === text ? `${text} ` : text;
+  };
+  const run = (op) => {
+    const el = typeof op[1] === "string" && op[0] !== "s" ? els.get(op[1]) : null;
+    switch (op[0]) {
+      case "n": {
+        const [, id, parent, index, tag, attrs, rect, text] = op;
+        const made = make(tag);
+        made.id = id;
+        els.set(id, made);
+        setAttrs(made, attrs);
+        place(made, rect);
+        if (text != null) setText(made, text);
+        insert(made, parent, index);
+        break;
+      }
+      case "a":
+        setAttrs(el, op[2]);
+        break;
+      case "t":
+        setText(el, op[2]);
+        break;
+      case "b":
+        place(el, op[2]);
+        break;
+      case "m":
+        insert(el, op[2], op[3]);
+        break;
+      case "d":
+        el.remove();
+        break;
+      case "r":
+        el.remove();
+        els.delete(op[1]);
+        break;
+      case "c":
+        el.rfSel = [op[2], op[3]];
+        select(el);
+        break;
+      case "f":
+        focus(op[1]);
+        break;
+      case "s":
+        say(op[1], op[2]);
+        break;
+      case "z":
+        root.replaceChildren();
+        els.clear();
+        break;
+    }
+  };
+
+  return {
+    layer,
+    /** The elements of the copy by id (for tests). */
+    elements: els,
+    /** True once the copy is turned on. */
+    get on() {
+      return on;
+    },
+    /** Put the layer over the canvas (the page calls it when the canvas moves or changes size). */
+    place() {
+      const r = canvas.getBoundingClientRect();
+      const s = layer.style;
+      s.left = `${r.left}px`;
+      s.top = `${r.top}px`;
+      s.width = `${r.width}px`;
+      s.height = `${r.height}px`;
+    },
+    /** Turn it on, as the button does. */
+    enable() {
+      wanted = true;
+      if (ready) turnOn();
+    },
+    /** The program has a bridge (`active`: it is on already). */
+    ready(active) {
+      ready = true;
+      if (active || wanted) {
+        turnOn();
+      } else if (mode === "auto" && !button) {
+        button = doc.createElement("button");
+        button.textContent = options.accessibilityLabel ?? "Turn on screen reader support";
+        button.style.cssText = hidden;
+        button.addEventListener("click", () => {
+          // the keyboard goes to the app; then the focus follows it into the copy
+          if (doc.activeElement === button) field.focus({ preventScroll: true });
+          wanted = true;
+          turnOn();
+        });
+        layer.insertBefore(button, layer.firstChild);
+      }
+    },
+    /** Apply the program's edits (a JSON array). */
+    apply(json) {
+      applying = true;
+      try {
+        for (const op of JSON.parse(json)) run(op);
+      } finally {
+        applying = false;
+      }
+    },
+    /** Send the layer's events to the program. */
+    connect(rt, kb) {
+      runtime = rt;
+      keyboard = kb;
+      const down = kb?.key(true);
+      const up = kb?.key(false);
+      layer.addEventListener("click", (e) => {
+        const el = mirrorOf(e.target);
+        if (el && !applying && el.type !== "range") send(`click ${el.id}`);
+      });
+      layer.addEventListener("focusin", (e) => {
+        if (applying) return;
+        kb?.focus(true);
+        const el = mirrorOf(e.target);
+        if (el && el.id !== appFocus) send(`focus ${el.id}`);
+      });
+      layer.addEventListener("focusout", (e) => {
+        if (!applying && kb && !kb.ours(e.relatedTarget)) kb.focus(false);
+      });
+      layer.addEventListener("keydown", (e) => e.target !== button && down?.(e));
+      layer.addEventListener("keyup", (e) => e.target !== button && up?.(e));
+      layer.addEventListener("input", (e) => {
+        const el = mirrorOf(e.target);
+        if (!el || applying) return;
+        if (el.type === "range") {
+          // without a step the app steps itself, as for the arrow keys
+          if (el.getAttribute("step") === "any") {
+            const up = Number(el.value) > Number(el.rfValue);
+            el.value = el.rfValue;
+            send(`step ${el.id} ${up ? "up" : "down"}`);
+          } else {
+            send(`value ${el.id} ${el.value}`);
+          }
+        } else if (isField(el)) {
+          const typing = e.inputType === "insertText" || e.inputType === "insertCompositionText" || e.inputType === "insertFromComposition" || e.isComposing;
+          // typed text goes as from the hidden field; another change (a
+          // screen reader's or the phone's own) sets the whole text
+          if (typing) kb?.typed(e);
+          else send(`text ${el.id} ${el.value}`);
+          sync(el);
+        }
+      });
+      layer.addEventListener("compositionupdate", (e) => {
+        const el = mirrorOf(e.target);
+        if (el) el.rfComposing = true;
+        kb?.composition(e);
+      });
+      layer.addEventListener("compositionend", (e) => {
+        kb?.compositionEnd(e);
+        const el = mirrorOf(e.target);
+        if (el) {
+          el.rfComposing = false;
+          sync(el);
+        }
+      });
+      layer.addEventListener("paste", (e) => kb?.paste(e));
+      // the screen reader moved the caret of a field
+      doc.addEventListener("selectionchange", () => {
+        const el = doc.activeElement;
+        if (applying || !el || !isField(el) || els.get(el.id) !== el || el.rfComposing) return;
+        const sel = [chars(el.value, el.selectionStart), chars(el.value, el.selectionEnd)];
+        if (el.rfSel && el.rfSel[0] === sel[0] && el.rfSel[1] === sel[1]) return;
+        el.rfSel = sel;
+        send(`select ${el.id} ${sel[0]} ${sel[1]}`);
+      });
+    },
+  };
 }
 
 /** Write a message into the canvas (for a page that cannot run the app). */
@@ -498,6 +842,8 @@ export async function canvasGpu(canvas) {
  * `Response`, or bytes). `options.canvas`: a canvas element or the id of
  * one; without it a canvas that fills the page is made. `options.imports`:
  * functions for the app's own `extern "C"` imports.
+ * `options.accessibility`: screen reader support, `"auto"` (the default:
+ * a hidden button turns it on), `"on"` or `"off"` (see `screenReader`).
  *
  * Returns the runtime (see `instantiate`), or `null` when the browser has
  * no WebGPU: then the canvas shows a message.
@@ -515,7 +861,7 @@ export async function start(options) {
     console.error(`renderfi: ${gpu.problem}`);
     return null;
   }
-  const host = domHost(canvas, gpu);
+  const host = domHost(canvas, gpu, options);
   host.imports = options.imports;
   const runtime = await instantiate(options.wasm, host);
   host.connect(runtime);
