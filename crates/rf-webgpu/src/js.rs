@@ -42,6 +42,15 @@ unsafe extern "C" {
     fn rf_gpu_copy(from: u32, to: u32, x: u32, y: u32, width: u32, height: u32, to_x: u32, to_y: u32);
     /// Give the commands since the last submit to the GPU.
     fn rf_gpu_submit();
+    /// Copy `width x height` texels at (`x`, `y`) of a texture into a
+    /// buffer, rows `bytes_per_row` apart. Not inside a render pass.
+    fn rf_gpu_copy_to_buffer(texture: u32, x: u32, y: u32, width: u32, height: u32, buffer: u32, bytes_per_row: u32);
+    /// Map a buffer to read it (after the submit of the copies into it).
+    fn rf_gpu_map_read(buffer: u32);
+    /// 1 when the buffer is mapped and can be read.
+    fn rf_gpu_mapped(buffer: u32) -> u32;
+    /// Copy the first `len` bytes of a mapped buffer to `data` and unmap it.
+    fn rf_gpu_read_mapped(buffer: u32, data: *mut u8, len: usize);
 }
 
 /// For [`set_bind_group`]: the group has no dynamic offset.
@@ -58,6 +67,7 @@ pub const KIND_TEXTURE_VIEW: u32 = 7;
 pub const KIND_BUFFER: u32 = 8;
 
 // `GPUBufferUsage`, `GPUTextureUsage` and `GPUShaderStage` flags.
+pub const BUFFER_MAP_READ: u32 = 1;
 pub const BUFFER_COPY_DST: u32 = 8;
 pub const BUFFER_VERTEX: u32 = 32;
 pub const BUFFER_UNIFORM: u32 = 64;
@@ -171,4 +181,19 @@ pub fn copy(from: u32, to: u32, rect: [u32; 4], at: [u32; 2]) {
 }
 pub fn submit() {
     unsafe { rf_gpu_submit() }
+}
+/// Copy the texels `rect` (x, y, width, height) of `texture` into `buffer`,
+/// rows `bytes_per_row` apart.
+pub fn copy_to_buffer(texture: u32, rect: [u32; 4], buffer: u32, bytes_per_row: usize) {
+    unsafe { rf_gpu_copy_to_buffer(texture, rect[0], rect[1], rect[2], rect[3], buffer, bytes_per_row as u32) }
+}
+pub fn map_read(buffer: u32) {
+    unsafe { rf_gpu_map_read(buffer) }
+}
+pub fn mapped(buffer: u32) -> bool {
+    unsafe { rf_gpu_mapped(buffer) != 0 }
+}
+/// Fill `data` from the start of a mapped buffer, and unmap it.
+pub fn read_mapped(buffer: u32, data: &mut [u8]) {
+    unsafe { rf_gpu_read_mapped(buffer, data.as_mut_ptr(), data.len()) }
 }

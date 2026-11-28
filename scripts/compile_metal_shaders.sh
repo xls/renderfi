@@ -1,7 +1,8 @@
 #!/bin/sh
 # Compile the Metal shaders (shaders/msl/*.metal) to .metallib files.
 # Run this on a Mac with Xcode (or its command line tools) after changing a
-# file in shaders/msl/.
+# file in shaders/msl/. (ui.metal is made from the GLSL UI shaders by
+# `cargo run -p rf-shadergen`.)
 #
 # This step is optional. Without the .metallib files rf-metal compiles the
 # MSL sources when the renderer starts. With all five files present the next

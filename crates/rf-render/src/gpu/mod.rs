@@ -130,7 +130,9 @@
 mod atlas;
 mod backend;
 mod boxes;
+mod device;
 mod layers;
+mod renderer;
 mod space3d;
 mod sprites;
 mod target;
@@ -151,6 +153,8 @@ pub use layers::{
     MAX_LAYER_TEXTURES, Step,
 };
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixels, TargetRenderer};
+pub use device::{CopySource, Device, PassTarget, PresentHook};
+pub use renderer::GpuRenderer;
 
 use crate::cpu::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, IDENTITY, Paint, Rect, Surface, Transform, invert, is_axis_aligned, map_point, mul};
@@ -1183,6 +1187,8 @@ pub trait Renderer {
 mod box_tests;
 #[cfg(test)]
 mod layer_tests;
+#[cfg(test)]
+mod renderer_tests;
 #[cfg(test)]
 mod space3d_tests;
 #[cfg(test)]
