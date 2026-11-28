@@ -12,13 +12,146 @@ pub struct Spec {
 #[derive(Debug, Clone)]
 pub enum Item {
     Typedef { name: String, ty: CType, doc: String },
-    Handle { name: String, dispatchable: bool, doc: String },
+    Handle(Handle),
     Enum(Enum),
     Struct(Struct),
     Fn(Func),
     /// A function pointer type the app implements (same shape as a function; no thread).
     Callback(Func),
     Type(NodeType),
+}
+
+/// Who frees a handle (the `own=` mark of a `handle` line).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Own {
+    /// `own=caller destroy=<fn>`: the function that makes it gives it to the
+    /// caller, who frees it with the destroy function.
+    Caller,
+    /// `own=callback`: lent to a callback, valid only until it returns.
+    Callback,
+    /// `own=weak`: a generational id that the library frees; a stale one
+    /// gives an error, never a crash, so it may be kept anywhere.
+    Weak,
+}
+
+impl Own {
+    pub fn name(self) -> &'static str {
+        match self {
+            Own::Caller => "caller",
+            Own::Callback => "callback",
+            Own::Weak => "weak",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Handle {
+    pub name: String,
+    pub dispatchable: bool,
+    pub own: Own,
+    /// For `own=caller`: the function that frees it.
+    pub destroy: Option<String>,
+    pub doc: String,
+}
+
+/// How long memory or a handle that a function gives back stays valid
+/// (the `life=` mark of an out parameter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Life {
+    /// Until the next call of the same function (or the next event taken).
+    Next,
+    /// Until the callback that is running returns.
+    Callback,
+    /// Until the thing it describes changes (the node, the tree, an update).
+    Change,
+    /// As long as the context.
+    Context,
+    /// As long as the process.
+    Static,
+    /// Someone else owns it and frees it: it is lent, not given.
+    Borrowed,
+}
+
+impl Life {
+    pub const ALL: &'static [(&'static str, Life)] = &[
+        ("next", Life::Next),
+        ("callback", Life::Callback),
+        ("change", Life::Change),
+        ("context", Life::Context),
+        ("static", Life::Static),
+        ("borrowed", Life::Borrowed),
+    ];
+    pub fn name(self) -> &'static str {
+        Life::ALL.iter().find(|(_, l)| *l == self).map_or("", |(n, _)| *n)
+    }
+}
+
+/// Where the answer of an `async=` function arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    /// As an RfAppEvent (rfNextAppEvent).
+    AppEvent,
+    /// As an RfAction (rfNextAction).
+    Action,
+}
+
+impl Channel {
+    pub fn name(self) -> &'static str {
+        match self {
+            Channel::AppEvent => "app-event",
+            Channel::Action => "action",
+        }
+    }
+    /// The function that takes the next event of the channel.
+    pub fn take_fn(self) -> &'static str {
+        match self {
+            Channel::AppEvent => "rfNextAppEvent",
+            Channel::Action => "rfNextAction",
+        }
+    }
+    /// The struct the answer comes in, its field that says the kind, and
+    /// the enum of that field.
+    pub fn event_struct(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Channel::AppEvent => ("RfAppEvent", "type", "RfAppEventType"),
+            Channel::Action => ("RfAction", "event", "RfActionEvent"),
+        }
+    }
+}
+
+/// The `async=` mark: the function starts something whose answer comes later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Async {
+    pub channel: Channel,
+    /// The event value of the answer (None: only a failure is ever told).
+    pub done: Option<String>,
+    /// The event value of a failure, if there is one.
+    pub fail: Option<String>,
+    /// The parameter whose value names the answer (`pRequest`, `window`, `name`).
+    pub key_param: String,
+    /// The field of the event struct that holds that value.
+    pub key_field: String,
+}
+
+/// May a callback call the library (the `reenter=` mark)?
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reenter {
+    /// Any function of its thread.
+    All,
+    /// Only some (its doc says which; the others return RF_ERROR_BUSY).
+    Limited,
+    /// None at all.
+    None,
+}
+
+impl Reenter {
+    pub fn name(self) -> &'static str {
+        match self {
+            Reenter::All => "all",
+            Reenter::Limited => "limited",
+            Reenter::None => "none",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +181,9 @@ pub struct Field {
     pub array: Option<u32>,
     /// For pointer fields: the field holding the element count.
     pub len: Option<String>,
+    /// `nullable`: NULL has a meaning of its own (none, the default),
+    /// other than an empty value.
+    pub nullable: bool,
     pub doc: String,
 }
 
@@ -65,6 +201,12 @@ pub struct Param {
     pub name: String,
     pub len: Option<String>,
     pub optional: bool,
+    /// `nullable` (out): the value given back may be NULL or the null handle.
+    pub nullable: bool,
+    /// `life=` (out): how long what is given back stays valid.
+    pub life: Option<Life>,
+    /// `destroy=<fn>` (out): the caller owns what is given back and frees it with fn.
+    pub destroy: Option<String>,
     pub doc: String,
 }
 
@@ -81,6 +223,14 @@ pub struct Func {
     /// Without it the library still exports the function, and it returns
     /// RF_ERROR_FEATURE_NOT_PRESENT (rf-gen writes that stub).
     pub feature: Option<String>,
+    /// `empty`: the function may return RF_EMPTY (nothing to give back).
+    pub empty: bool,
+    /// `nullable` / `nonnull` after a pointer-like return type.
+    pub ret_nullable: Option<bool>,
+    /// `async=...`: the answer comes later as an event.
+    pub asyncop: Option<Async>,
+    /// Callbacks only (`reenter=`): may it call the library.
+    pub reenter: Option<Reenter>,
     pub doc: String,
     pub params: Vec<Param>,
 }
@@ -262,13 +412,19 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                 }
                 Item::Struct(s) => {
                     let doc = take_doc(&mut t, 2);
-                    let mut len = None;
-                    if let Some(l) = t.last().and_then(|x| x.strip_prefix("len=")) {
-                        len = Some(l.to_string());
+                    let (mut len, mut nullable) = (None, false);
+                    while let Some(last) = t.last() {
+                        if let Some(l) = last.strip_prefix("len=") {
+                            len = Some(l.to_string());
+                        } else if last == "nullable" {
+                            nullable = true;
+                        } else {
+                            break;
+                        }
                         t.pop();
                     }
                     let (ty, name, array) = split_type_name(&t).map_err(err)?;
-                    s.fields.push(Field { ty, name, array, len, doc });
+                    s.fields.push(Field { ty, name, array, len, nullable, doc });
                 }
                 Item::Fn(f) | Item::Callback(f) => {
                     let doc = take_doc(&mut t, 3);
@@ -279,21 +435,26 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                         o => return Err(err(format!("expected in/out/inout, got {o}"))),
                     };
                     let mut rest: Vec<String> = t[1..].to_vec();
-                    let mut len = None;
-                    let mut optional = false;
+                    let (mut len, mut optional, mut nullable, mut life, mut destroy) = (None, false, false, None, None);
                     while let Some(last) = rest.last() {
                         if let Some(l) = last.strip_prefix("len=") {
                             len = Some(l.to_string());
-                            rest.pop();
                         } else if last == "optional" {
                             optional = true;
-                            rest.pop();
+                        } else if last == "nullable" {
+                            nullable = true;
+                        } else if let Some(l) = last.strip_prefix("life=") {
+                            let known = Life::ALL.iter().find(|(n, _)| *n == l).map(|(_, v)| *v);
+                            life = Some(known.ok_or_else(|| err(format!("unknown life={l} (next|callback|change|context|static|borrowed)")))?);
+                        } else if let Some(d) = last.strip_prefix("destroy=") {
+                            destroy = Some(d.to_string());
                         } else {
                             break;
                         }
+                        rest.pop();
                     }
                     let (ty, name, _) = split_type_name(&rest).map_err(err)?;
-                    f.params.push(Param { dir, ty, name, len, optional, doc });
+                    f.params.push(Param { dir, ty, name, len, optional, nullable, life, destroy, doc });
                 }
                 Item::Type(nt) => {
                     if t[0] == "event" {
@@ -370,15 +531,31 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             }
             "handle" => {
                 let doc = take_doc(&mut t, 3);
-                if t.len() != 3 {
-                    return Err(err("expected handle <Name> dispatchable|u64".into()));
+                if t.len() < 3 {
+                    return Err(err("expected handle <Name> dispatchable|u64 own=caller|callback|weak [destroy=<fn>]".into()));
                 }
                 let dispatchable = match t[2].as_str() {
                     "dispatchable" => true,
                     "u64" => false,
                     o => return Err(err(format!("unknown handle kind {o}"))),
                 };
-                spec.items.push(Item::Handle { name: t[1].clone(), dispatchable, doc });
+                let (mut own, mut destroy) = (None, None);
+                for extra in &t[3..] {
+                    match extra.split_once('=') {
+                        Some(("own", "caller")) => own = Some(Own::Caller),
+                        Some(("own", "callback")) => own = Some(Own::Callback),
+                        Some(("own", "weak")) => own = Some(Own::Weak),
+                        Some(("destroy", f)) => destroy = Some(f.to_string()),
+                        _ => return Err(err(format!("unexpected token {extra} (own=caller|callback|weak, destroy=<fn>)"))),
+                    }
+                }
+                let Some(own) = own else {
+                    return Err(err(format!(
+                        "handle {}: say who frees it: own=caller destroy=<fn> (the caller frees it), own=callback (lent to a callback) or own=weak (a generational id)",
+                        t[1]
+                    )));
+                };
+                spec.items.push(Item::Handle(Handle { name: t[1].clone(), dispatchable, own, destroy, doc }));
             }
             "enum" | "flags" => {
                 let doc = take_doc(&mut t, 3);
@@ -410,29 +587,73 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                 // fn <name> -> <ret...> thread=x
                 let arrow = t.iter().position(|s| s == "->").ok_or_else(|| err("expected ->".into()))?;
                 let thread_pos = t.iter().position(|s| s.starts_with("thread=")).ok_or_else(|| err("missing thread=".into()))?;
-                let ret = CType::parse(&t[arrow + 1..thread_pos].join(" "));
+                let (ret, ret_nullable) = parse_ret(&t[arrow + 1..thread_pos]);
                 let thread = t[thread_pos]["thread=".len()..].to_string();
-                let (mut read, mut feature) = (false, None);
+                let (mut read, mut feature, mut empty) = (false, None, false);
+                let (mut channel, mut done, mut fail, mut key) = (None, None, None, None);
                 for extra in &t[thread_pos + 1..] {
-                    match extra.as_str() {
-                        "read" => read = true,
-                        o if o.starts_with("feature=") => feature = Some(o["feature=".len()..].to_string()),
-                        o => return Err(err(format!("unexpected token {o}"))),
+                    match extra.split_once('=') {
+                        None if extra == "read" => read = true,
+                        None if extra == "empty" => empty = true,
+                        Some(("feature", v)) => feature = Some(v.to_string()),
+                        Some(("async", "app-event")) => channel = Some(Channel::AppEvent),
+                        Some(("async", "action")) => channel = Some(Channel::Action),
+                        Some(("done", v)) => done = Some(v.to_string()),
+                        Some(("fail", v)) => fail = Some(v.to_string()),
+                        Some(("key", v)) => key = Some(v.to_string()),
+                        _ => return Err(err(format!("unexpected token {extra}"))),
                     }
                 }
                 if feature.is_some() && ret.c() != "RfResult" {
                     return Err(err("a function with feature= must return RfResult (its stub returns RF_ERROR_FEATURE_NOT_PRESENT)".into()));
                 }
-                open = Some(Item::Fn(Func { name: t[1].clone(), ret, thread, read, feature, doc, params: Vec::new() }));
+                let asyncop = match (channel, key) {
+                    (None, None) if done.is_none() && fail.is_none() => None,
+                    (Some(channel), Some(key)) => {
+                        let (key_param, key_field) = key.split_once(':').ok_or_else(|| err(format!("key={key}: write key=<param>:<event field>")))?;
+                        Some(Async { channel, done, fail, key_param: key_param.into(), key_field: key_field.into() })
+                    }
+                    _ => return Err(err("an async function says async=app-event|action, key=<param>:<event field>, and done=<event> and/or fail=<event>".into())),
+                };
+                open = Some(Item::Fn(Func { name: t[1].clone(), ret, thread, read, feature, empty, ret_nullable, asyncop, reenter: None, doc, params: Vec::new() }));
             }
             "callback" => {
                 let doc = take_doc(&mut t, 4);
-                // callback <Name> -> <ret...>
+                // callback <Name> -> <ret...> thread=owner|any|worker reenter=all|limited|none
                 if t.get(2).map(String::as_str) != Some("->") || t.len() < 4 {
-                    return Err(err("expected callback <Name> -> <c-type>".into()));
+                    return Err(err("expected callback <Name> -> <c-type> thread=owner|any|worker reenter=all|limited|none".into()));
                 }
-                let ret = CType::parse(&t[3..].join(" "));
-                open = Some(Item::Callback(Func { name: t[1].clone(), ret, thread: String::new(), read: false, feature: None, doc, params: Vec::new() }));
+                let end = t.iter().position(|s| s.contains('=')).unwrap_or(t.len());
+                let (ret, ret_nullable) = parse_ret(&t[3..end]);
+                let (mut thread, mut reenter) = (None, None);
+                for extra in &t[end..] {
+                    match extra.split_once('=') {
+                        Some(("thread", v)) => thread = Some(v.to_string()),
+                        Some(("reenter", "all")) => reenter = Some(Reenter::All),
+                        Some(("reenter", "limited")) => reenter = Some(Reenter::Limited),
+                        Some(("reenter", "none")) => reenter = Some(Reenter::None),
+                        _ => return Err(err(format!("unexpected token {extra}"))),
+                    }
+                }
+                let Some(thread) = thread else {
+                    return Err(err(format!("callback {}: say on which thread it is called: thread=owner|any|worker", t[1])));
+                };
+                let Some(reenter) = reenter else {
+                    return Err(err(format!("callback {}: say if it may call the library: reenter=all|limited|none", t[1])));
+                };
+                open = Some(Item::Callback(Func {
+                    name: t[1].clone(),
+                    ret,
+                    thread,
+                    read: false,
+                    feature: None,
+                    empty: false,
+                    ret_nullable,
+                    asyncop: None,
+                    reenter: Some(reenter),
+                    doc,
+                    params: Vec::new(),
+                }));
             }
             "type" => {
                 let doc = take_doc(&mut t, 2);
@@ -447,6 +668,20 @@ pub fn parse(text: &str) -> Result<Spec, String> {
         return Err("unterminated block at end of file".into());
     }
     Ok(spec)
+}
+
+/// A return type with an optional `nullable` / `nonnull` mark after it.
+fn parse_ret(toks: &[String]) -> (CType, Option<bool>) {
+    let mut toks = toks.to_vec();
+    let mark = match toks.last().map(String::as_str) {
+        Some("nullable") => Some(true),
+        Some("nonnull") => Some(false),
+        _ => None,
+    };
+    if mark.is_some() {
+        toks.pop();
+    }
+    (CType::parse(&toks.join(" ")), mark)
 }
 
 fn parse_int(s: &str) -> Option<i64> {
@@ -483,9 +718,9 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                 }
                 known.insert(name.clone());
             }
-            Item::Handle { name, .. } => {
-                def(name)?;
-                known.insert(name.clone());
+            Item::Handle(h) => {
+                def(&h.name)?;
+                known.insert(h.name.clone());
             }
             Item::Enum(e) => {
                 def(&e.name)?;
@@ -551,6 +786,9 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                 let callback = matches!(item, Item::Callback(_));
                 if !callback && !["free", "any", "owner"].contains(&f.thread.as_str()) {
                     return Err(format!(" {}: thread must be free|any|owner", f.name));
+                }
+                if callback && !["owner", "any", "worker"].contains(&f.thread.as_str()) {
+                    return Err(format!(" {}: a callback's thread must be owner|any|worker", f.name));
                 }
                 if f.read && f.thread == "any" {
                     return Err(format!(" {}: a read is never queued: thread must be free or owner", f.name));
@@ -637,7 +875,8 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
             }
         }
     }
-    validate_features(spec)
+    validate_features(spec)?;
+    crate::marks::validate(spec)
 }
 
 /// The `feature=` tags: each one has its bit in RfFeatureFlags (so a
@@ -687,6 +926,18 @@ impl Spec {
     }
     pub fn callbacks(&self) -> impl Iterator<Item = &Func> {
         self.items.iter().filter_map(|i| if let Item::Callback(f) = i { Some(f) } else { None })
+    }
+    pub fn handles(&self) -> impl Iterator<Item = &Handle> {
+        self.items.iter().filter_map(|i| if let Item::Handle(h) = i { Some(h) } else { None })
+    }
+    pub fn handle(&self, name: &str) -> Option<&Handle> {
+        self.handles().find(|h| h.name == name)
+    }
+    pub fn func(&self, name: &str) -> Option<&Func> {
+        self.funcs().find(|f| f.name == name)
+    }
+    pub fn struct_(&self, name: &str) -> Option<&Struct> {
+        self.structs().find(|s| s.name == name)
     }
     pub fn node_types(&self) -> impl Iterator<Item = &NodeType> {
         self.items.iter().filter_map(|i| if let Item::Type(t) = i { Some(t) } else { None })

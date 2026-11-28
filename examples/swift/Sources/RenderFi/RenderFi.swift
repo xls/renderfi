@@ -1126,6 +1126,41 @@ public enum RenderFi {
     }
 }
 
+/// A call whose answer came as a failure event: its text says why.
+public struct AnswerFailure: Error {
+    public let text: String
+}
+
+/// The calls whose answer comes later (`async=` in the spec) wait here until
+/// the event that answers them is taken (App.nextEvent, Context.nextAction).
+final class Pending<Event> {
+    struct Wait {
+        let done: Int32
+        let fail: Int32
+        let key: [UInt8]
+        let field: (Event) -> [UInt8]
+        let resume: (Result<Any, Error>) -> Void
+    }
+    var waits: [Wait] = []
+
+    func settle(_ e: Event, kind: Int32, answer: Any, failure: String) {
+        guard let i = waits.firstIndex(where: { ($0.done == kind || $0.fail == kind) && $0.field(e) == $0.key }) else { return }
+        let w = waits.remove(at: i)
+        w.resume(kind == w.done ? .success(answer) : .failure(AnswerFailure(text: failure)))
+    }
+
+    @available(macOS 10.15, iOS 13.0, *)
+    func waitAny(done: Int32, fail: Int32, key: [UInt8], field: @escaping (Event) -> [UInt8]) async throws -> Any {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Any, Error>) in
+            waits.append(Wait(done: done, fail: fail, key: key, field: field, resume: { c.resume(with: $0) }))
+        }
+    }
+}
+
+/// The bytes of a key that ties an answer to its call.
+func keyBytes<T>(_ v: T) -> [UInt8] { withUnsafeBytes(of: v) { Array($0) } }
+func keyBytes(_ s: String) -> [UInt8] { Array(s.utf8) }
+
 extension Context {
     /// The atom of a name (types and properties are named by atoms).
     public func atom(_ name: String) -> RfAtom { intern(name) }
@@ -1146,6 +1181,60 @@ extension Context {
 extension RfAction {
     /// The action name (the handler property's value), copied.
     public var nameText: String { name == nil ? "" : String(decoding: UnsafeRawBufferPointer(start: name, count: nameLength), as: UTF8.self) }
+}
+
+/// The answer to a call whose result comes later: the RfAppEvent and its text, copied
+/// (the pointers in `event` are valid only until the next event is taken).
+public struct AppEventAnswer {
+    public let event: RfAppEvent
+    public let text: String
+
+    init(_ e: RfAppEvent) {
+        event = e
+        text = String(decoding: UnsafeRawBufferPointer(start: e.text, count: e.textLength), as: UTF8.self)
+    }
+}
+
+extension Pending where Event == RfAppEvent {
+    /// Settle the call this event answers, if one waits for it.
+    func feed(_ e: RfAppEvent) {
+        let a = AppEventAnswer(e)
+        settle(e, kind: Int32(truncatingIfNeeded: e.type.rawValue), answer: a, failure: a.text)
+    }
+
+    @available(macOS 10.15, iOS 13.0, *)
+    func wait(done: Int32, fail: Int32, key: [UInt8], field: @escaping (RfAppEvent) -> [UInt8]) async throws -> AppEventAnswer {
+        let any = try await waitAny(done: done, fail: fail, key: key, field: field)
+        return any as! AppEventAnswer
+    }
+}
+
+/// The answer to a call whose result comes later: the RfAction and its text, copied
+/// (the pointers in `event` are valid only until the next event is taken).
+public struct ActionAnswer {
+    public let event: RfAction
+    public let name: String
+    public let eventName: String
+
+    init(_ e: RfAction) {
+        event = e
+        name = String(decoding: UnsafeRawBufferPointer(start: e.name, count: e.nameLength), as: UTF8.self)
+        eventName = String(decoding: UnsafeRawBufferPointer(start: e.eventName, count: e.eventNameLength), as: UTF8.self)
+    }
+}
+
+extension Pending where Event == RfAction {
+    /// Settle the call this event answers, if one waits for it.
+    func feed(_ e: RfAction) {
+        let a = ActionAnswer(e)
+        settle(e, kind: Int32(truncatingIfNeeded: e.event.rawValue), answer: a, failure: a.name)
+    }
+
+    @available(macOS 10.15, iOS 13.0, *)
+    func wait(done: Int32, fail: Int32, key: [UInt8], field: @escaping (RfAction) -> [UInt8]) async throws -> ActionAnswer {
+        let any = try await waitAny(done: done, fail: fail, key: key, field: field)
+        return any as! ActionAnswer
+    }
 }
 
 /// One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored. (the Swift form of RfInputEvent: sType is set by the functions that take it)
@@ -1391,26 +1480,28 @@ public struct Diagnostic {
     }
 }
 
-/// Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call.
+/// Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call. [thread: owner, reenter: limited]
 public typealias NodesDestroyedHandler = (UnsafePointer<RfDestroyedNode>?, UInt32) -> Void
 
-/// Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun.
+/// Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun. [thread: owner, reenter: limited]
 public typealias FrameHandler = (OpaquePointer?) -> RfBool32
 
-/// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it.
-public typealias WakeHandler = () -> Void
+/// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it. [thread: any, reenter: none]
+public typealias WakeHandler = @Sendable () -> Void
 
-/// Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked.
+/// Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked. [thread: owner, reenter: limited]
 public typealias UndoHandler = (RfBool32) -> RfResult
 
-/// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it.
-public typealias TargetRenderHandler = (UnsafePointer<RfTargetPass>?) -> Void
+/// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it. [thread: worker, reenter: none]
+public typealias TargetRenderHandler = @Sendable (UnsafePointer<RfTargetPass>?) -> Void
 
 /// One UI runtime (an RfContext). Made on the thread that owns it.
 public final class Context {
     public let handle: OpaquePointer
     /// Closures given to the C API, kept alive while it may call them.
     var callbacks: [String: AnyObject] = [:]
+    /// Calls whose answer comes as an action (`...Async`); nextAction() gives them their answers.
+    let pending = Pending<RfAction>()
 
     public init(workerThreads: UInt32 = 0, loadDefaultFonts: Bool = true) throws {
         var ci = RfContextCreateInfo()
@@ -1883,10 +1974,10 @@ public final class Context {
     }
 
     /// The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.
-    public func getImeArea() throws -> RfRect {
+    public func getImeArea() throws -> RfRect? {
         var pRect_ = RfRect()
         let res__ = try check(rfGetImeArea(handle, &pRect_), "rfGetImeArea")
-        _ = res__
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
         return pRect_
     }
 
@@ -1977,11 +2068,12 @@ public final class Context {
     }
 
     /// Take the next queued action, or RF_EMPTY.
-    public func nextAction() throws -> RfAction {
+    public func nextAction() throws -> RfAction? {
         var pAction_ = RfAction()
         pAction_.sType = RF_STRUCTURE_TYPE_ACTION
         let res__ = try check(rfNextAction(handle, &pAction_), "rfNextAction")
-        _ = res__
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        pending.feed(pAction_)
         return pAction_
     }
 
@@ -2121,19 +2213,19 @@ public final class Context {
     }
 
     /// The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made).
-    public func getNodeBox(_ node: Node) throws -> RfNodeBox {
+    public func getNodeBox(_ node: Node) throws -> RfNodeBox? {
         var pBox_ = RfNodeBox()
         pBox_.sType = RF_STRUCTURE_TYPE_NODE_BOX
         let res__ = try check(rfGetNodeBox(handle, node.handle, &pBox_), "rfGetNodeBox")
-        _ = res__
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
         return pBox_
     }
 
     /// The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call.
-    public func getComputedValue(_ node: Node, _ property: RfAtom) throws -> RfValue {
+    public func getComputedValue(_ node: Node, _ property: RfAtom) throws -> RfValue? {
         var pValue_ = RfValue()
         let res__ = try check(rfGetComputedValue(handle, node.handle, property, &pValue_), "rfGetComputedValue")
-        _ = res__
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
         return pValue_
     }
 
@@ -2345,11 +2437,11 @@ public final class Context {
     }
 
     /// Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste').
-    public func propertyGridNextEvent(_ grid: Node) throws -> RfPropertyEvent {
+    public func propertyGridNextEvent(_ grid: Node) throws -> RfPropertyEvent? {
         var pEvent_ = RfPropertyEvent()
         pEvent_.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT
         let res__ = try check(rfPropertyGridNextEvent(handle, grid.handle, &pEvent_), "rfPropertyGridNextEvent")
-        _ = res__
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
         return pEvent_
     }
 
@@ -2456,11 +2548,11 @@ public final class Context {
     }
 
     /// Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives.
-    public func codeEditorNextEvent(_ node: Node) throws -> RfCodeEvent {
+    public func codeEditorNextEvent(_ node: Node) throws -> RfCodeEvent? {
         var pEvent_ = RfCodeEvent()
         pEvent_.sType = RF_STRUCTURE_TYPE_CODE_EVENT
         let res__ = try check(rfCodeEditorNextEvent(handle, node.handle, &pEvent_), "rfCodeEditorNextEvent")
-        _ = res__
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
         return pEvent_
     }
 
@@ -2533,11 +2625,11 @@ public final class Context {
     }
 
     /// Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle).
-    public func dataGridNextEvent(_ grid: Node) throws -> RfGridEvent {
+    public func dataGridNextEvent(_ grid: Node) throws -> RfGridEvent? {
         var pEvent_ = RfGridEvent()
         pEvent_.sType = RF_STRUCTURE_TYPE_GRID_EVENT
         let res__ = try check(rfDataGridNextEvent(handle, grid.handle, &pEvent_), "rfDataGridNextEvent")
-        _ = res__
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
         return pEvent_
     }
 
@@ -2603,12 +2695,12 @@ public final class Context {
     }
 
     /// Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner.
-    public func createOwner(_ name: String) throws -> RfOwner {
+    public func createOwner(_ name: String) throws -> Owner {
         let name_ = Array(name.utf8CString)
         var pOwner_ = RfOwner()
         let res__ = try check(rfCreateOwner(handle, name_, name_.count - 1, &pOwner_), "rfCreateOwner")
         _ = res__
-        return pOwner_
+        return Owner(pOwner_, context: self)
     }
 
     /// Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid.
@@ -2654,11 +2746,11 @@ public final class Context {
     }
 
     /// Take the oldest diagnostic, or RF_EMPTY when there is none.
-    public func nextDiagnostic() throws -> RfDiagnostic {
+    public func nextDiagnostic() throws -> RfDiagnostic? {
         var pDiagnostic_ = RfDiagnostic()
         pDiagnostic_.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC
         let res__ = try check(rfNextDiagnostic(handle, &pDiagnostic_), "rfNextDiagnostic")
-        _ = res__
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
         return pDiagnostic_
     }
 
@@ -2667,6 +2759,14 @@ public final class Context {
         let name_ = Array(name.utf8CString)
         let res__ = try check(rfSetTimer(handle, name_, name_.count - 1, intervalMs, `repeat`), "rfSetTimer")
         return res__
+    }
+
+    /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. Waits for the RF_ACTION_TIMER event that answers it (RfAction.event).
+    @available(macOS 10.15, iOS 13.0, *)
+    public func setTimerAsync(_ name: String, _ intervalMs: UInt32, _ `repeat`: RfBool32) async throws -> ActionAnswer {
+        let r = try setTimer(name, intervalMs, `repeat`)
+        _ = r
+        return try await pending.wait(done: Int32(truncatingIfNeeded: RF_ACTION_TIMER.rawValue), fail: -1, key: keyBytes(name)) { keyBytes(String(decoding: UnsafeRawBufferPointer(start: $0.name, count: $0.nameLength), as: UTF8.self)) }
     }
 
     /// Stop the timer with this name. RF_EMPTY when there is none.
@@ -2718,11 +2818,30 @@ public final class Context {
 
 }
 
+/// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed.
+/// Owns the handle: rfDestroyOwner frees it when this goes (the context stays alive until then).
+public final class Owner {
+    public let handle: RfOwner
+    public let context: Context
+
+    init(_ handle: RfOwner, context: Context) {
+        self.handle = handle
+        self.context = context
+    }
+
+    deinit {
+        rfDestroyOwner(context.handle, handle)
+    }
+}
+
 /// A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread).
 public final class App {
     public let handle: OpaquePointer
     /// Closures given to the C API, kept alive while it may call them.
     var callbacks: [String: AnyObject] = [:]
+
+    /// Calls whose answer comes as an app event (`...Async`); nextEvent() gives them their answers.
+    let pending = Pending<RfAppEvent>()
 
     /// Connect to the window system (rfCreateApp). On macOS call it on the
     /// main thread (the top level of main.swift is).
@@ -2788,7 +2907,9 @@ public final class App {
         var e = RfAppEvent()
         e.sType = RF_STRUCTURE_TYPE_APP_EVENT
         let r = try check(rfNextAppEvent(handle, &e), "rfNextAppEvent")
-        return r == Int32(RF_EMPTY.rawValue) ? nil : e
+        if r == Int32(RF_EMPTY.rawValue) { return nil }
+        pending.feed(e)
+        return e
     }
 
     deinit {
@@ -2833,6 +2954,14 @@ public final class App {
         return pRequest_
     }
 
+    /// Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id. Waits for the RF_APP_EVENT_FILES_CHOSEN event that answers it (RfAppEvent.type).
+    @available(macOS 10.15, iOS 13.0, *)
+    public func showFileDialogAsync(_ pInfo: FileDialogInfo) async throws -> AppEventAnswer {
+        let r = try showFileDialog(pInfo)
+        _ = r
+        return try await pending.wait(done: Int32(truncatingIfNeeded: RF_APP_EVENT_FILES_CHOSEN.rawValue), fail: Int32(truncatingIfNeeded: RF_APP_EVENT_REQUEST_FAILED.rawValue), key: keyBytes(r)) { keyBytes($0.request) }
+    }
+
     /// Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED.
     public func openUrl(_ url: String) throws -> UInt64 {
         let url_ = Array(url.utf8CString)
@@ -2854,7 +2983,7 @@ public final class App {
         return res__
     }
 
-    /// End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread.
+    /// End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread.
     @discardableResult public func quit() throws -> Int32 {
         let res__ = try check(rfQuit(handle), "rfQuit")
         return res__
@@ -2954,6 +3083,14 @@ public final class Window {
     @discardableResult public func requestClipboardText() throws -> Int32 {
         let res__ = try check(rfRequestClipboardText(handle), "rfRequestClipboardText")
         return res__
+    }
+
+    /// Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it). Waits for the RF_APP_EVENT_CLIPBOARD_TEXT event that answers it (RfAppEvent.type).
+    @available(macOS 10.15, iOS 13.0, *)
+    public func requestClipboardTextAsync() async throws -> AppEventAnswer {
+        let r = try requestClipboardText()
+        _ = r
+        return try await app.pending.wait(done: Int32(truncatingIfNeeded: RF_APP_EVENT_CLIPBOARD_TEXT.rawValue), fail: -1, key: keyBytes(handle)) { keyBytes($0.window) }
     }
 
     /// Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing).
