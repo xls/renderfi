@@ -36,6 +36,7 @@ mod owner;
 mod reads;
 mod scene;
 mod schema;
+mod script;
 mod undo;
 
 use generated::*;
@@ -157,6 +158,13 @@ struct CContext {
     /// Events and kept values of the data grids (grid.rs). Owner thread only.
     #[cfg(feature = "widgets")]
     grids: UnsafeCell<grid::Grids>,
+    /// Script sections: their owners and diagnostics (script.rs). Owner
+    /// thread only, and never touched through `ui`.
+    scripts: UnsafeCell<script::Scripts>,
+    /// Not null while a script host's callback runs: the `Ui` the engine
+    /// handed to the host. Owner functions called from the callback use it
+    /// (script.rs).
+    ui_now: std::cell::Cell<*mut Ui>,
 }
 
 // Only the owner thread touches `ui`; everything else is thread safe.
@@ -202,7 +210,8 @@ impl CContext {
     /// Only call after `is_owner()`.
     #[allow(clippy::mut_from_ref)]
     unsafe fn ui(&self) -> &mut Ui {
-        unsafe { &mut *self.ui.get() }
+        let now = self.ui_now.get();
+        unsafe { &mut *if now.is_null() { self.ui.get() } else { now } }
     }
 }
 
@@ -547,6 +556,8 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             undo: Default::default(),
             #[cfg(feature = "widgets")]
             grids: Default::default(),
+            scripts: Default::default(),
+            ui_now: std::cell::Cell::new(std::ptr::null_mut()),
         });
         unsafe { *pContext = Box::into_raw(c) as RfContext };
         RF_SUCCESS
@@ -1155,6 +1166,7 @@ unsafe fn document_policy(p: *const RfDocumentPolicy) -> Result<renderfi::Docume
     policy.elements = list(c.elements, c.elementsLength)?;
     policy.data = list(c.dataPaths, c.dataPathsLength)?;
     policy.capabilities = list(c.capabilities, c.capabilitiesLength)?;
+    policy.scripts = list(c.scripts, c.scriptsLength)?.iter().map(|s| s.to_ascii_lowercase()).collect();
     for item in list(c.actions, c.actionsLength)? {
         let (name, kind) = match item.rsplit_once(':') {
             Some((n, "text")) => (n, PayloadKind::Text(4096)),
@@ -2108,44 +2120,48 @@ pub unsafe extern "C" fn rfFocus(context: RfContext, node: RfNode) -> RfResult {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction) -> RfResult {
     guard(|| {
-        let (c, _) = match unsafe { owner_ui(context) } {
+        let (c, ui) = match unsafe { owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
         };
         if pAction.is_null() {
             return RF_ERROR_INVALID_ARGUMENT;
         }
+        script::route_actions(c, ui); // script sections take their actions first
         let q = unsafe { &mut *c.actions.get() };
         let Some(a) = q.0.pop_front() else { return RF_EMPTY };
-        unsafe {
-            *pAction = RfAction {
-                sType: RF_STRUCTURE_TYPE_ACTION,
-                pNext: std::ptr::null(),
-                event: action_event_to_c(a.event),
-                name: a.name.as_ptr() as *const c_char,
-                nameLength: a.name.len(),
-                node: a.node.0,
-                target: a.target.0,
-                x: a.x,
-                y: a.y,
-                dx: a.dx,
-                dy: a.dy,
-                button: a.button,
-                key: a.key.as_ref().map_or(RF_KEY_UNKNOWN, key_to_c),
-                character: match a.key {
-                    Some(Key::Char(c)) => c as u32,
-                    Some(Key::F(n)) => n as u32,
-                    _ => 0,
-                },
-                modifiers: mods_to_c(&a.mods),
-                payload: value_to_c(&a.payload),
-                eventName: a.event.as_ptr() as *const c_char,
-                eventNameLength: a.event.len(),
-            };
-        }
+        unsafe { *pAction = action_to_c(&a) };
         q.1 = Some(a); // keep the name alive for the caller
         RF_SUCCESS
     })
+}
+
+/// The C view of an action. Its strings live as long as `a`.
+fn action_to_c(a: &Action) -> RfAction {
+    RfAction {
+        sType: RF_STRUCTURE_TYPE_ACTION,
+        pNext: std::ptr::null(),
+        event: action_event_to_c(a.event),
+        name: a.name.as_ptr() as *const c_char,
+        nameLength: a.name.len(),
+        node: a.node.0,
+        target: a.target.0,
+        x: a.x,
+        y: a.y,
+        dx: a.dx,
+        dy: a.dy,
+        button: a.button,
+        key: a.key.as_ref().map_or(RF_KEY_UNKNOWN, key_to_c),
+        character: match a.key {
+            Some(Key::Char(c)) => c as u32,
+            Some(Key::F(n)) => n as u32,
+            _ => 0,
+        },
+        modifiers: mods_to_c(&a.mods),
+        payload: value_to_c(&a.payload),
+        eventName: a.event.as_ptr() as *const c_char,
+        eventNameLength: a.event.len(),
+    }
 }
 
 // ---- profiling (rf-trace) ----------------------------------------------------
@@ -2309,6 +2325,7 @@ pub use dock::*;
 pub use kit::*;
 pub use owner::*;
 pub use scene::*;
+pub use script::*;
 pub use undo::*;
 crate::rf_check_signatures!();
 crate::rf_proc_table!();

@@ -223,6 +223,10 @@ fn remove(c: &CContext, ui: &mut Ui, regs: Vec<Reg>) {
         for n in doomed {
             let _ = ui.destroy(n);
         }
+        if ui.has_scripts() {
+            // the script sections of a component go with it
+            types.iter().for_each(|&t| ui.unload_component_scripts(t));
+        }
     }
 }
 
@@ -243,23 +247,75 @@ pub unsafe extern "C" fn rfCreateOwner(context: RfContext, name: *const c_char, 
             Err(r) => return r,
         };
         let (Some(name), Some(out)) = (unsafe { str_arg(name, nameLength) }, unsafe { pOwner.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
-        let p = plugins(c);
-        let data = OwnerData { name: name.to_string(), regs: Vec::new(), pruned_at: 0, budget_us: 0 };
-        let index = match p.slots.iter().position(|s| s.data.is_none()) {
-            Some(i) => {
-                let s = &mut p.slots[i];
-                s.generation += 1;
-                s.data = Some(data);
-                i
-            }
-            None => {
-                p.slots.push(Slot { generation: 1, data: Some(data) });
-                p.slots.len() - 1
-            }
-        };
-        *out = ((p.slots[index].generation as u64) << 32) | (index as u64 + 1);
+        *out = create(c, name);
         RF_SUCCESS
     })
+}
+
+/// Make an owner (rfCreateOwner; script.rs makes one per script section).
+pub(crate) fn create(c: &CContext, name: &str) -> RfOwner {
+    let p = plugins(c);
+    let data = OwnerData { name: name.to_string(), regs: Vec::new(), pruned_at: 0, budget_us: 0 };
+    let index = match p.slots.iter().position(|s| s.data.is_none()) {
+        Some(i) => {
+            let s = &mut p.slots[i];
+            s.generation += 1;
+            s.data = Some(data);
+            i
+        }
+        None => {
+            p.slots.push(Slot { generation: 1, data: Some(data) });
+            p.slots.len() - 1
+        }
+    };
+    ((p.slots[index].generation as u64) << 32) | (index as u64 + 1)
+}
+
+/// Remove an owner and everything it registered (rfDestroyOwner). Nothing
+/// happens for a handle that is not live.
+pub(crate) fn destroy(c: &CContext, ui: &mut Ui, owner: RfOwner) {
+    let p = plugins(c);
+    if p.owner_mut(owner).is_none() {
+        return;
+    }
+    let (index, _) = split(owner);
+    let data = p.slots[index - 1].data.take().expect("checked");
+    if p.current == owner {
+        p.current = 0;
+    }
+    remove(c, ui, data.regs.into_iter().map(|(r, _)| r).collect());
+}
+
+/// Make `owner` current (0, or one that is not live: the app). Returns the
+/// one that was current.
+pub(crate) fn set_current(c: &CContext, owner: RfOwner) -> RfOwner {
+    let p = plugins(c);
+    let live = owner != 0 && p.owner_mut(owner).is_some();
+    std::mem::replace(&mut p.current, if live { owner } else { 0 })
+}
+
+/// rfBeginOwnerReload without making the owner current.
+pub(crate) fn begin_reload(c: &CContext, owner: RfOwner) {
+    if let Some(o) = plugins(c).owner_mut(owner) {
+        for (reg, old) in &mut o.regs {
+            *old = !matches!(reg, Reg::Node(_));
+        }
+    }
+}
+
+/// rfEndOwnerReload: remove what is still marked old.
+pub(crate) fn end_reload(c: &CContext, ui: &mut Ui, owner: RfOwner) {
+    let Some(o) = plugins(c).owner_mut(owner) else { return };
+    let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut o.regs).into_iter().partition(|(_, old)| *old);
+    o.regs = kept;
+    remove(c, ui, old.into_iter().map(|(r, _)| r).collect());
+}
+
+/// A reload that failed: nothing is old, the owner keeps everything.
+pub(crate) fn abort_reload(c: &CContext, owner: RfOwner) {
+    if let Some(o) = plugins(c).owner_mut(owner) {
+        o.regs.iter_mut().for_each(|(_, old)| *old = false);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -269,13 +325,7 @@ pub unsafe extern "C" fn rfDestroyOwner(context: RfContext, owner: RfOwner) -> R
             Ok(v) => v,
             Err(r) => return r,
         };
-        let p = plugins(c);
-        let (index, _) = split(owner);
-        let data = p.slots[index - 1].data.take().expect("checked");
-        if p.current == owner {
-            p.current = 0;
-        }
-        remove(c, ui, data.regs.into_iter().map(|(r, _)| r).collect());
+        destroy(c, ui, owner);
         RF_SUCCESS
     })
 }
@@ -307,11 +357,8 @@ pub unsafe extern "C" fn rfBeginOwnerReload(context: RfContext, owner: RfOwner) 
             Ok(v) => v,
             Err(r) => return r,
         };
-        let p = plugins(c);
-        for (reg, old) in &mut p.owner_mut(owner).expect("checked").regs {
-            *old = !matches!(reg, Reg::Node(_));
-        }
-        p.current = owner;
+        begin_reload(c, owner);
+        plugins(c).current = owner;
         RF_SUCCESS
     })
 }
@@ -324,13 +371,10 @@ pub unsafe extern "C" fn rfEndOwnerReload(context: RfContext, owner: RfOwner) ->
             Err(r) => return r,
         };
         let p = plugins(c);
-        let o = p.owner_mut(owner).expect("checked");
-        let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut o.regs).into_iter().partition(|(_, old)| *old);
-        o.regs = kept;
         if p.current == owner {
             p.current = 0;
         }
-        remove(c, ui, old.into_iter().map(|(r, _)| r).collect());
+        end_reload(c, ui, owner);
         RF_SUCCESS
     })
 }

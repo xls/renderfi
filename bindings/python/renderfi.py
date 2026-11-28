@@ -116,6 +116,9 @@ RF_STRUCTURE_TYPE_GRID_COLUMN = 40
 RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41
 RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42
 RF_STRUCTURE_TYPE_TOOLS_INFO = 43
+RF_STRUCTURE_TYPE_SCRIPT_INFO = 44
+RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO = 45
+RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 46
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -846,6 +849,8 @@ class RfDocumentPolicy(_Struct):
         ("badgeLength", ctypes.c_size_t),
         ("capabilities", ctypes.POINTER(ctypes.c_char)),
         ("capabilitiesLength", ctypes.c_size_t),
+        ("scripts", ctypes.POINTER(ctypes.c_char)),
+        ("scriptsLength", ctypes.c_size_t),
         ("pSignerKey", ctypes.POINTER(ctypes.c_uint8)),
         ("maxMarkupBytes", ctypes.c_uint64),
         ("maxStylesheetBytes", ctypes.c_uint64),
@@ -859,7 +864,7 @@ class RfDocumentPolicy(_Struct):
         ("reserved", ctypes.c_uint32),
     ]
     _stype_ = RF_STRUCTURE_TYPE_DOCUMENT_POLICY
-    _strings_ = ("elements", "actions", "dataPaths", "origins", "schemes", "badge", "capabilities",)
+    _strings_ = ("elements", "actions", "dataPaths", "origins", "schemes", "badge", "capabilities", "scripts",)
     __setattr__ = _Struct._set_field
 
 
@@ -1486,6 +1491,72 @@ class RfDiagnostic(_Struct):
     _strings_ = ("message",)
     __setattr__ = _Struct._set_field
 
+RfScript = ctypes.c_uint64
+
+class RfScriptInfo(_Struct):
+    """A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("script", RfScript),
+        ("type", ctypes.POINTER(ctypes.c_char)),
+        ("typeLength", ctypes.c_size_t),
+        ("source", ctypes.POINTER(ctypes.c_char)),
+        ("sourceLength", ctypes.c_size_t),
+        ("file", ctypes.POINTER(ctypes.c_char)),
+        ("fileLength", ctypes.c_size_t),
+        ("line", ctypes.c_uint32),
+        ("column", ctypes.c_uint32),
+        ("component", RfTypeId),
+        ("root", RfNode),
+        ("document", RfNode),
+        ("owner", RfOwner),
+        ("external", RfBool32),
+        ("running", RfBool32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SCRIPT_INFO
+    _strings_ = ("type", "source", "file",)
+    __setattr__ = _Struct._set_field
+
+RfScriptLoadFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfScriptInfo))
+RfScriptUnloadFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(RfScriptInfo))
+RfScriptReloadFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfScriptInfo), ctypes.POINTER(ctypes.c_char), ctypes.c_size_t)
+RfScriptCallFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfScriptInfo), RfNode, ctypes.POINTER(RfAction))
+
+class RfScriptHostInfo(_Struct):
+    """A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("types", ctypes.POINTER(ctypes.c_char)),
+        ("typesLength", ctypes.c_size_t),
+        ("userData", ctypes.c_void_p),
+        ("load", RfScriptLoadFn),
+        ("unload", RfScriptUnloadFn),
+        ("reload", RfScriptReloadFn),
+        ("call", RfScriptCallFn),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO
+    _strings_ = ("types",)
+    __setattr__ = _Struct._set_field
+
+
+class RfScriptDiagnostic(_Struct):
+    """A problem in a script section, with its place in the section's text."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("severity", RfSeverity),
+        ("line", ctypes.c_uint32),
+        ("column", ctypes.c_uint32),
+        ("node", RfNode),
+        ("message", ctypes.POINTER(ctypes.c_char)),
+        ("messageLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC
+    _strings_ = ("message",)
+    __setattr__ = _Struct._set_field
+
 
 class RfMeshVertex(_Struct):
     """One vertex of a mesh (rfCreateMesh)."""
@@ -1836,6 +1907,13 @@ _SIGNATURES = {
     "rfSetOwnerBudget": (RfResult, [RfContext, RfOwner, ctypes.c_uint32]),
     "rfReportDiagnostic": (RfResult, [RfContext, ctypes.POINTER(RfDiagnostic)]),
     "rfNextDiagnostic": (RfResult, [RfContext, ctypes.POINTER(RfDiagnostic)]),
+    "rfRegisterScriptHost": (RfResult, [RfContext, ctypes.POINTER(RfScriptHostInfo)]),
+    "rfUnregisterScriptHost": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfEnumerateScripts": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfScript)]),
+    "rfGetScriptInfo": (RfResult, [RfContext, RfScript, ctypes.POINTER(RfScriptInfo)]),
+    "rfReloadScript": (RfResult, [RfContext, RfScript, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfReportScriptDiagnostic": (RfResult, [RfContext, RfScript, ctypes.POINTER(RfScriptDiagnostic)]),
+    "rfGetScriptDiagnostics": (RfResult, [RfContext, RfScript, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfScriptDiagnostic)]),
     "rfWidgetFail": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, RfBool32]),
     "rfCancelTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),

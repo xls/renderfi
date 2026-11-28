@@ -69,6 +69,9 @@ enum StructureType {
     RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41,
     RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42,
     RF_STRUCTURE_TYPE_TOOLS_INFO = 43,
+    RF_STRUCTURE_TYPE_SCRIPT_INFO = 44,
+    RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO = 45,
+    RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 46,
 }
 
 // Kind of an RfInputEvent.
@@ -923,6 +926,16 @@ class Context {
     void reportDiagnostic(const Diagnostic &in diagnostic);
     // Take the oldest diagnostic, or RF_EMPTY when there is none.
     bool nextDiagnostic(Diagnostic &out diagnostic);
+    // The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
+    array<Script>@ enumerateScripts();
+    // A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone.
+    ScriptInfo getScriptInfo(Script script);
+    // Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why.
+    void reloadScript(Script script, const string &in source);
+    // For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks.
+    void reportScriptDiagnostic(Script script, const ScriptDiagnostic &in diagnostic);
+    // The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array.
+    array<ScriptDiagnostic>@ getScriptDiagnostics(Script script);
     // Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     void setTimer(const string &in name, uint intervalMs, bool repeat);
     // Stop the timer with this name. RF_EMPTY when there is none.
@@ -1136,6 +1149,16 @@ class Owner {
     Owner();
     Owner(uint64 id) explicit;
     bool opEquals(const Owner &in other) const;
+    // True for the null handle (0).
+    bool isNull() const;
+}
+
+// A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section.
+class Script {
+    uint64 id;
+    Script();
+    Script(uint64 id) explicit;
+    bool opEquals(const Script &in other) const;
     // True for the null handle (0).
     bool isNull() const;
 }
@@ -1610,6 +1633,8 @@ class DocumentPolicy {
     string badge;
     // For script hosts: what a script of this document may use (rfGetDocumentCapabilities).
     string capabilities;
+    // The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows.
+    string scripts;
     // Limits; 0 means the default. Bytes of one markup file (default 1 MiB).
     uint64 maxMarkupBytes;
     // Bytes of CSS (default 256 KiB).
@@ -2047,6 +2072,52 @@ class Diagnostic {
     Diagnostic();
     Diagnostic(const Diagnostic &in other);
     Diagnostic &opAssign(const Diagnostic &in other);
+}
+
+// A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo.
+class ScriptInfo {
+    Script script;
+    // The MIME type in lower case: 'text/angelscript'.
+    string type;
+    // The text, as written in the markup (or the text of the src file).
+    string source;
+    // The file the text is in: the markup file, or the src file. Empty: markup given in code.
+    string file;
+    // The line of file where the text starts, from 1 (1 for a src file). Line n of the script is line (line + n - 1) of the file; rfReportScriptDiagnostic does this.
+    uint line;
+    // The column where the text starts, from 1.
+    uint column;
+    // The component it belongs to (one script for all its instances), or 0 for a script of a document.
+    TypeId component;
+    // A script of a document: the root node of the document (the container of a sandboxed one); 0 while the document is built. 0 for a script of a component.
+    Node root;
+    // The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities).
+    Node document;
+    // The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded.
+    Owner owner;
+    // The text came from a src file.
+    bool external_;
+    // The host has it loaded. 0 after a load that failed, until a reload builds.
+    bool running;
+    ScriptInfo();
+    ScriptInfo(const ScriptInfo &in other);
+    ScriptInfo &opAssign(const ScriptInfo &in other);
+}
+
+// A problem in a script section, with its place in the section's text.
+class ScriptDiagnostic {
+    Severity severity;
+    // The line in the section's text, from 1; 0 when it is not known.
+    uint line;
+    // The column, from 1; 0 when it is not known.
+    uint column;
+    // The node it is about (a widget that failed), or 0.
+    Node node;
+    // UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function.
+    string message;
+    ScriptDiagnostic();
+    ScriptDiagnostic(const ScriptDiagnostic &in other);
+    ScriptDiagnostic &opAssign(const ScriptDiagnostic &in other);
 }
 
 // One vertex of a mesh (rfCreateMesh).

@@ -232,7 +232,12 @@ void setSlot(asIScriptEngine* e, const char* fn, const void* key, Callback* cb) 
     slot = cb;
 }
 
+// The host's error hook (rfas::setErrorHook).
+void (*g_errorHook)(asIScriptContext*, RfContext, void*) = nullptr;
+void* g_errorHookUser = nullptr;
+
 void callbackError(Callback* cb, asIScriptContext* sc, const char* what) {
+    if (g_errorHook) g_errorHook(sc, cb->ctx, g_errorHookUser);
     report(cb->ctx, 0, RF_SEVERITY_ERROR, std::string(what) + ": " + describe(sc));
 }
 
@@ -277,6 +282,7 @@ void copyObjectState(asIScriptObject* from, asIScriptObject* to) {
 // ---- native widgets: what the generated trampolines share ----
 
 void widgetError(WidgetBox* box, RfWidget w, asIScriptContext* sc, const char* what) {
+    if (g_errorHook) g_errorHook(sc, box->slot->ctx, g_errorHookUser);
     std::string msg = std::string(what) + ": " + describe(sc);
     if (w)
         rfWidgetFail(w, msg.data(), msg.size());
@@ -1209,6 +1215,7 @@ struct M_RfDocumentPolicy {
     std::string schemes;
     std::string badge;
     std::string capabilities;
+    std::string scripts;
     // pSignerKey: not in scripts (a pointer to uint8_t without len=)
     uint64_t maxMarkupBytes{};
     uint64_t maxStylesheetBytes{};
@@ -1240,6 +1247,8 @@ inline void toC(const M_RfDocumentPolicy& m, RfDocumentPolicy& c, Scratch& s) {
     c.badgeLength = m.badge.size();
     c.capabilities = m.capabilities.data();
     c.capabilitiesLength = m.capabilities.size();
+    c.scripts = m.scripts.data();
+    c.scriptsLength = m.scripts.size();
     c.maxMarkupBytes = (uint64_t)(m.maxMarkupBytes);
     c.maxStylesheetBytes = (uint64_t)(m.maxStylesheetBytes);
     c.maxImagePixels = (uint64_t)(m.maxImagePixels);
@@ -1260,6 +1269,7 @@ inline void fromC(const RfDocumentPolicy& c, M_RfDocumentPolicy& m) {
     m.schemes.assign(c.schemes ? c.schemes : "", c.schemes ? c.schemesLength : 0);
     m.badge.assign(c.badge ? c.badge : "", c.badge ? c.badgeLength : 0);
     m.capabilities.assign(c.capabilities ? c.capabilities : "", c.capabilities ? c.capabilitiesLength : 0);
+    m.scripts.assign(c.scripts ? c.scripts : "", c.scripts ? c.scriptsLength : 0);
     m.maxMarkupBytes = (uint64_t)(c.maxMarkupBytes);
     m.maxStylesheetBytes = (uint64_t)(c.maxStylesheetBytes);
     m.maxImagePixels = (uint64_t)(c.maxImagePixels);
@@ -2017,6 +2027,83 @@ inline void fromC(const RfDiagnostic& c, M_RfDiagnostic& m) {
     m.owner = c.owner;
     m.node = c.node;
     m.type = c.type;
+    m.message.assign(c.message ? c.message : "", c.message ? c.messageLength : 0);
+}
+
+// A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo.
+struct M_RfScriptInfo {
+    RfScript script{};
+    std::string type;
+    std::string source;
+    std::string file;
+    uint32_t line{};
+    uint32_t column{};
+    RfTypeId component{};
+    RfNode root{};
+    RfNode document{};
+    RfOwner owner{};
+    bool external{};
+    bool running{};
+};
+inline void toC(const M_RfScriptInfo& m, RfScriptInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO;
+    c.pNext = nullptr;
+    c.script = m.script;
+    c.type = m.type.data();
+    c.typeLength = m.type.size();
+    c.source = m.source.data();
+    c.sourceLength = m.source.size();
+    c.file = m.file.data();
+    c.fileLength = m.file.size();
+    c.line = (uint32_t)(m.line);
+    c.column = (uint32_t)(m.column);
+    c.component = m.component;
+    c.root = m.root;
+    c.document = m.document;
+    c.owner = m.owner;
+    c.external = (RfBool32)((m.external) ? 1 : 0);
+    c.running = (RfBool32)((m.running) ? 1 : 0);
+}
+inline void fromC(const RfScriptInfo& c, M_RfScriptInfo& m) {
+    m.script = c.script;
+    m.type.assign(c.type ? c.type : "", c.type ? c.typeLength : 0);
+    m.source.assign(c.source ? c.source : "", c.source ? c.sourceLength : 0);
+    m.file.assign(c.file ? c.file : "", c.file ? c.fileLength : 0);
+    m.line = (uint32_t)(c.line);
+    m.column = (uint32_t)(c.column);
+    m.component = c.component;
+    m.root = c.root;
+    m.document = c.document;
+    m.owner = c.owner;
+    m.external = (c.external) != 0;
+    m.running = (c.running) != 0;
+}
+
+// A problem in a script section, with its place in the section's text.
+struct M_RfScriptDiagnostic {
+    RfSeverity severity{};
+    uint32_t line{};
+    uint32_t column{};
+    RfNode node{};
+    std::string message;
+};
+inline void toC(const M_RfScriptDiagnostic& m, RfScriptDiagnostic& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC;
+    c.pNext = nullptr;
+    c.severity = m.severity;
+    c.line = (uint32_t)(m.line);
+    c.column = (uint32_t)(m.column);
+    c.node = m.node;
+    c.message = m.message.data();
+    c.messageLength = m.message.size();
+}
+inline void fromC(const RfScriptDiagnostic& c, M_RfScriptDiagnostic& m) {
+    m.severity = c.severity;
+    m.line = (uint32_t)(c.line);
+    m.column = (uint32_t)(c.column);
+    m.node = c.node;
     m.message.assign(c.message ? c.message : "", c.message ? c.messageLength : 0);
 }
 
@@ -4826,6 +4913,67 @@ void g_rfNextDiagnostic(asIScriptGeneric* gen) {
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
+void g_rfEnumerateScripts(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    uint32_t o2n = 0;
+    std::vector<RfScript> o2;
+    RfResult r = rfEnumerateScripts(self, &o2n, nullptr);
+    if (r < 0) { fail("rfEnumerateScripts", r); return; }
+    o2.resize(o2n);
+    r = rfEnumerateScripts(self, &o2n, o2.data());
+    if (r < 0) { fail("rfEnumerateScripts", r); return; }
+    o2.resize(o2n);
+    CScriptArray* ao2 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<Script>"), (asUINT)(o2n));
+    for (asUINT i = 0; i < (asUINT)(o2n); i++) *static_cast<RfScript*>(ao2->At(i)) = o2.data()[i];
+    gen->SetReturnObject(ao2);
+    ao2->Release();
+}
+
+void g_rfGetScriptInfo(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfScript v0 = *static_cast<RfScript*>(gen->GetArgObject(0));
+    RfScriptInfo o2{};
+    o2.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO;
+    RfResult r = rfGetScriptInfo(self, v0, &o2);
+    if (r < 0) { fail("rfGetScriptInfo", r); return; }
+    M_RfScriptInfo rv_; fromC(o2, rv_); gen->SetReturnObject(&rv_);
+}
+
+void g_rfReloadScript(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfScript v0 = *static_cast<RfScript*>(gen->GetArgObject(0));
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfResult r = rfReloadScript(self, v0, a1.data(), a1.size());
+    if (r < 0) { fail("rfReloadScript", r); return; }
+}
+
+void g_rfReportScriptDiagnostic(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfScript v0 = *static_cast<RfScript*>(gen->GetArgObject(0));
+    RfScriptDiagnostic c1{};
+    toC(*static_cast<const M_RfScriptDiagnostic*>(gen->GetArgAddress(1)), c1, s);
+    RfResult r = rfReportScriptDiagnostic(self, v0, &c1);
+    if (r < 0) { fail("rfReportScriptDiagnostic", r); return; }
+}
+
+void g_rfGetScriptDiagnostics(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfScript v0 = *static_cast<RfScript*>(gen->GetArgObject(0));
+    uint32_t o3n = 0;
+    std::vector<RfScriptDiagnostic> o3;
+    RfResult r = rfGetScriptDiagnostics(self, v0, &o3n, nullptr);
+    if (r < 0) { fail("rfGetScriptDiagnostics", r); return; }
+    o3.resize(o3n);
+    r = rfGetScriptDiagnostics(self, v0, &o3n, o3.data());
+    if (r < 0) { fail("rfGetScriptDiagnostics", r); return; }
+    o3.resize(o3n);
+    CScriptArray* ao3 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<ScriptDiagnostic>"), (asUINT)(o3n));
+    for (asUINT i = 0; i < (asUINT)(o3n); i++) fromC(o3.data()[i], *static_cast<M_RfScriptDiagnostic*>(ao3->At(i)));
+    gen->SetReturnObject(ao3);
+    ao3->Release();
+}
+
 void g_rfWidgetFail(asIScriptGeneric* gen) {
     RfWidget self = static_cast<RfWidget>(gen->GetObject());
     if (!checkLive(self, "Widget")) return;
@@ -5232,6 +5380,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_PROPERTY_VALUE", 41},
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_CREATE_INFO", 42},
         {"StructureType", "RF_STRUCTURE_TYPE_TOOLS_INFO", 43},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_INFO", 44},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO", 45},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC", 46},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -5616,6 +5767,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     static const ValueType kValueTypes[] = {
         {"Node", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Owner", (int)sizeof(RfOwner), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"Script", (int)sizeof(RfScript), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Value", (int)sizeof(M_RfValue), asOBJ_VALUE | asGetTypeTraits<M_RfValue>()},
         {"DrawCommand", (int)sizeof(M_RfDrawCommand), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfDrawCommand>()},
         {"ChildPlacement", (int)sizeof(M_RfChildPlacement), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfChildPlacement>()},
@@ -5668,6 +5820,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"GridRange", (int)sizeof(M_RfGridRange), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfGridRange>()},
         {"UndoState", (int)sizeof(M_RfUndoState), asOBJ_VALUE | asGetTypeTraits<M_RfUndoState>()},
         {"Diagnostic", (int)sizeof(M_RfDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfDiagnostic>()},
+        {"ScriptInfo", (int)sizeof(M_RfScriptInfo), asOBJ_VALUE | asGetTypeTraits<M_RfScriptInfo>()},
+        {"ScriptDiagnostic", (int)sizeof(M_RfScriptDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfScriptDiagnostic>()},
         {"MeshVertex", (int)sizeof(M_RfMeshVertex), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfMeshVertex>()},
         {"Draw3d", (int)sizeof(M_RfDraw3d), asOBJ_VALUE | asGetTypeTraits<M_RfDraw3d>()},
         {"Scene3d", (int)sizeof(M_RfScene3d), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScene3d>()},
@@ -5688,6 +5842,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Node", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfNode>},
         {"Owner", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfOwner>},
         {"Owner", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfOwner>},
+        {"Script", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfScript>},
+        {"Script", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfScript>},
         {"Value", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfValue>},
         {"Value", asBEHAVE_CONSTRUCT, "void f(const Value &in other)", valueCopy<M_RfValue>},
         {"Value", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfValue>},
@@ -5811,6 +5967,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Diagnostic", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfDiagnostic>},
         {"Diagnostic", asBEHAVE_CONSTRUCT, "void f(const Diagnostic &in other)", valueCopy<M_RfDiagnostic>},
         {"Diagnostic", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfDiagnostic>},
+        {"ScriptInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScriptInfo>},
+        {"ScriptInfo", asBEHAVE_CONSTRUCT, "void f(const ScriptInfo &in other)", valueCopy<M_RfScriptInfo>},
+        {"ScriptInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptInfo>},
+        {"ScriptDiagnostic", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScriptDiagnostic>},
+        {"ScriptDiagnostic", asBEHAVE_CONSTRUCT, "void f(const ScriptDiagnostic &in other)", valueCopy<M_RfScriptDiagnostic>},
+        {"ScriptDiagnostic", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptDiagnostic>},
         {"MeshVertex", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfMeshVertex>},
         {"Draw3d", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfDraw3d>},
         {"Draw3d", asBEHAVE_CONSTRUCT, "void f(const Draw3d &in other)", valueCopy<M_RfDraw3d>},
@@ -5824,6 +5986,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     static const Property kProperties[] = {
         {"Node", "uint64 id", 0},
         {"Owner", "uint64 id", 0},
+        {"Script", "uint64 id", 0},
         {"Value", "ValueType type", asOFFSET(M_RfValue, type)},
         {"Value", "LengthUnit unit", asOFFSET(M_RfValue, unit)},
         {"Value", "int64 integer", asOFFSET(M_RfValue, integer)},
@@ -5997,6 +6160,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"DocumentPolicy", "string schemes", asOFFSET(M_RfDocumentPolicy, schemes)},
         {"DocumentPolicy", "string badge", asOFFSET(M_RfDocumentPolicy, badge)},
         {"DocumentPolicy", "string capabilities", asOFFSET(M_RfDocumentPolicy, capabilities)},
+        {"DocumentPolicy", "string scripts", asOFFSET(M_RfDocumentPolicy, scripts)},
         {"DocumentPolicy", "uint64 maxMarkupBytes", asOFFSET(M_RfDocumentPolicy, maxMarkupBytes)},
         {"DocumentPolicy", "uint64 maxStylesheetBytes", asOFFSET(M_RfDocumentPolicy, maxStylesheetBytes)},
         {"DocumentPolicy", "uint64 maxImagePixels", asOFFSET(M_RfDocumentPolicy, maxImagePixels)},
@@ -6159,6 +6323,23 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Diagnostic", "Node node", asOFFSET(M_RfDiagnostic, node)},
         {"Diagnostic", "TypeId type", asOFFSET(M_RfDiagnostic, type)},
         {"Diagnostic", "string message", asOFFSET(M_RfDiagnostic, message)},
+        {"ScriptInfo", "Script script", asOFFSET(M_RfScriptInfo, script)},
+        {"ScriptInfo", "string type", asOFFSET(M_RfScriptInfo, type)},
+        {"ScriptInfo", "string source", asOFFSET(M_RfScriptInfo, source)},
+        {"ScriptInfo", "string file", asOFFSET(M_RfScriptInfo, file)},
+        {"ScriptInfo", "uint line", asOFFSET(M_RfScriptInfo, line)},
+        {"ScriptInfo", "uint column", asOFFSET(M_RfScriptInfo, column)},
+        {"ScriptInfo", "TypeId component", asOFFSET(M_RfScriptInfo, component)},
+        {"ScriptInfo", "Node root", asOFFSET(M_RfScriptInfo, root)},
+        {"ScriptInfo", "Node document", asOFFSET(M_RfScriptInfo, document)},
+        {"ScriptInfo", "Owner owner", asOFFSET(M_RfScriptInfo, owner)},
+        {"ScriptInfo", "bool external_", asOFFSET(M_RfScriptInfo, external)},
+        {"ScriptInfo", "bool running", asOFFSET(M_RfScriptInfo, running)},
+        {"ScriptDiagnostic", "Severity severity", asOFFSET(M_RfScriptDiagnostic, severity)},
+        {"ScriptDiagnostic", "uint line", asOFFSET(M_RfScriptDiagnostic, line)},
+        {"ScriptDiagnostic", "uint column", asOFFSET(M_RfScriptDiagnostic, column)},
+        {"ScriptDiagnostic", "Node node", asOFFSET(M_RfScriptDiagnostic, node)},
+        {"ScriptDiagnostic", "string message", asOFFSET(M_RfScriptDiagnostic, message)},
         {"MeshVertex", "uint color", asOFFSET(M_RfMeshVertex, color)},
         {"Draw3d", "string mesh", asOFFSET(M_RfDraw3d, mesh)},
         {"Draw3d", "uint color", asOFFSET(M_RfDraw3d, color)},
@@ -6193,6 +6374,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Node", "bool isNull() const", u64IsNull<RfNode>, 0},
         {"Owner", "bool opEquals(const Owner &in other) const", u64Equals<RfOwner>, 0},
         {"Owner", "bool isNull() const", u64IsNull<RfOwner>, 0},
+        {"Script", "bool opEquals(const Script &in other) const", u64Equals<RfScript>, 0},
+        {"Script", "bool isNull() const", u64IsNull<RfScript>, 0},
         {"Value", "double get_number(uint index) const property", fa_RfValue_number_get, 0},
         {"Value", "void set_number(uint index, double value) property", fa_RfValue_number_set, 0},
         {"Value", "Value &opAssign(const Value &in other)", valueAssign<M_RfValue>, 0},
@@ -6234,6 +6417,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"GridEvent", "GridEvent &opAssign(const GridEvent &in other)", valueAssign<M_RfGridEvent>, 0},
         {"UndoState", "UndoState &opAssign(const UndoState &in other)", valueAssign<M_RfUndoState>, 0},
         {"Diagnostic", "Diagnostic &opAssign(const Diagnostic &in other)", valueAssign<M_RfDiagnostic>, 0},
+        {"ScriptInfo", "ScriptInfo &opAssign(const ScriptInfo &in other)", valueAssign<M_RfScriptInfo>, 0},
+        {"ScriptDiagnostic", "ScriptDiagnostic &opAssign(const ScriptDiagnostic &in other)", valueAssign<M_RfScriptDiagnostic>, 0},
         {"MeshVertex", "float get_position(uint index) const property", fa_RfMeshVertex_position_get, 0},
         {"MeshVertex", "void set_position(uint index, float value) property", fa_RfMeshVertex_position_set, 0},
         {"MeshVertex", "float get_normal(uint index) const property", fa_RfMeshVertex_normal_get, 0},
@@ -6500,6 +6685,11 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void setOwnerBudget(Owner owner, uint microseconds)", g_rfSetOwnerBudget, 0},
         {"Context", "void reportDiagnostic(const Diagnostic &in diagnostic)", g_rfReportDiagnostic, 0},
         {"Context", "bool nextDiagnostic(Diagnostic &out diagnostic)", g_rfNextDiagnostic, 0},
+        {"Context", "array<Script>@ enumerateScripts()", g_rfEnumerateScripts, 0},
+        {"Context", "ScriptInfo getScriptInfo(Script script)", g_rfGetScriptInfo, 0},
+        {"Context", "void reloadScript(Script script, const string &in source)", g_rfReloadScript, 0},
+        {"Context", "void reportScriptDiagnostic(Script script, const ScriptDiagnostic &in diagnostic)", g_rfReportScriptDiagnostic, 0},
+        {"Context", "array<ScriptDiagnostic>@ getScriptDiagnostics(Script script)", g_rfGetScriptDiagnostics, 0},
         {"Widget", "void fail(const string &in message)", g_rfWidgetFail, 0},
         {"Context", "void setTimer(const string &in name, uint intervalMs, bool repeat)", g_rfSetTimer, 0},
         {"Context", "bool cancelTimer(const string &in name)", g_rfCancelTimer, 0},
@@ -6887,6 +7077,20 @@ int setArg(asIScriptContext* context, asUINT arg, const RfDiagnostic & value, Ho
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptInfo & value, Holder& holder) {
+    M_RfScriptInfo* m = new M_RfScriptInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScriptInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfScriptDiagnostic & value, Holder& holder) {
+    M_RfScriptDiagnostic* m = new M_RfScriptDiagnostic();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScriptDiagnostic*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 int setArg(asIScriptContext* context, asUINT arg, const RfMeshVertex & value, Holder& holder) {
     M_RfMeshVertex* m = new M_RfMeshVertex();
     fromC(value, *m);
@@ -6940,6 +7144,11 @@ void shutdown(asIScriptEngine* engine) {
 std::string describe(asIScriptContext* context) { return ::describe(context); }
 
 void report(RfContext context, RfOwner owner, RfSeverity severity, const std::string& message) { ::report(context, owner, severity, message); }
+
+void setErrorHook(ErrorHook hook, void* user) {
+    g_errorHook = hook;
+    g_errorHookUser = user;
+}
 
 void copyGlobals(asIScriptModule* from, asIScriptModule* to) {
     asIScriptEngine* e = to->GetEngine();

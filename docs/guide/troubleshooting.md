@@ -105,14 +105,14 @@ Attribute values must be quoted. Every tag must be closed. A bare `&` must be `&
 
 ### scripts and doctypes
 
-There is no scripting. Handle events with `on-*` actions in your host code.
+renderfi runs no code itself. Handle events with `on-*` actions in your host code. A `<script>` is a section for a script host of the app and needs the `type` of its language ([scripting](scripting.md#script-sections-in-markup)).
 
 ```html bad
 <box><script>run()</script></box>
 ```
 
 ```text
-1:6: renderfi markup has no scripting; handle events in host code via on-* attributes
+1:6: <script> needs type="...": the MIME type of a script language that has a host, like type="text/angelscript" (renderfi runs no code itself; see docs/guide/scripting.md)
 ```
 
 ### bindings

@@ -183,6 +183,8 @@ struct Spec {
     bindings: Vec<(usize, Option<String>, Vec<Piece>)>,
     /// Indices into `Document::stylesheets` of its `<style scoped>` blocks.
     sheets: Vec<usize>,
+    /// Its `<script>` sections, checked (script.rs).
+    scripts: Vec<crate::script::Pending>,
 }
 
 fn diag(pos: Pos, message: impl Into<String>) -> Diagnostic {
@@ -397,6 +399,10 @@ impl Ui {
         let options = rf_markup::ParseOptions { values: Some(crate::custom::fits), ..Default::default() };
         let mut doc = rf_markup::parse_document_with(src, options).map_err(in_file)?;
         let types = self.take_components(&mut doc, file).map_err(in_file)?;
+        if let Some(s) = doc.scripts.first() {
+            // (the components are defined; the file as a whole is refused)
+            return Err(in_file(vec![diag(s.tag_pos, "a <script> in a components file must be inside a <component>; a script outside one belongs to a document (load_markup)")]));
+        }
         // plain <style> blocks of a components file are a global sheet
         if !doc.stylesheets.is_empty() {
             let slot = format!("components:{}", file.unwrap_or("code"));
@@ -512,12 +518,24 @@ impl Ui {
             }
         }
         let mut specs = Vec::new();
+        // the <script> sections of the components leave the document; the
+        // document's own stay for the caller (script.rs)
+        let (mut scripts, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut doc.scripts).into_iter().partition(|s| s.component.is_some());
+        doc.scripts = rest;
         for &c in &comps {
             if doc.nodes[c].parent.is_some_and(|p| comps.iter().any(|&o| o != c && inside(doc, p, o))) {
                 errors.push(diag(doc.nodes[c].pos, "a <component> cannot be inside another <component>; put it next to it"));
                 continue;
             }
-            if let Some(s) = self.read_spec(doc, c, &mut errors) {
+            if let Some(mut s) = self.read_spec(doc, c, &mut errors) {
+                let (own, others): (Vec<_>, Vec<_>) = scripts.into_iter().partition(|b| b.component == Some(c));
+                scripts = others;
+                if !own.is_empty() {
+                    match self.prepare_scripts(own, file, doc.html || self.html_preset(), None) {
+                        Ok(p) => s.scripts = p,
+                        Err(mut e) => errors.append(&mut e),
+                    }
+                }
                 specs.push(s);
             }
         }
@@ -542,7 +560,15 @@ impl Ui {
         if !errors.is_empty() {
             return Err(errors);
         }
-        // 2. the prototypes
+        // 2. the scripts of the components are loaded (they may register
+        // the widget types the templates use), then the prototypes
+        let mut started = Vec::new();
+        for (s, &ty) in specs.iter_mut().zip(&types) {
+            let pending = std::mem::take(&mut s.scripts);
+            if !pending.is_empty() || self.scripts.has_component(ty) {
+                started.push(self.start_scripts(pending, Some(ty), NodeId::default(), None));
+            }
+        }
         let doc = Arc::new(doc.clone());
         let mut defs = Vec::new();
         for (s, &ty) in specs.iter().zip(&types) {
@@ -552,7 +578,13 @@ impl Ui {
             }
         }
         if !errors.is_empty() {
+            for st in started {
+                self.scripts_failed(st);
+            }
             return Err(errors);
+        }
+        for st in started {
+            self.scripts_built(st, NodeId::default());
         }
         // 3. use them: sheets, then instances that exist
         for (s, def) in specs.iter().zip(defs) {
@@ -620,7 +652,7 @@ impl Ui {
         if !valid_type_name(&name) {
             errors.push(diag(pos, format!("<component> needs name=\"...\" (lowercase letters, digits and '-'; a package name and ':' may come first, like mylib:card), found '{name}'")));
         }
-        let mut spec = Spec { idx: c, name, base, doc: doc_text, props, actions, defaults, slots: Vec::new(), bindings: Vec::new(), sheets: Vec::new() };
+        let mut spec = Spec { idx: c, name, base, doc: doc_text, props, actions, defaults, slots: Vec::new(), bindings: Vec::new(), sheets: Vec::new(), scripts: Vec::new() };
         spec.sheets = doc.scoped.iter().filter(|&&(_, owner)| owner == c).map(|&(s, _)| s).collect();
         // the template
         let mut stack: Vec<usize> = doc.nodes[c].children.clone();

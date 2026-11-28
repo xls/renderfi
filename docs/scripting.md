@@ -1,8 +1,10 @@
 # Scripting plan
 
 Status: **AngelScript is done** as a generated binding plus an example host
-(see [guide/scripting.md](guide/scripting.md)); the other languages are
-still plans.
+(see [guide/scripting.md](guide/scripting.md)). **Script sections in markup
+and the script host registry are done** (`<script type="...">`,
+`rfRegisterScriptHost`): they are made for any language. The other
+languages are still plans.
 
 The user wants to try a few script languages before choosing: AngelScript
 first, one more small embeddable language, and QuickJS (JavaScript /
@@ -76,9 +78,21 @@ These hold today; keep them true when adding features.
      limits hold; actions it sends go through the same list as `on-*`
      actions; it cannot register types (`rfRegisterType`), define
      components or load other documents.
-   - A host must not find script code in markup by itself (`<script>` is
-     a parse error and stays one). Scripts are files that the document's
-     policy allows to load, named by a capability.
+   - A host does not look for script code in markup by itself. renderfi
+     keeps the `<script>` sections and gives a host only the ones it may
+     run. For a document that is not trusted that is none, unless the
+     policy lists the script type (`DocumentPolicy::scripts`). Then the
+     host gets the section with its document (`ScriptSection::document`),
+     and the rules above hold for it.
+
+13. **Script sections belong to the engine, script code to the host.**
+   Markup can hold `<script type="text/x">` in a document and in a
+   component. The engine keeps each section (type, text, place in its
+   file, document or component) and calls the host that is registered for
+   the type: load, unload, reload with a new text, and call a function by
+   the name of an action. The host interface names no language. A new
+   language is a new host and a new MIME type, with no change in the
+   engine (guide/scripting.md, "Writing a host for a new language").
 
 12. **Plugins of the app (an editor's script plugins) are owners.** A host
    makes one owner per plugin (`rfCreateOwner`) and makes it current

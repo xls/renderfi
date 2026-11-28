@@ -75,6 +75,9 @@ mod guide_propgrid;
 #[path = "../examples/guide_rtl.rs"]
 mod guide_rtl;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_scripts.rs"]
+mod guide_scripts;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_scroll.rs"]
 mod guide_scroll;
 #[allow(dead_code, unused)]
@@ -121,6 +124,10 @@ fn example_forms() {
 #[test]
 fn example_components() {
     guide_components::main();
+}
+#[test]
+fn example_scripts() {
+    guide_scripts::main();
 }
 #[test]
 fn example_rtl() {
@@ -268,9 +275,28 @@ fn app_ui() -> Ui {
     rf_markdown::Markdown::register(&mut ui).unwrap();
     rf_math::register(&mut ui).unwrap();
     guide_native::register(&mut ui);
+    ui.register_script_host(&["text/angelscript"], std::sync::Arc::new(QuietScripts)).unwrap();
     ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
     ui
+}
+
+/// A script host that takes every text and has no functions. The guide's
+/// markup with `<script type="text/angelscript">` loads with it; the code
+/// itself is run by the AngelScript example host (examples/angelscript).
+struct QuietScripts;
+
+impl renderfi::ScriptHost for QuietScripts {
+    fn load(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>) -> Result<(), Vec<renderfi::ScriptDiagnostic>> {
+        Ok(())
+    }
+    fn unload(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>) {}
+    fn reload(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>, _: &str) -> Result<(), Vec<renderfi::ScriptDiagnostic>> {
+        Ok(())
+    }
+    fn call(&self, _: &mut Ui, _: &std::sync::Arc<renderfi::ScriptSection>, _: &renderfi::ScriptCall) -> bool {
+        false
+    }
 }
 
 /// Names used as `src="name"` in a snippet. A guide snippet may use an icon or

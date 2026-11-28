@@ -72,6 +72,12 @@ pub struct DocumentPolicy {
     /// For script hosts (docs/scripting.md): what a script of this
     /// document may use. renderfi only stores the list.
     pub capabilities: Vec<String>,
+    /// The MIME types of script sections that may run in the document
+    /// (`text/angelscript`). Empty, the default: a `<script>` in the
+    /// document is an error and nothing runs. A listed type still needs a
+    /// registered host, and that host must keep the script to what
+    /// `capabilities` allows: renderfi cannot limit what script code does.
+    pub scripts: Vec<String>,
 }
 
 impl DocumentPolicy {
@@ -122,6 +128,13 @@ impl DocumentPolicy {
 
     pub fn capability(mut self, name: &str) -> Self {
         self.capabilities.push(name.to_string());
+        self
+    }
+
+    /// Let script sections of this MIME type run in the document (see
+    /// `scripts`).
+    pub fn allow_script(mut self, mime: &str) -> Self {
+        self.scripts.push(mime.trim().to_ascii_lowercase());
         self
     }
 }
@@ -578,6 +591,7 @@ impl Ui {
         for slot in &doc.slots {
             self.remove_stylesheet(slot);
         }
+        self.unload_document_scripts(container); // script.rs
         self.drop_bundle(&doc);
         if self.ctx.node(container).is_some() {
             self.ctx.set_document_scope(container, None);
@@ -705,6 +719,22 @@ impl Ui {
         if !self.sandbox.active() || actions.is_empty() {
             return;
         }
+        if !self.scripts.is_empty() {
+            // a document with scripts: they get its actions first, and what
+            // they do not take is filtered then (script.rs)
+            actions.retain(|a| match self.document_of(a.node) {
+                Some(c) => !self.hold_script_action(a, c),
+                None => true,
+            });
+        }
+        self.filter_actions_now(actions);
+    }
+
+    /// `filter_actions` without the scripts' turn.
+    pub(crate) fn filter_actions_now(&mut self, actions: &mut Vec<Action>) {
+        if !self.sandbox.active() || actions.is_empty() {
+            return;
+        }
         let mut blocked = Vec::new();
         actions.retain(|a| {
             let Some(c) = self.document_of(a.node) else { return true };
@@ -753,13 +783,32 @@ impl Ui {
         let parse_limits = rf_markup::ParseLimits { nodes: limits.nodes.saturating_sub(used), depth: limits.depth.saturating_sub(depth), style_bytes: limits.stylesheet_bytes };
         let name = file.unwrap_or("document");
         let join = |d: Vec<crate::Diagnostic>| d.iter().map(|d| format!("{name}:{d}")).collect::<Vec<_>>().join("; ");
-        let doc = rf_markup::parse_document_limited(text, self.parse_options(), &parse_limits).map_err(join)?;
+        let mut doc = rf_markup::parse_document_limited(text, self.parse_options(), &parse_limits).map_err(join)?;
         if !doc.component_links.is_empty() || doc.nodes.iter().any(|n| n.tag() == Some("component")) {
             return Err(format!("{name}: a document that is not trusted cannot define components"));
+        }
+        // script sections: only the types the policy lists, and only in
+        // the document's own file (script.rs)
+        let mut scripts = None;
+        if !doc.scripts.is_empty() {
+            let blocks = std::mem::take(&mut doc.scripts);
+            if parent != container {
+                return Err(format!("{name}:{}: a <script> cannot be in an included file; put it in the document itself", blocks[0].tag_pos));
+            }
+            let pending = self.prepare_scripts(blocks, file, doc.html || self.html_preset(), Some(container)).map_err(join)?;
+            scripts = Some(self.start_scripts(pending, None, container, Some(container)));
         }
         let saved = self.sandbox.building.replace(Building { doc: container, depth, count: true });
         let r = self.build_parsed_into(parent, doc, file);
         self.sandbox.building = saved;
+        match (&r, scripts) {
+            (Ok(()), Some(st)) => {
+                self.scripts_built(st, container);
+                self.scripts_ready();
+            }
+            (Err(_), Some(st)) => self.scripts_failed(st),
+            _ => {}
+        }
         r
     }
 

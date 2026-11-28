@@ -259,6 +259,33 @@ pub struct Document {
     /// `<link rel="preset" href="html">`: the document uses the HTML
     /// element names. The engine turns its HTML preset on.
     pub html: bool,
+    /// `<script>` elements, in document order (not in `nodes`). The parser
+    /// runs nothing; a script host of the app does (the engine's `script`
+    /// module).
+    pub scripts: Vec<ScriptBlock>,
+}
+
+/// `<script type="text/angelscript">...</script>` or `<script type="..."
+/// src="file"/>`: a script section as written.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScriptBlock {
+    /// The `type` attribute in lower case (a MIME type); empty when there
+    /// is none.
+    pub mime: String,
+    /// The `src` attribute: the file that holds the text.
+    pub src: Option<String>,
+    /// The text between the tags, as written (nothing is trimmed, so that
+    /// line numbers of the script are lines of the file from `pos` on).
+    pub text: String,
+    /// Where `text` starts in the file.
+    pub pos: Pos,
+    /// Where the `<script>` tag starts.
+    pub tag_pos: Pos,
+    /// The `<component>` element it is in (an index into `nodes`), or None
+    /// for a script of the document.
+    pub component: Option<usize>,
+    /// The bytes of `text` in the file.
+    pub span: Span,
 }
 
 /// `<link rel="component" href="card.rfml"/>`: a file of components to load.

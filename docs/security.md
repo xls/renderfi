@@ -7,7 +7,7 @@ Short answer:
 
 - Markup that the app ships (in its binary, its bundle or its own folder) is **trusted**. It can do what the app can do in the UI. That has not changed.
 - Markup from anywhere else should be loaded as a **document** with a **policy** (`Ui::load_document`, C: `rfLoadDocument`). It then runs in a sandbox. The rest of this page says what the sandbox stops and what it does not.
-- renderfi has **no script language**. Injected markup cannot run code. What it can do is draw, ask for files, and send actions to the app. Those three are what the sandbox controls.
+- renderfi has **no script language**. Injected markup cannot run code by itself. A `<script>` section runs only through a script host that the app registered, and a document that is not trusted runs none unless its policy lists the script type. What injected markup can do is draw, ask for files, and send actions to the app. Those three are what the sandbox controls.
 
 Contents: [the threat model](#the-threat-model), [what the review found](#what-the-review-found), [the sandbox](#the-sandbox-documents-with-a-policy), [policy reference](#policy-reference), [signed bundles](#signed-bundles), [the inspection protocol](#the-inspection-protocol), [what to do in your app](#what-to-do-in-your-app), [what is left](#what-is-left).
 
@@ -25,7 +25,7 @@ Contents: [the threat model](#the-threat-model), [what the review found](#what-t
 | 4 | Send data out without scripts | CSS that loads a different image URL for each value of an attribute. |
 | 5 | Reach native widgets | `<file-picker path="/etc">`, a widget of the app made with the attacker's attributes. |
 | 6 | Stop the app | A tree nested 10000 deep, includes without end, an image that claims a billion pixels, a selector that takes minutes. |
-| 7 | Scripts (when a script host is added) | Markup that makes a script host run something. |
+| 7 | Scripts (when the app has a script host) | Markup with a `<script>` that makes a script host run something. |
 | 8 | The inspection protocol | Use the tool socket of a shipped app to read and drive it. |
 
 **What is trusted.** The app's code. Files loaded with `load_markup`, `load_markup_file`, `set_stylesheet*`, `set_assets` (the app's own bundle or folder). Fonts the app adds. The user's own account on the computer.
@@ -53,7 +53,7 @@ Each row was a real hole. Each has a test that uses it (the test fails without t
 
 Things the review checked and found in order:
 
-- The markup parser uses no recursion and stops after 50 errors. `<script>` is an error.
+- The markup parser uses no recursion and stops after 50 errors. The parser runs nothing: it keeps the text of a `<script>` for the engine, which gives it to a script host only when the rules below allow it.
 - The bundle format (`.rfb`): counts, offsets and paths are checked; paths cannot hold `..`, a leading `/` or a backslash; inflate never writes more than the size the index names.
 - Asset paths are normalized and cannot leave the asset root. A remote file cannot name a local file (`file://`, absolute paths and `..` all resolve inside its own origin or are refused).
 - rf-http speaks only `http` and `https` (also after redirects), refuses user info in URLs, and limits header and body sizes.
@@ -92,7 +92,7 @@ The sandbox cannot stop a document from drawing a fake login **inside its own bo
 
 **6. Stopping the app: limits.** Nodes, depth, includes, include depth, markup bytes, CSS bytes, selector length, image pixels and decoded bytes are limited (see the table below). The parser and the decoders check the limits while they work and stop there; nothing is built first and measured after.
 
-**7. Scripts.** There are none. When a script host is added it must take its rights from the policy: `policy.capabilities` and `ui.document_capabilities(node)`. See [scripting.md](scripting.md).
+**7. Scripts: off unless the policy names the type.** renderfi runs no code. An app can register script hosts for the `<script type="...">` sections of its own markup. In a document that is not trusted, a `<script>` is an error: the document does not load, and the host never sees the text. A policy can allow script types by name (`policy.scripts`, `allow_script("text/angelscript")`). An allowed script is written inside the element (`src` loads no file), and its type still needs a registered host. renderfi cannot limit what script code does. So the host must take the script's rights from the policy: `policy.capabilities` and `ui.document_capabilities(node)`. The host sees which document a section is in (`ScriptSection::document`, `RfScriptInfo.document`). Do not list a type if its host cannot keep a script inside those rights. Actions of the document go to its scripts first. An action that no script takes still needs to be on the policy's action list. See [guide/scripting.md](guide/scripting.md#security).
 
 **Style isolation.** The document's CSS styles only the document's nodes. It uses the scope scheme of components: the container is the host of the document's nodes, the document's sheets have the document's scope number, and `:host` and `::part()` rules are dropped (they would reach the container). The app's CSS styles the document only when the policy sets `app_styles`. Inherited values (font, color, CSS variables) always come in from the container. `@keyframes` of a document never replace the app's keyframes of the same name.
 
@@ -112,6 +112,7 @@ The sandbox cannot stop a document from drawing a fake login **inside its own bo
 | `attribute_selectors` (`RF_DOCUMENT_ATTRIBUTE_SELECTORS_BIT`) | false | `[attr=value]` selectors work. |
 | `signer` (`pSignerKey`) | none | A bundle must be signed with this key. |
 | `capabilities` (`capabilities`) | none | For script hosts. |
+| `scripts` (`scripts`) | none | The MIME types of `<script>` sections that may run. Empty: a `<script>` is an error. |
 | `limits` | see below | |
 
 `OriginPolicy::same_origin()`:

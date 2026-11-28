@@ -69,6 +69,9 @@ template <> inline RfGridColumn init<RfGridColumn>() { RfGridColumn v{}; v.sType
 template <> inline RfGridEvent init<RfGridEvent>() { RfGridEvent v{}; v.sType = RF_STRUCTURE_TYPE_GRID_EVENT; return v; }
 template <> inline RfUndoState init<RfUndoState>() { RfUndoState v{}; v.sType = RF_STRUCTURE_TYPE_UNDO_STATE; return v; }
 template <> inline RfDiagnostic init<RfDiagnostic>() { RfDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; return v; }
+template <> inline RfScriptInfo init<RfScriptInfo>() { RfScriptInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO; return v; }
+template <> inline RfScriptHostInfo init<RfScriptHostInfo>() { RfScriptHostInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO; return v; }
+template <> inline RfScriptDiagnostic init<RfScriptDiagnostic>() { RfScriptDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC; return v; }
 template <> inline RfDraw3d init<RfDraw3d>() { RfDraw3d v{}; v.sType = RF_STRUCTURE_TYPE_DRAW_3D; return v; }
 template <> inline RfScene3d init<RfScene3d>() { RfScene3d v{}; v.sType = RF_STRUCTURE_TYPE_SCENE_3D; return v; }
 template <> inline RfTargetPass init<RfTargetPass>() { RfTargetPass v{}; v.sType = RF_STRUCTURE_TYPE_TARGET_PASS; return v; }
@@ -907,6 +910,8 @@ struct DocumentPolicy {
     std::string_view badge{};
     /// For script hosts: what a script of this document may use (rfGetDocumentCapabilities).
     std::string_view capabilities{};
+    /// The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows.
+    std::string_view scripts{};
     /// NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused).
     const uint8_t* pSignerKey = nullptr;
     /// Limits; 0 means the default. Bytes of one markup file (default 1 MiB).
@@ -942,6 +947,7 @@ struct DocumentPolicy {
         v.schemes = schemes.data(); v.schemesLength = schemes.size();
         v.badge = badge.data(); v.badgeLength = badge.size();
         v.capabilities = capabilities.data(); v.capabilitiesLength = capabilities.size();
+        v.scripts = scripts.data(); v.scriptsLength = scripts.size();
         v.pSignerKey = pSignerKey;
         v.maxMarkupBytes = maxMarkupBytes;
         v.maxStylesheetBytes = maxStylesheetBytes;
@@ -1626,6 +1632,115 @@ struct Diagnostic {
     operator RfDiagnostic() const { return c(); }
 };
 
+/// A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo.
+/// The C++ form of RfScriptInfo: `c()` gives the C struct.
+struct ScriptInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_INFO;
+    const void* pNext = nullptr;
+    RfScript script{};
+    /// The MIME type in lower case: 'text/angelscript'.
+    std::string_view type{};
+    /// The text, as written in the markup (or the text of the src file).
+    std::string_view source{};
+    /// The file the text is in: the markup file, or the src file. Empty: markup given in code.
+    std::string_view file{};
+    /// The line of file where the text starts, from 1 (1 for a src file). Line n of the script is line (line + n - 1) of the file; rfReportScriptDiagnostic does this.
+    uint32_t line{};
+    /// The column where the text starts, from 1.
+    uint32_t column{};
+    /// The component it belongs to (one script for all its instances), or 0 for a script of a document.
+    RfTypeId component{};
+    /// A script of a document: the root node of the document (the container of a sandboxed one); 0 while the document is built. 0 for a script of a component.
+    RfNode root{};
+    /// The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities).
+    RfNode document{};
+    /// The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded.
+    RfOwner owner{};
+    /// The text came from a src file.
+    RfBool32 external{};
+    /// The host has it loaded. 0 after a load that failed, until a reload builds.
+    RfBool32 running{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptInfo c() const {
+        RfScriptInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.script = script;
+        v.type = type.data(); v.typeLength = type.size();
+        v.source = source.data(); v.sourceLength = source.size();
+        v.file = file.data(); v.fileLength = file.size();
+        v.line = line;
+        v.column = column;
+        v.component = component;
+        v.root = root;
+        v.document = document;
+        v.owner = owner;
+        v.external = external;
+        v.running = running;
+        return v;
+    }
+    operator RfScriptInfo() const { return c(); }
+};
+
+/// A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.
+/// The C++ form of RfScriptHostInfo: `c()` gives the C struct.
+struct ScriptHostInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO;
+    const void* pNext = nullptr;
+    /// The MIME types it takes, separated by spaces: 'text/angelscript'.
+    std::string_view types{};
+    /// Passed to the callbacks.
+    void* userData = nullptr;
+    RfScriptLoadFn load{};
+    RfScriptUnloadFn unload{};
+    RfScriptReloadFn reload{};
+    /// NULL: no action goes to the scripts.
+    RfScriptCallFn call{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptHostInfo c() const {
+        RfScriptHostInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.types = types.data(); v.typesLength = types.size();
+        v.userData = userData;
+        v.load = load;
+        v.unload = unload;
+        v.reload = reload;
+        v.call = call;
+        return v;
+    }
+    operator RfScriptHostInfo() const { return c(); }
+};
+
+/// A problem in a script section, with its place in the section's text.
+/// The C++ form of RfScriptDiagnostic: `c()` gives the C struct.
+struct ScriptDiagnostic {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC;
+    const void* pNext = nullptr;
+    RfSeverity severity{};
+    /// The line in the section's text, from 1; 0 when it is not known.
+    uint32_t line{};
+    /// The column, from 1; 0 when it is not known.
+    uint32_t column{};
+    /// The node it is about (a widget that failed), or 0.
+    RfNode node{};
+    /// UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function.
+    std::string_view message{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptDiagnostic c() const {
+        RfScriptDiagnostic v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.severity = severity;
+        v.line = line;
+        v.column = column;
+        v.node = node;
+        v.message = message.data(); v.messageLength = message.size();
+        return v;
+    }
+    operator RfScriptDiagnostic() const { return c(); }
+};
+
 /// One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off.
 /// The C++ form of RfDraw3d: `c()` gives the C struct.
 struct Draw3d {
@@ -2117,6 +2232,22 @@ public:
     RfResult reportDiagnostic(const rf::Diagnostic& pDiagnostic) { RfDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportDiagnostic(&pDiagnostic_); }
     /// Take the oldest diagnostic, or RF_EMPTY when there is none.
     RfDiagnostic nextDiagnostic() { RfDiagnostic pDiagnostic{}; pDiagnostic.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; check(ctx_, rfNextDiagnostic(ctx_, &pDiagnostic), "rfNextDiagnostic"); return pDiagnostic; }
+    /// Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.
+    RfResult registerScriptHost(const RfScriptHostInfo* pInfo) { return check(ctx_, rfRegisterScriptHost(ctx_, pInfo), "rfRegisterScriptHost"); }
+    RfResult registerScriptHost(const rf::ScriptHostInfo& pInfo) { RfScriptHostInfo pInfo_ = pInfo.c(); return registerScriptHost(&pInfo_); }
+    /// Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host.
+    RfResult unregisterScriptHost(std::string_view type) { return check(ctx_, rfUnregisterScriptHost(ctx_, type.data(), type.size()), "rfUnregisterScriptHost"); }
+    /// The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
+    std::vector<RfScript> enumerateScripts() { uint32_t pCount = 0; check(ctx_, rfEnumerateScripts(ctx_, &pCount, nullptr), "rfEnumerateScripts"); std::vector<RfScript> out(pCount); check(ctx_, rfEnumerateScripts(ctx_, &pCount, out.data()), "rfEnumerateScripts"); out.resize(pCount); return out; }
+    /// A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone.
+    RfScriptInfo getScriptInfo(RfScript script) { RfScriptInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO; check(ctx_, rfGetScriptInfo(ctx_, script, &pInfo), "rfGetScriptInfo"); return pInfo; }
+    /// Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why.
+    RfResult reloadScript(RfScript script, std::string_view source) { return check(ctx_, rfReloadScript(ctx_, script, source.data(), source.size()), "rfReloadScript"); }
+    /// For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks.
+    RfResult reportScriptDiagnostic(RfScript script, const RfScriptDiagnostic* pDiagnostic) { return check(ctx_, rfReportScriptDiagnostic(ctx_, script, pDiagnostic), "rfReportScriptDiagnostic"); }
+    RfResult reportScriptDiagnostic(RfScript script, const rf::ScriptDiagnostic& pDiagnostic) { RfScriptDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportScriptDiagnostic(script, &pDiagnostic_); }
+    /// The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array.
+    std::vector<RfScriptDiagnostic> getScriptDiagnostics(RfScript script) { uint32_t pCount = 0; check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, nullptr), "rfGetScriptDiagnostics"); std::vector<RfScriptDiagnostic> out(pCount); check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, out.data()), "rfGetScriptDiagnostics"); out.resize(pCount); return out; }
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     RfResult setTimer(std::string_view name, uint32_t intervalMs, RfBool32 repeat) { return check(ctx_, rfSetTimer(ctx_, name.data(), name.size(), intervalMs, repeat), "rfSetTimer"); }
     /// Stop the timer with this name. RF_EMPTY when there is none.
