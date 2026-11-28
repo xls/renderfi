@@ -630,3 +630,18 @@ fn mask_position_animates() {
     let b = mask(&mut ui);
     assert_ne!(a, b, "the mask moves");
 }
+
+#[test]
+fn shadows_take_rem_and_em() {
+    // the root font is 16 px; the box's own font is 10 px
+    let mut ui = ui_with(
+        ":root { font-size: 16 } #b { font-size: 10; box-shadow: 0 0.5rem 1em 0.25rem rgba(0, 0, 0, 0.5), inset 1em 2px 0 red; text-shadow: 0.125rem 1em 0.5em red }",
+        r#"<box style="width: 400; height: 300"><text id="b" style="width: 200; height: 100">Hi</text></box>"#,
+    );
+    no_warnings(&mut ui);
+    let l = ui.layout(node(&ui, "b")).unwrap();
+    let d = l.style.paint.deco.clone().unwrap();
+    assert_eq!((d.shadows[0].dx, d.shadows[0].dy, d.shadows[0].blur, d.shadows[0].spread), (0.0, 8.0, 10.0, 4.0));
+    assert_eq!((d.shadows[1].dx, d.shadows[1].dy, d.shadows[1].inset), (10.0, 2.0, true));
+    assert_eq!(l.style.text.shadows.list()[0], TextShadow { dx: 2.0, dy: 10.0, blur: 5.0, color: 0xFFFF_0000 });
+}

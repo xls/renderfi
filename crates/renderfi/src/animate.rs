@@ -1047,7 +1047,7 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
         Val::O(_) => origin_val(&TransformOrigin::parse(t).ok()?),
         Val::Filter(_) => Val::Filter(FilterList::parse(t).ok()?),
         Val::Clip(_) => Val::Clip(ClipPath::parse(t).ok()?),
-        Val::Shadows(_) => Val::Shadows(Shadow::parse_list(t).ok()?),
+        Val::Shadows(_) => Val::Shadows(Shadow::parse_list_env(t, env).ok()?),
         Val::Layers(_) => Val::Layers(rf_core::deco::parse_layers(t, "", "", "").ok()?),
         Val::Corner(_) => Val::Corner(rf_core::deco::parse_corner(t)?),
         Val::Weight(_) => Val::Weight(match t {

@@ -1357,8 +1357,8 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
             _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
         }
     }
+    finish(&mut cs, late, &local, warnings);
     env.used.set(env.used.get() | local.used.get());
-    finish(&mut cs, late, warnings);
     cs
 }
 
@@ -2083,7 +2083,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
 
 /// What depends on several values: grid properties count on a grid only,
 /// the box clips when it does not show its overflow, and the transform.
-fn finish(cs: &mut ComputedStyle, mut late: Late, warnings: &mut Vec<String>) {
+fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut Vec<String>) {
     warnings.append(&mut late.space_warnings);
     // how far a span with this style is raised on its line
     cs.text.rise = cs.vertical_align.raise(cs.text.font_size, cs.text.line_height);
@@ -2144,7 +2144,7 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, warnings: &mut Vec<String>) {
     }
     cs.paint.effects = late.effects.and_then(|set| effects(&set, warnings));
     if let Some(set) = late.deco {
-        cs.paint.deco = deco(&set, warnings);
+        cs.paint.deco = deco(&set, env, warnings);
         cs.sync_border();
     }
     // border-radius: 50%: the corners without a radius of their own
@@ -2155,7 +2155,7 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, warnings: &mut Vec<String>) {
         }
     }
     if let Some(value) = late.text_shadow {
-        match TextShadows::parse(value.as_str().unwrap_or_default(), cs.text.color) {
+        match TextShadows::parse_env(value.as_str().unwrap_or_default(), cs.text.color, env) {
             Ok(shadows) => cs.text.shadows = shadows,
             Err(w) => warnings.push(w),
         }
@@ -2175,7 +2175,7 @@ fn font_weight(x: Atom) -> u16 {
 /// The decorations from the property values that are set. A value that
 /// cannot be read counts as not set and gives a warning.
 #[cold]
-fn deco(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<BoxDeco>> {
+fn deco(set: &[(Atom, &Value)], env: &LenEnv, warnings: &mut Vec<String>) -> Option<Box<BoxDeco>> {
     let mut d = BoxDeco::default();
     let text = |name: Atom| set.iter().find(|(n, _)| *n == name).and_then(|(_, v)| v.as_str()).unwrap_or_default();
     match crate::deco::parse_layers(text(a::BACKGROUND_IMAGE), text(a::BACKGROUND_SIZE), text(a::BACKGROUND_POSITION), text(a::BACKGROUND_REPEAT)) {
@@ -2219,7 +2219,7 @@ fn deco(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<BoxDec
         let place = |names: [Atom; 4]| names.iter().position(|n| n == name);
         let string = value.as_str().unwrap_or_default();
         match (*name, *value) {
-            (a::BOX_SHADOW, _) => match crate::deco::Shadow::parse_list(string) {
+            (a::BOX_SHADOW, _) => match crate::deco::Shadow::parse_list_env(string, env) {
                 Ok(list) => d.shadows = list,
                 Err(w) => warnings.push(w),
             },

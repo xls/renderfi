@@ -32,7 +32,7 @@ pub struct Shadow {
 
 /// The lengths (px) and the color of a shadow value, and whether `inset`
 /// is in it: `x y [blur [spread]] [color]`, the color and `inset` at any place.
-fn shadow_parts(s: &str) -> Option<(Vec<f32>, Option<u32>, bool)> {
+fn shadow_parts(s: &str, env: &crate::LenEnv) -> Option<(Vec<f32>, Option<u32>, bool)> {
     let (mut nums, mut color, mut inset) = (Vec::new(), None, false);
     // rgba(0, 0, 0, 0.4) stays whole
     for t in split_spaces(s) {
@@ -42,10 +42,29 @@ fn shadow_parts(s: &str) -> Option<(Vec<f32>, Option<u32>, bool)> {
         }
         match t.strip_suffix("px").unwrap_or(t).parse::<f32>() {
             Ok(v) if v.is_finite() => nums.push(v),
-            _ => color = Some(parse_color(t)?),
+            _ => match shadow_length(t, env) {
+                // a length with another unit: `0.5rem`, `1em`, `calc(...)`
+                Some(v) => nums.push(v),
+                None => color = Some(parse_color(t)?),
+            },
         }
     }
     Some((nums, color, inset))
+}
+
+/// A shadow length that is not a plain number: px from `rem`, `em`, the
+/// window units and math. (A percentage is no shadow length.)
+fn shadow_length(t: &str, env: &crate::LenEnv) -> Option<f32> {
+    // (a color is no length: only try what starts like a number or math)
+    let first = t.chars().next()?;
+    if !(first.is_ascii_digit() || matches!(first, '-' | '+' | '.') || t.contains('(') && !t.contains(',')) {
+        return None;
+    }
+    let l = crate::value::Length::parse(t)?;
+    if !l.is_number() || matches!(l.unit, crate::value::LengthUnit::Percent | crate::value::LengthUnit::Calc) {
+        return None;
+    }
+    l.resolve_px(env).filter(|v| v.is_finite())
 }
 
 impl Shadow {
@@ -57,7 +76,12 @@ impl Shadow {
     /// One shadow: `[inset] x y [blur [spread]] [color]`. Default color:
     /// black with 30% alpha.
     pub fn parse(s: &str) -> Option<Shadow> {
-        let (nums, color, inset) = shadow_parts(s)?;
+        Shadow::parse_env(s, &crate::LenEnv::default())
+    }
+
+    /// [`Shadow::parse`] with `em`, `rem` and the window units of `env`.
+    pub fn parse_env(s: &str, env: &crate::LenEnv) -> Option<Shadow> {
+        let (nums, color, inset) = shadow_parts(s, env)?;
         if !(2..=4).contains(&nums.len()) {
             return None;
         }
@@ -67,11 +91,16 @@ impl Shadow {
     /// CSS `box-shadow`: `none` or shadows separated by commas. The first
     /// one is drawn on top.
     pub fn parse_list(s: &str) -> Result<Vec<Shadow>, String> {
+        Shadow::parse_list_env(s, &crate::LenEnv::default())
+    }
+
+    /// [`Shadow::parse_list`] with `em`, `rem` and the window units of `env`.
+    pub fn parse_list_env(s: &str, env: &crate::LenEnv) -> Result<Vec<Shadow>, String> {
         let s = s.trim();
         if s.is_empty() || s.eq_ignore_ascii_case("none") {
             return Ok(Vec::new());
         }
-        split_top(s, ',').into_iter().map(|one| Shadow::parse(one).ok_or_else(|| format!("box-shadow: '{one}' is not [inset] x y [blur [spread]] [color]"))).collect()
+        split_top(s, ',').into_iter().map(|one| Shadow::parse_env(one, env).ok_or_else(|| format!("box-shadow: '{one}' is not [inset] x y [blur [spread]] [color]"))).collect()
     }
 
     fn mix(&self, to: &Shadow, t: f32) -> Shadow {
@@ -173,13 +202,18 @@ impl TextShadows {
     /// commas, as many as wanted. `default_color` is the color of a shadow
     /// without one (the text color).
     pub fn parse(s: &str, default_color: u32) -> Result<TextShadows, String> {
+        TextShadows::parse_env(s, default_color, &crate::LenEnv::default())
+    }
+
+    /// [`TextShadows::parse`] with `em`, `rem` and the window units of `env`.
+    pub fn parse_env(s: &str, default_color: u32, env: &crate::LenEnv) -> Result<TextShadows, String> {
         let s = s.trim();
         if s.is_empty() || s.eq_ignore_ascii_case("none") {
             return Ok(TextShadows::NONE);
         }
         let mut list = Vec::new();
         for one in split_top(s, ',') {
-            let parts = shadow_parts(one).filter(|(nums, _, inset)| !inset && (2..=3).contains(&nums.len()));
+            let parts = shadow_parts(one, env).filter(|(nums, _, inset)| !inset && (2..=3).contains(&nums.len()));
             let (nums, color, _) = parts.ok_or_else(|| format!("text-shadow: '{one}' is not x y [blur] [color]"))?;
             list.push(TextShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).max(0.0), color: color.unwrap_or(default_color) });
         }
@@ -581,6 +615,18 @@ mod tests {
         let inset = Shadow::parse_list("inset 0 2px 4px #000").unwrap();
         assert!(mix_shadows(&a, &inset, 0.5).is_none());
         assert!(mix_shadows(&[], &inset, 0.5).unwrap()[0].inset);
+    }
+
+    #[test]
+    fn shadow_lengths_with_units() {
+        let env = crate::LenEnv::new(10.0, 16.0, (800.0, 600.0));
+        let l = Shadow::parse_list_env("0 0.5rem 1em -0.25rem rgba(0, 0, 0, 0.5), 1vw 2px", &env).unwrap();
+        assert_eq!((l[0].dx, l[0].dy, l[0].blur, l[0].spread), (0.0, 8.0, 10.0, -4.0));
+        assert_eq!((l[1].dx, l[1].dy), (8.0, 2.0));
+        let t = TextShadows::parse_env("1rem 0.5em 2px #f00", 0, &env).unwrap();
+        assert_eq!(t.list()[0], TextShadow { dx: 16.0, dy: 5.0, blur: 2.0, color: 0xFFFF_0000 });
+        // a percentage is no shadow length
+        assert!(Shadow::parse_list_env("10% 2px", &env).is_err());
     }
 
     #[test]
