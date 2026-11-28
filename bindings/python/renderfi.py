@@ -1770,6 +1770,7 @@ _SIGNATURES = {
     "rfTreeGetSelection": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]),
     "rfTreeGetMovedItems": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]),
     "rfTreeApplyMove": (RfResult, [RfContext, RfNode]),
+    "rfTreeSetSort": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfBool32, RfBool32]),
     "rfDockAttach": (RfResult, [RfContext, RfNode]),
     "rfDockSaveLayout": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfDockRestoreLayout": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),

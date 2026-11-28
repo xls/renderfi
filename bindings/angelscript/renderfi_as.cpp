@@ -4207,6 +4207,16 @@ void g_rfTreeApplyMove(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfTreeApplyMove", r); return; }
 }
 
+void g_rfTreeSetSort(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfBool32 v2 = (RfBool32)(gen->GetArgByte(2) != 0);
+    RfBool32 v3 = (RfBool32)(gen->GetArgByte(3) != 0);
+    RfResult r = rfTreeSetSort(self, v0, a1.data(), a1.size(), v2, v3);
+    if (r < 0) { fail("rfTreeSetSort", r); return; }
+}
+
 void g_rfDockAttach(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
@@ -6437,6 +6447,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "array<uint>@ treeGetSelection(Node tree)", g_rfTreeGetSelection, RF_FEATURE_WIDGETS_BIT},
         {"Context", "array<uint>@ treeGetMovedItems(Node tree)", g_rfTreeGetMovedItems, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void treeApplyMove(Node tree)", g_rfTreeApplyMove, RF_FEATURE_WIDGETS_BIT},
+        {"Context", "void treeSetSort(Node tree, const string &in key, bool descending, bool foldersFirst)", g_rfTreeSetSort, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void dockAttach(Node dock)", g_rfDockAttach, RF_FEATURE_WIDGETS_BIT},
         {"Context", "string dockSaveLayout(Node dock)", g_rfDockSaveLayout, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void dockRestoreLayout(Node dock, const string &in text)", g_rfDockRestoreLayout, RF_FEATURE_WIDGETS_BIT},

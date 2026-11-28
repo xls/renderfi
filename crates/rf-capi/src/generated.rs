@@ -1636,7 +1636,7 @@ pub const RF_TREE_EVENT_LOAD: RfTreeEventType = 7;
 pub const RF_TREE_EVENT_CONTEXT_MENU: RfTreeEventType = 8;
 /// The user changed a widget in a template row of item.
 pub const RF_TREE_EVENT_EDIT: RfTreeEventType = 9;
-/// A click on column number index; on: descending. Nothing is sorted yet.
+/// A click on column number index; on: descending. The view has sorted the items by the column's sort key already.
 pub const RF_TREE_EVENT_SORT: RfTreeEventType = 10;
 
 /// Where dropped items go, next to the target item.
@@ -2377,6 +2377,7 @@ pub type PFN_rfTreeGetEvent = unsafe extern "C" fn(RfContext, RfNode, *mut RfTre
 pub type PFN_rfTreeGetSelection = unsafe extern "C" fn(RfContext, RfNode, *mut u32, *mut u32) -> RfResult;
 pub type PFN_rfTreeGetMovedItems = unsafe extern "C" fn(RfContext, RfNode, *mut u32, *mut u32) -> RfResult;
 pub type PFN_rfTreeApplyMove = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfTreeSetSort = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize, RfBool32, RfBool32) -> RfResult;
 pub type PFN_rfDockAttach = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfDockSaveLayout = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfDockRestoreLayout = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
@@ -2607,6 +2608,13 @@ pub unsafe extern "C" fn rfTreeGetMovedItems(_: RfContext, _: RfNode, _: *mut u3
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTreeApplyMove(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTreeSetSort(_: RfContext, _: RfNode, _: *const c_char, _: usize, _: RfBool32, _: RfBool32) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -3051,6 +3059,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfTreeGetSelection = rfTreeGetSelection;
         const _: $crate::generated::PFN_rfTreeGetMovedItems = rfTreeGetMovedItems;
         const _: $crate::generated::PFN_rfTreeApplyMove = rfTreeApplyMove;
+        const _: $crate::generated::PFN_rfTreeSetSort = rfTreeSetSort;
         const _: $crate::generated::PFN_rfDockAttach = rfDockAttach;
         const _: $crate::generated::PFN_rfDockSaveLayout = rfDockSaveLayout;
         const _: $crate::generated::PFN_rfDockRestoreLayout = rfDockRestoreLayout;
@@ -3371,6 +3380,7 @@ macro_rules! rf_proc_table {
             ("rfTreeGetSelection", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeGetSelection, unsafe extern "C" fn()>(rfTreeGetSelection) })),
             ("rfTreeRemoveItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeRemoveItem, unsafe extern "C" fn()>(rfTreeRemoveItem) })),
             ("rfTreeSetItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeSetItem, unsafe extern "C" fn()>(rfTreeSetItem) })),
+            ("rfTreeSetSort", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTreeSetSort, unsafe extern "C" fn()>(rfTreeSetSort) })),
             ("rfUndo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndo, unsafe extern "C" fn()>(rfUndo) })),
             ("rfUndoBeginGroup", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoBeginGroup, unsafe extern "C" fn()>(rfUndoBeginGroup) })),
             ("rfUndoClear", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoClear, unsafe extern "C" fn()>(rfUndoClear) })),
@@ -3587,6 +3597,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfTreeGetSelection", "owner"),
     ("rfTreeGetMovedItems", "owner"),
     ("rfTreeApplyMove", "owner"),
+    ("rfTreeSetSort", "owner"),
     ("rfDockAttach", "owner"),
     ("rfDockSaveLayout", "owner"),
     ("rfDockRestoreLayout", "owner"),

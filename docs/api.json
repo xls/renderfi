@@ -1830,7 +1830,7 @@
       {"name": "RF_TREE_EVENT_LOAD", "value": 7, "doc": "The lazy item was opened: add its children, then set its 'lazy' to false."},
       {"name": "RF_TREE_EVENT_CONTEXT_MENU", "value": 8, "doc": "A right-click on item (RF_TREE_NO_ITEM: on empty space)."},
       {"name": "RF_TREE_EVENT_EDIT", "value": 9, "doc": "The user changed a widget in a template row of item."},
-      {"name": "RF_TREE_EVENT_SORT", "value": 10, "doc": "A click on column number index; on: descending. Nothing is sorted yet."}
+      {"name": "RF_TREE_EVENT_SORT", "value": 10, "doc": "A click on column number index; on: descending. The view has sorted the items by the column's sort key already."}
     ]},
     {"kind": "enum", "name": "RfTreeDropPosition", "type": "int32_t", "doc": "Where dropped items go, next to the target item.", "values": [
       {"name": "RF_TREE_DROP_BEFORE", "value": 0, "doc": "Before the target, under the same parent."},
@@ -1891,6 +1891,14 @@
     {"kind": "function", "name": "rfTreeApplyMove", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "tree", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTreeSetSort", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "tree", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "key", "type": "const char*", "dir": "in", "len": "keyLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "'label' or the name of a field set with rfTreeSetItem. Fields compare by type: numbers by value, text in natural order ('file 9' before 'file 10'). Items without the field come last."},
+      {"name": "keyLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "descending", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "foldersFirst", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Folders (items with children, lazy items, items of kind 'folder') come first, in both directions."}
     ]},
     {"kind": "enum", "name": "RfDockZone", "type": "int32_t", "doc": "Where rfDockMovePanel puts a panel in the target area.", "values": [
       {"name": "RF_DOCK_ZONE_CENTER", "value": 0, "doc": "A new tab in the area."},

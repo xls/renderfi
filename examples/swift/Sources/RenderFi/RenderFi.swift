@@ -779,7 +779,7 @@ public enum TreeEventType: Int32 {
     case contextMenu = 8
     /// The user changed a widget in a template row of item.
     case edit = 9
-    /// A click on column number index; on: descending. Nothing is sorted yet.
+    /// A click on column number index; on: descending. The view has sorted the items by the column's sort key already.
     case sort = 10
     /// The C value, for the C functions.
     public var c: RfTreeEventType { RfTreeEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
@@ -2380,6 +2380,13 @@ public final class Context {
     /// Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).
     @discardableResult public func treeApplyMove(_ tree: Node) throws -> Int32 {
         let res__ = try check(rfTreeApplyMove(handle, tree.handle), "rfTreeApplyMove")
+        return res__
+    }
+
+    /// Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are).
+    @discardableResult public func treeSetSort(_ tree: Node, _ key: String, _ descending: RfBool32, _ foldersFirst: RfBool32) throws -> Int32 {
+        let key_ = Array(key.utf8CString)
+        let res__ = try check(rfTreeSetSort(handle, tree.handle, key_, key_.count - 1, descending, foldersFirst), "rfTreeSetSort")
         return res__
     }
 
