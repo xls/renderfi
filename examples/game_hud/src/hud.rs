@@ -260,7 +260,7 @@ impl Hud {
             score: game.score,
             best: game.best.max(game.score),
             combo: (game.combo, if game.combo > 1 { (game.combo_left / COMBO_TIME * 50.0) as u32 * 2 } else { 0 }),
-            help: game.time < HELP && game.wave <= 1,
+            help: game.time < HELP && game.wave <= 1 && game.mode == Mode::Play,
             mode: Some(game.mode),
             menu: game.menu,
             slot: game.slot,

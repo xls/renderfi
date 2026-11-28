@@ -301,6 +301,8 @@ fn pointer(hud: &Hud, action: &renderfi::Action, game: &mut Game) -> bool {
 enum Step {
     /// The autopilot plays (true) or stops.
     Bot(bool),
+    /// The next wave is this one, and it comes soon.
+    Wave(u32),
     Key(pf::Key),
     Give(game::Item),
     Damage(f64),
@@ -321,12 +323,12 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
     use Step::*;
     use game::Item;
     use pf::Key::*;
-    let fight: Script = &[(0.0, Bot(true))];
-    let overdrive: Script = &[(0.0, Bot(true)), (8.0, Key(Char('q'))), (8.6, Key(Char('q')))];
-    let inventory: Script = &[(0.0, Bot(true)), (6.0, Give(Item::ShieldCell)), (6.0, Give(Item::Weapon(1))), (6.0, Give(Item::ChargeCell)), (6.2, Key(Tab)), (6.4, Key(Right)), (6.6, Key(Right))];
-    let pause: Script = &[(0.0, Bot(true)), (5.0, Damage(70.0)), (5.5, Key(Escape)), (5.8, Key(Down))];
-    let over: Script = &[(0.0, Bot(true)), (9.0, Damage(500.0))];
-    let scenes: [(&str, Script, f64); 5] = [("fight", fight, 12.0), ("overdrive", overdrive, 9.0), ("inventory", inventory, 7.0), ("pause", pause, 6.2), ("gameover", over, 9.8)];
+    let fight: Script = &[(0.0, Wave(3)), (0.0, Bot(true)), (4.0, Damage(40.0)), (7.6, Damage(25.0))];
+    let overdrive: Script = &[(0.0, Wave(2)), (0.0, Bot(true)), (5.0, Key(Char('q'))), (5.6, Key(Char('q')))];
+    let inventory: Script = &[(0.0, Bot(true)), (5.0, Give(Item::ShieldCell)), (5.0, Give(Item::Weapon(1))), (5.0, Give(Item::ChargeCell)), (5.2, Key(Tab)), (5.4, Key(Right)), (5.6, Key(Right))];
+    let pause: Script = &[(0.0, Wave(2)), (0.0, Bot(true)), (4.0, Damage(70.0)), (4.5, Key(Escape)), (4.8, Key(Down))];
+    let over: Script = &[(0.0, Wave(4)), (0.0, Bot(true)), (6.0, Damage(500.0))];
+    let scenes: [(&str, Script, f64); 5] = [("fight", fight, 8.0), ("overdrive", overdrive, 6.0), ("inventory", inventory, 6.0), ("pause", pause, 5.2), ("gameover", over, 6.8)];
     std::fs::create_dir_all(dir)?;
     for (w, h) in [(1280u32, 720u32), (1920, 1080)] {
         for (name, script, end) in &scenes {
@@ -341,6 +343,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
                 while let Some((_, step)) = script.get(next).filter(|(at, _)| *at <= t) {
                     match step {
                         Bot(on) => bot = *on,
+                        Wave(n) => game.skip_to_wave(*n),
                         Key(key) => _ = game.key(key, false),
                         Give(item) => game.give(*item),
                         Damage(amount) => game.damage(*amount),
@@ -362,7 +365,7 @@ fn shots(dir: &std::path::Path) -> Result<(), Error> {
             for warning in hud.ui.take_warnings() {
                 eprintln!("game-hud: {warning}");
             }
-            println!("{}", path.display());
+            println!("{}: wave {}, {} enemies, score {}", path.display(), game.wave, game.enemies.len(), game.score);
         }
     }
     Ok(())
@@ -554,7 +557,7 @@ mod tests {
     #[ignore]
     fn frame_cost() {
         let mut rig = Rig::new();
-        rig.game.wave_break = 1.0;
+        rig.game.skip_to_wave(6);
         rig.game.view = (1920.0, 1080.0);
         let mut times = Vec::new();
         for frame in 0..60 * 40 {
@@ -568,6 +571,7 @@ mod tests {
             }
             if rig.game.mode == Mode::Over {
                 rig.game.restart();
+                rig.game.skip_to_wave(6);
                 rig.game.view = (1920.0, 1080.0);
             }
         }

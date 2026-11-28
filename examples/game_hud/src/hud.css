@@ -41,7 +41,8 @@
   border-color: var(--line);
   background-color: var(--panel);
   background-gradient-to: var(--panel-end);
-  box-shadow: 0 0.3rem 1.2rem #00000070;
+  /* box-shadow takes pixels: rem in it is not resolved yet */
+  box-shadow: 0 5px 19px #00000070;
 }
 /* the accent mark on the top left corner of every panel */
 .panel::before {
@@ -120,7 +121,7 @@
 .mark.north text { color: var(--accent) }
 .mark::after { content: ""; width: 1; height: 0.3rem; background-color: #ffffff40 }
 .mark.cardinal::after { height: 0.45rem; background-color: #ffffffa0 }
-.compass-needle { position: absolute; left: calc(50% - 1px); top: 0; width: 2; height: 0.5rem; background-color: var(--accent); box-shadow: 0 0 0.4rem #5ce1e6b0 }
+.compass-needle { position: absolute; left: calc(50% - 1px); top: 0; width: 2; height: 0.5rem; background-color: var(--accent); box-shadow: 0 0 6px #5ce1e6b0 }
 .compass-heading {
   position: absolute;
   top: calc(var(--safe) + 2.35rem);
@@ -150,7 +151,7 @@
 .map-enemy.big::before { left: -0.3rem; top: -0.3rem; width: 0.6rem; height: 0.6rem; border-radius: 0.3rem }
 .map-enemy.off { display: none }
 .map-player { position: absolute; left: 50%; top: 50%; width: 0; height: 0 }
-.map-arrow { position: absolute; left: -0.3rem; top: -0.3rem; width: 0.6rem; height: 0.6rem; border-radius: 0.3rem; background-color: var(--fg); box-shadow: 0 0 0 0.25rem #5ce1e650 }
+.map-arrow { position: absolute; left: -0.3rem; top: -0.3rem; width: 0.6rem; height: 0.6rem; border-radius: 0.3rem; background-color: var(--fg); box-shadow: 0 0 0 4px #5ce1e650 }
 .map-footer { flex-direction: row; justify-content: space-between; align-items: baseline; padding: 0 0.15rem }
 .map-zone { color: var(--fg) }
 .map-coords { font-size: 0.6rem; font-variant-numeric: tabular-nums; color: var(--dim) }
@@ -397,7 +398,7 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .slot.item-slot::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2; background-color: var(--rarity) }
 .slot:hover { border-color: #ffffff50 }
 .slot.equipped::before { content: "E"; position: absolute; left: 0.3rem; top: 0.15rem; font-size: 0.55rem; font-weight: bold; color: var(--accent) }
-.slot.selected { border-width: 2; border-color: var(--accent); box-shadow: 0 0 0.9rem #5ce1e650; transform: scale(1.04) }
+.slot.selected { border-width: 2; border-color: var(--accent); box-shadow: 0 0 14px #5ce1e650; transform: scale(1.04) }
 .common { --rarity: #a9b4be }
 .uncommon { --rarity: #5fd16a }
 .rare { --rarity: #4c9dff }
@@ -422,7 +423,7 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
   border-color: var(--line);
   background-color: #0d151e;
   background-gradient-to: #080d13;
-  box-shadow: 0 0.4rem 1.4rem #000000a0;
+  box-shadow: 0 6px 22px #000000a0;
 }
 .tooltip::before { content: ""; position: absolute; left: -1; right: -1; top: -1; height: 2; background-color: var(--rarity) }
 .tooltip.empty { display: none }

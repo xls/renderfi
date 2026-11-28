@@ -330,6 +330,8 @@ impl Ui {
     /// the set. Else there is no font set until the app adds fonts and
     /// calls [`Ui::set_font_set`] (text is not drawn before that).
     /// [`Ui::new`] calls this.
+    // (a build without some fonts has `None` for them: unwrapping that is right)
+    #[allow(clippy::unnecessary_literal_unwrap)]
     pub fn load_default_fonts(&mut self) {
         let _start = rf_trace::startup::span("fonts (the bundled ones)");
         // The bytes are part of the program: nothing is copied, and only

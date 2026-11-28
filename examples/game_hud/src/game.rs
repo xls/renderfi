@@ -557,7 +557,7 @@ impl Game {
     fn pick_kind(&mut self) -> Kind {
         let w = self.wave;
         // one brute in each third wave, as the last but one enemy
-        if w % 3 == 0 && self.to_spawn == 1 {
+        if w.is_multiple_of(3) && self.to_spawn == 1 {
             return Kind::Brute;
         }
         let r = self.random();
@@ -1145,6 +1145,13 @@ impl Game {
             let mid = ARENA * 0.5 - self.pos;
             self.steer(v(-to.y, to.x) + mid * 0.6, 0.0);
         }
+    }
+
+    /// The next wave is wave `n`, and it comes soon (for pictures of later
+    /// waves).
+    #[cfg(any(test, feature = "shots"))]
+    pub fn skip_to_wave(&mut self, n: u32) {
+        (self.wave, self.wave_break, self.to_spawn) = (n - 1, 0.5, 0);
     }
 
     #[cfg(any(test, feature = "shots"))]
