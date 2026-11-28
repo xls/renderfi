@@ -21,7 +21,7 @@
       <dialog-button value="ok" default>OK</dialog-button>
     </dialog-buttons>
   </dialog>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">From code, with no markup: Widgets::confirm, prompt and open_dialog build one.</text>
   </box>
 </box>

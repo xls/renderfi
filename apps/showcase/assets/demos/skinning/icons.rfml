@@ -1,7 +1,7 @@
 <box class="demo s-icons">
   <text class="hint">Every icon of a widget is an svg part. The CSS property icon gives it another picture: inline SVG, a registered name or a file. Its colour is the part's color, its size width and height.</text>
   <box class="row top">
-    <box class="card">
+    <box class="widget-card">
       <text class="label">The skin's icons</text>
       <box class="col">
         <checkbox checked>Checked</checkbox>
@@ -12,7 +12,7 @@
         <spinner/>
       </box>
     </box>
-    <box class="card new-icons">
+    <box class="widget-card new-icons">
       <text class="label">New icons from CSS</text>
       <box class="col">
         <checkbox class="try" checked>Checked</checkbox>

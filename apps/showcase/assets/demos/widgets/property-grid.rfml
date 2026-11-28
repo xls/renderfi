@@ -1,6 +1,6 @@
 <box class="demo w-props">
   <text class="hint">The rows come from a schema the app keeps under a name (ui.set_schema). Each field kind gets its widget: input, select, color-picker, number-field, slider, checkbox.</text>
-  <box class="card">
+  <box class="widget-card">
     <property-grid class="lamp try" schema="lamp" search/>
   </box>
 </box>

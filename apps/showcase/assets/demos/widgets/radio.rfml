@@ -1,9 +1,9 @@
 <box class="demo w-radio">
   <text class="hint">One choice of a few. The arrow keys move the choice; the group's value is the chosen one's value.</text>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">radio-group and radio</text>
-    <box class="states">
-      <box class="state">
+    <box class="widget-states">
+      <box class="widget-state">
         <text class="label">Normal</text>
         <radio-group value="solid">
           <radio class="try" value="wire">Wireframe</radio>
@@ -11,7 +11,7 @@
           <radio value="rendered" disabled>Rendered (disabled)</radio>
         </radio-group>
       </box>
-      <box class="state">
+      <box class="widget-state">
         <text class="label">In a row</text>
         <radio-group class="across" value="m">
           <radio value="s">S</radio>
@@ -19,14 +19,14 @@
           <radio value="l">L</radio>
         </radio-group>
       </box>
-      <box class="state">
+      <box class="widget-state">
         <text class="label">Disabled group</text>
         <radio-group value="a" disabled>
           <radio value="a">Auto</radio>
           <radio value="b">Manual</radio>
         </radio-group>
       </box>
-      <box class="state">
+      <box class="widget-state">
         <text class="label">Invalid (required, none chosen)</text>
         <radio-group required validity="user-invalid">
           <radio value="card">Card</radio>
@@ -35,7 +35,7 @@
       </box>
     </box>
   </box>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">segmented and segment: the thumb slides to the chosen one</text>
     <box class="row">
       <segmented value="grid">

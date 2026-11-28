@@ -11,7 +11,7 @@
    --field, --button, --button-hover, --popup, --tooltip, --danger */
 
 .s-vars .top { align-items: flex-start }
-.s-vars .card { width: 220 }
+.s-vars .widget-card { width: 220 }
 .s-vars radio-group.across { flex-direction: row; gap: 14 }
 .s-vars tabs.pages { height: 80 }
 .s-vars .page { padding: 8 }

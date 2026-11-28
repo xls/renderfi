@@ -4,7 +4,7 @@ box.copies 220 119 1060x422 o1.00
       box.demo s-custom 220 119 1060x422 o1.00
         text.hint 238 137 1024x30 o1.00
         box.row top 238 181 1024x342 o1.00
-          box.card side 238 181 280x319 o1.00
+          box.widget-card side 238 181 280x319 o1.00
             text.label 251 194 254x14 o1.00
             box.col 251 216 254x271 o1.00
               box.row 251 216 254x28 o1.00
@@ -48,7 +48,7 @@ box.copies 220 119 1060x422 o1.00
                   text. 266 464 22x17 o1.00
                 segment. 300 462 51x22 o1.00
                   text. 312 464 27x17 o1.00
-          box.card side retro 530 181 280x342 o1.00
+          box.widget-card side retro 530 181 280x342 o1.00
             text.label 545 196 250x14 o1.00
             box.col 545 218 250x290 o1.00
               box.row 545 218 250x30 o1.00

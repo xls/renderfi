@@ -7,7 +7,7 @@
 .s-custom radio-group.across { flex-direction: row; gap: 14 }
 
 /* 1. variables: what the default look and the widgets' code read */
-.s-custom .card.retro { --accent: #ff4f9a; --accent-fg: #111111; --field: #fff6d6; --line: #111111; --fg: #111111;
+.s-custom .widget-card.retro { --accent: #ff4f9a; --accent-fg: #111111; --field: #fff6d6; --line: #111111; --fg: #111111;
          --muted: #5a4a3a; --button: #ffd23f; --button-hover: #ffe27a; --popup: #fff6d6;
          background-color: #8ae3d0; border-color: #111111; border-width: 3; border-radius: 0;
          color: #111111; font-family: mono }

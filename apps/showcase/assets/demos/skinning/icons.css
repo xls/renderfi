@@ -2,7 +2,7 @@
    part's color), a name added with ui.add_svg, url(file.svg), or none
    for the built-in picture again. */
 .s-icons .top { align-items: flex-start }
-.s-icons .card { width: 240 }
+.s-icons .widget-card { width: 240 }
 .s-icons select, .s-icons search-field, .s-icons date-picker { width: 190 }
 
 /* a heart for the check mark */

@@ -1,24 +1,24 @@
 <box class="demo w-slider">
   <text class="hint">Drag the thumb or click the track. With the focus, the arrow keys step it and Home and End go to the ends.</text>
-  <box class="states">
-    <box class="state">
+  <box class="widget-states">
+    <box class="widget-state">
       <text class="label">Normal (0 to 1)</text>
       <slider class="try" min="0" max="1" value="0.35"/>
     </box>
-    <box class="state">
+    <box class="widget-state">
       <text class="label">Steps of 10</text>
       <slider min="0" max="100" step="10" value="60"/>
     </box>
-    <box class="state">
+    <box class="widget-state">
       <text class="label">Disabled</text>
       <slider min="0" max="10" step="1" value="7" disabled/>
     </box>
-    <box class="state">
+    <box class="widget-state">
       <text class="label">Mixed (class="mixed")</text>
       <slider class="mixed" value="0.5"/>
     </box>
   </box>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">A bigger thumb and a coloured fill: only CSS (see the CSS tab)</text>
     <slider class="big" min="0" max="1" value="0.7"/>
   </box>

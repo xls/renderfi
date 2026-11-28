@@ -1,11 +1,11 @@
 <box class="demo w-code">
   <text class="hint">The same widget as the editors below the stage. Type, fold a block at its arrow, Ctrl+F finds, Alt+click adds a caret.</text>
   <box class="row top">
-    <box class="card flush">
+    <box class="widget-card flush">
       <text class="label">language="glsl" with a minimap</text>
       <code-editor class="shader try" language="glsl" minimap text="// A shader in the code editor&#10;uniform float time;&#10;varying vec2 uv;&#10;&#10;void main() {&#10;    vec3 a = vec3(0.2, 0.5, 0.9);&#10;    vec3 b = vec3(0.9, 0.4, 0.2);&#10;    float t = 0.5 + 0.5 * sin(time + uv.x * 6.0);&#10;    gl_FragColor = vec4(mix(a, b, t), 1.0);&#10;}&#10;"/>
     </box>
-    <box class="card flush">
+    <box class="widget-card flush">
       <text class="label">read-only, no line numbers</text>
       <code-editor class="note" language="rust" read-only line-numbers="false" text="fn area(r: f64) -> f64 {&#10;    3.14159 * r * r&#10;}&#10;"/>
     </box>

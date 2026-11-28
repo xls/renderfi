@@ -1,6 +1,6 @@
 <box class="demo w-menus">
   <text class="hint">Click a menu title, then move along the bar. A context-menu opens where the app asks: here the button opens it.</text>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">menu-bar, menu, menu-item and menu-separator</text>
     <menu-bar>
       <menu class="try" title="File">
@@ -20,7 +20,7 @@
       </menu>
     </menu-bar>
   </box>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">context-menu: hidden until the app opens it (Widgets::open_context_menu)</text>
     <box class="row">
       <button on-click="menu:.edit-menu"><text>Open the context menu</text></button>

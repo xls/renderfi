@@ -1,11 +1,11 @@
 <box class="demo w-tree">
   <text class="hint">The app gives a tree-view its items (a TreeModel); the markup says how a row looks. Click a twirl, use the arrow keys, type to find.</text>
   <box class="row top">
-    <box class="card">
+    <box class="widget-card">
       <text class="label">Plain: one label per row</text>
       <tree-view class="plain try" row-height="22" indent="14"/>
     </box>
-    <box class="card">
+    <box class="widget-card">
       <text class="label">tree-columns, tree-column and a tree-template of tree-cells</text>
       <tree-view class="cols" row-height="24" indent="14" guides="true" on-load="tree.load" on-sort="tree.sort">
         <tree-columns>

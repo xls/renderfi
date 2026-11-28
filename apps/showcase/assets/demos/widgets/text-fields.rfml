@@ -1,24 +1,24 @@
 <box class="demo w-fields">
   <text class="hint">Click one and type. Ctrl+A, Ctrl+Z, double-click a word; a right click opens the edit menu.</text>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">input</text>
-    <box class="states">
-      <box class="state"><text class="label">With text</text><input class="try" text="Desk lamp"/></box>
-      <box class="state"><text class="label">Empty, with a placeholder</text><input placeholder="Name"/></box>
-      <box class="state"><text class="label">Disabled</text><input text="Read only" disabled/></box>
-      <box class="state"><text class="label">Invalid (pattern)</text><input text="ada@" pattern="[^@ ]+@[^@ ]+" validity="user-invalid"/></box>
+    <box class="widget-states">
+      <box class="widget-state"><text class="label">With text</text><input class="try" text="Desk lamp"/></box>
+      <box class="widget-state"><text class="label">Empty, with a placeholder</text><input placeholder="Name"/></box>
+      <box class="widget-state"><text class="label">Disabled</text><input text="Read only" disabled/></box>
+      <box class="widget-state"><text class="label">Invalid (pattern)</text><input text="ada@" pattern="[^@ ]+@[^@ ]+" validity="user-invalid"/></box>
     </box>
   </box>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">password-field and search-field</text>
-    <box class="states">
-      <box class="state"><text class="label">Password (the eye shows it)</text><password-field value="hunter2" placeholder="Password"/></box>
-      <box class="state"><text class="label">Password, disabled</text><password-field placeholder="Password" disabled/></box>
-      <box class="state"><text class="label">Search (the cross clears it)</text><search-field value="lamp" placeholder="Search"/></box>
-      <box class="state"><text class="label">Search, empty</text><search-field placeholder="Search objects"/></box>
+    <box class="widget-states">
+      <box class="widget-state"><text class="label">Password (the eye shows it)</text><password-field value="hunter2" placeholder="Password"/></box>
+      <box class="widget-state"><text class="label">Password, disabled</text><password-field placeholder="Password" disabled/></box>
+      <box class="widget-state"><text class="label">Search (the cross clears it)</text><search-field value="lamp" placeholder="Search"/></box>
+      <box class="widget-state"><text class="label">Search, empty</text><search-field placeholder="Search objects"/></box>
     </box>
   </box>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">textarea: many lines</text>
     <box class="row">
       <textarea class="notes" text="A textarea takes many lines.&#10;Enter makes a new line; it scrolls when the text is longer than the box."/>

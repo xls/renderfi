@@ -1,24 +1,24 @@
 <box class="demo w-number">
   <text class="hint">Drag left and right to change it (Shift: fine), click to type, or click the arrows.</text>
-  <box class="states">
-    <box class="state">
+  <box class="widget-states">
+    <box class="widget-state">
       <text class="label">With a label and a unit</text>
       <number-field class="try" text="X" value="1.25" step="0.1" precision="2" unit=" m"/>
     </box>
-    <box class="state">
+    <box class="widget-state">
       <text class="label">Degrees, 0 to 360</text>
       <number-field value="45" min="0" max="360" step="5" precision="0" unit="°"/>
     </box>
-    <box class="state">
+    <box class="widget-state">
       <text class="label">Disabled</text>
       <number-field text="Y" value="0.5" precision="2" disabled/>
     </box>
-    <box class="state">
+    <box class="widget-state">
       <text class="label">Invalid</text>
       <number-field text="Z" value="-3" precision="1" validity="user-invalid"/>
     </box>
   </box>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">A row of fields, as in an inspector</text>
     <box class="row xyz">
       <number-field text="X" value="0" precision="2" unit=" m"/>

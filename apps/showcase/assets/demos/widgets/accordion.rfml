@@ -1,7 +1,7 @@
 <box class="demo w-accordion">
   <text class="hint">Click a header: its body slides open. With multiple, more than one can be open.</text>
   <box class="row top">
-    <box class="card">
+    <box class="widget-card">
       <text class="label">One open at a time</text>
       <accordion class="panel">
         <accordion-section class="try" title="Transform" open>
@@ -17,7 +17,7 @@
         </accordion-section>
       </accordion>
     </box>
-    <box class="card">
+    <box class="widget-card">
       <text class="label">multiple</text>
       <accordion class="panel" multiple>
         <accordion-section title="Files" open><text>main.rs, lib.rs</text></accordion-section>

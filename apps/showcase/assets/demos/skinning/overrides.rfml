@@ -1,28 +1,28 @@
 <box class="demo s-over">
   <text class="hint">A skin is the look of all widgets. To change one widget, or the widgets of one panel, add a class, set a variable on a box, or put a style on one node.</text>
   <box class="row top">
-    <box class="card">
+    <box class="widget-card">
       <text class="label">1. A class: only these buttons</text>
       <box class="row">
         <button class="buy try"><text>Buy now</text></button>
         <button><text>Later</text></button>
       </box>
     </box>
-    <box class="card danger-zone">
+    <box class="widget-card danger-zone">
       <text class="label">2. --accent on this card only</text>
       <checkbox checked>Delete the files too</checkbox>
       <toggle checked>Keep a backup</toggle>
       <slider value="0.7"/>
       <button class="primary"><text>Delete</text></button>
     </box>
-    <box class="card">
+    <box class="widget-card">
       <text class="label">3. style on one node (it wins over every sheet)</text>
       <slider value="0.4" style="height: 24"/>
       <progress value="0.6" style="height: 12; border-radius: 6"/>
       <button style="border-radius: 15; padding: 0 20"><text>Round</text></button>
     </box>
   </box>
-  <box class="card compact">
+  <box class="widget-card compact">
     <text class="label">4. A denser panel: smaller fonts and sizes for everything in it</text>
     <box class="row">
       <button><text>Apply</text></button>

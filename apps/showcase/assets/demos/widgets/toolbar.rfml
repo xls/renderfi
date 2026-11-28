@@ -1,6 +1,6 @@
 <box class="demo w-toolbar">
   <text class="hint">Buttons with the same group are exclusive. Make the window narrow: what does not fit goes into the overflow menu (the dots).</text>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">toolbar, toolbar-separator, button groups and a toggle</text>
     <toolbar class="wide" label="Edit">
       <button on-click="toast:info" tooltip="New file"><text>New</text></button>
@@ -15,7 +15,7 @@
     </toolbar>
   </box>
   <box class="row top">
-    <box class="card">
+    <box class="widget-card">
       <text class="label">Too narrow: an overflow menu</text>
       <toolbar class="narrow" label="Format">
         <button><text>Bold</text></button>
@@ -25,7 +25,7 @@
         <button><text>Code</text></button>
       </toolbar>
     </box>
-    <box class="card">
+    <box class="widget-card">
       <text class="label">orientation="vertical"</text>
       <toolbar class="tall" orientation="vertical" label="Tools">
         <button group="tool" checked tooltip="Search"><svg src="rf-search"/></button>

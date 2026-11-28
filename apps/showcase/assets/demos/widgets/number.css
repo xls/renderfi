@@ -1,6 +1,6 @@
 /* number-field: number-label, number-value, the two number-arrow parts
    (.dec, .inc) and, while you type, number-editor. */
-.w-number .state number-field { width: 140 }
+.w-number .widget-state number-field { width: 140 }
 .w-number number-field:user-invalid { border-color: var(--danger, #e5534b) }
 .w-number .xyz { gap: 4 }
 .w-number .xyz number-field { width: 110 }

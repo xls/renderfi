@@ -1,7 +1,7 @@
 <box class="demo s-custom">
   <text class="hint">The same widgets twice: at the left in the skin of the switch, at the right in a skin written in the CSS tab, from nothing. Every rule there starts with .retro: write :root in its place and the whole app is retro.</text>
   <box class="row top">
-    <box class="card side">
+    <box class="widget-card side">
       <text class="label">The skin of the switch</text>
       <box class="col">
         <box class="row"><button class="primary"><text>Save</text></button><button><text>Cancel</text></button></box>
@@ -15,7 +15,7 @@
         <segmented value="grid"><segment value="list"><text>List</text></segment><segment value="grid"><text>Grid</text></segment></segmented>
       </box>
     </box>
-    <box class="card side retro">
+    <box class="widget-card side retro">
       <text class="label">A retro skin, in plain CSS</text>
       <box class="col">
         <box class="row"><button class="primary try"><text>Save</text></button><button><text>Cancel</text></button></box>

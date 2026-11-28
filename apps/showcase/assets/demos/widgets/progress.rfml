@@ -1,19 +1,19 @@
 <box class="demo w-progress">
   <text class="hint">progress shows a value from 0 to max; without one (indeterminate) it moves. spinner turns while something is busy.</text>
-  <box class="card">
-    <box class="states">
-      <box class="state"><text class="label">40 %</text><progress value="0.4"/></box>
-      <box class="state"><text class="label">45 of 60</text><progress value="45" max="60"/></box>
-      <box class="state"><text class="label">Done</text><progress value="1"/></box>
-      <box class="state"><text class="label">Indeterminate</text><progress indeterminate/></box>
+  <box class="widget-card">
+    <box class="widget-states">
+      <box class="widget-state"><text class="label">40 %</text><progress value="0.4"/></box>
+      <box class="widget-state"><text class="label">45 of 60</text><progress value="45" max="60"/></box>
+      <box class="widget-state"><text class="label">Done</text><progress value="1"/></box>
+      <box class="widget-state"><text class="label">Indeterminate</text><progress indeterminate/></box>
     </box>
   </box>
-  <box class="card">
-    <box class="states">
-      <box class="state"><text class="label">spinner</text><spinner/></box>
-      <box class="state"><text class="label">Bigger, in the accent colour</text><spinner class="big"/></box>
-      <box class="state"><text class="label">In a button</text><button disabled><spinner class="small"/><text>Saving</text></button></box>
-      <box class="state"><text class="label">A thick bar of your own</text><progress class="thick" value="0.7"/></box>
+  <box class="widget-card">
+    <box class="widget-states">
+      <box class="widget-state"><text class="label">spinner</text><spinner/></box>
+      <box class="widget-state"><text class="label">Bigger, in the accent colour</text><spinner class="big"/></box>
+      <box class="widget-state"><text class="label">In a button</text><button disabled><spinner class="small"/><text>Saving</text></button></box>
+      <box class="widget-state"><text class="label">A thick bar of your own</text><progress class="thick" value="0.7"/></box>
     </box>
   </box>
 </box>

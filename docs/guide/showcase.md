@@ -74,7 +74,7 @@ A demo is two files in `apps/showcase/assets/demos/<group>/`: `name.css` and `na
 
 Give the keyframes a name with the same start too: `@keyframes` names are the same for the whole UI.
 
-The app's sheet gives `.demo` a column layout with padding and gaps, and the classes `row`, `col`, `label` and `hint`; for the widget demos also `card` (a panel), `states` (a row that wraps) and `state` (a label above a widget). The skin's variables (`--fg`, `--muted`, `--panel`, `--line`, `--accent`, `--accent-fg`) follow the skin and its dark or light side.
+The app's sheet gives `.demo` a column layout with padding and gaps, and the classes `row`, `col`, `label` and `hint`; for the widget demos also `widget-card` (a panel), `widget-states` (a row that wraps) and `widget-state` (a label above a widget). The skin's variables (`--fg`, `--muted`, `--panel`, `--line`, `--accent`, `--accent-fg`) follow the skin and its dark or light side.
 
 A demo has no code. Its markup sends actions that the app answers:
 

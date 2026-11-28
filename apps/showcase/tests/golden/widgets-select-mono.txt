@@ -3,10 +3,10 @@ box.copies 220 105 1060x410 o1.00
     box.copy-in 220 105 1060x410 o1.00
       box.demo w-select 220 105 1060x410 o1.00
         text.hint 238 123 1024x15 o1.00
-        box.card 238 152 1024x92 o1.00
+        box.widget-card 238 152 1024x92 o1.00
           text.label 251 165 998x14 o1.00
-          box.states 251 187 998x44 o1.00
-            box.state 251 187 160x44 o1.00
+          box.widget-states 251 187 998x44 o1.00
+            box.widget-state 251 187 160x44 o1.00
               text.label 251 187 160x14 o1.00
               select.try 251 209 160x22 o1.00
                 select-text. 260 212 132x15 o1.00
@@ -14,30 +14,30 @@ box.copies 220 105 1060x410 o1.00
                 option. 251 209 0x0 o1.00
                 option. 251 209 0x0 o1.00
                 option. 251 209 0x0 o1.00
-            box.state 429 187 160x44 o1.00
+            box.widget-state 429 187 160x44 o1.00
               text.label 429 187 160x14 o1.00
               select. 429 209 160x22 o1.00
                 select-text. 438 212 132x15 o1.00
                 svg.select-arrow 574 215 10x10 o1.00
                 option. 429 209 0x0 o1.00
                 option. 429 209 0x0 o1.00
-            box.state 607 187 160x44 o1.00
+            box.widget-state 607 187 160x44 o1.00
               text.label 607 187 160x14 o1.00
               select. 607 209 160x22 o0.40
                 select-text. 616 212 132x15 o1.00
                 svg.select-arrow 752 215 10x10 o1.00
                 option. 607 209 0x0 o1.00
-            box.state 785 187 160x44 o1.00
+            box.widget-state 785 187 160x44 o1.00
               text.label 785 187 160x14 o1.00
               select. 785 209 160x22 o1.00
                 select-text. 794 212 132x15 o1.00
                 svg.select-arrow 930 215 10x10 o1.00
                 option. 785 209 0x0 o1.00
                 option. 785 209 0x0 o1.00
-        box.card 238 258 1024x92 o1.00
+        box.widget-card 238 258 1024x92 o1.00
           text.label 251 271 998x14 o1.00
-          box.states 251 293 998x44 o1.00
-            box.state 251 293 160x44 o1.00
+          box.widget-states 251 293 998x44 o1.00
+            box.widget-state 251 293 160x44 o1.00
               text.label 251 293 160x14 o1.00
               combo-box. 251 315 160x22 o1.00
                 combo-input. 252 318 138x15 o1.00
@@ -45,7 +45,7 @@ box.copies 220 105 1060x410 o1.00
                 option. 251 315 0x0 o1.00
                 option. 251 315 0x0 o1.00
                 option. 251 315 0x0 o1.00
-            box.state 429 293 160x44 o1.00
+            box.widget-state 429 293 160x44 o1.00
               text.label 429 293 160x14 o1.00
               combo-box. 429 315 160x22 o0.40
                 combo-input. 430 318 138x15 o1.00

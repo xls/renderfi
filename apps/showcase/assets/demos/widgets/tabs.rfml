@@ -1,7 +1,7 @@
 <box class="demo w-tabs">
   <text class="hint">Click a tab, or use the arrow keys on the strip. Closable tabs have a cross; a strip that is too narrow scrolls with arrows.</text>
   <box class="row top">
-    <box class="card">
+    <box class="widget-card">
       <text class="label">tabs and tab</text>
       <tabs class="pages try" active="0">
         <tab title="Scene"><text class="page">Objects, cameras and lights.</text></tab>
@@ -9,7 +9,7 @@
         <tab title="Output"><text class="page">Resolution and file format.</text></tab>
       </tabs>
     </box>
-    <box class="card">
+    <box class="widget-card">
       <text class="label">closable, many tabs in a narrow strip</text>
       <tabs class="narrow" active="1" closable>
         <tab title="main.rs"><text class="page">fn main() {}</text></tab>

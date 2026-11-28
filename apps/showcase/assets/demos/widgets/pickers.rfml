@@ -1,30 +1,30 @@
 <box class="demo w-pickers">
   <text class="hint">Type a date or open the calendar; click a part of a time and type or use the arrow keys; click the swatch for the colour square.</text>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">date-picker</text>
-    <box class="states">
-      <box class="state"><text class="label">Normal (weeks start on Monday)</text><date-picker class="try" value="2026-11-27" week-start="1"/></box>
-      <box class="state"><text class="label">Week numbers, a range</text><date-picker value="2026-03-14" min="2026-01-01" max="2026-12-31" week-numbers/></box>
-      <box class="state"><text class="label">Disabled</text><date-picker value="2026-01-01" disabled/></box>
-      <box class="state"><text class="label">Invalid (out of range)</text><date-picker value="2027-05-01" max="2026-12-31" validity="user-invalid"/></box>
+    <box class="widget-states">
+      <box class="widget-state"><text class="label">Normal (weeks start on Monday)</text><date-picker class="try" value="2026-11-27" week-start="1"/></box>
+      <box class="widget-state"><text class="label">Week numbers, a range</text><date-picker value="2026-03-14" min="2026-01-01" max="2026-12-31" week-numbers/></box>
+      <box class="widget-state"><text class="label">Disabled</text><date-picker value="2026-01-01" disabled/></box>
+      <box class="widget-state"><text class="label">Invalid (out of range)</text><date-picker value="2027-05-01" max="2026-12-31" validity="user-invalid"/></box>
     </box>
   </box>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">time-picker</text>
-    <box class="states">
-      <box class="state"><text class="label">Hours and minutes</text><time-picker value="14:05"/></box>
-      <box class="state"><text class="label">With seconds</text><time-picker value="09:30:15" seconds/></box>
-      <box class="state"><text class="label">12 hours</text><time-picker value="19:45" hour12/></box>
-      <box class="state"><text class="label">Disabled</text><time-picker value="07:00" disabled/></box>
+    <box class="widget-states">
+      <box class="widget-state"><text class="label">Hours and minutes</text><time-picker value="14:05"/></box>
+      <box class="widget-state"><text class="label">With seconds</text><time-picker value="09:30:15" seconds/></box>
+      <box class="widget-state"><text class="label">12 hours</text><time-picker value="19:45" hour12/></box>
+      <box class="widget-state"><text class="label">Disabled</text><time-picker value="07:00" disabled/></box>
     </box>
   </box>
-  <box class="card">
+  <box class="widget-card">
     <text class="label">color-picker</text>
-    <box class="states">
-      <box class="state"><text class="label">Normal</text><color-picker value="#b87333"/></box>
-      <box class="state"><text class="label">With alpha</text><color-picker value="#3a95ff80"/></box>
-      <box class="state"><text class="label">Mixed (class="mixed")</text><color-picker class="mixed" value="#2eb67d"/></box>
-      <box class="state"><text class="label">Disabled</text><color-picker value="#e5534b" disabled/></box>
+    <box class="widget-states">
+      <box class="widget-state"><text class="label">Normal</text><color-picker value="#b87333"/></box>
+      <box class="widget-state"><text class="label">With alpha</text><color-picker value="#3a95ff80"/></box>
+      <box class="widget-state"><text class="label">Mixed (class="mixed")</text><color-picker class="mixed" value="#2eb67d"/></box>
+      <box class="widget-state"><text class="label">Disabled</text><color-picker value="#e5534b" disabled/></box>
     </box>
   </box>
 </box>
