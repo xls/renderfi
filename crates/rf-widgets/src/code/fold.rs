@@ -176,6 +176,9 @@ impl Doc {
 
     /// The last line of the block that can fold at `line`, if any.
     pub fn fold_end(&mut self, line: usize) -> Option<usize> {
+        if line >= self.line_count() {
+            return None;
+        }
         if let Some(r) = self.folds.ranges.iter().filter(|r| r.0 == line).map(|r| r.1).max() {
             return Some(r);
         }

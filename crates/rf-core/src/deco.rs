@@ -61,7 +61,7 @@ impl Shadow {
         if !(2..=4).contains(&nums.len()) {
             return None;
         }
-        Some(Shadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).max(0.0), spread: nums.get(3).copied().unwrap_or(0.0), color: color.unwrap_or(0x4D00_0000), inset })
+        Some(Shadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).clamp(0.0, crate::effects::MAX_BLUR), spread: nums.get(3).copied().unwrap_or(0.0), color: color.unwrap_or(0x4D00_0000), inset })
     }
 
     /// CSS `box-shadow`: `none` or shadows separated by commas. The first
@@ -181,7 +181,7 @@ impl TextShadows {
         for one in split_top(s, ',') {
             let parts = shadow_parts(one).filter(|(nums, _, inset)| !inset && (2..=3).contains(&nums.len()));
             let (nums, color, _) = parts.ok_or_else(|| format!("text-shadow: '{one}' is not x y [blur] [color]"))?;
-            list.push(TextShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).max(0.0), color: color.unwrap_or(default_color) });
+            list.push(TextShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).clamp(0.0, crate::effects::MAX_BLUR), color: color.unwrap_or(default_color) });
         }
         Ok(TextShadows::from_list(&list))
     }
@@ -312,6 +312,23 @@ pub enum BgSize {
     Size(Option<Len>, Option<Len>),
 }
 
+/// How an image repeats one way (`background-repeat`, `mask-repeat`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Repeat {
+    /// Tile after tile. A tile at the edge of the box can be cut.
+    #[default]
+    Repeat,
+    /// The one tile only.
+    NoRepeat,
+    /// As many whole tiles as fit: the first and the last one touch the
+    /// edges and the room that is left is shared between the tiles. With
+    /// room for one tile only, that tile is placed by the position.
+    Space,
+    /// As many whole tiles as fit best, made longer or shorter so that
+    /// they fill the box with no room left.
+    Round,
+}
+
 /// One background layer: a picture or gradient with its size, place and repeat.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BgLayer {
@@ -321,8 +338,8 @@ pub struct BgLayer {
     /// picture with the same point of the box.
     pub x: Len,
     pub y: Len,
-    pub repeat_x: bool,
-    pub repeat_y: bool,
+    pub repeat_x: Repeat,
+    pub repeat_y: Repeat,
     /// 1 but in a cross-fade between two backgrounds.
     pub opacity: f32,
     /// `background-clip`: the box the layer is painted in.
@@ -412,21 +429,27 @@ pub fn parse_position(s: &str) -> Option<(Len, Len)> {
 }
 
 /// `background-repeat` or `mask-repeat` of one layer (lowercase).
-pub fn parse_repeat(s: &str) -> Option<(bool, bool)> {
+pub fn parse_repeat(s: &str) -> Option<(Repeat, Repeat)> {
     let one = |t: &str| match t {
-        "repeat" => Some(true),
-        "no-repeat" => Some(false),
+        "repeat" => Some(Repeat::Repeat),
+        "no-repeat" => Some(Repeat::NoRepeat),
+        "space" => Some(Repeat::Space),
+        "round" => Some(Repeat::Round),
         _ => None,
     };
     Some(match split_spaces(s)[..] {
-        [] | ["repeat"] => (true, true),
-        ["no-repeat"] => (false, false),
-        ["repeat-x"] => (true, false),
-        ["repeat-y"] => (false, true),
+        [] => (Repeat::Repeat, Repeat::Repeat),
+        ["repeat-x"] => (Repeat::Repeat, Repeat::NoRepeat),
+        ["repeat-y"] => (Repeat::NoRepeat, Repeat::Repeat),
+        // one word: both ways
+        [both] => (one(both)?, one(both)?),
         [x, y] => (one(x)?, one(y)?),
         _ => return None,
     })
 }
+
+/// What `background-repeat` and `mask-repeat` take, for a warning.
+pub const REPEAT_VALUES: &str = "repeat, no-repeat, repeat-x, repeat-y, space, round, or two of repeat, no-repeat, space and round";
 
 /// The background layers from the four properties, each a comma list. The
 /// images say how many layers there are; a shorter list of sizes, places
@@ -448,7 +471,7 @@ pub fn parse_layers(image: &str, size: &str, position: &str, repeat: &str) -> Re
         let at = |l| pick(l, i);
         let size = parse_size(at(&sizes)).ok_or_else(|| format!("background-size: '{}' is not auto, cover, contain or one or two lengths", at(&sizes)))?;
         let (x, y) = parse_position(at(&positions)).ok_or_else(|| format!("background-position: '{}' is not one or two of left, center, right, top, bottom or a length", at(&positions)))?;
-        let (repeat_x, repeat_y) = parse_repeat(at(&repeats)).ok_or_else(|| format!("background-repeat: '{}' is not repeat, no-repeat, repeat-x or repeat-y", at(&repeats)))?;
+        let (repeat_x, repeat_y) = parse_repeat(at(&repeats)).ok_or_else(|| format!("background-repeat: '{}' is not {REPEAT_VALUES}", at(&repeats)))?;
         layers.push(BgLayer { image, size, x, y, repeat_x, repeat_y, opacity: 1.0, clip: BgBox::Border, origin: BgBox::Padding });
     }
     Ok(layers)
@@ -615,7 +638,12 @@ mod tests {
         assert_eq!(l[1].size, BgSize::Size(Some(Len::px(20.0)), None));
         assert_eq!((l[1].x, l[1].y), (Len::HALF, Len::HALF));
         // a short list starts again
-        assert!(!l[1].repeat_x && !l[1].repeat_y);
+        assert_eq!((l[1].repeat_x, l[1].repeat_y), (Repeat::NoRepeat, Repeat::NoRepeat));
+        assert_eq!(parse_repeat("space"), Some((Repeat::Space, Repeat::Space)));
+        assert_eq!(parse_repeat("round no-repeat"), Some((Repeat::Round, Repeat::NoRepeat)));
+        assert_eq!(parse_repeat("repeat-x"), Some((Repeat::Repeat, Repeat::NoRepeat)));
+        assert_eq!(parse_repeat(""), Some((Repeat::Repeat, Repeat::Repeat)));
+        assert_eq!(parse_repeat("repeat-x space"), None);
         assert!(l[1].image != l[0].image && !l[1].fills_box());
         assert_eq!(parse_layers("none", "", "", "").unwrap(), []);
         assert_eq!(parse_layers("none, radial-gradient(red, blue)", "", "top", "repeat-x").unwrap().len(), 1);

@@ -407,8 +407,8 @@ impl TermView {
         let fx = (x - l.content.x) / m.cell_w;
         let fy = (y - l.content.y) / m.cell_h;
         let cx = if round { fx.round() } else { fx.floor() };
-        let max_x = if round { cols } else { cols - 1 };
-        (cx.clamp(0.0, max_x as f32) as usize, (fy.floor().clamp(0.0, (rows - 1) as f32)) as usize)
+        let max_x = if round { cols } else { cols.saturating_sub(1) };
+        (cx.clamp(0.0, max_x as f32) as usize, (fy.floor().clamp(0.0, rows.saturating_sub(1) as f32)) as usize)
     }
 
     /// Show or hide the cursor for blinking (paint only).
