@@ -10,7 +10,9 @@
 //!
 //! Options: `--count N` pictures (10000), `--scale S` device pixels per
 //! logical pixel (1), `--budget MIB` for the cache (128), `--threads N`
-//! decode threads, `--frames N` scroll frames of the bench (600).
+//! decode threads, `--frames N` scroll frames of the bench (600), `--gpu`
+//! draws the bench with the GPU renderer (into a texture) instead of the
+//! CPU one.
 //!
 //! The pictures are made at start (photos.rs): 48 landscapes of camera
 //! size (1600 x 1200, 1200 x 1600, 1920 x 1080) as JPEG files in memory;
@@ -73,6 +75,7 @@ struct Options {
     budget: usize,
     threads: Option<usize>,
     frames: usize,
+    gpu: bool,
 }
 
 impl Options {
@@ -87,6 +90,7 @@ impl Options {
             budget: value("--budget").map_or(128 << 20, |v| (v * 1048576.0) as usize),
             threads: value("--threads").map(|v| v as usize),
             frames: value("--frames").map_or(600, |v| v as usize),
+            gpu: args.iter().any(|a| a == "--gpu"),
         }
     }
 }
@@ -211,13 +215,12 @@ fn bench(o: &Options) {
     let mut ui = make_ui(photos, o);
     let grid = ui.find("grid").expect("grid");
     let (pw, ph) = ((W * o.scale) as u32, (H * o.scale) as u32);
-    let mut surface = Surface::new(pw, ph);
-    let mut damage = Vec::new();
-    let mut frame = |ui: &mut Ui, surface: &mut Surface| {
+    let mut painter = Painter::new(o.gpu, pw, ph, o.scale);
+    let frame = |ui: &mut Ui, painter: &mut Painter| {
         ui.update(W, H);
-        ui.render_changes_into(surface, o.scale, &mut damage);
+        painter.draw(ui);
     };
-    frame(&mut ui, &mut surface);
+    frame(&mut ui, &mut painter);
     let first = t0.elapsed();
     // first frame with every picture on screen
     loop {
@@ -227,11 +230,11 @@ fn bench(o: &Options) {
         }
         assert!(t0.elapsed() < Duration::from_secs(60), "pictures did not load");
         std::thread::sleep(Duration::from_micros(200));
-        frame(&mut ui, &mut surface);
+        frame(&mut ui, &mut painter);
     }
     let complete = t0.elapsed();
     let shown = on_screen(&ui, grid, o).len();
-    println!("layout {:?}, {} pictures on screen, scale {}", o.layout, shown, o.scale);
+    println!("layout {:?}, {} pictures on screen, scale {}, drawn by {}", o.layout, shown, o.scale, painter.name());
     println!("first frame: {:.1} ms; every picture on screen: {:.1} ms (decodes so far: {})", ms(first), ms(complete), ui.image_stats().decodes);
 
     // scroll down at 2400 px a second (40 px a frame at 60 fps), as a fast flick
@@ -241,7 +244,7 @@ fn bench(o: &Options) {
     for k in 0..o.frames {
         let t = Instant::now();
         ui.set_scroll_offset(grid, 0.0, (k + 1) as f32 * 40.0);
-        frame(&mut ui, &mut surface);
+        frame(&mut ui, &mut painter);
         times.push(ms(t.elapsed()));
         let m = missing(&ui, &on_screen(&ui, grid, o));
         gaps += m;
@@ -259,14 +262,15 @@ fn bench(o: &Options) {
         percentile(&times, 1.0)
     );
     println!("  frames with placeholders on screen: {gap_frames} of {} ({gaps} placeholder tiles in all)", times.len());
+    wheel(&mut ui, grid, &mut painter);
     // and back to the top in one jump: the dropped pictures come back
     let t = Instant::now();
     ui.set_scroll_offset(grid, 0.0, 0.0);
-    frame(&mut ui, &mut surface);
+    frame(&mut ui, &mut painter);
     while missing(&ui, &on_screen(&ui, grid, o)) > 0 {
         assert!(t.elapsed() < Duration::from_secs(60), "pictures did not come back");
         std::thread::sleep(Duration::from_micros(200));
-        frame(&mut ui, &mut surface);
+        frame(&mut ui, &mut painter);
     }
     println!("jump back to the top: every picture on screen again in {:.1} ms", ms(t.elapsed()));
     let s = ui.image_stats();
@@ -294,49 +298,167 @@ fn bench(o: &Options) {
     }
 }
 
+/// The time of each rf-trace zone of the UI thread: per frame, and the
+/// longest one.
+fn print_zones(collector: &mut rf_trace::Collector, frames: usize) {
+    collector.collect();
+    let capture = collector.capture();
+    let mut total: Vec<(String, u64, u64)> = Vec::new();
+    // (the UI thread made the frame marks)
+    let ui_thread = capture.frame_thread.and_then(|i| capture.threads.get(i as usize));
+    for zone in ui_thread.iter().flat_map(|t| t.rows.iter().flatten()) {
+        let (name, d) = (capture.name(zone.name), zone.duration());
+        match total.iter_mut().find(|t| t.0 == name) {
+            Some(t) => (t.1, t.2) = (t.1 + d, t.2.max(d)),
+            None => total.push((name.to_string(), d, d)),
+        }
+    }
+    total.sort_by_key(|t| std::cmp::Reverse(t.1));
+    println!("  zones (UI thread): per frame, longest");
+    for (name, ns, max) in total.iter().take(24) {
+        println!("    {name:<28} {:>8.1} us {:>8.1} us", *ns as f64 / 1e3 / frames as f64, *max as f64 / 1e3);
+    }
+}
+
+/// The cache's counters in the title bar.
+fn set_status(ui: &mut Ui) {
+    let s = ui.image_stats();
+    ui.set_data("status", format!("{} decoded, {:.0} of {:.0} MiB, {} waiting", s.decoded, s.bytes as f64 / 1048576.0, s.budget as f64 / 1048576.0, s.queued));
+}
+
+/// Draws the bench's frames: with the CPU renderer into a pixel buffer,
+/// or (`--gpu`) with the GPU renderer into a texture.
+enum Painter {
+    Cpu { surface: Surface, damage: Vec<renderfi::PixelRect>, scale: f32 },
+    #[cfg(not(target_arch = "wasm32"))]
+    Gpu { gpu: Box<rf_app::GpuRenderer>, size: (u32, u32), scale: f32 },
+}
+
+impl Painter {
+    fn new(gpu: bool, pw: u32, ph: u32, scale: f32) -> Painter {
+        #[cfg(not(target_arch = "wasm32"))]
+        if gpu {
+            // as in a window: new pictures take at most 2 ms of a frame
+            let mut options = rf_app::GpuOptions::default();
+            options.builder.upload_budget = Some(rf_app::IMAGE_UPLOAD_BUDGET);
+            match rf_app::GpuRenderer::new(&options) {
+                Ok(g) => return Painter::Gpu { gpu: Box::new(g), size: (pw, ph), scale },
+                Err(e) => eprintln!("no GPU ({e}): the CPU renderer draws"),
+            }
+        }
+        let _ = gpu;
+        Painter::Cpu { surface: Surface::new(pw, ph), damage: Vec::new(), scale }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Painter::Cpu { .. } => "the CPU",
+            #[cfg(not(target_arch = "wasm32"))]
+            Painter::Gpu { .. } => "the GPU",
+        }
+    }
+
+    /// Draw the UI as it is after `update`.
+    fn draw(&mut self, ui: &mut Ui) {
+        match self {
+            Painter::Cpu { surface, damage, scale } => {
+                ui.render_changes_into(surface, *scale, damage);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Painter::Gpu { gpu, size, scale } => {
+                ui.set_pixel_scale(*scale);
+                let (list, fonts) = ui.prepare_frame(W, H);
+                gpu.draw_offscreen(list, fonts, size.0, size.1, *scale, 0xFF00_0000, false).expect("draw");
+            }
+        }
+    }
+}
+
+/// Scroll down with a mouse wheel for 2 seconds of 60 Hz frames: a notch
+/// every third frame (20 a second, a fast spin), on the UI clock, so the
+/// glides run as they would in a window. Prints the frame times, the
+/// largest move of one frame and how many frames laid out again.
+fn wheel(ui: &mut Ui, grid: NodeId, painter: &mut Painter) {
+    use renderfi::{Input, ScrollSource};
+    let frames = 120;
+    let start = ui.now();
+    ui.input(Input::PointerMove { x: W / 2.0, y: H / 2.0 });
+    let (mut times, mut updates, mut steps, mut relayouts) = (Vec::new(), Vec::new(), Vec::new(), 0);
+    let first = ui.scroll_offset(grid).1;
+    let mut last = first;
+    // RF_LOAD_TRACE=1: the rf-trace zones of the UI thread in these frames
+    let mut collector = std::env::var_os("RF_LOAD_TRACE").map(|_| {
+        rf_trace::set_enabled(true);
+        rf_trace::set_thread_name("ui");
+        rf_trace::Collector::new(60.0)
+    });
+    for k in 0..frames {
+        ui.set_time(start + k as f64 / 60.0);
+        let t = Instant::now();
+        // a notch every third frame for 1.5 s, then the glide ends
+        if k % 3 == 0 && k < 90 {
+            ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+        }
+        // the title bar shows the cache's counters, as in the window
+        set_status(ui);
+        let stats = ui.update(W, H);
+        updates.push(ms(t.elapsed()));
+        painter.draw(ui);
+        times.push(ms(t.elapsed()));
+        relayouts += usize::from(stats.relayout);
+        let y = ui.scroll_offset(grid).1;
+        steps.push((y - last) as f64);
+        last = y;
+        rf_trace::frame_mark();
+        std::thread::sleep(Duration::from_secs_f64((16.7 - ms(t.elapsed())).max(0.0) / 1000.0));
+    }
+    ui.use_real_time();
+    if let Some(c) = &mut collector {
+        print_zones(c, frames);
+        rf_trace::set_enabled(false);
+    }
+    println!(
+        "wheel: {frames} frames, {:.0} px; frame time p50 {:.2} ms, p95 {:.2}, max {:.2} (update p50 {:.2}, max {:.2}); frames that laid out again: {relayouts}",
+        last - first,
+        percentile(&times, 0.5),
+        percentile(&times, 0.95),
+        percentile(&times, 1.0),
+        percentile(&updates, 0.5),
+        percentile(&updates, 1.0)
+    );
+    // while notches come (after the first few frames): how even the motion is
+    let steady = &steps[10..90];
+    println!("  move per frame while the wheel turns: min {:.1} px, p50 {:.1}, max {:.1}", percentile(steady, 0.0), percentile(steady, 0.5), percentile(steady, 1.0));
+}
+
 /// The grid in a window. Scroll with the wheel or the scrollbar.
 fn window(o: &Options) {
     use rf_platform as pf;
     let photos = Photos::generate(KINDS);
     let mut platform = pf::Platform::new().expect("no window system");
     let desc = pf::WindowDesc { title: "thumbnails".into(), width: W as u32, height: H as u32, app_id: "renderfi.thumbnails".into(), ..Default::default() };
-    let mut window = platform.create_window(&desc).expect("window");
-    let mut renderer = rf_app::Renderer::new(&window);
-    let mut ui = make_ui(photos, o);
+    // The window draws in step with the display (its frame clock): one
+    // frame per display frame while the view glides, and each frame shows
+    // where the view is when the frame is on the screen. So the scrolling
+    // moves the same distance in every frame.
+    let mut win = rf_app::AppWindow::open(&mut platform, &desc, make_ui(photos, o), None).expect("window");
     // finished decodes wake the loop
     let waker = platform.waker();
-    ui.set_wake_callback(move || waker.wake());
+    win.ui.set_wake_callback(move || waker.wake());
     let close_at = rf_app::auto_close().map(|d| Instant::now() + d);
-    let mut force = true;
     loop {
-        let timeout = if ui.is_animating() { Some(Duration::from_millis(8)) } else { ui.next_frame_in().map(Duration::from_secs_f64) };
+        let timeout = [win.timeout(), close_at.map(|t| t.saturating_duration_since(Instant::now()))].into_iter().flatten().min();
         for event in platform.wait_events(timeout) {
-            match &event {
-                pf::Event::CloseRequested { .. } => return,
-                pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => force = true,
-                e => {
-                    if let Some(input) = rf_app::map_event(e) {
-                        ui.input(input);
-                    }
-                }
+            if let pf::Event::CloseRequested { .. } = event {
+                return;
             }
+            win.event(&event);
         }
         if close_at.is_some_and(|t| Instant::now() >= t) {
             return;
         }
-        let (pw, ph) = window.physical_size();
-        let scale = window.scale();
-        if pw == 0 || ph == 0 {
-            continue;
-        }
-        let s = ui.image_stats();
-        ui.set_data("status", format!("{} decoded, {:.0} of {:.0} MiB, {} waiting", s.decoded, s.bytes as f64 / 1048576.0, s.budget as f64 / 1048576.0, s.queued));
-        if ui.needs_render(pw as f32 / scale, ph as f32 / scale) || force {
-            force = false;
-            if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
-                eprintln!("render failed: {e}");
-            }
-        }
+        set_status(&mut win.ui);
+        win.draw();
     }
 }
 

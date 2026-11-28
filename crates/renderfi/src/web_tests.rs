@@ -983,13 +983,8 @@ fn drag_text(ui: &mut Ui, from: (NodeId, f32), to: (NodeId, f32), shift: bool) {
 #[test]
 fn user_select_text_none_and_auto() {
     let (mut ui, t) = texts(".off { user-select: none }", 400.0, &[("alpha beta", ""), ("gamma", ""), ("delta epsilon", "")]);
-    // auto at the top: plain text is not selectable, as before
-    drag_text(&mut ui, (t[0], 0.0), (t[2], 0.5), false);
-    assert!(ui.text_selection().is_empty() && ui.selected_text().is_none());
-    // text: a drag selects from the press to the pointer, over the nodes between
-    let root = ui.context().root().unwrap();
-    ui.set_style(root, "user-select: text").unwrap();
-    ui.update(400.0, 400.0);
+    // auto at the top is text, as in browsers: a drag selects from the
+    // press to the pointer, over the nodes between
     drag_text(&mut ui, (t[0], 0.6), (t[2], 0.0), false);
     let sel = ui.text_selection();
     assert_eq!(sel.iter().map(|s| s.0).collect::<Vec<_>>(), [t[0], t[1]], "{sel:?}");
@@ -1022,6 +1017,161 @@ fn user_select_text_none_and_auto() {
         ui.input(Input::PointerUp { x: p.0, y: p.1, button: PointerButton::Primary });
         let want = ["", "epsilon", "delta epsilon"][clicks - 1];
         assert_eq!(ui.selected_text().unwrap_or_default(), want, "{clicks} clicks");
+    }
+}
+
+#[test]
+fn user_select_none_above_and_text_below() {
+    let (mut ui, _, k) = page(".chrome { user-select: none } .again { user-select: text }", "display: block; font-size: 20px; color: #ffffff", &[("box", "class: chrome"), ("box", "")]);
+    let off = ui.add_text(k[0], "no select", "").unwrap();
+    let back = ui.add_text(k[0], "back on", "class: again").unwrap();
+    let plain = ui.add_text(k[1], "plain text", "").unwrap();
+    ui.update(400.0, 400.0);
+    // a press under none starts nothing
+    drag_text(&mut ui, (off, 0.1), (off, 0.9), false);
+    assert!(ui.text_selection().is_empty());
+    // a child sets text again; a drag over the none text leaves it out
+    drag_text(&mut ui, (back, 0.0), (plain, 1.0), false);
+    assert_eq!(ui.selected_text().unwrap(), "back on\nplain text");
+    drag_text(&mut ui, (plain, 1.0), (back, 0.0), false);
+    assert_eq!(ui.selected_text().unwrap(), "back on\nplain text", "backwards too");
+}
+
+#[test]
+fn cursor_auto_is_the_text_cursor_over_selectable_text() {
+    let (mut ui, _, k) = page(".off { user-select: none } .hand { cursor: pointer } .arrow { cursor: default }", "display: block; font-size: 20px", &[("box", ""), ("box", "class: off"), ("box", "class: hand"), ("box", "class: arrow"), ("input", "width: 100px; height: 24px"), ("box", "height: 30px")]);
+    let texts: Vec<NodeId> = k[..4].iter().map(|&b| ui.add_text(b, "words here", "").unwrap()).collect();
+    ui.update(400.0, 400.0);
+    let pts: Vec<(f32, f32)> = texts.iter().map(|&n| text_at(&ui, n, 0.5)).collect();
+    let cursor_at = |ui: &mut Ui, (x, y): (f32, f32)| {
+        ui.input(Input::PointerMove { x, y });
+        ui.context().atom_name(ui.cursor()).unwrap().to_string()
+    };
+    assert_eq!(cursor_at(&mut ui, pts[0]), "text", "selectable text: the I-beam");
+    assert_eq!(cursor_at(&mut ui, pts[1]), "default", "user-select: none: the arrow");
+    assert_eq!(cursor_at(&mut ui, pts[2]), "pointer", "a cursor that is set wins");
+    assert_eq!(cursor_at(&mut ui, pts[3]), "default", "cursor: default wins too");
+    let f = ui.layout(k[4]).unwrap().rect;
+    assert_eq!(cursor_at(&mut ui, (f.x + 5.0, f.y + 5.0)), "text", "a text field");
+    let gap = ui.layout(k[5]).unwrap().rect;
+    assert_eq!(cursor_at(&mut ui, (gap.x + 5.0, gap.y + 5.0)), "default", "a box without text: the arrow");
+    // a press on a draggable node drags: no I-beam, no selection
+    ui.set(k[0], "draggable", true).unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(cursor_at(&mut ui, pts[0]), "default");
+    drag_text(&mut ui, (texts[0], 0.0), (texts[0], 1.0), false);
+    assert!(ui.text_selection().is_empty(), "draggable: no selection");
+    ui.set(k[0], "draggable", false).unwrap();
+    ui.set(k[0], "on-drag", "move").unwrap();
+    ui.update(400.0, 400.0);
+    drag_text(&mut ui, (texts[0], 0.0), (texts[0], 1.0), false);
+    assert!(ui.text_selection().is_empty(), "on-drag: no selection");
+}
+
+#[test]
+fn select_all_text_and_copy_menu_command() {
+    let (mut ui, _, k) = page(".off { user-select: none } .card { user-select: contain }", "display: block; font-size: 20px", &[("box", ""), ("box", "class: off"), ("box", "class: card")]);
+    let a = ui.add_text(k[0], "one", "").unwrap();
+    ui.add_text(k[1], "chrome", "").unwrap();
+    let c = ui.add_text(k[2], "inside", "").unwrap();
+    ui.add_text(k[2], "card", "").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(ui.selectable_text_at(text_at(&ui, a, 0.5).0, text_at(&ui, a, 0.5).1), Some(a));
+    // the whole UI, without the none text
+    ui.select_all_text(Some(a));
+    assert_eq!(ui.selected_text().unwrap(), "one\ninside\ncard");
+    // inside a contain box: only the box
+    ui.select_all_text(Some(c));
+    assert_eq!(ui.selected_text().unwrap(), "inside\ncard");
+    // Copy of the edit menu copies it (the headless clipboard: a request)
+    ui.edit_command(crate::EditCommand::Copy);
+    assert_eq!(ui.take_clipboard_requests(), [crate::ClipboardRequest::Set { primary: false, clip: crate::Clip { text: "inside\ncard".into(), html: None } }]);
+    // Select All of the edit menu: the same as select_all_text
+    ui.clear_text_selection();
+    ui.edit_command(crate::EditCommand::SelectAll);
+    assert_eq!(ui.selected_text().unwrap(), "one\ninside\ncard");
+}
+
+#[test]
+fn readonly_selects_and_copies_disabled_does_not() {
+    let (mut ui, _, k) = page(
+        "input { width: 120px; height: 24px; font-size: 14px } input:read-only { color: #ff0000 } input:read-write { color: #00ff00 }",
+        "flex-direction: column",
+        &[("input", ""), ("input", ""), ("input", "")],
+    );
+    for (i, &f) in k.iter().enumerate() {
+        ui.set(f, "text", "one two").unwrap();
+        match i {
+            1 => ui.set(f, "readonly", true).unwrap(),
+            2 => ui.set(f, "disabled", true).unwrap(),
+            _ => {}
+        }
+    }
+    ui.update(400.0, 300.0);
+    // :read-write is a field the user can change; the others are :read-only
+    let color = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().style.text.color;
+    assert_eq!([color(&ui, k[0]), color(&ui, k[1]), color(&ui, k[2])], [0xFF00_FF00, 0xFFFF_0000, 0xFFFF_0000]);
+    // readonly: a double click selects a word, Ctrl+C copies it, typing changes nothing
+    ui.set_edit_keys(crate::EditKeys::Pc);
+    let r = ui.layout(k[1]).unwrap().content;
+    let at = (r.x + 4.0, r.y + r.height * 0.5);
+    for _ in 0..2 {
+        ui.input(Input::PointerDown { x: at.0, y: at.1, button: PointerButton::Primary, mods: Modifiers::default() });
+        ui.input(Input::PointerUp { x: at.0, y: at.1, button: PointerButton::Primary });
+    }
+    assert_eq!(ui.selected_text().as_deref(), Some("one"));
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    ui.input(Input::Key { key: crate::Key::Char('c'), pressed: true, mods: ctrl });
+    assert_eq!(ui.take_clipboard_requests(), [crate::ClipboardRequest::Set { primary: false, clip: crate::Clip { text: "one".into(), html: None } }]);
+    ui.input(Input::Text("x".into()));
+    ui.input(Input::Key { key: crate::Key::Char('x'), pressed: true, mods: ctrl });
+    assert!(ui.take_clipboard_requests().is_empty(), "Cut does nothing in a readonly field");
+    assert_eq!(ui.get(k[1], "text"), Ok(Value::from("one two")));
+    assert_eq!(ui.focused(), Some(k[1]), "a readonly field takes the focus");
+    // no caret is drawn in it (its selection is)
+    ui.select_text(k[1], 3, 3);
+    ui.update(400.0, 300.0);
+    let carets = ui.display_list().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Rect { rect, .. } if rect.width == 1.5)).count();
+    assert_eq!(carets, 0);
+    // disabled: no focus, no selection
+    let r = ui.layout(k[2]).unwrap().content;
+    drag_select(&mut ui, (r.x + 2.0, r.y + r.height * 0.5), (r.x + r.width - 2.0, r.y + r.height * 0.5), false);
+    assert_ne!(ui.focused(), Some(k[2]));
+    assert!(ui.selection().is_none_or(|s| s.0 != k[2]));
+}
+
+#[test]
+fn contenteditable_says_what_to_use() {
+    let mut ui = Ui::with_threads(1);
+    let e = ui.load_markup(r#"<box contenteditable="true"/>"#).unwrap_err();
+    assert!(e.iter().any(|d| d.message.contains("contenteditable is not supported") && d.message.contains("textarea")), "{e:?}");
+}
+
+#[test]
+fn selection_color_and_caret_color() {
+    let (mut ui, t) = texts("::selection { color: #ff0000; background-color: #0000ff }", 400.0, &[("alpha", "")]);
+    let glyph_colors = |ui: &mut Ui| ui.display_list().cmds.iter().filter_map(|c| if let rf_render::Cmd::Glyphs { color, .. } = c { Some(*color) } else { None }).collect::<Vec<_>>();
+    assert_eq!(glyph_colors(&mut ui), [0xFFFF_FFFF]);
+    drag_text(&mut ui, (t[0], 0.0), (t[0], 0.5), false);
+    assert!(ui.selected_text().is_some_and(|t| !t.is_empty() && t.len() < 5), "{:?}", ui.selected_text());
+    // the selected part is drawn again in the ::selection color, clipped to it
+    assert_eq!(glyph_colors(&mut ui), [0xFFFF_FFFF, 0xFFFF_0000]);
+    let rect_colors: Vec<_> = ui.display_list().cmds.iter().filter_map(|c| if let rf_render::Cmd::Rect { fill: rf_render::Fill::Solid(c), .. } = c { Some(*c) } else { None }).collect();
+    assert!(rect_colors.contains(&0xFF00_00FF), "{rect_colors:x?}");
+
+    // caret-color: auto is the text color, a color of its own, transparent hides it
+    let (mut ui, _, k) = page("", "", &[("input", "width: 100px; height: 24px; color: #00ff00")]);
+    ui.set(k[0], "text", "typed").unwrap();
+    ui.update(400.0, 300.0);
+    ui.focus(Some(k[0]));
+    let carets = |ui: &mut Ui| {
+        ui.update(400.0, 300.0);
+        ui.display_list().cmds.iter().filter_map(|c| if let rf_render::Cmd::Rect { rect, fill: rf_render::Fill::Solid(c), .. } = c { (rect.width == 1.5).then_some(*c) } else { None }).collect::<Vec<_>>()
+    };
+    assert_eq!(carets(&mut ui), [0xFF00_FF00]);
+    for (value, want) in [("#ff00ff", vec![0xFFFF_00FF]), ("transparent", vec![]), ("auto", vec![0xFF00_FF00])] {
+        ui.set_style(k[0], &format!("caret-color: {value}")).unwrap();
+        assert_eq!(carets(&mut ui), want, "caret-color: {value}");
     }
 }
 

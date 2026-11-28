@@ -14,7 +14,7 @@ box.copies 220 81 1060x434 o1.00
                   text. 331 182 41x17 o1.00
               checkbox. 251 210 254x20 o1.00
                 check-box. 251 213 14x14 o1.00
-                  svg.check-mark 252 214 12x12 o1.00
+                  svg.check-mark 252 214 13x13 o1.00
                 check-label. 271 212 55x17 o1.00
               toggle. 251 238 254x20 o1.00
                 toggle-track. 251 241 26x14 o1.00
@@ -37,8 +37,8 @@ box.copies 220 81 1060x434 o1.00
               progress. 251 316 254x6 o1.00
                 progress-fill. 251 316 114x6 o1.00
               select. 251 330 254x22 o1.00
-                select-text. 260 332 222x17 o1.00
-                svg.select-arrow 486 334 14x14 o1.00
+                select-text. 260 332 223x17 o1.00
+                svg.select-arrow 487 334 13x13 o1.00
                 option. 251 330 0x0 o1.00
                 option. 251 330 0x0 o1.00
               input. 251 360 254x22 o1.00
@@ -58,7 +58,7 @@ box.copies 220 81 1060x434 o1.00
                   text. 637 186 47x17 o1.00
               checkbox. 545 218 250x20 o1.00
                 check-box. 545 219 18x18 o1.00
-                  svg.check-mark 548 222 12x12 o1.00
+                  svg.check-mark 548 222 13x13 o1.00
                 check-label. 569 220 55x17 o1.00
               toggle. 545 246 250x20 o1.00
                 toggle-track. 545 246 40x20 o1.00
@@ -81,8 +81,8 @@ box.copies 220 81 1060x434 o1.00
               progress. 545 332 250x14 o1.00
                 progress-fill. 547 334 111x10 o1.00
               select. 545 354 250x30 o1.00
-                select-text. 555 360 216x17 o1.00
-                svg.select-arrow 775 362 14x14 o1.00
+                select-text. 555 360 217x17 o1.00
+                svg.select-arrow 776 362 13x13 o1.00
                 option. 545 354 0x0 o1.00
                 option. 545 354 0x0 o1.00
               input. 545 392 250x30 o1.00

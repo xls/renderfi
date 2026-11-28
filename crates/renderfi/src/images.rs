@@ -583,6 +583,7 @@ impl Ui {
         let dropped = self.loader.queue.take_dropped() as u64;
         self.loader.cache.stats.cancelled += dropped;
         let landed = self.loader.queue.landed();
+        let mut decoded = false;
         for d in done {
             self.loader.cache.stats.decodes += 1;
             self.loader.cache.stats.decode_micros += d.micros;
@@ -605,6 +606,10 @@ impl Ui {
             }
             let r = self.finish_load(&d.name, d.result).map_err(|e| e.to_string());
             self.asset_image_done(&d.name, r); // images of asset files (assets/mod.rs)
+            decoded = true;
+        }
+        if decoded {
+            self.make_room(); // the cache's budget (image_cache.rs)
         }
     }
 

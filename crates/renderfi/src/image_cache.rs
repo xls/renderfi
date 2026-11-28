@@ -578,7 +578,14 @@ impl Ui {
         c.entries.insert(name.to_string(), e);
         c.dirty = true;
         self.cache_loaded(name);
-        // room for it: drop what was off screen longest (not what shows now)
+        // (room for it is made once for all decodes of an update: `make_room`)
+    }
+
+    /// After the decodes that ended in an update: drop what was off screen
+    /// longest (not what shows now) until the cache is within its budget.
+    /// Once per update, not per picture: with a full cache each eviction
+    /// looks at every picture.
+    pub(crate) fn make_room(&mut self) {
         self.evict_images(self.loader.cache.pass);
         let s = &mut self.loader.cache.stats;
         s.peak_bytes = s.peak_bytes.max(s.bytes);

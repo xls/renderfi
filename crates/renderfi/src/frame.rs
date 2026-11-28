@@ -427,6 +427,8 @@ pub(crate) struct EditView {
     pub preedit: usize,
     /// The caret is at the end of a wrapped line, not at the start of the next.
     pub upstream: bool,
+    /// The caret is drawn (a `readonly` field shows only its selection).
+    pub caret_shown: bool,
 }
 
 /// The custom properties the sheets register with `@property`.
@@ -1958,7 +1960,8 @@ fn selector_change(index: &StyleIndex, el: El, prop: Atom, old: &Value, now: Opt
             }
         }
         atoms::CHECKED => index.invalidation(el, Change::State(rf_markup::state::CHECKED), inv),
-        atoms::DISABLED => index.invalidation(el, Change::State(rf_markup::state::DISABLED), inv),
+        atoms::DISABLED => index.invalidation(el, Change::State(rf_markup::state::DISABLED | rf_markup::state::READ_WRITE), inv),
+        atoms::READONLY => index.invalidation(el, Change::State(rf_markup::state::READ_WRITE), inv),
         atoms::VALIDITY => {
             use rf_markup::state::{INVALID, USER_INVALID, VALID};
             index.invalidation(el, Change::State(VALID | INVALID | USER_INVALID), inv);
@@ -2161,6 +2164,14 @@ impl Element for El<'_> {
         }
         if self.node().get_set(atoms::CHECKED) == Some(&Value::Bool(true)) {
             s |= rf_markup::state::CHECKED;
+        }
+        // :read-write: a text field that is not readonly and not disabled
+        if s & rf_markup::state::DISABLED == 0
+            && self.node().get_set(atoms::READONLY) != Some(&Value::Bool(true))
+            && let Some(input) = self.ctx.registry().find(atoms::INPUT)
+            && self.ctx.registry().is_a(self.node().ty, input)
+        {
+            s |= rf_markup::state::READ_WRITE;
         }
         if let Some(Value::Atom(v)) = self.node().get_set(atoms::VALIDITY) {
             use rf_markup::state::{INVALID, USER_INVALID, VALID};
@@ -2585,6 +2596,13 @@ impl Adapter<'_> {
     /// `measure` for a text node.
     fn measure_text(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>, set: FontSet, ts: &TextStyle) -> Option<L::Size<f32>> {
         let p = self.pieces(node);
+        if is_kind(self.ctx, node, self.types.input) {
+            // an input does not grow with its text either (it scrolls), as
+            // in CSS: 10 em wide whatever is typed, one line high. Else a
+            // field in a row grows and shrinks while one types in it.
+            let h = self.paragraph(&set, &p, ts, Widths::wrap(None)).height;
+            return Some(L::Size { width: known.width.unwrap_or((ts.font_size * 10.0).ceil()), height: known.height.unwrap_or(h.ceil()) });
+        }
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
@@ -2899,6 +2917,16 @@ impl FrameState {
     /// size changed): only that node, up to the next relayout boundary.
     pub(crate) fn invalidate_layout_of(&mut self, node: NodeId) {
         self.layout_dirty.push(node);
+    }
+
+    /// A picture arrived for the `image` node `node`, and the node's size
+    /// does not depend on it: the node shows it without a new layout.
+    /// False when the node has no layout (then it needs one).
+    pub(crate) fn show_image(&mut self, node: NodeId, image: Arc<rf_render::Image>) -> bool {
+        let Some(l) = node.index().and_then(|i| self.layouts.get_mut(i)).and_then(Option::as_mut).filter(|l| l.id == node) else { return false };
+        l.edit_rare(false, |r| r.image = Some(Graphic::Pixels(image)));
+        self.kept.touch(node);
+        true
     }
 
     pub(crate) fn text_cache(&self) -> &RefCell<TextCache> {
@@ -4282,7 +4310,7 @@ impl FrameState {
             any_running: false,
             matched: 0,
         };
-        let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::DEFAULT, pointer: 0, inert: false };
+        let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::AUTO, pointer: 0, inert: false };
         if all {
             pass.marks.insert(root, MATCH_ALL);
             self.style_walk(ctx, &mut pass, root, top);
@@ -5637,7 +5665,8 @@ impl FrameState {
                 let mut child_off = off;
                 if ps.clip {
                     // (corners that differ: a layer with the shape as its mask)
-                    let _layered = dl.push_clip_radii(r, &crate::deco::radii(ps, &r));
+                    let (clip, radii) = crate::deco::child_clip(ps, &r);
+                    let _layered = dl.push_clip_radii(clip, &radii);
                     leave |= POP_CLIP;
                     if let Some(s) = scroll.get(&id) {
                         child_off = (off.0 + s.0, off.1 + s.1);
