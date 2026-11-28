@@ -495,7 +495,8 @@ impl Property {
                 let mut h = if out { k.handle_out } else { k.handle_in };
                 // a handle never reaches past the other key, so time never goes back
                 for dt in &mut h.dt {
-                    *dt = if out { dt.clamp(0.0, span) } else { dt.clamp(span, 0.0) };
+                    // (keys out of order give a span of the wrong sign: no room, no panic)
+                    *dt = if out { dt.clamp(0.0, span.max(0.0)) } else { dt.clamp(span.min(0.0), 0.0) };
                 }
                 h
             }

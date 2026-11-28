@@ -466,7 +466,7 @@ pub(crate) fn set_value(item: &Item, text: &str) -> Option<Request> {
 /// a native widget's part takes the value itself, see `crate::apply`).
 pub(crate) fn set_range_value(item: &Item, v: f64) -> Option<Request> {
     let r = item.range.filter(|_| !item.disabled && v.is_finite())?;
-    Some(Request::SetValue(item.id, v.clamp(r.min, r.max)))
+    Some(Request::SetValue(item.id, v.max(r.min).min(r.max)))
 }
 
 /// `IExpandCollapseProvider::Expand` (true) and `Collapse` (false).

@@ -200,7 +200,7 @@ fn step(item: &Item, up: bool) -> Option<Request> {
             let r = item.range?;
             let by = if r.step > 0.0 { r.step } else { (max - min) / 10.0 };
             let v = if up { r.value + by } else { r.value - by };
-            Some(Request::SetValue(item.id, v.clamp(min, max)))
+            Some(Request::SetValue(item.id, v.max(min).min(max)))
         }
         _ => None,
     }
@@ -220,7 +220,7 @@ pub fn set_value(item: &Item, v: Val<'_>) -> Option<Request> {
     match v {
         Val::Text(t) if item.is_text_field() => Some(Request::SetText(item.id, t.to_string())),
         Val::Number(n) if item.range.is_some() && item.role != "progressbar" => {
-            let n = limits(item).map_or(n, |(a, b)| n.clamp(a, b));
+            let n = limits(item).map_or(n, |(a, b)| n.max(a).min(b));
             Some(Request::SetValue(item.id, n))
         }
         _ => None,

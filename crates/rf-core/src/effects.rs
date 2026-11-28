@@ -611,7 +611,8 @@ impl ClipPath {
                 }
                 let r = radius.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0);
                 // the centre of the nearest corner circle
-                let (cx, cy) = (x.clamp(x0 + r, x1 - r), y.clamp(y0 + r, y1 - r));
+                // (max, then min: with rounding the two bounds can cross, and `clamp` would panic)
+                let (cx, cy) = (x.max(x0 + r).min(x1 - r), y.max(y0 + r).min(y1 - r));
                 (x - cx).hypot(y - cy) <= r || r <= 0.0
             }
             ClipShape::Ellipse { cx, cy, rx, ry } => rx > 0.0 && ry > 0.0 && ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.0,
