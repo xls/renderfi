@@ -108,8 +108,6 @@ diagnostic with the file and the line. Scripts that expect a failure can
 catch it (`try { ... } catch { ... }`). Positive codes (`RF_QUEUED`,
 `RF_EMPTY`, `RF_INCOMPLETE`) are not errors.
 
-## Adding another language
-
 ## The shared model
 
 All emitters read one model of the spec, `crates/rf-gen/src/model.rs`, so

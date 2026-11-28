@@ -843,7 +843,7 @@ fn bind_fn(spec: &Spec, f: &Func, used_callbacks: &mut Vec<String>) -> Result<Ve
 /// How the C result and the outs reach the script.
 enum Ret {
     Void,
-    /// `bool`: true for RF_SUCCESS (the doc mentions RF_EMPTY); outs are `&out`.
+    /// `bool`: true for RF_SUCCESS (the function is marked `empty`); outs are `&out`.
     Bool,
     /// The out with this index into the items.
     Out(usize),
