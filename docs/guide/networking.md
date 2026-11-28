@@ -39,18 +39,75 @@ Make the executor with the loop's waker, and give your async work a message type
 
 ```rust
 // from: examples/net_demo/src/lib.rs#new
+    pub fn new(api: &str, ws: &str, wake: impl Fn() + Send + Sync + 'static) -> Demo {
+        let wake: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(wake);
+        let w = wake.clone();
+        let client = Client::new().base_url(api).timeout(Duration::from_secs(10));
+        Demo { client, exec: UiExecutor::new(move || w()), ws_url: ws.into(), feed: None, lines: VecDeque::new(), status: String::new(), items: Vec::new(), wake }
+    }
 ```
 
 Start requests as tasks. `?` works inside the `async` block, as `await` with `try` in JavaScript:
 
 ```rust
 // from: examples/net_demo/src/lib.rs#fetch
+    fn load_items(&mut self, ui: &mut Ui) {
+        self.set_status(ui, "Loading the list...");
+        let fetch = self.client.get("api/items");
+        self.exec.spawn(async move { Msg::Items(async { fetch.await?.error_for_status()?.json() }.await) });
+    }
+
+    fn open(&mut self, ui: &mut Ui, id: i64) {
+        self.set_status(ui, format!("Loading item {id}..."));
+        let fetch = self.client.get(&format!("api/items/{id}"));
+        self.exec.spawn(async move { Msg::Detail(async { fetch.await?.error_for_status()?.json() }.await) });
+    }
+
+    fn post(&mut self, ui: &mut Ui) {
+        let text_of = |ui: &Ui, id: &str| ui.find(id).and_then(|n| ui.get(n, "text").ok()).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let (name, text) = (text_of(ui, "name"), text_of(ui, "text"));
+        if name.trim().is_empty() {
+            self.set_status(ui, "The name is missing.");
+            return;
+        }
+        self.set_status(ui, "Posting...");
+        // an HTML form post, as a web page's <form> sends it
+        let fetch = self.client.fetch(Request::post("api/items").form(&[("name", name.as_str()), ("text", text.as_str())]));
+        self.exec.spawn(async move { Msg::Posted(async { fetch.await?.error_for_status()?.json() }.await) });
+    }
 ```
 
 Once per turn of the event loop, run the ready tasks and handle their messages. This is the only place where results touch the UI, so they need no locks:
 
 ```rust
 // from: examples/net_demo/src/lib.rs#poll
+    /// Once per turn of the event loop: the results of finished requests
+    /// and the feed's messages go into the UI.
+    pub fn poll(&mut self, ui: &mut Ui) {
+        for msg in self.exec.run() {
+            self.handle(ui, msg);
+        }
+        let mut changed = false;
+        if let Some(ws) = &mut self.feed {
+            while let Some(e) = ws.try_next() {
+                let line = match e {
+                    WsEvent::Open { .. } => "connected".to_string(),
+                    WsEvent::Text(t) => t,
+                    WsEvent::Binary(b) => format!("{} bytes", b.len()),
+                    WsEvent::Pong(_) => continue,
+                    WsEvent::Close { code, .. } => format!("closed ({code})"),
+                    WsEvent::Error(e) => format!("error: {e}"),
+                };
+                self.lines.push_front(line);
+                self.lines.truncate(FEED_LINES);
+                changed = true;
+            }
+        }
+        if changed {
+            let rows = self.lines.iter().enumerate().map(|(i, l)| renderfi::Row::new(i.to_string()).with("line", l.clone())).collect();
+            ui.set_list("feed", rows);
+        }
+    }
 ```
 
 Without an executor:
@@ -105,6 +162,14 @@ What the client does for you, as a browser does:
 
 ```rust
 // from: examples/net_demo/src/lib.rs#start
+    /// Load the list and open the feed.
+    pub fn start(&mut self, ui: &mut Ui) {
+        self.load_items(ui);
+        let ws = self.client.websocket(self.ws_url.as_str());
+        let wake = self.wake.clone();
+        ws.set_notify(move || wake());
+        self.feed = Some(ws);
+    }
 ```
 
 - Events: `WsEvent::Open { protocol }`, `Text`, `Binary`, `Pong`, `Error`, and last `Close { code, reason, clean }`. Read them with `ws.next().await` or, once per frame, `ws.try_next()`. `set_notify` wakes your loop when one comes.
@@ -145,6 +210,28 @@ Named events need no listener: every event comes, with its name. (On the web rf-
 
 ```rust
 // from: crates/rf-net/tests/mock.rs#mock
+#[test]
+fn get_json_with_base_url_and_default_headers() {
+    let (mock, client) = setup();
+    mock.on("GET", "/v1/users", |r| {
+        assert_eq!(r.headers.get("x-app"), Some("demo"));
+        MockResponse::json(&Json::arr([Json::obj([("name", Json::from("Ann"))])]))
+    });
+    let client = client.default_header("X-App", "demo");
+    let r = client.get("users?page=2").wait().unwrap();
+    assert!(r.ok());
+    assert_eq!((r.status, r.status_text.as_str()), (200, "OK"));
+    assert_eq!(r.json().unwrap().items()[0].get("name").as_str(), Some("Ann"));
+    assert_eq!(r.content_type().as_deref(), Some("application/json"));
+    let seen = &mock.requests()[0];
+    assert_eq!(seen.url, "http://api.test/v1/users?page=2");
+    assert_eq!(seen.headers.get("user-agent"), Some("renderfi"));
+    assert_eq!(seen.headers.get("accept"), Some("*/*"));
+    // a 404 is a response, not an error
+    let r = client.get("/nothing").wait().unwrap();
+    assert_eq!(r.status, 404);
+    assert_eq!(r.error_for_status().unwrap_err(), Error::Status(404));
+}
 ```
 
 `crates/rf-net/tests/local.rs` runs the same kinds of requests through libcurl against a tiny HTTP and WebSocket server of the test on 127.0.0.1 (`crates/rf-net/tests/server/mod.rs`; the example uses it too). No test ever contacts another host.
