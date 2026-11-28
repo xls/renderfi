@@ -142,7 +142,7 @@ impl FontId {
 /// as its real bold face at 13 to 40 pixels (within 5%; a little more at
 /// small sizes, a little less at big ones). Its stems grow more, from
 /// 0.088 em to 0.151 em, but other strokes grow less than that.
-pub const SYNTH_BOLD_EM: f32 = 1.0 / 20.5;
+pub const SYNTH_BOLD_EM: f32 = 1.0 / 20.0;
 /// How much thinner a face drawn 300 `font-weight` units lighter is, in em
 /// (regular 400 made thin 100, or bold 700 drawn lighter). Tuned the same
 /// way, and so that the weights on both sides of a change of face (500
