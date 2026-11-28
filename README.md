@@ -170,14 +170,14 @@ features leave out what an app does not use
 | `rf-bundle` | asset bundles, also signed (Ed25519) for remote UI |
 | `rf-audio` | **early**: sound devices (PipeWire, ALSA, WASAPI, CoreAudio) and a real-time mixer; see [docs/audio.md](docs/audio.md) |
 
-| Build | Binary | Memory |
-|---|---|---|
-| hello (core only) | 5.9 MB | 12 MB |
-| slim (core and basic widgets) | 6.3 MB | 16 MB |
-| full (the modeler: every widget and the tools) | 11.0 MB | 125 MB |
+| Build | Binary |
+|---|---|
+| hello (core only, one font, GPU renderer only) | 3.9 MB |
+| slim (core and basic widgets, one font, GPU renderer only) | 4.2 MB |
+| full (the modeler: every widget, the tools, the CPU renderer) | 13.0 MB |
 
-Linux x86-64, `dist` profile, peak memory on the CPU renderer
-([slim-builds.md](docs/guide/slim-builds.md)).
+Linux x86-64; the small builds with the `slim` profile, the full one with
+`dist` ([slim-builds.md](docs/guide/slim-builds.md)).
 
 ![The effects gallery: glass, blend modes, masks, a 3D card flip, cover flow and a morph](docs/images/effects.webp)
 

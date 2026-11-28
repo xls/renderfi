@@ -7,7 +7,7 @@ description = "renderfi Metal backend: draws rf-render::gpu frames on macOS and 
 
 # The crate is empty on other systems, so the workspace builds everywhere.
 [target.'cfg(target_vendor = "apple")'.dependencies]
-rf-render = { path = "../rf-render" }
+rf-render = { path = "../rf-render", default-features = false }
 rf-util = { path = "../rf-util" }
 rf-text = { path = "../rf-text", default-features = false }
 rf-trace = { path = "../rf-trace" }

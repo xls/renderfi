@@ -90,7 +90,7 @@ const LIGHT_BOOST: f32 = 1.2;
 
 /// `coverage_gamma` as a table for 8 bit coverage.
 // Only the CPU renderer uses it.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg_attr(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))), allow(dead_code))]
 pub(crate) fn gamma_table(gamma: f32) -> [u8; 256] {
     let mut table = [0u8; 256];
     for (i, v) in table.iter_mut().enumerate() {

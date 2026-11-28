@@ -5,6 +5,14 @@ edition.workspace = true
 license.workspace = true
 description = "renderfi display list and backends (fatmap CPU backend first)"
 
+[features]
+default = ["cpu-renderer"]
+# The CPU renderer (fatmap, C code): `FatmapRenderer`, `Soft3d`, drawing a
+# UI into a `Surface` on the CPU. Without it fatmap is not built or linked;
+# the GPU builder then draws its glyph and path sprites with the small
+# rasterizer in Rust (src/raster.rs), as on the web. Never on the web.
+cpu-renderer = ["dep:fatmap-sys"]
+
 [dependencies]
 rf-util = { path = "../rf-util" }
 rf-trace = { path = "../rf-trace" }
@@ -12,10 +20,11 @@ rf-text = { path = "../rf-text", default-features = false }
 rf-svg = { path = "../rf-svg" }
 rf-image = { path = "../rf-image", default-features = false }
 
-# The CPU renderer. The web build has no C code: it draws with WebGPU, and
-# a small rasterizer in Rust (src/raster.rs) makes the glyph and path sprites.
+# The CPU renderer (feature cpu-renderer). The web build has no C code: it
+# draws with WebGPU, and a small rasterizer in Rust (src/raster.rs) makes
+# the glyph and path sprites.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-fatmap-sys = { path = "../fatmap-sys" }
+fatmap-sys = { path = "../fatmap-sys", optional = true }
 
 [dev-dependencies]
 # The tests use every text and image feature.

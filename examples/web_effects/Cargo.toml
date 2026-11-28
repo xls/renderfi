@@ -20,7 +20,7 @@ rf-platform = { path = "../../crates/rf-platform" }
 
 # The reference of the web test reads the display list ...
 [dev-dependencies]
-rf-render = { path = "../../crates/rf-render" }
+rf-render = { path = "../../crates/rf-render", default-features = false }
 
 # ... and draws the same steps with Vulkan.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

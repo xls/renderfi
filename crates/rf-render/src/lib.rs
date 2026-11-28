@@ -14,11 +14,11 @@ pub mod effect;
 pub mod effect_cpu;
 #[cfg(test)]
 mod effect_tests;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 mod fatmap;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 mod fatmap_text;
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))), test))]
 mod raster;
 pub mod glyph;
 pub mod gpu;
@@ -33,18 +33,23 @@ pub mod svg;
 
 pub use damage::{DamageTracker, PixelRect};
 pub use effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer, Matrix3d};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 pub use fatmap::{FatmapRenderer, Surface, cpu_info, surfaces_created};
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]
 pub use raster::{Surface, surfaces_created};
+
+/// True when this build has the CPU renderer (fatmap, the Cargo feature
+/// `cpu-renderer`; never on the web): [`FatmapRenderer`] and the CPU 3D
+/// renderer `soft3d::Soft3d`.
+pub const CPU_RENDERER: bool = cfg!(all(feature = "cpu-renderer", not(target_arch = "wasm32")));
 
 /// The CPU drawing that makes the sprites of the GPU builder (glyphs and
 /// paths): fatmap, or the rasterizer in Rust where fatmap is not built
-/// (the web).
+/// (the web, and builds without the feature `cpu-renderer`).
 mod cpu {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
     pub(crate) use crate::fatmap::{Path2D, PathSink, build_path, clamp_radius, rasterize_path};
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]
     pub(crate) use crate::raster::{Path2D, PathSink, build_path, clamp_radius, rasterize_path};
 }
 
