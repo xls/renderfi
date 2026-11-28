@@ -1010,8 +1010,38 @@ impl Widgets {
     /// builds the parts of new widgets, follows property changes (data
     /// bindings, `ui.set`), and places popups and tooltips. Returns true if
     /// something changed: draw another frame.
+    ///
+    /// The steps read the layout of the last update, and some of them
+    /// move parts by it: a tab indicator and the tab scroll arrows, the
+    /// items of a toolbar that no longer fit, a segmented control's thumb.
+    /// When a step changed something, the UI is laid out again (at the
+    /// size of the last update) and the steps look once more. So the next
+    /// frame shows the parts where they settle, and never where the
+    /// layout of the size before put them (after a resize, a frame with
+    /// such parts in the wrong place looks like a ghost).
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
         rf_trace::zone!("widgets.frame");
+        let start = ui.context().paint_version();
+        let mut changed = false;
+        let (w, h) = ui.viewport();
+        for pass in 0..=FRAME_PASSES {
+            if pass > 0 {
+                ui.update(w, h);
+            }
+            let (drawn, moved) = self.frame_pass(ui);
+            changed |= drawn;
+            // nothing moved in this pass: the layout is what the steps want
+            if !moved || w <= 0.0 || h <= 0.0 {
+                break;
+            }
+        }
+        changed || ui.context().paint_version() != start
+    }
+
+    /// One look of the steps of [`Widgets::frame`] at the layout. Returns
+    /// (something changed: draw, a step that places parts by the layout
+    /// moved one: lay out again).
+    fn frame_pass(&mut self, ui: &mut Ui) -> (bool, bool) {
         let before = ui.context().paint_version();
         let mut changed = false;
         // a new language writes numbers another way (1.5 or 1,5)
@@ -1031,7 +1061,14 @@ impl Widgets {
         changed |= self.rulers_frame(ui);
         changed |= self.trees_frame(ui);
         changed |= self.prop_grids_frame(ui);
-        changed |= self.pack_frame(ui);
+        // the steps that place parts by the layout (tab arrows and
+        // indicators, toolbar items, segment thumbs): when they moved
+        // something, the layout is out of date. (A tab list that
+        // scrolled changed no property: `pack_frame` says it.)
+        let v = ui.context().paint_version();
+        let placed = self.pack_frame(ui);
+        let moved = placed || ui.context().paint_version() != v;
+        changed |= placed;
         changed |= self.edit_ended(ui);
         changed |= self.rename_ended(ui);
         changed |= self.field_ended(ui);
@@ -1043,7 +1080,7 @@ impl Widgets {
         }
         self.tooltip_frame(ui);
         self.seen = ui.context().paint_version();
-        changed || self.seen != before
+        (changed || self.seen != before, moved)
     }
 
     /// Bring one widget's parts in line with its properties now.
@@ -1271,6 +1308,11 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
     crate::tree::place_at(ui, node, x, y).ok()?;
     Some(true)
 }
+
+/// How many times [`Widgets::frame`] lays the UI out again in one frame
+/// when its steps moved parts. One is mostly enough (tab scroll arrows
+/// show, then the active tab scrolls into the narrower list).
+const FRAME_PASSES: usize = 3;
 
 /// Space between a rect and a popup placed at its side. A skin changes
 /// it with the variable `--popup-gap`.
