@@ -1035,6 +1035,26 @@ fn ring(outer: Rect, inner: Rect) -> [Rect; 4] {
     ]
 }
 
+impl FrameState {
+    /// The text of a node as a drawing in opaque colors: the mask of
+    /// `background-clip: text`. `None` for a node without text.
+    #[cold]
+    fn text_mask(&self, l: &NodeLayout, scroll: &HashMap<NodeId, (f32, f32)>, at: (f32, f32), moving: bool) -> Option<std::sync::Arc<DisplayList>> {
+        l.text.as_ref()?;
+        // (the text in an opaque color: a transparent text color is the usual way to show the background)
+        let mut opaque = l.clone();
+        std::sync::Arc::make_mut(&mut opaque.style).text.color = 0xFF00_0000;
+        let mut mask = DisplayList::new();
+        crate::textfield::paint_text(self, &mut mask, &opaque, None, scroll, at, 1.0, moving);
+        for cmd in &mut mask.cmds {
+            if let rf_render::Cmd::Glyphs { color, .. } = cmd {
+                *color |= 0xFF00_0000;
+            }
+        }
+        Some(std::sync::Arc::new(mask))
+    }
+}
+
 /// The box of a node without decorations: its background and border.
 #[inline]
 fn plain_box(dl: &mut DisplayList, ps: &rf_core::style::PaintStyle, r: Rect, op: f32) {
@@ -1057,12 +1077,31 @@ fn plain_box(dl: &mut DisplayList, ps: &rf_core::style::PaintStyle, r: Rect, op:
 /// then remembered by the font collection.
 #[inline]
 pub(crate) fn font_for(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
-    match (t.family, t.weight, t.italic) {
-        (FontFamily::SANS, 400, false) => set.sans,
-        (FontFamily::SANS, 700, false) => set.sans_bold,
-        (FontFamily::MONO, 400, false) => set.mono,
-        _ => styled_font(fonts, set, t),
+    match (t.family, t.weight, t.italic, t.rare) {
+        (FontFamily::SANS, 400, false, 0) => set.sans,
+        (FontFamily::SANS, 700, false, 0) => set.sans_bold,
+        (FontFamily::MONO, 400, false, 0) => set.mono,
+        _ => axes(fonts, styled_font(fonts, set, t), t),
     }
+}
+
+/// `id` with the axes of a variable font the style sets: the optical
+/// size from the font size (`opsz`, as `font-optical-sizing: auto`),
+/// then `font-variation-settings`. The same id for other fonts.
+fn axes(fonts: &FontCollection, id: FontId, t: &TextStyle) -> FontId {
+    let Some(font) = fonts.get(id) else { return id };
+    if font.axes().is_empty() {
+        return id;
+    }
+    let mut settings = Vec::new();
+    if font.has_axis(*b"opsz") {
+        // (whole pixels: one instance per size)
+        settings.push((*b"opsz", t.font_size.round()));
+    }
+    if t.rare != 0 {
+        settings.extend(rf_core::style::tag_settings(t.rare().variations));
+    }
+    fonts.instance(id, &settings)
 }
 
 fn styled_font(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
@@ -1178,7 +1217,7 @@ fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle,
 
 /// Lay out pieces and boxes. `para` (the text node's style) gives the alignment.
 pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
-    let spans: Vec<Span> = pieces
+    let mut spans: Vec<Span> = pieces
         .iter()
         .map(|p| Span {
             text: &p.text,
@@ -1190,6 +1229,7 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
                 color: p.style.color,
                 rise: p.style.rise,
                 tabular: p.style.bits & TextStyle::TABULAR != 0,
+                word_spacing: if p.style.rare != 0 { p.style.rare().word_spacing } else { 0.0 },
             },
         })
         .collect();
@@ -1199,6 +1239,7 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
         TextAlign::End => rf_text::TextAlign::End,
         TextAlign::Left => rf_text::TextAlign::Left,
         TextAlign::Right => rf_text::TextAlign::Right,
+        TextAlign::Justify => rf_text::TextAlign::Justify,
     };
     let (direction, bidi_override) = text_direction(para);
     let mut options = LayoutOptions { max_width: w.wrap, align, align_width: w.align, direction, bidi_override, ..LayoutOptions::default() };
@@ -1214,7 +1255,59 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
         options.keep_words = para.bits & TextStyle::KEEP_WORDS != 0;
         options.break_spaces = para.bits & TextStyle::BREAK_SPACES != 0;
     }
-    rf_text::layout_inline(fonts, &spans, boxes, &options)
+    if para.rare == 0 {
+        return rf_text::layout_inline(fonts, &spans, boxes, &options);
+    }
+    rare_layout(fonts, &mut spans, boxes, &mut options, &para.rare())
+}
+
+/// [`text_layout`] for a paragraph with rare text values: `hyphens`,
+/// `font-feature-settings`, `font-variant-ligatures`, `text-wrap: balance`
+/// and `line-clamp`.
+#[cold]
+fn rare_layout(fonts: &FontCollection, spans: &mut [Span], boxes: &[InlineBox], options: &mut LayoutOptions, rare: &rf_core::style::TextRare) -> TextLayout {
+    use rf_core::style::TextRare;
+    options.no_hyphens = rare.flags & TextRare::NO_HYPHENS != 0;
+    let mut features = rf_text::Features::default();
+    if rare.flags & TextRare::NO_LIGATURES != 0 {
+        (features.liga, features.clig) = (false, false);
+    }
+    // the features the shaper has: ligatures and tabular digits
+    for (tag, v) in rf_core::style::tag_settings(rare.features) {
+        let on = v != 0.0;
+        match &tag {
+            b"liga" => features.liga = on,
+            b"clig" => features.clig = on,
+            b"rlig" => features.rlig = on,
+            b"tnum" => spans.iter_mut().for_each(|s| s.style.tabular = on),
+            _ => {}
+        }
+    }
+    let run = |options: &LayoutOptions| rf_text::layout_inline_features(fonts, spans, boxes, options, &features);
+    let mut tl = run(options);
+    // balance: the narrowest width that keeps the number of lines
+    if rare.flags & TextRare::BALANCE != 0
+        && let Some(full) = options.max_width
+        && (2..=10).contains(&tl.lines.len())
+    {
+        let lines = tl.lines.len();
+        let (mut lo, mut hi) = (full * (lines - 1) as f32 / lines as f32 * 0.8, full);
+        for _ in 0..8 {
+            let mid = (lo + hi) * 0.5;
+            if run(&LayoutOptions { max_width: Some(mid), ..*options }).lines.len() > lines { lo = mid } else { hi = mid }
+        }
+        tl = run(&LayoutOptions { max_width: Some(hi), ..*options });
+        // (aligned in the whole width, as the box is that wide)
+        if options.align != rf_text::TextAlign::Start {
+            tl = run(&LayoutOptions { max_width: Some(hi), align_width: Some(full), ..*options });
+        }
+    }
+    if rare.line_clamp > 0
+        && let Some(cut) = tl.clamped(fonts, rare.line_clamp as usize, options.max_width.unwrap_or(tl.width))
+    {
+        tl = cut;
+    }
+    tl
 }
 
 /// Whether one-line text of this style depends on the width it is aligned
@@ -1280,11 +1373,13 @@ impl TextCache {
         // in a byte that is there anyway says that they follow.
         let rules = para.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::KEEP_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
         let indent = if para.rare != 0 { para.rare().indent } else { 0.0 };
-        let extra = rules != 0 || indent != 0.0;
+        let extra = rules != 0 || indent != 0.0 || para.rare != 0;
         sig.push(para.rtl as u8 | (para.bidi as u8) << 1 | (extra as u8) << 7);
         if extra {
             sig.extend_from_slice(&rules.to_le_bytes());
             sig.extend_from_slice(&indent.to_bits().to_le_bytes());
+            // (the rare values of the paragraph: clamp, balance, features ...)
+            sig.extend_from_slice(&para.rare.to_le_bytes());
         }
         sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
@@ -1296,11 +1391,12 @@ impl TextCache {
             sig.extend_from_slice(&st.letter_spacing.to_bits().to_le_bytes());
             // (the top bit of the length: a raise and the tabular flag follow)
             let tabular = st.bits & TextStyle::TABULAR != 0;
-            let extra = st.rise != 0.0 || tabular;
+            let extra = st.rise != 0.0 || tabular || st.rare != 0;
             sig.extend_from_slice(&(p.text.len() as u32 | (extra as u32) << 31).to_le_bytes());
             if extra {
                 sig.extend_from_slice(&st.rise.to_bits().to_le_bytes());
                 sig.push(tabular as u8);
+                sig.extend_from_slice(&st.rare.to_le_bytes());
             }
             sig.extend_from_slice(p.text.as_bytes());
         }
@@ -3224,6 +3320,19 @@ impl FrameState {
         }
     }
 
+    /// The content box size of the nearest container above `id` (from the
+    /// last layout; NaN where it is not known).
+    fn container_of(&self, ctx: &Context, id: NodeId) -> Option<(f32, f32)> {
+        let mut cur = ctx.node(id)?.parent;
+        while let Some(p) = cur {
+            if let Some(c) = self.containers.get(&p) {
+                return Some(c.size);
+            }
+            cur = ctx.node(p)?.parent;
+        }
+        None
+    }
+
     /// After a layout: note the new sizes of the containers. True when a
     /// size changed what a `@container` rule says; the nodes inside such a
     /// container are then marked for a new style.
@@ -3327,7 +3436,10 @@ impl FrameState {
         let lookup = |a: Atom| values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
         // (the root's own font size is its `rem`: see `compute_layered`)
         let rem = if id == pass.root { f32::NAN } else { self.root_font };
-        let env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        let mut env = rf_core::LenEnv::new(0.0, rem, pass.viewport);
+        if !self.containers.is_empty() && pass.inputs.index.is_some_and(|i| i.has_container_queries()) {
+            env.container = self.container_of(ctx, id).unwrap_or(pass.viewport);
+        }
         let mut cs = style::compute_layered(ctx, id, &parent.text, values, &env, &mut pass.warnings);
         self.units_used |= env.used.get();
         if id == pass.root {
@@ -4922,7 +5034,7 @@ impl FrameState {
                     if let Some(e) = ps.effects.as_deref() {
                         if !e.backdrop.is_none() && !l.style.text.hidden {
                             // the node names the backdrop: a GPU keeps its picture while nothing behind it changes
-                            dl.backdrop(r, crate::deco::radii(ps), crate::layers::to_filter(&e.backdrop), Some(id.0));
+                            dl.backdrop(r, crate::deco::radii(ps, &r), crate::layers::to_filter(&e.backdrop), Some(id.0));
                         }
                         // inset() and circle() are rounded clips
                         if let Some(rf_core::effects::ClipShape::Round { rect: [x0, y0, x1, y1], radius }) = e.clip_path.as_ref().map(|c| c.geometry(l.rect.width, l.rect.height)) {
@@ -4977,7 +5089,9 @@ impl FrameState {
                     // sides that differ, an outline (deco.rs)
                     match ps.deco.as_deref() {
                         Some(d) => {
-                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 } };
+                            let content = Rect::new(l.content.x - off.0, l.content.y - off.1, l.content.width, l.content.height);
+                            let text_mask = crate::deco::wants_text(d).then(|| self.text_mask(l, scroll, (content.x, content.y), !snapping)).flatten();
+                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask };
                             if crate::deco::is_styled(d) {
                                 crate::deco::paint(&mut dl, ps, d, &args);
                             } else {
@@ -5046,7 +5160,7 @@ impl FrameState {
                 let mut child_off = off;
                 if ps.clip {
                     // (corners that differ: a layer with the shape as its mask)
-                    let _layered = dl.push_clip_radii(r, &crate::deco::radii(ps));
+                    let _layered = dl.push_clip_radii(r, &crate::deco::radii(ps, &r));
                     leave |= POP_CLIP;
                     if let Some(s) = scroll.get(&id) {
                         child_off = (off.0 + s.0, off.1 + s.1);

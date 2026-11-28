@@ -206,6 +206,13 @@ enum Mode {
     RF_MODE_EDITOR = 2,
 }
 
+// The color scheme '@media (prefers-color-scheme)' sees.
+enum PreferredColorScheme {
+    RF_PREFERRED_COLOR_SCHEME_SYSTEM = 0,
+    RF_PREFERRED_COLOR_SCHEME_LIGHT = 1,
+    RF_PREFERRED_COLOR_SCHEME_DARK = 2,
+}
+
 // One command of a canvas drawing (see RfDrawCommand).
 enum DrawVerb {
     RF_DRAW_VERB_MOVE_TO = 0,
@@ -715,6 +722,8 @@ class Context {
     Mode getMode();
     // Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once.
     void setMode(Mode mode);
+    // Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)
+    void setPreferredColorScheme(PreferredColorScheme scheme);
     // Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
     void setSubpixelOrder(SubpixelOrder order);
     // How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.

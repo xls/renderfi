@@ -1,0 +1,2 @@
+a: 0 0 100 50 color #ffe6e6e6 weight 400 lines 0 radius [50.0, 25.0]
+b: 100 0 80 80 color #ffe6e6e6 weight 400 lines 0 radius [8.0, 20.0]

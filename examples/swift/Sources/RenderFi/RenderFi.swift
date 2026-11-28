@@ -366,6 +366,20 @@ public enum Mode: Int32 {
     public init?(_ c: RfMode) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// The color scheme '@media (prefers-color-scheme)' sees.
+public enum PreferredColorScheme: Int32 {
+    /// Follow the system (light when nothing says otherwise).
+    case system = 0
+    /// Light, whatever the system says.
+    case light = 1
+    /// Dark, whatever the system says.
+    case dark = 2
+    /// The C value, for the C functions.
+    public var c: RfPreferredColorScheme { RfPreferredColorScheme(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfPreferredColorScheme) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// What a property affects and how it behaves.
 public struct PropertyFlags: OptionSet {
     public let rawValue: UInt32
@@ -1871,6 +1885,12 @@ public final class Context {
     /// Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once.
     @discardableResult public func setMode(_ mode: Mode) throws -> Int32 {
         let res__ = try check(rfSetMode(handle, mode.c), "rfSetMode")
+        return res__
+    }
+
+    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetColorScheme picks the side of a widget skin.)
+    @discardableResult public func setPreferredColorScheme(_ scheme: PreferredColorScheme) throws -> Int32 {
+        let res__ = try check(rfSetPreferredColorScheme(handle, scheme.c), "rfSetPreferredColorScheme")
         return res__
     }
 

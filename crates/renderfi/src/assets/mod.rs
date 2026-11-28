@@ -449,6 +449,8 @@ pub(crate) enum Waiter {
     Include { node: NodeId, chain: Vec<String> },
     Sheet(String),
     Language(String),
+    /// The file of an `@font-face` rule (its number in fontface.rs).
+    Font(usize),
     /// A file of markup components (component.rs).
     Components,
     /// The app (`Ui::load_file`).
@@ -676,7 +678,7 @@ impl Assets {
         }
     }
 
-    fn event(&mut self, e: AssetEvent) {
+    pub(crate) fn event(&mut self, e: AssetEvent) {
         // an app that never reads the events keeps only the latest ones
         if self.events.len() >= 4096 {
             self.events.drain(..2048);
@@ -950,6 +952,7 @@ impl Ui {
             Waiter::App => self.assets.event(AssetEvent::File { path: path.to_string(), data: result.map(Arc::from).map_err(str::to_string) }),
             Waiter::Sheet(slot) => self.sheet_part_arrived(&slot, path, result),
             Waiter::Components => self.components_arrived(path, result),
+            Waiter::Font(i) => self.font_face_arrived(i, path, result),
             Waiter::Language(code) => {
                 if self.language_is_from(&code, path) {
                     match result {

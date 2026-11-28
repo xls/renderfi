@@ -113,59 +113,97 @@ pub struct TextShadow {
 }
 
 /// The text shadows of a node: the first is drawn on top. Kept in the text
-/// style of every node, so there is room for [`TextShadows::MAX`] only.
+/// style of every node, so it stays small: two shadows inside, and any
+/// more in a table shared by the program (`more`: its number + 1).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub struct TextShadows(pub [TextShadow; TextShadows::MAX]);
+pub struct TextShadows {
+    first: [TextShadow; 2],
+    more: u32,
+}
+
+/// Every list of shadows past the second in use (a handful per app).
+static MORE_SHADOWS: std::sync::RwLock<Vec<Vec<TextShadow>>> = std::sync::RwLock::new(Vec::new());
 
 impl TextShadows {
-    /// How many shadows a text can have. More are not drawn.
-    pub const MAX: usize = 2;
-    pub const NONE: TextShadows = TextShadows([TextShadow { dx: 0.0, dy: 0.0, blur: 0.0, color: 0 }; TextShadows::MAX]);
+    pub const NONE: TextShadows = TextShadows { first: [TextShadow { dx: 0.0, dy: 0.0, blur: 0.0, color: 0 }; 2], more: 0 };
 
     pub fn is_none(&self) -> bool {
-        self.0.iter().all(|s| s.color >> 24 == 0)
+        self.more == 0 && self.first.iter().all(|s| s.color >> 24 == 0)
+    }
+
+    /// The shadows from a list, the top one first.
+    pub fn from_list(list: &[TextShadow]) -> TextShadows {
+        let mut out = TextShadows::NONE;
+        for (slot, s) in out.first.iter_mut().zip(list) {
+            *slot = *s;
+        }
+        if list.len() > 2 {
+            let rest = list[2..].to_vec();
+            let mut table = MORE_SHADOWS.write().unwrap_or_else(|p| p.into_inner());
+            let at = match table.iter().position(|x| *x == rest) {
+                Some(i) => i,
+                None => {
+                    table.push(rest);
+                    table.len() - 1
+                }
+            };
+            out.more = at as u32 + 1;
+        }
+        out
+    }
+
+    /// Every shadow, the first (top) one first; the ones that show have a color.
+    pub fn list(&self) -> Vec<TextShadow> {
+        let mut out = self.first.to_vec();
+        if self.more != 0 {
+            let table = MORE_SHADOWS.read().unwrap_or_else(|p| p.into_inner());
+            out.extend(table.get(self.more as usize - 1).into_iter().flatten().copied());
+        }
+        out
     }
 
     /// The shadows that show, the first (top) one first.
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &TextShadow> {
-        self.0.iter().filter(|s| s.color >> 24 != 0)
+    pub fn visible(&self) -> Vec<TextShadow> {
+        let mut l = self.list();
+        l.retain(|s| s.color >> 24 != 0);
+        l
     }
 
     /// CSS `text-shadow`: `none` or `x y [blur] [color]`, separated by
-    /// commas. `default_color` is the color of a shadow without one (the
-    /// text color). Shadows after the first [`TextShadows::MAX`] are an error.
+    /// commas, as many as wanted. `default_color` is the color of a shadow
+    /// without one (the text color).
     pub fn parse(s: &str, default_color: u32) -> Result<TextShadows, String> {
         let s = s.trim();
-        let mut out = TextShadows::NONE;
         if s.is_empty() || s.eq_ignore_ascii_case("none") {
-            return Ok(out);
+            return Ok(TextShadows::NONE);
         }
-        let list = split_top(s, ',');
-        if list.len() > TextShadows::MAX {
-            return Err(format!("text-shadow: '{s}' has more than {} shadows", TextShadows::MAX));
-        }
-        for (slot, one) in out.0.iter_mut().zip(list) {
+        let mut list = Vec::new();
+        for one in split_top(s, ',') {
             let parts = shadow_parts(one).filter(|(nums, _, inset)| !inset && (2..=3).contains(&nums.len()));
             let (nums, color, _) = parts.ok_or_else(|| format!("text-shadow: '{one}' is not x y [blur] [color]"))?;
-            *slot = TextShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).max(0.0), color: color.unwrap_or(default_color) };
+            list.push(TextShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).max(0.0), color: color.unwrap_or(default_color) });
         }
-        Ok(out)
+        Ok(TextShadows::from_list(&list))
     }
 
     /// Between `self` (t = 0) and `to` (t = 1): shadow by shadow. A shadow
     /// that only one side has fades in or out where it is.
     pub fn mix(&self, to: &TextShadows, t: f32) -> TextShadows {
-        let mut out = TextShadows::NONE;
-        for (slot, (a, b)) in out.0.iter_mut().zip(self.0.iter().zip(&to.0)) {
-            let (a, b) = match (a.color >> 24, b.color >> 24) {
-                (0, 0) => continue,
-                (0, _) => (TextShadow { color: 0, ..*b }, *b),
-                (_, 0) => (*a, TextShadow { color: 0, ..*a }),
-                _ => (*a, *b),
-            };
-            *slot = TextShadow { dx: lerp(a.dx, b.dx, t), dy: lerp(a.dy, b.dy, t), blur: lerp(a.blur, b.blur, t).max(0.0), color: mix_color(a.color, b.color, t) };
-        }
-        out
+        let (from, to) = (self.list(), to.list());
+        let none = TextShadow::default();
+        let out: Vec<TextShadow> = (0..from.len().max(to.len()))
+            .map(|i| {
+                let (a, b) = (from.get(i).copied().unwrap_or(none), to.get(i).copied().unwrap_or(none));
+                let (a, b) = match (a.color >> 24, b.color >> 24) {
+                    (0, 0) => return none,
+                    (0, _) => (TextShadow { color: 0, ..b }, b),
+                    (_, 0) => (a, TextShadow { color: 0, ..a }),
+                    _ => (a, b),
+                };
+                TextShadow { dx: lerp(a.dx, b.dx, t), dy: lerp(a.dy, b.dy, t), blur: lerp(a.blur, b.blur, t).max(0.0), color: mix_color(a.color, b.color, t) }
+            })
+            .collect();
+        TextShadows::from_list(&out)
     }
 }
 
@@ -180,6 +218,16 @@ pub enum Line {
     Solid,
     Dashed,
     Dotted,
+    /// Two lines with a gap between, a third of the width each.
+    Double,
+    /// Carved in: the outer half dark at the top and left, the inner half light.
+    Groove,
+    /// The other way round from `Groove`.
+    Ridge,
+    /// The box looks pressed in: top and left darker.
+    Inset,
+    /// The box looks raised: bottom and right darker.
+    Outset,
 }
 
 impl Line {
@@ -189,6 +237,11 @@ impl Line {
             "solid" => Line::Solid,
             "dashed" => Line::Dashed,
             "dotted" => Line::Dotted,
+            "double" => Line::Double,
+            "groove" => Line::Groove,
+            "ridge" => Line::Ridge,
+            "inset" => Line::Inset,
+            "outset" => Line::Outset,
             _ => return None,
         })
     }
@@ -220,6 +273,18 @@ impl Outline {
 
     pub fn is_none(&self) -> bool {
         self.line == Line::None || self.width <= 0.0
+    }
+}
+
+/// One corner radius as written: `a` (a circle) or `a b` (across, down),
+/// each a length or a percentage (of the box's width across, of its
+/// height down).
+pub fn parse_corner_len(s: &str) -> Option<[Len; 2]> {
+    let len = |t: &str| Len::parse(t).filter(|l| l.px >= 0.0 && l.percent >= 0.0 && l.px.is_finite() && l.percent.is_finite());
+    match split_spaces(s.trim())[..] {
+        [a] => len(a).map(|a| [a, a]),
+        [a, b] => Some([len(a)?, len(b)?]),
+        _ => None,
     }
 }
 
@@ -260,6 +325,43 @@ pub struct BgLayer {
     pub repeat_y: bool,
     /// 1 but in a cross-fade between two backgrounds.
     pub opacity: f32,
+    /// `background-clip`: the box the layer is painted in.
+    pub clip: BgBox,
+    /// `background-origin`: the box `background-position` and
+    /// `background-size` measure from.
+    pub origin: BgBox,
+}
+
+/// A box of a node for `background-clip` and `background-origin`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BgBox {
+    #[default]
+    Border,
+    Padding,
+    Content,
+    /// Only where the text of the node is (`background-clip: text`).
+    Text,
+}
+
+impl BgBox {
+    /// `border-box`, `padding-box`, `content-box` (and `text` when `text`).
+    pub fn parse(s: &str, text: bool) -> Option<BgBox> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "border-box" => Some(BgBox::Border),
+            "padding-box" => Some(BgBox::Padding),
+            "content-box" => Some(BgBox::Content),
+            "text" if text => Some(BgBox::Text),
+            _ => None,
+        }
+    }
+
+    /// The boxes of a comma list; empty for an empty text.
+    pub fn parse_list(s: &str, text: bool) -> Option<Vec<BgBox>> {
+        if s.trim().is_empty() {
+            return Some(Vec::new());
+        }
+        s.split(',').map(|t| BgBox::parse(t, text)).collect()
+    }
 }
 
 impl BgLayer {
@@ -269,7 +371,8 @@ impl BgLayer {
     }
 }
 
-fn parse_size(s: &str) -> Option<BgSize> {
+/// `background-size` or `mask-size` of one layer (lowercase).
+pub fn parse_size(s: &str) -> Option<BgSize> {
     let one = |t: &str| if t == "auto" { Some(None) } else { Len::parse(t).map(Some) };
     Some(match split_spaces(s)[..] {
         [] | ["auto"] => BgSize::Auto,
@@ -283,7 +386,8 @@ fn parse_size(s: &str) -> Option<BgSize> {
 
 /// `background-position`: one or two of left, center, right, top, bottom,
 /// a length or a percentage. One value: the other axis is centered.
-fn parse_position(s: &str) -> Option<(Len, Len)> {
+/// `background-position` or `mask-position` of one layer (lowercase).
+pub fn parse_position(s: &str) -> Option<(Len, Len)> {
     let full = Len { px: 0.0, percent: 100.0 };
     let across = |t: &str| match t {
         "left" => Some(Len::ZERO),
@@ -307,7 +411,8 @@ fn parse_position(s: &str) -> Option<(Len, Len)> {
     }
 }
 
-fn parse_repeat(s: &str) -> Option<(bool, bool)> {
+/// `background-repeat` or `mask-repeat` of one layer (lowercase).
+pub fn parse_repeat(s: &str) -> Option<(bool, bool)> {
     let one = |t: &str| match t {
         "repeat" => Some(true),
         "no-repeat" => Some(false),
@@ -344,7 +449,7 @@ pub fn parse_layers(image: &str, size: &str, position: &str, repeat: &str) -> Re
         let size = parse_size(at(&sizes)).ok_or_else(|| format!("background-size: '{}' is not auto, cover, contain or one or two lengths", at(&sizes)))?;
         let (x, y) = parse_position(at(&positions)).ok_or_else(|| format!("background-position: '{}' is not one or two of left, center, right, top, bottom or a length", at(&positions)))?;
         let (repeat_x, repeat_y) = parse_repeat(at(&repeats)).ok_or_else(|| format!("background-repeat: '{}' is not repeat, no-repeat, repeat-x or repeat-y", at(&repeats)))?;
-        layers.push(BgLayer { image, size, x, y, repeat_x, repeat_y, opacity: 1.0 });
+        layers.push(BgLayer { image, size, x, y, repeat_x, repeat_y, opacity: 1.0, clip: BgBox::Border, origin: BgBox::Padding });
     }
     Ok(layers)
 }
@@ -375,6 +480,9 @@ pub fn mix_image(from: &Image, to: &Image, t: f32) -> Option<Image> {
         (Image::Radial { circle: c, x, y, stops: s, repeating: r }, Image::Radial { circle: c2, x: x2, y: y2, stops: s2, repeating: r2 }) if r == r2 && c == c2 => {
             Some(Image::Radial { circle: *c, x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r })
         }
+        (Image::Conic { from: f, x, y, stops: s, repeating: r }, Image::Conic { from: f2, x: x2, y: y2, stops: s2, repeating: r2 }) if r == r2 => {
+            Some(Image::Conic { from: lerp(*f, *f2, t), x: x.mix(*x2, t), y: y.mix(*y2, t), stops: mix_stops(s, s2, t)?, repeating: *r })
+        }
         _ => None,
     }
 }
@@ -383,7 +491,7 @@ pub fn mix_image(from: &Image, to: &Image, t: f32) -> Option<Image> {
 /// 1 minus the mean alpha of its stops (a picture counts as opaque).
 fn see_through(image: &Image) -> f32 {
     match image {
-        Image::Linear { stops, .. } | Image::Radial { stops, .. } if !stops.is_empty() => 1.0 - stops.iter().map(|s| (s.color >> 24) as f32 / 255.0).sum::<f32>() / stops.len() as f32,
+        Image::Linear { stops, .. } | Image::Radial { stops, .. } | Image::Conic { stops, .. } if !stops.is_empty() => 1.0 - stops.iter().map(|s| (s.color >> 24) as f32 / 255.0).sum::<f32>() / stops.len() as f32,
         _ => 0.0,
     }
 }
@@ -396,7 +504,7 @@ pub fn mix_layers(from: &[BgLayer], to: &[BgLayer], t: f32) -> Vec<BgLayer> {
     let pair = |(a, b): (&BgLayer, &BgLayer)| {
         let same = a.size == b.size && a.repeat_x == b.repeat_x && a.repeat_y == b.repeat_y;
         let image = if same { mix_image(&a.image, &b.image, t) } else { None }?;
-        Some(BgLayer { image, size: b.size, x: a.x.mix(b.x, t), y: a.y.mix(b.y, t), repeat_x: b.repeat_x, repeat_y: b.repeat_y, opacity: lerp(a.opacity, b.opacity, t) })
+        Some(BgLayer { image, size: b.size, x: a.x.mix(b.x, t), y: a.y.mix(b.y, t), repeat_x: b.repeat_x, repeat_y: b.repeat_y, opacity: lerp(a.opacity, b.opacity, t), clip: b.clip, origin: b.origin })
     };
     if from.len() == to.len()
         && let Some(mixed) = from.iter().zip(to).map(pair).collect::<Option<Vec<BgLayer>>>()
@@ -429,7 +537,9 @@ pub struct BoxDeco {
     pub shadows: Vec<Shadow>,
     /// The corners that have a radius of their own: top left, top right,
     /// bottom right, bottom left, each (across, down). `None`: `border-radius`.
-    pub corners: [Option<[f32; 2]>; 4],
+    pub corners: [Option<[Len; 2]>; 4],
+    /// The `background-clip` of `background-color`: that of the bottom layer.
+    pub color_clip: BgBox,
     /// `border-style`: how all sides are drawn.
     pub line: Line,
     /// What single sides set: top, right, bottom, left.
@@ -476,14 +586,14 @@ mod tests {
     #[test]
     fn text_shadows() {
         let s = TextShadows::parse("1px 2px 3px red, 0 0 #00f", 0xFF12_3456).unwrap();
-        assert_eq!(s.0[0], TextShadow { dx: 1.0, dy: 2.0, blur: 3.0, color: 0xFFFF_0000 });
-        assert_eq!(s.0[1], TextShadow { dx: 0.0, dy: 0.0, blur: 0.0, color: 0xFF00_00FF });
-        assert_eq!(TextShadows::parse("1px 1px", 0xFF12_3456).unwrap().0[0].color, 0xFF12_3456);
+        assert_eq!(s.list()[0], TextShadow { dx: 1.0, dy: 2.0, blur: 3.0, color: 0xFFFF_0000 });
+        assert_eq!(s.list()[1], TextShadow { dx: 0.0, dy: 0.0, blur: 0.0, color: 0xFF00_00FF });
+        assert_eq!(TextShadows::parse("1px 1px", 0xFF12_3456).unwrap().list()[0].color, 0xFF12_3456);
         assert!(TextShadows::parse("none", 0).unwrap().is_none());
-        assert!(TextShadows::parse("1px 1px, 2px 2px, 3px 3px", 0).is_err());
+        assert_eq!(TextShadows::parse("1px 1px red, 2px 2px red, 3px 3px red", 0).unwrap().visible().len(), 3, "any number");
         assert!(TextShadows::parse("inset 1px 1px", 0).is_err());
         let half = TextShadows::NONE.mix(&s, 0.5);
-        assert_eq!(half.0[0], TextShadow { dx: 1.0, dy: 2.0, blur: 3.0, color: 0x80FF_0000 });
+        assert_eq!(half.list()[0], TextShadow { dx: 1.0, dy: 2.0, blur: 3.0, color: 0x80FF_0000 });
     }
 
     #[test]

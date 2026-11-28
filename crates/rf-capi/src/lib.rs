@@ -1945,6 +1945,25 @@ pub unsafe extern "C" fn rfSetMode(context: RfContext, mode: RfMode) -> RfResult
     })
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetPreferredColorScheme(context: RfContext, scheme: RfPreferredColorScheme) -> RfResult {
+    guard(|| {
+        let choice = match scheme {
+            RF_PREFERRED_COLOR_SCHEME_SYSTEM => None,
+            RF_PREFERRED_COLOR_SCHEME_LIGHT => Some(renderfi::ColorScheme::Light),
+            RF_PREFERRED_COLOR_SCHEME_DARK => Some(renderfi::ColorScheme::Dark),
+            _ => return RF_ERROR_INVALID_ARGUMENT,
+        };
+        match unsafe { owner_ui(context) } {
+            Ok((_, ui)) => {
+                ui.set_color_scheme(choice);
+                RF_SUCCESS
+            }
+            Err(r) => r,
+        }
+    })
+}
+
 /// The mode of an `RfMode` value. `None`: not one of the three.
 fn mode_from_c(mode: RfMode) -> Option<renderfi::Mode> {
     [renderfi::Mode::Release, renderfi::Mode::Debug, renderfi::Mode::Editor].into_iter().find(|m| *m as RfMode == mode)

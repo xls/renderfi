@@ -345,9 +345,7 @@ impl<U: WindowUi> AppWindow<U> {
     }
 
     fn assemble(platform: &pf::Platform, window: pf::Window, renderer: Renderer, desc: &pf::WindowDesc, mut ui: U) -> AppWindow<U> {
-        let look = platform.appearance();
-        ui.ui_mut().set_reduced_motion(look.reduced_motion);
-        ui.ui_mut().set_jump_to_click(look.scroll_jump);
+        apply_appearance(ui.ui_mut(), &platform.appearance());
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
         AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default }
     }
@@ -1565,6 +1563,17 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
 /// on the screen (X11), so screen readers get screen coordinates. Call it
 /// after each turn of the loop; it costs nothing while no screen reader
 /// runs.
+/// Give the UI the system's look: reduced motion, the scroll bar setting,
+/// dark mode (`@media (prefers-color-scheme: dark)`) and high contrast
+/// (`@media (prefers-contrast: more)`). `AppWindow` does it when it
+/// opens; call it again when `Platform::appearance` changes.
+pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
+    ui.set_reduced_motion(look.reduced_motion);
+    ui.set_jump_to_click(look.scroll_jump);
+    ui.set_system_color_scheme(if look.dark { renderfi::ColorScheme::Dark } else { renderfi::ColorScheme::Light });
+    ui.set_contrast(if look.high_contrast { renderfi::Contrast::More } else { renderfi::Contrast::NoPreference });
+}
+
 pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
     if access.is_active() {
         access.set_geometry(window.screen_position(), window.scale());

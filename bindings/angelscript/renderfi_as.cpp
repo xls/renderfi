@@ -3710,6 +3710,13 @@ void g_rfSetMode(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetMode", r); return; }
 }
 
+void g_rfSetPreferredColorScheme(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfPreferredColorScheme v0 = (RfPreferredColorScheme)(int32_t)gen->GetArgDWord(0);
+    RfResult r = rfSetPreferredColorScheme(self, v0);
+    if (r < 0) { fail("rfSetPreferredColorScheme", r); return; }
+}
+
 void g_rfSetSubpixelOrder(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfSubpixelOrder v0 = (RfSubpixelOrder)(int32_t)gen->GetArgDWord(0);
@@ -5092,6 +5099,7 @@ int registerAll(asIScriptEngine* e) {
         "LengthUnit",
         "SubpixelOrder",
         "Mode",
+        "PreferredColorScheme",
         "DrawVerb",
         "PointerKind",
         "WidgetEventType",
@@ -5286,6 +5294,9 @@ int registerAll(asIScriptEngine* e) {
         {"Mode", "RF_MODE_RELEASE", 0},
         {"Mode", "RF_MODE_DEBUG", 1},
         {"Mode", "RF_MODE_EDITOR", 2},
+        {"PreferredColorScheme", "RF_PREFERRED_COLOR_SCHEME_SYSTEM", 0},
+        {"PreferredColorScheme", "RF_PREFERRED_COLOR_SCHEME_LIGHT", 1},
+        {"PreferredColorScheme", "RF_PREFERRED_COLOR_SCHEME_DARK", 2},
         {"DrawVerb", "RF_DRAW_VERB_MOVE_TO", 0},
         {"DrawVerb", "RF_DRAW_VERB_LINE_TO", 1},
         {"DrawVerb", "RF_DRAW_VERB_QUAD_TO", 2},
@@ -6317,6 +6328,7 @@ int registerAll(asIScriptEngine* e) {
         {"Context", "void setDebugOverlay(bool enabled)", g_rfSetDebugOverlay},
         {"Context", "Mode getMode()", g_rfGetMode},
         {"Context", "void setMode(Mode mode)", g_rfSetMode},
+        {"Context", "void setPreferredColorScheme(PreferredColorScheme scheme)", g_rfSetPreferredColorScheme},
         {"Context", "void setSubpixelOrder(SubpixelOrder order)", g_rfSetSubpixelOrder},
         {"Context", "void setTextContrast(float contrast)", g_rfSetTextContrast},
         {"Context", "void setClipboardKeys(bool enabled)", g_rfSetClipboardKeys},

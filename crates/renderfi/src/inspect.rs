@@ -165,7 +165,7 @@ pub struct MatchedStyles {
 /// the rule in a [`StyleTarget`].
 fn rule_key(rule: &Rule) -> (String, Option<String>) {
     let selectors: Vec<String> = rule.selectors.iter().map(|s| s.to_string()).collect();
-    (selectors.join(", "), rule.media.map(|m| m.to_string()))
+    (selectors.join(", "), rule.media.as_ref().map(|m| m.to_string()))
 }
 
 /// Which rule of its own file rule `index` of a sheet is: the rules of

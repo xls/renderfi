@@ -383,6 +383,15 @@ pub const RF_MODE_DEBUG: RfMode = 1;
 /// Inside an editor that shows and changes the app. Everything of debug mode holds too.
 pub const RF_MODE_EDITOR: RfMode = 2;
 
+/// The color scheme '@media (prefers-color-scheme)' sees.
+pub type RfPreferredColorScheme = i32;
+/// Follow the system (light when nothing says otherwise).
+pub const RF_PREFERRED_COLOR_SCHEME_SYSTEM: RfPreferredColorScheme = 0;
+/// Light, whatever the system says.
+pub const RF_PREFERRED_COLOR_SCHEME_LIGHT: RfPreferredColorScheme = 1;
+/// Dark, whatever the system says.
+pub const RF_PREFERRED_COLOR_SCHEME_DARK: RfPreferredColorScheme = 2;
+
 /// What a property affects and how it behaves.
 pub type RfPropertyFlags = u32;
 /// Changing it invalidates layout.
@@ -2270,6 +2279,7 @@ pub type PFN_rfSetPartProperty = unsafe extern "C" fn(RfContext, RfNode, *const 
 pub type PFN_rfSetDebugOverlay = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfGetMode = unsafe extern "C" fn(RfContext, *mut RfMode) -> RfResult;
 pub type PFN_rfSetMode = unsafe extern "C" fn(RfContext, RfMode) -> RfResult;
+pub type PFN_rfSetPreferredColorScheme = unsafe extern "C" fn(RfContext, RfPreferredColorScheme) -> RfResult;
 pub type PFN_rfSetSubpixelOrder = unsafe extern "C" fn(RfContext, RfSubpixelOrder) -> RfResult;
 pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResult;
 pub type PFN_rfSetClipboardKeys = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
@@ -2928,6 +2938,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetDebugOverlay = rfSetDebugOverlay;
         const _: $crate::generated::PFN_rfGetMode = rfGetMode;
         const _: $crate::generated::PFN_rfSetMode = rfSetMode;
+        const _: $crate::generated::PFN_rfSetPreferredColorScheme = rfSetPreferredColorScheme;
         const _: $crate::generated::PFN_rfSetSubpixelOrder = rfSetSubpixelOrder;
         const _: $crate::generated::PFN_rfSetTextContrast = rfSetTextContrast;
         const _: $crate::generated::PFN_rfSetClipboardKeys = rfSetClipboardKeys;
@@ -3255,6 +3266,7 @@ macro_rules! rf_proc_table {
             ("rfSetNodesDestroyedCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetNodesDestroyedCallback, unsafe extern "C" fn()>(rfSetNodesDestroyedCallback) })),
             ("rfSetOwnerBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetOwnerBudget, unsafe extern "C" fn()>(rfSetOwnerBudget) })),
             ("rfSetPartProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPartProperty, unsafe extern "C" fn()>(rfSetPartProperty) })),
+            ("rfSetPreferredColorScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPreferredColorScheme, unsafe extern "C" fn()>(rfSetPreferredColorScheme) })),
             ("rfSetProperties", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperties, unsafe extern "C" fn()>(rfSetProperties) })),
             ("rfSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperty, unsafe extern "C" fn()>(rfSetProperty) })),
             ("rfSetPropertySchema", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPropertySchema, unsafe extern "C" fn()>(rfSetPropertySchema) })),
@@ -3460,6 +3472,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetDebugOverlay", "owner"),
     ("rfGetMode", "owner"),
     ("rfSetMode", "owner"),
+    ("rfSetPreferredColorScheme", "owner"),
     ("rfSetSubpixelOrder", "owner"),
     ("rfSetTextContrast", "owner"),
     ("rfSetClipboardKeys", "owner"),

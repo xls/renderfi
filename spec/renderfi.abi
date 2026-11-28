@@ -191,6 +191,10 @@ enum RfMode
   RF_MODE_RELEASE 0
   RF_MODE_DEBUG 1
   RF_MODE_EDITOR 2
+enum RfPreferredColorScheme
+  RF_PREFERRED_COLOR_SCHEME_SYSTEM 0
+  RF_PREFERRED_COLOR_SCHEME_LIGHT 1
+  RF_PREFERRED_COLOR_SCHEME_DARK 2
 flags RfPropertyFlags
   RF_PROPERTY_LAYOUT_BIT 1
   RF_PROPERTY_PAINT_BIT 2
@@ -734,6 +738,7 @@ fn rfSetPartProperty(RfContext, RfNode, const char*, size_t, const char*, size_t
 fn rfSetDebugOverlay(RfContext, RfBool32) -> RfResult
 fn rfGetMode(RfContext, RfMode*) -> RfResult
 fn rfSetMode(RfContext, RfMode) -> RfResult
+fn rfSetPreferredColorScheme(RfContext, RfPreferredColorScheme) -> RfResult
 fn rfSetSubpixelOrder(RfContext, RfSubpixelOrder) -> RfResult
 fn rfSetTextContrast(RfContext, float) -> RfResult
 fn rfSetClipboardKeys(RfContext, RfBool32) -> RfResult

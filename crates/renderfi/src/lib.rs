@@ -32,6 +32,7 @@ mod declarations;
 mod clipboard;
 mod deco;
 mod edit;
+mod fontface;
 mod textfield;
 mod richtext;
 mod sandbox;
@@ -74,6 +75,7 @@ pub use lang::{LanguageInfo, parse_language, placeholders};
 pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
+pub use rf_markup::{ColorScheme, Contrast, Pointer};
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
@@ -132,6 +134,22 @@ pub fn has_feature(name: &str) -> bool {
     FEATURES.iter().any(|&(n, on)| n == name && on)
 }
 
+/// The settings `@media` reads that are not about the viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look {
+    system_scheme: ColorScheme,
+    forced_scheme: Option<ColorScheme>,
+    contrast: Contrast,
+    pointer: Pointer,
+    hover: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: Pointer::Fine, hover: true }
+    }
+}
+
 /// Fonts used for the `font-family`, `font-weight` and `font-style`
 /// properties. Make the mono faces the same as `mono` when there are none
 /// ([`FontSet::new`] does); sans text has no italic face.
@@ -164,10 +182,14 @@ pub struct Ui {
     threads: u32,
     /// Named stylesheets in cascade order (later wins). A theme is one slot.
     sheets: Vec<(String, rf_markup::Stylesheet)>,
+    /// The `@font-face` rules of the sheets and their loads (fontface.rs).
+    font_faces: fontface::FontFaces,
     style_index: Option<rf_markup::StyleIndex>,
     /// The material the window shows, the last wish of the root that the
     /// app's loop took, and the color frames start from (material.rs).
     window_material: rf_util::Material,
+    /// What `@media` asks of the user and the device (see `media_env`).
+    look: Look,
     material_wish: rf_util::Material,
     clear_color: u32,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
@@ -239,8 +261,10 @@ impl Ui {
             renderer: None,
             threads,
             sheets: Vec::new(),
+            font_faces: Default::default(),
             style_index: None,
             window_material: rf_util::Material::None,
+            look: Look::default(),
             material_wish: rf_util::Material::None,
             clear_color: 0xFF00_0000,
             keyframes: HashMap::new(),
@@ -542,14 +566,70 @@ impl Ui {
         self.frame.invalidate_style();
     }
 
-    /// `@media (prefers-reduced-motion: ...)` rules are left out of the
-    /// index when they do not fit: a new setting needs a new index (only
-    /// when a sheet asks for it).
+    /// `@media` rules about the user's settings and the device
+    /// (`prefers-reduced-motion`, `prefers-color-scheme`, ...) are left out
+    /// of the index when they do not fit: a new setting needs a new index
+    /// (only when a sheet asks about such a setting).
     pub(crate) fn reduced_motion_changed(&mut self) {
-        let asks = |m: &rf_markup::MediaQuery| m.reduced_motion.is_some();
+        let asks = |m: &rf_markup::Media| m.reads_env();
         if self.sheets.iter().any(|(_, s)| s.rules.iter().any(|r| r.media.as_ref().is_some_and(asks))) {
             self.rebuild_style_index();
         }
+    }
+
+    /// What `@media` features that are not about the viewport see.
+    pub(crate) fn media_env(&self) -> rf_markup::MediaEnv {
+        rf_markup::MediaEnv {
+            mode: self.ctx.mode(),
+            reduced_motion: self.reduced_motion(),
+            material: self.window_material,
+            color_scheme: self.color_scheme(),
+            contrast: self.look.contrast,
+            hover: self.look.hover,
+            pointer: self.look.pointer,
+        }
+    }
+
+    /// Change the look and make a new index when a sheet asks about it.
+    fn set_look(&mut self, look: Look) {
+        if look != self.look {
+            self.look = look;
+            self.reduced_motion_changed();
+        }
+    }
+
+    /// The system's color scheme: light or dark. `@media
+    /// (prefers-color-scheme: dark)` rules hold for dark, unless the app
+    /// chose one with [`Ui::set_color_scheme`]. rf-app's `AppWindow` sets it
+    /// from the platform (and when the user changes it); without that it is
+    /// light (headless, tests).
+    pub fn set_system_color_scheme(&mut self, scheme: ColorScheme) {
+        self.set_look(Look { system_scheme: scheme, ..self.look });
+    }
+
+    /// The app's own choice of color scheme for `@media
+    /// (prefers-color-scheme)`: `Some(Dark)` or `Some(Light)` whatever the
+    /// system says, `None` to follow the system again.
+    pub fn set_color_scheme(&mut self, scheme: Option<ColorScheme>) {
+        self.set_look(Look { forced_scheme: scheme, ..self.look });
+    }
+
+    /// The color scheme `@media (prefers-color-scheme)` sees now.
+    pub fn color_scheme(&self) -> ColorScheme {
+        self.look.forced_scheme.unwrap_or(self.look.system_scheme)
+    }
+
+    /// The user's contrast setting, for `@media (prefers-contrast)`. rf-app
+    /// sets `More` when the system's high contrast is on.
+    pub fn set_contrast(&mut self, contrast: Contrast) {
+        self.set_look(Look { contrast, ..self.look });
+    }
+
+    /// The main pointing device, for `@media (pointer)` and `(hover)` (and
+    /// `any-pointer`, `any-hover`): a mouse is `Fine` and can hover (the
+    /// default); a touch screen is `Coarse` and cannot.
+    pub fn set_pointer(&mut self, pointer: Pointer, hover: bool) {
+        self.set_look(Look { pointer, hover, ..self.look });
     }
 
     /// Make the style index from the sheets (with the live style edits of
@@ -564,11 +644,26 @@ impl Ui {
         let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
         self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
         self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).collect::<Vec<_>>());
+        if sheets.iter().any(|s| !s.font_faces.is_empty()) {
+            self.load_font_faces(&sheets);
+        }
         // properties the selectors read: a change of one restyles the subtree
         // (also the ones inside :not(), :is(), :has() ...)
         let mut props: Vec<Atom> = Vec::new();
         for selector in sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors) {
-            selector.visit(&mut |c| props.extend(c.attrs.iter().map(|a| self.ctx.intern(a.name()))));
+            selector.visit(&mut |c| {
+                props.extend(c.attrs.iter().map(|a| self.ctx.intern(a.name())));
+                // :dir(), :lang() and :link read attributes too (:dir and :lang those above)
+                for p in &c.pseudo {
+                    let name = match p {
+                        rf_markup::PseudoClass::Dir(_) => "dir",
+                        rf_markup::PseudoClass::Lang(_) => "lang",
+                        rf_markup::PseudoClass::AnyLink => "href",
+                        _ => continue,
+                    };
+                    props.push(self.ctx.intern(name));
+                }
+            });
         }
         // `@supports (name: value)`: a property some node type has, with
         // a value it takes; or a shorthand whose longhands all do
@@ -588,7 +683,7 @@ impl Ui {
                     && all)
         };
         self.style_index = (!sheets.is_empty()).then(|| {
-            let env = rf_markup::MediaEnv { mode: self.ctx.mode(), reduced_motion: self.reduced_motion(), material: self.window_material };
+            let env = self.media_env();
             let mut index = rf_markup::StyleIndex::with_supports(&sheets, env, &supports);
             index.check_values(custom::fits);
             index

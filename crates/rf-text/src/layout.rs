@@ -304,6 +304,8 @@ pub(crate) fn layout(
     let mut tabular = (u32::MAX, 0u32, 0.0f32);
     // Some item is a combining mark (see `clusters` for the other marks).
     let mut marks = false;
+    // a soft hyphen is in the text
+    let mut shy = false;
     // Item index one past each paragraph's terminator.
     let mut para_ends: Vec<usize> = Vec::new();
 
@@ -394,7 +396,7 @@ pub(crate) fn layout(
                 clusters = true;
                 continue;
             }
-            let (font, mut glyph, mut advance, flags);
+            let (font, mut glyph, mut advance, mut flags);
             base_ch = ch;
             if mark {
                 marks = true;
@@ -420,6 +422,12 @@ pub(crate) fn layout(
                 glyph = g.0;
                 advance = 0.0;
                 flags = classify(ch) | F_NOSUB;
+                if ch == '\u{AD}' {
+                    shy = true;
+                    if options.no_hyphens {
+                        flags &= !F_BREAK_AFTER;
+                    }
+                }
             } else {
                 if (ch as u32) < 128 {
                     if cache.font != st.font.0 {
@@ -451,6 +459,9 @@ pub(crate) fn layout(
                 }
                 advance += st.letter_spacing;
                 flags = classify(ch);
+                if st.word_spacing != 0.0 && flags & F_SPACE != 0 {
+                    advance += st.word_spacing;
+                }
             }
             if mark {
                 // Marks never get letter spacing; they join their base's cluster.
@@ -497,17 +508,39 @@ pub(crate) fn layout(
         ps = pe;
     }
 
+    // A line that breaks at a soft hyphen shows a hyphen.
+    if shy && max_w.is_some() {
+        show_hyphens(&ctx, &items, &mut out);
+    }
     // Alignment.
     let width = out.lines.iter().fold(0.0f32, |w, l| w.max(l.width));
     out.width = width;
     // (a right-to-left paragraph starts at the right)
     if options.align != TextAlign::Start || bidi_on {
         let avail = max_w.or(options.align_width).unwrap_or(width);
+        // justify: the spaces of the text, and the ends of its paragraphs
+        // (their last lines are not stretched)
+        let (spaces, ends): (Vec<usize>, Vec<usize>) = if options.align == TextAlign::Justify {
+            (items.iter().filter(|it| it.flags & (F_SPACE | F_TERM) == F_SPACE).map(|it| it.cluster).collect(), items.iter().filter(|it| it.flags & F_TERM != 0).map(|it| it.cluster).collect())
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let mut next_box = 0;
         let mut next_run = 0;
         for (li, line) in out.lines.iter_mut().enumerate() {
-            let free = avail - line.width;
+            let mut free = avail - line.width;
+            // the last line of a paragraph is not justified
+            if options.align == TextAlign::Justify && out.glyphs.get(line.glyph_end.saturating_sub(1)).is_some_and(|g| ends.binary_search(&g.cluster).is_ok()) {
+                free = 0.0;
+            }
             let off = match (options.align, line.rtl) {
+                (TextAlign::Justify, _) => {
+                    if !line.rtl && free > 0.0 && max_w.is_some() {
+                        justify(&mut out.glyphs[line.glyph_start..line.glyph_end], &spaces, line.x + line.width, free);
+                        line.width += free;
+                    }
+                    if line.rtl { free } else { 0.0 }
+                }
                 (TextAlign::Start, false) | (TextAlign::End, true) | (TextAlign::Left, _) => 0.0,
                 (TextAlign::Center, _) => free * 0.5,
                 (TextAlign::End, false) | (TextAlign::Start, true) | (TextAlign::Right, _) => free,
@@ -530,6 +563,48 @@ pub(crate) fn layout(
         }
     }
     out
+}
+
+/// The lines that end at a soft hyphen (an item that may break after it
+/// and has no width) get a hyphen there, in the font of the text.
+#[cold]
+fn show_hyphens(ctx: &Ctx, items: &[Item], out: &mut TextLayout) {
+    let soft: Vec<usize> = items.iter().filter(|it| it.flags & F_BREAK_AFTER != 0 && it.advance == 0.0 && it.flags & F_NOSUB != 0).map(|it| it.cluster).collect();
+    let last = out.lines.len().saturating_sub(1);
+    for (i, line) in out.lines.iter_mut().enumerate() {
+        if i == last || line.glyph_end == line.glyph_start || line.rtl {
+            continue;
+        }
+        let g = &mut out.glyphs[line.glyph_end - 1];
+        if soft.binary_search(&g.cluster).is_err() {
+            continue;
+        }
+        let (f, h) = ctx.fonts.glyph_for('-', g.font.face());
+        let w = ctx.advance_px(f.0, h.0, g.size);
+        g.font = f;
+        g.glyph = h;
+        g.x = line.x + line.width;
+        line.width += w;
+    }
+}
+
+/// Share `free` pixels over the spaces of a line (`spaces`: the clusters
+/// of all spaces, sorted) that come before `end` (the spaces at the end
+/// hang and stay as they are).
+fn justify(glyphs: &mut [PositionedGlyph], spaces: &[usize], end: f32, free: f32) {
+    let is_space = |g: &PositionedGlyph| spaces.binary_search(&g.cluster).is_ok();
+    let n = glyphs.iter().filter(|g| g.x < end && is_space(g)).count();
+    if n == 0 {
+        return;
+    }
+    let each = free / n as f32;
+    let mut add = 0.0;
+    for g in glyphs.iter_mut() {
+        g.x += add;
+        if g.x - add < end && is_space(g) {
+            add += each;
+        }
+    }
 }
 
 /// The glyph and advance of a digit with tabular numbers: the font's

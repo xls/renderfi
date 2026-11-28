@@ -104,15 +104,27 @@ fn appended_sheets_keep_spans_and_files() {
     assert_eq!(&".b { w: 4; v: 5 }"[spans.decls_of(3)[1].value.range()], "5");
 }
 
+/// The one list of bounds of a condition.
+fn leaf(src: &str) -> rf_markup::MediaQuery {
+    match parse_media_query(src).unwrap() {
+        rf_markup::Media::Query(q) => q,
+        m => panic!("{src}: {m:?}"),
+    }
+}
+
+fn never(src: &str) -> bool {
+    parse_media_query(src).unwrap() == rf_markup::Media::Or(Vec::new())
+}
+
 #[test]
 fn mode_media_feature() {
-    let q = parse_media_query("(renderfi-mode: editor)").unwrap();
+    let q = leaf("(renderfi-mode: editor)");
     assert_eq!(q.mode, Some(Mode::Editor));
-    let q = parse_media_query("screen and (min-width: 600px) and (renderfi-mode: Debug)").unwrap();
+    let q = leaf("screen and (min-width: 600px) and (renderfi-mode: Debug)");
     assert_eq!((q.min_width, q.mode), (Some(600.0), Some(Mode::Debug)));
     assert_eq!(q.to_string(), "(min-width: 600px) and (renderfi-mode: debug)");
     assert!(parse_media_query("(renderfi-mode: fast)").unwrap_err().message.contains("release, debug or editor"));
-    assert!(parse_media_query("(renderfi-mode: debug) and (renderfi-mode: release)").is_err());
+    assert!(never("(renderfi-mode: debug) and (renderfi-mode: release)"));
 }
 
 #[test]
@@ -145,13 +157,13 @@ fn index_keeps_only_the_rules_of_its_mode() {
 
 #[test]
 fn reduced_motion_media_feature() {
-    let q = parse_media_query("(prefers-reduced-motion: reduce)").unwrap();
+    let q = leaf("(prefers-reduced-motion: reduce)");
     assert_eq!(q.reduced_motion, Some(true));
-    let q = parse_media_query("(min-width: 600px) and (prefers-reduced-motion: No-Preference)").unwrap();
+    let q = leaf("(min-width: 600px) and (prefers-reduced-motion: No-Preference)");
     assert_eq!((q.min_width, q.reduced_motion), (Some(600.0), Some(false)));
     assert_eq!(q.to_string(), "(min-width: 600px) and (prefers-reduced-motion: no-preference)");
     assert!(parse_media_query("(prefers-reduced-motion: less)").unwrap_err().message.contains("reduce or no-preference"));
-    assert!(parse_media_query("(prefers-reduced-motion: reduce) and (prefers-reduced-motion: no-preference)").is_err());
+    assert!(never("(prefers-reduced-motion: reduce) and (prefers-reduced-motion: no-preference)"));
     // it asks about the user, not about a container
     let (_, errors) = parse_stylesheet_with("@container (prefers-reduced-motion: reduce) { box { a: 1 } }", ParseOptions::default());
     assert!(!errors.is_empty());
