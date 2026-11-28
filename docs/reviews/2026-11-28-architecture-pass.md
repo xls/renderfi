@@ -548,6 +548,14 @@ About 3900 lines for about 960 lines of logic. Every effect is typed four times,
 
 Option 2 first. It removes two of the three copies.
 
+**Done (option 1, in its own crate).** `crates/rf-shadergen` reads the GLSL
+master (`shaders/ui.vert`, `shaders/ui.frag`) and writes the HLSL, MSL and
+WGSL UI shaders, which stay checked in (`cargo run -p rf-shadergen`;
+`-- --check` and `cargo test -p rf-shadergen` fail when they are stale). It
+has no dependencies. The GLSL is kept to a part the translator knows (see
+the head of its lib.rs); the Vulkan pictures did not change. The 3D shaders
+(mesh3d) are still translated by hand.
+
 ### 8.3 rf-gen emitters
 
 See 5.2: six type mappings, four string pairings, three two-call detections.

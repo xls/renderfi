@@ -1,4 +1,6 @@
-//! The WGSL shaders (`shaders/wgsl`), which are part of the program.
+//! The WGSL shaders (`shaders/wgsl`), which are part of the program. They
+//! are made from the GLSL UI shaders by rf-shadergen (`cargo run -p
+//! rf-shadergen`): do not edit them.
 //!
 //! WGSL has no preprocessor. The fragment shader has lines that only some
 //! variants need; they sit between the comment lines `// #ifdef TRANSFORMS`
@@ -56,7 +58,7 @@ mod tests {
         assert!(!plain.contains("fn transformed(") && !plain.contains("clips"));
         assert!(full.contains("fn transformed(") && full.contains("var<storage, read> clips"));
         assert!(!full.contains("fn effect(") && !full.contains("FLAG_"));
-        assert!(effects.contains("fn effect(") && effects.contains("fn transformed(") && effects.contains("return effect(p);"));
+        assert!(effects.contains("fn effect(") && effects.contains("fn transformed(") && effects.contains("out_color = effect(p);"));
         // all have the entry point and the shared functions
         for source in [&plain, &full, &effects] {
             assert!(source.contains("@fragment\nfn main("));
