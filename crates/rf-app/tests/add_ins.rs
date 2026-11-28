@@ -261,12 +261,12 @@ fn the_hooks_of_add_ins_are_called_in_order() {
     let key = |c: char| pf::Event::Key { window, key: pf::Key::Char(c), pressed: true, repeat: false, mods: pf::Modifiers::default() };
     // 'a' goes through the app's UI: a sees it first and keeps it
     app.inject(key('a'));
-    // 'b' is claimed: the clock takes it, and the add-ins get it at their turn
+    // 'b' is claimed: the clock takes it, and at their turn it goes to b first (its shortcut)
     app.inject(key('b'));
     // 'c' is no add-in's: both see it, then the app's UI
     app.inject(key('c'));
     app.turns(1);
-    assert_eq!(*log.borrow(), ["a.event a", "a.event c", "b.event c", "a.event b", "b.event b", "a.frame", "b.frame"]);
+    assert_eq!(*log.borrow(), ["a.event a", "a.event c", "b.event c", "b.event b", "a.frame", "b.frame"]);
     rf_app::tools::set_env_for_tests(None);
     assert!(rf_app::remove_add_in::<Probe>(&mut app.ui));
     assert!(rf_app::add_in_names(&mut app.ui).is_empty());
