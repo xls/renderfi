@@ -1051,6 +1051,12 @@ impl Widgets {
     /// comes back with the actions the widgets made (a checkbox's
     /// `on-change`).
     pub fn handle_all(&mut self, ui: &mut Ui, actions: Vec<Action>) -> Vec<Action> {
+        // the app gives them by hand: they are not ones the watch must keep
+        if self.link.waiting.load(Ordering::Relaxed) {
+            for a in &actions {
+                self.link.forget(a);
+            }
+        }
         let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle_inside(ui, a)).collect();
         rest.append(&mut self.out);
         rest

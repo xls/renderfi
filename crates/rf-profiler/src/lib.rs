@@ -240,8 +240,8 @@ impl Default for Options {
             keep_seconds: 10.0,
             background: matches!(env, "1" | "open" | "window" | "panel"),
             path: "capture.rftrace".into(),
-            open_at_start: matches!(&*env, "open" | "window" | "panel"),
-            mode: Mode::from_env_value(&env),
+            open_at_start: matches!(env, "open" | "window" | "panel"),
+            mode: Mode::from_env_value(env),
             modal: false,
             ask_for_files: false,
         }

@@ -55,7 +55,7 @@ fn set_get_with_coercion() {
     // text only exists on text nodes
     assert!(matches!(ctx.set(n, "text", "hi").unwrap_err(), Error::UnknownProperty { .. }));
     assert_eq!(ctx.create("nope").unwrap_err(), Error::UnknownType { name: "nope".into(), nearest: Some("node".into()) });
-    assert_eq!(ctx.create("buton").unwrap_err().to_string(), "unknown type 'buton'; did you mean 'button'?");
+    assert_eq!(ctx.create("bxo").unwrap_err().to_string(), "unknown type 'bxo'; did you mean 'box'?");
 }
 
 #[test]

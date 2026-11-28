@@ -94,6 +94,9 @@ const NEEDS_CONTENT: &[(&str, &str, &str)] = &[
     ("search-field", "*", "typed text"),
     ("accordion", "*", "sections"),
     ("carousel", "*", "slides (crates/rf-widgets/tests/carousel.rs tests each property)"),
+    ("dock-area", "*", "a live dock around it (crates/rf-widgets/tests/dock.rs tests the dock)"),
+    ("dock-panel", "*", "a live dock around it"),
+    ("dock-split", "*", "a live dock around it"),
 ];
 
 /// Types whose picture changes by itself (an animation, the clock).

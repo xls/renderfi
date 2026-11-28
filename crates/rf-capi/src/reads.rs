@@ -58,27 +58,37 @@ pub unsafe extern "C" fn rfGetRoot(context: RfContext, pNode: *mut RfNode) -> Rf
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetParent(context: RfContext, node: RfNode, pParent: *mut RfNode) -> RfResult {
-    unsafe { related(context, node, pParent, |_, n| n.parent) }
+    guard(|| {
+        unsafe { related(context, node, pParent, |_, n| n.parent) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetFirstChild(context: RfContext, node: RfNode, pChild: *mut RfNode) -> RfResult {
-    unsafe { related(context, node, pChild, |_, n| n.children.first().copied()) }
+    guard(|| {
+        unsafe { related(context, node, pChild, |_, n| n.children.first().copied()) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetLastChild(context: RfContext, node: RfNode, pChild: *mut RfNode) -> RfResult {
-    unsafe { related(context, node, pChild, |_, n| n.children.last().copied()) }
+    guard(|| {
+        unsafe { related(context, node, pChild, |_, n| n.children.last().copied()) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetNextSibling(context: RfContext, node: RfNode, pSibling: *mut RfNode) -> RfResult {
-    unsafe { related(context, node, pSibling, |ui, n| sibling(ui, n, 1)) }
+    guard(|| {
+        unsafe { related(context, node, pSibling, |ui, n| sibling(ui, n, 1)) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetPreviousSibling(context: RfContext, node: RfNode, pSibling: *mut RfNode) -> RfResult {
-    unsafe { related(context, node, pSibling, |ui, n| sibling(ui, n, -1)) }
+    guard(|| {
+        unsafe { related(context, node, pSibling, |ui, n| sibling(ui, n, -1)) }
+    })
 }
 
 #[unsafe(no_mangle)]

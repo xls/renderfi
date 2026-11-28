@@ -130,7 +130,7 @@ pub unsafe extern "C" fn rfCreateNode(context: RfContext, pCreateInfo: *const Rf
         let Some(name) = name.filter(|n| !n.is_empty()) else { return bad("typeName is missing") };
         // every thread sees the types registered so far (rfRegisterType itself is an owner call)
         let ty_atom = c.remote.intern(name);
-        let Some(ty) = c.remote.find_type(ty_atom) else { return fail(RF_ERROR_UNKNOWN_TYPE, format!("rfCreateNode: no type named `{name}`")) };
+        let Some(ty) = c.remote.find_type(ty_atom) else { return crate::unknown_type_name(c, name) };
         if ci.parent != 0 && !c.remote.is_live(NodeId(ci.parent)) {
             return fail(RF_ERROR_INVALID_HANDLE, "rfCreateNode: the parent is not a node");
         }

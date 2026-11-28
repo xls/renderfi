@@ -178,8 +178,7 @@ fn the_text_is_never_stale() {
 
 /// Every exported function that returns an RfResult runs its body in
 /// `guard` (or in a helper that does), so that a failure always has a
-/// text. The functions on the list below do not yet: the list may only
-/// get shorter.
+/// text. Only rfGetLastError does not: it reads the text.
 #[test]
 fn api_functions_run_in_guard() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -220,7 +219,6 @@ fn api_functions_run_in_guard() {
     }
     assert!(total > 200, "the functions were not found ({total})");
     bare.sort();
-    // a new function must use `guard`: do not add to this number
-    const KNOWN_BARE: usize = 60;
-    assert!(bare.len() <= KNOWN_BARE, "{} functions do not run in guard (at most {KNOWN_BARE} are known): {bare:?}", bare.len());
+    // rfGetLastError reads the text, so it must not write one
+    assert_eq!(bare, ["rfGetLastError"], "these functions do not run in guard: a new function must use `guard`");
 }

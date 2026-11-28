@@ -2,17 +2,28 @@
 //! Errors use it so that a person or an agent can fix the name at once.
 
 /// The edit distance between two words: how many letters to add, remove
-/// or change to turn `a` into `b`.
+/// or change to turn `a` into `b`. Two letters next to each other that
+/// changed places count as one change (`widht` and `width`), because that
+/// is a common typing mistake.
 pub fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
+    // three rows: the one before the last, the last, and the one in work
+    let mut before: Vec<usize> = vec![0; b.len() + 1];
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     let mut cur = vec![0; b.len() + 1];
+    let mut last = None;
     for (i, ca) in a.chars().enumerate() {
         cur[0] = i + 1;
         for (j, &cb) in b.iter().enumerate() {
-            cur[j + 1] = (prev[j] + (ca != cb) as usize).min(prev[j + 1] + 1).min(cur[j] + 1);
+            let mut d = (prev[j] + (ca != cb) as usize).min(prev[j + 1] + 1).min(cur[j] + 1);
+            if j > 0 && last == Some(cb) && ca == b[j - 1] {
+                d = d.min(before[j - 1] + 1);
+            }
+            cur[j + 1] = d;
         }
+        std::mem::swap(&mut before, &mut prev);
         std::mem::swap(&mut prev, &mut cur);
+        last = Some(ca);
     }
     prev[b.len()]
 }
@@ -54,5 +65,10 @@ mod tests {
         assert_eq!(nearest("x", ["i", "a"]), None);
         assert_eq!(hint("widht", ["width", "height"]), "; did you mean 'width'?");
         assert_eq!(edit_distance("kitten", "sitting"), 3);
+        // two letters that changed places are one change, so `width` wins over `right`
+        assert_eq!(edit_distance("widht", "width"), 1);
+        assert_eq!(edit_distance("ab", "ba"), 1);
+        assert_eq!(edit_distance("abc", "ca"), 3);
+        assert_eq!(nearest("widht", ["right", "width"]), Some("width"));
     }
 }

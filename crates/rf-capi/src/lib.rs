@@ -285,6 +285,16 @@ fn no_type(ty: RfTypeId) -> RfResult {
     fail(RF_ERROR_UNKNOWN_TYPE, format!("no type has the id {ty}: use an id from rfFindType, rfGetNodeType or rfEnumerateTypes"))
 }
 
+/// No type has this name: the text names it, the closest registered
+/// name, and the functions that add types.
+#[cold]
+fn unknown_type_name(c: &CContext, name: &str) -> RfResult {
+    let registry = c.remote.registry();
+    let known: Vec<Arc<str>> = registry.ids().filter_map(|t| registry.get(t).and_then(|i| c.remote.atom_name(i.name))).collect();
+    let e = Error::unknown_type(name, known.iter().map(|n| &**n));
+    fail(RF_ERROR_UNKNOWN_TYPE, format!("{e} (rfRegisterType, rfEnableWidgets and rfLoadComponents add types; rfEnumerateTypes lists them)"))
+}
+
 /// What a result code means, for a failure that stored no text of its own.
 fn describe(code: RfResult) -> &'static str {
     match code {
@@ -676,14 +686,16 @@ static SCHEMA: &str = include_str!("../../../docs/api.json");
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetSchemaJson(_context: RfContext, pJson: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    if pJson.is_null() || pLength.is_null() {
-        return crate::null_arg("pJson or pLength");
-    }
-    unsafe {
-        *pJson = SCHEMA.as_ptr() as *const c_char;
-        *pLength = SCHEMA.len();
-    }
-    RF_SUCCESS
+    guard(|| {
+        if pJson.is_null() || pLength.is_null() {
+            return crate::null_arg("pJson or pLength");
+        }
+        unsafe {
+            *pJson = SCHEMA.as_ptr() as *const c_char;
+            *pLength = SCHEMA.len();
+        }
+        RF_SUCCESS
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -818,7 +830,7 @@ pub unsafe extern "C" fn rfFindType(context: RfContext, name: RfAtom, pType: *mu
                 unsafe { *pType = t.0 };
                 RF_SUCCESS
             }
-            None => fail(RF_ERROR_UNKNOWN_TYPE, format!("unknown type '{}': no type with this name is registered (rfRegisterType, rfEnableWidgets and rfLoadComponents add types; rfEnumerateTypes lists them)", c.remote.atom_name(Atom(name)).unwrap_or_default())),
+            None => unknown_type_name(c, &c.remote.atom_name(Atom(name)).unwrap_or_default()),
         }
     })
 }
@@ -2363,25 +2375,29 @@ fn features() -> RfFeatureFlags {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetFeatures(pFeatures: *mut RfFeatureFlags) -> RfResult {
-    match unsafe { pFeatures.as_mut() } {
-        Some(f) => {
-            *f = features();
-            RF_SUCCESS
+    guard(|| {
+        match unsafe { pFeatures.as_mut() } {
+            Some(f) => {
+                *f = features();
+                RF_SUCCESS
+            }
+            None => RF_ERROR_INVALID_ARGUMENT,
         }
-        None => RF_ERROR_INVALID_ARGUMENT,
-    }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *mut RfExtensionProperties) -> RfResult {
-    // no extensions yet: the count is always 0
-    match unsafe { pCount.as_mut() } {
-        Some(n) => {
-            *n = 0;
-            RF_SUCCESS
+    guard(|| {
+        // no extensions yet: the count is always 0
+        match unsafe { pCount.as_mut() } {
+            Some(n) => {
+                *n = 0;
+                RF_SUCCESS
+            }
+            None => RF_ERROR_INVALID_ARGUMENT,
         }
-        None => RF_ERROR_INVALID_ARGUMENT,
-    }
+    })
 }
 
 // The compiler rejects the build if any function differs from the spec.
