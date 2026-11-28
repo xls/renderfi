@@ -1291,7 +1291,7 @@ A smaller distance is a stronger perspective. `transform-origin` can have a thir
 **`transform-style`** says what happens to the children of a node in space.
 
 - `flat` (default): the children are drawn into the node's plane. A child that is turned in 3D looks turned, but it is a picture on the parent's plane.
-- `preserve-3d`: the children stay in the node's 3D space. A face moved by `translateZ(50px)` inside a cube that turns is in front of the cube's plane and turns with it. The children are painted from back to front.
+- `preserve-3d`: the children stay in the node's 3D space. A face moved by `translateZ(50px)` inside a cube that turns is in front of the cube's plane and turns with it. The children are painted from back to front. Two children that go through each other are each in front where they are nearer to the eye, as in a browser: they are drawn in parts, cut along the line where they meet.
 
 These make a `preserve-3d` node flat, as in a browser: `overflow` other than `visible`, `opacity` below 1, `filter`, `mix-blend-mode`, `mask-image`, `clip-path` and `will-change`.
 
@@ -1316,13 +1316,14 @@ Animation works as for 2D transforms. `rotateY(0deg)` to `rotateY(180deg)` blend
 .door.open { transform: perspective(800px) rotateY(-70deg) }
 ```
 
-Hit testing follows the picture. A click goes to the node that is drawn at that point, a hidden back face lets it through, and the front child of a `preserve-3d` node wins. For a node in a perspective, `ui.node_to_screen(node)` is only close, because a 2D transform cannot hold a perspective. It is exact at the middle of the node's box. Exact values come from `ui.node_to_screen_3d(node)`, a 3 x 3 matrix, and from `ui.screen_point_to_node(node, x, y)` for a pointer position. `ui.screen_rect(node)` is the box around the four corners.
+Hit testing follows the picture. A click goes to the node that is drawn at that point, a hidden back face lets it through, and of the children of a `preserve-3d` node the one that is nearest to the eye at that point wins. For a node in a perspective, `ui.node_to_screen(node)` is only close, because a 2D transform cannot hold a perspective. It is exact at the middle of the node's box. Exact values come from `ui.node_to_screen_3d(node)`, a 3 x 3 matrix, and from `ui.screen_point_to_node(node, x, y)` for a pointer position. `ui.screen_rect(node)` is the box around the four corners.
 
 Limits:
 
 - Text inside a 3D transform is drawn gray, not with LCD smoothing, and it is not hinted.
-- `preserve-3d` children are sorted by the depth of the middle of each box. Two planes that cross are not cut along the line where they meet. One of them is in front as a whole.
-- Only the direct children of a `preserve-3d` node are sorted, each with its whole subtree.
+- `preserve-3d` children that do not cross are sorted by the depth of the middle of each box. Children that cross are cut along the lines where their planes meet (a BSP tree). The edge of such a cut is hard: it has no soft step, so no line of the background shows between the two parts.
+- A child is cut by at most 4 lines, and a `preserve-3d` node with more than 128 children is never cut. A child that would need more stays whole, on the side where its middle is. Text in a child that is drawn in parts is gray.
+- Only the direct children of a `preserve-3d` node are sorted and cut, each with its whole subtree. The node's own background is always behind its children.
 - A node placed by a native widget (`place_clipped`) is flat.
 - `perspective` and `transform-style` do not work as the default of a custom node type. Set them in CSS or on the node.
 

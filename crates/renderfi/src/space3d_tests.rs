@@ -26,7 +26,7 @@ fn frame(ui: &mut Ui) -> DisplayList {
 
 /// The 3D pushes of a list: (matrix, flatten, backface_hidden, animating).
 fn pushes(list: &DisplayList) -> Vec<(Matrix3d, bool, bool, bool)> {
-    list.cmds.iter().filter_map(|c| if let Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } = c { Some((*matrix, *flatten, *backface_hidden, *animating)) } else { None }).collect()
+    list.cmds.iter().filter_map(|c| if let Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, .. } = c { Some((*matrix, *flatten, *backface_hidden, *animating)) } else { None }).collect()
 }
 
 /// The solid colours of the rectangles of a list, in paint order.

@@ -5,6 +5,9 @@
 //! (Vulkan / Metal / D3D12, later) will batch rects into instanced quads and
 //! glyphs into atlas draws.
 
+pub mod bsp;
+#[cfg(test)]
+mod bsp_tests;
 pub mod camera;
 pub mod color_glyph;
 pub mod damage;
@@ -404,9 +407,13 @@ pub enum Cmd {
     /// - `backface_hidden`: nothing inside is drawn while the plane shows
     ///   its back (CSS `backface-visibility: hidden`).
     /// - `animating`: as for `PushTransform`.
+    /// - `cut`: only a part of what is inside is drawn (see
+    ///   [`effect::Cut`]). It is for planes of one 3D space that cross:
+    ///   each plane is drawn in parts, from back to front
+    ///   ([`bsp::paint_order`]). `None` nearly always.
     ///
     /// Text inside a transform with perspective is gray and filtered.
-    PushTransform3d { matrix: Matrix3d, flatten: bool, backface_hidden: bool, animating: bool },
+    PushTransform3d { matrix: Matrix3d, flatten: bool, backface_hidden: bool, animating: bool, cut: Option<Box<effect::Cut>> },
     /// A box with a radius per corner, a gradient fill and a border per
     /// side (see [`StyledBox`]). Use [`DisplayList::styled_box`]: it makes
     /// the cheaper `Rect` and `Border` when the box needs no more.
@@ -684,7 +691,7 @@ impl DisplayList {
     /// Open a 3D transform (see [`Cmd::PushTransform3d`]). Close it with
     /// `pop_transform`.
     pub fn push_transform3d(&mut self, matrix: Matrix3d, flatten: bool, backface_hidden: bool, animating: bool) {
-        self.cmds.push(Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating });
+        self.cmds.push(Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, cut: None });
     }
     /// Draw `list` here, moved by `offset`, without copying its commands
     /// (see [`Cmd::List`]).

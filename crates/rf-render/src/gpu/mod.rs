@@ -232,7 +232,7 @@ pub struct Instance {
 }
 
 /// One entry of the clip table: the clip and the transform of a group of
-/// instances (112 bytes, seven `vec4` in a shader).
+/// instances (128 bytes, eight `vec4` in a shader).
 ///
 /// "Local pixels" are the pixels before the transform. Without a transform
 /// they are the device pixels.
@@ -271,6 +271,10 @@ pub struct Clip {
     /// (i is `transformed`). The point on screen is `(x'/w, y'/w)`.
     /// Both 0 for a 2D transform. See `space3d.rs`.
     pub perspective: [f32; 2],
+    /// The first number: the index of the entry with the lines that cut
+    /// the group (`Cmd::PushTransform3d::cut`, see `space3d.rs`), 0 for
+    /// none. The other three are not used.
+    pub cut: [f32; 4],
 }
 
 /// A clip rectangle that cuts nothing.
@@ -378,7 +382,7 @@ pub fn as_bytes<T: Copy>(data: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, std::mem::size_of_val(data)) }
 }
 
-const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 112);
+const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 128);
 
 #[derive(Clone, Copy, Debug)]
 pub struct BuilderOptions {
@@ -606,6 +610,7 @@ impl Builder {
             round_space: [1.0, 0.0, 0.0, 1.0],
             round_offset: [0.0; 2],
             perspective: [0.0; 2],
+            cut: [0.0; 4],
         });
         self.clip_stack.push((0, Space::Device));
         self.batches.push(Batch::empty(0, false));
@@ -697,7 +702,7 @@ impl Builder {
                 }
                 Cmd::PopLayer => {}
                 Cmd::Backdrop { rect, radii, filter, cache } => self.backdrop(rect, radii, filter, *cache, off, scale),
-                Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } => self.open_3d(matrix, *flatten, *backface_hidden, *animating, off, scale),
+                Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, cut } => self.open_3d(matrix, *flatten, *backface_hidden, *animating, cut.as_deref(), off, scale),
                 Cmd::PopClip => {
                     if self.clip_stack.len() > 1 {
                         self.clip_stack.pop();

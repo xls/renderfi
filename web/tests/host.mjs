@@ -155,7 +155,7 @@ export function mockGpu() {
 /** The line of the native reference for a frame of `mockGpu`. */
 export function frameLine(name, frame) {
   const draws = frame.draws.map((d) => `${d.firstInstance}:${d.instances}`).join(",");
-  return `step ${name} instances=${frame.instances.length / 48} ${fnv(frame.instances)} clips=${frame.clips.length / 112} ${fnv(frame.clips)} draws=${draws}`;
+  return `step ${name} instances=${frame.instances.length / 48} ${fnv(frame.instances)} clips=${frame.clips.length / 128} ${fnv(frame.clips)} draws=${draws}`;
 }
 
 /**

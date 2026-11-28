@@ -45,6 +45,7 @@ struct Clip {
     float4 rest; // x y = e f of the transform, z = corner radius of `round_rect`, w = i of the transform (1 in 2D), 0 without one
     float4 round_space; // device pixels to the pixels of `round_rect`: a b c d
     float4 round_rest; // x y = e f of `round_space`, z w = g h of the transform (perspective, 0 in 2D)
+    float4 cut; // x = the entry with the lines that cut the group, 0 for none (see ui.frag)
 };
 #ifdef VULKAN_CHECK
 [[vk::binding(0, 0)]]
