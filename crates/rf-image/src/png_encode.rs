@@ -45,7 +45,28 @@ pub fn encode(image: &ImageBuf) -> Vec<u8> {
     let samples: Vec<u8> = if alpha { rgba } else { rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect() };
     let stride = w * bpp;
 
-    // one filter byte, then the filtered row
+    let filtered = filter_rows(&samples, stride, h, bpp);
+
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&(w as u32).to_be_bytes());
+    ihdr[4..8].copy_from_slice(&(h as u32).to_be_bytes());
+    ihdr[8] = 8; // bits per sample
+    ihdr[9] = if alpha { 6 } else { 2 }; // RGBA or RGB
+    let zdata = deflate::zlib(&filtered, deflate::FAST);
+    let mut out = Vec::with_capacity(zdata.len() + 64);
+    out.extend_from_slice(&SIGNATURE);
+    chunk(&mut out, b"IHDR", &ihdr);
+    // no colour chunks: untagged files are sRGB, and readers then convert nothing
+    for part in zdata.chunks(1 << 20) {
+        chunk(&mut out, b"IDAT", part);
+    }
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// The rows of an image with the best filter for each: one filter byte,
+/// then the filtered row.
+fn filter_rows(samples: &[u8], stride: usize, h: usize, bpp: usize) -> Vec<u8> {
     let mut filtered = Vec::with_capacity((stride + 1) * h);
     let zero = vec![0u8; stride];
     let mut tries: [Vec<u8>; 5] = std::array::from_fn(|_| vec![0u8; stride]);
@@ -65,22 +86,7 @@ pub fn encode(image: &ImageBuf) -> Vec<u8> {
         filtered.extend_from_slice(&tries[best.1]);
     }
 
-    let mut ihdr = [0u8; 13];
-    ihdr[0..4].copy_from_slice(&(w as u32).to_be_bytes());
-    ihdr[4..8].copy_from_slice(&(h as u32).to_be_bytes());
-    ihdr[8] = 8; // bits per sample
-    ihdr[9] = if alpha { 6 } else { 2 }; // RGBA or RGB
-    let zdata = deflate::zlib(&filtered, deflate::FAST);
-    let mut out = Vec::with_capacity(zdata.len() + 64);
-    out.extend_from_slice(&SIGNATURE);
-    chunk(&mut out, b"IHDR", &ihdr);
-    // pixels are sRGB (rendering intent: perceptual)
-    chunk(&mut out, b"sRGB", &[0]);
-    for part in zdata.chunks(1 << 20) {
-        chunk(&mut out, b"IDAT", part);
-    }
-    chunk(&mut out, b"IEND", &[]);
-    out
+    filtered
 }
 
 /// Filter one row (PNG filter types 0 to 4) into `out`.

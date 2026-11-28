@@ -13,6 +13,7 @@
 
 mod app;
 mod batch;
+mod create;
 #[cfg(feature = "code-editor")]
 mod code;
 #[cfg(feature = "widgets")]
@@ -865,28 +866,6 @@ pub unsafe extern "C" fn rfCommitTransaction(context: RfContext) -> RfResult {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfCreateNode(context: RfContext, typeName: RfAtom, pNode: *mut RfNode) -> RfResult {
-    guard(|| {
-        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
-        if pNode.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
-        }
-        // every thread sees the types registered so far (rfRegisterType
-        // itself is an owner call)
-        if c.remote.find_type(Atom(typeName)).is_none() {
-            return RF_ERROR_UNKNOWN_TYPE;
-        }
-        // reserve the id now so it is usable immediately, wherever the op goes
-        let mut tmp = c.remote.transaction();
-        let id = tmp.create(Atom(typeName));
-        let op = tmp.into_ops().pop().unwrap();
-        unsafe { *pNode = id.0 };
-        owner::track(c, || owner::Reg::Node(id));
-        submit(c, op)
-    })
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDestroyNode(context: RfContext, node: RfNode) -> RfResult {
     guard(|| match unsafe { ctx_ref(context) } {
         Some(c) => submit(c, Op::Destroy(NodeId(node))),
@@ -1055,7 +1034,7 @@ pub unsafe extern "C" fn rfRenderToImage(context: RfContext, pInfo: *const RfRen
         };
         let result = if path.is_empty() {
             let bytes = unsafe { &mut *c.image.get() };
-            ui.render_to_image(bytes, &options).map(|_| unsafe {
+            ui.render_to_image(&mut *bytes, &options).map(|_| unsafe {
                 *ppData = bytes.as_ptr();
                 *pSize = bytes.len();
             })
@@ -2287,6 +2266,7 @@ pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *
 
 // The compiler rejects the build if any function differs from the spec.
 pub use batch::*;
+pub use create::*;
 pub use lifecycle::*;
 #[cfg(feature = "code-editor")]
 pub use code::*;

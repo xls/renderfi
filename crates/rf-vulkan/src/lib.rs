@@ -38,7 +38,7 @@ mod vk;
 
 pub use gpu::Error;
 pub use rf_render::gpu::FrameStats;
-pub use swapchain::SwapchainTarget;
+pub use swapchain::{PresentHook, SwapchainTarget};
 pub use targets::{TargetPass, TargetRenderer};
 
 use gpu::{COLOR_LAYERS, Gpu, HostBuffer, Image, check};

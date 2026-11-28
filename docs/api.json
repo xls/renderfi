@@ -75,7 +75,9 @@
       {"name": "RF_STRUCTURE_TYPE_TARGET_PASS", "value": 37, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_UNDO_STATE", "value": 38, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_GRID_EVENT", "value": 39, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_GRID_COLUMN", "value": 40, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_GRID_COLUMN", "value": 40, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PROPERTY_VALUE", "value": 41, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_NODE_CREATE_INFO", "value": 42, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -873,7 +875,7 @@
     ]},
     {"kind": "function", "name": "rfPaintPushTransform", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction.", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pMatrix", "type": "const float*", "dir": "in", "len": null, "optional": false, "doc": "6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f."}
+      {"name": "pMatrix", "type": "const float*", "dir": "in", "len": "6", "optional": false, "doc": "6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f."}
     ]},
     {"kind": "function", "name": "rfPaintPopTransform", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""}
@@ -973,9 +975,37 @@
     {"kind": "function", "name": "rfCommitTransaction", "returns": "RfResult", "thread": "any", "read": false, "feature": null, "doc": "Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfCreateNode", "returns": "RfResult", "thread": "any", "read": false, "feature": null, "doc": "Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued.", "params": [
+    {"kind": "struct", "name": "RfPropertyValue", "sType": "RF_STRUCTURE_TYPE_PROPERTY_VALUE", "doc": "One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "property", "type": "RfAtom", "array": null, "len": null, "doc": "The property, as rfIntern gave it. 0: use `name` instead."},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "doc": "The property name, when `property` is 0."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "value", "type": "RfValue", "array": null, "len": null, "doc": "The value (string data is copied). A NULL-typed value resets the property to the default."}
+    ]},
+    {"kind": "struct", "name": "RfNodeCreateInfo", "sType": "RF_STRUCTURE_TYPE_NODE_CREATE_INFO", "doc": "Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "typeName", "type": "const char*", "array": null, "len": null, "doc": "The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button')."},
+      {"name": "typeNameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "parent", "type": "RfNode", "array": null, "len": null, "doc": "Not 0: the node becomes a child of this node."},
+      {"name": "hasInsertIndex", "type": "RfBool32", "array": null, "len": null, "doc": "0: the node is the last child of the parent. 1: it goes to insertIndex."},
+      {"name": "insertIndex", "type": "uint32_t", "array": null, "len": null, "doc": "The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1."},
+      {"name": "id", "type": "const char*", "array": null, "len": null, "doc": "The id property. NULL: none."},
+      {"name": "idLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "classes", "type": "const char*", "array": null, "len": null, "doc": "The class list, separated by spaces ('card wide'). NULL: none."},
+      {"name": "classesLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "style", "type": "const char*", "array": null, "len": null, "doc": "CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none."},
+      {"name": "styleLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "doc": "The text property. NULL: none."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "pProperties", "type": "const RfPropertyValue*", "array": null, "len": null, "doc": "More properties, set after the ones above, in order. NULL when propertyCount is 0."},
+      {"name": "propertyCount", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "userData", "type": "void*", "array": null, "len": null, "doc": "Not NULL: the node's user data (rfSetNodeUserData). Owner thread only."}
+    ]},
+    {"kind": "function", "name": "rfCreateNode", "returns": "RfResult", "thread": "any", "read": false, "feature": null, "doc": "Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "typeName", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCreateInfo", "type": "const RfNodeCreateInfo*", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfDestroyNode", "returns": "RfResult", "thread": "any", "read": false, "feature": null, "doc": "Destroy a node and its subtree.", "params": [
@@ -1006,6 +1036,18 @@
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetProperties", "returns": "RfResult", "thread": "any", "read": false, "feature": null, "doc": "Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValues", "type": "const RfPropertyValue*", "dir": "in", "len": "count", "optional": false, "doc": ""},
+      {"name": "count", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetStyle", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCss", "type": "const char*", "dir": "in", "len": "cssLength", "optional": false, "doc": ""},
+      {"name": "cssLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfGetProperty", "returns": "RfResult", "thread": "owner", "read": true, "feature": null, "doc": "Read a property (the default when unset). String data is valid until the node changes.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -1062,7 +1104,7 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pBytes", "type": "const uint8_t*", "dir": "in", "len": "byteCount", "optional": false, "doc": "The whole signed .rfb file."},
       {"name": "byteCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pPublicKey", "type": "const uint8_t*", "dir": "in", "len": null, "optional": false, "doc": "The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen')."}
+      {"name": "pPublicKey", "type": "const uint8_t*", "dir": "in", "len": "32", "optional": false, "doc": "The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen')."}
     ]},
     {"kind": "flags", "name": "RfDocumentFlags", "type": "uint32_t", "doc": "What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags).", "values": [
       {"name": "RF_DOCUMENT_POPUPS_BIT", "value": 1, "doc": "Popups of widgets in the document (menus, lists) may leave the container."},
@@ -1528,7 +1570,8 @@
       {"name": "RF_COMMAND_INSERT_CHILD", "value": 3, "doc": "Move `other` to position `index` among the children of `node` (a large index appends)."},
       {"name": "RF_COMMAND_DETACH_NODE", "value": 4, "doc": "Take `node` out of its parent (it stays alive)."},
       {"name": "RF_COMMAND_SET_ROOT", "value": 5, "doc": "Make `node` the root."},
-      {"name": "RF_COMMAND_SET_PROPERTY", "value": 6, "doc": "Set the property `name` of `node` to `value`; a NULL-typed value resets it."}
+      {"name": "RF_COMMAND_SET_PROPERTY", "value": 6, "doc": "Set the property `name` of `node` to `value`; a NULL-typed value resets it."},
+      {"name": "RF_COMMAND_SET_STYLE", "value": 7, "doc": "Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD."}
     ]},
     {"kind": "struct", "name": "RfCommand", "sType": "RF_STRUCTURE_TYPE_COMMAND", "doc": "One change for rfApplyCommands. Zero it, set sType, then the fields its type uses.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
@@ -1540,7 +1583,7 @@
       {"name": "nodeRef", "type": "uint32_t", "array": null, "len": null, "doc": "Not 0: instead of `node`, the node made by the CREATE_NODE command at index nodeRef - 1 of this batch."},
       {"name": "otherRef", "type": "uint32_t", "array": null, "len": null, "doc": "Not 0: the same for `other`."},
       {"name": "index", "type": "uint32_t", "array": null, "len": null, "doc": "INSERT_CHILD: the position."},
-      {"name": "value", "type": "RfValue", "array": null, "len": null, "doc": "SET_PROPERTY: the value (string data is copied)."}
+      {"name": "value", "type": "RfValue", "array": null, "len": null, "doc": "SET_PROPERTY: the value. SET_STYLE: the CSS text, a STRING. String data is copied."}
     ]},
     {"kind": "function", "name": "rfApplyCommands", "returns": "RfResult", "thread": "any", "read": false, "feature": null, "doc": "Make many changes with one call: for script hosts and bindings where each call costs (about a microsecond through ctypes). The commands are one transaction. On the owner thread they apply at once and in order; the first one that fails stops the batch, the ones before it stay applied, and rfGetLastError names its index. Off the owner thread they are queued (RF_QUEUED); inside an open transaction they join it. Bad commands (a wrong sType, type, reference or value) are refused before anything changes.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},

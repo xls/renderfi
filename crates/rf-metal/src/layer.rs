@@ -13,6 +13,13 @@ use rf_render::gpu::PresentMode;
 use rf_text::FontCollection;
 use std::ffi::c_void;
 
+#[cfg(target_os = "macos")]
+#[link(name = "QuartzCore", kind = "framework")]
+unsafe extern "C" {
+    /// `contentsGravity`: the contents at the top-left corner, not scaled.
+    static kCAGravityTopLeft: Id;
+}
+
 /// `CGSize` (also the start of nothing else: passed by value).
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -101,6 +108,14 @@ impl MetalRenderer {
             let target = self.create_layer_target(layer.id())?;
             #[cfg(target_os = "macos")]
             {
+                // While the user makes the window larger, the layer gets the
+                // new size before the frame at that size is drawn. The
+                // default gravity ("resize") stretches the last drawable to
+                // the new size: for a moment the whole UI looks too large.
+                // Top-left keeps it 1:1 at the top-left corner instead.
+                // (macOS layers are not flipped: "top" is the top of the
+                // window.) rf-platform sets the same on every resize.
+                msg![(): layer.id(), "setContentsGravity:", kCAGravityTopLeft => Id];
                 // the layer first, then "wants layer": the view hosts our layer
                 msg![(): view, "setLayer:", layer.id() => Id];
                 msg![(): view, "setWantsLayer:", true => bool];

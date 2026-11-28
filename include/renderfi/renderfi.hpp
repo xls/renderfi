@@ -47,6 +47,8 @@ template <> inline RfContextCreateInfo init<RfContextCreateInfo>() { RfContextCr
 template <> inline RfTypeInfo init<RfTypeInfo>() { RfTypeInfo v{}; v.sType = RF_STRUCTURE_TYPE_TYPE_INFO; return v; }
 template <> inline RfPropertyInfo init<RfPropertyInfo>() { RfPropertyInfo v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO; return v; }
 template <> inline RfRenderToImageInfo init<RfRenderToImageInfo>() { RfRenderToImageInfo v{}; v.sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO; return v; }
+template <> inline RfPropertyValue init<RfPropertyValue>() { RfPropertyValue v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_VALUE; return v; }
+template <> inline RfNodeCreateInfo init<RfNodeCreateInfo>() { RfNodeCreateInfo v{}; v.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO; return v; }
 template <> inline RfDocumentPolicy init<RfDocumentPolicy>() { RfDocumentPolicy v{}; v.sType = RF_STRUCTURE_TYPE_DOCUMENT_POLICY; return v; }
 template <> inline RfDocumentInfo init<RfDocumentInfo>() { RfDocumentInfo v{}; v.sType = RF_STRUCTURE_TYPE_DOCUMENT_INFO; return v; }
 template <> inline RfNodeBox init<RfNodeBox>() { RfNodeBox v{}; v.sType = RF_STRUCTURE_TYPE_NODE_BOX; return v; }
@@ -813,6 +815,77 @@ struct RenderToImageInfo {
     operator RfRenderToImageInfo() const { return c(); }
 };
 
+/// One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`.
+/// The C++ form of RfPropertyValue: `c()` gives the C struct.
+struct PropertyValue {
+    RfStructureType sType = RF_STRUCTURE_TYPE_PROPERTY_VALUE;
+    const void* pNext = nullptr;
+    /// The property, as rfIntern gave it. 0: use `name` instead.
+    RfAtom property{};
+    /// The property name, when `property` is 0.
+    std::string_view name{};
+    /// The value (string data is copied). A NULL-typed value resets the property to the default.
+    RfValue value{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfPropertyValue c() const {
+        RfPropertyValue v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.property = property;
+        v.name = name.data(); v.nameLength = name.size();
+        v.value = value;
+        return v;
+    }
+    operator RfPropertyValue() const { return c(); }
+};
+
+/// Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs.
+/// The C++ form of RfNodeCreateInfo: `c()` gives the C struct.
+struct NodeCreateInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO;
+    const void* pNext = nullptr;
+    /// The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button').
+    std::string_view typeName{};
+    /// Not 0: the node becomes a child of this node.
+    RfNode parent{};
+    /// 0: the node is the last child of the parent. 1: it goes to insertIndex.
+    RfBool32 hasInsertIndex{};
+    /// The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1.
+    uint32_t insertIndex{};
+    /// The id property. NULL: none.
+    std::string_view id{};
+    /// The class list, separated by spaces ('card wide'). NULL: none.
+    std::string_view classes{};
+    /// CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none.
+    std::string_view style{};
+    /// The text property. NULL: none.
+    std::string_view text{};
+    /// More properties, set after the ones above, in order. NULL when propertyCount is 0.
+    const RfPropertyValue* pProperties = nullptr;
+    uint32_t propertyCount{};
+    /// Not NULL: the node's user data (rfSetNodeUserData). Owner thread only.
+    void* userData = nullptr;
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfNodeCreateInfo c() const {
+        RfNodeCreateInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.typeName = typeName.data(); v.typeNameLength = typeName.size();
+        v.parent = parent;
+        v.hasInsertIndex = hasInsertIndex;
+        v.insertIndex = insertIndex;
+        v.id = id.data(); v.idLength = id.size();
+        v.classes = classes.data(); v.classesLength = classes.size();
+        v.style = style.data(); v.styleLength = style.size();
+        v.text = text.data(); v.textLength = text.size();
+        v.pProperties = pProperties;
+        v.propertyCount = propertyCount;
+        v.userData = userData;
+        return v;
+    }
+    operator RfNodeCreateInfo() const { return c(); }
+};
+
 /// What a document that is not trusted may do. Zero it and set sType for the strict policy: built-in elements only, no action reaches the app, no data bindings, its CSS styles only itself, default limits. Lists are UTF-8 text with the items separated by spaces.
 /// The C++ form of RfDocumentPolicy: `c()` gives the C struct.
 struct DocumentPolicy {
@@ -990,7 +1063,7 @@ struct Command {
     uint32_t otherRef{};
     /// INSERT_CHILD: the position.
     uint32_t index{};
-    /// SET_PROPERTY: the value (string data is copied).
+    /// SET_PROPERTY: the value. SET_STYLE: the CSS text, a STRING. String data is copied.
     RfValue value{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfCommand c() const {
@@ -1707,8 +1780,9 @@ public:
     RfResult beginTransaction() { return check(ctx_, rfBeginTransaction(ctx_), "rfBeginTransaction"); }
     /// Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction.
     RfResult commitTransaction() { return check(ctx_, rfCommitTransaction(ctx_), "rfCommitTransaction"); }
-    /// Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued.
-    RfNode createNode(RfAtom typeName) { RfNode pNode{}; check(ctx_, rfCreateNode(ctx_, typeName, &pNode), "rfCreateNode"); return pNode; }
+    /// Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame.
+    RfNode createNode(const RfNodeCreateInfo* pCreateInfo) { RfNode pNode{}; check(ctx_, rfCreateNode(ctx_, pCreateInfo, &pNode), "rfCreateNode"); return pNode; }
+    RfNode createNode(const rf::NodeCreateInfo& pCreateInfo) { RfNodeCreateInfo pCreateInfo_ = pCreateInfo.c(); return createNode(&pCreateInfo_); }
     /// Destroy a node and its subtree.
     RfResult destroyNode(RfNode node) { return check(ctx_, rfDestroyNode(ctx_, node), "rfDestroyNode"); }
     /// Move `child` to the end of `parent`'s children.
@@ -1722,6 +1796,10 @@ public:
     /// Set a property. A NULL-typed value resets it to the default.
     RfResult setProperty(RfNode node, RfAtom property, const RfValue* pValue) { return check(ctx_, rfSetProperty(ctx_, node, property, pValue), "rfSetProperty"); }
     RfResult setProperty(RfNode node, RfAtom property, const rf::Value& pValue) { RfValue pValue_ = pValue.c(); return setProperty(node, property, &pValue_); }
+    /// Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued.
+    RfResult setProperties(RfNode node, const RfPropertyValue* pValues, uint32_t count) { return check(ctx_, rfSetProperties(ctx_, node, pValues, count), "rfSetProperties"); }
+    /// Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change.
+    RfResult setStyle(RfNode node, std::string_view pCss) { return check(ctx_, rfSetStyle(ctx_, node, pCss.data(), pCss.size()), "rfSetStyle"); }
     /// Read a property (the default when unset). String data is valid until the node changes.
     RfValue getProperty(RfNode node, RfAtom property) { RfValue pValue{}; check(ctx_, rfGetProperty(ctx_, node, property, &pValue), "rfGetProperty"); return pValue; }
     /// Frame boundary: apply queued changes, resolve styles, lay out for a viewport.

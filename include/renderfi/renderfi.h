@@ -143,6 +143,8 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_UNDO_STATE = 38,
     RF_STRUCTURE_TYPE_GRID_EVENT = 39,
     RF_STRUCTURE_TYPE_GRID_COLUMN = 40,
+    RF_STRUCTURE_TYPE_PROPERTY_VALUE = 41,
+    RF_STRUCTURE_TYPE_NODE_CREATE_INFO = 42,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -786,6 +788,38 @@ typedef struct RfRenderToImageInfo {
     uint32_t background; /* The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB. */
 } RfRenderToImageInfo;
 
+/* One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`. */
+typedef struct RfPropertyValue {
+    RfStructureType sType;
+    const void* pNext;
+    RfAtom property; /* The property, as rfIntern gave it. 0: use `name` instead. */
+    const char* name; /* The property name, when `property` is 0. */
+    size_t nameLength;
+    RfValue value; /* The value (string data is copied). A NULL-typed value resets the property to the default. */
+} RfPropertyValue;
+
+/* Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs. */
+typedef struct RfNodeCreateInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* typeName; /* The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button'). */
+    size_t typeNameLength;
+    RfNode parent; /* Not 0: the node becomes a child of this node. */
+    RfBool32 hasInsertIndex; /* 0: the node is the last child of the parent. 1: it goes to insertIndex. */
+    uint32_t insertIndex; /* The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1. */
+    const char* id; /* The id property. NULL: none. */
+    size_t idLength;
+    const char* classes; /* The class list, separated by spaces ('card wide'). NULL: none. */
+    size_t classesLength;
+    const char* style; /* CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none. */
+    size_t styleLength;
+    const char* text; /* The text property. NULL: none. */
+    size_t textLength;
+    const RfPropertyValue* pProperties; /* More properties, set after the ones above, in order. NULL when propertyCount is 0. */
+    uint32_t propertyCount;
+    void* userData; /* Not NULL: the node's user data (rfSetNodeUserData). Owner thread only. */
+} RfNodeCreateInfo;
+
 /* What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags). */
 typedef enum RfDocumentFlagBits {
     RF_DOCUMENT_POPUPS_BIT = 0x00000001, /* Popups of widgets in the document (menus, lists) may leave the container. */
@@ -890,6 +924,7 @@ typedef enum RfCommandType {
     RF_COMMAND_DETACH_NODE = 4, /* Take `node` out of its parent (it stays alive). */
     RF_COMMAND_SET_ROOT = 5, /* Make `node` the root. */
     RF_COMMAND_SET_PROPERTY = 6, /* Set the property `name` of `node` to `value`; a NULL-typed value resets it. */
+    RF_COMMAND_SET_STYLE = 7, /* Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD. */
     RF_COMMAND_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfCommandType;
 
@@ -904,7 +939,7 @@ typedef struct RfCommand {
     uint32_t nodeRef; /* Not 0: instead of `node`, the node made by the CREATE_NODE command at index nodeRef - 1 of this batch. */
     uint32_t otherRef; /* Not 0: the same for `other`. */
     uint32_t index; /* INSERT_CHILD: the position. */
-    RfValue value; /* SET_PROPERTY: the value (string data is copied). */
+    RfValue value; /* SET_PROPERTY: the value. SET_STYLE: the CSS text, a STRING. String data is copied. */
 } RfCommand;
 
 /* A function of the API as rfGetProcAddress returns it: cast it to its PFN_ type to call it. */
@@ -1575,13 +1610,15 @@ typedef RfResult (RF_CALL *PFN_rfGetTypeInfo)(RfContext context, RfTypeId type, 
 typedef RfResult (RF_CALL *PFN_rfGetPropertyInfo)(RfContext context, RfTypeId type, uint32_t index, RfPropertyInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfBeginTransaction)(RfContext context);
 typedef RfResult (RF_CALL *PFN_rfCommitTransaction)(RfContext context);
-typedef RfResult (RF_CALL *PFN_rfCreateNode)(RfContext context, RfAtom typeName, RfNode* pNode);
+typedef RfResult (RF_CALL *PFN_rfCreateNode)(RfContext context, const RfNodeCreateInfo* pCreateInfo, RfNode* pNode);
 typedef RfResult (RF_CALL *PFN_rfDestroyNode)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfAppendChild)(RfContext context, RfNode parent, RfNode child);
 typedef RfResult (RF_CALL *PFN_rfInsertChild)(RfContext context, RfNode parent, uint32_t index, RfNode child);
 typedef RfResult (RF_CALL *PFN_rfDetachNode)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfSetRoot)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfSetProperty)(RfContext context, RfNode node, RfAtom property, const RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfSetProperties)(RfContext context, RfNode node, const RfPropertyValue* pValues, uint32_t count);
+typedef RfResult (RF_CALL *PFN_rfSetStyle)(RfContext context, RfNode node, const char* pCss, size_t cssLength);
 typedef RfResult (RF_CALL *PFN_rfGetProperty)(RfContext context, RfNode node, RfAtom property, RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfUpdate)(RfContext context, float width, float height);
 typedef RfResult (RF_CALL *PFN_rfGetLayout)(RfContext context, RfNode node, RfRect* pRect);
@@ -1982,7 +2019,7 @@ RF_API RfResult RF_CALL rfPaintPushClip(RfPainter painter, const RfRect* pRect, 
 RF_API RfResult RF_CALL rfPaintPopClip(RfPainter painter);
 
 /* Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction. [thread: owner]
- * pMatrix (in): 6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f.
+ * pMatrix (in, len=6): 6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f.
  */
 RF_API RfResult RF_CALL rfPaintPushTransform(RfPainter painter, const float* pMatrix);
 
@@ -2074,10 +2111,10 @@ RF_API RfResult RF_CALL rfBeginTransaction(RfContext context);
 /* Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction. [thread: any] */
 RF_API RfResult RF_CALL rfCommitTransaction(RfContext context);
 
-/* Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued. [thread: any]
+/* Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame. [thread: any]
  * pNode (out)
  */
-RF_API RfResult RF_CALL rfCreateNode(RfContext context, RfAtom typeName, RfNode* pNode);
+RF_API RfResult RF_CALL rfCreateNode(RfContext context, const RfNodeCreateInfo* pCreateInfo, RfNode* pNode);
 
 /* Destroy a node and its subtree. [thread: any] */
 RF_API RfResult RF_CALL rfDestroyNode(RfContext context, RfNode node);
@@ -2096,6 +2133,16 @@ RF_API RfResult RF_CALL rfSetRoot(RfContext context, RfNode node);
 
 /* Set a property. A NULL-typed value resets it to the default. [thread: any] */
 RF_API RfResult RF_CALL rfSetProperty(RfContext context, RfNode node, RfAtom property, const RfValue* pValue);
+
+/* Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued. [thread: any]
+ * pValues (in, len=count)
+ */
+RF_API RfResult RF_CALL rfSetProperties(RfContext context, RfNode node, const RfPropertyValue* pValues, uint32_t count);
+
+/* Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change. [thread: owner]
+ * pCss (in, len=cssLength)
+ */
+RF_API RfResult RF_CALL rfSetStyle(RfContext context, RfNode node, const char* pCss, size_t cssLength);
 
 /* Read a property (the default when unset). String data is valid until the node changes. [thread: owner, read]
  * pValue (out)
@@ -2146,7 +2193,7 @@ RF_API RfResult RF_CALL rfSetAssetBundle(RfContext context, const uint8_t* pByte
 
 /* Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken. [thread: owner]
  * pBytes (in, len=byteCount): The whole signed .rfb file.
- * pPublicKey (in): The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen').
+ * pPublicKey (in, len=32): The 32 bytes of the public key (the hex digits in the .pub file of 'rf-bundle keygen').
  */
 RF_API RfResult RF_CALL rfSetAssetBundleSigned(RfContext context, const uint8_t* pBytes, size_t byteCount, const uint8_t* pPublicKey);
 

@@ -48,7 +48,7 @@ fn is_string_in(p: &Param, next: Option<&Param>) -> bool {
     p.dir == Dir::In && p.ty.base == "char" && p.ty.ptr == 1 && p.len.as_deref().is_some_and(|l| next.is_some_and(|n| n.name == l))
 }
 
-fn method_name(f: &Func, prefix: &str) -> String {
+pub(crate) fn method_name(f: &Func, prefix: &str) -> String {
     let n = f.name.strip_prefix(prefix).unwrap_or(&f.name);
     let mut c = n.chars();
     match c.next() {
@@ -216,7 +216,7 @@ pub fn header(spec: &Spec) -> String {
 
 /// `rfDestroyWindow` for `RfWindow`, when the handle is made by an
 /// `rfCreate` function and freed by an `rfDestroy` one: its class owns it.
-fn destroy_fn(spec: &Spec, handle: &str) -> Option<String> {
+pub(crate) fn destroy_fn(spec: &Spec, handle: &str) -> Option<String> {
     let stem = handle.strip_prefix("Rf")?;
     let made = spec.funcs().any(|f| f.name == format!("rfCreate{stem}"));
     let destroy = format!("rfDestroy{stem}");
@@ -243,7 +243,7 @@ fn wrapped_handle(spec: &Spec, ty: &str) -> Option<String> {
 
 /// What the names of all functions taking `handle` first start with, cut
 /// before a capital letter: rfPaintRect, rfPaintText -> "rfPaint".
-fn common_prefix(spec: &Spec, handle: &str) -> String {
+pub(crate) fn common_prefix(spec: &Spec, handle: &str) -> String {
     let names: Vec<&str> = spec.funcs().filter(|f| f.params.first().is_some_and(|p| p.ty.base == handle && p.ty.ptr == 0)).map(|f| f.name.as_str()).collect();
     let Some(first) = names.first() else { return String::new() };
     let mut n = first.len();
@@ -510,15 +510,7 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
             }
             v.join(", ")
         };
-        let mut name = method_name(f, prefix);
-        // an owning class's methods drop its name: rfSetWindowTitle -> window.setTitle
-        if let Some(stem) = handle.filter(|h| destroy_fn(spec, h).is_some()).and_then(|h| h.strip_prefix("Rf")) {
-            let short = name.replacen(stem, "", 1);
-            if !short.is_empty() && short != name {
-                let mut c = short.chars();
-                name = c.next().map(|x| x.to_ascii_lowercase().to_string()).unwrap_or_default() + c.as_str();
-            }
-        }
+        let name = member_name(spec, handle, f, prefix);
         let call = format!("{}({})", f.name, call_args(&args));
         let what = &f.name;
         let (ret, body): (String, String) = match args.iter().find(|a| !matches!(a, Arg::In { .. })) {
@@ -556,6 +548,21 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
             let _ = writeln!(o, "{lead}{ret} {name}({}) {{ {} return {name}({}); }}", decls.join(", "), pre.join(" "), forward.join(", "));
         }
     }
+}
+
+/// The name of `f` as a method of the class around `handle` (or as a free
+/// function): `prefix` is dropped, and an owning class drops its own name
+/// too (`rfSetWindowTitle` -> `window.setTitle`).
+pub(crate) fn member_name(spec: &Spec, handle: Option<&str>, f: &Func, prefix: &str) -> String {
+    let mut name = method_name(f, prefix);
+    if let Some(stem) = handle.filter(|h| destroy_fn(spec, h).is_some()).and_then(|h| h.strip_prefix("Rf")) {
+        let short = name.replacen(stem, "", 1);
+        if !short.is_empty() && short != name {
+            let mut c = short.chars();
+            name = c.next().map(|x| x.to_ascii_lowercase().to_string()).unwrap_or_default() + c.as_str();
+        }
+    }
+    name
 }
 
 /// Hand-written once: making an app, and rfRun with a C++ callable.

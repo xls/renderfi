@@ -11,6 +11,13 @@ fn s(text: &str) -> (*const c_char, usize) {
     (text.as_ptr() as *const c_char, text.len())
 }
 
+/// A node of the type `name` (rfCreateNode with only the type).
+unsafe fn make_node(ctx: RfContext, name: &str, pNode: *mut RfNode) -> RfResult {
+    let mut ci: RfNodeCreateInfo = unsafe { std::mem::zeroed() };
+    (ci.sType, ci.typeName, ci.typeNameLength) = (RF_STRUCTURE_TYPE_NODE_CREATE_INFO, name.as_ptr() as *const std::ffi::c_char, name.len());
+    unsafe { rfCreateNode(ctx, &ci, pNode) }
+}
+
 unsafe fn context() -> RfContext {
     let ci = RfContextCreateInfo { sType: RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, pNext: std::ptr::null(), apiVersion: RF_HEADER_VERSION, workerThreads: 1, loadDefaultFonts: 1 };
     let mut ctx: RfContext = std::ptr::null_mut();
@@ -296,7 +303,7 @@ fn a_worker_creates_nodes_of_types_registered_at_runtime() {
             n
         };
         assert_eq!(register(ctx, "gadget", None, false), RF_SUCCESS);
-        let (gadget, later) = (atom(ctx, "gadget"), atom(ctx, "later"));
+        let gadget = atom(ctx, "gadget");
         let c = ctx as usize;
         let made = std::thread::spawn(move || {
             let ctx = c as RfContext;
@@ -313,11 +320,11 @@ fn a_worker_creates_nodes_of_types_registered_at_runtime() {
             assert_eq!(rfGetPropertyInfo(ctx, ty, 0, &mut prop), RF_SUCCESS);
             // a node of it: the handle is valid at once, the node at the next update
             let mut node: RfNode = 0;
-            assert_eq!(rfCreateNode(ctx, gadget, &mut node), RF_QUEUED);
+            assert_eq!(make_node(ctx, "gadget", &mut node), RF_QUEUED);
             assert_eq!(rfAppendChild(ctx, root, node), RF_QUEUED);
             // not registered yet; registering is for the owner thread
             let mut none: RfNode = 0;
-            assert_eq!(rfCreateNode(ctx, later, &mut none), RF_ERROR_UNKNOWN_TYPE);
+            assert_eq!(make_node(ctx, "later", &mut none), RF_ERROR_UNKNOWN_TYPE);
             assert_eq!(register(ctx, "later", None, false), RF_ERROR_WRONG_THREAD);
             node
         })

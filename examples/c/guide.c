@@ -24,6 +24,18 @@ static int set(RfContext ctx, RfNode node, const char* prop, const char* value) 
     RfValue v = string_value(value);
     return rfSetProperty(ctx, node, atom(ctx, prop), &v);
 }
+
+/* A node with its place and looks in one call. parent 0: no parent. NULL: not set. */
+static int make(RfContext ctx, RfNode parent, const char* type, const char* classes, const char* css, const char* text, RfNode* out) {
+    RfNodeCreateInfo ci; memset(&ci, 0, sizeof ci);
+    ci.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO;
+    ci.typeName = type; ci.typeNameLength = strlen(type);
+    ci.parent = parent;
+    ci.classes = classes; ci.classesLength = classes ? strlen(classes) : 0;
+    ci.style = css; ci.styleLength = css ? strlen(css) : 0;
+    ci.text = text; ci.textLength = text ? strlen(text) : 0;
+    return rfCreateNode(ctx, &ci, out);
+}
 /* endregion */
 
 /* region: c-setup */
@@ -51,14 +63,10 @@ static int setup(RfContext ctx, RfNode* root, RfNode* button) {
     CHECK(rfSetList(ctx, "files", 5, rows, 2));
 
     /* markup gives no handles to its nodes: keep the handles of nodes you make yourself */
-    CHECK(rfCreateNode(ctx, atom(ctx, "box"), button));
-    CHECK(set(ctx, *button, "class", "btn"));
+    CHECK(make(ctx, *root, "box", "btn", NULL, NULL, button));
     CHECK(set(ctx, *button, "on-click", "go"));
     RfNode label;
-    CHECK(rfCreateNode(ctx, atom(ctx, "text"), &label));
-    CHECK(set(ctx, label, "text", "Go"));
-    CHECK(rfAppendChild(ctx, *button, label));
-    CHECK(rfAppendChild(ctx, *root, *button));
+    CHECK(make(ctx, *button, "text", NULL, NULL, "Go", &label));
     return 0;
 }
 /* endregion */
@@ -93,11 +101,9 @@ static int click(RfContext ctx, RfNode node, const char* expect, int* found) {
    refuse). The drop action's payload is the file paths (one per line), the text, or an image's name. */
 static int drop_files(RfContext ctx, RfNode root, int* dropped) {
     RfNode zone;
-    CHECK(rfCreateNode(ctx, atom(ctx, "box"), &zone));
+    CHECK(make(ctx, root, "box", NULL, "height: 40", NULL, &zone));
     CHECK(set(ctx, zone, "on-drop", "open.files"));
     CHECK(set(ctx, zone, "drop-accept", "files"));
-    CHECK(set(ctx, zone, "height", "40"));
-    CHECK(rfAppendChild(ctx, root, zone));
     RfRect r;
     CHECK(rfUpdate(ctx, 480, 300));
     CHECK(rfGetLayout(ctx, zone, &r));
@@ -149,12 +155,8 @@ typedef struct { RfContext ctx; RfNode parent; } Job;
    and applied together at the next rfUpdate on the owner thread. */
 static void* worker(void* p) {
     Job* job = (Job*)p;
-    RfNode text;
-    rfBeginTransaction(job->ctx);
-    rfCreateNode(job->ctx, atom(job->ctx, "text"), &text); /* the handle is valid at once */
-    set(job->ctx, text, "text", "added from a worker thread");
-    rfAppendChild(job->ctx, job->parent, text);
-    RfResult r = rfCommitTransaction(job->ctx); /* RF_QUEUED: not applied yet */
+    RfNode text; /* the handle is valid at once */
+    RfResult r = make(job->ctx, job->parent, "text", NULL, NULL, "added from a worker thread", &text); /* RF_QUEUED: not applied yet */
     return r == RF_QUEUED ? p : NULL;
 }
 /* endregion */
@@ -294,8 +296,7 @@ static void RF_CALL nodes_destroyed(void* userData, const RfDestroyedNode* nodes
 static int life_cycle(RfContext ctx, RfNode parent, int* freed) {
     CHECK(rfSetNodesDestroyedCallback(ctx, nodes_destroyed, freed)); /* one per context */
     RfNode node;
-    CHECK(rfCreateNode(ctx, atom(ctx, "box"), &node));
-    CHECK(rfAppendChild(ctx, parent, node));
+    CHECK(make(ctx, parent, "box", NULL, NULL, NULL, &node));
     CHECK(rfSetNodeUserData(ctx, node, malloc(64))); /* your wrapper object */
     void* wrapper;
     CHECK(rfGetNodeUserData(ctx, node, &wrapper));
@@ -305,18 +306,53 @@ static int life_cycle(RfContext ctx, RfNode parent, int* freed) {
 }
 /* endregion */
 
+/* region: c-bulk */
+/* Bulk set: a node with everything it needs in one call, and many changes of a node in one call.
+   Each call is checked first, so a bad part changes nothing. */
+static int bulk(RfContext ctx, RfNode parent, RfNode* card) {
+    /* properties by atom or by name (when `property` is 0); the value is an RfValue */
+    RfPropertyValue props[2]; memset(props, 0, sizeof props);
+    for (int i = 0; i < 2; i++) props[i].sType = RF_STRUCTURE_TYPE_PROPERTY_VALUE;
+    props[0].name = "on-click"; props[0].nameLength = 8; props[0].value = string_value("open.card");
+    props[1].property = atom(ctx, "opacity"); props[1].value = string_value("0.9");
+
+    RfNodeCreateInfo ci; memset(&ci, 0, sizeof ci);
+    ci.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO;
+    ci.typeName = "box"; ci.typeNameLength = 3;
+    ci.parent = parent; /* hasInsertIndex = 1 and insertIndex = n: position n instead of the end */
+    ci.id = "card"; ci.idLength = 4;
+    ci.classes = "panel wide"; ci.classesLength = 10; /* separated by spaces */
+    ci.style = "padding: 8px 16px; margin: 0 auto; border-radius: 6px"; ci.styleLength = strlen(ci.style);
+    ci.pProperties = props; ci.propertyCount = 2; /* set after the CSS, in order */
+    CHECK(rfCreateNode(ctx, &ci, card)); /* on a bad part, no node is made and rfGetLastError names it */
+
+    /* CSS text for a node that exists, like the style attribute of HTML: one parse, shorthands work */
+    const char* css = "color: #ffa040; flex: 1";
+    CHECK(rfSetStyle(ctx, *card, css, strlen(css)));
+    const char* bad = "color: #ff0000; width: wide";
+    if (rfSetStyle(ctx, *card, bad, strlen(bad)) != RF_ERROR_INVALID_ARGUMENT) return 1; /* all or nothing: the color stays */
+
+    /* typed values of one node in one call: one transaction */
+    props[1].value = string_value("1");
+    CHECK(rfSetProperties(ctx, *card, props, 2));
+    return 0;
+}
+/* endregion */
+
 /* region: c-batch */
 /* Many changes in one call: an array of commands, applied as one transaction. A command can name a
    node made by an earlier CREATE_NODE command of the batch: nodeRef or otherRef = its index + 1. */
 static int add_label(RfContext ctx, RfNode parent, RfNode* label) {
-    RfCommand cmds[3]; memset(cmds, 0, sizeof cmds);
-    for (int i = 0; i < 3; i++) cmds[i].sType = RF_STRUCTURE_TYPE_COMMAND;
+    RfCommand cmds[4]; memset(cmds, 0, sizeof cmds);
+    for (int i = 0; i < 4; i++) cmds[i].sType = RF_STRUCTURE_TYPE_COMMAND;
     cmds[0].type = RF_COMMAND_CREATE_NODE; cmds[0].name = atom(ctx, "text");
     cmds[1].type = RF_COMMAND_SET_PROPERTY; cmds[1].nodeRef = 1; cmds[1].name = atom(ctx, "text");
     cmds[1].value = string_value("added in a batch");
-    cmds[2].type = RF_COMMAND_APPEND_CHILD; cmds[2].node = parent; cmds[2].otherRef = 1;
-    RfNode made[3];
-    CHECK(rfApplyCommands(ctx, cmds, 3, made)); /* made[0] is the new text node */
+    cmds[2].type = RF_COMMAND_SET_STYLE; cmds[2].nodeRef = 1; /* CSS text, like rfSetStyle */
+    cmds[2].value = string_value("color: #8ec5ff; font-size: 14");
+    cmds[3].type = RF_COMMAND_APPEND_CHILD; cmds[3].node = parent; cmds[3].otherRef = 1;
+    RfNode made[4];
+    CHECK(rfApplyCommands(ctx, cmds, 4, made)); /* made[0] is the new text node */
     *label = made[0];
     return 0;
 }
@@ -340,7 +376,9 @@ int main(void) {
     if (rows != 2) { fprintf(stderr, "expected 2 rows, found %u\n", (unsigned)rows); return 1; }
     RfNode label, panel;
     if (add_label(ctx, root, &label)) return 1;
-    CHECK(rfCreateNode(ctx, atom(ctx, "box"), &panel));
+    RfNode card;
+    if (bulk(ctx, root, &card)) return 1;
+    CHECK(make(ctx, 0, "box", NULL, NULL, NULL, &panel));
     int freed = 0;
     if (life_cycle(ctx, panel, &freed)) return 1;
     if (freed != 1) { fprintf(stderr, "the destroy callback freed %d wrappers\n", freed); return 1; }

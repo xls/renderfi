@@ -667,7 +667,7 @@ impl WindowImpl for WebWindow {
         }
         time
     }
-    fn will_present(&mut self) {}
+    fn will_present(&mut self, _width: u32, _height: u32) {}
     fn frame_count(&self) -> u64 {
         with(|s| s.frames)
     }

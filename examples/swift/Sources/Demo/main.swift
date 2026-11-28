@@ -43,9 +43,18 @@ do {
     }
     let list = try ui.getNodeById("list")
     for title in ["one", "two", "three"] {
-        let node = try ui.createNode(ui.atom("text"))
-        try ui.set(node, "text", title)
-        try ui.appendChild(list, node)
+        // one call makes the node with its parent and text (RfNodeCreateInfo also has id, classes, CSS and properties)
+        let node = try "text".withCString { type in
+            try title.withCString { text in
+                var ci = RfNodeCreateInfo() // createNode sets sType
+                ci.typeName = type
+                ci.typeNameLength = 4
+                ci.parent = list.handle
+                ci.text = text
+                ci.textLength = title.utf8.count
+                return try ui.createNode(ci)
+            }
+        }
         try ui.setNodeUserData(node, Unmanaged.passRetained(Row(title)).toOpaque())
     }
 

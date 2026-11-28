@@ -874,7 +874,7 @@ impl WindowImpl for WindowsWindow {
         self.state.request_frame()
     }
 
-    fn will_present(&mut self) {
+    fn will_present(&mut self, _width: u32, _height: u32) {
         self.state.frame_shown();
     }
 

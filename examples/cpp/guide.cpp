@@ -33,13 +33,14 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
         RfValue v = rf::value(text);
         ui.setProperty(node, ui.atom(prop), &v);
     };
-    button = ui.createNode(ui.atom("box"));
-    set(button, "class", "btn");
+    // one call makes a node with its parent, classes and text (RfNodeCreateInfo has more: id, CSS, properties)
+    // (rf::NodeCreateInfo: sType is set, the strings are std::string_view, an empty one is none)
+    auto make = [&](RfNode parent, std::string_view type, std::string_view classes, std::string_view text) {
+        return ui.createNode({.typeName = type, .parent = parent, .classes = classes, .text = text});
+    };
+    button = make(root, "box", "btn", {});
     set(button, "on-click", "go");
-    RfNode label = ui.createNode(ui.atom("text"));
-    set(label, "text", "Go");
-    ui.appendChild(button, label);
-    ui.appendChild(root, button);
+    make(button, "text", {}, "Go");
 }
 // endregion
 
@@ -100,12 +101,8 @@ static size_t read_tree(rf::Context& ui) {
 // queued, and applied together at the next update() on the owner thread.
 static void add_from_thread(rf::Context& ui, RfNode parent) {
     std::thread([&ui, parent] {
-        ui.beginTransaction();
-        RfNode text = ui.createNode(ui.atom("text"));
-        RfValue v = rf::value(std::string_view("added from a worker thread"));
-        ui.setProperty(text, ui.atom("text"), &v);
-        ui.appendChild(parent, text);
-        ui.commitTransaction();  // RF_QUEUED
+        // the handle is valid at once; the node is queued (RF_QUEUED)
+        ui.createNode({.typeName = "text", .parent = parent, .text = "added from a worker thread"});
     }).join();
 }
 // endregion

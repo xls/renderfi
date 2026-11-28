@@ -530,11 +530,17 @@ fn fixed_codes() -> &'static (Code<LIT_CODES>, Code<DIST_CODES>) {
     static FIXED: std::sync::OnceLock<(Code<LIT_CODES>, Code<DIST_CODES>)> =
         std::sync::OnceLock::new();
     FIXED.get_or_init(|| {
-        let mut lit = [8u8; LIT_CODES];
-        lit[144..256].fill(9);
-        lit[256..280].fill(7);
-        // Symbols 286 and 287 are never used, so they can be left out.
-        (Code::from_lens(lit), Code::from_lens([5; DIST_CODES]))
+        // The code is defined over 288 symbols. 286 and 287 are never
+        // used, but they count when the codes are given out: without them
+        // every 9-bit code (literals 144 to 255) would be off by 4.
+        let mut all = [8u8; 288];
+        all[144..256].fill(9);
+        all[256..280].fill(7);
+        let full = Code::from_lens(all);
+        let mut lit = Code { lens: [0; LIT_CODES], codes: [0; LIT_CODES] };
+        lit.lens.copy_from_slice(&full.lens[..LIT_CODES]);
+        lit.codes.copy_from_slice(&full.codes[..LIT_CODES]);
+        (lit, Code::from_lens([5; DIST_CODES]))
     })
 }
 
@@ -632,6 +638,12 @@ mod tests {
     use super::*;
 
     fn round_trip(data: &[u8]) -> usize {
+        // the fast setting must make a valid stream too
+        let fast = compress_with(data, FAST);
+        let out = crate::inflate::deflate(&fast, data.len(), data.len().max(1)).expect("inflate (fast)");
+        assert!(out == data, "round trip differs (fast)");
+        let z = zlib(data, FAST);
+        assert_eq!(crate::inflate::zlib(&z, data.len(), data.len().max(1)).expect("zlib"), data);
         let packed = compress(data);
         let out =
             crate::inflate::deflate(&packed, data.len(), data.len().max(1)).expect("inflate");
@@ -700,6 +712,33 @@ mod tests {
         let size = round_trip(&data);
         // Random data falls back to stored blocks.
         assert!(size < data.len() + data.len() / 100 + 64, "{size}");
+    }
+
+    #[test]
+    fn fixed_blocks_with_high_literals() {
+        // short data that repeats, with bytes from 144 up (9-bit codes),
+        // is written as a fixed block
+        let mut data = vec![1, 0, 0, 0, 7, 0, 1, 4, 0, 5, 1, 0, 0];
+        for _ in 0..20 {
+            data.extend_from_slice(&[255, 0, 0, 2, 0, 0]);
+        }
+        data.extend_from_slice(&[150, 200, 250, 144, 255]);
+        assert_eq!((compress(&data)[0] >> 1) & 3, 1, "a fixed block");
+        round_trip(&data);
+    }
+
+    #[test]
+    fn image_like_rows() {
+        for (w, h) in [(37usize, 19usize), (64, 33), (300, 200)] {
+            let mut data = Vec::new();
+            for y in 0..h {
+                data.push((y % 5) as u8);
+                for x in 0..w {
+                    data.extend_from_slice(&[(x * 7) as u8, (y * 5) as u8, (x ^ y) as u8]);
+                }
+            }
+            round_trip(&data);
+        }
     }
 
     #[test]
