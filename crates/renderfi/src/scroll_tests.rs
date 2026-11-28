@@ -55,7 +55,7 @@ fn a_wheel_notch_glides_to_its_target() {
     ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
     assert_eq!(at(&mut ui, 0.0, l), (0.0, 0.0), "it starts where it was");
     assert!(ui.is_animating());
-    let mid = at(&mut ui, 0.06, l).1;
+    let mid = at(&mut ui, scroll::WHEEL_TIME / 2.0, l).1;
     assert!(mid > 24.0 && mid < 48.0, "ease out: past half way at half time, {mid}");
     assert_eq!(at(&mut ui, scroll::WHEEL_TIME, l), (0.0, 48.0));
     assert!(!ui.is_animating(), "it stops: the event loop may sleep");
@@ -63,21 +63,47 @@ fn a_wheel_notch_glides_to_its_target() {
 }
 
 #[test]
-fn quick_notches_add_up_and_speed_up() {
+fn quick_notches_add_up() {
     let mut ui = Ui::with_threads(1);
     let (l, _) = list(&mut ui, 20, "", "");
     for (i, t) in [0.0, 0.05, 0.1].into_iter().enumerate() {
         ui.set_time(t);
         ui.update(200.0, 200.0);
         ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
-        // each quick notch goes a quarter further than the one before
-        let want = [48.0, 108.0, 180.0][i];
-        assert_eq!(ui.scroll_target(l), (0.0, want), "notch {i}");
+        // every notch goes one notch further (no speed-up: as browsers)
+        assert_eq!(ui.scroll_target(l), (0.0, 48.0 * (i + 1) as f32), "notch {i}");
     }
-    assert_eq!(at(&mut ui, 1.0, l), (0.0, 180.0));
-    // a slow notch is one notch again
+    assert_eq!(at(&mut ui, 1.0, l), (0.0, 144.0));
     ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
-    assert_eq!(ui.scroll_target(l), (0.0, 228.0));
+    assert_eq!(ui.scroll_target(l), (0.0, 192.0));
+}
+
+#[test]
+fn a_wheel_spin_scrolls_at_an_even_speed() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 400, "", "");
+    // 20 notches a second for a second, frames at 60 Hz
+    let mut moves = Vec::new();
+    let mut last = 0.0;
+    for f in 0..90 {
+        let t = f as f64 / 60.0;
+        if f % 3 == 0 && f < 60 {
+            ui.set_time(t);
+            ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+        }
+        let y = at(&mut ui, t, l).1;
+        moves.push(y - last);
+        last = y;
+    }
+    assert_eq!(last, 20.0 * 48.0, "it ends on the target of all notches");
+    // after the start, every frame moves about the same: no jolt per notch
+    let steady = &moves[15..60];
+    let (lo, hi) = steady.iter().fold((f32::MAX, 0.0f32), |(lo, hi), &m| (lo.min(m), hi.max(m)));
+    assert!(lo > 0.0 && hi / lo < 1.5, "moves per frame {lo}..{hi}: {steady:?}");
+    // the first frame already moves (no wait for the notch)
+    assert!(moves[1] > 4.0, "{moves:?}");
+    // and the glide ends: the loop may sleep
+    assert!(!ui.is_animating());
 }
 
 #[test]
@@ -193,11 +219,11 @@ fn a_wheel_burst_snaps_to_the_next_item() {
     let mut ui = Ui::with_threads(1);
     let (l, _) = list(&mut ui, 20, "scroll-snap-type: y mandatory", "scroll-snap-align: start");
     ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
-    assert_eq!(at(&mut ui, 0.12, l), (0.0, 48.0), "the glide ends first");
+    assert_eq!(at(&mut ui, scroll::WHEEL_TIME, l), (0.0, 48.0), "the glide ends first");
     // the burst may go on: wait without frames, then snap
     assert!(!ui.is_animating());
-    assert!((ui.next_frame_in().unwrap() - 0.03).abs() < 1e-6);
-    at(&mut ui, 0.15, l);
+    assert!((ui.next_frame_in().unwrap() - (scroll::BURST_GAP - scroll::WHEEL_TIME)).abs() < 1e-6);
+    at(&mut ui, scroll::BURST_GAP, l);
     assert_eq!(at(&mut ui, 1.0, l), (0.0, 60.0), "row 2 lines up (12 px away; row 1 is 18)");
     assert!(!ui.is_animating());
     // a small step snaps on in its direction, not back

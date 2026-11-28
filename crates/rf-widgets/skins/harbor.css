@@ -227,9 +227,9 @@ tab { padding: 10 4 }
 
 accordion-header { background-color: transparent; border-radius: 5 }
 accordion-header:hover { background-color: var(--hover) }
-accordion-arrow, .prop-twirl { width: 10; height: 10;
+accordion-arrow, .prop-twirl { --icon-size: 10;
   icon: '<svg viewBox="0 0 12 12"><path d="M2.5 4 L9.5 4 L6 9 Z" fill="currentColor"/></svg>' }
-tree-twirl { width: 14; height: 14; icon: '<svg viewBox="0 0 14 14"><path d="M5 3.5 L10 7 L5 10.5 Z" fill="currentColor"/></svg>' }
+tree-twirl { --icon-size: 14; icon: '<svg viewBox="0 0 14 14"><path d="M5 3.5 L10 7 L5 10.5 Z" fill="currentColor"/></svg>' }
 tree-row.open tree-twirl { icon: '<svg viewBox="0 0 14 14"><path d="M3.5 5 L10.5 5 L7 10 Z" fill="currentColor"/></svg>' }
 prop-category { background-color: transparent; border-radius: 5 }
 prop-category:focus { background-color: var(--hover) }

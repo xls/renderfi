@@ -176,6 +176,12 @@ pub struct Sprites {
     image_budget: usize,
     /// Frames begun (`begin_frame`).
     frame: u64,
+    /// The time new pictures may take per frame (`set_upload_budget`).
+    upload_budget: Option<std::time::Duration>,
+    /// The time new pictures took in this frame.
+    upload_spent: std::time::Duration,
+    /// New pictures left out of this frame: over the budget.
+    waiting: usize,
 }
 
 impl Sprites {
@@ -194,6 +200,9 @@ impl Sprites {
             page_images: FastMap::default(),
             image_budget: usize::MAX,
             frame: 0,
+            upload_budget: None,
+            upload_spent: std::time::Duration::ZERO,
+            waiting: 0,
         }
     }
 
@@ -214,6 +223,24 @@ impl Sprites {
     /// again). A grid of thousands of photos scrolls through a few pages.
     pub fn set_image_budget(&mut self, bytes: usize) {
         self.image_budget = bytes;
+    }
+
+    /// The time new still pictures may take per frame: scaling them and
+    /// copying them into the atlas (which the backend then uploads). A
+    /// picture that comes after the time is used up is left out of the
+    /// frame ([`Sprites::take_waiting`]) and comes in a later one, so many
+    /// pictures that arrive at once (a grid of photos that scrolls) are
+    /// spread over frames and no frame takes long. The first new picture
+    /// of a frame always comes. `None` (the default): no limit, as for
+    /// pictures rendered offscreen.
+    pub fn set_upload_budget(&mut self, budget: Option<std::time::Duration>) {
+        self.upload_budget = budget;
+    }
+
+    /// New pictures left out of the frame since the last call (over the
+    /// upload budget): draw another frame for them.
+    pub fn take_waiting(&mut self) -> usize {
+        std::mem::take(&mut self.waiting)
     }
 
     pub fn atlas(&self) -> &Atlas {
@@ -237,6 +264,7 @@ impl Sprites {
     /// Start a frame: the pages for uncached sprites are free again.
     pub fn begin_frame(&mut self) {
         self.frame += 1;
+        self.upload_spent = std::time::Duration::ZERO;
         self.atlas.recycle_transient();
         if self.shapes.len() > 256 {
             self.shapes.clear();
@@ -276,10 +304,21 @@ impl Sprites {
             out.extend_from_slice(tiles);
             return;
         }
+        rf_trace::zone!("gpu.image.new");
         // a new image (version 1) is most likely a still picture: keep it;
         // after that, keep an image only when its version did not change
         let last = self.image_versions.insert(image.id(), image.version());
         let steady = last == Some(image.version()) || (last.is_none() && image.version() == 1);
+        // (only still pictures wait: a picture that changes every frame, a
+        // video or a 3D view, is drawn each time)
+        let timed = self.upload_budget.filter(|_| steady);
+        if let Some(budget) = timed
+            && self.upload_spent > budget
+        {
+            self.waiting += 1;
+            return;
+        }
+        let started = timed.map(|_| rf_util::time::Instant::now());
         let (small, scaled);
         let level = mip::level_for(image.width, image.height, width as f32, height as f32);
         let (source_width, source_height, source): (u32, u32, &[u32]) = if level == 0 {
@@ -314,6 +353,9 @@ impl Sprites {
             }
         }
         self.drawn += 1;
+        if let Some(t) = started {
+            self.upload_spent += t.elapsed();
+        }
         out.extend_from_slice(&tiles);
         if steady {
             for t in &tiles {

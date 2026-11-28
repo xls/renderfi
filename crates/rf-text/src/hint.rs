@@ -548,16 +548,17 @@ fn zones_from(upem: f32, outline: impl Fn(char) -> Option<Outline>) -> Zones {
 }
 
 pub(crate) fn outline_fitted(font: &Font, glyph: GlyphId, fit_to: &Fit, sink: &mut dyn OutlineSink) -> bool {
-    outline_styled(font, glyph, fit_to, 0.0, sink)
+    outline_styled(font, glyph, fit_to, 0.0, 0.0, sink)
 }
 
 /// Like `outline_fitted`, and made bolder all around by `bold` em (a bold
-/// face made from a regular one).
-pub(crate) fn outline_styled(font: &Font, glyph: GlyphId, fit_to: &Fit, bold: f32, sink: &mut dyn OutlineSink) -> bool {
+/// face made from a regular one; below 0: thinner), then moved right by
+/// `shift` em.
+pub(crate) fn outline_styled(font: &Font, glyph: GlyphId, fit_to: &Fit, bold: f32, shift: f32, sink: &mut dyn OutlineSink) -> bool {
     let upem = font.metrics().units_per_em.max(1) as f32;
     let k = fit_to.ppem / upem;
     let fitted = k > 0.0 && k.is_finite() && (fit_to.hint || fit_to.embolden != 0.0);
-    if !fitted && bold == 0.0 {
+    if !fitted && bold == 0.0 && shift == 0.0 {
         return font.outline(glyph, sink);
     }
     let Some(mut o) = Outline::of(font, glyph) else { return false };
@@ -571,7 +572,10 @@ pub(crate) fn outline_styled(font: &Font, glyph: GlyphId, fit_to: &Fit, bold: f3
     }
     let wider = if fitted { fit_to.embolden / k } else { 0.0 };
     if wider != 0.0 || bold != 0.0 {
-        embolden(&mut o, wider + bold * upem, bold * upem);
+        embolden(&mut o, wider + bold * upem, bold * crate::SYNTH_Y_RATIO * upem);
+    }
+    if shift != 0.0 {
+        o.points.iter_mut().for_each(|p| p[0] += shift * upem);
     }
     o.emit(sink);
     true
