@@ -2052,6 +2052,8 @@ struct Adapter<'a> {
     font_set: Option<FontSet>,
     types: TextTypes,
     svg_type: Option<TypeId>,
+    /// The `image` type (asked for every leaf the layout meets).
+    image_type: Option<TypeId>,
     language: Option<&'a HashMap<String, String>>,
     ime: Ime<'a>,
     vectors: &'a VectorStore,
@@ -2103,6 +2105,7 @@ impl<'a> Adapter<'a> {
             font_set,
             types,
             svg_type: ctx.registry().find(atoms::SVG),
+            image_type: ctx.registry().find(atoms::IMAGE),
             language: inputs.language,
             ime: inputs.ime,
             vectors: inputs.vectors,
@@ -2454,7 +2457,9 @@ impl Adapter<'_> {
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
-            (Some(w), _) => Some(w),
+            // (the wrap width of the drawn text, see `final_widths`: the box
+            // gets the height of the lines it shows)
+            (Some(w), _) => Some(w + 0.5),
             (None, L::AvailableSpace::Definite(w)) => Some(w),
             (None, L::AvailableSpace::MaxContent) => None,
             (None, L::AvailableSpace::MinContent) => {
@@ -2506,7 +2511,20 @@ impl L::LayoutTree for &Adapter<'_> {
         is_kind(self.ctx, node, self.types.text)
             || is_kind(self.ctx, node, self.svg_type)
             || self.native.as_ref().is_some_and(|n| n.store.borrow().has(node))
-            || is_kind(self.ctx, node, self.ctx.registry().find(atoms::IMAGE))
+            || is_kind(self.ctx, node, self.image_type)
+    }
+
+    /// Start-aligned plain text with nothing rare in it: wrapped at the
+    /// width of its longest line it keeps its lines (the text cache even
+    /// gives back the layout made without a wrap width).
+    fn keeps_height_at_max_width(&self, node: NodeId) -> bool {
+        if !is_kind(self.ctx, node, self.types.text) || is_kind(self.ctx, node, self.types.textarea) || is_kind(self.ctx, node, self.types.input) {
+            return false;
+        }
+        let Some(cs) = self.computed(node) else { return false };
+        let ts = &cs.text;
+        let rules = ts.bits & (TextStyle::BREAK_ALL | TextStyle::KEEP_ALL | TextStyle::KEEP_WORDS | TextStyle::BREAK_SPACES | TextStyle::INDENT_PERCENT);
+        !needs_width(ts) && ts.rare == 0 && rules == 0 && self.ctx.node(node).is_some_and(|n| n.children.is_empty())
     }
 
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
