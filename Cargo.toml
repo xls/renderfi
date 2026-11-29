@@ -69,6 +69,7 @@ members = [
     "examples/slim",
     "examples/web_hello",
     "examples/web_effects",
+    "examples/web_3d",
     "examples/thumbnails",
     "examples/mixer",
     "examples/net_demo",

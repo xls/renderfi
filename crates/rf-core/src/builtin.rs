@@ -423,6 +423,12 @@ pub const ATOMS: &[&str] = &[
     "col-index",
     "set-size",
     "pos-in-set",
+    "contenteditable",
+    "markup",
+    "spellcheck",
+    "on-beforeinput",
+    "on-input",
+    "on-selectionchange",
     "focusable",
     "on-click",
     "on-press",
@@ -501,6 +507,9 @@ pub const ATOMS: &[&str] = &[
     "drop-leave",
     "drop",
     "resize",
+    "beforeinput",
+    "input",
+    "selectionchange",
     "intersect",
     "box",
     "text-key",
@@ -513,7 +522,6 @@ pub const ATOMS: &[&str] = &[
     "on-error",
     "load",
     "error",
-    "input",
     "placeholder-key",
     "on-change",
     "on-submit",
@@ -990,152 +998,160 @@ pub mod atoms {
     pub const COL_INDEX: Atom = Atom(414);
     pub const SET_SIZE: Atom = Atom(415);
     pub const POS_IN_SET: Atom = Atom(416);
-    pub const FOCUSABLE: Atom = Atom(417);
-    pub const ON_CLICK: Atom = Atom(418);
-    pub const ON_PRESS: Atom = Atom(419);
-    pub const ON_RELEASE: Atom = Atom(420);
-    pub const ON_DOUBLE_CLICK: Atom = Atom(421);
-    pub const ON_KEY: Atom = Atom(422);
-    pub const ON_HOVER: Atom = Atom(423);
-    pub const ON_DISMISS: Atom = Atom(424);
-    pub const ON_DRAG: Atom = Atom(425);
-    pub const ON_PAN: Atom = Atom(426);
-    pub const ON_SWIPE: Atom = Atom(427);
-    pub const ON_TAP: Atom = Atom(428);
-    pub const ON_DOUBLE_TAP: Atom = Atom(429);
-    pub const ON_LONG_PRESS: Atom = Atom(430);
-    pub const ON_PINCH: Atom = Atom(431);
-    pub const ON_ROTATE: Atom = Atom(432);
-    pub const GESTURE_AXIS: Atom = Atom(433);
-    pub const BOTH: Atom = Atom(434);
-    pub const X: Atom = Atom(435);
-    pub const Y: Atom = Atom(436);
-    pub const GESTURE_THRESHOLD: Atom = Atom(437);
-    pub const ON_DROP: Atom = Atom(438);
-    pub const DROP_ACCEPT: Atom = Atom(439);
-    pub const ON_RESIZE: Atom = Atom(440);
-    pub const ON_INTERSECT: Atom = Atom(441);
-    pub const IN_VIEW: Atom = Atom(442);
-    pub const CONTENT_WIDTH: Atom = Atom(443);
-    pub const CONTENT_HEIGHT: Atom = Atom(444);
-    pub const INTERSECT_ROOT: Atom = Atom(445);
-    pub const INTERSECT_MARGIN: Atom = Atom(446);
-    pub const INTERSECT_THRESHOLD: Atom = Atom(447);
-    pub const INTERSECT_ONCE: Atom = Atom(448);
-    pub const VALIDITY: Atom = Atom(449);
-    pub const VALID: Atom = Atom(450);
-    pub const INVALID: Atom = Atom(451);
-    pub const USER_INVALID: Atom = Atom(452);
-    pub const DESCRIBED_BY: Atom = Atom(453);
-    pub const SCROLL_BEHAVIOR: Atom = Atom(454);
-    pub const SMOOTH: Atom = Atom(455);
-    pub const OVERFLOW_ANCHOR: Atom = Atom(456);
-    pub const OVERSCROLL_BEHAVIOR: Atom = Atom(457);
-    pub const SCROLL_SNAP_TYPE: Atom = Atom(458);
-    pub const SCROLL_SNAP_ALIGN: Atom = Atom(459);
-    pub const SCROLL_PADDING: Atom = Atom(460);
-    pub const TOUCH_ACTION: Atom = Atom(461);
-    pub const SCROLLBAR_GUTTER: Atom = Atom(462);
-    pub const SCROLL_DRAG: Atom = Atom(463);
-    pub const MOUSE: Atom = Atom(464);
-    pub const CLICK: Atom = Atom(465);
-    pub const PRESS: Atom = Atom(466);
-    pub const RELEASE: Atom = Atom(467);
-    pub const DOUBLE_CLICK: Atom = Atom(468);
-    pub const KEY: Atom = Atom(469);
-    pub const ENTER: Atom = Atom(470);
-    pub const LEAVE: Atom = Atom(471);
-    pub const DISMISS: Atom = Atom(472);
-    pub const DRAG_START: Atom = Atom(473);
-    pub const DRAG: Atom = Atom(474);
-    pub const DRAG_END: Atom = Atom(475);
-    pub const DRAG_CANCEL: Atom = Atom(476);
-    pub const PAN_START: Atom = Atom(477);
-    pub const PAN: Atom = Atom(478);
-    pub const PAN_END: Atom = Atom(479);
-    pub const PAN_CANCEL: Atom = Atom(480);
-    pub const SWIPE: Atom = Atom(481);
-    pub const TAP: Atom = Atom(482);
-    pub const DOUBLE_TAP: Atom = Atom(483);
-    pub const LONG_PRESS: Atom = Atom(484);
-    pub const PINCH_START: Atom = Atom(485);
-    pub const PINCH: Atom = Atom(486);
-    pub const PINCH_END: Atom = Atom(487);
-    pub const ROTATE_START: Atom = Atom(488);
-    pub const ROTATE: Atom = Atom(489);
-    pub const ROTATE_END: Atom = Atom(490);
-    pub const DROP_ENTER: Atom = Atom(491);
-    pub const DROP_LEAVE: Atom = Atom(492);
-    pub const DROP: Atom = Atom(493);
-    pub const RESIZE: Atom = Atom(494);
-    pub const INTERSECT: Atom = Atom(495);
-    pub const BOX: Atom = Atom(496);
-    pub const TEXT_KEY: Atom = Atom(497);
-    pub const TEXT_ARGS: Atom = Atom(498);
-    pub const SVG: Atom = Atom(499);
-    pub const SRC: Atom = Atom(500);
-    pub const PLACEHOLDER: Atom = Atom(501);
-    pub const ICON: Atom = Atom(502);
-    pub const ON_LOAD: Atom = Atom(503);
-    pub const ON_ERROR: Atom = Atom(504);
-    pub const LOAD: Atom = Atom(505);
-    pub const ERROR: Atom = Atom(506);
-    pub const INPUT: Atom = Atom(507);
-    pub const PLACEHOLDER_KEY: Atom = Atom(508);
-    pub const ON_CHANGE: Atom = Atom(509);
-    pub const ON_SUBMIT: Atom = Atom(510);
-    pub const PASSWORD: Atom = Atom(511);
-    pub const REQUIRED: Atom = Atom(512);
-    pub const MIN_LENGTH: Atom = Atom(513);
-    pub const MAX_LENGTH: Atom = Atom(514);
-    pub const PATTERN: Atom = Atom(515);
-    pub const MIN: Atom = Atom(516);
-    pub const MAX: Atom = Atom(517);
-    pub const VALIDATE: Atom = Atom(518);
-    pub const READONLY: Atom = Atom(519);
-    pub const STEP: Atom = Atom(520);
-    pub const CHANGE: Atom = Atom(521);
-    pub const SUBMIT: Atom = Atom(522);
-    pub const TEXTAREA: Atom = Atom(523);
-    pub const TAB_INSERTS: Atom = Atom(524);
-    pub const RESIZES: Atom = Atom(525);
-    pub const AXIS: Atom = Atom(526);
-    pub const HORIZONTAL: Atom = Atom(527);
-    pub const VERTICAL: Atom = Atom(528);
-    pub const INVERT: Atom = Atom(529);
-    pub const SPAN: Atom = Atom(530);
-    pub const B: Atom = Atom(531);
-    pub const CODE: Atom = Atom(532);
-    pub const I: Atom = Atom(533);
-    pub const REPEAT: Atom = Atom(534);
-    pub const ITEM_SIZE: Atom = Atom(535);
-    pub const VIRTUAL: Atom = Atom(536);
-    pub const ESTIMATE_SIZE: Atom = Atom(537);
-    pub const LANES: Atom = Atom(538);
-    pub const LANE_SIZE: Atom = Atom(539);
-    pub const OVERSCAN: Atom = Atom(540);
-    pub const KEEP_ROWS: Atom = Atom(541);
-    pub const STICKY_FIELD: Atom = Atom(542);
-    pub const STICK_TO_END: Atom = Atom(543);
-    pub const THRESHOLD: Atom = Atom(544);
-    pub const ON_END_REACHED: Atom = Atom(545);
-    pub const ON_START_REACHED: Atom = Atom(546);
-    pub const ON_RANGE: Atom = Atom(547);
-    pub const END_REACHED: Atom = Atom(548);
-    pub const START_REACHED: Atom = Atom(549);
-    pub const RANGE: Atom = Atom(550);
-    pub const SHOW: Atom = Atom(551);
-    pub const WHEN: Atom = Atom(552);
-    pub const FIT: Atom = Atom(553);
-    pub const COVER: Atom = Atom(554);
-    pub const FILL: Atom = Atom(555);
-    pub const PLAYING: Atom = Atom(556);
-    pub const LOADING: Atom = Atom(557);
-    pub const EAGER: Atom = Atom(558);
-    pub const LAZY: Atom = Atom(559);
-    pub const INCLUDE: Atom = Atom(560);
-    pub const CANVAS: Atom = Atom(561);
-    pub const CURRENTCOLOR: Atom = Atom(562);
+    pub const CONTENTEDITABLE: Atom = Atom(417);
+    pub const MARKUP: Atom = Atom(418);
+    pub const SPELLCHECK: Atom = Atom(419);
+    pub const ON_BEFOREINPUT: Atom = Atom(420);
+    pub const ON_INPUT: Atom = Atom(421);
+    pub const ON_SELECTIONCHANGE: Atom = Atom(422);
+    pub const FOCUSABLE: Atom = Atom(423);
+    pub const ON_CLICK: Atom = Atom(424);
+    pub const ON_PRESS: Atom = Atom(425);
+    pub const ON_RELEASE: Atom = Atom(426);
+    pub const ON_DOUBLE_CLICK: Atom = Atom(427);
+    pub const ON_KEY: Atom = Atom(428);
+    pub const ON_HOVER: Atom = Atom(429);
+    pub const ON_DISMISS: Atom = Atom(430);
+    pub const ON_DRAG: Atom = Atom(431);
+    pub const ON_PAN: Atom = Atom(432);
+    pub const ON_SWIPE: Atom = Atom(433);
+    pub const ON_TAP: Atom = Atom(434);
+    pub const ON_DOUBLE_TAP: Atom = Atom(435);
+    pub const ON_LONG_PRESS: Atom = Atom(436);
+    pub const ON_PINCH: Atom = Atom(437);
+    pub const ON_ROTATE: Atom = Atom(438);
+    pub const GESTURE_AXIS: Atom = Atom(439);
+    pub const BOTH: Atom = Atom(440);
+    pub const X: Atom = Atom(441);
+    pub const Y: Atom = Atom(442);
+    pub const GESTURE_THRESHOLD: Atom = Atom(443);
+    pub const ON_DROP: Atom = Atom(444);
+    pub const DROP_ACCEPT: Atom = Atom(445);
+    pub const ON_RESIZE: Atom = Atom(446);
+    pub const ON_INTERSECT: Atom = Atom(447);
+    pub const IN_VIEW: Atom = Atom(448);
+    pub const CONTENT_WIDTH: Atom = Atom(449);
+    pub const CONTENT_HEIGHT: Atom = Atom(450);
+    pub const INTERSECT_ROOT: Atom = Atom(451);
+    pub const INTERSECT_MARGIN: Atom = Atom(452);
+    pub const INTERSECT_THRESHOLD: Atom = Atom(453);
+    pub const INTERSECT_ONCE: Atom = Atom(454);
+    pub const VALIDITY: Atom = Atom(455);
+    pub const VALID: Atom = Atom(456);
+    pub const INVALID: Atom = Atom(457);
+    pub const USER_INVALID: Atom = Atom(458);
+    pub const DESCRIBED_BY: Atom = Atom(459);
+    pub const SCROLL_BEHAVIOR: Atom = Atom(460);
+    pub const SMOOTH: Atom = Atom(461);
+    pub const OVERFLOW_ANCHOR: Atom = Atom(462);
+    pub const OVERSCROLL_BEHAVIOR: Atom = Atom(463);
+    pub const SCROLL_SNAP_TYPE: Atom = Atom(464);
+    pub const SCROLL_SNAP_ALIGN: Atom = Atom(465);
+    pub const SCROLL_PADDING: Atom = Atom(466);
+    pub const TOUCH_ACTION: Atom = Atom(467);
+    pub const SCROLLBAR_GUTTER: Atom = Atom(468);
+    pub const SCROLL_DRAG: Atom = Atom(469);
+    pub const MOUSE: Atom = Atom(470);
+    pub const CLICK: Atom = Atom(471);
+    pub const PRESS: Atom = Atom(472);
+    pub const RELEASE: Atom = Atom(473);
+    pub const DOUBLE_CLICK: Atom = Atom(474);
+    pub const KEY: Atom = Atom(475);
+    pub const ENTER: Atom = Atom(476);
+    pub const LEAVE: Atom = Atom(477);
+    pub const DISMISS: Atom = Atom(478);
+    pub const DRAG_START: Atom = Atom(479);
+    pub const DRAG: Atom = Atom(480);
+    pub const DRAG_END: Atom = Atom(481);
+    pub const DRAG_CANCEL: Atom = Atom(482);
+    pub const PAN_START: Atom = Atom(483);
+    pub const PAN: Atom = Atom(484);
+    pub const PAN_END: Atom = Atom(485);
+    pub const PAN_CANCEL: Atom = Atom(486);
+    pub const SWIPE: Atom = Atom(487);
+    pub const TAP: Atom = Atom(488);
+    pub const DOUBLE_TAP: Atom = Atom(489);
+    pub const LONG_PRESS: Atom = Atom(490);
+    pub const PINCH_START: Atom = Atom(491);
+    pub const PINCH: Atom = Atom(492);
+    pub const PINCH_END: Atom = Atom(493);
+    pub const ROTATE_START: Atom = Atom(494);
+    pub const ROTATE: Atom = Atom(495);
+    pub const ROTATE_END: Atom = Atom(496);
+    pub const DROP_ENTER: Atom = Atom(497);
+    pub const DROP_LEAVE: Atom = Atom(498);
+    pub const DROP: Atom = Atom(499);
+    pub const RESIZE: Atom = Atom(500);
+    pub const BEFOREINPUT: Atom = Atom(501);
+    pub const INPUT: Atom = Atom(502);
+    pub const SELECTIONCHANGE: Atom = Atom(503);
+    pub const INTERSECT: Atom = Atom(504);
+    pub const BOX: Atom = Atom(505);
+    pub const TEXT_KEY: Atom = Atom(506);
+    pub const TEXT_ARGS: Atom = Atom(507);
+    pub const SVG: Atom = Atom(508);
+    pub const SRC: Atom = Atom(509);
+    pub const PLACEHOLDER: Atom = Atom(510);
+    pub const ICON: Atom = Atom(511);
+    pub const ON_LOAD: Atom = Atom(512);
+    pub const ON_ERROR: Atom = Atom(513);
+    pub const LOAD: Atom = Atom(514);
+    pub const ERROR: Atom = Atom(515);
+    pub const PLACEHOLDER_KEY: Atom = Atom(516);
+    pub const ON_CHANGE: Atom = Atom(517);
+    pub const ON_SUBMIT: Atom = Atom(518);
+    pub const PASSWORD: Atom = Atom(519);
+    pub const REQUIRED: Atom = Atom(520);
+    pub const MIN_LENGTH: Atom = Atom(521);
+    pub const MAX_LENGTH: Atom = Atom(522);
+    pub const PATTERN: Atom = Atom(523);
+    pub const MIN: Atom = Atom(524);
+    pub const MAX: Atom = Atom(525);
+    pub const VALIDATE: Atom = Atom(526);
+    pub const READONLY: Atom = Atom(527);
+    pub const STEP: Atom = Atom(528);
+    pub const CHANGE: Atom = Atom(529);
+    pub const SUBMIT: Atom = Atom(530);
+    pub const TEXTAREA: Atom = Atom(531);
+    pub const TAB_INSERTS: Atom = Atom(532);
+    pub const RESIZES: Atom = Atom(533);
+    pub const AXIS: Atom = Atom(534);
+    pub const HORIZONTAL: Atom = Atom(535);
+    pub const VERTICAL: Atom = Atom(536);
+    pub const INVERT: Atom = Atom(537);
+    pub const SPAN: Atom = Atom(538);
+    pub const B: Atom = Atom(539);
+    pub const CODE: Atom = Atom(540);
+    pub const I: Atom = Atom(541);
+    pub const REPEAT: Atom = Atom(542);
+    pub const ITEM_SIZE: Atom = Atom(543);
+    pub const VIRTUAL: Atom = Atom(544);
+    pub const ESTIMATE_SIZE: Atom = Atom(545);
+    pub const LANES: Atom = Atom(546);
+    pub const LANE_SIZE: Atom = Atom(547);
+    pub const OVERSCAN: Atom = Atom(548);
+    pub const KEEP_ROWS: Atom = Atom(549);
+    pub const STICKY_FIELD: Atom = Atom(550);
+    pub const STICK_TO_END: Atom = Atom(551);
+    pub const THRESHOLD: Atom = Atom(552);
+    pub const ON_END_REACHED: Atom = Atom(553);
+    pub const ON_START_REACHED: Atom = Atom(554);
+    pub const ON_RANGE: Atom = Atom(555);
+    pub const END_REACHED: Atom = Atom(556);
+    pub const START_REACHED: Atom = Atom(557);
+    pub const RANGE: Atom = Atom(558);
+    pub const SHOW: Atom = Atom(559);
+    pub const WHEN: Atom = Atom(560);
+    pub const FIT: Atom = Atom(561);
+    pub const COVER: Atom = Atom(562);
+    pub const FILL: Atom = Atom(563);
+    pub const PLAYING: Atom = Atom(564);
+    pub const LOADING: Atom = Atom(565);
+    pub const EAGER: Atom = Atom(566);
+    pub const LAZY: Atom = Atom(567);
+    pub const INCLUDE: Atom = Atom(568);
+    pub const CANVAS: Atom = Atom(569);
+    pub const CURRENTCOLOR: Atom = Atom(570);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -1357,6 +1373,12 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "col-index", kind: PropKind::Int, default: "-1", flags: 0, category: "Accessibility", doc: "A cell of a table: its column, from 0. -1: its place in the row." },
             BuiltinProp { name: "set-size", kind: PropKind::Int, default: "-1", flags: 0, category: "Accessibility", doc: "An item of a list, a tree or a group (like aria-setsize): how many items the set has, also those not made. A virtual repeat sets it on its rows. -1: not set." },
             BuiltinProp { name: "pos-in-set", kind: PropKind::Int, default: "-1", flags: 0, category: "Accessibility", doc: "An item of a list (like aria-posinset): its place in the set, from 1. A virtual repeat sets it on its rows. -1: not set." },
+            BuiltinProp { name: "contenteditable", kind: PropKind::String, default: "", flags: 0, category: "Behavior", doc: "Like the HTML attribute: true (or empty) makes the text inside the node editable in place, as rich text: the caret, the selection, typing, the formatting keys (Ctrl+B, I, U, K), lists, undo and the clipboard work, and edits change the real nodes (p, strong, ul, li) so CSS styles them. plaintext-only: editable as plain text (no styles, plain paste). false or unset: not editable. See docs/guide/rich-text.md." },
+            BuiltinProp { name: "markup", kind: PropKind::String, default: "", flags: 0, category: "Behavior", doc: "The content of an editable node (contenteditable) as markup: p, h1 to h6, ul, ol, li, blockquote, strong, em, u, s, code, a and br. Written by renderfi after each edit; set it to replace the content. Bind it to a signal with markup={bind path}." },
+            BuiltinProp { name: "spellcheck", kind: PropKind::Bool, default: "true", flags: 0, category: "Behavior", doc: "Like the HTML attribute: kept, for the app and for tools. renderfi has no spell checker." },
+            BuiltinProp { name: "on-beforeinput", kind: PropKind::String, default: "", flags: 0, category: "Behavior", doc: "Action name sent as beforeinput before an edit of editable content (payload: the inputType, such as insertText). The action comes after the fact: to cancel an edit, use rfSetBeforeInputCallback (Rust: Ui::set_before_input)." },
+            BuiltinProp { name: "on-input", kind: PropKind::String, default: "", flags: 0, category: "Behavior", doc: "Action name sent as input after an edit of editable content (payload: the inputType)." },
+            BuiltinProp { name: "on-selectionchange", kind: PropKind::String, default: "", flags: 0, category: "Behavior", doc: "Action name sent as selectionchange when the selection or the caret of editable content moved." },
             BuiltinProp { name: "focusable", kind: PropKind::Bool, default: "false", flags: 0, category: "Behavior", doc: "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false." },
             BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent when the node (or a child without its own handler) is clicked." },
             BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent when a pointer button goes down on the node." },
@@ -1429,6 +1451,9 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinEvent { name: "drop-leave", handler: "on-drop", payload: None, doc: "That drag moved off the node, left the window or was dropped elsewhere." },
             BuiltinEvent { name: "drop", handler: "on-drop", payload: Some(PropKind::String), doc: "Dropped on the node: the file paths (one per line), the text, or the name of the decoded image." },
             BuiltinEvent { name: "resize", handler: "on-resize", payload: None, doc: "The content box got another size (RfAction.dx and dy: the new width and height)." },
+            BuiltinEvent { name: "beforeinput", handler: "on-beforeinput", payload: Some(PropKind::String), doc: "Editable content is about to change (payload: the inputType, such as insertText or formatBold)." },
+            BuiltinEvent { name: "input", handler: "on-input", payload: Some(PropKind::String), doc: "Editable content changed (payload: the inputType). Read the content from the markup property." },
+            BuiltinEvent { name: "selectionchange", handler: "on-selectionchange", payload: None, doc: "The selection of editable content moved." },
             BuiltinEvent { name: "intersect", handler: "on-intersect", payload: Some(PropKind::Bool), doc: "The node came into view, left it, or crossed a threshold: true while some of it is in view (RfAction.dx: the part that shows)." },
         ],
     },

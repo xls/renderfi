@@ -521,6 +521,8 @@ user.nmae (no value)
 }
 ```
 
+The inspector shows more ([inspecting.md](inspecting.md#data-bindings)): at the selected node each binding with its expression, its value, the signals it reads and its error; in the Signals tab the values to edit live, the nodes that read a signal marked in the app, how often a computed signal ran, and a change log of every write with its old and new value and its source (a handler with its line, Rust code, the C API, a two-way binding).
+
 How to read it:
 
 - The signal is **not in the list**: nothing wrote it and nothing reads it. Check the path in the code.

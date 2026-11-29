@@ -572,7 +572,7 @@ pub fn date_math() {
 }
 ```
 
-Today, OK and Cancel come from the language keys `rf.week.short`, `rf.today`, `rf.ok`, `rf.cancel` and `rf.close`. Month and day names and AM/PM are the same keys that `{d:date}` placeholders use: `locale.months`, `locale.days-short`, `locale.am` and `locale.pm` (see [Numbers and dates](app-kit.md#numbers-and-dates)), so one line changes both. The widgets show English without a table; `rf_widgets::LANG_EN` and `rf_widgets::LANG_DE` are the English and German tables, with the `locale.*` names too. Add their lines to your own table: `ui.set_language_text("de", &format!("{}\n{my_table}", rf_widgets::LANG_DE))`.
+Today, OK and Cancel come from the language keys `rf.week.short`, `rf.today`, `rf.ok`, `rf.cancel` and `rf.close`. They follow the app's language by themselves: the widgets' tables sit under the app's tables ([The widgets' words](themes-and-languages.md#the-widgets-words)). Month and day names and AM/PM are the same keys that `{d:date}` placeholders use: `locale.months-standalone` (the calendar's title), `locale.days-min` (its columns), `locale.am` and `locale.pm` (see [Numbers and dates](app-kit.md#numbers-and-dates)). They come from CLDR for the language, and a line of the app's table changes both. Without a language the widgets show English.
 
 Parts: `date-input`, `date-button`; the calendar is a popup with the class `calendar-popup`: `.calendar-header` with two `calendar-nav` buttons and a `.calendar-title`, a `.calendar-grid` of `.calendar-weekday`, `.calendar-week` and `calendar-day` cells (classes `outside`, `today`, `selected`, `cursor`, and `:disabled` outside `min` and `max`), and a `calendar-today` button. The time-picker's fields are `time-segment`s (classes `hour`, `minute`, `second`, `ampm`) with `time-separator`s.
 
@@ -639,7 +639,7 @@ It opens only when the app does not take the right click itself:
 
 A property grid's menu has Copy and Select All first when the click was on text (a read-only value, a text field), and then its own items (Copy value, Paste value, Reset to default).
 
-The items have the language keys `rf.edit.undo`, `rf.edit.redo`, `rf.edit.cut`, `rf.edit.copy`, `rf.edit.paste` and `rf.edit.select-all`. `rf_widgets::LANG_EN` and `LANG_DE` have them; add your language's lines to your table. The menu is a `context-menu` with the id `rf-edit-menu`, made at the first right click, so skins style it like every menu.
+The items have the language keys `rf.edit.undo`, `rf.edit.redo`, `rf.edit.cut`, `rf.edit.copy`, `rf.edit.paste` and `rf.edit.select-all`. The widgets' tables have them in every language of rf-intl, so the menu speaks the app's language ([The widgets' words](themes-and-languages.md#the-widgets-words)). The menu is a `context-menu` with the id `rf-edit-menu`, made at the first right click, so skins style it like every menu.
 
 ### Selecting text
 
@@ -1431,7 +1431,7 @@ pub fn inspect_node(ui: &mut Ui, widgets: &mut Widgets) {
 
 **Fast with many fields.** A row is one empty node until it comes into view; only then its label and editors are made. A schema of 500 fields builds in about 0.2 ms and shows after a first layout of about 1.5 ms (`cargo run --release -p rf-widgets --example grids`).
 
-Style it with CSS: `property-grid`, `prop-search`, `prop-category` (class `closed`) with `.prop-twirl` and `prop-title`, `prop-body` (classes `closed`, `nested`), `prop-row` (classes `group`, `closed`, `inline`, `read-only`, `mixed`), `prop-label`, `prop-cells`, `.prop-input`, `.prop-browse`. An editor that shows "—" has the class `mixed`. The menu texts have the language keys `property.copy`, `property.paste`, `property.reset`, and the search box `property.search`.
+Style it with CSS: `property-grid`, `prop-search`, `prop-category` (class `closed`) with `.prop-twirl` and `prop-title`, `prop-body` (classes `closed`, `nested`), `prop-row` (classes `group`, `closed`, `inline`, `read-only`, `mixed`), `prop-label`, `prop-cells`, `.prop-input`, `.prop-browse`. An editor that shows "—" has the class `mixed`. The menu texts have the language keys `rf.property.copy`, `rf.property.paste`, `rf.property.reset`, and the search box `rf.property.search`.
 
 ## data-grid
 

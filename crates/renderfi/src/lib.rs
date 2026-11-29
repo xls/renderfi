@@ -39,6 +39,12 @@ mod edit;
 mod fontface;
 mod textfield;
 mod richtext;
+#[cfg(feature = "contenteditable")]
+pub mod rich;
+#[cfg(not(feature = "contenteditable"))]
+mod rich_off;
+#[cfg(not(feature = "contenteditable"))]
+use rich_off as rich;
 mod sandbox;
 pub mod script;
 mod script_build;
@@ -104,9 +110,9 @@ pub use script_build::{SCRIPT_CACHE_FOLDER, ScriptCacheStats};
 pub use data::Row;
 pub use page::PageState;
 pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
-pub use signals::{ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, Watch, WatchId};
+pub use signals::{BindingInfo, BindingKind, ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalLogState, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, SignalWrite, Watch, WatchId, WriteSource};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
-pub use lang::{LanguageInfo, parse_language, placeholders};
+pub use lang::{LanguageInfo, LanguageLayer, language_fallbacks, parse_language, placeholders};
 pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout, TextStats};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
@@ -146,6 +152,8 @@ pub use cpu_render::{ImageOptions, ImageTarget};
 pub use rf_image::ImageFormat;
 pub use rf_render::{Cmd, DisplayList, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
+#[cfg(feature = "contenteditable")]
+pub use rich::{Align, BeforeInput, BeforeInputFn, Block, BlockKind, EditInputType, EditableSelection, Pos as EditPos, Sel as EditSel, TextCommand, TextEditInfo, TextFormat, TextPoint};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
 /// Image decoders: implement [`rf_image::DecoderProvider`] to add formats.
@@ -172,6 +180,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("components", cfg!(feature = "components")),
     ("sandbox", cfg!(feature = "sandbox")),
     ("html-preset", cfg!(feature = "html-preset")),
+    ("contenteditable", cfg!(feature = "contenteditable")),
     ("inspect", cfg!(feature = "inspect")),
     ("accessibility", cfg!(feature = "accessibility")),
     ("animations", cfg!(feature = "animations")),
@@ -319,6 +328,9 @@ pub struct Ui {
     sandbox: sandbox::Sandbox,
     /// The HTML preset, when it is on (html.rs).
     html: Option<Box<html::Html>>,
+    /// Editable nodes (contenteditable, rich/).
+    #[cfg_attr(not(feature = "contenteditable"), allow(dead_code))]
+    rich: rich::RichStore,
     /// The nodes `::before` and `::after` rules made (generated.rs).
     generated: generated::GeneratedNodes,
     /// Why some element types are not there, by tag (markup.rs).
@@ -399,6 +411,7 @@ impl Ui {
             components: Default::default(),
             sandbox: Default::default(),
             html: None,
+            rich: Default::default(),
             generated: Default::default(),
             missing_elements: HashMap::new(),
             type_hooks: HashMap::new(),
@@ -564,6 +577,11 @@ impl Ui {
             && let Some(t) = self.frame.fields.newer_text(&self.ctx, node)
         {
             return Ok(Value::String(t));
+        }
+        if prop == atoms::MARKUP
+            && let Some(m) = self.rich_newer_markup(node)
+        {
+            return Ok(Value::String(m));
         }
         self.ctx.get(node, prop)
     }
@@ -1045,7 +1063,8 @@ impl Ui {
     /// is drawn fresh each frame instead of being kept in caches.
     pub fn set_drawing(&mut self, name: &str, drawing: &canvas::Drawing) {
         let volatile = self.drawings.contains_key(name);
-        self.drawings.insert(name.to_string(), canvas::Prepared::new(drawing, volatile));
+        let prepared = canvas::Prepared::replacing(drawing, volatile, self.drawings.get(name));
+        self.drawings.insert(name.to_string(), prepared);
         if volatile {
             // the canvases that show it are known
             self.frame.repaint_outside();
@@ -1156,6 +1175,7 @@ impl Ui {
         }
         self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
+        self.rich_sync(); // editable nodes (rich/): new ones, markup set by the app
         self.run_type_hooks(); // new nodes of types with a hook: before they are styled
         if self.html.is_some() {
             self.html_tables(); // the places of table cells (html.rs)
@@ -1685,6 +1705,8 @@ mod rtl_tests;
 mod component_tests;
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(all(test, feature = "contenteditable"))]
+mod rich_tests;
 
 /// The declarations of a node that exists: its type tells what it takes.
 struct NodeDecls<'a> {

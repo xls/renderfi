@@ -217,10 +217,10 @@ pub enum AlphaMode3d {
 /// sRGB curves. This is a preview, not a full physically based renderer:
 /// the light from all around has one color, and there is no shadow.
 ///
-/// The CPU (`Soft3d`), Vulkan, Direct3D 12 and Metal draw it with the same
-/// maths. A renderer that cannot make a material's textures (too large,
+/// The CPU (`Soft3d`), Vulkan, Direct3D 12, Metal and WebGPU draw it with
+/// the same maths. A renderer that cannot make a material's textures (too large,
 /// out of memory) prints a warning and draws the mesh in the base color
-/// factor ([`Material3d::plain_color`]). WebGPU draws no 3D scenes yet.
+/// factor ([`Material3d::plain_color`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Material3d {
     /// Linear r g b and alpha.
@@ -319,7 +319,7 @@ pub struct Draw3d {
     /// and finds it again by pointer. Triangles only (not lines, points or
     /// inflated outlines), and the mesh needs `uvs`.
     ///
-    /// The CPU, Vulkan, Direct3D 12 and Metal draw it.
+    /// The CPU, Vulkan, Direct3D 12, Metal and WebGPU draw it.
     pub texture: Option<Arc<Texture3d>>,
     /// A material lit per pixel ([`Material3d`]). For triangles that are
     /// not inflated it takes the place of `color`, `texture`,

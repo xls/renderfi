@@ -9,6 +9,8 @@
 // Translated by hand to MSL in shaders/msl/mesh3d.metal and to HLSL in
 // shaders/hlsl: keep the functions there in sync with this file (the lists
 // are at their heads; crates/rf-d3d12/tests/shader_sync.rs checks the HLSL).
+// rf-shadergen makes the WGSL shader for WebGPU from this file
+// (shaders/wgsl/mesh3d.frag.wgsl).
 
 layout(location = 0) in vec4 v_color; // straight alpha
 layout(location = 1) in vec2 v_uv;

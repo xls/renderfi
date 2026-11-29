@@ -398,6 +398,11 @@ typedef struct RfPluginApi {
     PFN_rfGetStoreValue rfGetStoreValue;
     PFN_rfEnumerateStoreChanges rfEnumerateStoreChanges;
     PFN_rfBindStoreQuery rfBindStoreQuery;
+    PFN_rfTextEdit rfTextEdit;
+    PFN_rfGetTextFormat rfGetTextFormat;
+    PFN_rfGetTextSelection rfGetTextSelection;
+    PFN_rfSetTextSelection rfSetTextSelection;
+    PFN_rfSetBeforeInputCallback rfSetBeforeInputCallback;
 } RfPluginApi;
 
 /* The table of this plugin (RF_PLUGIN_INSTALL defines it). */
@@ -768,6 +773,11 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfGetStoreValue = (PFN_rfGetStoreValue)pContext->getProcAddress("rfGetStoreValue", 15);
     rf_plugin_api.rfEnumerateStoreChanges = (PFN_rfEnumerateStoreChanges)pContext->getProcAddress("rfEnumerateStoreChanges", 23);
     rf_plugin_api.rfBindStoreQuery = (PFN_rfBindStoreQuery)pContext->getProcAddress("rfBindStoreQuery", 16);
+    rf_plugin_api.rfTextEdit = (PFN_rfTextEdit)pContext->getProcAddress("rfTextEdit", 10);
+    rf_plugin_api.rfGetTextFormat = (PFN_rfGetTextFormat)pContext->getProcAddress("rfGetTextFormat", 15);
+    rf_plugin_api.rfGetTextSelection = (PFN_rfGetTextSelection)pContext->getProcAddress("rfGetTextSelection", 18);
+    rf_plugin_api.rfSetTextSelection = (PFN_rfSetTextSelection)pContext->getProcAddress("rfSetTextSelection", 18);
+    rf_plugin_api.rfSetBeforeInputCallback = (PFN_rfSetBeforeInputCallback)pContext->getProcAddress("rfSetBeforeInputCallback", 24);
     return RF_SUCCESS;
 }
 
@@ -1130,6 +1140,11 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfGetStoreValue rf_plugin_api.rfGetStoreValue
 #define rfEnumerateStoreChanges rf_plugin_api.rfEnumerateStoreChanges
 #define rfBindStoreQuery rf_plugin_api.rfBindStoreQuery
+#define rfTextEdit rf_plugin_api.rfTextEdit
+#define rfGetTextFormat rf_plugin_api.rfGetTextFormat
+#define rfGetTextSelection rf_plugin_api.rfGetTextSelection
+#define rfSetTextSelection rf_plugin_api.rfSetTextSelection
+#define rfSetBeforeInputCallback rf_plugin_api.rfSetBeforeInputCallback
 
 #define RF_PLUGIN_API_DEFINE_ RF_PLUGIN_C_BEGIN_ RfPluginApi rf_plugin_api; RF_PLUGIN_C_END_
 #define RF_PLUGIN_API_LOAD_(c) do { RfResult r_ = rf_plugin_load_api(c); if (r_ < 0) return r_; } while (0)

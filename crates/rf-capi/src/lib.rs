@@ -58,6 +58,8 @@ mod scene;
 mod schema;
 mod signals;
 mod script;
+#[cfg(feature = "contenteditable")]
+mod rich;
 #[cfg(feature = "store")]
 mod store;
 mod undo;
@@ -1120,6 +1122,9 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
         "end-reached" => RF_ACTION_END_REACHED,
         "start-reached" => RF_ACTION_START_REACHED,
         "range" => RF_ACTION_RANGE,
+        "beforeinput" => RF_ACTION_BEFORE_INPUT,
+        "input" => RF_ACTION_INPUT,
+        "selectionchange" => RF_ACTION_SELECTION_CHANGE,
         _ => RF_ACTION_EMIT,
     }
 }
@@ -2748,6 +2753,7 @@ fn features() -> RfFeatureFlags {
         (cfg!(feature = "net"), RF_FEATURE_NET_BIT),
         (cfg!(feature = "router"), RF_FEATURE_ROUTER_BIT),
         (cfg!(feature = "intl"), RF_FEATURE_INTL_BIT),
+        (cfg!(feature = "contenteditable"), RF_FEATURE_CONTENTEDITABLE_BIT),
         (cfg!(feature = "tools"), RF_FEATURE_TOOLS_BIT),
         // (these gate functions of the library, so its own features count)
         (cfg!(feature = "accessibility"), RF_FEATURE_ACCESSIBILITY_BIT),
@@ -2856,6 +2862,8 @@ pub use script::*;
 pub use undo::*;
 #[cfg(feature = "store")]
 pub use store::*;
+#[cfg(feature = "contenteditable")]
+pub use rich::*;
 crate::rf_check_signatures!();
 crate::rf_proc_table!();
 

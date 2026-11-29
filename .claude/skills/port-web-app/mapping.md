@@ -93,9 +93,22 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | `Intl.DateTimeFormat`, `toLocaleDateString()`, `formatRange` | `formatDate(d, {dateStyle: "medium", timeZone: "..."})`, `formatDateRange(a, b, {...})`; `d` is ms since 1970 or ISO text | [locale-formatting.md](../../../docs/guide/locale-formatting.md#in-markup) |
 | `Intl.RelativeTimeFormat`, `Intl.PluralRules`, `Intl.ListFormat` | `relativeTime(-3, "day", {numeric: "auto"})`, `plural(n, {one: "# item", other: "# items"})`, `formatList(list, "field")` | [locale-formatting.md](../../../docs/guide/locale-formatting.md) |
 | date-fns, dayjs, moment (`format`, `fromNow`, time zones) | `formatDate` with a style or the parts; `relativeTime` with a difference computed in code; `{timeZone: ...}`. A fixed pattern string has no Intl form: pick the parts | [locale-formatting.md](../../../docs/guide/locale-formatting.md#from-date-fns-dayjs-and-moment) |
-| react-i18next, i18next (`t`, plurals with `count`), `navigator.language` | language files with `text-key`; plurals as `key.one`, `key.other` and `text-args="count=.."`; the UI picks the table that matches the system's languages; `env.locale`, `ui.set_locale` | [themes-and-languages.md](../../../docs/guide/themes-and-languages.md#languages), [locale-formatting.md](../../../docs/guide/locale-formatting.md#the-locale-of-the-ui) |
+| react-i18next, i18next (`t`, plurals with `count`), `navigator.language` | one `lang/<code>.lang` file per resource file: flatten the nested JSON to dotted keys (`menu.file = File`); `t("key")` is `text-key="key"` (also `label-key`, `placeholder-key`, `tooltip-key`); `{{name}}` is `{name}` with `text-args="name=.."`; `key_one`, `key_other` are `key.one`, `key.other` with `text-args="count=.."`; `i18n.changeLanguage("de")` is `env.language = "de"` or `ui.use_language`; `fallbackLng` is the markup's own text. The UI picks the table that matches the system's languages; the widgets' own words (OK, Cancel, Today, the edit menu, month names) follow it by themselves, so port only the app's texts; `env.locale`, `ui.set_locale` | [themes-and-languages.md](../../../docs/guide/themes-and-languages.md#languages), [locale-formatting.md](../../../docs/guide/locale-formatting.md#the-locale-of-the-ui) |
 | a Web Worker | a thread; it sends changes with `ui.data_sender()` or `ui.remote()` | [app-loop.md](../../../docs/guide/app-loop.md#threads) |
 | `<canvas>` drawing | the `canvas` node with a `Drawing`, or a native widget | [drawing.md](../../../docs/guide/drawing.md#canvas) |
+
+## Rich text editors (Lexical, Slate, TipTap, ProseMirror)
+
+| web | renderfi | read |
+|---|---|---|
+| `<div contenteditable>`, `plaintext-only` | `contenteditable="true"`, `contenteditable="plaintext-only"`; the content is blocks of styled text made into real nodes (`p`, `h2`, `ul`, `li`, `strong` ...) | [rich-text.md](../../../docs/guide/rich-text.md) |
+| `editor.getHTML()`, `setContent`, a controlled editor value | the `markup` property, `markup={bind path}`, `TextCommand::SetMarkup` | [rich-text.md](../../../docs/guide/rich-text.md#the-markup) |
+| `execCommand`, `editor.chain().focus().toggleBold().run()`, Lexical commands | `ui.text_edit(&TextEditInfo { command, .. })`, then `ui.focus(...)` | [rich-text.md](../../../docs/guide/rich-text.md#commands-and-the-toolbar) |
+| `editor.isActive('bold')`, `queryCommandState` | `ui.text_format(None)` | [rich-text.md](../../../docs/guide/rich-text.md#commands-and-the-toolbar) |
+| `beforeinput` + `preventDefault`, `input`, `selectionchange` | `ui.set_before_input` (false cancels), `on-input`, `on-selectionchange` | [rich-text.md](../../../docs/guide/rich-text.md#beforeinput-cancel-an-edit) |
+| `window.getSelection()`, `setBaseAndExtent` | `ui.editable_selection`, `ui.select_in_editable` | [rich-text.md](../../../docs/guide/rich-text.md#the-selection-api) |
+
+What ports directly: the StarterKit schema (paragraph, heading, blockquote, lists, bold, italic, strike, code, link), the keys, undo, paste of HTML, the toolbar. What needs adapting: node views and decorators (images, mentions, tables, embeds), collaborative editing, and editors that keep their own model (Slate): either use renderfi's model and commands, or cancel every edit in the beforeinput callback and write the app's model back with `markup`. Record each adapted part in `PORTING_GAPS.md`.
 
 The network example is `examples/net_demo/src/lib.rs`: a list from a JSON API, a form that posts, a live WebSocket feed. Its test, `examples/net_demo/tests/demo.rs`, runs it with no window.
 

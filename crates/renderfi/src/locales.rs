@@ -117,6 +117,7 @@ impl Ui {
         self.languages.system_format = format.to_string();
         self.follow_system_language();
         if (self.format_locale(), self.languages.active) != before {
+            self.refresh_shown_language();
             self.frame.invalidate();
         }
     }
@@ -161,6 +162,7 @@ impl Ui {
             LocaleChoice::Tag(tag) => self.languages.format = Some(tag.clone()),
         }
         if (self.format_locale(), self.languages.active) != before {
+            self.refresh_shown_language();
             self.frame.invalidate();
         }
         Ok(())
@@ -197,6 +199,7 @@ impl Ui {
         // (a system that says nothing keeps what is shown)
         if (best.is_some() || !wanted.is_empty()) && best != self.languages.active {
             self.languages.active = best;
+            self.refresh_shown_language();
             self.frame.invalidate();
         }
     }

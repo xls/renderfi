@@ -370,7 +370,7 @@ pub fn form_frame(h: &mut Harness, forms: &mut Forms) {
 
 ## Numbers and dates
 
-A language table says how its language writes numbers and dates, in `locale.*` lines. Every key is optional; a missing one keeps the English default. `rf_widgets::LANG_EN` and `LANG_DE` hold the names (months, days, AM/PM) in this format, so a table that starts with their lines has them.
+A language table says how its language writes numbers and dates, in `locale.*` lines. Every key is optional; a missing one keeps the English default. The names of months and days and AM/PM come from CLDR (rf-intl) for the language on show, so a table needs them only to change them. `locale.months-standalone` and `locale.months-standalone-short` are the names of a month that stands alone (a calendar's title: Russian `ноябрь`, but `26 ноября`); the pattern letters `LLL` and `LLLL` show them, and a table that sets only `locale.months` uses those names for both. `locale.days-min` is the shortest name of a day (`Mo`, the columns of a calendar, pattern `EEEEEE`); without it `locale.days-short` is used.
 
 ```text
 locale.decimal = ,
@@ -398,8 +398,9 @@ locale.pm = PM
 | `locale.currency`, `locale.currency-format` | `$`, `¤#` | the symbol, and where it goes (`¤` symbol, `#` number) |
 | `locale.percent-format` | `#%` | where the percent sign goes |
 | `locale.date`, `locale.time`, `locale.datetime` | `yyyy-MM-dd`, `HH:mm`, `yyyy-MM-dd HH:mm` | date and time patterns |
-| `locale.months`, `locale.months-short`, `locale.days`, `locale.days-short` | English | names, separated by commas (days from Monday); the date picker's calendar shows them too |
-| `locale.am`, `locale.pm` | `AM`, `PM` | for the 12-hour clock (and the time picker) |
+| `locale.months`, `locale.months-short`, `locale.days`, `locale.days-short` | CLDR's names of the language (English without a language) | names, separated by commas (days from Monday) |
+| `locale.months-standalone`, `locale.months-standalone-short`, `locale.days-min` | CLDR's names; else `locale.months`... | a month's name alone and the shortest day names: the date picker's calendar shows them |
+| `locale.am`, `locale.pm` | CLDR's text (`AM`, `PM`) | for the 12-hour clock (and the time picker) |
 | `locale.first-day` | `1` | the first day of the week in calendars: 1 Monday ... 7 Sunday (ISO 8601) |
 
 ### In text: placeholders with a format

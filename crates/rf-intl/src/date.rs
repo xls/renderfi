@@ -442,6 +442,53 @@ impl Locale {
         DateTimeFormat::new(self, o).format_range(start, end)
     }
 
+    /// The name of a month (1 is January). `standalone`: the form that
+    /// stands alone (the title of a calendar: Russian `ноябрь`), else the
+    /// form inside a date (`5 ноября`). `Short` is the abbreviation.
+    pub fn month_name(&self, month: u32, width: Width, standalone: bool) -> &'static str {
+        let key = match (width, standalone) {
+            (Width::Long, false) => k::MONTHS_F_WIDE,
+            (Width::Short, false) => k::MONTHS_F_ABBR,
+            (Width::Narrow, false) => k::MONTHS_F_NARROW,
+            (Width::Long, true) => k::MONTHS_S_WIDE,
+            (Width::Short, true) => k::MONTHS_S_ABBR,
+            (Width::Narrow, true) => k::MONTHS_S_NARROW,
+        };
+        self.item(key, month.clamp(1, 12) as usize - 1)
+    }
+
+    /// The name of a week day: 1 is Monday ... 7 is Sunday (ISO 8601).
+    /// `standalone` as for [`Locale::month_name`].
+    pub fn day_name(&self, day: u32, width: Width, standalone: bool) -> &'static str {
+        let key = match (width, standalone) {
+            (Width::Long, false) => k::DAYS_F_WIDE,
+            (Width::Short, false) => k::DAYS_F_ABBR,
+            (Width::Narrow, false) => k::DAYS_F_NARROW,
+            (Width::Long, true) => k::DAYS_S_WIDE,
+            (Width::Short, true) => k::DAYS_S_ABBR,
+            (Width::Narrow, true) => k::DAYS_S_NARROW,
+        };
+        // the tables start with Sunday
+        self.item(key, day.clamp(1, 7) as usize % 7)
+    }
+
+    /// The shortest name of a week day that still tells the days apart
+    /// (CLDR's "short" width: `Mo`, `Tu`; the head of a calendar's
+    /// column). 1 is Monday ... 7 is Sunday.
+    pub fn day_name_min(&self, day: u32, standalone: bool) -> &'static str {
+        self.item(if standalone { k::DAYS_S_SHORT } else { k::DAYS_F_SHORT }, day.clamp(1, 7) as usize % 7)
+    }
+
+    /// The text of AM (`pm` false) or PM, as `h:mm a` shows it.
+    pub fn day_period(&self, pm: bool, width: Width) -> &'static str {
+        let key = match width {
+            Width::Long => k::AMPM_WIDE,
+            Width::Short => k::AMPM_ABBR,
+            Width::Narrow => k::AMPM_NARROW,
+        };
+        self.item(key, usize::from(pm))
+    }
+
     fn hour_cycle_default(&self) -> HourCycle {
         if let Some(hc) = self.hour_cycle() {
             return hc;

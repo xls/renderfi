@@ -199,7 +199,11 @@ These matter when reading the tables. Each toolkit's README has more.
   without line numbers; the others use their plain text widgets. A focused
   editor blinks its caret in every toolkit, so the editor's idle numbers
   are not zero anywhere. `BENCH_DEBUG=1` prints the time of each start
-  stage (window, renderer, UI, first draw) to stderr.
+  stage (window, renderer, UI, first draw) to stderr. `BENCH_PARTS=1`
+  prints where the time of the scripted frames went (the step, the
+  update, the draw and of it the GPU build, record and submit) and what
+  each frame uploaded (atlas and buffer bytes, sprites drawn, the share
+  of the window drawn again), as medians.
 - **renderfi and egui (Vulkan)**: creating a Vulkan instance loads every
   installed Vulkan driver. A machine with the NVIDIA driver installed but
   no NVIDIA GPU pays about 150 ms for it at every start (see the result

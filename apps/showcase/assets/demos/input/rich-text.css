@@ -1,0 +1,24 @@
+/* contenteditable turns the box into an editor. Its blocks are real
+   nodes: without the HTML preset they are text nodes and boxes with the
+   classes rf-h1, rf-ul, rf-li, rf-quote (and b, i, code, rf-u, rf-s spans),
+   so a stylesheet styles them like any other markup. */
+.i-rich .toolbar { flex-wrap: wrap; gap: 4 }
+.i-rich .tb { min-width: 30; height: 28; padding: 0 8 }
+.i-rich .tb.on { background-color: var(--accent); color: var(--accent-fg) }
+.i-rich .tb .b { font-weight: bold }
+.i-rich .tb .i { font-style: italic }
+.i-rich .tb .u { text-decoration: underline }
+.i-rich .tb .s { text-decoration: line-through }
+.i-rich .tb .c { font-family: mono }
+.i-rich .sep { width: 1; height: 20; background-color: var(--line); margin: 0 4 }
+.i-rich .doc { display: block; min-height: 240; max-width: 720; padding: 14 18; border-width: 1; border-color: var(--line); border-radius: 8;
+  background-color: var(--field); line-height: 1.5; position: relative }
+.i-rich .doc:focus-visible { border-color: var(--accent) }
+.i-rich .doc text { margin: 0 0 8 0 }
+.i-rich .doc .rf-li text { margin: 0 }
+.i-rich .doc code { background-color: var(--panel); color: var(--accent) }
+.i-rich .doc .rf-quote { border-color: var(--accent); color: var(--muted) }
+/* the placeholder: shown while the content is empty */
+.i-rich .doc:placeholder-shown::before { content: attr(data-placeholder); position: absolute; left: 18; top: 14; color: var(--muted) }
+.i-rich .doc::selection { background-color: var(--accent) }
+.i-rich .said { font-family: mono; font-size: 13; color: var(--accent) }

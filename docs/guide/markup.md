@@ -178,6 +178,16 @@ pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
 }
 ```
 
+### Editable content: contenteditable
+
+Any node with `contenteditable="true"` becomes a rich text editor in place: the text nodes and spans inside it can be edited with the caret, the selection, the keys, undo and the clipboard, and edits change real nodes (`p`, `strong`, `ul`, `li`) that CSS styles. `contenteditable="plaintext-only"` edits plain text. The content is the `markup` property (bind it with `markup={bind path}`); `on-beforeinput`, `on-input` and `on-selectionchange` send actions; `spellcheck` is kept for the app. The whole story, with commands, the Selection API and beforeinput that can cancel: [rich-text.md](rich-text.md).
+
+```html
+<box id="note" contenteditable="true" spellcheck="false" on-input="note.input" style="display: block; padding: 8">
+  <text>Edit <b>me</b>.</text>
+</box>
+```
+
 ### svg, image and canvas
 
 ```html

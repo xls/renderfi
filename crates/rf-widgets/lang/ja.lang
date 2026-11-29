@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Japanese (ja).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows ja (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = キャンセル
+rf.close = 閉じる
+rf.today = 今日
+rf.week.short = 週
+rf.calendar = カレンダー
+rf.more = その他
+rf.clear = クリア
+rf.busy = 読み込み中
+rf.browse = 参照
+rf.carousel = カルーセル
+rf.data-grid = データグリッド
+rf.code-editor = コードエディター
+rf.password.show = パスワードを表示
+rf.password.hide = パスワードを隠す
+rf.dock.maximize = 最大化
+rf.property.search = 検索…
+rf.property.copy = 値をコピー
+rf.property.paste = 値を貼り付け
+rf.property.reset = 既定値に戻す
+rf.edit.undo = 元に戻す
+rf.edit.redo = やり直し
+rf.edit.cut = 切り取り
+rf.edit.copy = コピー
+rf.edit.paste = 貼り付け
+rf.edit.select-all = すべて選択
+rf.code.find = 検索
+rf.code.replace = 置換
+rf.code.go-to-line = 行へ移動
+rf.code.find-next = 次を検索
+rf.code.find-previous = 前を検索
+rf.code.add-next-match = 次の一致を追加
+rf.code.select-all-matches = 一致をすべて選択
+rf.code.toggle-comment = 行コメントの切り替え
+rf.code.indent = インデント
+rf.code.outdent = インデント解除
+rf.code.move-lines-up = 行を上へ移動
+rf.code.move-lines-down = 行を下へ移動
+rf.code.copy-lines-up = 行を上へコピー
+rf.code.copy-lines-down = 行を下へコピー
+rf.code.delete-lines = 行を削除
+rf.code.insert-line-below = 下に行を挿入
+rf.code.add-caret-above = 上にカーソルを追加
+rf.code.add-caret-below = 下にカーソルを追加
+rf.code.fold = 折りたたむ
+rf.code.unfold = 展開
+rf.code.go-to-bracket = 対応する括弧へ移動
+rf.code.word-wrap = 折り返し
+rf.code.complete = 候補を表示
+rf.code.go-to-definition = 定義へ移動
+rf.code.save = 保存
+rf.code.no-results = 結果なし
+rf.code.match-of = {i}/{n} 件
+rf.code.match-case = 大文字と小文字を区別 (Alt+C)
+rf.code.whole-word = 単語単位で検索 (Alt+W)
+rf.code.regex = 正規表現を使用 (Alt+R)
+rf.code.all = すべて
