@@ -1,0 +1,123 @@
+---
+name: test-and-debug
+description: Test, debug and measure renderfi code and renderfi apps without a window. Use when you write or fix a test, a golden fails, a random test prints a seed, a UI looks wrong or is slow, frames stutter, or you need the profiler, the inspector, the benchmarks or the platform log.
+---
+
+# Test and debug
+
+Everything here runs headless. An agent never opens a window, never controls windows, never sends input to the desktop and never uses the real clipboard. Input goes straight to the `Ui`, the clock is fake, and pictures come from the CPU renderer, which gives the same pixels on every machine.
+
+Read [testing.md](../../../docs/guide/testing.md) and [troubleshooting.md](../../../docs/guide/troubleshooting.md).
+
+## Which tool for which question
+
+| question | tool |
+|---|---|
+| does the UI do the right thing? | `rf-testkit`: find elements, click, type, drag, wait, check |
+| is the layout right? | `ui.dump_tree()`: every box as text |
+| what does a screen reader get? | `ui.dump_accessibility()` |
+| what was skipped? | `ui.take_warnings()` and `ui.take_errors()` |
+| does it still look the same? | a golden: a `.txt` file and a `.hash` file |
+| does a change keep every incremental path right? | the random tests with `RF_SEED` and `RF_CASES` |
+| why is it slow, where does a frame go? | the profiler, the benches |
+| why does a rule not apply? | the inspector, `rf-inspect` |
+| what does the window system say? | `RF_PLATFORM_LOG=1`, on the user's machine |
+
+## A headless test
+
+```rust
+// from: crates/rf-testkit/tests/guide_testing.rs#first
+const FORM: &str = r##"
+<box style="flex-direction: column; gap: 8; padding: 12; background-color: #1d1f23; color: #d8dbe0">
+  <style>
+    .btn { padding: 4 12; background-color: #383b42; border-radius: 4 }
+    .btn:hover { background-color: #454953 }
+  </style>
+  <input id="name" placeholder="Name" on-change="name.changed" style="width: 200"/>
+  <checkbox id="agree" on-change="agree">I agree</checkbox>
+  <box class="btn" on-click="form.send">Send</box>
+</box>"##;
+
+#[test]
+fn the_form_sends() {
+    // the markup with the widgets, in a 400 x 200 window, the clock at 0
+    let mut app = TestApp::markup(FORM, (400.0, 200.0));
+    app.fill(id("name"), "Ada");
+    app.click(role("checkbox").name("I agree"));
+    app.expect(id("agree")).checked();
+    app.click(text("Send"));
+    app.expect_action("form.send");
+    app.expect(id("name")).value("Ada");
+}
+```
+
+A test of an app's own loop uses the headless platform (`Platform::headless()`, `platform.inject(event)`): see "Your app's own loop" in [testing.md](../../../docs/guide/testing.md#your-apps-own-loop) and `examples/net_demo/tests/demo.rs`.
+
+## Goldens
+
+- A golden is **text and a hash**: `<name>.txt` (the tree, or values) and `<name>.hash` (the pixels). `app.expect_golden(&golden, name)` writes both.
+- **Never commit a PNG** or other big data as a golden. Check `git status` before every commit and merge.
+- When a golden test fails, the actual output goes to `out/`. Read the text difference first. It says which box or value moved.
+- **Never bless without a review.** `RF_BLESS=1` writes the goldens new and compares nothing. Use it only after you looked at the difference and can say why each line changed. Say in the commit message why the goldens changed. A second reviewer looks at the pictures and the differences before a merge.
+- Do not change a golden to make a test pass when you did not mean to change the picture. That is a bug in your change.
+- The checks by hand in a golden are the protection: each case of `crates/renderfi/tests/css_parity.rs` also asserts a few values, so a golden cannot hold a wrong answer quietly.
+
+## Random incremental tests
+
+renderfi updates only what changed. The random tests make random changes to a tree and compare the result with a full update from nothing.
+
+```sh
+cargo test --release -p renderfi random_changes_match_a_full_update
+RF_CASES=5000 cargo test --release -p renderfi random_changes_match_a_full_update    # a long run
+RF_SEED=12345 cargo test --release -p renderfi random_changes_match_a_full_update    # the seed a failure printed
+```
+
+- A failing test prints its seed. Run it again with `RF_SEED` to get the same case.
+- After a change to style, layout, text or the display list, run a long case count once.
+- When a random test finds a bug, add the small case as a named test. The seed alone is not a regression test.
+- Other random tests: `crates/renderfi/tests/bughunt_ui_fuzz.rs` (`RF_SECONDS`, `RF_ONLY`, `RF_KNOWN`), `crates/renderfi/tests/fuzz_documents.rs`, `crates/rf-layout/src/tests/incremental.rs`.
+
+## The profiler
+
+Start an app with `RF_PROFILE=open` (or `RF_TOOLS=1` and Ctrl+Shift+P). The viewer runs inside the app. This is for a person at the machine: an agent uses the benches and trace zones.
+
+| part of the viewer | what it shows |
+|---|---|
+| frame gaps | the time from one frame to the next, split in parts: wait, input, update, build, present, other, tools, untraced |
+| untraced time | time inside a gap that is in no zone. A large value means code without trace zones takes the time: add zones there |
+| frame bars | CPU and GPU time per frame against the 60 and 120 fps budgets |
+| slowest frames | the ten slowest frames, kept with their zones. Click one to see its flame chart |
+| flame chart | what a frame did, per thread and on the GPU (`ui.style`, `ui.layout`, `ui.text`, `ui.display_list`, `gpu.build`) |
+| zone table | the zones added up by name. Sort by "Self" |
+| counters | `frame work ms`, `frame slack ms`, `present error ms`, `input latency ms` |
+
+`RF_SHOW_FPS=1` prints frames, missed frames and input to screen time once a second. `RF_STARTUP_TRACE=1` prints where the time to the first frame went. `RF_MEMORY_LOG=1` prints the memory use ([memory.md](../../../docs/guide/memory.md)). The table of symptoms is "Motion stutters, or input feels late" in [troubleshooting.md](../../../docs/guide/troubleshooting.md#motion-stutters-or-input-feels-late).
+
+## The inspector
+
+`RF_TOOLS=1` shows it in the app. For an agent, the inspection protocol does the same from a terminal with no pointer: `rf-inspect` (the package `rf-inspect-cli`) lists apps, reads the tree, the styles of a node and the rule each value comes from, and changes values in the running app. Read "An AI agent drives an app" in [inspecting.md](../../../docs/guide/inspecting.md#an-ai-agent-drives-an-app). The app must be started by the user, or run on the headless platform.
+
+## Benches
+
+All of these run without a window. Run them in release mode, before and after a change to a hot path, and put the numbers in the commit message.
+
+| bench | what it measures | run |
+|---|---|---|
+| `interact_bench` | one frame of a common interaction (hover, click, type, scroll), by tree size; memory per node | `cargo run --release -p renderfi --example interact_bench` |
+| `load_bench` | from markup to the first painted frame | `cargo run --release -p renderfi --example load_bench` |
+| `style_bench` | styling and layout of the modeler's markup | `cargo run --release -p renderfi --example style_bench` |
+| `tree_bench` | the tree-view with 100,000 items | `cargo run --release -p rf-widgets --example tree_bench` |
+| `pointer_bench` | frames and loop time of the showcase while a pretend 1000 Hz mouse moves, on the headless platform | `cargo run --release -p showcase --example pointer_bench` |
+
+`docs/perf-log.md` has the history of the numbers. The speed targets are in `docs/ROADMAP.md`, part 6.
+
+## The platform log
+
+`RF_PLATFORM_LOG=1` makes rf-platform print what the window system says: sizes and scales, key codes, input method text, frame events, how the Wayland socket is read. `RF_RENDER_LOG=1` prints what a renderer chose. Ask the user to run the app with them and send the output when a bug is about a real window. `docs/platforms/linux.md`, `docs/platforms/windows.md`, `docs/platforms/macos.md` and `docs/platforms/web.md` say how each backend works.
+
+## Process rules for agents
+
+- No windows, no window control, no synthetic input, no real clipboard.
+- Kill only a process that you started, by its id. Never kill by name or pattern.
+- Wrap long test runs in `timeout`. A test that hangs is a finding: report it.
+- Keep builds small: `-p` for the crate you test, at most a few build jobs.
