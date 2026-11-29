@@ -11,6 +11,7 @@
       <menu-item on-click="file.open" shortcut="Ctrl+O" text-key="file.open">Open…</menu-item>
       <menu-item on-click="file.save" shortcut="Ctrl+S" text-key="file.save">Save</menu-item>
       <menu-item on-click="file.export" shortcut="Shift+Ctrl+E" text-key="file.export">Export OBJ…</menu-item>
+      <menu-item on-click="file.export-gltf" text-key="file.export-gltf">Export glTF (.glb)…</menu-item>
       <menu-separator/>
       <menu-item on-click="file.quit" shortcut="Ctrl+Q" text-key="file.quit">Quit</menu-item>
     </menu>

@@ -946,6 +946,7 @@ impl App {
                 "file.open" => f.open(),
                 "file.save" => f.save(),
                 "file.export" => f.export(),
+                "file.export-gltf" => f.export_gltf(),
                 _ => {}
             }
         }

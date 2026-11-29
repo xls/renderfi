@@ -19,7 +19,7 @@
 //!   with a CUBICSPLINE curve (0 to 2 s, flat tangents).
 #![doc(hidden)]
 
-use crate::gltf::{CHUNK_BIN, CHUNK_JSON, GLB_MAGIC};
+pub use crate::gltf_export::glb;
 use crate::util::base64_decode;
 
 /// A 2x2 PNG: red, green / blue, white.
@@ -54,28 +54,6 @@ impl Bin {
         let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.push(&bytes)
     }
-}
-
-/// Packs JSON and a binary chunk into a GLB file.
-pub fn glb(json: &str, bin: &[u8]) -> Vec<u8> {
-    let mut json = json.as_bytes().to_vec();
-    while !json.len().is_multiple_of(4) {
-        json.push(b' ');
-    }
-    let mut bin = bin.to_vec();
-    while !bin.len().is_multiple_of(4) {
-        bin.push(0);
-    }
-    let total = 12 + 8 + json.len() + 8 + bin.len();
-    let mut out = GLB_MAGIC.to_vec();
-    for word in [2, total as u32, json.len() as u32, CHUNK_JSON] {
-        out.extend_from_slice(&word.to_le_bytes());
-    }
-    out.extend_from_slice(&json);
-    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
-    out.extend_from_slice(&CHUNK_BIN.to_le_bytes());
-    out.extend_from_slice(&bin);
-    out
 }
 
 /// The `.glb` file described in the module docs.

@@ -30,7 +30,7 @@
 //!   its texture maps; a scene keeps a list of them.
 //! - [`animation`]: [`Animation`]s (keys on properties of objects and
 //!   materials) and [`Skin`]s (joints that bend a mesh).
-//! - [`obj`] and [`gltf`]: file import and export.
+//! - [`obj`], [`gltf`] and [`gltf_export`]: file import and export.
 //!
 //! # Conventions
 //!
@@ -58,6 +58,7 @@
 pub mod animation;
 pub mod bvh;
 pub mod gltf;
+pub mod gltf_export;
 mod json;
 pub mod material;
 pub mod math;

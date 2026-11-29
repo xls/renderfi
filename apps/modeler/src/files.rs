@@ -1,4 +1,4 @@
-//! The File menu: New, Open, Save and Export OBJ with the system's file
+//! The File menu: New, Open, Save, Export OBJ and Export glTF with the system's file
 //! dialogs (rf-services), and loading files without blocking a frame.
 //!
 //! A file to open goes through the UI's asset loader (`Ui::load_file`):
@@ -316,6 +316,7 @@ pub struct Dialogs {
     image: Option<(rf_services::RequestId, usize, mesh::MapSlot)>,
     save: Option<rf_services::RequestId>,
     export: Option<rf_services::RequestId>,
+    export_gltf: Option<rf_services::RequestId>,
     /// The last "saved" notification and the file it is about.
     saved: Option<(rf_services::RequestId, PathBuf)>,
     /// The profiler's Save, Load and Export JSON.
@@ -324,7 +325,7 @@ pub struct Dialogs {
 
 impl Dialogs {
     pub fn new(services: rf_services::Services, parent: rf_services::ParentWindow) -> Dialogs {
-        Dialogs { services, parent, open: None, image: None, save: None, export: None, saved: None, profiler: None }
+        Dialogs { services, parent, open: None, image: None, save: None, export: None, export_gltf: None, saved: None, profiler: None }
     }
 
     fn dialog(&self, title: &str) -> rf_services::FileDialog {
@@ -352,8 +353,15 @@ impl Dialogs {
         self.export = Some(self.services.save_file(&d));
     }
 
-    fn written(&mut self, path: &Path, text: String, title: &str) {
-        if let Err(e) = std::fs::write(path, text) {
+    /// Export as a binary glTF file (materials, images, skins and
+    /// animations go with it: mesh::gltf_export).
+    pub fn export_gltf(&mut self) {
+        let d = self.dialog("Export as glTF").filter("glTF binary", &["*.glb"]).name("scene.glb");
+        self.export_gltf = Some(self.services.save_file(&d));
+    }
+
+    fn written(&mut self, path: &Path, bytes: impl AsRef<[u8]>, title: &str) {
+        if let Err(e) = std::fs::write(path, bytes) {
             eprintln!("cannot write {}: {e}", path.display());
             return;
         }
@@ -388,6 +396,11 @@ impl Dialogs {
                 Event::Files { request, paths } if Some(request) == self.save => {
                     if let Some(path) = paths.first() {
                         self.written(path, doc.scene().save(), "Scene saved");
+                    }
+                }
+                Event::Files { request, paths } if Some(request) == self.export_gltf => {
+                    if let Some(path) = paths.first() {
+                        self.written(path, mesh::gltf_export::export_glb(doc.scene()), "glTF exported");
                     }
                 }
                 Event::Files { request, paths } if Some(request) == self.export => {

@@ -149,6 +149,7 @@ timeline.undo.motion-blur = Motion Blur
 menu.mesh = Mesh
 menu.select = Select
 file.export = Export OBJ…
+file.export-gltf = Export glTF (.glb)…
 add.plane = Plane
 add.cylinder = Cylinder
 add.torus = Torus

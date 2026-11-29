@@ -149,6 +149,7 @@ timeline.undo.motion-blur = ضبابية الحركة
 menu.mesh = الشبكة
 menu.select = تحديد
 file.export = تصدير OBJ…
+file.export-gltf = تصدير glTF (.glb)…
 add.plane = مستوٍ
 add.cylinder = أسطوانة
 add.torus = حلقة
