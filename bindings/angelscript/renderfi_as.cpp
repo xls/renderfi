@@ -3627,6 +3627,111 @@ struct M_RfStoreViewInfo {
     m.fields.assign(c.fields ? c.fields : "", c.fields ? c.fieldsLength : 0);
 }
 
+// What rfTextEdit does, and where.
+struct M_RfTextEditInfo {
+    RfNode node{};
+    RfTextCommand command{};
+    std::string pText;
+    uint32_t level{};
+};
+[[maybe_unused]] inline void toC(const M_RfTextEditInfo& m, RfTextEditInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_TEXT_EDIT_INFO;
+    c.pNext = nullptr;
+    c.node = m.node;
+    c.command = m.command;
+    c.pText = m.pText.empty() ? nullptr : m.pText.data();
+    c.pTextLength = m.pText.size();
+    c.level = (uint32_t)(m.level);
+}
+[[maybe_unused]] inline void fromC(const RfTextEditInfo& c, M_RfTextEditInfo& m) {
+    m.node = c.node;
+    m.command = c.command;
+    m.pText.assign(c.pText ? c.pText : "", c.pText ? c.pTextLength : 0);
+    m.level = (uint32_t)(c.level);
+}
+
+// The styles at the selection of editable content, for the state of a toolbar (is the selection bold?).
+struct M_RfTextFormat {
+    RfTextMarkFlags marks{};
+    RfTextBlockKind block{};
+    uint32_t level{};
+    uint32_t indent{};
+    RfTextAlign align{};
+    bool canUndo{};
+    bool canRedo{};
+};
+[[maybe_unused]] inline void toC(const M_RfTextFormat& m, RfTextFormat& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT;
+    c.pNext = nullptr;
+    c.marks = m.marks;
+    c.block = m.block;
+    c.level = (uint32_t)(m.level);
+    c.indent = (uint32_t)(m.indent);
+    c.align = m.align;
+    c.canUndo = (RfBool32)((m.canUndo) ? 1 : 0);
+    c.canRedo = (RfBool32)((m.canRedo) ? 1 : 0);
+}
+[[maybe_unused]] inline void fromC(const RfTextFormat& c, M_RfTextFormat& m) {
+    m.marks = c.marks;
+    m.block = c.block;
+    m.level = (uint32_t)(c.level);
+    m.indent = (uint32_t)(c.indent);
+    m.align = c.align;
+    m.canUndo = (c.canUndo) != 0;
+    m.canRedo = (c.canRedo) != 0;
+}
+
+// A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret.
+struct M_RfTextSelection {
+    RfNode editable{};
+    RfNode anchorNode{};
+    uint32_t anchorOffset{};
+    RfNode focusNode{};
+    uint32_t focusOffset{};
+};
+[[maybe_unused]] inline void toC(const M_RfTextSelection& m, RfTextSelection& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION;
+    c.pNext = nullptr;
+    c.editable = m.editable;
+    c.anchorNode = m.anchorNode;
+    c.anchorOffset = (uint32_t)(m.anchorOffset);
+    c.focusNode = m.focusNode;
+    c.focusOffset = (uint32_t)(m.focusOffset);
+}
+[[maybe_unused]] inline void fromC(const RfTextSelection& c, M_RfTextSelection& m) {
+    m.editable = c.editable;
+    m.anchorNode = c.anchorNode;
+    m.anchorOffset = (uint32_t)(c.anchorOffset);
+    m.focusNode = c.focusNode;
+    m.focusOffset = (uint32_t)(c.focusOffset);
+}
+
+// An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn.
+struct M_RfBeforeInput {
+    RfNode editable{};
+    RfEditInputType inputType{};
+    std::string pData;
+    M_RfTextSelection target;
+};
+[[maybe_unused]] inline void toC(const M_RfBeforeInput& m, RfBeforeInput& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_BEFORE_INPUT;
+    c.pNext = nullptr;
+    c.editable = m.editable;
+    c.inputType = m.inputType;
+    c.pData = m.pData.empty() ? nullptr : m.pData.data();
+    c.pDataLength = m.pData.size();
+    toC(m.target, c.target, s);
+}
+[[maybe_unused]] inline void fromC(const RfBeforeInput& c, M_RfBeforeInput& m) {
+    m.editable = c.editable;
+    m.inputType = c.inputType;
+    m.pData.assign(c.pData ? c.pData : "", c.pData ? c.pDataLength : 0);
+    fromC(c.target, m.target);
+}
+
 void fa_RfValue_number_get(asIScriptGeneric* gen) {
     M_RfValue* m = static_cast<M_RfValue*>(gen->GetObject());
     asUINT i = gen->GetArgDWord(0);
@@ -4028,6 +4133,19 @@ void RF_CALL t_RfSocketFn(void* userData, RfSocket socket, const RfSocketEvent* 
     if (pEvent) fromC(*pEvent, m_pEvent);
     call.ctx->SetArgAddress(1, &m_pEvent);
     if (!call.run()) { callbackError(cb, call.ctx, "SocketFn"); return; }
+}
+
+// called on thread=owner, may call the library: none
+RfBool32 RF_CALL t_RfBeforeInputFn(void* userData, const RfBeforeInput* pInput) {
+    Callback* cb = static_cast<Callback*>(userData);
+    if (!cb) return 0;
+    ScriptCall call(cb->fn);
+    if (!call.ctx) return 0;
+    M_RfBeforeInput m_pInput;
+    if (pInput) fromC(*pInput, m_pInput);
+    call.ctx->SetArgAddress(0, &m_pInput);
+    if (!call.run()) { callbackError(cb, call.ctx, "BeforeInputFn"); return 0; }
+    return (RfBool32)(call.ctx->GetReturnByte() != 0);
 }
 
 // ---- functions ----
@@ -7263,6 +7381,55 @@ void g_rfBindStoreQuery(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfBindStoreQuery", r); return; }
 }
 
+void g_rfTextEdit(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfTextEditInfo c0{};
+    toC(*static_cast<const M_RfTextEditInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfTextEdit(self, &c0);
+    if (r < 0) { fail("rfTextEdit", r); return; }
+}
+
+void g_rfGetTextFormat(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfTextFormat o2{};
+    o2.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT;
+    RfResult r = rfGetTextFormat(self, v0, &o2);
+    if (r < 0) { fail("rfGetTextFormat", r); return; }
+    M_RfTextFormat rv_; fromC(o2, rv_); gen->SetReturnObject(&rv_);
+}
+
+void g_rfGetTextSelection(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfTextSelection o2{};
+    o2.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION;
+    RfResult r = rfGetTextSelection(self, v0, &o2);
+    if (r < 0) { fail("rfGetTextSelection", r); return; }
+    fromC(o2, *static_cast<M_RfTextSelection*>(gen->GetArgAddress(1)));
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfSetTextSelection(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfTextSelection c0{};
+    toC(*static_cast<const M_RfTextSelection*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfSetTextSelection(self, &c0);
+    if (r < 0) { fail("rfSetTextSelection", r); return; }
+}
+
+void g_rfSetBeforeInputCallback(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    asIScriptFunction* f1 = static_cast<asIScriptFunction*>(gen->GetArgObject(1));
+    Callback* cb1 = f1 ? newCallback(f1, self) : nullptr;
+    RfResult r = rfSetBeforeInputCallback(self, v0, cb1 ? &t_RfBeforeInputFn : nullptr, static_cast<void*>(cb1));
+    if (r < 0) { releaseCallback(cb1); fail("rfSetBeforeInputCallback", r); return; }
+    setSlot(gen->GetEngine(), "rfSetBeforeInputCallback", static_cast<const void*>(self), cb1);
+}
+
 // ---- native widgets written in script ----
 
 constexpr size_t kWidgetMethodCount = 9;
@@ -7657,6 +7824,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "StoreCompare",
         "StoreChangeKind",
         "StoreViewKind",
+        "TextCommand",
+        "TextBlockKind",
+        "TextAlign",
+        "EditInputType",
     };
     for (const char* n : kEnums)
         if ((r = e->RegisterEnum(n)) < 0) return bad(r, n);
@@ -7768,6 +7939,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_LOCALE_INFO", 86},
         {"StructureType", "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", 87},
         {"StructureType", "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", 88},
+        {"StructureType", "RF_STRUCTURE_TYPE_TEXT_EDIT_INFO", 89},
+        {"StructureType", "RF_STRUCTURE_TYPE_TEXT_FORMAT", 90},
+        {"StructureType", "RF_STRUCTURE_TYPE_TEXT_SELECTION", 91},
+        {"StructureType", "RF_STRUCTURE_TYPE_BEFORE_INPUT", 92},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -7858,6 +8033,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ActionEvent", "RF_ACTION_END_REACHED", 40},
         {"ActionEvent", "RF_ACTION_START_REACHED", 41},
         {"ActionEvent", "RF_ACTION_RANGE", 42},
+        {"ActionEvent", "RF_ACTION_BEFORE_INPUT", 43},
+        {"ActionEvent", "RF_ACTION_INPUT", 44},
+        {"ActionEvent", "RF_ACTION_SELECTION_CHANGE", 45},
         {"MotionKind", "RF_MOTION_KIND_SET", 0},
         {"MotionKind", "RF_MOTION_KIND_SPRING", 1},
         {"MotionKind", "RF_MOTION_KIND_DECAY", 2},
@@ -8238,6 +8416,77 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StoreViewKind", "RF_STORE_VIEW_DATA_GRID", 1},
         {"StoreViewKind", "RF_STORE_VIEW_TREE_VIEW", 2},
         {"StoreViewKind", "RF_STORE_VIEW_RECORD", 3},
+        {"TextCommand", "RF_TEXT_COMMAND_INSERT_TEXT", 0},
+        {"TextCommand", "RF_TEXT_COMMAND_INSERT_PARAGRAPH", 1},
+        {"TextCommand", "RF_TEXT_COMMAND_INSERT_LINE_BREAK", 2},
+        {"TextCommand", "RF_TEXT_COMMAND_DELETE_BACKWARD", 3},
+        {"TextCommand", "RF_TEXT_COMMAND_DELETE_FORWARD", 4},
+        {"TextCommand", "RF_TEXT_COMMAND_BOLD", 5},
+        {"TextCommand", "RF_TEXT_COMMAND_ITALIC", 6},
+        {"TextCommand", "RF_TEXT_COMMAND_UNDERLINE", 7},
+        {"TextCommand", "RF_TEXT_COMMAND_STRIKETHROUGH", 8},
+        {"TextCommand", "RF_TEXT_COMMAND_CODE", 9},
+        {"TextCommand", "RF_TEXT_COMMAND_LINK", 10},
+        {"TextCommand", "RF_TEXT_COMMAND_REMOVE_FORMAT", 11},
+        {"TextCommand", "RF_TEXT_COMMAND_PARAGRAPH", 12},
+        {"TextCommand", "RF_TEXT_COMMAND_HEADING", 13},
+        {"TextCommand", "RF_TEXT_COMMAND_BLOCKQUOTE", 14},
+        {"TextCommand", "RF_TEXT_COMMAND_BULLET_LIST", 15},
+        {"TextCommand", "RF_TEXT_COMMAND_NUMBERED_LIST", 16},
+        {"TextCommand", "RF_TEXT_COMMAND_INDENT", 17},
+        {"TextCommand", "RF_TEXT_COMMAND_OUTDENT", 18},
+        {"TextCommand", "RF_TEXT_COMMAND_ALIGN_START", 19},
+        {"TextCommand", "RF_TEXT_COMMAND_ALIGN_CENTER", 20},
+        {"TextCommand", "RF_TEXT_COMMAND_ALIGN_END", 21},
+        {"TextCommand", "RF_TEXT_COMMAND_ALIGN_JUSTIFY", 22},
+        {"TextCommand", "RF_TEXT_COMMAND_UNDO", 23},
+        {"TextCommand", "RF_TEXT_COMMAND_REDO", 24},
+        {"TextCommand", "RF_TEXT_COMMAND_SELECT_ALL", 25},
+        {"TextCommand", "RF_TEXT_COMMAND_COPY", 26},
+        {"TextCommand", "RF_TEXT_COMMAND_CUT", 27},
+        {"TextCommand", "RF_TEXT_COMMAND_PASTE", 28},
+        {"TextCommand", "RF_TEXT_COMMAND_PASTE_PLAIN", 29},
+        {"TextCommand", "RF_TEXT_COMMAND_SET_MARKUP", 30},
+        {"TextBlockKind", "RF_TEXT_BLOCK_PARAGRAPH", 0},
+        {"TextBlockKind", "RF_TEXT_BLOCK_HEADING", 1},
+        {"TextBlockKind", "RF_TEXT_BLOCK_QUOTE", 2},
+        {"TextBlockKind", "RF_TEXT_BLOCK_BULLET_ITEM", 3},
+        {"TextBlockKind", "RF_TEXT_BLOCK_NUMBERED_ITEM", 4},
+        {"TextAlign", "RF_TEXT_ALIGN_START", 0},
+        {"TextAlign", "RF_TEXT_ALIGN_CENTER", 1},
+        {"TextAlign", "RF_TEXT_ALIGN_END", 2},
+        {"TextAlign", "RF_TEXT_ALIGN_JUSTIFY", 3},
+        {"EditInputType", "RF_EDIT_INPUT_INSERT_TEXT", 0},
+        {"EditInputType", "RF_EDIT_INPUT_INSERT_REPLACEMENT_TEXT", 1},
+        {"EditInputType", "RF_EDIT_INPUT_INSERT_LINE_BREAK", 2},
+        {"EditInputType", "RF_EDIT_INPUT_INSERT_PARAGRAPH", 3},
+        {"EditInputType", "RF_EDIT_INPUT_INSERT_ORDERED_LIST", 4},
+        {"EditInputType", "RF_EDIT_INPUT_INSERT_UNORDERED_LIST", 5},
+        {"EditInputType", "RF_EDIT_INPUT_INSERT_FROM_PASTE", 6},
+        {"EditInputType", "RF_EDIT_INPUT_INSERT_FROM_DROP", 7},
+        {"EditInputType", "RF_EDIT_INPUT_INSERT_COMPOSITION_TEXT", 8},
+        {"EditInputType", "RF_EDIT_INPUT_INSERT_LINK", 9},
+        {"EditInputType", "RF_EDIT_INPUT_DELETE_CONTENT_BACKWARD", 10},
+        {"EditInputType", "RF_EDIT_INPUT_DELETE_CONTENT_FORWARD", 11},
+        {"EditInputType", "RF_EDIT_INPUT_DELETE_WORD_BACKWARD", 12},
+        {"EditInputType", "RF_EDIT_INPUT_DELETE_WORD_FORWARD", 13},
+        {"EditInputType", "RF_EDIT_INPUT_DELETE_BY_CUT", 14},
+        {"EditInputType", "RF_EDIT_INPUT_DELETE_BY_DRAG", 15},
+        {"EditInputType", "RF_EDIT_INPUT_HISTORY_UNDO", 16},
+        {"EditInputType", "RF_EDIT_INPUT_HISTORY_REDO", 17},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_BOLD", 18},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_ITALIC", 19},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_UNDERLINE", 20},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_STRIKE_THROUGH", 21},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_CODE", 22},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_REMOVE", 23},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_BLOCK", 24},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_INDENT", 25},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_OUTDENT", 26},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_JUSTIFY_LEFT", 27},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER", 28},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT", 29},
+        {"EditInputType", "RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL", 30},
     };
     for (const EnumValue& v : kEnumValues)
         if ((r = e->RegisterEnumValue(v.type, v.name, v.value)) < 0) return bad(r, v.name);
@@ -8256,12 +8505,13 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"PluginLoadFlags", "uint"},
         {"ImageProviderFlags", "uint"},
         {"FetchFlags", "uint"},
+        {"TextMarkFlags", "uint"},
         {"Atom", "uint"},
         {"TypeId", "uint"},
     };
     for (const Pair& t : kTypedefs)
         if ((r = e->RegisterTypedef(t.a, t.b)) < 0) return bad(r, t.a);
-    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 536870912u, 1073741824u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, };
+    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 536870912u, 1073741824u, 2147483648u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 32u, };
     static const char* const kConsts[] = {
         "const ModifierFlags RF_MODIFIER_SHIFT_BIT",
         "const ModifierFlags RF_MODIFIER_CTRL_BIT",
@@ -8322,6 +8572,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const FeatureFlags RF_FEATURE_NODE_GRAPH_BIT",
         "const FeatureFlags RF_FEATURE_ROUTER_BIT",
         "const FeatureFlags RF_FEATURE_INTL_BIT",
+        "const FeatureFlags RF_FEATURE_CONTENTEDITABLE_BIT",
         "const AppFlags RF_APP_HEADLESS_BIT",
         "const ToolFlags RF_TOOL_PROFILER_BIT",
         "const ToolFlags RF_TOOL_INSPECTOR_BIT",
@@ -8335,6 +8586,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const FetchFlags RF_FETCH_NO_REDIRECTS_BIT",
         "const FetchFlags RF_FETCH_NO_COOKIES_BIT",
         "const FetchFlags RF_FETCH_ACCEPT_INVALID_CERTS_BIT",
+        "const TextMarkFlags RF_TEXT_MARK_BOLD_BIT",
+        "const TextMarkFlags RF_TEXT_MARK_ITALIC_BIT",
+        "const TextMarkFlags RF_TEXT_MARK_UNDERLINE_BIT",
+        "const TextMarkFlags RF_TEXT_MARK_STRIKETHROUGH_BIT",
+        "const TextMarkFlags RF_TEXT_MARK_CODE_BIT",
+        "const TextMarkFlags RF_TEXT_MARK_LINK_BIT",
     };
     static asDWORD constStore[sizeof(kConsts) / sizeof(kConsts[0])];
     for (size_t i = 0; i < sizeof(kConsts) / sizeof(kConsts[0]); i++) {
@@ -8472,6 +8729,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StoreQueryState", (int)sizeof(M_RfStoreQueryState), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfStoreQueryState>()},
         {"StoreChange", (int)sizeof(M_RfStoreChange), asOBJ_VALUE | asGetTypeTraits<M_RfStoreChange>()},
         {"StoreViewInfo", (int)sizeof(M_RfStoreViewInfo), asOBJ_VALUE | asGetTypeTraits<M_RfStoreViewInfo>()},
+        {"TextEditInfo", (int)sizeof(M_RfTextEditInfo), asOBJ_VALUE | asGetTypeTraits<M_RfTextEditInfo>()},
+        {"TextFormat", (int)sizeof(M_RfTextFormat), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTextFormat>()},
+        {"TextSelection", (int)sizeof(M_RfTextSelection), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTextSelection>()},
+        {"BeforeInput", (int)sizeof(M_RfBeforeInput), asOBJ_VALUE | asGetTypeTraits<M_RfBeforeInput>()},
         {"IntSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
         {"FloatSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
         {"BoolSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
@@ -8486,6 +8747,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "Result UndoFn(bool redo)",
         "void FetchFn(Fetch fetch, const FetchEvent &in event)",
         "void SocketFn(Socket socket, const SocketEvent &in event)",
+        "bool BeforeInputFn(const BeforeInput &in input)",
     };
     for (const char* d : kFuncdefs)
         if ((r = e->RegisterFuncdef(d)) < 0) return bad(r, d);
@@ -8769,6 +9031,14 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StoreViewInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreViewInfo>},
         {"StoreViewInfo", asBEHAVE_CONSTRUCT, "void f(const StoreViewInfo &in other)", valueCopy<M_RfStoreViewInfo>},
         {"StoreViewInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreViewInfo>},
+        {"TextEditInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTextEditInfo>},
+        {"TextEditInfo", asBEHAVE_CONSTRUCT, "void f(const TextEditInfo &in other)", valueCopy<M_RfTextEditInfo>},
+        {"TextEditInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfTextEditInfo>},
+        {"TextFormat", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTextFormat>},
+        {"TextSelection", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTextSelection>},
+        {"BeforeInput", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfBeforeInput>},
+        {"BeforeInput", asBEHAVE_CONSTRUCT, "void f(const BeforeInput &in other)", valueCopy<M_RfBeforeInput>},
+        {"BeforeInput", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfBeforeInput>},
         {"IntSignal", asBEHAVE_CONSTRUCT, "void f()", valueCtor<ScriptSignal>},
         {"IntSignal", asBEHAVE_CONSTRUCT, "void f(Context@ ui, const string &in path, int64 initial = 0)", signalNewInt},
         {"IntSignal", asBEHAVE_CONSTRUCT, "void f(const IntSignal &in other)", valueCopy<ScriptSignal>},
@@ -9412,6 +9682,26 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StoreViewInfo", "Node node", asOFFSET(M_RfStoreViewInfo, node)},
         {"StoreViewInfo", "string path", asOFFSET(M_RfStoreViewInfo, path)},
         {"StoreViewInfo", "string fields", asOFFSET(M_RfStoreViewInfo, fields)},
+        {"TextEditInfo", "Node node", asOFFSET(M_RfTextEditInfo, node)},
+        {"TextEditInfo", "TextCommand command", asOFFSET(M_RfTextEditInfo, command)},
+        {"TextEditInfo", "string pText", asOFFSET(M_RfTextEditInfo, pText)},
+        {"TextEditInfo", "uint level", asOFFSET(M_RfTextEditInfo, level)},
+        {"TextFormat", "TextMarkFlags marks", asOFFSET(M_RfTextFormat, marks)},
+        {"TextFormat", "TextBlockKind block", asOFFSET(M_RfTextFormat, block)},
+        {"TextFormat", "uint level", asOFFSET(M_RfTextFormat, level)},
+        {"TextFormat", "uint indent", asOFFSET(M_RfTextFormat, indent)},
+        {"TextFormat", "TextAlign align", asOFFSET(M_RfTextFormat, align)},
+        {"TextFormat", "bool canUndo", asOFFSET(M_RfTextFormat, canUndo)},
+        {"TextFormat", "bool canRedo", asOFFSET(M_RfTextFormat, canRedo)},
+        {"TextSelection", "Node editable", asOFFSET(M_RfTextSelection, editable)},
+        {"TextSelection", "Node anchorNode", asOFFSET(M_RfTextSelection, anchorNode)},
+        {"TextSelection", "uint anchorOffset", asOFFSET(M_RfTextSelection, anchorOffset)},
+        {"TextSelection", "Node focusNode", asOFFSET(M_RfTextSelection, focusNode)},
+        {"TextSelection", "uint focusOffset", asOFFSET(M_RfTextSelection, focusOffset)},
+        {"BeforeInput", "Node editable", asOFFSET(M_RfBeforeInput, editable)},
+        {"BeforeInput", "EditInputType inputType", asOFFSET(M_RfBeforeInput, inputType)},
+        {"BeforeInput", "string pData", asOFFSET(M_RfBeforeInput, pData)},
+        {"BeforeInput", "TextSelection target", asOFFSET(M_RfBeforeInput, target)},
     };
     for (const Property& p : kProperties)
         if ((r = e->RegisterObjectProperty(p.type, p.decl, p.offset)) < 0) return bad(r, p.decl);
@@ -9529,6 +9819,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StoreQueryInfo", "StoreQueryInfo &opAssign(const StoreQueryInfo &in other)", valueAssign<M_RfStoreQueryInfo>, 0},
         {"StoreChange", "StoreChange &opAssign(const StoreChange &in other)", valueAssign<M_RfStoreChange>, 0},
         {"StoreViewInfo", "StoreViewInfo &opAssign(const StoreViewInfo &in other)", valueAssign<M_RfStoreViewInfo>, 0},
+        {"TextEditInfo", "TextEditInfo &opAssign(const TextEditInfo &in other)", valueAssign<M_RfTextEditInfo>, 0},
+        {"BeforeInput", "BeforeInput &opAssign(const BeforeInput &in other)", valueAssign<M_RfBeforeInput>, 0},
         {nullptr, "uint getApiVersion()", g_rfGetApiVersion, 0},
         {"Context", "string getSchemaJson()", g_rfGetSchemaJson, 0},
         {"Context", "Atom intern(const string &in name)", g_rfIntern, 0},
@@ -9864,6 +10156,11 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StoreQuery", "Value getStoreValue(uint row, const string &in field)", g_rfGetStoreValue, RF_FEATURE_STORE_BIT},
         {"StoreQuery", "array<StoreChange>@ enumerateStoreChanges()", g_rfEnumerateStoreChanges, RF_FEATURE_STORE_BIT},
         {"Context", "void bindStoreQuery(StoreQuery@ query, const StoreViewInfo &in info)", g_rfBindStoreQuery, RF_FEATURE_STORE_BIT},
+        {"Context", "void textEdit(const TextEditInfo &in info)", g_rfTextEdit, RF_FEATURE_CONTENTEDITABLE_BIT},
+        {"Context", "TextFormat getTextFormat(Node node)", g_rfGetTextFormat, RF_FEATURE_CONTENTEDITABLE_BIT},
+        {"Context", "bool getTextSelection(Node node, TextSelection &out selection)", g_rfGetTextSelection, RF_FEATURE_CONTENTEDITABLE_BIT},
+        {"Context", "void setTextSelection(const TextSelection &in selection)", g_rfSetTextSelection, RF_FEATURE_CONTENTEDITABLE_BIT},
+        {"Context", "void setBeforeInputCallback(Node node, BeforeInputFn@+ callback)", g_rfSetBeforeInputCallback, RF_FEATURE_CONTENTEDITABLE_BIT},
         {"Context", "TypeId registerWidget(const TypeCreateInfo &in info, const string &in className)", g_registerWidget, 0},
         {"Context", "void setSignal(const string &in path, const Value &in value)", g_setSignal, 0},
         {"Context", "Value signal(const string &in path)", g_signal, 0},
@@ -10645,6 +10942,34 @@ int setArg(asIScriptContext* context, asUINT arg, const RfStoreViewInfo & value,
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfTextEditInfo & value, Holder& holder) {
+    M_RfTextEditInfo* m = new M_RfTextEditInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfTextEditInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfTextFormat & value, Holder& holder) {
+    M_RfTextFormat* m = new M_RfTextFormat();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfTextFormat*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfTextSelection & value, Holder& holder) {
+    M_RfTextSelection* m = new M_RfTextSelection();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfTextSelection*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfBeforeInput & value, Holder& holder) {
+    M_RfBeforeInput* m = new M_RfBeforeInput();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfBeforeInput*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 // ---- docs of the API, for editors ----
 
 namespace {
@@ -10687,6 +11012,11 @@ const DocEntry kDocs[] = {
     {"AppEvent::request", "The id rfShowFileDialog or rfOpenUrl gave."},
     {"AppEvent::text", "UTF-8, valid until the next rfNextAppEvent."},
     {"AppEventType", "What an RfAppEvent says."},
+    {"BeforeInput", "An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn."},
+    {"BeforeInput::editable", "The editable node."},
+    {"BeforeInput::pData", "The text it inserts (insertText, insertFromPaste as plain text, insertLink: the target), else NULL."},
+    {"BeforeInput::target", "The range it changes (the web's getTargetRanges): from the anchor to the focus, in text order."},
+    {"BeforeInputFn", "Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library."},
     {"BoolSignal", "A typed handle of a signal that holds a bool: `BoolSignal n(ui, \"count\", false); n = n.get() + 1;`. A signal that has a value keeps it; one with no value gets the initial value."},
     {"BoolSignal::get", "The value now. A signal with no value gives 0, false or an empty text."},
     {"BoolSignal::opAssign", "The same as set."},
@@ -10860,6 +11190,8 @@ const DocEntry kDocs[] = {
     {"Context::getSignal", "Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes."},
     {"Context::getText", "The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call."},
     {"Context::getTextContent", "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call."},
+    {"Context::getTextFormat", "The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable."},
+    {"Context::getTextSelection", "The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection."},
     {"Context::getVirtualRange", "The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet."},
     {"Context::hitTest", "The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing."},
     {"Context::input", "Feed an input event. Actions it triggers are read with rfNextAction."},
@@ -10908,6 +11240,7 @@ const DocEntry kDocs[] = {
     {"Context::setAssetBundle", "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken."},
     {"Context::setAssetBundleSigned", "Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken."},
     {"Context::setAssetDirectory", "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle."},
+    {"Context::setBeforeInputCallback", "Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it."},
     {"Context::setClipboardKeys", "On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText."},
     {"Context::setComputed", "Make path a computed signal of an expression ('cart.price * cart.qty'). It finds what it reads by itself, and it is computed only when it is read and stale."},
     {"Context::setCurrentOwner", "From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted."},
@@ -10940,6 +11273,7 @@ const DocEntry kDocs[] = {
     {"Context::setSubpixelOrder", "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba)."},
     {"Context::setTargetScene", "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes."},
     {"Context::setTextContrast", "How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5."},
+    {"Context::setTextSelection", "Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus."},
     {"Context::setTimer", "Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced."},
     {"Context::showToast", "Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName."},
     {"Context::signal", "The value of a signal (also a computed one). A signal with no value gives a Value of type VALUE_TYPE_NULL."},
@@ -10960,6 +11294,7 @@ const DocEntry kDocs[] = {
     {"Context::storageOpen", "Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read."},
     {"Context::storageRemoveItem", "Remove a key. RF_EMPTY when it was not there."},
     {"Context::storageSetItem", "Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB."},
+    {"Context::textEdit", "Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus."},
     {"Context::treeAddItem", "Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update."},
     {"Context::treeApplyMove", "Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items)."},
     {"Context::treeClear", "Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust."},
@@ -11033,6 +11368,7 @@ const DocEntry kDocs[] = {
     {"DrawCommand::get_v", "Coordinates (see RfDrawVerb). (6 values)"},
     {"DrawVerb", "One command of a canvas drawing (see RfDrawCommand)."},
     {"EditCommand", "An edit command (RF_WIDGET_EVENT_COMMAND)."},
+    {"EditInputType", "The inputType of a beforeinput or input event, as in the Input Events spec of the web (rfGetEditInputTypeName gives the web name, such as insertText)."},
     {"EventDesc", "An event a type made with rfRegisterType sends, for tools and script hosts (rfGetEventInfo lists it). A native widget sends it with rfWidgetEmit."},
     {"EventDesc::handler", "The handler property that holds the action name, or NULL for none (rfWidgetEmit names the action itself)."},
     {"EventDesc::name", "The event name (the name rfWidgetEmit sends), e.g. 'value-changed'."},
@@ -11306,6 +11642,7 @@ const DocEntry kDocs[] = {
     {"PropertyValue::name", "The property name, when `property` is 0."},
     {"PropertyValue::property_", "The property, as rfIntern gave it. 0: use `name` instead."},
     {"PropertyValue::value", "The value (string data is copied). A NULL-typed value resets the property to the default."},
+    {"RF_ACTION_BEFORE_INPUT", "on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can"},
     {"RF_ACTION_CHANGE", "on-change (input edited)"},
     {"RF_ACTION_CLICK", "on-click"},
     {"RF_ACTION_DISMISS", "on-dismiss: a press outside the node, or Escape"},
@@ -11322,6 +11659,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_END_REACHED", "on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)"},
     {"RF_ACTION_ENTER", "on-hover: the pointer entered the node"},
     {"RF_ACTION_ERROR", "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"},
+    {"RF_ACTION_INPUT", "on-input: editable content changed; payload is the inputType"},
     {"RF_ACTION_INTERSECT", "on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)"},
     {"RF_ACTION_KEY", "on-key: key and character say which key"},
     {"RF_ACTION_LEAVE", "on-hover: the pointer left the node"},
@@ -11344,6 +11682,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_ROTATE", "on-rotate: payload the angle since the start, in degrees"},
     {"RF_ACTION_ROTATE_END", "on-rotate: the turn ended; payload the last angle"},
     {"RF_ACTION_ROTATE_START", "on-rotate: a two finger turn started; payload the angle (0)"},
+    {"RF_ACTION_SELECTION_CHANGE", "on-selectionchange: the selection or the caret of editable content moved"},
     {"RF_ACTION_START_REACHED", "on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)"},
     {"RF_ACTION_SUBMIT", "on-submit (Enter in an input, Ctrl+Enter in a textarea)"},
     {"RF_ACTION_SWIPE", "on-swipe: a fast pan was let go; payload left, right, up or down"},
@@ -11424,6 +11763,37 @@ const DocEntry kDocs[] = {
     {"RF_DRAW_VERB_MOVE_TO", "Start a subpath at (v[0], v[1])."},
     {"RF_DRAW_VERB_QUAD_TO", "Quadratic curve: control (v[0], v[1]), end (v[2], v[3])."},
     {"RF_DRAW_VERB_STROKE", "Stroke that path with color, v[0] pixels wide (round joins)."},
+    {"RF_EDIT_INPUT_DELETE_BY_CUT", "deleteByCut"},
+    {"RF_EDIT_INPUT_DELETE_BY_DRAG", "deleteByDrag"},
+    {"RF_EDIT_INPUT_DELETE_CONTENT_BACKWARD", "deleteContentBackward"},
+    {"RF_EDIT_INPUT_DELETE_CONTENT_FORWARD", "deleteContentForward"},
+    {"RF_EDIT_INPUT_DELETE_WORD_BACKWARD", "deleteWordBackward"},
+    {"RF_EDIT_INPUT_DELETE_WORD_FORWARD", "deleteWordForward"},
+    {"RF_EDIT_INPUT_FORMAT_BLOCK", "formatBlock (not in the web's list; a heading, a quote or a paragraph)"},
+    {"RF_EDIT_INPUT_FORMAT_BOLD", "formatBold"},
+    {"RF_EDIT_INPUT_FORMAT_CODE", "formatCode (not in the web's list; editors use it for inline code)"},
+    {"RF_EDIT_INPUT_FORMAT_INDENT", "formatIndent"},
+    {"RF_EDIT_INPUT_FORMAT_ITALIC", "formatItalic"},
+    {"RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER", "formatJustifyCenter"},
+    {"RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL", "formatJustifyFull"},
+    {"RF_EDIT_INPUT_FORMAT_JUSTIFY_LEFT", "formatJustifyLeft"},
+    {"RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT", "formatJustifyRight"},
+    {"RF_EDIT_INPUT_FORMAT_OUTDENT", "formatOutdent"},
+    {"RF_EDIT_INPUT_FORMAT_REMOVE", "formatRemove"},
+    {"RF_EDIT_INPUT_FORMAT_STRIKE_THROUGH", "formatStrikeThrough"},
+    {"RF_EDIT_INPUT_FORMAT_UNDERLINE", "formatUnderline"},
+    {"RF_EDIT_INPUT_HISTORY_REDO", "historyRedo"},
+    {"RF_EDIT_INPUT_HISTORY_UNDO", "historyUndo"},
+    {"RF_EDIT_INPUT_INSERT_COMPOSITION_TEXT", "insertCompositionText: the input method committed its text."},
+    {"RF_EDIT_INPUT_INSERT_FROM_DROP", "insertFromDrop"},
+    {"RF_EDIT_INPUT_INSERT_FROM_PASTE", "insertFromPaste"},
+    {"RF_EDIT_INPUT_INSERT_LINE_BREAK", "insertLineBreak"},
+    {"RF_EDIT_INPUT_INSERT_LINK", "insertLink"},
+    {"RF_EDIT_INPUT_INSERT_ORDERED_LIST", "insertOrderedList"},
+    {"RF_EDIT_INPUT_INSERT_PARAGRAPH", "insertParagraph"},
+    {"RF_EDIT_INPUT_INSERT_REPLACEMENT_TEXT", "insertReplacementText"},
+    {"RF_EDIT_INPUT_INSERT_TEXT", "insertText"},
+    {"RF_EDIT_INPUT_INSERT_UNORDERED_LIST", "insertUnorderedList"},
     {"RF_EMPTY", "Nothing to return (for example no more actions)."},
     {"RF_ERROR_BUSY", "Called from inside a native widget callback: use the rfWidget functions there, or make the change after the callback."},
     {"RF_ERROR_CYCLE", "The operation would make a node its own ancestor."},
@@ -11446,6 +11816,7 @@ const DocEntry kDocs[] = {
     {"RF_FEATURE_CODE_EDITOR_BIT", "The code editor: the rfCodeEditor functions (feature code-editor)."},
     {"RF_FEATURE_COLOR_EMOJI_BIT", "Colour glyphs (feature color-emoji). Without it colour fonts draw in one colour."},
     {"RF_FEATURE_COMPONENTS_BIT", "Markup components: rfLoadComponents, <component> (feature components)."},
+    {"RF_FEATURE_CONTENTEDITABLE_BIT", "Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions."},
     {"RF_FEATURE_CPU_RENDERER_BIT", "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."},
     {"RF_FEATURE_DDS_BIT", "DDS textures."},
     {"RF_FEATURE_DEFAULT_FONTS_BIT", "The bundled Noto Sans fonts (feature default-fonts, or font-sans alone: then bold is made by drawing)."},
@@ -11722,6 +12093,48 @@ const DocEntry kDocs[] = {
     {"RF_SUBPIXEL_ORDER_VERTICAL_BGR", "Blue, green, red from top to bottom."},
     {"RF_SUBPIXEL_ORDER_VERTICAL_RGB", "Red, green, blue from top to bottom (a rotated screen)."},
     {"RF_SUCCESS", "The call succeeded."},
+    {"RF_TEXT_BLOCK_BULLET_ITEM", "li in a ul."},
+    {"RF_TEXT_BLOCK_HEADING", "h1 to h6 (RfTextFormat.level)."},
+    {"RF_TEXT_BLOCK_NUMBERED_ITEM", "li in an ol."},
+    {"RF_TEXT_BLOCK_PARAGRAPH", "p."},
+    {"RF_TEXT_BLOCK_QUOTE", "blockquote."},
+    {"RF_TEXT_COMMAND_ALIGN_CENTER", "text-align: center."},
+    {"RF_TEXT_COMMAND_ALIGN_END", "text-align: end."},
+    {"RF_TEXT_COMMAND_ALIGN_JUSTIFY", "text-align: justify."},
+    {"RF_TEXT_COMMAND_ALIGN_START", "text-align: start for the selected blocks."},
+    {"RF_TEXT_COMMAND_BLOCKQUOTE", "Make the selected blocks quotes, or paragraphs again when all are quotes."},
+    {"RF_TEXT_COMMAND_BOLD", "Bold on for the selection, or off when all of it is bold. With only a caret: for the next typed text."},
+    {"RF_TEXT_COMMAND_BULLET_LIST", "Make the selected blocks items of a bullet list (ul), or paragraphs again when all are."},
+    {"RF_TEXT_COMMAND_CODE", "Inline code on or off."},
+    {"RF_TEXT_COMMAND_COPY", "Copy the selection (markup and plain text) to the clipboard."},
+    {"RF_TEXT_COMMAND_CUT", "Copy, then delete the selection."},
+    {"RF_TEXT_COMMAND_DELETE_BACKWARD", "Backspace."},
+    {"RF_TEXT_COMMAND_DELETE_FORWARD", "Delete."},
+    {"RF_TEXT_COMMAND_HEADING", "Make the selected blocks headings of level (1 to 6)."},
+    {"RF_TEXT_COMMAND_INDENT", "One level in: a list item goes into a list inside the list, another block moves in by 40 px."},
+    {"RF_TEXT_COMMAND_INSERT_LINE_BREAK", "A line break inside the block (Shift+Enter, a br)."},
+    {"RF_TEXT_COMMAND_INSERT_PARAGRAPH", "Split the block at the caret (Enter)."},
+    {"RF_TEXT_COMMAND_INSERT_TEXT", "Put pText in place of the selection, in the style typing gives."},
+    {"RF_TEXT_COMMAND_ITALIC", "Italic on or off, as RF_TEXT_COMMAND_BOLD."},
+    {"RF_TEXT_COMMAND_LINK", "Make the selection a link to pText. An empty pText takes the links away."},
+    {"RF_TEXT_COMMAND_NUMBERED_LIST", "Make the selected blocks items of a numbered list (ol), or paragraphs again when all are."},
+    {"RF_TEXT_COMMAND_OUTDENT", "One level out. A list item at the first level becomes a paragraph."},
+    {"RF_TEXT_COMMAND_PARAGRAPH", "Make the selected blocks plain paragraphs."},
+    {"RF_TEXT_COMMAND_PASTE", "Ask the host for the clipboard, with its styles."},
+    {"RF_TEXT_COMMAND_PASTE_PLAIN", "Ask the host for the clipboard as plain text (Ctrl+Shift+V)."},
+    {"RF_TEXT_COMMAND_REDO", "Do the edit taken back last again."},
+    {"RF_TEXT_COMMAND_REMOVE_FORMAT", "Take every inline style (and link) off the selection."},
+    {"RF_TEXT_COMMAND_SELECT_ALL", "Select all the content."},
+    {"RF_TEXT_COMMAND_SET_MARKUP", "Replace all the content with the markup in pText, as one undo step."},
+    {"RF_TEXT_COMMAND_STRIKETHROUGH", "A line through the text on or off."},
+    {"RF_TEXT_COMMAND_UNDERLINE", "Underline on or off."},
+    {"RF_TEXT_COMMAND_UNDO", "Take back the last edit."},
+    {"RF_TEXT_MARK_BOLD_BIT", "strong (b without the HTML preset)."},
+    {"RF_TEXT_MARK_CODE_BIT", "code."},
+    {"RF_TEXT_MARK_ITALIC_BIT", "em (i)."},
+    {"RF_TEXT_MARK_LINK_BIT", "a with href."},
+    {"RF_TEXT_MARK_STRIKETHROUGH_BIT", "s."},
+    {"RF_TEXT_MARK_UNDERLINE_BIT", "u."},
     {"RF_TOOL_EDITOR_BIT", "The layout editor: Ctrl+Shift+E. Its panel is the inspector's."},
     {"RF_TOOL_INSPECTOR_BIT", "The inspector: Ctrl+Shift+I shows and hides it, Ctrl+Shift+C picks an element."},
     {"RF_TOOL_PROFILER_BIT", "The profiler: Ctrl+Shift+P shows and hides it."},
@@ -11980,6 +12393,18 @@ const DocEntry kDocs[] = {
     {"TargetPass::queueFamily", "Vulkan: the family of the queue the frame goes to."},
     {"TargetPass::view", "VkImageView of the first mip level, the Direct3D 12 render target view (CPU descriptor handle), or the WebGPU view's handle."},
     {"TargetPass::width", "Size in device pixels."},
+    {"TextAlign", "text-align of a block of editable content."},
+    {"TextBlockKind", "What a block of editable content is."},
+    {"TextCommand", "What rfTextEdit does to editable content (a node with contenteditable): the commands of a toolbar, of the keys and of scripts. Each one is one undo step and sends beforeinput and input like the user's own edits."},
+    {"TextEditInfo", "What rfTextEdit does, and where."},
+    {"TextEditInfo::level", "RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0."},
+    {"TextEditInfo::node", "The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus."},
+    {"TextEditInfo::pText", "RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL."},
+    {"TextFormat", "The styles at the selection of editable content, for the state of a toolbar (is the selection bold?)."},
+    {"TextFormat::block", "The kind of the block of the selection's focus."},
+    {"TextFormat::indent", "Its indent: the depth of a list item (0 at the first level), else the steps of 40 px."},
+    {"TextFormat::level", "Its heading level (1 to 6), else 0."},
+    {"TextFormat::marks", "The styles all of the selected text has; with only a caret, what typing there gives."},
     {"TextLayout", "Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap). [own: callback]"},
     {"TextLayout::getCaret", "Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start."},
     {"TextLayout::getLine", "Line `index` (0..lineCount)."},
@@ -11995,6 +12420,10 @@ const DocEntry kDocs[] = {
     {"TextMetrics::height", "Sum of the line heights."},
     {"TextMetrics::textLength", "Byte length of the text."},
     {"TextMetrics::width", "Width of the widest line."},
+    {"TextSelection", "A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret."},
+    {"TextSelection::anchorOffset", "Bytes in the text of anchorNode."},
+    {"TextSelection::editable", "The editable node (contenteditable)."},
+    {"TextSelection::focusOffset", "Bytes in the text of focusNode."},
     {"TextStyle", "How to draw or measure text in a native widget. Start from the RfWidgetState values."},
     {"TextStyle::color", "Straight alpha 0xAARRGGBB."},
     {"ToastKind", "How a toast looks."},

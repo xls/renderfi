@@ -115,6 +115,7 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `components` | markup components: `<component>`, `<link rel="component">`, `load_components` |
 | `sandbox` | documents that are not trusted: `load_document` and its policies |
 | `html-preset` | the HTML preset: `div`, `p`, `ul` and friends as elements |
+| `contenteditable` | rich text editing in place: `contenteditable`, `Ui::text_edit`, the Selection API of editable content ([rich-text.md](rich-text.md)); without it `contenteditable` does nothing |
 | `inspect` | source positions of nodes and rules for the inspector and the layout editor |
 | `accessibility` | the accessibility tree for screen readers (`accessibility_tree`) |
 | `animations` | CSS `transition` and `animation`; without them style changes jump |

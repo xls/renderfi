@@ -256,6 +256,10 @@ impl<'a> Emitter<'a> {
             },
             Type::Vec(s, n) => format!("{}{n}", scalar(*s)),
             Type::Struct(name) => name.clone(),
+            Type::Mat4 => match self.t {
+                Target::Hlsl | Target::Msl => "float4x4".into(),
+                Target::Wgsl => "mat4x4f".into(),
+            },
             Type::Texture => match self.t {
                 Target::Hlsl => "Texture2D".into(),
                 Target::Msl => "texture2d<float>".into(),
@@ -312,6 +316,11 @@ impl<'a> Emitter<'a> {
                 if (*op == "==" || *op == "!=") && a.ty.is_vec() {
                     let f = if *op == "==" { "all" } else { "any" };
                     return Ok(format!("{f}({} {op} {})", self.sub(a, 8, false)?, self.sub(b, 8, false)?));
+                }
+                if a.ty == Type::Mat4 && !wgsl {
+                    // (HLSL wants mul() and the packing of the matrix said; the
+                    // 3D vertex shaders of HLSL and MSL are translated by hand)
+                    return Err("mat4 * vec4 is only translated to WGSL".into());
                 }
                 let p = prec_of(op);
                 // WGSL: the operands of a bitwise operator or a shift are

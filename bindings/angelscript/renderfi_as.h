@@ -184,6 +184,10 @@ int setArg(asIScriptContext* context, asUINT arg, const RfStoreQueryInfo& value,
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreQueryState& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreChange& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreViewInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfTextEditInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfTextFormat& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfTextSelection& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfBeforeInput& value, Holder& holder);
 
 /// The doc of an item of the API, from the spec, for editors (completion,
 /// hover): `Context`, `Context::setProperty`, `Rect::width`, `getFeatures`,

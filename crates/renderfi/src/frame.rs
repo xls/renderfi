@@ -643,6 +643,10 @@ pub(crate) struct FrameState {
     before_rects: Vec<Option<L::Layout>>,
     /// The selected bytes of plain text nodes (select.rs), for painting.
     pub(crate) selected: FastMap<NodeId, (usize, usize)>,
+    /// The caret of editable content (rich/): the text node of its block,
+    /// the byte offset in its layout, and whether it is drawn at the end
+    /// of a wrapped line.
+    pub(crate) rich_caret: Option<(NodeId, usize, bool)>,
     /// Each node's box relative to its parent, as rf-layout wrote it.
     local: RefCell<Local>,
     /// rf-layout's results, kept so the next layout only visits what changed.
@@ -2790,6 +2794,10 @@ impl Element for El<'_> {
     }
     /// A field with a placeholder and no text.
     fn placeholder_shown(&self) -> bool {
+        // editable content that is empty (rich/) has the state bit
+        if self.env.states.get(&self.id).is_some_and(|s| s & rf_markup::state::PLACEHOLDER_SHOWN != 0) {
+            return true;
+        }
         let n = self.node();
         (n.get_set(atoms::PLACEHOLDER).is_some() || n.get_set(atoms::PLACEHOLDER_KEY).is_some()) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty)
     }

@@ -136,6 +136,7 @@ pub const DEMOS: &[Demo] = &[
     still("input/swipe", "Swipe gestures", "a card to throw away and rows that show buttons: on-pan and motion values in a few lines"),
 
     still("input/selection", "Selecting text", "user-select: text, Ctrl+C and the edit menu"),
+    still("input/rich-text", "Rich text editor", "contenteditable with a toolbar: commands, undo, lists, and the styles at the selection"),
     still_waits("input/forms", "Forms", "required, pattern, min and max; :user-invalid and field-error (rf-app-kit)", "rf-app-kit (the web build leaves it out)"),
     still("input/keyboard", "Keyboard", "the focus order, :focus-visible, shortcuts and menus by keys"),
     still("widgets/buttons", "Buttons", "button: plain, primary, with an icon, a toggle group, disabled"),

@@ -1,0 +1,23 @@
+[package]
+name = "web-3d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "3D views (rf_render::scene3d) for the web, and the app the WebGPU 3D test drives"
+publish = false
+
+[[bin]]
+name = "web-3d"
+path = "src/main.rs"
+
+# The same features on the web and natively, so the native reference draws
+# exactly what the web build draws.
+[dependencies]
+renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts"] }
+rf-render = { path = "../../crates/rf-render", default-features = false }
+rf-app = { path = "../../crates/rf-app", default-features = false }
+rf-platform = { path = "../../crates/rf-platform" }
+
+# The reference of the web test draws the same views with Vulkan.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rf-vulkan = { path = "../../crates/rf-vulkan" }

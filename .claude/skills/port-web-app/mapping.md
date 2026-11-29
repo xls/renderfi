@@ -91,6 +91,19 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | a Web Worker | a thread; it sends changes with `ui.data_sender()` or `ui.remote()` | [app-loop.md](../../../docs/guide/app-loop.md#threads) |
 | `<canvas>` drawing | the `canvas` node with a `Drawing`, or a native widget | [drawing.md](../../../docs/guide/drawing.md#canvas) |
 
+## Rich text editors (Lexical, Slate, TipTap, ProseMirror)
+
+| web | renderfi | read |
+|---|---|---|
+| `<div contenteditable>`, `plaintext-only` | `contenteditable="true"`, `contenteditable="plaintext-only"`; the content is blocks of styled text made into real nodes (`p`, `h2`, `ul`, `li`, `strong` ...) | [rich-text.md](../../../docs/guide/rich-text.md) |
+| `editor.getHTML()`, `setContent`, a controlled editor value | the `markup` property, `markup={bind path}`, `TextCommand::SetMarkup` | [rich-text.md](../../../docs/guide/rich-text.md#the-markup) |
+| `execCommand`, `editor.chain().focus().toggleBold().run()`, Lexical commands | `ui.text_edit(&TextEditInfo { command, .. })`, then `ui.focus(...)` | [rich-text.md](../../../docs/guide/rich-text.md#commands-and-the-toolbar) |
+| `editor.isActive('bold')`, `queryCommandState` | `ui.text_format(None)` | [rich-text.md](../../../docs/guide/rich-text.md#commands-and-the-toolbar) |
+| `beforeinput` + `preventDefault`, `input`, `selectionchange` | `ui.set_before_input` (false cancels), `on-input`, `on-selectionchange` | [rich-text.md](../../../docs/guide/rich-text.md#beforeinput-cancel-an-edit) |
+| `window.getSelection()`, `setBaseAndExtent` | `ui.editable_selection`, `ui.select_in_editable` | [rich-text.md](../../../docs/guide/rich-text.md#the-selection-api) |
+
+What ports directly: the StarterKit schema (paragraph, heading, blockquote, lists, bold, italic, strike, code, link), the keys, undo, paste of HTML, the toolbar. What needs adapting: node views and decorators (images, mentions, tables, embeds), collaborative editing, and editors that keep their own model (Slate): either use renderfi's model and commands, or cancel every edit in the beforeinput callback and write the app's model back with `markup`. Record each adapted part in `PORTING_GAPS.md`.
+
 The network example is `examples/net_demo/src/lib.rs`: a list from a JSON API, a form that posts, a live WebSocket feed. Its test, `examples/net_demo/tests/demo.rs`, runs it with no window.
 
 ## Commands on Windows

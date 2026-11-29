@@ -20,6 +20,10 @@ pub struct Attrs {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    /// A line through the text (rich text editing, rf `s`).
+    pub strike: bool,
+    /// Inline code (rich text editing, `code`).
+    pub code: bool,
     /// Straight alpha 0xAARRGGBB; None: the field's colour.
     pub color: Option<u32>,
     /// The target of a link.
@@ -59,7 +63,7 @@ impl RichText {
 
     /// Each run as (byte range, style); plain text is one plain run.
     pub fn spans(&self) -> impl Iterator<Item = (Range<usize>, &Attrs)> {
-        static PLAIN: Attrs = Attrs { bold: false, italic: false, underline: false, color: None, link: None };
+        static PLAIN: Attrs = Attrs { bold: false, italic: false, underline: false, strike: false, code: false, color: None, link: None };
         let plain = (self.runs.is_empty() && !self.text.is_empty()).then_some((self.text.len(), &PLAIN));
         let mut at = 0;
         self.runs.iter().map(|(e, a)| (*e, a)).chain(plain).map(move |(end, a)| {

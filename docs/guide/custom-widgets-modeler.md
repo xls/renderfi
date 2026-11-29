@@ -396,7 +396,7 @@ pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, 
 |---|---|
 | Wireframe | the edges as lines. With "hidden line": first the faces in the background color, so they hide the edges behind them |
 | Solid | the faces in one neutral color with `Shade::Studio` (or `Shade::Matcap`), then the back faces in a tint, so the inside of an open mesh shows |
-| Material | the object's glTF material as an `rf_render::scene3d::Material3d` (`draw_material`): lit per pixel in linear light with the base color, metallic-roughness, normal, occlusion and emissive maps, their samplers, alpha mask or blend and double-sided. See-through objects are drawn after the others. The scene's light is fixed in the world. The CPU, Vulkan, Direct3D 12 and Metal draw the maps |
+| Material | the object's glTF material as an `rf_render::scene3d::Material3d` (`draw_material`): lit per pixel in linear light with the base color, metallic-roughness, normal, occlusion and emissive maps, their samplers, alpha mask or blend and double-sided. See-through objects are drawn after the others. The scene's light is fixed in the world. The CPU, Vulkan, Direct3D 12, Metal and WebGPU draw the maps |
 | X-ray | the faces see-through (both sides, no depth write), then all edges with the depth test off |
 | a selected or hovered object (Solid, Material) | first the outline: the outline mesh with `Cull::Front`, `inflate` of 2 pixels and one flat color |
 | edit mode | the selected faces, the edges, the face normals and one dot per vertex, over the object |
@@ -680,7 +680,7 @@ The steps:
 2. The id picture goes to a render target of its own. No node shows it. `request_target_pixels(name, [x, y, 1, 1])` asks for the pixel under the pointer, in device pixels. The call does not wait. It returns a **ticket** that names the answer.
 3. `take_target_pixels()` returns the reads that are done. The answer arrives when the GPU has finished the next frame, so the hover is **one frame late**. The view with that ticket maps the pixel to an object or a face.
 
-Only Vulkan can read targets back today. On Direct3D 12 and Metal `request_target_pixels` returns `None`. The view then goes back to the ray cast for good (`id_requested` with no ticket). With the CPU renderer the app never calls `Views::pick`, and the views use the ray cast from the start. Vertices and edges always use the CPU: they are found by their distance on screen, which an id picture cannot tell.
+Vulkan and WebGPU read targets back. On Direct3D 12 and Metal `request_target_pixels` returns `None`. The view then goes back to the ray cast for good (`id_requested` with no ticket). With the CPU renderer the app never calls `Views::pick`, and the views use the ray cast from the start. Vertices and edges always use the CPU: they are found by their distance on screen, which an id picture cannot tell.
 
 `Soft3d` draws the same id picture on the CPU, so an app without a BVH can render the id scene there and read its pixels at once. The test `the_id_picture_on_the_gpu_picks_what_the_ray_cast_picks` in `tests.rs` compares the GPU's answers with the ray cast for objects and for faces.
 

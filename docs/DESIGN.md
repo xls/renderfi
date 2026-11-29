@@ -395,7 +395,33 @@ crate (the core does not know it).
   - Right-to-left and mixed text: §5.4. Left and Right move the caret in
     text order; Home and End go to the ends of the line on screen.
   - Not yet: boxes inside text fields, paragraph styles (lists, headings)
-    in rich text.
+    in rich text fields. (Paragraph styles are in `contenteditable`, below.)
+- `contenteditable` (crates/renderfi/src/rich/, Cargo feature
+  `contenteditable`): rich text edited in place, with real nodes.
+  - The model is a list of blocks (paragraph, heading, quote, bullet and
+    numbered list item with a depth, indent, alignment), each with an
+    `rf_text::RichText` (bold, italic, underline, strike, code, link).
+    Every edit is a splice of blocks; undo keeps the blocks before and
+    after (runs of typing in one block merge into one step). Positions are
+    (block, byte offset); the Selection API maps them to the text node of
+    the block.
+  - The view makes the nodes of the model: one text node per block (`p`,
+    `h1`..`h6`, the text node in a `blockquote` or an `li`), spans for the
+    runs, `ul`/`ol` for runs of list items. The host's children are kept
+    as groups (one per block, one per list); a splice that keeps the
+    shape of its blocks only refills their text nodes, else the groups
+    around it are made again. So typing lays out one paragraph.
+  - Why a model and not the nodes themselves: the web's own
+    contenteditable is known for edits that make odd markup; the editors
+    of the web (ProseMirror, Lexical, Slate) all keep a model and render
+    it. renderfi does the same, and the nodes stay real markup for CSS.
+  - The caret and the selection are drawn by the plain text selection
+    (`FrameState::selected`) and a caret in one text node
+    (`FrameState::rich_caret`); keys, the pointer, the input method and
+    the clipboard go through the same doors as for text fields.
+  - Each edit asks the beforeinput callback (a Rust closure, a C function)
+    first: it is the only cancelable step, because actions reach the app
+    after the input.
 - `splitter`: drag to resize the node named in `resizes`, clamped by that
   node's `min-*` and `max-*`. This is the first piece of docking.
 - Focus and keys: Tab and Shift+Tab move the focus through focusable nodes
@@ -2435,9 +2461,20 @@ A plugin adds widget types, providers and functions (guide:
   small translator, rf-shadergen (`cargo run -p rf-shadergen`; the
   generated files are checked in too). It reads a part of GLSL and keeps
   every expression as it is, so each backend computes the same operations
-  in the same order. The 3D shaders (mesh3d) are still translated by hand;
-  such a translation keeps the functions of the GLSL, and the list is at
-  the head of each translated file.
+  in the same order. The HLSL and MSL of the 3D shaders (mesh3d.vert,
+  mesh3d.frag) are still translated by hand; such a translation keeps the
+  functions of the GLSL, and the list is at the head of each translated
+  file. Their WGSL comes from rf-shadergen, which knows `mat4` for
+  `mat4 * vec4` (WGSL only) for this.
+
+  WebGPU draws 3D scenes with the same passes as Vulkan
+  (`rf-webgpu/src/mesh3d.rs`). What differs: WebGPU has no dynamic
+  culling and depth states, so there is a pipeline for each state; push
+  constants are a uniform buffer at a dynamic offset (256 bytes per draw,
+  filled for all draws of a frame before the frame); and all textures of
+  a pass have one size, so the multisampled and depth textures are made
+  per view size and freed when no frame used them for three frames.
+  Deno's WebGPU draws `examples/web_3d` with the same bytes as rf-vulkan.
 
   The frame code is shared too: `rf_render::gpu::GpuRenderer<D>` over a
   small `Device` trait. `GpuRenderer` holds the builder, the frame slots,
@@ -2668,7 +2705,8 @@ so the UI does not care where the pixels come from.
   written once, in GLSL: rf-shadergen makes the HLSL (Direct3D 12), the
   MSL (Metal) and the WGSL from it. For this it knows uniform blocks,
   `texture()` with a sampler per texture, `dFdx`, `dFdy` and
-  `gl_FrontFacing`. The vertex stages stay hand-written; they have a
+  `gl_FrontFacing`. The vertex stages of HLSL and MSL stay hand-written
+  (WebGPU's comes from rf-shadergen); they have a
   `MATERIAL` variant (`mesh3d.vs.hlsl` with `MATERIAL`,
   `mesh3d_vertex_material` in `mesh3d.metal`) whose outputs have the
   names and the order of the pixel shader's inputs (Direct3D links them
