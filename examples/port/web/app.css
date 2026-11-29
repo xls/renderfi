@@ -1,0 +1,17 @@
+/* The stylesheet of the web app. The port loads this file as it is. */
+:root { --bg: #f6f7f9; --panel: #ffffff; --fg: #1d2330; --muted: #6b7385; --accent: #3b6fe0; --line: #dde1e8 }
+body { margin: 0; font: 14px sans-serif; color: var(--fg); background-color: var(--bg) }
+.app { max-width: 26rem; margin: 2rem auto; padding: 1rem 1.25rem; background-color: var(--panel); border: 1px solid var(--line); border-radius: 10px }
+.app h1 { font-size: 1.25rem; margin: 0 0 0.75rem }
+.add { display: flex; gap: 0.5rem }
+.add input { flex: 1; padding: 0.4rem 0.5rem; border: 1px solid var(--line); border-radius: 6px }
+.add button { padding: 0.4rem 0.8rem; border: 0; border-radius: 6px; background-color: var(--accent); color: white; cursor: pointer }
+.add button:hover { background-color: color-mix(in srgb, var(--accent) 85%, black) }
+.tasks { list-style: none; padding: 0; margin: 0.75rem 0; display: flex; flex-direction: column; gap: 0.25rem }
+.task { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.4rem; border-radius: 6px; transition: background-color 120ms }
+.task:hover { background-color: color-mix(in srgb, var(--accent) 10%, transparent) }
+.task label { flex: 1; display: flex; align-items: center; gap: 0.5rem }
+.task.done .title { text-decoration: line-through; color: var(--muted) }
+.remove { padding: 0.2rem 0.5rem; border: 0; border-radius: 6px; background-color: transparent; color: var(--muted); cursor: pointer }
+.count { color: var(--muted); font-size: 0.85rem }
+@media (max-width: 480px) { .app { margin: 0; border-radius: 0 } }

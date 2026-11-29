@@ -1,0 +1,140 @@
+---
+name: build-and-ship
+description: Build a renderfi app for release on Linux (Wayland, X11), Windows (MSVC, clang-cl), macOS (an .app bundle, signing) and the web (wasm), with slim builds and size limits. Use when you make a release build, package an app, cut the binary size, or are asked about iOS or Android.
+---
+
+# Build and ship
+
+One Rust program runs on every desktop system and, with `rf_app::run`, in a browser. The platform pages have the details and the checks by hand: `docs/platforms/linux.md`, `docs/platforms/windows.md`, `docs/platforms/macos.md`, `docs/platforms/web.md`.
+
+## Before any build
+
+```sh
+sh scripts/bootstrap.sh        # fatmap, the CPU renderer (C). Once, and after third_party/fatmap.lock changes
+```
+
+```bat
+scripts\bootstrap.cmd
+```
+
+The build needs a C compiler for fatmap. There are no dependencies from crates.io.
+
+## The profiles
+
+| profile | command | use |
+|---|---|---|
+| `release` | `cargo build --release -p <app>` | daily work and tests |
+| `dist` | `cargo build --profile dist -p <app>` | shipping: LTO, one codegen unit, no symbols. Panics still unwind |
+| `slim` | `cargo build --profile slim -p <app>` | the smallest program: `dist` with `opt-level = "z"` and `panic = "abort"` |
+| `web` | set by `scripts/build_web.sh` | the web: `dist` with `opt-level = "s"` |
+
+## Linux (Wayland and X11)
+
+```sh
+cargo build --profile dist -p showcase       # the program is target/dist/showcase
+```
+
+- One binary serves Wayland and X11. `Platform::new` uses Wayland when `WAYLAND_DISPLAY` is set, else X11. `RF_PLATFORM=x11` forces one.
+- The system libraries (libwayland-client, libxkbcommon, libX11, Vulkan, libcurl for HTTPS) are opened at run time. The program starts without them and says what is missing. So there is nothing to link against, and the list of packages to depend on is short.
+- The renderer is Vulkan (a 1.3 driver), with the CPU renderer as the fallback.
+- Ship the assets inside the binary: "Ship a single binary" in [assets.md](../../../docs/guide/assets.md#ship-a-single-binary).
+- Packages (AppImage, Flatpak) are not scripted yet (`docs/ROADMAP.md`, part 4). A `.desktop` file needs the `app_id` of the window as its name, so the desktop finds the icon.
+
+## Windows (MSVC, clang-cl)
+
+1. Install Rust with the MSVC toolchain (`stable-x86_64-pc-windows-msvc`) and the "Desktop development with C++" part of Visual Studio or the Build Tools.
+2. For fatmap, add the Visual Studio component "C++ Clang Compiler for Windows". The build finds `clang-cl` by itself and prefers it: its code is faster. Without it the build uses `cl` and prints one line that says so.
+3. Build:
+
+```bat
+scripts\bootstrap.cmd
+cargo build --profile dist -p showcase
+```
+
+```powershell
+scripts\bootstrap.ps1
+cargo build --profile dist -p showcase
+```
+
+- The program is `target\dist\showcase.exe`. It needs no DLL of renderfi next to it.
+- The renderer is Direct3D 12, with the CPU renderer as the fallback. The system libraries are opened at run time.
+- `RF_BUILD_VERBOSE=1` prints the C compiler and its flags. "failed to run the C compiler" means that neither `clang-cl` nor `cl` was found.
+- From Linux, type-check the Windows code with `scripts/check_windows.sh` (nothing is linked).
+- Installers (MSI, MSIX) and code signing are not scripted yet.
+
+## macOS (an .app bundle and signing)
+
+```sh
+sh scripts/bootstrap.sh
+cargo build --profile dist -p showcase
+```
+
+- Needs macOS 11 or later and the Xcode command line tools. The renderer is Metal.
+- The program runs as a bare binary: the backend makes it a normal app with a Dock icon and a menu bar. A bundle is needed to ship it, and for URL schemes and file types (`rf_services::register`).
+- renderfi has no bundle script yet (`docs/ROADMAP.md`, part 4: packaging is "later"). Make the bundle by hand with the system's tools. These steps are the standard ones of macOS and were not run in this repository:
+
+```text
+MyApp.app/
+  Contents/
+    Info.plist            CFBundleExecutable, CFBundleIdentifier, CFBundleName, CFBundleVersion,
+                          CFBundleIconFile, NSHighResolutionCapable = true
+    MacOS/myapp           the program from target/dist
+    Resources/myapp.icns  the icon
+
+codesign --force --options runtime --sign "Developer ID Application: NAME" MyApp.app
+xcrun notarytool submit MyApp.zip --keychain-profile PROFILE --wait
+xcrun stapler staple MyApp.app
+```
+
+- For both CPU kinds build twice (`--target aarch64-apple-darwin`, `--target x86_64-apple-darwin`) and join the two programs with `lipo -create`.
+- From Linux, type-check the macOS code with `scripts/check-apple.sh`.
+- `scripts/sign_bundle.sh` is something else: it signs an `.rfb` asset bundle, so an app loads only assets that you signed (`docs/security.md`).
+
+## The web (wasm)
+
+```sh
+scripts/build_web.sh showcase                 # writes out/web/showcase: index.html, renderfi.js, app.wasm
+python3 scripts/serve_web.py out/web/showcase # serves it on this machine
+scripts/test_web.sh web-hello                 # tests the build without a browser
+scripts/check_web.sh                          # type-check only
+```
+
+- The target is `wasm32-unknown-unknown`. `scripts/web_env.sh` says where the scripts look for the toolchain.
+- The window is a canvas of the page, the renderer is WebGPU. WebGPU needs a secure page: `localhost` or https.
+- An app for the web cannot own its loop: use `rf_app::run`. The example is `examples/web_hello/src/main.rs`. Read "One loop for native windows and the web" in [app-loop.md](../../../docs/guide/app-loop.md#one-loop-for-native-windows-and-the-web-rf_apprun).
+- `wasm-opt -Oz` runs when it is installed.
+- An agent does not open a browser to check the build. `scripts/test_web.sh` runs the app with a host of the test.
+
+## Slim builds and size limits
+
+A program holds only the parts it uses. Each crate has Cargo features: fonts, image formats, widget groups, the tools, the CPU renderer. Read [slim-builds.md](../../../docs/guide/slim-builds.md).
+
+```sh
+cargo build --profile slim -p slim-builds     # the slim example: examples/slim
+scripts/check_features.sh size                # every feature combination, then the size table
+```
+
+| build | what is in | size (Linux x86-64) |
+|---|---|---|
+| hello | the core, one font, PNG, the GPU renderer only | about 3.9 MB |
+| slim | the core, PNG and JPEG, the basic widgets | about 4.2 MB |
+| full | the modeler: every feature, every widget, the tools | about 13 MB |
+
+- `scripts/check_features.sh size` fails when hello, slim or the game HUD is over its limit. The limits are at the top of the script. When a change grows a slim build, find out why with `scripts/bloat.py` before you raise a limit.
+- Leave the developer tools out of a release: rf-app without its `tools` feature, or `RF_TOOLS=0`.
+- The `slim` profile uses `panic = "abort"`: a panic ends the program, and the C library cannot turn it into an error code.
+- A new feature of renderfi must not grow the slim builds: put it behind a Cargo feature (the skill `contribute-to-renderfi`).
+
+## iOS
+
+Not available yet. There is no UIKit platform layer (`docs/ROADMAP.md`, part 1: "later"). The Metal renderer has code paths for iOS, but no app can run.
+
+## Android
+
+Not available yet. There is no platform layer and no network stack for Android (`docs/ROADMAP.md`, part 1: "later").
+
+## Before you ship
+
+- Run the checks of the skill `contribute-to-renderfi` when you changed renderfi itself.
+- Start the release build once with `RF_PLATFORM=headless` and `RF_AUTOCLOSE_MS=2000`: it must start and end with no error and no window.
+- The user tests the real window on each system. The lists of checks by hand are in the platform pages.

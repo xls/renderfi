@@ -11,6 +11,10 @@
 //!   the code of testing.md runs in rf-testkit's tests (tests/guide_testing.rs);
 //! - relative links in the guide point to files that exist.
 //!
+//! The same checks run over the Claude Code skills (`.claude/skills`), the
+//! root `CLAUDE.md` and the parity matrix (`docs/parity.md`): see "the skills
+//! and the parity matrix" at the end of this file.
+//!
 //! After you change an example, `RF_GUIDE_SYNC=1 cargo test -p renderfi --test guide`
 //! copies the regions into the guide and writes the problem texts.
 
@@ -69,6 +73,9 @@ mod guide_native;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_overlays.rs"]
 mod guide_overlays;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_port.rs"]
+mod guide_port;
 #[path = "../examples/guide_propgrid.rs"]
 mod guide_propgrid;
 #[allow(dead_code, unused)]
@@ -176,6 +183,10 @@ fn example_overlays() {
 #[test]
 fn example_scroll() {
     guide_scroll::main();
+}
+#[test]
+fn example_port() {
+    guide_port::main();
 }
 #[test]
 fn example_propgrid() {
@@ -493,7 +504,7 @@ fn markup_and_css_in_the_guide_are_valid() {
                 check_block(&file, b, bs.get(i + 1), &mut vars, &mut fixes);
             }
         }
-        apply_fixes(&file, &text, fixes);
+        apply_fixes(&guide_dir().join(&file), &text, fixes);
     }
     assert!(count >= 40, "the guide has {count} markup and CSS blocks: did the fences change?");
 }
@@ -510,7 +521,7 @@ fn region(path: &str, name: &str) -> String {
     body.join("\n").trim_end().to_string()
 }
 
-fn apply_fixes(file: &str, text: &str, mut fixes: Vec<(usize, usize, String)>) {
+fn apply_fixes(file: &Path, text: &str, mut fixes: Vec<(usize, usize, String)>) {
     if fixes.is_empty() {
         return;
     }
@@ -522,7 +533,21 @@ fn apply_fixes(file: &str, text: &str, mut fixes: Vec<(usize, usize, String)>) {
     }
     let mut out = lines.join("\n");
     out.push('\n');
-    std::fs::write(guide_dir().join(file), out).unwrap();
+    std::fs::write(file, out).unwrap();
+}
+
+/// A code block must equal the region its first line names (`// from: path#name`).
+/// In sync mode an old block gives the lines to write in its place.
+fn from_fix(at: &str, b: &Block) -> Option<(usize, usize, String)> {
+    let first = b.body.lines().next().unwrap_or("");
+    let spec = first.strip_prefix("// from: ").or_else(|| first.strip_prefix("# from: ")).unwrap_or_else(|| panic!("{at}: a code block starts with `// from: path#name` (`# from:` in Python)"));
+    let (path, name) = spec.trim().split_once('#').unwrap_or_else(|| panic!("{at}: `from:` needs path#name"));
+    let want = format!("{first}\n{}", region(path, name));
+    if b.body == want {
+        return None;
+    }
+    assert!(sync_mode(), "{at}: out of date with {path}#{name}. Run with RF_GUIDE_SYNC=1 to copy it.");
+    Some((b.open + 1, b.close, want))
 }
 
 #[test]
@@ -535,20 +560,9 @@ fn code_in_the_guide_comes_from_the_examples() {
                 continue;
             }
             count += 1;
-            let at = format!("{file}:{}", b.open + 1);
-            let first = b.body.lines().next().unwrap_or("");
-            let spec = first.strip_prefix("// from: ").or_else(|| first.strip_prefix("# from: ")).unwrap_or_else(|| panic!("{at}: a code block starts with `// from: path#name` (`# from:` in Python)"));
-            let (path, name) = spec.trim().split_once('#').unwrap_or_else(|| panic!("{at}: `from:` needs path#name"));
-            let want = format!("{first}\n{}", region(path, name));
-            if b.body != want {
-                if sync_mode() {
-                    fixes.push((b.open + 1, b.close, want));
-                } else {
-                    panic!("{at}: out of date with {path}#{name}. Run with RF_GUIDE_SYNC=1 to copy it.");
-                }
-            }
+            fixes.extend(from_fix(&format!("{file}:{}", b.open + 1), &b));
         }
-        apply_fixes(&file, &text, fixes);
+        apply_fixes(&guide_dir().join(&file), &text, fixes);
     }
     assert!(count >= 30, "the guide has {count} code blocks from examples: did the fences change?");
 }
@@ -652,4 +666,337 @@ fn every_type_and_property_is_documented() {
     missing.sort();
     missing.dedup();
     assert!(missing.is_empty(), "not in the guide: {missing:#?}");
+}
+
+// ---- the skills and the parity matrix -------------------------------------------------
+//
+// `.claude/skills/**/*.md`, the root `CLAUDE.md` and `docs/parity.md` follow the
+// rules of the guide, so they cannot go stale:
+//
+// - ```html and ```css blocks load without problems;
+// - ```rust, ```c, ```cpp, ```python, ```swift, ```jsx and ```angelscript blocks
+//   are regions of real files (`// from: path#name`);
+// - ```sh, ```powershell and ```bat blocks are commands: the repository paths,
+//   the packages (`-p name`) and the examples and tests they name must exist;
+//   ```toml blocks name crates that exist; ```text blocks are free;
+// - a path of the repository in `backticks` must exist, and so must the target
+//   of every relative link (with its heading);
+// - every skill has a `name` and a `description`, and `CLAUDE.md` lists it;
+// - the parity matrix: see `the_parity_matrix_is_true`.
+
+/// (path from the repository root, text) of every page that agents read.
+fn agent_pages() -> Vec<(String, String)> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|x| x == "md") {
+                out.push(path);
+            }
+        }
+    }
+    let root = repo();
+    let mut paths = vec![root.join("CLAUDE.md"), root.join("docs/parity.md")];
+    walk(&root.join(".claude/skills"), &mut paths);
+    paths
+        .into_iter()
+        .map(|p| {
+            let name = p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+            let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{name}: {e}"));
+            (name, text)
+        })
+        .collect()
+}
+
+/// The folders whose paths the pages may name. A word that starts with one of
+/// them is a path of the repository and must exist.
+const ROOTS: [&str; 14] = ["scripts/", "examples/", "crates/", "apps/", "docs/", "spec/", "tools/", "bench/", "web/", "bindings/", "include/", "shaders/", "assets/", ".claude/"];
+
+/// The path of the repository that a word names, if it names one: without
+/// quotes and punctuation around it, without `#region` and `:line`, with `/`.
+fn repo_path(word: &str) -> Option<String> {
+    let word = word.trim_matches(|c: char| "\"'(),;:`[]".contains(c)).replace('\\', "/");
+    let word = word.trim_end_matches('.');
+    if word.contains(['<', '>', '*', '{', '}', '$', '|', '=', '%']) || word.contains("...") {
+        return None; // a pattern or a placeholder, not one path
+    }
+    let word = word.split(['#', ':']).next().unwrap_or("");
+    ROOTS.iter().any(|r| word.starts_with(r) && word.len() > r.len()).then(|| word.to_string())
+}
+
+/// The packages of the workspace: (name, folder from the repository root).
+fn packages() -> Vec<(String, String)> {
+    let manifest = std::fs::read_to_string(repo().join("Cargo.toml")).unwrap();
+    let members = manifest.split("members = [").nth(1).and_then(|m| m.split(']').next()).expect("the workspace members");
+    let mut out = Vec::new();
+    for dir in members.split(',').map(|m| m.trim().trim_matches('"')).filter(|m| !m.is_empty() && !m.starts_with('#')) {
+        let toml = std::fs::read_to_string(repo().join(dir).join("Cargo.toml")).unwrap_or_else(|e| panic!("{dir}/Cargo.toml: {e}"));
+        let name = toml.lines().find_map(|l| l.strip_prefix("name = ")).unwrap_or_else(|| panic!("{dir}/Cargo.toml has no name"));
+        out.push((name.trim().trim_matches('"').to_string(), dir.to_string()));
+    }
+    out
+}
+
+/// What is wrong with the paths and the cargo arguments in a piece of text
+/// (a command line, or the text of a `code span`).
+fn command_problems(text: &str, packages: &[(String, String)]) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        for w in &words {
+            if let Some(path) = repo_path(w).filter(|p| !repo().join(p).exists()) {
+                out.push(format!("`{path}` does not exist"));
+            }
+        }
+        if !words.contains(&"cargo") && !words.iter().any(|w| w.ends_with("cargo-clippy")) {
+            continue;
+        }
+        let after = |flag: &str| words.iter().position(|w| *w == flag).and_then(|i| words.get(i + 1)).copied();
+        let Some(package) = after("-p").filter(|p| !p.contains('<')) else { continue };
+        let Some((_, dir)) = packages.iter().find(|(name, _)| name == package) else {
+            out.push(format!("`-p {package}`: the workspace has no such package"));
+            continue;
+        };
+        let manifest = std::fs::read_to_string(repo().join(dir).join("Cargo.toml")).unwrap();
+        for (flag, folder) in [("--example", "examples"), ("--test", "tests"), ("--bench", "benches")] {
+            let Some(name) = after(flag) else { continue };
+            let file = repo().join(dir).join(folder).join(format!("{name}.rs"));
+            if !file.exists() && !manifest.contains(&format!("name = \"{name}\"")) {
+                out.push(format!("`-p {package} {flag} {name}`: {dir}/{folder}/{name}.rs does not exist"));
+            }
+        }
+    }
+    out
+}
+
+/// The `code spans` of a line of prose.
+fn code_spans(line: &str) -> impl Iterator<Item = &str> {
+    line.split('`').skip(1).step_by(2)
+}
+
+#[test]
+fn the_skills_follow_the_rules_of_the_guide() {
+    let packages = packages();
+    let pages = agent_pages();
+    assert!(pages.len() >= 11, "CLAUDE.md, docs/parity.md and nine skills: found {} pages", pages.len());
+    let mut from_blocks = 0;
+    for (file, text) in &pages {
+        let bs = blocks(text);
+        let mut fixes = Vec::new();
+        let mut vars = HashMap::new();
+        for (i, b) in bs.iter().enumerate() {
+            let at = format!("{file}:{}", b.open + 1);
+            match b.lang.as_str() {
+                "html" | "css" => check_block(file, b, bs.get(i + 1), &mut vars, &mut fixes),
+                "rust" | "c" | "cpp" | "python" | "swift" | "jsx" | "angelscript" => {
+                    from_blocks += 1;
+                    fixes.extend(from_fix(&at, b));
+                }
+                "sh" | "powershell" | "bat" => {
+                    let problems = command_problems(&b.body, &packages);
+                    assert!(problems.is_empty(), "{at}: {problems:#?}");
+                }
+                "toml" => {
+                    for line in b.body.lines() {
+                        if let Some(rest) = line.split("path/to/renderfi/").nth(1) {
+                            let path = rest.split('"').next().unwrap_or("");
+                            assert!(repo().join(path).join("Cargo.toml").exists(), "{at}: `{path}` is not a crate of the repository");
+                        }
+                    }
+                }
+                "text" => {}
+                other => panic!("{at}: a ```{other} block cannot be checked. Use html, css, a language with `// from: path#name`, sh, powershell, bat, toml or text"),
+            }
+        }
+        apply_fixes(&repo().join(file), text, fixes);
+
+        // paths and cargo commands in the prose, and the links
+        let mut in_code = false;
+        for (n, line) in text.lines().enumerate() {
+            if line.starts_with("```") {
+                in_code = !in_code;
+            }
+            if in_code {
+                continue;
+            }
+            for span in code_spans(line) {
+                let problems = command_problems(span, &packages);
+                assert!(problems.is_empty(), "{file}:{}: {problems:#?}", n + 1);
+            }
+            check_links(file, n + 1, line);
+        }
+    }
+    assert!(from_blocks >= 8, "the skills have {from_blocks} code blocks from examples: did the fences change?");
+}
+
+/// Every relative link of a line points to a file that exists, and to a heading of it.
+fn check_links(file: &str, line_number: usize, line: &str) {
+    let dir = repo().join(file).parent().unwrap().to_path_buf();
+    let mut rest = line;
+    while let Some(i) = rest.find("](") {
+        let after = &rest[i + 2..];
+        let Some(end) = after.find(')') else { break };
+        let target = &after[..end];
+        rest = &after[end..];
+        if target.starts_with("http") {
+            continue;
+        }
+        let at = format!("{file}:{line_number}");
+        let (path, anchor) = target.split_once('#').unwrap_or((target, ""));
+        let path = if path.is_empty() { repo().join(file) } else { dir.join(path) };
+        assert!(path.exists(), "{at}: the link ({target}) points to nothing");
+        if !anchor.is_empty() && path.extension().is_some_and(|x| x == "md") {
+            let page = std::fs::read_to_string(&path).unwrap();
+            assert!(headings(&page).contains(&anchor.to_string()), "{at}: the link ({target}) points to a heading that does not exist");
+        }
+    }
+}
+
+#[test]
+fn every_skill_has_a_name_and_is_listed() {
+    let root = repo();
+    let claude = std::fs::read_to_string(root.join("CLAUDE.md")).expect("CLAUDE.md");
+    let mut names: Vec<String> = std::fs::read_dir(root.join(".claude/skills")).expect(".claude/skills").flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    names.sort();
+    assert!(names.len() >= 9, "nine skills: found {names:?}");
+    for name in &names {
+        let path = format!(".claude/skills/{name}/SKILL.md");
+        let text = std::fs::read_to_string(root.join(&path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let front = text.strip_prefix("---\n").and_then(|t| t.split_once("\n---\n")).unwrap_or_else(|| panic!("{path}: starts with a front matter between two `---` lines")).0;
+        let field = |key: &str| front.lines().find_map(|l| l.strip_prefix(key)).map(str::trim).unwrap_or("");
+        assert_eq!(field("name:"), name, "{path}: `name` is the folder's name");
+        let description = field("description:");
+        assert!(description.len() >= 40 && description.contains("Use "), "{path}: `description` says what the skill is for and when to use it (\"Use when ...\")");
+        assert!(text.lines().count() <= 200, "{path}: keep SKILL.md short; put long reference text in a file next to it");
+        assert!(claude.contains(&format!("`{name}`")), "CLAUDE.md does not list the skill `{name}`");
+    }
+}
+
+// ---- the parity matrix -------------------------------------------------------------------
+
+const STATUSES: [&str; 4] = ["done", "partial", "missing", "not planned: legacy"];
+
+/// One row of a table of docs/parity.md.
+struct ParityRow {
+    /// 1: CSS, 2: DOM and platform APIs, 3: library patterns.
+    part: usize,
+    line: usize,
+    feature: String,
+    equivalent: String,
+    status: String,
+    proof: String,
+}
+
+fn parity_rows(text: &str) -> Vec<ParityRow> {
+    let mut part = 0;
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        if let Some(title) = line.strip_prefix("## ") {
+            part = title.split('.').next().and_then(|d| d.parse().ok()).unwrap_or(0);
+        }
+        if part == 0 || !line.starts_with('|') {
+            continue;
+        }
+        let cells: Vec<&str> = line.trim().trim_matches('|').split('|').map(str::trim).collect();
+        assert_eq!(cells.len(), 4, "docs/parity.md:{}: a row has four cells: the web feature, the renderfi equivalent, the status, the proof", n + 1);
+        if cells[2] == "status" || cells[2].starts_with("--") {
+            continue;
+        }
+        out.push(ParityRow { part, line: n + 1, feature: cells[0].into(), equivalent: cells[1].into(), status: cells[2].into(), proof: cells[3].into() });
+    }
+    out
+}
+
+/// The CSS properties of the spec that a web page can use: the properties of
+/// `type node` in the CSS groups.
+fn spec_css_properties() -> Vec<String> {
+    let spec = std::fs::read_to_string(repo().join("spec/renderfi.rfspec")).unwrap();
+    let mut out = Vec::new();
+    let mut category = "";
+    for line in spec.lines().skip_while(|l| !l.starts_with("type node ")).skip(1).take_while(|l| *l != "end") {
+        let mut words = line.split_whitespace();
+        match (words.next(), words.next()) {
+            (Some("category"), Some(name)) => category = name,
+            (Some("prop"), Some(name)) if matches!(category, "Layout" | "Flex" | "Grid" | "Appearance" | "Text" | "Animation" | "Scrolling") || matches!(name, "cursor" | "pointer-events" | "user-select") => {
+                out.push(name.to_string());
+            }
+            _ => {}
+        }
+    }
+    assert!(out.len() > 150, "spec/renderfi.rfspec: found only {} CSS properties of `type node`: did the format change?", out.len());
+    out
+}
+
+/// docs/parity.md says what of the web platform renderfi has. This keeps it true:
+///
+/// - a row is `| web feature | renderfi equivalent | status | proof |`, and the
+///   status is one of `STATUSES`;
+/// - a `done` or `partial` row links to the guide and names a test or an
+///   example that exists (all paths and links are checked by
+///   `the_skills_follow_the_rules_of_the_guide`);
+/// - in part 1 (CSS) the feature cell is tried: a code span with `{` is a
+///   stylesheet and one with `: ` is a declaration. In a `done` row each must
+///   load without a problem; in a `missing` or `not planned: legacy` row each
+///   must give one. So a property that starts to work fails this test until
+///   its row says so, and the other way round;
+/// - every CSS property of the spec is named in part 1;
+/// - the summary table has the counts of the rows (`RF_GUIDE_SYNC=1` writes it).
+#[test]
+fn the_parity_matrix_is_true() {
+    let path = repo().join("docs/parity.md");
+    let text = std::fs::read_to_string(&path).expect("docs/parity.md");
+    let rows = parity_rows(&text);
+    assert!(rows.len() >= 100, "docs/parity.md has {} rows: did the tables change?", rows.len());
+    let mut counts = [[0usize; 4]; 4];
+    let mut named = std::collections::HashSet::new();
+    let mut wrong = Vec::new();
+    for row in &rows {
+        let at = format!("docs/parity.md:{}", row.line);
+        let status = STATUSES.iter().position(|s| *s == row.status).unwrap_or_else(|| panic!("{at}: the status `{}` is not one of {STATUSES:?}", row.status));
+        assert!((1..=3).contains(&row.part), "{at}: a table is in part 1, 2 or 3");
+        counts[row.part][status] += 1;
+        if status < 2 {
+            assert!(row.equivalent.contains("](guide/"), "{at}: a `{}` row links to the guide page of the equivalent", row.status);
+            assert!(code_spans(&row.proof).any(|s| repo_path(s).is_some()), "{at}: a `{}` row names a test or an example (a path in `backticks`)", row.status);
+        }
+        if row.part != 1 {
+            continue;
+        }
+        for span in code_spans(&row.feature) {
+            named.extend(span.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map(str::to_string));
+            let sheet = if span.contains('{') {
+                span.to_string()
+            } else if span.contains(": ") {
+                format!(".parity {{ {span} }}")
+            } else {
+                continue;
+            };
+            let problems = css_problems(&sheet, &mut HashMap::new());
+            match status {
+                0 if !problems.is_empty() => wrong.push(format!("{at}: the row is `done`, and `{span}` has problems: {}", problems.join("; "))),
+                2 | 3 if problems.is_empty() => wrong.push(format!("{at}: the row is `{}`, and `{span}` loads without a problem: is it supported now?", row.status)),
+                _ => {}
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "docs/parity.md does not match the code:\n{}", wrong.join("\n"));
+    let missing: Vec<String> = spec_css_properties().into_iter().filter(|p| !named.contains(p)).collect();
+    assert!(missing.is_empty(), "docs/parity.md, part 1 does not name these CSS properties of spec/renderfi.rfspec: {missing:?}");
+
+    // the summary
+    const BEGIN: &str = "<!-- the summary is made from the tables; RF_GUIDE_SYNC=1 cargo test -p renderfi --test guide writes it new -->\n";
+    const END: &str = "<!-- end of the summary -->";
+    let mut want = String::from("\n| part | done | partial | missing | not planned: legacy |\n|---|---|---|---|---|\n");
+    for (part, name) in [(1, "1. CSS"), (2, "2. DOM and platform APIs"), (3, "3. Library patterns")] {
+        let c = counts[part];
+        want.push_str(&format!("| {name} | {} | {} | {} | {} |\n", c[0], c[1], c[2], c[3]));
+    }
+    want.push('\n');
+    let (start, end) = (text.find(BEGIN).expect("the summary's begin mark") + BEGIN.len(), text.find(END).expect("the summary's end mark"));
+    if text[start..end] != want {
+        assert!(sync_mode(), "docs/parity.md: the summary does not match the tables. Run with RF_GUIDE_SYNC=1.\nwant:{want}");
+        std::fs::write(&path, format!("{}{}{}", &text[..start], want, &text[end..])).unwrap();
+    }
 }

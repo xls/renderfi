@@ -278,6 +278,7 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 - **Modern CSS carries over**: nesting (`&`), `@font-face` (TTF, OTF and WOFF; not WOFF2), variable fonts, `@media (prefers-color-scheme: dark)` (the app can choose with `ui.set_preferred_color_scheme`), `@container`, `@layer`, `@scope`, grid areas and `repeat(auto-fill, ...)`, `conic-gradient`, `line-clamp`, `text-align: justify`, `::placeholder`, `::selection`, `:lang()`, `:dir()`. The warnings say what is left out.
 
 The full list of CSS that is and is not supported is in [css.md](css.md).
+The parity matrix [../parity.md](../parity.md) lists CSS, browser APIs and common React libraries with their state in renderfi; a test keeps it true.
 
 ## Script sections and JavaScript
 
