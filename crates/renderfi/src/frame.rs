@@ -6187,7 +6187,14 @@ impl FrameState {
                     && nl.id == id
                 {
                     self.kept.touch(id);
+                    let size = nl.style.layout.size;
                     self.animator.resolve(id, (l.rect.width, l.rect.height), Arc::make_mut(&mut nl.style), inputs.now);
+                    // the size the slide has now is a new layout style: also
+                    // for a node that was not styled again in this update
+                    if nl.style.layout.size != size {
+                        relaid.push(id);
+                        new_style.push(true);
+                    }
                 }
             }
         }

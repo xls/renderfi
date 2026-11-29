@@ -1196,3 +1196,30 @@ fn a_node_without_a_place_does_not_glide() {
         Step::Update,
     ]);
 }
+
+/// The size of a slide to `auto` measured in an update is a new layout
+/// style for the node, also when the node was not styled again: a grid
+/// around it sizes its tracks with it. (Random test with `RF_CASES=3000`,
+/// case 2797.)
+#[test]
+fn a_measured_slide_is_laid_out_again() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 2, kind: "tagged", class: "var", word: FAMILY, made: n(2) }),
+        Step::Op(Op::Toggle(n(2), "g3")),
+        Step::Op(Op::Toggle(n(2), "cbox")),
+        Step::Op(Op::Toggle(n(1), "a-grow")),
+        Step::Op(Op::Toggle(n(1), "g3")),
+        Step::Op(Op::Toggle(n(2), "t-size")),
+        Step::Time(6.434),
+        Step::Update,
+        Step::Op(Op::Style(n(2), "width: inherit".into())),
+        Step::Update,
+        Step::Time(6.541999999999999),
+        Step::Op(Op::Toggle(n(1), "lr")),
+        Step::Op(Op::Toggle(n(2), "smooth")),
+        Step::Op(Op::Toggle(n(1), "t-all")),
+        Step::Update,
+        Step::Op(Op::Toggle(n(1), "a-tint")),
+        Step::Update,
+    ]);
+}
