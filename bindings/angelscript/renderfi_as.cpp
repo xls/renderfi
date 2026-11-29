@@ -587,6 +587,58 @@ struct M_RfScrollToInfo {
     m.behavior = c.behavior;
 }
 
+// How rfScrollToIndex shows a row of a virtual repeat.
+struct M_RfScrollToIndexInfo {
+    RfScrollAlign align{};
+    RfScrollBehavior behavior{};
+    bool focus{};
+};
+[[maybe_unused]] inline void toC(const M_RfScrollToIndexInfo& m, RfScrollToIndexInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO;
+    c.pNext = nullptr;
+    c.align = m.align;
+    c.behavior = m.behavior;
+    c.focus = (RfBool32)((m.focus) ? 1 : 0);
+}
+[[maybe_unused]] inline void fromC(const RfScrollToIndexInfo& c, M_RfScrollToIndexInfo& m) {
+    m.align = c.align;
+    m.behavior = c.behavior;
+    m.focus = (c.focus) != 0;
+}
+
+// What a virtual repeat shows after the last rfUpdate.
+struct M_RfVirtualRange {
+    uint32_t count{};
+    uint32_t first{};
+    uint32_t last{};
+    uint32_t builtFirst{};
+    uint32_t builtLast{};
+    float offset{};
+    float totalSize{};
+};
+[[maybe_unused]] inline void toC(const M_RfVirtualRange& m, RfVirtualRange& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE;
+    c.pNext = nullptr;
+    c.count = (uint32_t)(m.count);
+    c.first = (uint32_t)(m.first);
+    c.last = (uint32_t)(m.last);
+    c.builtFirst = (uint32_t)(m.builtFirst);
+    c.builtLast = (uint32_t)(m.builtLast);
+    c.offset = (float)(m.offset);
+    c.totalSize = (float)(m.totalSize);
+}
+[[maybe_unused]] inline void fromC(const RfVirtualRange& c, M_RfVirtualRange& m) {
+    m.count = (uint32_t)(c.count);
+    m.first = (uint32_t)(c.first);
+    m.last = (uint32_t)(c.last);
+    m.builtFirst = (uint32_t)(c.builtFirst);
+    m.builtLast = (uint32_t)(c.builtLast);
+    m.offset = (float)(c.offset);
+    m.totalSize = (float)(c.totalSize);
+}
+
 // Something the user did that the app may act on (see the on-* properties).
 struct M_RfAction {
     RfActionEvent event{};
@@ -5283,6 +5335,28 @@ void g_rfScrollTo(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfScrollTo", r); return; }
 }
 
+void g_rfScrollToIndex(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
+    RfScrollToIndexInfo c2{};
+    toC(*static_cast<const M_RfScrollToIndexInfo*>(gen->GetArgAddress(2)), c2, s);
+    RfResult r = rfScrollToIndex(self, v0, v1, &c2);
+    if (r < 0) { fail("rfScrollToIndex", r); return; }
+}
+
+void g_rfGetVirtualRange(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfVirtualRange o2{};
+    o2.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE;
+    RfResult r = rfGetVirtualRange(self, v0, &o2);
+    if (r < 0) { fail("rfGetVirtualRange", r); return; }
+    fromC(o2, *static_cast<M_RfVirtualRange*>(gen->GetArgAddress(1)));
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfScrollIntoView(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
@@ -7692,6 +7766,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_OBSERVER_ENTRY", 84},
         {"StructureType", "RF_STRUCTURE_TYPE_FORMAT_INFO", 85},
         {"StructureType", "RF_STRUCTURE_TYPE_LOCALE_INFO", 86},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", 87},
+        {"StructureType", "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", 88},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -7779,6 +7855,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ActionEvent", "RF_ACTION_NAVIGATE", 37},
         {"ActionEvent", "RF_ACTION_RESIZE", 38},
         {"ActionEvent", "RF_ACTION_INTERSECT", 39},
+        {"ActionEvent", "RF_ACTION_END_REACHED", 40},
+        {"ActionEvent", "RF_ACTION_START_REACHED", 41},
+        {"ActionEvent", "RF_ACTION_RANGE", 42},
         {"MotionKind", "RF_MOTION_KIND_SET", 0},
         {"MotionKind", "RF_MOTION_KIND_SPRING", 1},
         {"MotionKind", "RF_MOTION_KIND_DECAY", 2},
@@ -8295,6 +8374,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Size", (int)sizeof(M_RfSize), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfSize>()},
         {"InputEvent", (int)sizeof(M_RfInputEvent), asOBJ_VALUE | asGetTypeTraits<M_RfInputEvent>()},
         {"ScrollToInfo", (int)sizeof(M_RfScrollToInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScrollToInfo>()},
+        {"ScrollToIndexInfo", (int)sizeof(M_RfScrollToIndexInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScrollToIndexInfo>()},
+        {"VirtualRange", (int)sizeof(M_RfVirtualRange), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfVirtualRange>()},
         {"Action", (int)sizeof(M_RfAction), asOBJ_VALUE | asGetTypeTraits<M_RfAction>()},
         {"MotionInfo", (int)sizeof(M_RfMotionInfo), asOBJ_VALUE | asGetTypeTraits<M_RfMotionInfo>()},
         {"Field", (int)sizeof(M_RfField), asOBJ_VALUE | asGetTypeTraits<M_RfField>()},
@@ -8440,6 +8521,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InputEvent", asBEHAVE_CONSTRUCT, "void f(const InputEvent &in other)", valueCopy<M_RfInputEvent>},
         {"InputEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfInputEvent>},
         {"ScrollToInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScrollToInfo>},
+        {"ScrollToIndexInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScrollToIndexInfo>},
+        {"VirtualRange", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfVirtualRange>},
         {"Action", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfAction>},
         {"Action", asBEHAVE_CONSTRUCT, "void f(const Action &in other)", valueCopy<M_RfAction>},
         {"Action", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfAction>},
@@ -8753,6 +8836,16 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScrollToInfo", "bool setX", asOFFSET(M_RfScrollToInfo, setX)},
         {"ScrollToInfo", "bool setY", asOFFSET(M_RfScrollToInfo, setY)},
         {"ScrollToInfo", "ScrollBehavior behavior", asOFFSET(M_RfScrollToInfo, behavior)},
+        {"ScrollToIndexInfo", "ScrollAlign align", asOFFSET(M_RfScrollToIndexInfo, align)},
+        {"ScrollToIndexInfo", "ScrollBehavior behavior", asOFFSET(M_RfScrollToIndexInfo, behavior)},
+        {"ScrollToIndexInfo", "bool focus", asOFFSET(M_RfScrollToIndexInfo, focus)},
+        {"VirtualRange", "uint count", asOFFSET(M_RfVirtualRange, count)},
+        {"VirtualRange", "uint first", asOFFSET(M_RfVirtualRange, first)},
+        {"VirtualRange", "uint last", asOFFSET(M_RfVirtualRange, last)},
+        {"VirtualRange", "uint builtFirst", asOFFSET(M_RfVirtualRange, builtFirst)},
+        {"VirtualRange", "uint builtLast", asOFFSET(M_RfVirtualRange, builtLast)},
+        {"VirtualRange", "float offset", asOFFSET(M_RfVirtualRange, offset)},
+        {"VirtualRange", "float totalSize", asOFFSET(M_RfVirtualRange, totalSize)},
         {"Action", "ActionEvent event", asOFFSET(M_RfAction, event)},
         {"Action", "string name", asOFFSET(M_RfAction, name)},
         {"Action", "Node node", asOFFSET(M_RfAction, node)},
@@ -9567,6 +9660,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void setPropertySchema(const string &in name, const array<PropertyField>@+ fields)", g_rfSetPropertySchema, 0},
         {"Context", "void input(const InputEvent &in event)", g_rfInput, 0},
         {"Context", "void scrollTo(Node node, const ScrollToInfo &in info)", g_rfScrollTo, 0},
+        {"Context", "void scrollToIndex(Node node, uint index, const ScrollToIndexInfo &in info)", g_rfScrollToIndex, 0},
+        {"Context", "bool getVirtualRange(Node node, VirtualRange &out range)", g_rfGetVirtualRange, 0},
         {"Context", "void scrollIntoView(Node node, ScrollAlign block, ScrollAlign inlineAlign, ScrollBehavior behavior)", g_rfScrollIntoView, 0},
         {"Context", "void finishTransitions(Node node)", g_rfFinishTransitions, 0},
         {"Context", "void setMotion(const MotionInfo &in info)", g_rfSetMotion, 0},
@@ -9861,6 +9956,20 @@ int setArg(asIScriptContext* context, asUINT arg, const RfScrollToInfo & value, 
     M_RfScrollToInfo* m = new M_RfScrollToInfo();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfScrollToInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfScrollToIndexInfo & value, Holder& holder) {
+    M_RfScrollToIndexInfo* m = new M_RfScrollToIndexInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScrollToIndexInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfVirtualRange & value, Holder& holder) {
+    M_RfVirtualRange* m = new M_RfVirtualRange();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfVirtualRange*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -10751,6 +10860,7 @@ const DocEntry kDocs[] = {
     {"Context::getSignal", "Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes."},
     {"Context::getText", "The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call."},
     {"Context::getTextContent", "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call."},
+    {"Context::getVirtualRange", "The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet."},
     {"Context::hitTest", "The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing."},
     {"Context::input", "Feed an input event. Actions it triggers are read with rfNextAction."},
     {"Context::insertChild", "Move `child` to position `index` among `parent`'s children (a large index appends)."},
@@ -10794,6 +10904,7 @@ const DocEntry kDocs[] = {
     {"Context::resizeTarget", "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target."},
     {"Context::scrollIntoView", "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust."},
     {"Context::scrollTo", "Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container."},
+    {"Context::scrollToIndex", "Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row."},
     {"Context::setAssetBundle", "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken."},
     {"Context::setAssetBundleSigned", "Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken."},
     {"Context::setAssetDirectory", "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle."},
@@ -11208,6 +11319,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_DROP_ENTER", "on-drop: a drag from another app or window moved onto the node"},
     {"RF_ACTION_DROP_LEAVE", "on-drop: the drag moved off the node, left the window or was dropped elsewhere"},
     {"RF_ACTION_EMIT", "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"},
+    {"RF_ACTION_END_REACHED", "on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)"},
     {"RF_ACTION_ENTER", "on-hover: the pointer entered the node"},
     {"RF_ACTION_ERROR", "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"},
     {"RF_ACTION_INTERSECT", "on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)"},
@@ -11226,11 +11338,13 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_PINCH_END", "on-pinch: the pinch ended; payload the last scale"},
     {"RF_ACTION_PINCH_START", "on-pinch: a pinch started; payload the scale (1)"},
     {"RF_ACTION_PRESS", "on-press"},
+    {"RF_ACTION_RANGE", "on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)"},
     {"RF_ACTION_RELEASE", "on-release"},
     {"RF_ACTION_RESIZE", "on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)"},
     {"RF_ACTION_ROTATE", "on-rotate: payload the angle since the start, in degrees"},
     {"RF_ACTION_ROTATE_END", "on-rotate: the turn ended; payload the last angle"},
     {"RF_ACTION_ROTATE_START", "on-rotate: a two finger turn started; payload the angle (0)"},
+    {"RF_ACTION_START_REACHED", "on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)"},
     {"RF_ACTION_SUBMIT", "on-submit (Enter in an input, Ctrl+Enter in a textarea)"},
     {"RF_ACTION_SWIPE", "on-swipe: a fast pan was let go; payload left, right, up or down"},
     {"RF_ACTION_TAP", "on-tap: a press was let go without moving"},
@@ -11751,6 +11865,9 @@ const DocEntry kDocs[] = {
     {"ScriptTiming", "When a script section runs, in the words of the web."},
     {"ScrollAlign", "Where rfScrollIntoView puts a node in the view of a scroll container."},
     {"ScrollBehavior", "How rfScrollTo and rfScrollIntoView move the view."},
+    {"ScrollToIndexInfo", "How rfScrollToIndex shows a row of a virtual repeat."},
+    {"ScrollToIndexInfo::align", "Where the row goes in the view. NEAREST: move as little as possible."},
+    {"ScrollToIndexInfo::focus", "1: give the focus to the first node of the row that can take it, once the row is built."},
     {"ScrollToInfo", "Where rfScrollTo scrolls a scroll container."},
     {"ScrollToInfo::x", "The new horizontal offset in logical pixels, used when setX is true."},
     {"ScrollToInfo::y", "The new vertical offset, used when setY is true."},
@@ -11916,6 +12033,14 @@ const DocEntry kDocs[] = {
     {"Value::type", "Which fields are meaningful."},
     {"Value::unit", "RF_VALUE_TYPE_LENGTH only."},
     {"ValueType", "Kind of an RfValue."},
+    {"VirtualRange", "What a virtual repeat shows after the last rfUpdate."},
+    {"VirtualRange::builtFirst", "The first row that has nodes (the view and the overscan)."},
+    {"VirtualRange::builtLast", "One past the last row that has nodes."},
+    {"VirtualRange::count", "All rows of the list."},
+    {"VirtualRange::first", "The first row in view."},
+    {"VirtualRange::last", "One past the last row in view."},
+    {"VirtualRange::offset", "How far the view is scrolled into the list, in logical pixels along its axis."},
+    {"VirtualRange::totalSize", "The length of all rows: measured rows with their size, the others with the estimate."},
     {"Watch", "A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch. [own: caller, destroy: rfDestroyWatch]"},
     {"Watch::isNull", "True for the null handle (0)."},
     {"WatchFn", "A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values."},

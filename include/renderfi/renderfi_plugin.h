@@ -163,6 +163,8 @@ typedef struct RfPluginApi {
     PFN_rfSetPropertySchema rfSetPropertySchema;
     PFN_rfInput rfInput;
     PFN_rfScrollTo rfScrollTo;
+    PFN_rfScrollToIndex rfScrollToIndex;
+    PFN_rfGetVirtualRange rfGetVirtualRange;
     PFN_rfScrollIntoView rfScrollIntoView;
     PFN_rfFinishTransitions rfFinishTransitions;
     PFN_rfSetMotion rfSetMotion;
@@ -525,6 +527,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfSetPropertySchema = (PFN_rfSetPropertySchema)pContext->getProcAddress("rfSetPropertySchema", 19);
     rf_plugin_api.rfInput = (PFN_rfInput)pContext->getProcAddress("rfInput", 7);
     rf_plugin_api.rfScrollTo = (PFN_rfScrollTo)pContext->getProcAddress("rfScrollTo", 10);
+    rf_plugin_api.rfScrollToIndex = (PFN_rfScrollToIndex)pContext->getProcAddress("rfScrollToIndex", 15);
+    rf_plugin_api.rfGetVirtualRange = (PFN_rfGetVirtualRange)pContext->getProcAddress("rfGetVirtualRange", 17);
     rf_plugin_api.rfScrollIntoView = (PFN_rfScrollIntoView)pContext->getProcAddress("rfScrollIntoView", 16);
     rf_plugin_api.rfFinishTransitions = (PFN_rfFinishTransitions)pContext->getProcAddress("rfFinishTransitions", 19);
     rf_plugin_api.rfSetMotion = (PFN_rfSetMotion)pContext->getProcAddress("rfSetMotion", 11);
@@ -879,6 +883,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfSetPropertySchema rf_plugin_api.rfSetPropertySchema
 #define rfInput rf_plugin_api.rfInput
 #define rfScrollTo rf_plugin_api.rfScrollTo
+#define rfScrollToIndex rf_plugin_api.rfScrollToIndex
+#define rfGetVirtualRange rf_plugin_api.rfGetVirtualRange
 #define rfScrollIntoView rf_plugin_api.rfScrollIntoView
 #define rfFinishTransitions rf_plugin_api.rfFinishTransitions
 #define rfSetMotion rf_plugin_api.rfSetMotion

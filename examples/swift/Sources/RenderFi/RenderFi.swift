@@ -138,6 +138,8 @@ public enum StructureType: Int32 {
     case observerEntry = 84
     case formatInfo = 85
     case localeInfo = 86
+    case scrollToIndexInfo = 87
+    case virtualRange = 88
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -346,6 +348,12 @@ public enum ActionEvent: Int32 {
     case resize = 38
     /// on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)
     case intersect = 39
+    /// on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)
+    case endReached = 40
+    /// on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)
+    case startReached = 41
+    /// on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)
+    case range = 42
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1962,6 +1970,23 @@ public struct ScrollToInfo {
     }
 }
 
+/// How rfScrollToIndex shows a row of a virtual repeat. (the Swift form of RfScrollToIndexInfo: sType is set by the functions that take it)
+public struct ScrollToIndexInfo {
+    public var pNext: UnsafeRawPointer?
+    /// Where the row goes in the view. NEAREST: move as little as possible.
+    public var align: ScrollAlign
+    public var behavior: ScrollBehavior
+    /// 1: give the focus to the first node of the row that can take it, once the row is built.
+    public var focus: Bool
+
+    public init(pNext: UnsafeRawPointer? = nil, align: ScrollAlign = .nearest, behavior: ScrollBehavior = .auto, focus: Bool = false) {
+        self.pNext = pNext
+        self.align = align
+        self.behavior = behavior
+        self.focus = focus
+    }
+}
+
 /// How to draw or measure text in a native widget. Start from the RfWidgetState values. (the Swift form of RfTextStyle: sType is set by the functions that take it)
 public struct TextStyle {
     public var pNext: UnsafeRawPointer?
@@ -2892,6 +2917,27 @@ public final class Context {
         pInfo_.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO
         let res__ = try check(rfScrollTo(handle, node.handle, &pInfo_), "rfScrollTo")
         return res__
+    }
+
+    /// Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.
+    @discardableResult public func scrollToIndex(_ node: Node, _ index: UInt32, _ pInfo: ScrollToIndexInfo) throws -> Int32 {
+        var pInfo_ = RfScrollToIndexInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.align = pInfo.align.c
+        pInfo_.behavior = pInfo.behavior.c
+        pInfo_.focus = pInfo.focus ? 1 : 0
+        pInfo_.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO
+        let res__ = try check(rfScrollToIndex(handle, node.handle, index, &pInfo_), "rfScrollToIndex")
+        return res__
+    }
+
+    /// The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.
+    public func getVirtualRange(_ node: Node) throws -> RfVirtualRange? {
+        var pRange_ = RfVirtualRange()
+        pRange_.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE
+        let res__ = try check(rfGetVirtualRange(handle, node.handle, &pRange_), "rfGetVirtualRange")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pRange_
     }
 
     /// Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.

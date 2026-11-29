@@ -499,6 +499,10 @@ impl Tree {
                     if i.level > 0 {
                         attrs.push((Value::str("level"), Value::str(i.level.to_string())));
                     }
+                    if i.set_size > 0 && i.pos_in_set > 0 {
+                        attrs.push((Value::str("setsize"), Value::str(i.set_size.to_string())));
+                        attrs.push((Value::str("posinset"), Value::str(i.pos_in_set.to_string())));
+                    }
                     // a live region and what is inside it (Orca reads changes there)
                     let region = if i.live().is_some() { Some(*i) } else { f.snap.as_ref().and_then(|s| s.ancestor(i.id, |a| a.live().is_some())) };
                     if let Some(live) = region.and_then(Item::live) {

@@ -86,6 +86,8 @@ int setArg(asIScriptContext* context, asUINT arg, const RfRect& value, Holder& h
 int setArg(asIScriptContext* context, asUINT arg, const RfSize& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfInputEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfScrollToInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfScrollToIndexInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfVirtualRange& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfAction& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfMotionInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfField& value, Holder& holder);

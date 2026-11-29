@@ -29,17 +29,25 @@ pub(crate) struct Template {
     pub sandbox: Option<NodeId>,
 }
 
-struct Repeat {
-    node: NodeId,
-    template: Arc<Template>,
-    /// row key -> the nodes built for that row
-    rows: HashMap<String, Vec<NodeId>>,
-    /// Virtual lists: the row range [first, last) that is built.
-    window: Option<(usize, usize)>,
+pub(crate) struct Repeat {
+    pub node: NodeId,
+    pub template: Arc<Template>,
+    /// row key -> the nodes built for that row (in the tree)
+    pub rows: HashMap<String, Vec<NodeId>>,
+    /// A virtual list: its window, measures and kept rows (virtual_list.rs).
+    pub virt: Option<Box<crate::virtual_list::Virt>>,
 }
 
-/// Extra rows built above and below the view, so small scrolls need no work.
-const OVERSCAN: usize = 4;
+/// One change of a list, as `splice_list` and `move_list_row` made it.
+#[derive(Clone, Debug)]
+pub(crate) enum ListChange {
+    /// At `index`, `removed` rows were taken out (`gone`: the keys that
+    /// left the list; a key taken out and put back is a move) and `added`
+    /// put in.
+    Splice { index: usize, removed: usize, gone: Vec<String>, added: Vec<String> },
+    /// A row moved (`to` counts after it was taken out).
+    Move { from: usize, to: usize, key: String },
+}
 
 /// One row of a data list: a key (unique in the list) and its fields.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,7 +69,7 @@ impl Row {
 #[derive(Default)]
 pub(crate) struct DataStore {
     /// list path -> repeats showing it
-    repeats: HashMap<String, Vec<Repeat>>,
+    pub(crate) repeats: HashMap<String, Vec<Repeat>>,
     /// While building a row: what `item` stands for.
     scope: Option<String>,
     /// Node types whose markup children are kept as a template
@@ -74,6 +82,10 @@ pub(crate) struct DataStore {
     /// A `<show>` of markup whose attributes are being set: it gets its
     /// template when they are done.
     pub(crate) show_in_work: Option<NodeId>,
+    /// Some repeat was virtual once: `sync_virtual` has work.
+    pub(crate) has_virtual: bool,
+    /// Updates in a row that `sync_virtual` asked for (a limit against loops).
+    pub(crate) virtual_passes: u8,
 }
 
 /// A `<show>` of markup: its children are built while `when` is true.
@@ -196,9 +208,10 @@ impl Ui {
         if removed.is_empty() && added.is_empty() {
             return;
         }
+        let count = removed.len();
         let gone: Vec<String> = removed.into_iter().filter(|k| !added.contains(k)).collect();
         self.drop_rows(path, list, &gone.iter().collect::<Vec<_>>());
-        self.signals.list_changed(list, Some((index, gone, added)));
+        self.signals.list_changed(list, Some(ListChange::Splice { index, removed: count, gone, added }));
     }
 
     /// Move a row of a list from `from` to `to` (`to` counts after the
@@ -214,7 +227,7 @@ impl Ui {
         let to = to.min(keys.len());
         keys.insert(to, k.clone());
         if from != to {
-            self.signals.list_changed(list, Some((to, Vec::new(), vec![k])));
+            self.signals.list_changed(list, Some(ListChange::Move { from, to, key: k }));
         }
     }
 
@@ -242,20 +255,38 @@ impl Ui {
         }
     }
 
-    /// Follow a splice in every repeat of a list: destroy the nodes of
-    /// `gone` rows, and build (or move) the rows `added` at `index`.
-    pub(crate) fn splice_repeats(&mut self, path: &str, index: usize, gone: &[&String], added: &[String]) {
+    /// Follow the changes of a list (splices and moves, in order) in every
+    /// repeat of it. A plain repeat follows one change by itself: it
+    /// destroys the nodes of `gone` rows and builds (or moves) the rows put
+    /// in; more changes sync it as a whole. A virtual repeat follows them
+    /// all in its measures and builds only its window.
+    pub(crate) fn follow_list_changes(&mut self, path: &str, changes: &[ListChange]) {
         let Some(mut repeats) = self.data.repeats.remove(path) else { return };
-        repeats.retain(|r| self.ctx.node(r.node).is_some());
-        let mut windowed = false;
+        self.drop_dead_repeats(&mut repeats);
+        let mut whole = false;
         for r in &mut repeats {
-            if r.window.is_some() {
-                windowed = true; // a virtual list rebuilds its window below
+            if let Some(cfg) = self.virt_config(r.node) {
+                self.data.has_virtual = true;
+                if r.virt.is_none() {
+                    self.unvirtual(r);
+                }
+                self.virt_follow(path, r, cfg, Some(changes));
                 continue;
             }
+            if r.virt.is_some() {
+                self.unvirtual(r);
+            }
+            let (index, gone, added): (usize, &[String], &[String]) = match changes {
+                [ListChange::Splice { index, gone, added, .. }] => (*index, gone, added),
+                [ListChange::Move { to, key, .. }] => (*to, &[], std::slice::from_ref(key)),
+                _ => {
+                    whole = true;
+                    continue;
+                }
+            };
             for k in gone {
                 // (with its exit motion, see `Ui::remove`)
-                for n in r.rows.remove(*k).unwrap_or_default() {
+                for n in r.rows.remove(k).unwrap_or_default() {
                     let _ = self.remove(n);
                 }
             }
@@ -295,10 +326,47 @@ impl Ui {
                 }
             }
         }
-        self.data.repeats.insert(path.to_string(), repeats);
-        if windowed {
+        self.put_repeats(path, repeats);
+        if whole {
             self.sync_repeats(path);
         }
+    }
+
+    /// Forget the repeats whose node is gone, with the rows a virtual one
+    /// kept out of the tree.
+    pub(crate) fn drop_dead_repeats(&mut self, repeats: &mut Vec<Repeat>) {
+        let mut i = 0;
+        while i < repeats.len() {
+            if self.ctx.node(repeats[i].node).is_some() {
+                i += 1;
+                continue;
+            }
+            let mut r = repeats.swap_remove(i);
+            self.unvirtual(&mut r);
+        }
+    }
+
+    /// A repeat stops being virtual (or goes): the rows it kept out of the
+    /// tree are destroyed, and so are its rows, which a plain repeat builds
+    /// again in the flow.
+    fn unvirtual(&mut self, r: &mut Repeat) {
+        let Some(v) = r.virt.take() else { return };
+        for n in v.into_kept() {
+            let _ = self.ctx.destroy(n);
+        }
+        for (_, nodes) in r.rows.drain() {
+            for n in nodes {
+                let _ = self.ctx.destroy(n);
+            }
+        }
+    }
+
+    /// Put the repeats of `path` back (with any that were added meanwhile).
+    pub(crate) fn put_repeats(&mut self, path: &str, mut repeats: Vec<Repeat>) {
+        if let Some(added) = self.data.repeats.remove(path) {
+            repeats.extend(added);
+        }
+        self.data.repeats.insert(path.to_string(), repeats);
     }
 
     /// Row keys of a list, in order.
@@ -307,7 +375,7 @@ impl Ui {
     }
 
     pub(crate) fn add_repeat(&mut self, node: NodeId, path: &str, template: Arc<Template>) {
-        self.data.repeats.entry(path.to_string()).or_default().push(Repeat { node, template, rows: HashMap::new(), window: None });
+        self.data.repeats.entry(path.to_string()).or_default().push(Repeat { node, template, rows: HashMap::new(), virt: None });
         self.sync_repeats(path);
     }
 
@@ -430,33 +498,28 @@ impl Ui {
 
     pub(crate) fn sync_repeats(&mut self, path: &str) {
         let Some(mut repeats) = self.data.repeats.remove(path) else { return };
-        let count = self.list_keys(path).len();
-        repeats.retain(|r| self.ctx.node(r.node).is_some());
+        self.drop_dead_repeats(&mut repeats);
         for r in &mut repeats {
-            let row_height = match self.ctx.get(r.node, atoms::ROW_HEIGHT) {
-                Ok(v) => v.as_f32().unwrap_or(0.0),
-                Err(_) => 0.0,
-            };
-            // a virtual list builds only its window; it is as tall as all rows
-            let (first, last) = match (row_height > 0.0, r.window) {
-                (true, Some((a, b))) => (a.min(count), b.min(count)),
-                (true, None) => (0, count.min(64)),
-                (false, _) => (0, count),
-            };
-            // only the window's keys (all of them for normal lists)
-            let keys: Vec<String> = self.list_keys(path)[first..last].to_vec();
-            if row_height > 0.0 {
-                let _ = self.ctx.set(r.node, atoms::HEIGHT, count as f32 * row_height);
-                let _ = self.ctx.set(r.node, atoms::FLEX_SHRINK, 0.0);
-                r.window = Some((first, last));
+            if let Some(cfg) = self.virt_config(r.node) {
+                // a virtual list builds only its window (virtual_list.rs)
+                self.data.has_virtual = true;
+                if r.virt.is_none() {
+                    self.unvirtual(r);
+                }
+                self.virt_follow(path, r, cfg, None);
+                continue;
             }
-            // remove rows that are gone (or outside the window)
+            if r.virt.is_some() {
+                self.unvirtual(r);
+            }
+            let keys: Vec<String> = self.list_keys(path).to_vec();
+            // remove rows that are gone
             let wanted: HashSet<&String> = keys.iter().collect();
             let gone: Vec<String> = r.rows.keys().filter(|k| !wanted.contains(k)).cloned().collect();
             for k in gone {
-                // (with its exit motion, see `Ui::remove`; not the rows a virtual list leaves out)
+                // (with its exit motion, see `Ui::remove`)
                 for n in r.rows.remove(&k).unwrap_or_default() {
-                    let _ = if row_height > 0.0 { self.ctx.destroy(n) } else { self.remove(n) };
+                    let _ = self.remove(n);
                 }
             }
             // build new rows
@@ -470,19 +533,6 @@ impl Ui {
                     r.rows.insert(k.clone(), nodes);
                 }
             }
-            if row_height > 0.0 {
-                // rows sit at their index, whatever is built above them
-                for (i, k) in keys.iter().enumerate() {
-                    let top = (first + i) as f32 * row_height;
-                    for &n in &r.rows[k] {
-                        let _ = self.ctx.set(n, atoms::POSITION, "absolute");
-                        let _ = self.ctx.set(n, atoms::TOP, top);
-                        let _ = self.ctx.set(n, atoms::LEFT, 0.0);
-                        let _ = self.ctx.set(n, atoms::RIGHT, 0.0);
-                        let _ = self.ctx.set(n, atoms::HEIGHT, row_height);
-                    }
-                }
-            }
             // order children by key order (append moves a node to the end)
             let want: Vec<NodeId> = keys.iter().flat_map(|k| r.rows[k].iter().copied()).collect();
             let have = self.ctx.node(r.node).map(|n| n.children.clone()).unwrap_or_default();
@@ -494,53 +544,7 @@ impl Ui {
                 }
             }
         }
-        self.data.repeats.insert(path.to_string(), repeats);
-    }
-
-    /// After layout: move each virtual list's window to what its scroll
-    /// container shows. Returns true if rows were built or removed.
-    pub(crate) fn sync_virtual(&mut self) -> bool {
-        let mut changed_paths = Vec::new();
-        for (path, repeats) in &mut self.data.repeats {
-            for r in repeats.iter_mut() {
-                let Some((first, last)) = r.window else { continue };
-                let row_height = self.ctx.get(r.node, atoms::ROW_HEIGHT).ok().and_then(|v| v.as_f32()).unwrap_or(0.0);
-                let Some(rl) = self.frame.layout(r.node) else { continue };
-                if row_height <= 0.0 {
-                    continue;
-                }
-                // nearest scroll container above the list
-                let mut cur = self.ctx.node(r.node).and_then(|n| n.parent);
-                let mut view = None;
-                while let Some(c) = cur {
-                    if let Some(l) = self.frame.layout(c)
-                        && l.style.layout.overflow == rf_layout::Overflow::Scroll
-                    {
-                        // (past an edge while a rubber band is pulled)
-                        let sy = self.input.scroll.get(&c).map_or(0.0, |s| s.1.max(0.0));
-                        view = Some((l.rect.y + sy, l.rect.height));
-                        break;
-                    }
-                    cur = self.ctx.node(c).and_then(|n| n.parent);
-                }
-                // no scroll container: the window is the whole viewport height
-                let (view_top, view_h) = view.unwrap_or((0.0, self.viewport.1));
-                let top = (view_top - rl.rect.y).max(0.0);
-                let count = self.signals.list(path).map_or(0, |l| l.keys.len());
-                let a = ((top / row_height) as usize).saturating_sub(OVERSCAN).min(count);
-                let b = (((top + view_h) / row_height).ceil() as usize + OVERSCAN).min(count);
-                if (a, b) != (first, last) {
-                    r.window = Some((a, b));
-                    changed_paths.push(path.clone());
-                }
-            }
-        }
-        changed_paths.sort();
-        changed_paths.dedup();
-        for p in &changed_paths {
-            self.sync_repeats(p);
-        }
-        !changed_paths.is_empty()
+        self.put_repeats(path, repeats);
     }
 
 }

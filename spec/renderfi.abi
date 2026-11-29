@@ -121,6 +121,8 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_OBSERVER_ENTRY 84
   RF_STRUCTURE_TYPE_FORMAT_INFO 85
   RF_STRUCTURE_TYPE_LOCALE_INFO 86
+  RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO 87
+  RF_STRUCTURE_TYPE_VIRTUAL_RANGE 88
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -218,6 +220,9 @@ enum RfActionEvent
   RF_ACTION_NAVIGATE 37
   RF_ACTION_RESIZE 38
   RF_ACTION_INTERSECT 39
+  RF_ACTION_END_REACHED 40
+  RF_ACTION_START_REACHED 41
+  RF_ACTION_RANGE 42
 enum RfMotionKind
   RF_MOTION_KIND_SET 0
   RF_MOTION_KIND_SPRING 1
@@ -359,6 +364,22 @@ struct RfScrollToInfo size=40 align=8
   setX offset=24 size=4
   setY offset=28 size=4
   behavior offset=32 size=4
+struct RfScrollToIndexInfo size=32 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  align offset=16 size=4
+  behavior offset=20 size=4
+  focus offset=24 size=4
+struct RfVirtualRange size=48 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  count offset=16 size=4
+  first offset=20 size=4
+  last offset=24 size=4
+  builtFirst offset=28 size=4
+  builtLast offset=32 size=4
+  offset offset=36 size=4
+  totalSize offset=40 size=4
 struct RfAction size=176 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -918,6 +939,8 @@ fn rfDumpSignals(RfContext, const char**, size_t*) -> RfResult
 fn rfSetPropertySchema(RfContext, const char*, size_t, const RfPropertyField*, uint32_t) -> RfResult
 fn rfInput(RfContext, const RfInputEvent*) -> RfResult
 fn rfScrollTo(RfContext, RfNode, const RfScrollToInfo*) -> RfResult
+fn rfScrollToIndex(RfContext, RfNode, uint32_t, const RfScrollToIndexInfo*) -> RfResult
+fn rfGetVirtualRange(RfContext, RfNode, RfVirtualRange*) -> RfResult
 fn rfScrollIntoView(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult
 fn rfFinishTransitions(RfContext, RfNode) -> RfResult
 fn rfSetMotion(RfContext, const RfMotionInfo*) -> RfResult

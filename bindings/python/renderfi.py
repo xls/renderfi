@@ -161,6 +161,8 @@ RF_STRUCTURE_TYPE_OBSERVER_INFO = 83
 RF_STRUCTURE_TYPE_OBSERVER_ENTRY = 84
 RF_STRUCTURE_TYPE_FORMAT_INFO = 85
 RF_STRUCTURE_TYPE_LOCALE_INFO = 86
+RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO = 87
+RF_STRUCTURE_TYPE_VIRTUAL_RANGE = 88
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -264,6 +266,9 @@ RF_ACTION_MOTION_END = 36
 RF_ACTION_NAVIGATE = 37
 RF_ACTION_RESIZE = 38
 RF_ACTION_INTERSECT = 39
+RF_ACTION_END_REACHED = 40
+RF_ACTION_START_REACHED = 41
+RF_ACTION_RANGE = 42
 
 RfMotionKind = ctypes.c_int32
 RF_MOTION_KIND_SET = 0
@@ -463,6 +468,34 @@ class RfScrollToInfo(_Struct):
         ("behavior", RfScrollBehavior),
     ]
     _stype_ = RF_STRUCTURE_TYPE_SCROLL_TO_INFO
+
+
+class RfScrollToIndexInfo(_Struct):
+    """How rfScrollToIndex shows a row of a virtual repeat."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("align", RfScrollAlign),
+        ("behavior", RfScrollBehavior),
+        ("focus", RfBool32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO
+
+
+class RfVirtualRange(_Struct):
+    """What a virtual repeat shows after the last rfUpdate."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("count", ctypes.c_uint32),
+        ("first", ctypes.c_uint32),
+        ("last", ctypes.c_uint32),
+        ("builtFirst", ctypes.c_uint32),
+        ("builtLast", ctypes.c_uint32),
+        ("offset", ctypes.c_float),
+        ("totalSize", ctypes.c_float),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_VIRTUAL_RANGE
 
 
 class RfAction(_Struct):
@@ -3028,6 +3061,8 @@ _SIGNATURES = {
     "rfSetPropertySchema": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfPropertyField), ctypes.c_uint32]),
     "rfInput": (RfResult, [RfContext, ctypes.POINTER(RfInputEvent)]),
     "rfScrollTo": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfScrollToInfo)]),
+    "rfScrollToIndex": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(RfScrollToIndexInfo)]),
+    "rfGetVirtualRange": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfVirtualRange)]),
     "rfScrollIntoView": (RfResult, [RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior]),
     "rfFinishTransitions": (RfResult, [RfContext, RfNode]),
     "rfSetMotion": (RfResult, [RfContext, ctypes.POINTER(RfMotionInfo)]),
@@ -3355,6 +3390,13 @@ def next_signal_change(lib, context):
     if _ok(lib, context, lib.rfNextSignalChange(context, ctypes.byref(pChange)), "rfNextSignalChange") == RF_EMPTY:
         return None
     return pChange
+
+def get_virtual_range(lib, context, node):
+    """The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet. Returns None for RF_EMPTY."""
+    pRange = RfVirtualRange()
+    if _ok(lib, context, lib.rfGetVirtualRange(context, node, ctypes.byref(pRange)), "rfGetVirtualRange") == RF_EMPTY:
+        return None
+    return pRange
 
 def get_ime_area(lib, context):
     """The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none. Returns None for RF_EMPTY."""
