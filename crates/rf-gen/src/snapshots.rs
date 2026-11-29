@@ -231,6 +231,38 @@ fn angelscript_follows_the_marks() {
 }
 
 #[test]
+fn quickjs_follows_the_marks() {
+    let out = crate::emit_quickjs::generate(&parsed());
+    // the same rules as AngelScript leave out the same functions
+    let ruled: Vec<&str> = out.ruled.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(ruled, ["rfCreateContext", "rfDestroyContext", "rfSetWake"]);
+    assert!(out.unbound.is_empty(), "{:?}", out.unbound);
+    has(&out.dts, &[
+        "    interface Context {",
+        "        readonly owners: UiOwners;",
+        "        nextAction(): Action | undefined;",
+        "        getRoot(): Node | undefined;",
+        "        setTimerAsync(name: string, intervalMs: number): Promise<Action>;",
+        "        onTick(callback?: TickFn | null): void;",
+        "    type TickFn = (count: number) => void;",
+        "    type ActionEvent = \"click\" | \"timer\";",
+        "        title: string | null;",
+        "    interface Node {",
+        "        name(): string;",
+        "        children(): Node[];",
+        "    interface Pen {",
+        "        line(x: number): void;",
+        "declare const ui: rf.Context;",
+    ]);
+    // a lent handle is checked on every call; an owner is a number; the async form waits for the action
+    has(&out.source, &[
+        "if (!getHandle(js, this_val, g_class_RfPen, \"Pen\", true, &self)) return JS_EXCEPTION;",
+        "return newNum(js, o3);",
+        "return pendingAnswer(js, Channel::Action, (int32_t)RF_ACTION_TIMER, (int32_t)-1, std::move(key), &k_rfSetTimer);",
+    ]);
+}
+
+#[test]
 fn rust_and_abi_use_the_shared_table() {
     let s = parsed();
     let r = crate::emit_rust::abi(&s);

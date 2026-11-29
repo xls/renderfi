@@ -20,6 +20,8 @@
 //   out/angelscript/rf_as_host --language-server [--plugins DIR] [a.as ...]
 //                                                    serve completion, hover docs and signature help
 //                                                    for .as files on stdin and stdout (an editor starts it)
+//   out/angelscript/rf_as_host --bench               what logic in AngelScript costs (to compare
+//                                                    with rf_qjs_host --bench and Rust)
 //   out/angelscript/rf_as_host --compile-scripts ASSETS OUT
 //                                                    build the script sections of the markup in ASSETS
 //                                                    ahead of time into OUT (rf-bundle pack --compile-scripts)
@@ -2640,6 +2642,59 @@ static int compileScripts(const std::string& assets, const std::string& out) {
     return r < 0 ? 1 : 0;
 }
 
+// The cost of logic in AngelScript: the same work as `rf_qjs_host --bench`
+// and the Rust example script_cost, to compare (docs/guide/typescript.md).
+static int runBench() {
+    Host h;
+    h.quiet = true;
+    if (!h.init()) return 1;
+    static const char kCode[] = R"(
+void writeSignals() {
+    for (int i = 0; i < 1000; i++) ui.data.set("bench.v" + i, Value(int64(i)));
+}
+array<IntSignal> handles;
+void makeHandles() {
+    for (int i = 0; i < 1000; i++) handles.insertLast(IntSignal(ui, "bench.h" + i, 0));
+}
+void writeHandles() {
+    for (int i = 0; i < 1000; i++) handles[i] = int64(i);
+}
+int64 result = 0;
+void compute() {
+    int64 s = 0;
+    for (int64 i = 0; i < 10000000; i++) s = (s + i * i) % 1000003;
+    result = s;
+}
+void emptyCall() {}
+)";
+    asIScriptModule* m = h.engine->GetModule("bench", asGM_ALWAYS_CREATE);
+    if (m->AddScriptSection("bench", kCode, sizeof kCode - 1) < 0 || m->Build() < 0 || m->ResetGlobalVars(nullptr) < 0) return 1;
+    auto run = [&](const char* decl, int runs) {
+        asIScriptFunction* fn = m->GetFunctionByDecl(decl);
+        std::vector<double> ms;
+        for (int i = 0; i < runs; i++) {
+            auto t0 = Clock::now();
+            h.execute(fn, {}, {}, {});
+            ms.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+        }
+        std::sort(ms.begin(), ms.end());
+        return ms[ms.size() / 2];
+    };
+    run("void makeHandles()", 1);
+    double empty = run("void emptyCall()", 1000) * 1000.0;
+    double bySet = run("void writeSignals()", 50);
+    double byHandle = run("void writeHandles()", 50);
+    // a long loop needs more than the 2 seconds a script call may take
+    g_deadline = Clock::time_point::max() - std::chrono::hours(1);
+    double loop = run("void compute()", 5);
+    std::printf("angelscript %s\n", asGetLibraryVersion());
+    std::printf("call of an empty script function from C:        %8.3f us\n", empty);
+    std::printf("handler: 1000 x ui.data.set(path, Value(i)):    %8.3f ms\n", bySet);
+    std::printf("handler: 1000 x IntSignal = i:                  %8.3f ms\n", byHandle);
+    std::printf("pure script loop, 10 000 000 steps:             %8.1f ms\n", loop);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     std::vector<std::string> files, pluginFolders;
     std::string live;
@@ -2659,6 +2714,7 @@ int main(int argc, char** argv) {
             continue;
         }
         if (a == "--compile-scripts" && i + 2 < argc) return compileScripts(argv[i + 1], argv[i + 2]);
+        if (a == "--bench") return runBench();
         if (a == "--language-server") {
             serve = true;
             continue;

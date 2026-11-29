@@ -1,10 +1,12 @@
 # Scripting plan
 
 Status: **AngelScript is done** as a generated binding plus an example host
-(see [guide/scripting.md](guide/scripting.md)). **Script sections in markup
+(see [guide/scripting.md](guide/scripting.md)). **JavaScript and TypeScript
+on QuickJS are done** the same way (`bindings/quickjs`, `examples/quickjs`,
+[guide/typescript.md](guide/typescript.md)). **Script sections in markup
 and the script host registry are done** (`<script type="...">`,
-`rfRegisterScriptHost`): they are made for any language. The other
-languages are still plans.
+`rfRegisterScriptHost`): they are made for any language. A small third
+language is still a plan.
 
 The user wants to try a few script languages before choosing: AngelScript
 first, one more small embeddable language, and QuickJS (JavaScript /
@@ -119,8 +121,9 @@ module, and a demo that rebuilds one modeler panel from script.
    licences): Wren (classes, fibers, tiny), Squirrel (game scripting,
    C-like), or a WebAssembly interpreter (wasm3) so any language that
    compiles to WASM can script the UI. Decide with the user.
-3. **QuickJS** last (JavaScript; TypeScript through a separate compile
-   step), only after the first two prove the pattern.
+3. **QuickJS** (JavaScript; TypeScript by type stripping in the host's
+   compile stage): done as `examples/quickjs`. It came before the second
+   small language, because agents that port React apps need it.
 
 Each host must show: generated bindings (no hand glue per function),
 script-defined widgets via `rfRegisterType`, action handling, hot reload of
