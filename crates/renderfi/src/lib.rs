@@ -868,6 +868,29 @@ impl Ui {
         self.set_look(Look { system_scheme: scheme, ..self.look });
     }
 
+    /// The system's accent color (0xAARRGGBB; the alpha is not used), as
+    /// CSS variables on the root, in a stylesheet named `system-accent`:
+    /// `--system-accent` (the color), `--system-accent-on-dark` (a lighter
+    /// shade for dark backgrounds) and `--system-accent-on-light` (a
+    /// darker shade for light ones), as Windows shows its accent. The
+    /// platform skins of rf-widgets take their `--accent` from them.
+    /// `None` takes them away. rf-app's `AppWindow` sets it from the
+    /// platform. Each call with a new value styles the UI again.
+    pub fn set_system_accent(&mut self, accent: Option<u32>) {
+        const SHEET: &str = "system-accent";
+        match accent {
+            Some(c) => {
+                let c = c & 0x00FF_FFFF;
+                let css = format!(
+                    ":root {{ --system-accent: #{c:06x}; --system-accent-on-dark: color-mix(in oklab, #{c:06x}, #ffffff 40%); --system-accent-on-light: color-mix(in oklab, #{c:06x}, #000000 18%) }}"
+                );
+                let r = self.set_stylesheet(SHEET, &css);
+                debug_assert!(r.is_ok(), "the accent sheet parses: {r:?}");
+            }
+            None => self.remove_stylesheet(SHEET),
+        }
+    }
+
     /// The app's own choice of color scheme for `@media
     /// (prefers-color-scheme)`: `Some(Dark)` or `Some(Light)` whatever the
     /// system says, `None` to follow the system again. (The C API calls
