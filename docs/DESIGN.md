@@ -41,6 +41,7 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-widgets    dock, tree, list, forms… built on the public API only
   rf-timeline   timeline editor (layers, keys, curves, clips) on rf-widgets
   rf-charts     <chart>: line/area/bar/scatter/pie/sparkline, M4 downsampling
+  rf-nodegraph  <node-graph>: nodes are real UI, the graph draws the wires (2.4.4.1)
   rf-markdown   <markdown>: CommonMark subset parser, block-diff rendering
   rf-syntax     regex engine, grammar files, incremental highlighter (code-editor, markdown)
   rf-math       <math>: MathML Core and a TeX subset, OpenType MATH layout
@@ -670,7 +671,7 @@ and opening URLs and files with the default app.
 
 ### 2.4.4 Native widgets
 
-Some widgets are too complex for boxes and CSS: a node-graph editor, a
+Some widgets are too complex for boxes and CSS: a
 spreadsheet with a million cells, a code editor, an oscilloscope. A **native
 widget** is one node whose measuring, painting, input and accessibility are
 native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
@@ -760,6 +761,58 @@ Before the nested command the cached drawing was copied into each frame's
 list (about 9 ns per command): the same frames took 0.4, 4.1, 0.3 and
 1.0 ms, and a frame that only reused 100 000 cached commands spent 0.9 ms
 on the copy. Now that part takes no time.
+
+### 2.4.4.1 The node graph (`rf-nodegraph`, 2026-11-29)
+
+The first node graph was one native widget that painted everything from a
+text format, so nothing could be inside a node. The new one, in its own
+optional crate, turns this around: **the nodes are real UI, the graph
+draws only the wires**. A `graph-node` is a box with any markup inside, a
+`node-port` is a box that layout places, a `graph-edge` is a node that
+names two ports and carries the look of its wire in its CSS.
+
+Decisions:
+
+- **One widget places the children through a view.** `node-graph` is a
+  native widget that places its child nodes with `Children::place_with`
+  and a `Viewport` (pan and zoom). A new view only moves the children
+  (`WidgetCx::move_child`): no style, no layout, no paint of a node. At
+  zoom 1 a child is only moved, so text stays sharp.
+- **The wires are batches.** All wires of one look are one `Path` that is
+  kept and drawn through the view's transform. A pan costs nothing for
+  them. While nodes are dragged, only their wires are in a second batch
+  that is made again each frame.
+- **What cannot be seen costs nothing.** Nodes out of view get opacity 0
+  (they are not walked for the display list and do not get the pointer).
+  Below `detail-zoom` every node is hidden and the graph paints one box
+  per node.
+- **One node costs one node.** The graph keeps what it knows about each
+  child and reads only the children that changed (`Children::changed`).
+- **Ports are read after layout.** The place of a port comes from the
+  layout of its node, which is final only after the layout pass. A hook
+  (`UiHook::updated`) lets each graph that was laid out read its ports
+  (`WidgetCx::rect_of`), make the lines and put the labels on them, before
+  the frame's display list is made. So one `update` gives a full picture.
+- **Edits are actions; the default is done by a hook.** A native widget
+  cannot change the tree. The graph reports each edit (`graph.move`,
+  `graph.connect`, `graph.delete`...), and the hook, which sees the
+  actions of `Ui::input`, does the default: it adds the edge, removes the
+  nodes, pastes copies, keeps the undo history. With `controlled` it does
+  nothing and the app owns the model. The history names nodes by id and
+  keeps removed nodes as data, so nothing lives outside the tree.
+- **No special access.** Everything the graph needs is a public block of
+  `renderfi::native` that other widgets can use: `Viewport`, `links`
+  (line shapes, the distance of a point to a path), `rect_of`, `style_of`,
+  `var_of`, `pointer_target`, `set_on`, `request_repaint_of`,
+  `Children::changed`, `Painter::stroke_path`. The minimap is a second
+  native widget that reads the graph from the tree and talks to it
+  through properties.
+
+Rejected: a transformed layer node between the graph and its nodes (one
+transform for all children, but a second widget and a node the markup
+does not show); a view transform inside the engine's paint and hit walks
+(a new concept in the hottest code, for what placed children already do).
+
 
 ### 2.4.5 App kit: undo, forms, numbers and dates
 
@@ -3426,7 +3479,7 @@ table. The rules:
 - **rf-widgets groups.** `basic` is the router (`Widgets`), popups,
   tooltips and the form widgets. The other groups (`tree-view`,
   `data-grid`, `property-grid`, `dock`, `pickers`, `code-editor`,
-  `node-graph`, `skins`) build alone; a group that the router calls into
+  `skins`) build alone; a group that the router calls into
   has a stub module of no-ops for when it is off
   (`rf-widgets/src/widgets/off/`, `rf-widgets/src/off.rs`), so the router
   keeps one code path. Shared pieces (`reuse.rs`, the CSS-variable helpers

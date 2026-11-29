@@ -272,6 +272,7 @@ fn app_ui() -> Ui {
     rf_charts::register(&mut ui).unwrap();
     rf_markdown::Markdown::register(&mut ui).unwrap();
     rf_math::register(&mut ui).unwrap();
+    rf_nodegraph::install(&mut ui).unwrap();
     guide_native::register(&mut ui);
     ui.register_script_host(&["text/angelscript"], std::sync::Arc::new(QuietScripts)).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();

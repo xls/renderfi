@@ -1,6 +1,6 @@
 # Native widgets
 
-Most widgets are boxes and CSS (see [widgets.md](widgets.md) and "A custom widget type" in the [cookbook](cookbook.md)). Some are too much for that: a node-graph editor, a spreadsheet with a million cells, a code editor with its own text engine, an oscilloscope, a piano roll. Write those as a **native widget**: one node whose measuring, painting, input and accessibility are your code, in Rust, C or C++.
+Most widgets are boxes and CSS (see [widgets.md](widgets.md) and "A custom widget type" in the [cookbook](cookbook.md)). Some are too much for that: a spreadsheet with a million cells, a code editor with its own text engine, an oscilloscope, a piano roll. Write those as a **native widget**: one node whose measuring, painting, input and accessibility are your code, in Rust, C or C++.
 
 For a control made of a few styled parts (a stepper, a rating), write a composite widget instead: see "Markup, composite or native?" in [widgets.md](widgets.md).
 
@@ -214,6 +214,9 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `text_layout(text, style, max_width)` | shaped text: see [Text](#text) |
 | `fonts()`, `font(style)` | the UI's fonts (`rf_text::FontCollection`), and the font the engine uses for a text style: for a widget that places glyphs itself |
 | `children()`, `measure_child(node, available)` | the child nodes, and the size one wants (in `measure` and `layout` of a widget that places its children) |
+| `rect_of(node)` | the border box of a node below the widget, in local coordinates: where layout put it. The anchors of what the widget draws between its children (`None` in `measure` and `layout`) |
+| `style_of(node)`, `var_of(node, name)`, `vars_changed_of(node, &mut stamp)` | the computed style and the CSS variables of another node: a child that carries the look of something the widget draws |
+| `pointer_target()` | in pointer events: the node under the pointer (this node or one below it) |
 
 | ask | |
 |---|---|
@@ -222,6 +225,8 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `request_frame()` | an `Event::Frame { time }` with the next frame (animation); ask again from that event to keep going. `ui.is_animating()` is true meanwhile. |
 | `emit(name, payload)` | an action for the app: event `"emit"`, `Action::payload` |
 | `set(name, value)` | set a property of the node (a zoom level the user changed) |
+| `set_on(node, name, value)` | set a property of another node: a child that is part of the widget, or a widget this one works with |
+| `request_repaint_of(node)` | ask another native widget to paint again (one that shows what this widget holds) |
 | `focus()`, `blur()`, `capture_pointer()`, `release_pointer()` | keyboard focus and pointer capture |
 | `set_ime_area(rect)`, `clear_ime_area()` | where the caret is, for the input method (see [Text](#text)) |
 
@@ -233,6 +238,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `text(str, style, x, y)`, `draw_text(layout, x, y, color)` | text shaped with the engine's fonts |
 | `glyphs(color, [(font, glyph, x, y, size)])` | glyphs the widget placed itself, one draw command: what no text layout gives (the parts of a stretched bracket in `rf-math`, music, a symbol font) |
 | `path(&Arc<Path>, fill, stroke)`, `fill(verbs, color)`, `stroke(verbs, color, width)`, `line(...)` | vector shapes. Keep the `Arc<Path>` between paints when the shape stays: backends cache shapes by path. |
+| `stroke_path(&Arc<Path>, paint, StrokeStyle)` | a stroke with caps, joins and dashes. One path can hold many lines (a `MoveTo` starts each): a batch of lines is one draw command |
 | `image(name, rect)` | an app image (`ui.set_image`) |
 | `svg(src, rect, color)` | an SVG fitted into `rect`: a name given to `ui.add_svg`, or inline source. `color` is its `currentColor`. False when there is no such image. For icons a skin hands over in a CSS variable |
 | `drawing(&Drawing, x, y)` | a canvas drawing ([drawing.md](drawing.md)) |
@@ -316,6 +322,7 @@ impl NativeWidget for Masonry {
 
 - `children.measure(index, available)` (or `cx.measure_child(node, available)`) is the border-box size a child wants in the room offered: its CSS `width` and `height` where set (percentages are of the room), else the size of its content. `f32::INFINITY` means as much as wanted, 0 as little as possible. Margins of the child are not used.
 - `children.place(index, rect)` puts the child's border box at a rectangle in local coordinates. The size given wins over the child's CSS size. The engine then lays out what is inside the child for that size; painting, clipping, hit testing, focus order and accessibility follow, as for any node.
+- `children.changed(index)` is true when the child, or a node inside it, changed since the widget last placed it (or it has no box yet). A widget with thousands of children keeps what it knows about each one and reads only these again.
 - `children.place_clipped(index, rect, clip)` places it the same way and cuts it (with what is inside it) at `clip`, a rectangle in local coordinates: the rows of a table under its sticky header, the cells under frozen columns. Where the child is cut away, presses and the wheel go to the widget. A child cut away whole is not in the accessibility tree. The data grid's template cells are placed this way.
 - A child that is not placed is hidden, like `display: none`. A `display: none` child measures as zero and stays hidden.
 - In `access`, `b.embed(child)` puts the accessibility nodes of a child inside the node begun last (a widget inside a table cell). Children no node embeds come after the widget's own nodes.
@@ -707,27 +714,17 @@ pub fn mixer_parts() -> Vec<String> {
 - **A widget made of nodes** by app code (the timeline) is a *part host*. Call `ui.set_region_host(node, true)` once. Then in its frame function: `if ui.regions_wanted(node) { ui.put_regions(node, |ui, b| ...) }` (window rectangles) and `for e in ui.take_region_edits(node) { ... }`. Both cost nothing while no tool asks.
 - From code and tests: `ui.regions(node)` (window coordinates), `ui.region_at(node, x, y)`, `ui.select_regions("mixer >> fader[level>0.5]")`, `ui.set_region_property(node, "fader:2", "level", Value::Float(0.8))`, and `renderfi::regions::regions_text` for one line per part.
 
-## A real one: the node graph
+## A view that pans and zooms, and lines between children
 
-`rf_widgets::nodegraph` is a node editor written this way: nodes with ports, curved wires, drag to move and connect, middle drag to pan, the wheel to zoom. `Widgets::install` adds it (`WidgetsInfo::node_graph`, with the Cargo feature `node-graph`).
+Three small blocks make a widget that shows a large plane with nodes on it and lines between them: a node graph, a diagram, a board, a map.
 
-```html
-<box style="flex-direction: column; height: 300">
-  <node-graph id="graph" zoom="1" pan-x="20" pan-y="10" style="flex-grow: 1"
-      src="node noise 'Noise' 30 30 in: scale out: value;
-           node mix 'Mix' 250 60 in: a b out: color;
-           wire noise.value mix.a"/>
-</box>
-```
+- `renderfi::native::Viewport` is the pan and the zoom. `to_plane(x, y)` and `to_view(x, y)` convert points. `transform()` is for `Painter::push_transform`, so the widget draws in plane coordinates. `child_matrix(rect)` is for `Children::place_with` and `WidgetCx::move_child`, so child nodes are drawn through the same view. A new view moves the children with no layout. At zoom 1 a child is only moved: it stays on the pixel grid and its text is sharp. `zoom_about` zooms about the pointer and `Viewport::fit` shows a rectangle.
+- `renderfi::links` makes lines between two anchors: `link(&mut verbs, from, to, shape)` adds a line to a list of path commands (`LinkShape::Bezier`, `Step`, `Smooth(radius)`, `Straight`; an end is a point and the `Side` it leaves from). Put all lines of one look into one `Path` and draw it with `Painter::stroke_path`: one draw command.
+- `links::distance(verbs, x, y)` is how far a point is from a path: the hit test of a line. `links::point_at` and `point_and_direction` give the middle for a label and the end for an arrow head, `links::bounds` the box around a path.
 
-| property | |
-|---|---|
-| `src` | the graph as text: `node <id> '<title>' <x> <y> in: <ports> out: <ports>` and `wire <node>.<output> <node>.<input>`, separated by `;` |
-| `zoom`, `pan-x`, `pan-y` | the view; they follow what the user does |
+The anchors come from `WidgetCx::rect_of(node)`: where layout put a node below the widget.
 
-Its actions have event `"emit"` and a text payload: `graph.select`, `graph.move` (`noise 70 80`), `graph.connect` and `graph.disconnect` (`noise.value -> mix.b`), `graph.delete`, `graph.view`. From code: `nodegraph::set_graph(ui, node, graph)` and `nodegraph::graph(ui, node)`. Colors come from the CSS variables `--graph-bg`, `--graph-grid`, `--graph-node`, `--graph-header`, `--graph-text`, `--graph-wire` and `--accent`.
-
-See it: `cargo run --release -p rf-widgets --example nodegraph` (PNGs) and `cargo run --release -p nodegraph` (a window; `NODEGRAPH_NODES=2000` for a large graph).
+The node editor of [rf-nodegraph](node-graph.md) is written with these blocks and nothing else. Its page ends with a small widget of your own made the same way ([Write your own](node-graph.md#write-your-own)).
 
 ## C and C++
 
@@ -1030,8 +1027,6 @@ Measured at 1600 x 1000 on a Ryzen with a Radeon 8060S (`cargo run --release -p 
 |---|---|---|---|
 | sheet of 1000 x 1000 cells with text, scrolling (about 950 cells in view) | 2 000 | 0.1 ms | 0.35 ms |
 | 100 000 rectangles, all repainted each frame | 100 000 | 1.1 ms | 2.2 ms |
-| node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.05 ms | 0.3 ms |
-| node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 0.85 ms |
 | any of them, nothing changing | | 0 | no frame (70 ns to find out) |
 
-The frame's display list holds a widget's drawing as one nested command (`Cmd::List`), so a frame that reuses a cached drawing costs the same for 100 commands and for 100 000: nothing is copied. (Before, the copy alone took 0.9 ms for 100 000 commands, and the same frames took 0.4, 4.1, 0.3 and 1.0 ms.)
+The frame's display list holds a widget's drawing as one nested command (`Cmd::List`), so a frame that reuses a cached drawing costs the same for 100 commands and for 100 000: nothing is copied. (Before, the copy alone took 0.9 ms for 100 000 commands.) For a graph of 5,000 nodes see [node-graph.md](node-graph.md#how-fast).

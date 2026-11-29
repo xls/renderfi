@@ -88,6 +88,8 @@ rf-timeline = { path = "../rf-timeline" }
 # The guide checks the chart and markdown snippets.
 rf-charts = { path = "../rf-charts" }
 rf-markdown = { path = "../rf-markdown" }
+# The guide checks the node graph snippets.
+rf-nodegraph = { path = "../rf-nodegraph" }
 # The guide checks the math snippets.
 rf-math = { path = "../rf-math" }
 # The guide's code editor section adds a grammar.

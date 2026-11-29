@@ -125,6 +125,7 @@ dependencies = [
  "rf-markdown",
  "rf-markup",
  "rf-math",
+ "rf-nodegraph",
  "rf-platform",
  "rf-render",
  "rf-svg",
