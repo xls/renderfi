@@ -1,124 +1,282 @@
-# renderfi
+<h1 align="center">renderfi</h1>
 
-renderfi is a UI library in Rust that draws on the GPU. You write the UI
-as markup (RFML, a markup like HTML) and CSS. Your app logic stays in your
-own language: input goes in, and named actions come out. The UI never
-calls your code.
+<p align="center">
+  <b>Write your UI in HTML and CSS. Ship it as a native app that starts fast, uses little memory and draws on the GPU.</b>
+</p>
 
-renderfi draws with Vulkan, Direct3D 12, Metal or WebGPU, or on the CPU.
-It runs on Linux, Windows, macOS and the web. The C API is generated from
-one spec file, with bindings for C, C++, Python, Swift, AngelScript and
-JavaScript/TypeScript (through QuickJS).
+<p align="center">
+  <img src="https://img.shields.io/badge/status-pre--release-orange" alt="Status: pre-release">
+  <img src="https://img.shields.io/badge/Rust-1.90%2B-b7410e?logo=rust&logoColor=white" alt="Rust 1.90 or newer">
+  <img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT">
+  <img src="https://img.shields.io/badge/crates.io%20dependencies-0-success" alt="No dependencies from crates.io">
+  <img src="https://img.shields.io/badge/hello%20binary-4.5%20MB-success" alt="A hello app is a 4.5 MB binary">
+  <img src="https://img.shields.io/badge/docs-tested-success" alt="The docs are tested">
+  <br>
+  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Web-informational" alt="Platforms: Linux, Windows, macOS, Web">
+  <img src="https://img.shields.io/badge/GPU-Vulkan%20%7C%20Direct3D%2012%20%7C%20Metal%20%7C%20WebGPU-8a2be2" alt="GPU: Vulkan, Direct3D 12, Metal, WebGPU">
+  <br>
+  <img src="https://img.shields.io/badge/bindings-C%20%7C%20C%2B%2B%20%7C%20Python%20%7C%20Swift%20%7C%20AngelScript%20%7C%20TypeScript-2ea44f" alt="Bindings: C, C++, Python, Swift, AngelScript, TypeScript">
+</p>
 
-The main purpose: an AI agent takes a web app (HTML and CSS, or React) and
-ports it to a native renderfi app. So renderfi follows modern CSS, and its
-docs are tested, so that an agent can trust them.
+<p align="center">
+  <img src="docs/images/showcase.webp" alt="The showcase app: the state and signals demo, with its CSS in a live editor" width="100%">
+</p>
 
-![The showcase app: the state and signals demo, with its CSS in a live editor](docs/images/showcase.webp)
+<p align="center">
+  <a href="#why-renderfi">Why</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#performance">Performance</a> ·
+  <a href="#gallery">Gallery</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#for-ai-agents">For AI agents</a> ·
+  <a href="#what-is-missing">What is missing</a> ·
+  <a href="docs/guide/README.md">The guide</a>
+</p>
 
-renderfi is not released. The APIs change freely before 1.0.
+## Why renderfi
 
-## Contents
+**The web's way to build a UI, without the browser.** You know HTML, CSS
+and React. renderfi takes the same skills: markup like HTML, real CSS
+(Flexbox, Grid, `:has()`, `@container`, `@layer`, transitions, keyframes),
+components with props and slots, and reactive state in signals. What you
+do not ship is a browser. A hello window takes **43 MB** of memory where
+Electron takes **717 MB**, and the app is one file of **7.2 MB** where
+Electron ships **287 MB**.
 
-[Pictures](#pictures) ·
-[What it has](#what-it-has) ·
-[Performance](#performance) ·
-[Quick start](#quick-start) ·
-[What is missing](#what-is-missing) ·
-[Documentation](#documentation)
+**Fast where apps get slow.** In a 100,000-line document a typed key
+costs **0.21 ms** (Electron: 99 ms, egui: 41 ms). A new label in a list of
+1,000 rows takes **3.2 µs** to lay out and **3.2 µs** to record. An idle
+renderfi app draws no frames: in the benchmark it used no CPU time in 10
+seconds.
 
-## Pictures
+**Made for AI agents that port web apps.** The main purpose of renderfi:
+an AI agent takes a web app (HTML and CSS, or React) and makes it a native
+app. The parity matrix says, feature by feature, what of the web is there,
+with a test as proof. Every code example in the docs comes from a file
+that is compiled and run, so an agent can trust what it reads. Skills for
+Claude Code give the procedures, and the inspection protocol lets an agent
+read and drive a running app as text.
 
-All pictures come from the apps and examples of this repository. They were
-drawn headless on the GPU (Vulkan) at scale 2.
+**One spec, every language.** The C API is generated from one spec file,
+[`spec/renderfi.rfspec`](spec/renderfi.rfspec), and so are the bindings
+for C, C++, Python, Swift, AngelScript and JavaScript/TypeScript. Your app
+logic stays in your own language: input goes in, named actions come out.
+The UI never calls your code.
+
+**The GPU on every platform.** Vulkan on Linux, Direct3D 12 on Windows,
+Metal on macOS, WebGPU in the browser. A CPU renderer is there
+as a fallback and for tests without a GPU.
+
+**Nothing from crates.io.** The `Cargo.lock` of the workspace lists no
+crate from crates.io. Text shaping, the image decoders, the window code
+and the GPU backends are written in this repository.
+
+> renderfi is not released yet. The APIs change freely before 1.0.
+
+## Features
+
+### Layout and CSS
+
+- The cascade with `@layer`, `@container`, `@supports`, `@media`,
+  `@property`, nesting, `:has()`, `:is()`, `:where()` and custom
+  properties ([css.md](docs/guide/css.md)).
+- Flexbox, Grid, `position: sticky`, columns, `contain` and
+  `content-visibility` ([css.md](docs/guide/css.md#grid)).
+- Paint: gradients, shadows, filters, `backdrop-filter`, masks,
+  `mix-blend-mode`, 2D and 3D transforms ([css.md](docs/guide/css.md#effects)).
+- An HTML preset: `div`, `p`, `h1`, `a`, `ul` and the other common
+  elements, with the browser's defaults. Tables map to Grid. Floats and
+  quirks mode are left out on purpose
+  ([porting-from-the-web.md](docs/guide/porting-from-the-web.md)).
+
+### Widgets and skins
+
+<details>
+<summary>More than 30 widgets, all styled by CSS</summary>
+
+- Forms: button, select, combo-box, slider, number field, checkbox,
+  toggle, radio group, segmented control, search and password fields,
+  color, date and time pickers ([widgets.md](docs/guide/widgets.md)).
+- Structure: menus and a menu bar, context menus, dialogs, drawers,
+  toasts, tabs, accordion, toolbar, breadcrumbs, carousel, docking panels.
+- Data: tree view, a data grid for a million rows
+  ([data-grid.md](docs/guide/data-grid.md)), a property grid, charts and
+  Markdown ([charts-and-markdown.md](docs/guide/charts-and-markdown.md)),
+  math from MathML or TeX ([math.md](docs/guide/math.md)).
+- Editors: a code editor with syntax colors, folding, many carets and a
+  minimap ([code-editor.md](docs/guide/code-editor.md)), rich text with
+  `contenteditable` ([rich-text.md](docs/guide/rich-text.md)), a node graph
+  whose nodes are real UI ([node-graph.md](docs/guide/node-graph.md)).
+- Your own widgets: markup components, composite widgets, or native
+  widgets that measure and paint in your code
+  ([native-widgets.md](docs/guide/native-widgets.md)).
+
+</details>
+
+- Skins: Harbor (like macOS), Slate (like Windows 11) and Mono, each with
+  a dark and a light side, and a platform skin that picks the skin of the
+  running system ([skinning.md](docs/guide/skinning.md)).
+- Components with props, slots, scoped style and hot reload
+  ([components.md](docs/guide/components.md)).
+
+### State and data
+
+- Reactive state in signals: expressions in the markup, computed
+  signals, two-way `bind`, lists. A write changes only the readers of that
+  signal ([state.md](docs/guide/state.md)).
+- Routes and history with `rf-router`
+  ([navigation.md](docs/guide/navigation.md)).
+- Async work with cancel tokens and promises, like `AbortController`
+  ([async.md](docs/guide/async.md)).
+- Fetch, WebSockets, Server-Sent Events and `localStorage` in `rf-net`
+  ([networking.md](docs/guide/networking.md)).
+- A local database with live queries and crash-safe saving in `rf-store`
+  ([data-store.md](docs/guide/data-store.md)).
+- Undo and redo, form validation ([app-kit.md](docs/guide/app-kit.md)).
+
+### Motion
+
+- Transitions, keyframes, `@starting-style`, exit motion of removed nodes
+  and layout glides ([css.md](docs/guide/css.md#transitions)).
+- View transitions ([css.md](docs/guide/css.md#view-transitions)).
+- Gestures, motion values, and drag and drop inside the app
+  ([markup.md](docs/guide/markup.md#gestures)).
+- Scrolling with gliding wheels, touchpad flings, a rubber band and
+  snapping ([scrolling.md](docs/guide/scrolling.md)).
+- Virtual lists of any length, with rows of any height
+  ([virtual-lists.md](docs/guide/virtual-lists.md)).
+
+### Text and languages
+
+- Text shaping, right-to-left text, color emoji, font fallback, variable
+  fonts, hinted and LCD text
+  ([css.md](docs/guide/css.md#fonts-emoji-and-other-scripts)).
+- Themes and languages that switch at run time
+  ([themes-and-languages.md](docs/guide/themes-and-languages.md)).
+- Numbers, money, dates, relative time and plurals as JavaScript's `Intl`
+  writes them, in 34 locales
+  ([locale-formatting.md](docs/guide/locale-formatting.md)).
+- Input methods (IME) for Chinese, Japanese, Korean and more
+  ([app-loop.md](docs/guide/app-loop.md#input-methods-ime)).
+- An accessibility tree with screen reader bridges: AT-SPI2 on Linux, UI Automation on
+  Windows, NSAccessibility on macOS, and a DOM copy on the web.
+
+### Rendering
+
+- GPU backends: Vulkan, Direct3D 12, Metal and WebGPU; a CPU renderer as a
+  fallback ([app-loop.md](docs/guide/app-loop.md#renderers)).
+- A frame draws only what changed: kept pieces of the display list, kept
+  GPU buffers, and on Vulkan only the damaged pixels.
+- SVG, images (PNG, JPEG, WebP, GIF, TIFF, BMP, ICO, TGA, QOI, PSD, HDR,
+  DDS), canvas drawing and 3D views ([drawing.md](docs/guide/drawing.md)).
+- Transparent windows and system materials, several windows, popups and
+  pointer lock ([app-loop.md](docs/guide/app-loop.md)).
+
+### Tools
+
+- An inspector: pick a node, see its styles, the box model, the
+  accessibility tree and a console ([inspecting.md](docs/guide/inspecting.md)).
+- A layout editor that changes the running app and writes back to the
+  `.rfml` and `.css` files ([editing-layouts.md](docs/guide/editing-layouts.md)).
+- A profiler with a GPU lane, and a memory view with live byte counts
+  ([memory.md](docs/guide/memory.md)).
+- Tests without a window: `Ui::render_to_image`, `Ui::dump_tree` and the
+  test driver `rf-testkit` ([testing.md](docs/guide/testing.md)).
+- A language server for RFML and CSS, and completion from the live type
+  registry.
+
+### Scripting and bindings
+
+- A C API generated from the spec, with bindings for C, C++, Python and
+  Swift ([c-and-bindings.md](docs/guide/c-and-bindings.md)).
+- Script hosts outside the core: AngelScript
+  ([scripting.md](docs/guide/scripting.md)) and JavaScript/TypeScript on
+  QuickJS ([typescript.md](docs/guide/typescript.md)). A TypeScript
+  handler that writes 1,000 signals takes 0.2 ms.
+- Plugins in C, C++ or Rust, linked in or loaded from a folder with hot
+  reload ([plugins.md](docs/guide/plugins.md)).
+
+### Platforms
+
+| platform | window | GPU | notes |
+|---|---|---|---|
+| Linux | Wayland, X11 | Vulkan | [linux.md](docs/platforms/linux.md) |
+| Windows | Win32 | Direct3D 12 (WARP without a GPU) | [windows.md](docs/platforms/windows.md) |
+| macOS | AppKit | Metal | [macos.md](docs/platforms/macos.md) |
+| Web | a canvas in the page | WebGPU | hello world: 1.9 MB of wasm (0.7 MB gzipped); [web.md](docs/platforms/web.md) |
+
+Small builds: pick the parts of the engine with Cargo features. A hello
+app is a 4.5 MB binary that needs 7 MB of memory
+([slim-builds.md](docs/guide/slim-builds.md)).
+
+## Performance
+
+`bench/` compares renderfi with egui, Electron, Qt Quick and Slint in the
+same scripted scenarios, measured from outside the process
+([bench/README.md](bench/README.md)). All toolkits were built in release
+mode on the same day.
+
+Machine: AMD Ryzen AI Max+ 395 laptop (Radeon 8060S), Linux, Wayland,
+1280 x 800, vsync off. Medians. Run of 2026-11-27
+([full tables](bench/results/2026-11-27-ryzen-ai-max-395.md)); the chart
+row is from 2026-11-30
+([perf-log.md](docs/perf-log.md#live-charts-line-pieces-on-the-gpu-2026-11-30)).
+
+| | renderfi | egui | Electron |
+|---|---|---|---|
+| hello window: resident memory | **43 MB** | 111 MB | 717 MB |
+| hello window: file to ship | **7.2 MB** | 11 MB | 287 MB |
+| hello window: idle wakeups per second | **0.7** | 0.7 | 107 |
+| type a key in a 100,000-line editor | **0.21 ms** | 41 ms | 99 ms |
+| 100,000-line editor: resident memory | **64 MB** | 2.2 GB | 1.6 GB |
+| move 500 cards with shadows, per frame | **0.70 ms** | 1.5 ms | 3.7 ms |
+| 4 live charts of 200 points, per frame | **0.10 ms** | 0.17 ms | 0.30 ms (2026-11-27) |
+| start to first frame (warm) | 190 ms | 243 ms | 240 ms |
+| start to first frame, only the GPU's own driver | **33 ms** | 63 ms | |
+
+On this machine the installed NVIDIA Vulkan driver adds about 150 ms to
+the start of every Vulkan app, also when no NVIDIA GPU is there. The last
+row loads only the Radeon driver.
+
+Inside the engine (from [perf-log.md](docs/perf-log.md)):
+
+| what | time |
+|---|---|
+| a new label in a list of 1,000 rows: style and layout update | 3.2 µs (139 µs before the incremental layout) |
+| the same change: display list | 3.2 µs (11 µs before; 22 nodes recorded instead of 134) |
+| GPU frame with no change, drawn again (Vulkan, 34,809 nodes) | 31 µs (1,240 µs before) |
+| hover from row to row in the same UI | 85 to 128 µs (1,300 µs before) |
+| a signal write with one reader, and the flush | 230 ns |
+| the signal flush of an update with no write | 20 ns |
+
+<details>
+<summary>What the numbers do not say</summary>
+
+- With vsync off, a frame time is how fast a toolkit hands a frame over,
+  not a frame on the screen. Electron's time is its main thread only; its
+  GPU process works in parallel.
+- egui's own "work" time for the charts (0.02 ms) is only its UI pass,
+  without tessellation and drawing. renderfi's 0.10 ms is the whole frame.
+- Qt Quick and Slint are in the full tables. Flutter was not installed on
+  the machine.
+- Click-to-pixel latency is not measured.
+
+</details>
+
+## Gallery
+
+Every picture comes from an app or an example of this repository, drawn
+headless on the GPU (Vulkan) at scale 2.
 
 | | |
 |---|---|
 | ![The modeler with the DamagedHelmet glTF sample in Material shading and the Materials tab](docs/images/modeler.webp) | ![The node graph app: nodes with sliders and a select inside, wires, a minimap](docs/images/nodegraph.webp) |
-| The modeler (`apps/modeler`): the Khronos DamagedHelmet sample in four 3D views in Material shading, and its five texture maps in the Materials tab. | The node graph (`apps/nodegraph`): the nodes are real UI with widgets inside; CSS styles the wires. |
-| ![The CSS editor of the showcase with a completion list and the doc of the selected property](docs/images/code-completion.webp) | ![The rich text editor demo: a toolbar and an editable document with a heading, a list and a quote](docs/images/rich-text.webp) |
-| The code editor with a completion list. The list and the docs come from the live type registry (`rf-complete`). | Rich text editing (`contenteditable`) with a toolbar, in the platform skin, light side. |
-| ![A dashboard with four tiles, sparklines, a live line chart with a tooltip, an area, a donut and a bar chart](docs/images/dashboard.webp) | |
-| A live dashboard with `rf-charts`: one new sample per frame (`crates/rf-charts/examples/dashboard.rs`). | |
-
-## What it has
-
-The UI:
-
-- Markup and CSS: the cascade, `@layer`, `@container`, `@supports`,
-  `:has()`, `:is()`, `:where()`, Flexbox, Grid, `position: sticky`,
-  transitions, keyframes, filters, `backdrop-filter`, masks, 3D transforms.
-  An HTML preset knows `div`, `p`, `h1`, `a`, `ul` and the other common
-  elements. Tables map to Grid; there are no floats and no quirks mode.
-- Components with props, slots and scoped style
-  ([components.md](docs/guide/components.md)).
-- Widgets in the CSS: forms, menus, dialogs, tabs, docking, tree view,
-  data grid, property grid, code editor, node graph, charts, Markdown, math,
-  color and date pickers ([widgets.md](docs/guide/widgets.md)).
-- Skins: Harbor (like macOS), Slate (like Windows 11) and Mono, each with a
-  dark and a light side, and a platform skin that picks the skin of the
-  running system ([skinning.md](docs/guide/skinning.md)).
-- Text: shaping, right-to-left text, color emoji, font fallback, hinted
-  and LCD text.
-- Rich text editing with `contenteditable`
-  ([rich-text.md](docs/guide/rich-text.md)).
-
-The app:
-
-- Reactive state in signals: expressions in the markup, computed signals,
-  two-way `bind`, lists. A write changes only the readers of that signal
-  ([state.md](docs/guide/state.md)).
-- Routes and history with `rf-router` ([navigation.md](docs/guide/navigation.md)).
-- Async work with cancel tokens, promises and scopes, like
-  `AbortController` ([async.md](docs/guide/async.md)).
-- Fetch, WebSockets, Server-Sent Events and a `localStorage` in `rf-net`
-  ([networking.md](docs/guide/networking.md)); a local store with live
-  queries in `rf-store` ([data-store.md](docs/guide/data-store.md)).
-- View transitions ([css.md](docs/guide/css.md#view-transitions)),
-  ResizeObserver and IntersectionObserver
-  ([observers.md](docs/guide/observers.md)), virtual lists
-  ([virtual-lists.md](docs/guide/virtual-lists.md)), Intl formatting of
-  numbers, dates and plurals ([locale-formatting.md](docs/guide/locale-formatting.md)).
-- Plugins in C, C++ or Rust, linked in or loaded from a folder with hot
-  reload ([plugins.md](docs/guide/plugins.md)).
-- Script hosts outside the core: AngelScript and JavaScript/TypeScript on
-  QuickJS ([scripting.md](docs/guide/scripting.md),
-  [typescript.md](docs/guide/typescript.md)). Handlers in TypeScript are
-  fine: a handler that writes 1,000 signals takes 0.2 ms. Heavy computation
-  belongs in Rust: a loop of pure arithmetic in QuickJS is about 10 times
-  slower than in Rust.
-- Tools: an inspector (styles, box model, accessibility, a console), a
-  profiler with a GPU lane, and a protocol that lets a script or an AI
-  agent read and drive a running app as text
-  ([inspecting.md](docs/guide/inspecting.md)).
-- Tests without a window: `Ui::render_to_image`, `Ui::dump_tree` and
-  `rf-testkit` ([testing.md](docs/guide/testing.md)).
-- An accessibility tree, with a screen reader bridge on Linux (AT-SPI).
-
-## Performance
-
-`bench/` compares renderfi with egui, Electron, Qt Quick and Slint in seven
-scenarios, measured from outside the process ([bench/README.md](bench/README.md)).
-The machine: an AMD Ryzen AI Max+ 395 laptop, Linux, Wayland, vsync off.
-The run of 2026-11-27 ([full tables](bench/results/2026-11-27-ryzen-ai-max-395.md)):
-
-| | renderfi | egui | Electron |
-|---|---|---|---|
-| hello window: resident memory | 43 MB | 111 MB | 717 MB |
-| hello window: file to ship | 7.2 MB | 11 MB | 287 MB |
-| hello window: start to first frame (warm) | 190 ms | 243 ms | 240 ms |
-| type a key in a 100,000-line editor | 0.21 ms | 41 ms | 99 ms |
-| move 500 cards with shadows, per frame | 0.70 ms | 1.5 ms | 3.7 ms |
-
-On that machine the installed NVIDIA Vulkan driver adds about 150 ms to
-the start of every Vulkan app. With only the Radeon driver, renderfi shows
-its first frame in 33 ms and egui in 63 ms.
-
-On 2026-11-27 renderfi lost one scenario: 4 live charts took 0.92 ms per
-frame (egui 0.17 ms, Electron 0.30 ms). Since 2026-11-30 the GPU draws
-lines as pieces, and the frame takes 0.10 ms (egui 0.17 ms, same machine;
-[perf-log.md](docs/perf-log.md#live-charts-line-pieces-on-the-gpu-2026-11-30)).
-The results file lists the known limits of these numbers.
+| **A 3D modeler** (`apps/modeler`): the Khronos DamagedHelmet sample in four views with material shading, docking panels, and its texture maps. | **A node graph** (`apps/nodegraph`): the nodes are real UI with widgets inside; CSS styles the wires. |
+| ![A dashboard with four tiles, sparklines, a live line chart with a tooltip, an area, a donut and a bar chart](docs/images/dashboard.webp) | ![The CSS editor of the showcase with a completion list and the doc of the selected property](docs/images/code-completion.webp) |
+| **A live dashboard** with `rf-charts`: one new sample per frame (`crates/rf-charts/examples/dashboard.rs`). | **A code editor** with completion. The list and the docs come from the live type registry (`rf-complete`). |
+| ![The rich text editor demo: a toolbar and an editable document with a heading, a list and a quote](docs/images/rich-text.webp) | ![The showcase app: the state and signals demo, with its CSS in a live editor](docs/images/showcase.webp) |
+| **Rich text editing** (`contenteditable`) with a toolbar, in the platform skin, light side. | **The showcase** (`apps/showcase`): every demo with its CSS to edit live. |
 
 ## Quick start
 
@@ -133,8 +291,10 @@ cargo run --release -p nodegraph         # the node graph
 cargo run --release -p code              # a code editor that opens a folder
 ```
 
-A first app in Rust. The UI is markup and CSS; the app loads it and
-writes a picture without a window. This code is from
+### Rust
+
+The UI is markup and CSS; the app loads it and writes a picture without a
+window. This code is from
 [`crates/renderfi/examples/guide_hello.rs`](crates/renderfi/examples/guide_hello.rs):
 
 ```rust
@@ -175,8 +335,10 @@ cargo run --release -p renderfi --example guide_hello            # writes out/gu
 cargo run --release -p renderfi --example guide_hello -- window  # the same in a window
 ```
 
-The same idea in Python, through the binding that is generated from the
-spec. This code is from [`examples/python/hello.py`](examples/python/hello.py):
+### Python
+
+The same idea through the binding that is generated from the spec. This
+code is from [`examples/python/hello.py`](examples/python/hello.py):
 
 ```python
 # from: examples/python/hello.py#readme
@@ -218,6 +380,53 @@ own app, add path dependencies as the
 [quick start of the guide](docs/guide/README.md#quick-start) shows. The
 web build is in [web.md](docs/platforms/web.md).
 
+## Architecture
+
+```text
+          input (rf-platform: windows, keys, pointer, IME)
+                │
+                ▼
+RFML + CSS ──► renderfi Ui (signals, events) ──► named actions ──► your app (Rust, C, C++, Python, Swift, scripts)
+                │
+                ├─ rf-markup     markup and CSS parser
+                ├─ rf-core       node tree, values, style resolution
+                ├─ rf-layout     Flexbox, Grid, block layout
+                └─ rf-text       fonts, shaping, line breaks
+                │
+                ▼
+          rf-render (display list, kept pieces, damage)
+                │
+                ▼
+   rf-vulkan · rf-d3d12 · rf-metal · rf-webgpu · CPU (fatmap)
+```
+
+| crate | what it does |
+|---|---|
+| `renderfi` | the core API: `Ui`, markup, CSS, signals, events, the display list |
+| `rf-core`, `rf-markup`, `rf-layout`, `rf-text` | the node tree and style resolution, the RFML and CSS parser, CSS layout (flex, grid, block), fonts and text shaping |
+| `rf-render` and the GPU crates | the display list, the CPU renderer, and the backends `rf-vulkan`, `rf-d3d12`, `rf-metal`, `rf-webgpu` |
+| `rf-platform`, `rf-app` | native windows and input; the loop that joins a window, a renderer and a `Ui` |
+| `rf-widgets` and the optional crates | widgets, `rf-charts`, `rf-markdown`, `rf-math`, `rf-nodegraph`, `rf-net`, `rf-store`, `rf-router`, `rf-intl`, `rf-audio` |
+| `rf-capi`, `rf-gen` | the C library, and the generator that makes the C header and every binding from `spec/renderfi.rfspec` |
+
+The core stays lean: new features go into optional crates and Cargo
+features. The decisions are in [DESIGN.md](docs/DESIGN.md).
+
+## For AI agents
+
+The skills in [.claude/skills](.claude/skills) give the procedures:
+
+| skill | use it to |
+|---|---|
+| [port-web-app](.claude/skills/port-web-app/SKILL.md) | port a web or React app, compare it with the browser, record the gaps |
+| [build-renderfi-app](.claude/skills/build-renderfi-app/SKILL.md) | start an app in Rust or through a binding |
+| [test-and-debug](.claude/skills/test-and-debug/SKILL.md) | headless tests, goldens, the profiler, the inspector |
+| [contribute-to-renderfi](.claude/skills/contribute-to-renderfi/SKILL.md) | the rules of this repository |
+
+[CLAUDE.md](CLAUDE.md) lists all of them. The inspection protocol
+(`rf-inspect`) lets an agent read and drive a running app as text
+([inspecting.md](docs/guide/inspecting.md)).
+
 ## What is missing
 
 - iOS and Android: not started.
@@ -231,8 +440,8 @@ web build is in [web.md](docs/platforms/web.md).
   | library patterns (React and the like) | 25 | 7 | 1 |
 
   Missing are, for example: anchor positioning, `writing-mode`,
-  `border-image`, counters, `oklch()`, scroll and animation events, touch
-  events with many fingers, and video.
+  `border-image`, `::first-line`, `@counter-style`, scroll-driven
+  animations, touch events with many fingers, and video.
 
 The full list is in [ROADMAP.md](docs/ROADMAP.md).
 
@@ -248,14 +457,6 @@ The full list is in [ROADMAP.md](docs/ROADMAP.md).
 | [slim-builds.md](docs/guide/slim-builds.md) | Cargo features and binary sizes |
 | [DESIGN.md](docs/DESIGN.md) | the architecture and the decisions |
 | [perf-log.md](docs/perf-log.md) | measured performance work |
-
-For AI agents, the skills in [.claude/skills](.claude/skills) give the
-procedures: [port-web-app](.claude/skills/port-web-app/SKILL.md) to port a
-web or React app, [build-renderfi-app](.claude/skills/build-renderfi-app/SKILL.md)
-to start an app, [test-and-debug](.claude/skills/test-and-debug/SKILL.md)
-for headless tests and the profiler, and
-[contribute-to-renderfi](.claude/skills/contribute-to-renderfi/SKILL.md)
-for the rules of this repository. [CLAUDE.md](CLAUDE.md) lists all of them.
 
 ## License
 
