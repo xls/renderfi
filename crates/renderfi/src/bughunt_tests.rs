@@ -206,7 +206,11 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
             assert_eq!(la.is_some(), lb.is_some(), "{name}: has a layout");
             continue;
         };
-        assert_eq!(la.style, lb.style, "{name}: style");
+        // (a moving node that cannot be seen sleeps: it has the values of
+        // the last time it was styled, in a full update those of now)
+        if !(a.frame.is_asleep(n) && b.frame.is_asleep(n)) {
+            assert_eq!(la.style, lb.style, "{name}: style");
+        }
         assert_eq!(la.rect, lb.rect, "{name}: rect");
         assert_eq!(la.content, lb.content, "{name}: content box");
         assert_eq!(la.content_size, lb.content_size, "{name}: content size");

@@ -928,6 +928,39 @@ fn a_tool_moves_an_object_and_undo_puts_it_back() {
     assert_eq!(find(&parts, "camera:0").prop("view").unwrap().value.as_str(), Some("front"));
 }
 
+/// What a frame of the UI costs on the CPU, without the 3D views: an idle
+/// frame, and a pointer that moves over the whole window (hover styles,
+/// tool tips). `cargo test --release -p modeler frame_costs -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn frame_costs() {
+    use std::time::Instant;
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let mut t = T::new();
+    for _ in 0..5 {
+        t.frame();
+    }
+    let idle: Vec<f64> = (0..200)
+        .map(|_| {
+            let t0 = Instant::now();
+            t.frame();
+            t0.elapsed().as_secs_f64() * 1e6
+        })
+        .collect();
+    let hover: Vec<f64> = (0..400)
+        .map(|i| {
+            let (x, y) = ((i % 40) as f32 * W / 40.0 + 3.0, (i / 40) as f32 * H / 10.0 + 5.0);
+            let t0 = Instant::now();
+            t.input(Input::PointerMove { x, y });
+            t0.elapsed().as_secs_f64() * 1e6
+        })
+        .collect();
+    eprintln!("modeler frame costs: idle {:.1} us, pointer move {:.1} us", median(idle), median(hover));
+}
+
 #[test]
 fn read_only_values_and_the_status_bar_select_and_copy() {
     let mut t = T::new();

@@ -388,6 +388,9 @@ fn rasterize_with(
     if width > max_size || height > max_size {
         return None; // text that big should be drawn as a path
     }
+    if width == 0 || height == 0 {
+        return None; // squashed to nothing (a scale of 0): no pixels
+    }
     // the sample grid starts `reach` samples before the first pixel
     let (sx0, sy0) = (x0 * nx - reach(nx), y0 * ny - reach(ny));
     let (sw, sh) = (width * nx as u32 + 2 * reach(nx) as u32, height * ny as u32 + 2 * reach(ny) as u32);

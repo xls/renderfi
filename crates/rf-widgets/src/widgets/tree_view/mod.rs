@@ -660,9 +660,28 @@ pub(crate) struct TreeView {
     loads: Vec<ItemId>,
     /// The app's loader of lazy children, if it gave one.
     loader: Option<TreeLoader>,
+    /// `Ui::paint_state` after the last frame of the view (see `idle`).
+    framed_at: Option<renderfi::PaintState>,
 }
 
 impl TreeView {
+    /// Nothing waits to be done: no change of the model, no slide, drag,
+    /// load, reveal or touched row. With the same `Ui::paint_state` as
+    /// after the last frame, a frame would change nothing.
+    fn idle(&self) -> bool {
+        !self.dirty
+            && !self.stale
+            && !self.fresh
+            && !self.scrolled
+            && !self.was_sliding
+            && self.slides.is_empty()
+            && self.loads.is_empty()
+            && self.touched.is_empty()
+            && self.drag.is_none()
+            && self.reveal.is_none()
+            && self.pending_click.is_none()
+    }
+
     /// Build the parts of a tree-view node.
     pub(crate) fn new(ui: &mut Ui, tn: &TreeNames, node: NodeId) -> Result<TreeView, Error> {
         let (body, line, editor) = if parts::built(ui, node, tn.body) {
@@ -722,6 +741,7 @@ impl TreeView {
             renaming: None,
             event: None,
             hint: std::cell::Cell::new(0),
+            framed_at: None,
             slides: Vec::new(),
             was_sliding: false,
             animate: false,
@@ -2147,9 +2167,19 @@ impl Widgets {
         self.trees.retain(|t| ui.context().node(t.node).is_some());
         for i in 0..self.trees.len() {
             changed |= self.drag_frame(ui, i, now);
+            // nothing the view follows changed since its last frame
+            if self.trees[i].framed_at == Some(ui.paint_state()) && self.trees[i].idle() {
+                continue;
+            }
+            // nothing of it can be seen: its rows wait (`framed_at` stays
+            // old, so the frame that shows it makes them)
+            if self.trees[i].idle() && !ui.can_be_seen(self.trees[i].node) {
+                continue;
+            }
             let r = self.tree_frame(ui, i);
             debug_assert!(r.is_ok(), "tree-view: {r:?}");
             changed |= r.unwrap_or(false);
+            self.trees[i].framed_at = Some(ui.paint_state());
         }
         changed
     }

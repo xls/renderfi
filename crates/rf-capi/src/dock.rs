@@ -96,59 +96,71 @@ pub unsafe extern "C" fn rfDockAttach(context: RfContext, dock: RfNode) -> RfRes
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDockSaveLayout(context: RfContext, dock: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    if pText.is_null() || pLength.is_null() {
-        return crate::null_arg("pText or pLength");
-    }
-    unsafe {
-        with_dock(context, dock, |ui, d, saved| {
-            *saved = d.save(ui);
-            *pText = saved.as_ptr() as *const c_char;
-            *pLength = saved.len();
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        if pText.is_null() || pLength.is_null() {
+            return crate::null_arg("pText or pLength");
+        }
+        unsafe {
+            with_dock(context, dock, |ui, d, saved| {
+                *saved = d.save(ui);
+                *pText = saved.as_ptr() as *const c_char;
+                *pLength = saved.len();
+                RF_SUCCESS
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDockRestoreLayout(context: RfContext, dock: RfNode, text: *const c_char, textLength: usize) -> RfResult {
-    let Some(text) = (unsafe { str_arg(text, textLength) }) else { return crate::bad_text("text") };
-    unsafe {
-        with_dock(context, dock, |ui, d, _| match d.restore(ui, text) {
-            Ok(()) => RF_SUCCESS,
-            Err(why) => fail(RF_ERROR_PARSE, format!("rfDockRestoreLayout: {why}")),
-        })
-    }
+    guard(|| {
+        let Some(text) = (unsafe { str_arg(text, textLength) }) else { return crate::bad_text("text") };
+        unsafe {
+            with_dock(context, dock, |ui, d, _| match d.restore(ui, text) {
+                Ok(()) => RF_SUCCESS,
+                Err(why) => fail(RF_ERROR_PARSE, format!("rfDockRestoreLayout: {why}")),
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDockMovePanel(context: RfContext, panel: RfNode, area: RfNode, zone: RfDockZone) -> RfResult {
-    let zone = match zone {
-        RF_DOCK_ZONE_CENTER => Zone::Center,
-        RF_DOCK_ZONE_LEFT => Zone::Left,
-        RF_DOCK_ZONE_RIGHT => Zone::Right,
-        RF_DOCK_ZONE_TOP => Zone::Top,
-        RF_DOCK_ZONE_BOTTOM => Zone::Bottom,
-        _ => return RF_ERROR_INVALID_ARGUMENT,
-    };
-    unsafe { with_dock(context, area, |ui, d, _| result(d.move_panel(ui, NodeId(panel), NodeId(area), zone))) }
+    guard(|| {
+        let zone = match zone {
+            RF_DOCK_ZONE_CENTER => Zone::Center,
+            RF_DOCK_ZONE_LEFT => Zone::Left,
+            RF_DOCK_ZONE_RIGHT => Zone::Right,
+            RF_DOCK_ZONE_TOP => Zone::Top,
+            RF_DOCK_ZONE_BOTTOM => Zone::Bottom,
+            _ => return RF_ERROR_INVALID_ARGUMENT,
+        };
+        unsafe { with_dock(context, area, |ui, d, _| result(d.move_panel(ui, NodeId(panel), NodeId(area), zone))) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDockRemovePanel(context: RfContext, panel: RfNode) -> RfResult {
-    unsafe { with_dock(context, panel, |ui, d, _| result(d.remove_panel(ui, NodeId(panel)))) }
+    guard(|| {
+        unsafe { with_dock(context, panel, |ui, d, _| result(d.remove_panel(ui, NodeId(panel)))) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDockActivatePanel(context: RfContext, panel: RfNode) -> RfResult {
-    unsafe { with_dock(context, panel, |ui, d, _| result(d.activate(ui, NodeId(panel)))) }
+    guard(|| {
+        unsafe { with_dock(context, panel, |ui, d, _| result(d.activate(ui, NodeId(panel)))) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDockToggleMaximize(context: RfContext, area: RfNode) -> RfResult {
-    unsafe {
-        with_dock(context, area, |ui, d, _| match d.area_of(ui, NodeId(area)) {
-            Some(a) => result(d.toggle_maximize(ui, a)),
-            None => fail(RF_ERROR_INVALID_ARGUMENT, "rfDockToggleMaximize: not in an area"),
-        })
-    }
+    guard(|| {
+        unsafe {
+            with_dock(context, area, |ui, d, _| match d.area_of(ui, NodeId(area)) {
+                Some(a) => result(d.toggle_maximize(ui, a)),
+                None => fail(RF_ERROR_INVALID_ARGUMENT, "rfDockToggleMaximize: not in an area"),
+            })
+        }
+    })
 }

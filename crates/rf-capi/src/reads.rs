@@ -93,29 +93,35 @@ pub unsafe extern "C" fn rfGetPreviousSibling(context: RfContext, node: RfNode, 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetChildCount(context: RfContext, node: RfNode, pCount: *mut u32) -> RfResult {
-    let Some(out) = (unsafe { pCount.as_mut() }) else { return crate::null_arg("pCount") };
-    unsafe {
-        with_node(context, node, |_, n| {
-            *out = n.children.len() as u32;
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        let Some(out) = (unsafe { pCount.as_mut() }) else { return crate::null_arg("pCount") };
+        unsafe {
+            with_node(context, node, |_, n| {
+                *out = n.children.len() as u32;
+                RF_SUCCESS
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetChildren(context: RfContext, node: RfNode, pCount: *mut u32, pChildren: *mut RfNode) -> RfResult {
-    unsafe { with_node(context, node, |_, n| write_array(n.children.iter().map(|c| c.0), pCount, pChildren)) }
+    guard(|| {
+        unsafe { with_node(context, node, |_, n| write_array(n.children.iter().map(|c| c.0), pCount, pChildren)) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetNodeType(context: RfContext, node: RfNode, pType: *mut RfTypeId) -> RfResult {
-    let Some(out) = (unsafe { pType.as_mut() }) else { return crate::null_arg("pType") };
-    unsafe {
-        with_node(context, node, |_, n| {
-            *out = n.ty.0;
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        let Some(out) = (unsafe { pType.as_mut() }) else { return crate::null_arg("pType") };
+        unsafe {
+            with_node(context, node, |_, n| {
+                *out = n.ty.0;
+                RF_SUCCESS
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -151,18 +157,22 @@ unsafe fn select(context: RfContext, scope: RfNode, selectors: *const c_char, le
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfQuerySelector(context: RfContext, scope: RfNode, selectors: *const c_char, selectorsLength: usize, pNode: *mut RfNode) -> RfResult {
-    let Some(out) = (unsafe { pNode.as_mut() }) else { return crate::null_arg("pNode") };
-    unsafe { select(context, scope, selectors, selectorsLength, 1, |found| node_out(out, found.first().copied())) }
+    guard(|| {
+        let Some(out) = (unsafe { pNode.as_mut() }) else { return crate::null_arg("pNode") };
+        unsafe { select(context, scope, selectors, selectorsLength, 1, |found| node_out(out, found.first().copied())) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfQuerySelectorAll(context: RfContext, scope: RfNode, selectors: *const c_char, selectorsLength: usize, pCount: *mut u32, pNodes: *mut RfNode) -> RfResult {
-    if pCount.is_null() {
-        return crate::null_arg("pCount");
-    }
-    // with an array, matching stops when it is full plus one (to tell RF_INCOMPLETE)
-    let limit = if pNodes.is_null() { usize::MAX } else { (unsafe { *pCount }) as usize + 1 };
-    unsafe { select(context, scope, selectors, selectorsLength, limit, |found| write_array(found.into_iter().map(|n| n.0), pCount, pNodes)) }
+    guard(|| {
+        if pCount.is_null() {
+            return crate::null_arg("pCount");
+        }
+        // with an array, matching stops when it is full plus one (to tell RF_INCOMPLETE)
+        let limit = if pNodes.is_null() { usize::MAX } else { (unsafe { *pCount }) as usize + 1 };
+        unsafe { select(context, scope, selectors, selectorsLength, limit, |found| write_array(found.into_iter().map(|n| n.0), pCount, pNodes)) }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -181,28 +191,30 @@ pub unsafe extern "C" fn rfHitTest(context: RfContext, x: f32, y: f32, pNode: *m
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetNodeBox(context: RfContext, node: RfNode, pBox: *mut RfNodeBox) -> RfResult {
-    let Some(out) = (unsafe { pBox.as_mut() }) else { return crate::null_arg("pBox") };
-    unsafe {
-        with_node(context, node, |ui, n| {
-            let (Some(l), Some(screen), Some(to_screen)) = (ui.layout(n.id), ui.screen_rect(n.id), ui.node_to_screen(n.id)) else { return RF_EMPTY };
-            *out = RfNodeBox {
-                screenBox: rect_to_c(screen),
-                toScreen: to_screen,
-                sType: RF_STRUCTURE_TYPE_NODE_BOX,
-                pNext: std::ptr::null(),
-                borderBox: rect_to_c(l.rect),
-                contentBox: rect_to_c(l.content),
-                scrollSize: RfSize { width: l.content_size.0, height: l.content_size.1 },
-            };
-            RF_SUCCESS
-        })
-    }
+    guard(|| {
+        let Some(out) = (unsafe { pBox.as_mut() }) else { return crate::null_arg("pBox") };
+        unsafe {
+            with_node(context, node, |ui, n| {
+                let (Some(l), Some(screen), Some(to_screen)) = (ui.layout(n.id), ui.screen_rect(n.id), ui.node_to_screen(n.id)) else { return RF_EMPTY };
+                *out = RfNodeBox {
+                    screenBox: rect_to_c(screen),
+                    toScreen: to_screen,
+                    sType: RF_STRUCTURE_TYPE_NODE_BOX,
+                    pNext: std::ptr::null(),
+                    borderBox: rect_to_c(l.rect),
+                    contentBox: rect_to_c(l.content),
+                    scrollSize: RfSize { width: l.content_size.0, height: l.content_size.1 },
+                };
+                RF_SUCCESS
+            })
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetComputedValue(context: RfContext, node: RfNode, property: RfAtom, pValue: *mut RfValue) -> RfResult {
-    let Some(out) = (unsafe { pValue.as_mut() }) else { return crate::null_arg("pValue") };
     guard(|| {
+        let Some(out) = (unsafe { pValue.as_mut() }) else { return crate::null_arg("pValue") };
         let (c, ui) = match unsafe { owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
@@ -247,10 +259,14 @@ unsafe fn text(context: RfContext, node: RfNode, pText: *mut *const c_char, pLen
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetText(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    unsafe { text(context, node, pText, pLength, Ui::shown_text) }
+    guard(|| {
+        unsafe { text(context, node, pText, pLength, Ui::shown_text) }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetTextContent(context: RfContext, node: RfNode, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
-    unsafe { text(context, node, pText, pLength, Ui::text_content) }
+    guard(|| {
+        unsafe { text(context, node, pText, pLength, Ui::text_content) }
+    })
 }

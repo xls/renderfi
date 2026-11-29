@@ -4,7 +4,7 @@
 //! the answers are what the styling saw.
 
 use crate::frame::{El, ElEnv};
-use crate::{Diagnostic, NodeId, Ui, Value, flags};
+use crate::{Diagnostic, NodeId, PaintState, Ui, Value, flags};
 use rf_markup::Selector;
 
 impl Ui {
@@ -129,7 +129,7 @@ impl Ui {
     /// A value that changes whenever the picture would: tree and property
     /// changes, layout, scrolling, hover and focus styles. Tests compare it
     /// before and after a frame to tell whether anything changed.
-    pub fn paint_state(&self) -> (u64, u64, u64, u32, u32) {
+    pub fn paint_state(&self) -> PaintState {
         self.frame.paint_state(&self.ctx)
     }
 }

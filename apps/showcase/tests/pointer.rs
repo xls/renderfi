@@ -101,8 +101,10 @@ fn a_pointer_that_moves_over_the_list_costs_no_more_than_a_few_rows() {
     let moving = run(&mut app, &mut platform, 240, true);
     println!("still:  {} frames, half {:?}, worst {:?}, styled {}, relayouts {}", still.frames, still.half(), still.turns.last().unwrap(), still.styled, still.relayouts);
     println!("moving: {} frames, half {:?}, worst {:?}, styled {}, relayouts {}, hovers {}, cursors {}", moving.frames, moving.half(), moving.turns.last().unwrap(), moving.styled, moving.relayouts, moving.hovers, moving.cursors);
-    // the demo animates: a frame per display frame, with and without the pointer
-    assert!(still.frames >= 230, "the demo draws every display frame: {still:?}");
+    // the demo is at rest: no frame is drawn while nothing changes (a
+    // widget that asked for a frame in every turn made 240 of them here);
+    // the pointer makes a frame per display frame
+    assert!(still.frames <= 10, "a UI at rest draws no frames: {} frames", still.frames);
     assert!(moving.frames >= 230, "the pointer takes no frames away: {} frames", moving.frames);
     assert!(moving.hovers >= 20, "the pointer went over rows: {} hovers", moving.hovers);
     // the hand stays the hand between two rows (only a group heading has the arrow)

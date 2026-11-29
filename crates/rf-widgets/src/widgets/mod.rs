@@ -756,6 +756,8 @@ pub struct Widgets {
     lang: Option<String>,
     /// The time rulers (their ticks follow their width).
     pub(crate) rulers: Vec<NodeId>,
+    /// What each ruler's parts were made for last (`rulers_frame`).
+    pub(crate) rulers_seen: Vec<(NodeId, ruler::RulerKey)>,
     /// The tree-views: their models and pooled rows.
     pub(crate) trees: Vec<tree_view::TreeView>,
     /// The tree-view whose row is being renamed.
@@ -872,6 +874,7 @@ impl Widgets {
             seen: u64::MAX,
             lang: ui.language().map(str::to_string),
             rulers: Vec::new(),
+            rulers_seen: Vec::new(),
             trees: Vec::new(),
             rename: None,
             custom: composite::Registry::default(),

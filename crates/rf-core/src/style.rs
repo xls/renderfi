@@ -11,6 +11,9 @@ use crate::math::LenEnv;
 use crate::value::{Length, LengthUnit, Value};
 use crate::deco::{BoxDeco, Line, Side, TextShadows};
 use crate::effects::{Blend, ClipPath, FilterList, MaskImage, NodeEffects};
+use crate::intern::{Interned, Table};
+use rf_util::mem::Counter;
+use std::sync::LazyLock;
 
 use rf_layout as L;
 
@@ -150,7 +153,7 @@ pub struct TextStyle {
     /// table shared by the program; 0: none is set. Read with
     /// [`TextStyle::rare`]. This keeps the style small: it is copied and
     /// compared for every node.
-    pub rare: u16,
+    pub rare: u32,
 }
 
 /// Split on spaces that are not inside parentheses.
@@ -1092,9 +1095,9 @@ pub struct TextRare {
     /// `text-decoration-thickness` in px; 0 means auto.
     pub decoration_thickness: f32,
     /// `font-variation-settings`: a number for [`tag_settings`]; 0: normal.
-    pub variations: u16,
+    pub variations: u32,
     /// `font-feature-settings`: a number for [`tag_settings`]; 0: normal.
-    pub features: u16,
+    pub features: u32,
     /// `word-spacing` in px.
     pub word_spacing: f32,
     /// `line-clamp`: most lines shown; 0: all. Not inherited.
@@ -1129,36 +1132,34 @@ impl TextRare {
 }
 
 /// Every different list of `font-variation-settings` and
-/// `font-feature-settings` in use (number - 1 is the place).
-static TAG_LISTS: std::sync::RwLock<Vec<TagSettings>> = std::sync::RwLock::new(Vec::new());
+/// `font-feature-settings` in use (see `crate::intern`). A list is kept
+/// while a [`TextRare`] holds it.
+static TAG_LISTS: LazyLock<Table<TagSettings>> = LazyLock::new(|| Table::new("font axes and features", &TAG_BYTES, None));
+static TAG_BYTES: Counter = Counter::new("styles/font axes and features");
 
 /// Axis values or feature switches: (tag, value).
 pub type TagSettings = Vec<([u8; 4], f32)>;
 
-/// The list of [`TextRare::variations`] or [`TextRare::features`].
-pub fn tag_settings(n: u16) -> TagSettings {
-    if n == 0 {
-        return Vec::new();
+impl Interned for TagSettings {
+    fn hash_key(&self) -> u64 {
+        crate::intern::hash_bytes(self.iter().map(|(t, v)| (u32::from_le_bytes(*t) as u64) << 32 | v.to_bits() as u64))
     }
-    let table = TAG_LISTS.read().unwrap_or_else(|p| p.into_inner());
-    table.get(n as usize - 1).cloned().unwrap_or_default()
+    fn heap_bytes(&self) -> usize {
+        self.capacity() * size_of::<([u8; 4], f32)>()
+    }
 }
 
-/// The number of a list for [`tag_settings`] (0 for an empty list, and
-/// when 65535 lists are in use).
-fn tag_list_number(list: TagSettings) -> u16 {
+/// The list of [`TextRare::variations`] or [`TextRare::features`].
+pub fn tag_settings(n: u32) -> TagSettings {
+    TAG_LISTS.get(n).unwrap_or_default()
+}
+
+/// The number of a list for [`tag_settings`] (0 for an empty list).
+fn tag_list_number(list: TagSettings) -> u32 {
     if list.is_empty() {
         return 0;
     }
-    let mut table = TAG_LISTS.write().unwrap_or_else(|p| p.into_inner());
-    match table.iter().position(|x| *x == list) {
-        Some(i) => i as u16 + 1,
-        None if table.len() < u16::MAX as usize => {
-            table.push(list);
-            table.len() as u16
-        }
-        None => 0,
-    }
+    TAG_LISTS.intern(list)
 }
 
 /// Read CSS `font-variation-settings` (`"wght" 650, "wdth" 80`) or
@@ -1188,8 +1189,52 @@ pub fn parse_tag_settings(s: &str) -> Option<TagSettings> {
         .collect()
 }
 
-/// Every different [`TextRare`] in use (a handful per app).
-static RARE: std::sync::RwLock<Vec<TextRare>> = std::sync::RwLock::new(Vec::new());
+/// Every different [`TextRare`] in use (a handful per app, and one per
+/// frame of an animation of one of its values; see `crate::intern`). The
+/// frame pins the ones its styles hold ([`TextStyle::pin`]).
+static RARE: LazyLock<Table<TextRare>> = LazyLock::new(|| Table::new("rare text values", &RARE_BYTES, Some((pin_rare_lists, unpin_rare_lists))));
+static RARE_BYTES: Counter = Counter::new("styles/rare text values");
+
+impl Interned for TextRare {
+    fn hash_key(&self) -> u64 {
+        let r = self;
+        crate::intern::hash_bytes([
+            r.indent.to_bits() as u64 | (r.decoration_color as u64) << 32,
+            r.decoration_thickness.to_bits() as u64 | (r.word_spacing.to_bits() as u64) << 32,
+            r.variations as u64 | (r.features as u64) << 32,
+            r.placeholder_color as u64 | (r.selection_color as u64) << 32,
+            r.selection_background as u64 | (r.line_clamp as u64) << 32 | (r.flags as u64) << 48,
+        ])
+    }
+}
+
+/// A new [`TextRare`] keeps its lists of axes and features.
+fn pin_rare_lists(r: &TextRare) {
+    TAG_LISTS.pin(r.variations);
+    TAG_LISTS.pin(r.features);
+}
+
+/// A [`TextRare`] that goes lets go of its lists.
+fn unpin_rare_lists(r: &TextRare) {
+    TAG_LISTS.unpin(r.variations);
+    TAG_LISTS.unpin(r.features);
+}
+
+/// The number of values each shared style table holds now: font axes and
+/// features, rare text values, text shadows past the second (for tests
+/// and tools).
+pub fn shared_table_sizes() -> [usize; 3] {
+    [TAG_LISTS.len(), RARE.len(), crate::deco::more_shadows_len()]
+}
+
+/// Move the clock of the shared style tables on (tests that run an
+/// animation for hours in a second).
+#[doc(hidden)]
+pub fn advance_shared_tables_clock(seconds: f64) {
+    TAG_LISTS.advance_clock(seconds);
+    RARE.advance_clock(seconds);
+    crate::deco::advance_shadows_clock(seconds);
+}
 
 impl TextStyle {
     pub const ROOT: TextStyle = TextStyle {
@@ -1262,8 +1307,28 @@ impl TextStyle {
         if self.rare == 0 {
             return TextRare::default();
         }
-        let table = RARE.read().unwrap_or_else(|p| p.into_inner());
-        table.get(self.rare as usize - 1).copied().unwrap_or_default()
+        RARE.get(self.rare).unwrap_or_default()
+    }
+
+    /// The handles of shared tables the style holds: (rare values, more
+    /// text shadows). Both 0 for nearly every style.
+    pub fn handles(&self) -> (u32, u32) {
+        (self.rare, self.shadows.more_handle())
+    }
+
+    /// Keep the shared values of these handles ([`TextStyle::handles`]):
+    /// a style that stays (the style of a box) pins them, and unpins them
+    /// when it goes. A value nothing pins is dropped some seconds after
+    /// its last use (see `crate::intern`).
+    pub fn pin(handles: (u32, u32)) {
+        RARE.pin(handles.0);
+        crate::deco::pin_shadows(handles.1);
+    }
+
+    /// Let go of [`TextStyle::pin`].
+    pub fn unpin(handles: (u32, u32)) {
+        RARE.unpin(handles.0);
+        crate::deco::unpin_shadows(handles.1);
     }
 
     /// `font-variation-settings` of the style.
@@ -1279,24 +1344,12 @@ impl TextStyle {
         }
     }
 
-    /// Change the rare values. (More than 65535 different sets: the new
-    /// one is dropped.)
+    /// Change the rare values. (When the table is full of values in use,
+    /// they are left out, with a warning.)
     fn set_rare(&mut self, change: impl FnOnce(&mut TextRare)) {
         let mut r = self.rare();
         change(&mut r);
-        self.rare = if r == TextRare::default() {
-            0
-        } else {
-            let mut table = RARE.write().unwrap_or_else(|p| p.into_inner());
-            match table.iter().position(|x| *x == r) {
-                Some(i) => i as u16 + 1,
-                None if table.len() < u16::MAX as usize => {
-                    table.push(r);
-                    table.len() as u16
-                }
-                None => 0,
-            }
-        };
+        self.rare = if r == TextRare::default() { 0 } else { RARE.intern(r) };
     }
 }
 
@@ -1385,8 +1438,8 @@ pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle,
             own(*name, used);
         }
     }
+    finish(&mut cs, late, &local, warnings);
     env.used.set(env.used.get() | local.used.get());
-    finish(&mut cs, late, warnings);
     cs
 }
 
@@ -2128,7 +2181,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
 
 /// What depends on several values: grid properties count on a grid only,
 /// the box clips when it does not show its overflow, and the transform.
-fn finish(cs: &mut ComputedStyle, mut late: Late, warnings: &mut Vec<String>) {
+fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut Vec<String>) {
     warnings.append(&mut late.space_warnings);
     // how far a span with this style is raised on its line
     cs.text.rise = cs.vertical_align.raise(cs.text.font_size, cs.text.line_height);
@@ -2189,7 +2242,7 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, warnings: &mut Vec<String>) {
     }
     cs.paint.effects = late.effects.and_then(|set| effects(&set, warnings));
     if let Some(set) = late.deco {
-        cs.paint.deco = deco(&set, warnings);
+        cs.paint.deco = deco(&set, env, warnings);
         cs.sync_border();
     }
     // border-radius: 50%: the corners without a radius of their own
@@ -2200,7 +2253,7 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, warnings: &mut Vec<String>) {
         }
     }
     if let Some(value) = late.text_shadow {
-        match TextShadows::parse(value.as_str().unwrap_or_default(), cs.text.color) {
+        match TextShadows::parse_env(value.as_str().unwrap_or_default(), cs.text.color, env) {
             Ok(shadows) => cs.text.shadows = shadows,
             Err(w) => warnings.push(w),
         }
@@ -2220,7 +2273,7 @@ fn font_weight(x: Atom) -> u16 {
 /// The decorations from the property values that are set. A value that
 /// cannot be read counts as not set and gives a warning.
 #[cold]
-fn deco(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<BoxDeco>> {
+fn deco(set: &[(Atom, &Value)], env: &LenEnv, warnings: &mut Vec<String>) -> Option<Box<BoxDeco>> {
     let mut d = BoxDeco::default();
     let text = |name: Atom| set.iter().find(|(n, _)| *n == name).and_then(|(_, v)| v.as_str()).unwrap_or_default();
     match crate::deco::parse_layers(text(a::BACKGROUND_IMAGE), text(a::BACKGROUND_SIZE), text(a::BACKGROUND_POSITION), text(a::BACKGROUND_REPEAT)) {
@@ -2264,7 +2317,7 @@ fn deco(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<BoxDec
         let place = |names: [Atom; 4]| names.iter().position(|n| n == name);
         let string = value.as_str().unwrap_or_default();
         match (*name, *value) {
-            (a::BOX_SHADOW, _) => match crate::deco::Shadow::parse_list(string) {
+            (a::BOX_SHADOW, _) => match crate::deco::Shadow::parse_list_env(string, env) {
                 Ok(list) => d.shadows = list,
                 Err(w) => warnings.push(w),
             },
