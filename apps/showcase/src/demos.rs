@@ -78,7 +78,7 @@ pub const DEMOS: &[Demo] = &[
     live("keyframes/spinner", "Loading spinners", "rotate, staggered dots, rising bars"),
     live("keyframes/pulse", "Pulse", "radar, heart beat, badge, breathing orb and ripples"),
     live("keyframes/bounce", "Bounce", "alternate with an ease-out curve, squash and a soft shadow"),
-    live("keyframes/shake", "Shake", "many keyframes, then a rest"),
+    live("keyframes/shake", "Shake and friends", "error shake, earthquake, wobble, rubber band, tada, and a button that runs away"),
     live("keyframes/typewriter", "Typewriter", "steps(): one jump per letter"),
     live("keyframes/marquee", "Marquee", "a ticker through a clipping box"),
     live("keyframes/stagger", "Staggered entrance", "the same animation with growing delays"),

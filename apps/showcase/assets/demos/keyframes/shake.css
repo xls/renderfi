@@ -1,21 +1,80 @@
-/* Shake: many keyframes close together, then a rest in the same run, so
-   the field shakes once every 2 s. */
-.k-shake .field { width: 280; height: 34; padding: 0 10; align-items: center; border-radius: 6;
-                  border-width: 2; border-color: #e5534b; background-color: var(--panel);
-                  animation: k-shake 2s ease-in-out infinite }
-.k-shake .error { color: #e5534b; font-size: 12 }
-@keyframes k-shake {
-  from { transform: translateX(0) }
-  4% { transform: translateX(-10px) }
-  8% { transform: translateX(10px) }
-  12% { transform: translateX(-8px) }
-  16% { transform: translateX(8px) }
-  20% { transform: translateX(-4px) }
-  24% { transform: translateX(0) }
-  to { transform: translateX(0) }
+/* Shakes and friends: many keyframes close together, then a rest in the
+   same run of 3 s. Delays let them take turns. */
+.k-shake .grid { flex-direction: row; flex-wrap: wrap; gap: 12; width: 924 }
+.k-shake .cell { width: 300; height: 150; flex-direction: column; align-items: center; justify-content: center; gap: 8;
+                 border-radius: 14; background-color: var(--panel) }
+.k-shake .cell > .label { position: absolute; bottom: 10 }
+
+.k-shake .field { width: 220; height: 34; padding: 0 10; align-items: center; border-radius: 8; border-width: 2;
+  border-color: #f43f5e; background-color: var(--bg); animation: k-shake-no 3s ease-in-out infinite }
+.k-shake .error { color: #f43f5e; font-size: 12 }
+
+.k-shake .tower { flex-direction: column; align-items: center; transform-origin: bottom;
+  animation: k-shake-quake 3s linear 0.5s infinite }
+.k-shake .tower box { height: 22; border-radius: 4; background-image: linear-gradient(90deg, #14b8a6, #0d9488) }
+.k-shake .floor3 { width: 40 }
+.k-shake .floor2 { width: 60 }
+.k-shake .floor1 { width: 80 }
+
+.k-shake .pill { padding: 8 20; border-radius: 20; background-image: linear-gradient(135deg, #8b5cf6, #ec4899) }
+.k-shake .pill text { color: #ffffff; font-weight: bold }
+.k-shake .wobble { animation: k-shake-wobble 3s ease-in-out 1s infinite }
+.k-shake .band { animation: k-shake-band 3s ease-in-out 1.5s infinite }
+.k-shake .star { width: 48; height: 48; color: #fbbf24; filter: drop-shadow(0 0 10px #fbbf2480);
+  animation: k-shake-tada 3s ease-in-out 2s infinite }
+
+/* catch me: four zones over the cell take the hover; the button runs to
+   the zone across from the one under the pointer */
+.k-shake .runner { position: absolute; left: 27; top: 22; padding: 6 14; border-radius: 16; background-color: var(--accent);
+  pointer-events: none; transition: transform 350ms cubic-bezier(0.34, 1.56, 0.64, 1) }
+.k-shake .runner text { color: var(--accent-fg) }
+.k-shake .zone { position: absolute; width: 150; height: 75 }
+.k-shake .z1 { left: 0; top: 0 }
+.k-shake .z2 { left: 150; top: 0 }
+.k-shake .z3 { left: 0; top: 75 }
+.k-shake .z4 { left: 150; top: 75 }
+.k-shake .dodge:has(.z1:hover) .runner { transform: translate(150px, 60px) }
+.k-shake .dodge:has(.z2:hover) .runner { transform: translate(0px, 60px) }
+.k-shake .dodge:has(.z3:hover) .runner { transform: translate(150px, 0px) }
+
+@keyframes k-shake-no {
+  from { transform: translateX(0); box-shadow: 0 0 0 0 #f43f5e00 }
+  3% { transform: translateX(-10px); box-shadow: 0 0 0 4px #f43f5e60 }
+  6% { transform: translateX(10px) } 9% { transform: translateX(-8px) } 12% { transform: translateX(8px) }
+  15% { transform: translateX(-4px) }
+  18% { transform: translateX(0); box-shadow: 0 0 0 4px #f43f5e60 }
+  40% { box-shadow: 0 0 0 0 #f43f5e00 }
 }
-/* with reduced motion the field does not shake: the red border and the
-   message say it all */
+@keyframes k-shake-quake {
+  from { transform: translate(0, 0) rotate(0deg) }
+  2% { transform: translate(-3px, 1px) rotate(-2deg) } 4% { transform: translate(3px, -1px) rotate(2deg) }
+  6% { transform: translate(-4px, 0) rotate(-3deg) } 8% { transform: translate(4px, 1px) rotate(2deg) }
+  10% { transform: translate(-2px, -1px) rotate(-1deg) } 12% { transform: translate(3px, 0) rotate(1deg) }
+  14% { transform: translate(-1px, 1px) rotate(-1deg) }
+  16% { transform: translate(0, 0) rotate(0deg) }
+}
+@keyframes k-shake-wobble {
+  from { transform: translateX(0) rotate(0deg) }
+  4% { transform: translateX(-24px) rotate(-6deg) } 8% { transform: translateX(18px) rotate(4deg) }
+  12% { transform: translateX(-12px) rotate(-3deg) } 16% { transform: translateX(8px) rotate(2deg) }
+  20% { transform: translateX(-4px) rotate(-1deg) }
+  24% { transform: translateX(0) rotate(0deg) }
+}
+@keyframes k-shake-band {
+  from { transform: scale(1, 1) } 6% { transform: scale(1.3, 0.72) } 9% { transform: scale(0.75, 1.25) }
+  12% { transform: scale(1.15, 0.85) } 15% { transform: scale(0.95, 1.05) } 18% { transform: scale(1.04, 0.96) }
+  22% { transform: scale(1, 1) }
+}
+@keyframes k-shake-tada {
+  from { transform: scale(1) rotate(0deg) }
+  3% { transform: scale(0.88) rotate(-4deg) } 6% { transform: scale(0.88) rotate(-4deg) }
+  9% { transform: scale(1.18) rotate(4deg) } 12% { transform: scale(1.18) rotate(-4deg) }
+  15% { transform: scale(1.18) rotate(4deg) } 18% { transform: scale(1.18) rotate(-4deg) }
+  21% { transform: scale(1.18) rotate(4deg) }
+  26% { transform: scale(1) rotate(0deg) }
+}
+/* with reduced motion nothing shakes: the red border and the message
+   say it all, and the button stays put */
 @media (prefers-reduced-motion: reduce) {
-  .k-shake .field { animation: none }
+  .k-shake .cell * { animation: none; transition: none }
 }
