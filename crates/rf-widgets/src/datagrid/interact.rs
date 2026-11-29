@@ -122,7 +122,8 @@ impl Widgets {
     pub(crate) fn data_grid_tab(&mut self, ui: &mut Ui, forward: bool) -> bool {
         let Some((grid, cell)) = self.focused_cell(ui) else { return false };
         let list = ui.focus_order(Some(cell));
-        let at = ui.focused().and_then(|f| list.iter().position(|&n| n == f));
+        // (a field being typed in counts as its widget's Tab stop)
+        let at = ui.focused().and_then(|f| ui.tab_stop(f)).and_then(|f| list.iter().position(|&n| n == f));
         match (at, forward) {
             (Some(i), true) if i + 1 < list.len() => ui.focus(Some(list[i + 1])),
             (Some(i), false) if i > 0 => ui.focus(Some(list[i - 1])),

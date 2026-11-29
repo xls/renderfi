@@ -361,7 +361,9 @@ fn up_and_down_go_between_rows_and_tab_between_editors() {
     assert_eq!(t.ui.focused(), Some(editor(&t, grid, "location", 0)), "back up: the first number");
     assert!(t.app.property_events(grid).is_empty(), "Up and Down change no value");
     t.key(Key::Tab);
-    assert_eq!(t.ui.focused(), Some(editor(&t, grid, "location", 1)));
+    // (the number is typed in at once: its text field has the keyboard)
+    assert_eq!(t.ui.focused().and_then(|f| t.ui.tab_stop(f)), Some(editor(&t, grid, "location", 1)));
+    assert!(t.ui.editing().is_some());
     // Down from a text field that is being edited commits it and moves on
     let name = editor(&t, grid, "name", 0);
     t.ui.focus(Some(name));

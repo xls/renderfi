@@ -206,8 +206,16 @@ fn tab_goes_through_the_widgets_of_the_active_row() {
     assert_eq!(t.ui.focused(), Some(cb));
     t.key(Key::Tab);
     t.key(Key::Tab);
+    // the number is typed in at once
+    assert_eq!(t.ui.focused().and_then(|f| t.ui.tab_stop(f)), Some(nf));
+    assert_eq!(number::editor_text(&t.ui, nf).as_deref(), Some("2"));
+    // Shift+Tab from the number: the widget before it, not the field itself
+    t.key_with(Key::Tab, Modifiers { shift: true, ..Default::default() });
+    assert_eq!(t.ui.focused(), Some(sel));
+    t.key(Key::Tab);
+    // Escape ends the typing, the next one goes back to the rows
+    t.key(Key::Escape);
     assert_eq!(t.ui.focused(), Some(nf));
-    // Escape: back to the rows
     t.key(Key::Escape);
     assert_eq!(t.ui.focused(), Some(tree));
     t.key(Key::Down);
@@ -216,7 +224,7 @@ fn tab_goes_through_the_widgets_of_the_active_row() {
     t.key(Key::Tab);
     t.key(Key::Tab);
     t.key(Key::Tab);
-    assert_eq!(t.ui.focused(), Some(part(&t, tree, ids[3], "number-field")));
+    assert_eq!(t.ui.focused().and_then(|f| t.ui.tab_stop(f)), Some(part(&t, tree, ids[3], "number-field")));
     t.key(Key::Tab);
     assert_eq!(t.ui.focused(), Some(t.by_id("after")));
     // Shift+Tab comes back to the tree-view, not into some row

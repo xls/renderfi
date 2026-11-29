@@ -971,3 +971,59 @@ fn read_only_values_and_the_status_bar_select_and_copy() {
         assert!(t.ui.text_selection().is_empty(), "{sel}: {:?}", t.ui.selected_text());
     }
 }
+
+#[test]
+fn tab_through_the_location_fields_moves_the_cube() {
+    let mut t = T::new();
+    let cube = t.at("view-persp", CUBE);
+    t.click(cube, NONE);
+    let grid = modeler::properties_node(&t.ui);
+    let loc = t.widgets.property_grid(grid).unwrap().editors("location").to_vec();
+    assert_eq!(loc.len(), 3);
+    // keys and the text they type, as main() sends them (the text only
+    // while a field is edited); the pointer is over the panel, not a view
+    fn type_str(t: &mut T, s: &str) {
+        for c in s.chars() {
+            t.ch(c);
+            if t.ui.editing().is_some() {
+                t.input(Input::Text(c.to_string()));
+            }
+        }
+    }
+    // the number-field that is typed in (its whole text is selected)
+    let typing = |t: &T| {
+        let editor = t.ui.editing().filter(|&e| t.ui.focused() == Some(e))?;
+        let all = t.ui.selection().is_some_and(|(n, a, b)| n == editor && a == 0 && Some(b) == t.ui.get(editor, "text").ok().and_then(|v| v.as_str().map(str::len)));
+        t.ui.context().node(editor).and_then(|n| n.parent).filter(|_| all)
+    };
+    // a click on Location X, a value, then only the keyboard
+    let r = t.ui.screen_rect(loc[0]).unwrap();
+    t.click((r.x + r.width * 0.5, r.y + r.height * 0.5), NONE);
+    assert_eq!(typing(&t), Some(loc[0]));
+    type_str(&mut t, "2");
+    t.key(Key::Tab, NONE);
+    assert_eq!(typing(&t), Some(loc[1]), "Tab: Location Y is typed in at once");
+    type_str(&mut t, "3.5");
+    t.key(Key::Tab, NONE);
+    assert_eq!(typing(&t), Some(loc[2]));
+    type_str(&mut t, "-4");
+    t.key(Key::Tab, NONE);
+    assert_eq!(t.cube_position(), Vec3::new(2.0, 3.5, -4.0));
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Transform"));
+    // Shift+Tab: back to Z (the field after it was left unchanged)
+    t.key(Key::Tab, SHIFT);
+    assert_eq!(typing(&t), Some(loc[2]));
+    t.key(Key::Tab, SHIFT);
+    assert_eq!(typing(&t), Some(loc[1]));
+    type_str(&mut t, "1");
+    t.key(Key::Enter, NONE);
+    assert_eq!(t.cube_position(), Vec3::new(2.0, 1.0, -4.0));
+    assert_eq!((t.ui.focused(), t.ui.editing()), (Some(loc[1]), None));
+    // a digit on the focused field is the field's, not a shortcut of the app
+    assert!(t.widgets.wants_key(&t.ui, &Key::Char('5'), NONE));
+    type_str(&mut t, "5");
+    assert_eq!(typing(&t), None, "the typed digit took the place of the selected number");
+    assert_eq!(t.ui.editing().and_then(|e| t.ui.get(e, "text").ok()), Some(Value::from("5")));
+    t.key(Key::Escape, NONE);
+    assert_eq!(t.cube_position(), Vec3::new(2.0, 1.0, -4.0), "Escape throws the typed number away");
+}

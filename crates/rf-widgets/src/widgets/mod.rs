@@ -476,7 +476,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "number-label", "text", "The text of a number-field. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0"), ("white-space", "nowrap")], vec![])?;
     add_type(ctx, "number-value", "text", "The shown number. It gets narrower before the arrows and the label do, and ends with an ellipsis. Made by the widget.",
         &[("pointer-events", "none"), ("flex-grow", "1"), ("min-width", "0"), ("overflow", "hidden"), ("text-overflow", "ellipsis"), ("text-align", "center"), ("white-space", "nowrap")], vec![])?;
-    add_type(ctx, "number-editor", "input", "The text field for typing a number. Made by the widget.", &[("on-submit", action::NUMBER_SUBMIT), ("display", "none"), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
+    add_type(ctx, "number-editor", "input", "The text field for typing a number. Made by the widget.", &[("on-submit", action::NUMBER_SUBMIT), ("focusable", "false"), ("display", "none"), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
 
     // color picker (the `pickers` feature)
     #[cfg(feature = "pickers")]
@@ -948,6 +948,18 @@ impl Widgets {
     }
 
     fn input_inside(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        let tab = matches!(event, Input::Key { key: Key::Tab, pressed: true, .. });
+        let before = ui.focused();
+        let mut out = self.input_event(ui, event);
+        // Tab into a widget whose text is in an inner field: type there at once
+        if tab && ui.focused() != before {
+            self.enter_field(ui);
+            out.append(&mut self.out);
+        }
+        out
+    }
+
+    fn input_event(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
         // data-grid: Escape and Tab in a cell editor
         if let Some(out) = self.grid_pre_input(ui, &event) {
             return out;
@@ -1089,8 +1101,9 @@ impl Widgets {
     }
 
     /// True if the focused widget takes this key itself, so the app should
-    /// not use it as a shortcut: every key while text is typed, and plain
-    /// letters while a tree-view has the focus (type-ahead).
+    /// not use it as a shortcut: every key while text is typed, plain
+    /// letters while a tree-view has the focus (type-ahead), and the keys
+    /// that start a number while a number-field has it.
     pub fn wants_key(&self, ui: &Ui, key: &Key, mods: renderfi::Modifiers) -> bool {
         let letter = matches!(key, Key::Char(c) if !c.is_control() && *c != ' ') && !mods.ctrl && !mods.alt && !mods.logo && !mods.shift;
         // data-grid: letters start an edit; copy, paste and friends are the
@@ -1098,7 +1111,8 @@ impl Widgets {
         let grid = letter && self.grid_focused(ui);
         let editor = ui.focused().is_some_and(|f| ui.is_editable(f)) || self.grid_focused(ui);
         let edit = editor && ui.edit_command_of(key, mods).is_some();
-        ui.editing().is_some() || (letter && self.tree_focused(ui)) || grid || edit || self.composite_wants_key(ui, key, mods)
+        let number = ui.focused().is_some_and(|f| self.starts_number(ui, f, key, mods));
+        ui.editing().is_some() || (letter && self.tree_focused(ui)) || grid || edit || number || self.composite_wants_key(ui, key, mods)
     }
 
     /// The actions the widgets made since the last call (only needed when
@@ -1262,7 +1276,7 @@ impl Widgets {
             WidgetKind::Check if enter => self.toggle_check(ui, node).map(|_| true),
             WidgetKind::Color if enter => self.open_color(ui, node).map(|_| true),
             WidgetKind::Slider => self.slider_key(ui, node, key),
-            WidgetKind::Number => self.number_key(ui, node, key),
+            WidgetKind::Number => self.number_key(ui, node, key, mods),
             WidgetKind::Ruler => self.ruler_key(ui, node, key),
             WidgetKind::Tree => self.tree_key(ui, node, key, mods),
             WidgetKind::Custom(i) => self.composite_call(ui, i, node, |w, cx| w.key(cx, key, mods)).unwrap_or(Ok(false)),
