@@ -23,6 +23,8 @@ struct T {
     timeline: TimelineView,
     scene: Timeline,
     app: App,
+    /// The window size of `frame` (W x H unless a test sets it).
+    size: (f32, f32),
 }
 
 const NONE: Modifiers = Modifiers { ctrl: false, shift: false, alt: false, logo: false };
@@ -44,7 +46,7 @@ impl T {
         files::Loader::install(&mut ui);
         let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, "dark", "en");
         let app = App::new(&mut ui, &mut widgets, &mut timeline, &mut scene, doc);
-        let mut t = T { ui, widgets, timeline, scene, app };
+        let mut t = T { ui, widgets, timeline, scene, app, size: (W, H) };
         t.frame();
         t
     }
@@ -58,7 +60,7 @@ impl T {
         for _ in 0..3 {
             self.app.frame(&mut self.ui, &mut self.widgets, &mut self.timeline, &mut self.scene);
             self.app.views.update(&mut self.ui, 1.0, None::<&mut rf_app::GpuRenderer>);
-            self.ui.update(W, H);
+            self.ui.update(self.size.0, self.size.1);
             self.widgets.frame(&mut self.ui);
             self.app.history.frame(&mut self.ui);
             self.timeline.frame(&mut self.ui, &self.widgets, &mut self.scene);
@@ -66,7 +68,7 @@ impl T {
                 self.app.timeline_event(&mut self.ui, &self.scene, e);
             }
         }
-        self.ui.update(W, H);
+        self.ui.update(self.size.0, self.size.1);
     }
 
     fn actions(&mut self, actions: Vec<renderfi::Action>) {
@@ -1994,4 +1996,195 @@ fn the_damaged_helmet_shows_its_textures_on_the_gpu() {
     eprintln!("helmet on the GPU: {colors} colors");
     assert!(colored > 2000 && colors > 300, "the textures show: {colored} colored pixels, {colors} colors");
     assert!(far * 100 < shot.gpu.len(), "{far} of {} pixels differ from the CPU's", shot.gpu.len());
+}
+
+// ---- the outliner: the eye and the lock --------------------------------------------
+
+/// The glTF sample with "Box" moved below the joint "Root": hiding "Rig"
+/// or "Root" must hide it too.
+fn boxed_in_the_rig() -> T {
+    let mut scene = mesh::gltf::import(&mesh::sample::rigged(), |_| None).unwrap();
+    let find = |scene: &mesh::Scene, name: &str| scene.iter().find(|(_, o)| o.name == name).map(|(id, _)| id).unwrap();
+    let (boxed, root) = (find(&scene, "Box"), find(&scene, "Root"));
+    scene.reparent(boxed, Some(root), true).unwrap();
+    files::decode_textures(&mut scene);
+    T::with(Doc::with_scene(scene))
+}
+
+impl T {
+    /// The row of the object `name` in the outliner.
+    fn outliner_row(&self, name: &str) -> NodeId {
+        let tree = modeler::outliner_node(&self.ui);
+        let m = self.widgets.tree_model(tree).unwrap();
+        let item = m.preorder().into_iter().find(|&i| m.item(i).label == name).expect("a row with this name");
+        self.widgets.tree_row(tree, item).expect("the row is on screen")
+    }
+
+    /// The eye (0) or the lock (1) of the row `name`.
+    fn outliner_icon(&self, name: &str, k: usize) -> NodeId {
+        self.ui.context().node(self.outliner_row(name)).unwrap().children[4 + k]
+    }
+
+    fn click_icon(&mut self, name: &str, k: usize) {
+        let r = self.ui.screen_rect(self.outliner_icon(name, k)).unwrap();
+        // a later time each time: two clicks are not a double-click
+        let now = self.ui.now();
+        self.ui.set_time(now + 1.0);
+        self.click((r.x + r.width * 0.5, r.y + r.height * 0.5), NONE);
+    }
+
+    /// Is the eye (0) or the lock (1) of `name` on?
+    fn icon_on(&self, name: &str, k: usize) -> bool {
+        !self.ui.has_class(self.outliner_icon(name, k), "off")
+    }
+}
+
+#[test]
+fn the_eye_hides_an_object_and_everything_below_it() {
+    let mut t = boxed_in_the_rig();
+    let spot = Vec3::new(3.2, 0.2, 0.0);
+    let (boxed, root) = (object(&t, "Box"), object(&t, "Root"));
+    let lit = Shot::take(&mut t, "view-front", Shading::Solid).rgb(spot);
+    assert!(t.doc().frame_all_bounds().max.x >= 3.9, "the box is in the bounds");
+    // click the eye of "Root": the box below it is gone from the view
+    // (no draw, no pick, not in frame all), the icon and the row change
+    assert!(t.icon_on("Root", 0) && t.icon_on("Box", 0));
+    t.click_icon("Root", 0);
+    assert!(!t.doc().scene().get(root).unwrap().visible);
+    assert!(t.doc().scene().get(boxed).unwrap().visible, "the box itself is not hidden, its parent is");
+    assert!(!t.doc().scene().is_visible(boxed));
+    assert!(!t.icon_on("Root", 0), "the eye is closed");
+    assert!(t.ui.has_class(t.outliner_row("Box"), "hidden"), "the row of the child is dimmed");
+    assert!(t.ui.has_class(t.outliner_row("Root"), "hidden"));
+    assert_ne!(Shot::take(&mut t, "view-front", Shading::Solid).rgb(spot), lit, "the box is not drawn");
+    assert!(t.doc().frame_all_bounds().max.x < 3.0, "not in frame all");
+    let at = t.at("view-front", spot);
+    t.click(at, NONE);
+    assert!(t.doc().scene().selected().is_empty(), "not pickable");
+    // one undo step brings it back
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Visibility"));
+    t.choose("edit.undo");
+    assert!(t.doc().scene().is_visible(boxed));
+    assert!(t.icon_on("Root", 0));
+    assert!(!t.ui.has_class(t.outliner_row("Box"), "hidden"));
+    assert_eq!(Shot::take(&mut t, "view-front", Shading::Solid).rgb(spot), lit);
+    let at = t.at("view-front", spot);
+    t.click(at, NONE);
+    assert_eq!(t.doc().scene().selected(), [boxed], "pickable again");
+    // hiding the selected object takes it out of the selection
+    t.click_icon("Box", 0);
+    assert!(t.doc().scene().selected().is_empty());
+    assert!(!t.doc().scene().get(boxed).unwrap().visible);
+    t.choose("edit.undo");
+    assert!(t.doc().scene().get(boxed).unwrap().visible);
+    assert!(t.ui.take_warnings().is_empty());
+}
+
+#[test]
+fn the_eye_and_the_lock_do_not_change_the_selection() {
+    let mut t = boxed_in_the_rig();
+    let boxed = object(&t, "Box");
+    let at = t.at("view-front", Vec3::new(3.2, 0.2, 0.0));
+    t.click(at, NONE);
+    assert_eq!(t.doc().scene().selected(), [boxed]);
+    for k in [0, 1] {
+        t.click_icon("Tip", k);
+        assert_eq!(t.doc().scene().selected(), [boxed], "icon {k} of another row");
+    }
+    // an icon of a row that is not selected does not select its row
+    let tip = object(&t, "Tip");
+    assert!(!t.doc().scene().is_selected(tip));
+}
+
+#[test]
+fn the_lock_blocks_selecting_and_moving_but_the_object_stays_visible() {
+    let mut t = boxed_in_the_rig();
+    let (boxed, spot) = (object(&t, "Box"), Vec3::new(3.2, 0.2, 0.0));
+    let lit = Shot::take(&mut t, "view-front", Shading::Solid).rgb(spot);
+    let at = t.at("view-front", spot);
+    t.click(at, NONE);
+    assert_eq!(t.doc().scene().selected(), [boxed]);
+    let before = t.doc().scene().get(boxed).unwrap().transform.translation;
+    // lock it: it leaves the selection, stays drawn, the lock is closed
+    assert!(!t.icon_on("Box", 1), "free: the lock is open");
+    t.click_icon("Box", 1);
+    assert!(t.icon_on("Box", 1), "locked: the lock is closed");
+    assert!(!t.doc().scene().get(boxed).unwrap().selectable);
+    assert!(t.doc().scene().selected().is_empty());
+    assert_eq!(Shot::take(&mut t, "view-front", Shading::Solid).rgb(spot), lit, "still drawn");
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Lock"));
+    // the views do not select it any more: click, select all, box select
+    t.click(at, NONE);
+    assert!(t.doc().scene().selected().is_empty());
+    t.ch('a');
+    assert!(!t.doc().scene().is_selected(boxed));
+    // a click on its row in the outliner does not select it either
+    let r = t.ui.screen_rect(t.outliner_row("Box")).unwrap();
+    t.click((r.x + 60.0, r.y + r.height * 0.5), NONE);
+    assert!(!t.doc().scene().is_selected(boxed));
+    // and a move (G, 1, Enter) does not move it
+    t.move_to(at);
+    t.ch('g');
+    t.ch('x');
+    t.ch('1');
+    t.key(Key::Enter, NONE);
+    assert_eq!(t.doc().scene().get(boxed).unwrap().transform.translation, before);
+    // undo opens the lock again
+    t.choose("edit.undo");
+    assert!(t.doc().scene().get(boxed).unwrap().selectable);
+    assert!(!t.icon_on("Box", 1));
+    t.click(at, NONE);
+    assert_eq!(t.doc().scene().selected(), [boxed]);
+}
+
+#[test]
+fn the_default_scene_object_can_be_hidden_and_locked() {
+    let mut t = T::new();
+    let cube = t.doc().scene().roots()[0];
+    t.click_icon("Cube", 0);
+    assert!(!t.doc().scene().get(cube).unwrap().visible);
+    assert!(t.doc().frame_all_bounds().is_empty());
+    t.choose("edit.undo");
+    t.click_icon("Cube", 1);
+    assert!(!t.doc().scene().get(cube).unwrap().selectable);
+    let at = t.at("view-persp", CUBE);
+    t.click(at, NONE);
+    assert!(t.doc().scene().selected().is_empty());
+}
+
+#[test]
+fn the_outliner_icons_are_not_under_the_scroll_bar() {
+    // many objects: the outliner scrolls and shows a bar
+    for size in [(1600.0, 1000.0), (860.0, 640.0), (600.0, 500.0)] {
+        let mut doc = Doc::new();
+        let root = doc.state.scene.roots()[0];
+        for i in 0..60 {
+            doc.state.scene.add(Object::new(format!("Node {i}")), Some(root));
+        }
+        let mut t = T::with(doc);
+        t.size = size;
+        t.frame();
+        let tree = modeler::outliner_node(&t.ui);
+        let view = t.ui.screen_rect(tree).unwrap();
+        let bar_left = view.x + view.width - 14.0;
+        let m = t.widgets.tree_model(tree).unwrap();
+        let mut seen = 0;
+        for item in m.preorder() {
+            let Some(row) = t.widgets.tree_row(tree, item) else { continue };
+            for &icon in &t.ui.context().node(row).unwrap().children[4..] {
+                let r = t.ui.screen_rect(icon).unwrap();
+                assert!(r.x + r.width <= bar_left + 0.01, "{size:?}: an icon ends at {} but the bar starts at {bar_left}", r.x + r.width);
+                seen += 1;
+            }
+        }
+        assert!(seen >= 2, "{size:?}: rows with icons are on screen");
+        // the eye of a row works while the bar is there
+        // (a window this small gives the outliner no height)
+        if view.height < 40.0 {
+            continue;
+        }
+        t.click_icon("Cube", 0);
+        let root = t.doc().scene().roots()[0];
+        assert!(!t.doc().scene().get(root).unwrap().visible, "{size:?}");
+    }
 }

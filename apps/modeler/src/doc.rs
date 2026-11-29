@@ -30,6 +30,13 @@ use std::sync::{Arc, Mutex};
 /// The document as the views and the app share it.
 pub type Shared = Arc<Mutex<Doc>>;
 
+/// What the eye and the lock of the outliner switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flag {
+    Hidden,
+    Locked,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
     #[default]
@@ -441,6 +448,31 @@ impl Doc {
         let r = f(self);
         self.commit(label);
         r
+    }
+
+    /// The eye or the lock of an object: `Flag::Hidden` hides it and all
+    /// below it, `Flag::Locked` makes it unselectable. One undo step. What
+    /// can no longer be picked leaves the selection (and edit mode when it
+    /// was the edit object); the selection is never widened.
+    pub fn set_object_flag(&mut self, id: ObjectId, flag: Flag, on: bool) {
+        let label = match flag {
+            Flag::Hidden => "undo.visibility",
+            Flag::Locked => "undo.lock",
+        };
+        self.edit(label, |d| {
+            if let Some(o) = d.state.scene.get_mut(id) {
+                match flag {
+                    Flag::Hidden => o.visible = !on,
+                    Flag::Locked => o.selectable = !on,
+                }
+            }
+            d.state.scene.drop_unpickable();
+            if d.state.mode == Mode::Edit && d.edit_object().is_none() {
+                d.state.mode = Mode::Object;
+                d.state.sel = Selection::new();
+            }
+            d.hover = Hover::None;
+        });
     }
 
     /// Show another state (undo, redo, a loaded file).
@@ -902,14 +934,16 @@ impl Doc {
             }
         }
         let selected = self.state.scene.selected().to_vec();
-        let ids: Vec<ObjectId> = if selected.is_empty() { self.state.scene.iter().map(|(id, _)| id).collect() } else { selected };
+        let scene = &self.state.scene;
+        let ids: Vec<ObjectId> = if selected.is_empty() { scene.iter().map(|(id, _)| id).filter(|&id| scene.is_visible(id)).collect() } else { selected };
         self.world_bounds(&ids)
     }
 
     /// The box around all visible objects in world space (rest pose):
     /// what "frame all" shows. Empty when there is nothing to see.
     pub fn frame_all_bounds(&mut self) -> Aabb {
-        let ids: Vec<ObjectId> = self.state.scene.iter().filter(|(_, o)| o.visible).map(|(id, _)| id).collect();
+        let scene = &self.state.scene;
+        let ids: Vec<ObjectId> = scene.iter().map(|(id, _)| id).filter(|&id| scene.is_visible(id)).collect();
         self.world_bounds(&ids)
     }
 
@@ -936,7 +970,7 @@ impl Doc {
     /// The visible, selectable mesh objects with their world matrices.
     fn pickable(&self) -> Vec<(ObjectId, Mat4)> {
         let scene = &self.state.scene;
-        scene.world_matrices().into_iter().filter(|(id, _)| scene.get(*id).is_some_and(|o| o.visible && o.selectable && o.mesh.is_some())).collect()
+        scene.world_matrices().into_iter().filter(|(id, _)| scene.is_pickable(*id) && scene.get(*id).is_some_and(|o| o.mesh.is_some())).collect()
     }
 
     // region: pick-object
@@ -1073,7 +1107,8 @@ impl Doc {
         if let Some((_, mesh)) = self.edit_mesh() {
             self.state.sel = if on { Selection::select_all(mesh) } else { Selection::new() };
         } else if on {
-            let ids: Vec<ObjectId> = self.state.scene.iter().filter(|(_, o)| o.visible && o.selectable).map(|(id, _)| id).collect();
+            let scene = &self.state.scene;
+            let ids: Vec<ObjectId> = scene.iter().map(|(id, _)| id).filter(|&id| scene.is_pickable(id)).collect();
             ids.into_iter().for_each(|id| self.state.scene.select(id, true));
         } else {
             self.state.scene.clear_selection();
@@ -1088,7 +1123,7 @@ impl Doc {
             self.state.sel = sel;
         } else {
             let scene = &mut self.state.scene;
-            let ids: Vec<(ObjectId, bool)> = scene.iter().filter(|(_, o)| o.visible && o.selectable).map(|(id, _)| (id, scene.is_selected(id))).collect();
+            let ids: Vec<(ObjectId, bool)> = scene.iter().map(|(id, _)| id).filter(|&id| scene.is_pickable(id)).map(|id| (id, scene.is_selected(id))).collect();
             scene.clear_selection();
             ids.into_iter().filter(|(_, was)| !was).for_each(|(id, _)| scene.select(id, true));
         }
@@ -1212,7 +1247,7 @@ impl Doc {
         let mut best: Option<(f32, Vec3)> = None;
         for (id, world) in scene.world_matrices() {
             let Some(o) = scene.get(id) else { continue };
-            let (true, Some(mesh)) = (o.visible, o.mesh.as_deref()) else { continue };
+            let (true, Some(mesh)) = (scene.is_visible(id), o.mesh.as_deref()) else { continue };
             if grab.objects.iter().any(|(g, ..)| *g == id || scene.is_ancestor(*g, id)) {
                 continue;
             }
