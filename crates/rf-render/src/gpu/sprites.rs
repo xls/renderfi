@@ -476,6 +476,11 @@ impl Sprites {
             return;
         };
         let (w, h) = (b[2] - b[0], b[3] - b[1]);
+        // a path squashed to nothing (a scale of 0 in an animation) draws nothing
+        if w <= 0 || h <= 0 {
+            self.paths.insert(key, Sprite::default());
+            return;
+        }
         if w <= page && h <= page && w as i64 * h as i64 <= page as i64 * page as i64 / 4 && !path.is_volatile() {
             let sprite = draw(false, b);
             out.push((sprite.region, [ix + b[0], iy + b[1]]));
@@ -583,7 +588,10 @@ fn store(
     fill: Option<&FillPaint>,
     stroke: Option<&StrokePaint>,
 ) -> Sprite {
-    let (width, height) = ((bounds[2] - bounds[0]) as u32, (bounds[3] - bounds[1]) as u32);
+    let (width, height) = ((bounds[2] - bounds[0]).max(0) as u32, (bounds[3] - bounds[1]).max(0) as u32);
+    if width == 0 || height == 0 {
+        return Sprite::default();
+    }
     let t = [t[0], t[1], t[2], t[3], t[4] - bounds[0] as f32, t[5] - bounds[1] as f32];
     let surface = rasterize_path(width, height, path, &t, fill, stroke);
     let region = atlas.alloc(format, width, height, transient);

@@ -636,3 +636,18 @@ fn new_pictures_over_the_upload_budget_wait_for_later_frames() {
     b.build(&dl, &FontCollection::new(), 200, 50, 1.0);
     assert_eq!((b.stats().instances, b.stats().images_waiting), (4, 0));
 }
+
+/// A path squashed to nothing (an icon animated to scale 0, as in the
+/// showcase morph demo) draws nothing and does not panic.
+#[test]
+fn a_path_squashed_to_nothing_draws_nothing() {
+    let mut sprites = Sprites::new(256);
+    let mut out = Vec::new();
+    let visible = [0.0, 0.0, 800.0, 600.0];
+    for device in [[0.0, 0.0, 0.0, 0.0, 10.0, 10.0], [1.0, 0.0, 0.0, 0.0, 10.0, 10.0], [0.0, 0.0, 0.0, 1.0, 10.0, 10.0]] {
+        for part in [PathPart::Fill(FillRule::NonZero), PathPart::Stroke(stroke(2.0))] {
+            sprites.path(&triangle(), &device, part, &visible, &mut out);
+        }
+    }
+    assert!(out.iter().all(|(r, _)| r.width > 0 && r.height > 0), "only real sprites are drawn: {out:?}");
+}
