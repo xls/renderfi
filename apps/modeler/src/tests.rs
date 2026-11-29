@@ -1783,3 +1783,32 @@ fn hidden_views_keep_their_cameras_and_are_not_drawn() {
     assert_eq!(t.cam("view-front"), cam);
     assert_eq!(on_screen(&t).len(), 1);
 }
+
+#[test]
+fn the_view_menu_has_a_layout_submenu_with_radio_items() {
+    let mut t = T::new();
+    // open View, hover Layout: the submenu opens next to the row
+    let view = t.ui.find_by_class("menubar")[0];
+    let title = rf_widgets::tree::children(&t.ui, view).iter().copied().find(|&m| t.ui.get(m, "title").ok().and_then(|v| v.as_str().map(|s| s == "View")) == Some(true)).unwrap();
+    let r = t.ui.screen_rect(title).unwrap();
+    t.click((r.x + r.width / 2.0, r.y + r.height / 2.0), NONE);
+    let popup = t.widgets.popup_node().expect("the View menu is open");
+    let rows: Vec<NodeId> = rf_widgets::tree::children(&t.ui, popup).iter().copied().filter(|&c| t.ui.has_class(c, "submenu")).collect();
+    assert_eq!(rows.len(), 1, "one row has a submenu: Layout");
+    let row = t.ui.screen_rect(rows[0]).unwrap();
+    t.move_to((row.x + row.width / 2.0, row.y + row.height / 2.0));
+    t.frame();
+    let sub = t.ui.find_by_class("submenu-popup");
+    assert_eq!(sub.len(), 1);
+    let items: Vec<NodeId> = rf_widgets::tree::children(&t.ui, sub[0]).iter().copied().filter(|&c| t.ui.screen_rect(c).is_some()).collect();
+    assert_eq!(items.len(), 5);
+    // the check mark shows the layout: 2x2 is the first one chosen
+    let checked: Vec<bool> = items.iter().map(|&i| t.ui.get(i, atoms::CHECKED) == Ok(Value::Bool(true))).collect();
+    assert_eq!(checked, [false, false, false, false, true]);
+    // choosing "Stacked" changes the layout
+    let stacked = t.ui.screen_rect(items[2]).unwrap();
+    t.click((stacked.x + stacked.width / 2.0, stacked.y + stacked.height / 2.0), NONE);
+    assert_eq!(t.app.layouts.layout, crate::layouts::Layout::TwoStacked);
+    assert!(t.widgets.popup_node().is_none());
+    assert_eq!(on_screen(&t).len(), 2);
+}

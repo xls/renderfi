@@ -603,9 +603,20 @@ Choosing an item closes the menu and sends the item's `on-click` action (event `
 | node | attributes |
 |---|---|
 | `menu` | `title`, `title-key` |
-| `menu-item` | `on-click`, `shortcut`, `checked`, `disabled`, `text`, `text-key` (or the content) |
+| `menu-item` | `on-click`, `shortcut`, `checked`, `disabled`, `text`, `text-key` (or the content); `menu-item`s inside it make a submenu |
 | `menu-separator` | none |
 | `context-menu` | holds `menu-item`s. Hidden until the app opens it |
+
+**Submenus.** A `menu-item` with `menu-item`s (and `menu-separator`s) inside it is a submenu. Give it a `text` or `text-key`, not text content. Its row shows an arrow. Hovering the row, a click, Enter, Space or the Right arrow opens the submenu in a popup next to the row. The Left arrow, or Escape, closes the innermost submenu; the arrows swap in a right-to-left page (Left opens, Right closes). Up and Down move in the innermost submenu. A press outside closes the whole menu. Submenus nest, and they look like the menu: the rows are `popup-item`s (class `submenu` and an `.popup-arrow` on a row that has one) in a `popup` with the classes `menu-popup` and `submenu-popup`. Choosing an item of a submenu sends its `on-click` and closes the menu. A checked item shows a check mark, so a group of checked items works as radio items.
+
+```html
+<menu title="View">
+  <menu-item text="Layout">
+    <menu-item on-click="layout.one" checked>One view</menu-item>
+    <menu-item on-click="layout.two">Two views</menu-item>
+  </menu-item>
+</menu>
+```
 
 **Shortcuts.** `shortcut="Shift+Ctrl+Z"` shows that text in the menu and triggers the item when the key is pressed, whether its menu is open or not.
 An item can have several, separated by commas: `shortcut="Shift+Ctrl+Z, Ctrl+Y"`. Any of them triggers it; the menu shows the first (`Ctrl+,` is the comma key).
@@ -1864,7 +1875,7 @@ Docking is splits, tab groups and panels you can drag around, like Blender or VS
 | `dock` | the root. It holds one `dock-split` or `dock-area`, or only `dock-panel`s (they become the tabs of one area) |
 | `dock-split` | `axis` (`row`: side by side, `column`: stacked), `size` |
 | `dock-area` | a tab group. `active` (index of the shown panel), `size` |
-| `dock-panel` | your content. `title`, `title-key`, `hide-tab` (no tab strip while it is alone) |
+| `dock-panel` | your content. `title`, `title-key`, `hide-tab` (no tab strip while it is alone), `header-slot` (the id of a node inside the panel: the dock moves it into the tab strip, right of the tabs and before the maximize button, while the panel is the active one; use it for a small select or button that needs no row of its own) |
 
 - `size="220"` is a fixed size in pixels along the parent split. Without it the item shares the free space. (`size` becomes `flex-basis` and `flex-grow: 0`.)
 - Give every panel an `id`. Saved layouts name panels by `id`, then `title-key`, then `title`.

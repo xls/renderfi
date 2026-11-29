@@ -64,11 +64,14 @@
       <menu-item on-click="view.frame-all" shortcut="Home" text-key="view.frame-all">Frame All</menu-item>
       <menu-separator/>
       <!-- the layout of the views: the check mark is the chosen one -->
-      <menu-item id="layout-single" on-click="view.layout.single" text-key="view.layout.single">Layout: Single</menu-item>
-      <menu-item id="layout-two-h" on-click="view.layout.two-h" text-key="view.layout.two-h">Layout: Two Side by Side</menu-item>
-      <menu-item id="layout-two-v" on-click="view.layout.two-v" text-key="view.layout.two-v">Layout: Two Stacked</menu-item>
-      <menu-item id="layout-three" on-click="view.layout.three" text-key="view.layout.three">Layout: Three</menu-item>
-      <menu-item id="layout-four" on-click="view.layout.four" text-key="view.layout.four">Layout: Four</menu-item>
+      <!-- a submenu: the item with items inside it; the check mark is the chosen layout -->
+      <menu-item text-key="view.layout.menu" text="Layout">
+        <menu-item id="layout-single" on-click="view.layout.single" text-key="layout.single"><svg src="layout-single"/>Single</menu-item>
+        <menu-item id="layout-two-h" on-click="view.layout.two-h" text-key="layout.two-h"><svg src="layout-two-h"/>Side by side</menu-item>
+        <menu-item id="layout-two-v" on-click="view.layout.two-v" text-key="layout.two-v"><svg src="layout-two-v"/>Stacked</menu-item>
+        <menu-item id="layout-three" on-click="view.layout.three" text-key="layout.three"><svg src="layout-three"/>1 + 2</menu-item>
+        <menu-item id="layout-four" on-click="view.layout.four" text-key="layout.four"><svg src="layout-four"/>2×2</menu-item>
+      </menu-item>
       <menu-item on-click="view.maximize" shortcut="Ctrl+Space" text-key="view.maximize">Toggle Maximize View</menu-item>
       <menu-separator/>
       <menu-item on-click="view.focus-selection" shortcut="F" text-key="view.focus-selection">Focus on the Selection</menu-item>
@@ -152,17 +155,16 @@
         </dock-area>
 
         <dock-area>
-          <dock-panel id="viewport" class="views" title="Viewport" title-key="panel.viewport">
-            <!-- the layout of the views: a select here and View > Layout (apps/modeler/src/layouts.rs) -->
-            <box class="views-bar">
-              <select id="layout-select" class="layout-select" value="four" on-change="view.layout" tooltip="How many views, and where" tooltip-key="tip.layout">
-                <option value="single" text-key="layout.single">Single</option>
-                <option value="two-h" text-key="layout.two-h">Two side by side</option>
-                <option value="two-v" text-key="layout.two-v">Two stacked</option>
-                <option value="three" text-key="layout.three">Three</option>
-                <option value="four" text-key="layout.four">Four</option>
-              </select>
-            </box>
+          <dock-panel id="viewport" class="views" title="Viewport" title-key="panel.viewport" header-slot="layout-select">
+            <!-- the layout of the views (apps/modeler/src/layouts.rs): the dock moves this select into the
+                 panel's tab strip (header-slot); View > Layout does the same -->
+            <select id="layout-select" class="layout-select" value="four" on-change="view.layout" tooltip="How many views, and where" tooltip-key="tip.layout">
+              <option value="single" text-key="layout.single"><svg src="layout-single"/>Single</option>
+              <option value="two-h" text-key="layout.two-h"><svg src="layout-two-h"/>Side by side</option>
+              <option value="two-v" text-key="layout.two-v"><svg src="layout-two-v"/>Stacked</option>
+              <option value="three" text-key="layout.three"><svg src="layout-three"/>1 + 2</option>
+              <option value="four" text-key="layout.four"><svg src="layout-four"/>2×2</option>
+            </select>
             <!-- a CSS grid: the layout class of the grid and the slot class of each view place the views -->
             <box id="views-grid" class="views-grid layout-four">
               <!-- a native widget of the app (apps/modeler/src/viewport.rs) -->

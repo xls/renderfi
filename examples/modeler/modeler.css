@@ -50,8 +50,8 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 
 /* viewports */
 .views { gap: 2; padding: 2; background-color: var(--bg) }
-.views-bar { flex-direction: row; justify-content: flex-end; flex-shrink: 0 }
-.layout-select { width: 150; height: 20; font-size: 11 }
+/* the layout select sits in the tab strip of the panel (header-slot) */
+.layout-select { width: 120; height: 18; font-size: 11; align-self: center; margin: 0 6 }
 /* the views are a grid: the layout class sets the tracks, the slot class of a view its place */
 .views-grid { display: grid; flex-grow: 1; min-height: 0; gap: 2 }
 .layout-single, .layout-four, .layout-two-v { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr }
