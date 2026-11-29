@@ -1,0 +1,28 @@
+<box class="demo t-lang">
+  <text class="hint">A text with text-key shows the line of the language on show; the markup keeps the English text. The buttons load lang/de.lang or lang/he.lang while the app runs, and every text with a key changes at once, with no new markup. Hebrew also turns the card right to left (dir="rtl"): rows, text and widgets mirror.</text>
+  <box class="row">
+    <button class="try" on-click="lang:de"><text>Deutsch</text></button>
+    <button on-click="lang:he"><text>עברית</text></button>
+    <button on-click="lang:en"><text>English</text></button>
+  </box>
+  <box class="row top">
+    <box class="lang-card widget-card">
+      <text class="title" text-key="lang.title">Settings</text>
+      <box class="line"><text class="name" text-key="lang.name">Name</text>
+        <input class="grow" placeholder="Your name" placeholder-key="lang.name-hint"/></box>
+      <box class="line"><text class="name" text-key="lang.volume">Volume</text>
+        <slider class="grow" value="30" max="100"/></box>
+      <checkbox text-key="lang.notify" checked>Show notifications</checkbox>
+      <text class="muted" text-key="lang.files" text-args="count=3; size=1.5">3 files, 1.5 MB</text>
+      <box class="line"><box class="grow"/>
+        <button><text text-key="lang.cancel">Cancel</text></button>
+        <button class="primary"><text text-key="lang.save">Save</text></button></box>
+    </box>
+    <box class="widget-card rtl" dir="rtl">
+      <text class="label">dir="rtl" on this card, in every language</text>
+      <box class="line"><text class="name">1</text><text class="name">2</text><text class="name">3</text></box>
+      <text>The first item of a row is at the right. Text starts at the right too.</text>
+      <toggle checked>A toggle</toggle>
+    </box>
+  </box>
+</box>

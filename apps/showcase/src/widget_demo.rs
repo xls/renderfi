@@ -13,7 +13,8 @@
 //!
 //! Everything else is markup and CSS.
 
-use crate::{in_copy, of_type};
+use crate::feature_demo::{self, FeatureDemo};
+use crate::{in_copy, of_type, own_widget};
 use renderfi::{Action, Ui};
 use rf_widgets::Widgets;
 use rf_widgets::datagrid::{self, Aggregate, CellValue, Column, VecSource};
@@ -27,6 +28,8 @@ const TOAST_TIME: f64 = 4.0;
 /// The state of the widgets on the stage that need code.
 pub struct WidgetDemo {
     docks: Vec<Dock>,
+    /// The demos of the app's parts (images, forms, the sandbox ...).
+    features: FeatureDemo,
     /// The Markdown viewer's controller (the web build has no Markdown).
     #[cfg(not(target_arch = "wasm32"))]
     markdown: rf_markdown::Markdown,
@@ -45,8 +48,13 @@ pub fn register(ui: &mut Ui) -> Result<WidgetDemo, String> {
     rf_charts::register(ui).map_err(err("charts"))?;
     #[cfg(not(target_arch = "wasm32"))]
     rf_math::register(ui).map_err(err("math"))?;
+    // form and field-error (rf-app-kit; not in the web build), and the app's own widget
+    #[cfg(not(target_arch = "wasm32"))]
+    rf_app_kit::register(ui).map_err(err("forms"))?;
+    own_widget::register(ui).map_err(err("dot-rating"))?;
     Ok(WidgetDemo {
         docks: Vec::new(),
+        features: FeatureDemo::default(),
         #[cfg(not(target_arch = "wasm32"))]
         markdown: rf_markdown::Markdown::register(ui).map_err(err("markdown"))?,
     })
@@ -58,6 +66,7 @@ pub fn after_skin(ui: &mut Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     ui.set_stylesheet("markdown", rf_markdown::STYLE).expect("the Markdown style parses");
     ui.set_schema("lamp", lamp());
+    feature_demo::add_images(ui);
 }
 
 impl WidgetDemo {
@@ -84,12 +93,14 @@ impl WidgetDemo {
                 self.docks.push(d);
             }
         }
+        self.features.fill(ui, root);
     }
 
     /// The stage is about to be built again: let go of its docks and close
     /// what lies over it (an open dialog moved to the root, a popup).
     pub fn clear(&mut self, ui: &mut Ui, widgets: &mut Widgets) {
         self.docks.clear();
+        self.features.clear(ui);
         widgets.close_popup(ui);
         for d in widgets.open_dialogs().into_iter().chain(widgets.open_drawers()) {
             let _ = ui.set(d, "open", false);
@@ -98,7 +109,7 @@ impl WidgetDemo {
 
     /// An action of the widgets on the stage. True when it was one.
     pub fn handle(&mut self, ui: &mut Ui, widgets: &mut Widgets, a: &Action) -> bool {
-        if self.docks.iter_mut().any(|d| d.handle(ui, a)) {
+        if self.docks.iter_mut().any(|d| d.handle(ui, a)) || self.features.handle(ui, widgets, a) {
             return true;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -157,7 +168,7 @@ impl WidgetDemo {
     /// After each update: new Markdown blocks, the docks' animations.
     /// True: something changed.
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
-        let mut changed = false;
+        let mut changed = self.features.frame(ui);
         for d in &mut self.docks {
             changed |= d.frame(ui);
         }
@@ -166,6 +177,11 @@ impl WidgetDemo {
             changed |= self.markdown.frame(ui);
         }
         changed
+    }
+
+    /// When the loop must run without input (a request on its way).
+    pub fn wake_at(&self) -> Option<f64> {
+        self.features.wake_at()
     }
 }
 

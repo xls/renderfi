@@ -1,0 +1,7 @@
+/* The list is a repeat; the app fills it from the JSON answer. */
+.a-net .said { font-family: mono; font-size: 13; color: var(--accent) }
+.a-net .planets { width: 300 }
+.a-net .rows { flex-direction: column; gap: 4 }
+.a-net .planet { flex-direction: row; padding: 6 10; border-radius: 6; background-color: var(--panel) }
+.a-net .pname { flex-grow: 1 }
+.a-net .moons { color: var(--muted) }

@@ -885,6 +885,8 @@ struct ParityRow {
     equivalent: String,
     status: String,
     proof: String,
+    /// The showcase demos that show it (code spans of demo ids).
+    demo: String,
 }
 
 fn parity_rows(text: &str) -> Vec<ParityRow> {
@@ -898,11 +900,11 @@ fn parity_rows(text: &str) -> Vec<ParityRow> {
             continue;
         }
         let cells: Vec<&str> = line.trim().trim_matches('|').split('|').map(str::trim).collect();
-        assert_eq!(cells.len(), 4, "docs/parity.md:{}: a row has four cells: the web feature, the renderfi equivalent, the status, the proof", n + 1);
+        assert_eq!(cells.len(), 5, "docs/parity.md:{}: a row has five cells: the web feature, the renderfi equivalent, the status, the proof, the showcase demos", n + 1);
         if cells[2] == "status" || cells[2].starts_with("--") {
             continue;
         }
-        out.push(ParityRow { part, line: n + 1, feature: cells[0].into(), equivalent: cells[1].into(), status: cells[2].into(), proof: cells[3].into() });
+        out.push(ParityRow { part, line: n + 1, feature: cells[0].into(), equivalent: cells[1].into(), status: cells[2].into(), proof: cells[3].into(), demo: cells[4].into() });
     }
     out
 }
@@ -927,10 +929,45 @@ fn spec_css_properties() -> Vec<String> {
     out
 }
 
+/// The demo cells of docs/parity.md name demos of the showcase by id (the
+/// path of their files under `apps/showcase/assets/demos`). Each one must
+/// be in the showcase's list (`apps/showcase/src/demos.rs`) and have its
+/// markup and its CSS file. And the rows that link a demo are counted, so
+/// the column is not left empty by mistake.
+#[test]
+fn the_parity_matrix_names_demos_that_exist() {
+    let text = std::fs::read_to_string(repo().join("docs/parity.md")).expect("docs/parity.md");
+    let list = std::fs::read_to_string(repo().join("apps/showcase/src/demos.rs")).expect("apps/showcase/src/demos.rs");
+    let dir = repo().join("apps/showcase/assets/demos");
+    let mut wrong = Vec::new();
+    let mut linked = 0;
+    for row in parity_rows(&text) {
+        let at = format!("docs/parity.md:{}", row.line);
+        let ids: Vec<&str> = code_spans(&row.demo).collect();
+        if code_spans(&row.demo).count() == 0 && !row.demo.is_empty() {
+            wrong.push(format!("{at}: the demo cell names demos as code spans: `group/name`"));
+        }
+        linked += usize::from(!ids.is_empty());
+        for id in ids {
+            if !list.contains(&format!("(\"{id}\",")) {
+                wrong.push(format!("{at}: the showcase has no demo `{id}` (apps/showcase/src/demos.rs)"));
+            }
+            for ext in ["rfml", "css"] {
+                if !dir.join(format!("{id}.{ext}")).is_file() {
+                    wrong.push(format!("{at}: the demo `{id}` has no file apps/showcase/assets/demos/{id}.{ext}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "docs/parity.md names demos that do not exist:\n{}", wrong.join("\n"));
+    assert!(linked >= 50, "docs/parity.md: only {linked} rows name a showcase demo: did the demo column change?");
+}
+
 /// docs/parity.md says what of the web platform renderfi has. This keeps it true:
 ///
-/// - a row is `| web feature | renderfi equivalent | status | proof |`, and the
-///   status is one of `STATUSES`;
+/// - a row is `| web feature | renderfi equivalent | status | proof | demo |`,
+///   and the status is one of `STATUSES` (the demos are checked by
+///   `the_parity_matrix_names_demos_that_exist`);
 /// - a `done` or `partial` row links to the guide and names a test or an
 ///   example that exists (all paths and links are checked by
 ///   `the_skills_follow_the_rules_of_the_guide`);

@@ -1,0 +1,11 @@
+<box class="demo p-formats">
+  <text class="hint">Image files decode on worker threads: PNG and APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR and DDS. Animated GIF, APNG and WebP files play by themselves while they are on screen. With reduced motion the app pauses them (playing="false").</text>
+  <box class="row">
+    <box class="tile"><image class="anim" src="images/anim.gif"/><text class="label">GIF, animated</text></box>
+    <box class="tile"><image class="anim" src="images/anim.png"/><text class="label">APNG, animated</text></box>
+    <box class="tile"><image class="anim" src="images/anim.webp"/><text class="label">WebP, animated</text></box>
+    <box class="tile"><image src="images/photo.jpg"/><text class="label">JPEG</text></box>
+    <box class="tile"><image src="showcase-photo"/><text class="label">pixels from code</text></box>
+  </box>
+  <text class="hint">The files are tiny (20 x 16 pixels): CSS draws them bigger. Markup names a file of the app with src="images/anim.gif"; code decodes bytes with ui.load_image(name, bytes), and sets its own pixels with ui.set_image.</text>
+</box>

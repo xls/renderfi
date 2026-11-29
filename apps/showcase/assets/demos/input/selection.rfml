@@ -1,0 +1,24 @@
+<box class="demo i-select">
+  <text class="hint">Text cannot be selected until a stylesheet allows it with user-select: text. Then drag over it to select, press Ctrl+C (Cmd+C on macOS) to copy, or right-click for the edit menu: Copy and Select All. Buttons and other controls stay out of a selection.</text>
+  <box class="widget-card log try">
+    <text class="label">user-select: text</text>
+    <text>12:01:07  Build started: 14 crates</text>
+    <text>12:01:42  Tests passed: 1204</text>
+    <text>12:01:43  Wrote out/showcase/fonts.png (182 KB)</text>
+  </box>
+  <box class="widget-card contained">
+    <text class="label">user-select: contain: Select All stays in this box</text>
+    <text>A right click here and Select All selects only the text of this box.</text>
+    <text>Order number: RF-2026-11-0042</text>
+  </box>
+  <box class="widget-card">
+    <text class="label">no user-select (the default: none)</text>
+    <text>This text cannot be selected.</text>
+    <box class="row"><button><text>A button</text></button><checkbox checked>A checkbox</checkbox></box>
+  </box>
+  <box class="row">
+    <input class="field" text="A text field has its own selection"/>
+    <input class="field" text="Read only: select and copy" readonly/>
+  </box>
+  <text class="hint">A right click in a text field opens the full edit menu: Undo, Redo, Cut, Copy, Paste and Select All. The clipboard goes through the window.</text>
+</box>

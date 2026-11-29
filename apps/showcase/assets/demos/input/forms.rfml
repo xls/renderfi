@@ -1,0 +1,23 @@
+<box class="demo i-forms">
+  <text class="hint">The rules are in the markup: required, min-length, max-length, pattern, min and max. rf-app-kit checks the form. A wrong field matches :invalid at once, but :user-invalid only after the user changed it or tried to send the form, so a new form shows no red. field-error shows the message. Try Sign up first.</text>
+  <form class="signup" on-submit="signup">
+    <box class="field-row"><text class="name">Email</text>
+      <input id="f-email" class="try" required pattern="[^@ ]+@[^@ ]+\.[a-z]+" placeholder="ada@example.com"/></box>
+    <field-error for="f-email"/>
+    <box class="field-row"><text class="name">User name</text>
+      <input id="f-user" required min-length="3" max-length="16" pattern="[a-z0-9_]+" placeholder="3 to 16 of a-z, 0-9, _"/></box>
+    <field-error for="f-user"/>
+    <box class="field-row"><text class="name">Age</text>
+      <input id="f-age" min="13" max="130" placeholder="13 to 130 (not required)"/></box>
+    <field-error for="f-age"/>
+    <box class="field-row"><text class="name">Plan</text>
+      <select id="f-plan" required placeholder="Choose a plan">
+        <option value="free">Free</option>
+        <option value="pro">Pro</option>
+      </select></box>
+    <field-error for="f-plan"/>
+    <checkbox id="f-terms" required>I agree to the terms</checkbox>
+    <field-error for="f-terms"/>
+    <box class="row"><button class="primary" on-click="form:submit"><text>Sign up</text></button></box>
+  </form>
+</box>
