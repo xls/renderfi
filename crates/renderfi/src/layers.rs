@@ -62,6 +62,8 @@ pub(crate) struct Chunk {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MaskKey {
     masks: Vec<MaskLayer>,
+    /// `mask-border`, with the border widths (top, right, bottom, left).
+    border: Option<(Box<rf_core::border_image::BorderImage>, [f32; 4])>,
     shape: Option<ClipShape>,
     /// The border box (at 0,0), the padding box and the content box.
     boxes: [Rect; 3],
@@ -80,7 +82,7 @@ pub(crate) fn effect_layer(e: &NodeEffects, shape: Option<&ClipShape>) -> bool {
         (None, Some(c)) => !c.may_be_round(),
         (None, None) => false,
     };
-    !e.filter.is_none() || e.blend != Blend::Normal || !e.masks.is_empty() || e.will_change || e.isolate || masked
+    !e.filter.is_none() || e.blend != Blend::Normal || !e.masks.is_empty() || e.mask_border.is_some() || e.will_change || e.isolate || masked
 }
 
 /// A CSS filter list as the renderer's filter (neighbour colour functions
@@ -136,7 +138,7 @@ pub(crate) fn mask_boxes(ps: &PaintStyle, rect: &Rect, content: &Rect) -> [Rect;
 /// corner at 0,0 (x0 y0 x1 y1).
 pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, boxes: [Rect; 3], bounds: [f32; 4], images: &HashMap<String, Arc<Image>>) -> Option<MaskKey> {
     let shape = shape.filter(|s| !matches!(s, ClipShape::Round { .. }));
-    if e.masks.is_empty() && shape.is_none() {
+    if e.masks.is_empty() && e.mask_border.is_none() && shape.is_none() {
         return None;
     }
     let pixels = e
@@ -154,7 +156,14 @@ pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, boxes: [Rect; 
     } else {
         b
     };
-    Some(MaskKey { masks: e.masks.clone(), shape, boxes, area, pixels })
+    let mut pixels: Vec<(u64, u64)> = pixels;
+    if let Some(MaskImage::Url(name)) = e.mask_border.as_ref().map(|b| &b.source) {
+        pixels.extend(images.get(name).map(|i| (i.id(), i.version())));
+    }
+    // (the border widths: a mask border measures with them)
+    let p = boxes[1];
+    let border = [p.y, boxes[0].width - p.x - p.width, boxes[0].height - p.y - p.height, p.x];
+    Some(MaskKey { masks: e.masks.clone(), border: e.mask_border.clone().map(|b| (b, border)), shape, boxes, area, pixels })
 }
 
 /// `mask-mode: luminance`: the alpha becomes the luminance of the straight
@@ -189,7 +198,7 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
             dl.path(path.clone(), rf_render::IDENTITY, Some((white.clone(), *rule)), None);
         }
     };
-    if key.masks.is_empty() {
+    if key.masks.is_empty() && key.border.is_none() {
         if let Some(paths) = &shape_paths {
             draw_shape(&mut dl, paths);
         }
@@ -201,7 +210,7 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
         draw_shape(&mut shape, paths);
         dl.push_layer(Layer { mask: Some(Arc::new(shape)), ..Layer::new(key.area) });
     }
-    let last = key.masks.len() - 1;
+    let last = key.masks.len().saturating_sub(1);
     for (i, m) in key.masks.iter().enumerate().rev() {
         // (the bottom layer has nothing below it to be put together with)
         let blend = if i == last { BlendMode::Normal } else { composite_mode(m.composite) };
@@ -215,6 +224,26 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
             dl.pop_layer();
         } else if blend != BlendMode::Normal {
             dl.push_layer(Layer { blend, ..Layer::new(key.area) });
+            dl.cmds.extend(one.cmds);
+            dl.pop_layer();
+        } else {
+            dl.cmds.extend(one.cmds);
+        }
+    }
+    // the mask border: with mask layers, only where they are too
+    if let Some((bi, border)) = &key.border {
+        let mut one = DisplayList::new();
+        crate::border_image::paint(&mut one, bi, key.boxes[0], *border, images, 1.0);
+        let blend = if key.masks.is_empty() { BlendMode::Normal } else { BlendMode::SourceIn };
+        let area = bi.plan(key.boxes[0].width, key.boxes[0].height, *border, None).area;
+        let area = Rect::new(area[0].min(key.area.x), area[1].min(key.area.y), (area[2] - area[0]).max(key.area.width), (area[3] - area[1]).max(key.area.height));
+        if bi.luminance {
+            let one = Arc::new(one);
+            dl.push_layer(Layer { blend, filter: Some(rf_render::effect::filter([FilterOp::Color(luminance_to_alpha())])), mask: Some(one.clone()), ..Layer::new(area) });
+            dl.list(one, (0.0, 0.0));
+            dl.pop_layer();
+        } else if blend != BlendMode::Normal {
+            dl.push_layer(Layer { blend, ..Layer::new(area) });
             dl.cmds.extend(one.cmds);
             dl.pop_layer();
         } else {

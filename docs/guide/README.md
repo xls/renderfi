@@ -242,7 +242,7 @@ More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and
 2. **Update before input.** `ui.update(w, h)` makes the layout that input hits. Set images and register SVGs before the first update.
 3. **One root.** Markup has exactly one root element. Wrap in a `<box>`.
 4. **Use `widgets.input`** when you use widgets, and route actions to `dock.handle` first.
-5. **CSS is modern CSS without the legacy parts.** No `float`, no table layout, no `border-image`, no `::first-letter`. Read [what is not supported](css.md#what-is-not-supported).
+5. **CSS is modern CSS without the legacy parts.** No `float`, no table layout, no `::first-letter`. Read [what is not supported](css.md#what-is-not-supported).
 6. **`var()` only in stylesheets**, not in `style="..."`.
 7. **Row keys are path-safe**: letters, digits, `_`, `-`.
 8. **Keep the truth in the app.** The UI shows state; actions tell the app what the user did. Setting a property from code never sends an action.

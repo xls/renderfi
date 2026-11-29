@@ -86,7 +86,7 @@ pub(crate) fn radii(ps: &PaintStyle, r: &Rect) -> Radii {
 /// True when the node's box needs more than `Rect` and `Border`: a
 /// background image, corners or sides that differ, a border that is not solid.
 pub(crate) fn is_styled(d: &BoxDeco) -> bool {
-    !d.layers.is_empty() || d.line != Line::Solid || d.corners.iter().any(Option::is_some) || d.sides.iter().any(|s| *s != Default::default()) || d.color_clip != BgBox::Border
+    !d.layers.is_empty() || d.border_image.is_some() || d.line != Line::Solid || d.corners.iter().any(Option::is_some) || d.sides.iter().any(|s| *s != Default::default()) || d.color_clip != BgBox::Border
 }
 
 /// A gradient as the fill of `rect`, its colors faded by `opacity`. `None`
@@ -366,7 +366,7 @@ pub(crate) fn paint(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &B
     };
     let has_inset = d.shadows.iter().any(|s| s.inset);
     let border_here = ps.border_sides().iter().any(|s| is_drawn_here(s.2));
-    if d.layers.is_empty() && !has_inset && d.color_clip == BgBox::Border && !border_here {
+    if d.layers.is_empty() && !has_inset && d.color_clip == BgBox::Border && !border_here && d.border_image.is_none() {
         // one command for fill and border
         dl.styled_box(StyledBox { rect: r, radii, fill: base, border });
     } else {
@@ -385,7 +385,11 @@ pub(crate) fn paint(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &B
             clipped_to(dl, layer.clip, args, |dl| paint_layer(dl, layer, &area, (&clip, &clip_radii), &origin, args));
         }
         inset_shadows(dl, ps, d, args);
-        paint_border(dl, ps, r, radii, op);
+        // a border image is drawn instead of the border (while its picture is not loaded, the border)
+        let drawn = d.border_image.as_deref().is_some_and(|bi| crate::border_image::paint(dl, bi, r, ps.border_sides().map(|s| s.0), args.images, op));
+        if !drawn {
+            paint_border(dl, ps, r, radii, op);
+        }
     }
     paint_outline(dl, ps, d, args);
 }

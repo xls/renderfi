@@ -347,6 +347,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `mask-clip`, `mask-origin` | `border-box`, `padding-box`, `content-box` (`fill-box` is the content box, `stroke-box` and `view-box` the border box); `mask-clip` also takes `no-clip`. One per layer | `border-box` |
 | `mask-composite` | `add`, `subtract`, `intersect`, `exclude`, one per layer (see [Effects](#effects)) | `add` |
 | `mask-mode` | `match-source`, `alpha`, `luminance`, one per layer | `match-source` |
+| `mask-border-source`, `mask-border-slice`, `mask-border-width`, `mask-border-outset`, `mask-border-repeat`, `mask-border-mode` | like the `border-image-` properties (see [Effects](#effects)) | `none` |
 | `clip-path` | `inset(...)`, `rect(...)`, `xywh(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, `path(...)`, `shape(...)`, each with an optional box; a box alone; `url(#id)`; or `none` (see [Effects](#effects)) | none |
 | `will-change` | `transform`, `opacity`, `filter` (a comma list), or `auto` | `auto` |
 | `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
@@ -1197,7 +1198,25 @@ Things to know:
 - When each corner of a box with `overflow: hidden` has a different radius, its children are drawn into a picture of their own (a layer), and text in it is gray. One radius for all corners has no such cost.
 - `backdrop-filter` follows the corners too, each with its own radius.
 - `outline-style` takes the same styles; `double`, `groove`, `ridge`, `inset`, `outset` and `auto` draw it solid.
-- Not supported: `border-image`, and `outline` with a different width per side.
+- Not supported: `outline` with a different width per side.
+
+**`border-image`** draws a picture over the border area instead of the border. The picture is cut into nine parts: four corners, four edges and the middle. The corners are drawn in the corners of the border, the edges along its sides.
+
+- `border-image-source`: `url(name)` or a gradient (it is as large as the border area). While a picture is not loaded, the border is drawn as usual.
+- `border-image-slice`: where the picture is cut, from each edge: one to four numbers (pixels of the picture) or percentages of its size, like `margin`. `fill` draws the middle part too, over the background. Default: `100%`.
+- `border-image-width`: how wide each edge part is: numbers (times the border width, the default `1`), lengths, percentages of the area, or `auto` (the size of the cut). Parts that do not fit are made smaller together.
+- `border-image-outset`: how far the drawing reaches out of the border box: numbers (times the border width) or lengths.
+- `border-image-repeat`: how the edges and the middle fill their part: `stretch` (the default), `repeat` (pieces of their own size from the middle out), `round` (whole pieces, made longer or shorter) or `space` (whole pieces with the room shared between them). One word, or across then down.
+
+The `border-image` shorthand (also `-webkit-border-image`) takes the source, the slice, `/` the width, `/` the outset and the repeat. The border keeps its width in the layout: give the node a `border` with a style other than `none`, else its width is 0 and nothing shows.
+
+```css
+.frame { border: 12px solid transparent; border-image: url(frame.png) 30 round }
+.fancy { border: 8px solid; border-image: linear-gradient(45deg, #ff6a00, #ee0979) 1 }
+.stamp { border: 10px solid; border-image: url(stamp.png) 33% fill / 10px / 4px space }
+```
+
+`border-image-slice`, `-width` and `-outset` animate side by side while both values have the same kinds (numbers with numbers, lengths with lengths). The border image does not follow `border-radius`, as in CSS.
 
 ### Text extras
 
@@ -1724,6 +1743,12 @@ The `mask` shorthand sets all of them for each layer: an image, a place, `/` a s
 .photo-fade { mask: linear-gradient(to right, black, white) luminance content-box }
 ```
 
+**`mask-border`** masks the node with a border image: the same nine parts as `border-image`, from `mask-border-source`, `-slice` (default `0`), `-width` (default `auto`), `-outset` and `-repeat`, and `mask-border-mode` (`alpha`, the default, or `luminance`). Outside the parts the node is hidden. With mask layers, the node shows only where both let it. The `mask-border` shorthand takes the parts like `border-image`, and the mode word.
+
+```css
+.ticket { mask-border: url(ticket-edge.png) 20 fill / 20px round }
+```
+
 A mask is drawn once while the node keeps its size and its mask properties: a node that only moves or fades uses the same mask again.
 
 **`clip-path`** cuts a node to a shape. Nothing outside the shape is drawn, and the pointer does not hit the node there. Lengths are `px` or `%` of the reference box, the border box by default.
@@ -2071,7 +2096,7 @@ Each row says what you write, what happens, and what to use.
 
 | you write | what happens | use instead |
 |---|---|---|
-| `border-image` | unknown property | `border-style`, a background picture |
+| `shape-outside` | unknown property | it shapes the text around a float: renderfi has no floats |
 | `background-attachment` | unknown property | not supported |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed, or an `@font-face` names it | `ui.enable_system_fonts()` or `@font-face`, and end the list with `sans` or `mono` |
 | `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum`, `kern`, `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` | read, no effect | not supported |
@@ -2082,11 +2107,11 @@ Each row says what you write, what happens, and what to use.
 Properties and values that are not supported give warnings:
 
 ```css bad
-.card { border-image: none; float: left; display: table; grid-template-columns: subgrid }
+.card { shape-outside: circle(50%); float: left; display: table; grid-template-columns: subgrid }
 ```
 
 ```text
-CSS: unknown property 'border-image'
+CSS: unknown property 'shape-outside'
 CSS: unknown property 'float'
 CSS: display: table: expected a enum value, got string
 grid-template-columns: subgrid is not supported; give the tracks again (the same sizes as the parent's)

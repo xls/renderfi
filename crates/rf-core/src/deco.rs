@@ -634,6 +634,8 @@ pub struct BoxDeco {
     /// What single sides set: top, right, bottom, left.
     pub sides: [Side; 4],
     pub outline: Outline,
+    /// `border-image`: drawn over the border area instead of the border.
+    pub border_image: Option<Box<crate::border_image::BorderImage>>,
 }
 
 impl BoxDeco {

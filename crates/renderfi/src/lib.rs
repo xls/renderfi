@@ -34,6 +34,7 @@ pub mod expr;
 mod signals;
 mod declarations;
 mod clipboard;
+mod border_image;
 mod deco;
 mod edit;
 mod fontface;

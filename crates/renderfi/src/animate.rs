@@ -430,6 +430,9 @@ enum Val {
     Tags(rf_core::style::TagSettings),
     /// A `mask-position`.
     MaskPos([rf_core::effects::Len; 2]),
+    /// The four sides of `border-image-slice`, `-width` or `-outset`
+    /// (`None`: no border image).
+    Sides(Option<[rf_core::border_image::Side; 4]>),
     /// A `mask-size`, one per mask layer.
     MaskSize(Vec<rf_core::deco::BgSize>),
     /// A `mask-position`, one per mask layer.
@@ -493,6 +496,24 @@ fn mask_layers_with(layers: &[rf_core::effects::MaskLayer], images: Vec<MaskImag
         .collect()
 }
 
+/// A field for one of the sides of `border-image` (`slice`, `width`,
+/// `outset`): it changes only while the node has a border image.
+macro_rules! border_sides {
+    ($name:expr, $part:ident) => {
+        Field {
+            name: $name,
+            get: |s| Val::Sides(s.paint.deco.as_ref().and_then(|d| d.border_image.as_ref()).map(|b| b.$part)),
+            set: |s, v| {
+                if let Val::Sides(Some(x)) = v
+                    && let Some(b) = s.paint.deco.as_mut().and_then(|d| d.border_image.as_mut())
+                {
+                    b.$part = x;
+                }
+            },
+        }
+    };
+}
+
 fn origin_val(o: &TransformOrigin) -> Val {
     Val::O(Some([o.x, o.y, o.x_percent, o.y_percent, o.z]))
 }
@@ -512,6 +533,7 @@ fn blends(a: &Val, b: &Val) -> bool {
         (Val::Shadows(x), Val::Shadows(y)) => rf_core::deco::mix_shadows(x, y, 0.5).is_some(),
         (Val::Mask(x), Val::Mask(y)) if x.len() == y.len() && !x.is_empty() => x.iter().zip(y).all(|(x, y)| rf_core::deco::mix_image(x, y, 0.5).is_some()),
         (Val::Mask(_), Val::Mask(_)) | (Val::Blend(_), Val::Blend(_)) => false,
+        (Val::Sides(Some(x)), Val::Sides(Some(y))) => rf_core::border_image::mix_sides(x, y, 0.5).is_some(),
         _ => true,
     }
 }
@@ -551,6 +573,8 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
             Val::Tags(out)
         }
         (Val::MaskPos([x0, y0]), Val::MaskPos([x1, y1])) => Val::MaskPos([x0.mix(*x1, t), y0.mix(*y1, t)]),
+        // side by side while the kinds match (numbers, lengths, auto)
+        (Val::Sides(Some(x)), Val::Sides(Some(y))) => rf_core::border_image::mix_sides(x, y, t).map_or_else(|| flip(a, b, t), |m| Val::Sides(Some(m))),
         (Val::MaskSize(x), Val::MaskSize(y)) if !x.is_empty() && !y.is_empty() => {
             Val::MaskSize((0..x.len().max(y.len())).map(|i| rf_core::effects::mix_size(x[i % x.len()], y[i % y.len()], t)).collect())
         }
@@ -835,6 +859,9 @@ static FIELDS: &[Field] = &[
             }
         },
     },
+    border_sides!("border-image-slice", slice),
+    border_sides!("border-image-width", width),
+    border_sides!("border-image-outset", outset),
     Field {
         name: "mix-blend-mode",
         get: |s| Val::Blend(s.paint.effects.as_ref().map_or(Blend::Normal, |e| e.blend)),
@@ -1292,6 +1319,7 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
             let (x, y) = rf_core::deco::parse_position(&t.to_ascii_lowercase())?;
             Val::MaskPos([x, y])
         }
+        Val::Sides(_) => Val::Sides(Some(rf_core::border_image::parse_sides(t)?)),
         Val::MaskSize(_) => Val::MaskSize(rf_core::effects::split_top(t, ',').into_iter().map(|one| rf_core::deco::parse_size(&one.to_ascii_lowercase())).collect::<Option<Vec<_>>>()?),
         Val::MaskPositions(_) => Val::MaskPositions(rf_core::effects::split_top(t, ',').into_iter().map(|one| rf_core::deco::parse_position(&one.to_ascii_lowercase()).map(|(x, y)| [x, y])).collect::<Option<Vec<_>>>()?),
         Val::Blend(_) => Val::Blend(Blend::parse(t)?),

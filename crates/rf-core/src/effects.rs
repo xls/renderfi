@@ -506,6 +506,8 @@ pub struct NodeEffects {
     /// The mask layers (`mask-image` and the other `mask-` properties).
     /// The first layer is on top. Empty: no mask.
     pub masks: Vec<MaskLayer>,
+    /// `mask-border`: a border image that masks the node.
+    pub mask_border: Option<Box<crate::border_image::BorderImage>>,
     pub clip_path: Option<ClipPath>,
     /// `will-change: transform`, `opacity` or `filter`: keep the node's
     /// picture as a layer, so these can change without drawing it again.

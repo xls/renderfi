@@ -153,11 +153,11 @@ pub fn braces_in_text_are_bindings() {
 A bad value is skipped and reported once. The rest of the rule still works.
 
 ```css bad
-.card { border-image: none; width: wide; gap: 4 8 }
+.card { shape-outside: circle(50%); width: wide; gap: 4 8 }
 ```
 
 ```text
-CSS: unknown property 'border-image'
+CSS: unknown property 'shape-outside'
 CSS: width: wide: expected a length value, got string
 ```
 

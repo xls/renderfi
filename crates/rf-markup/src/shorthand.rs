@@ -425,6 +425,51 @@ fn background(value: &str) -> Option<[Option<String>; 8]> {
     Some([color, Some(images.join(", ")), Some(sizes.join(", ")), Some(places.join(", ")), Some(repeats.join(", ")), gradient_to, origins, clips])
 }
 
+/// `border-image` (and `mask-border` with `mask`): a picture, the slice
+/// (`/` the width, `/` the outset), the repeat words (and for a mask the
+/// mode word), the picture and the repeat in any place. The values are in
+/// the order of the longhands.
+fn border_image(value: &str, mask: bool) -> Option<Vec<String>> {
+    let (mut source, mut repeat, mut mode, mut rest) = (None, Vec::new(), None, Vec::new());
+    for tok in tokens(value, "/") {
+        let low = tok.to_ascii_lowercase();
+        if low == "none" || low.ends_with(')') && (low.starts_with("url(") || low.contains("gradient(") || low.contains("image-set(") || low.starts_with("cross-fade(")) {
+            if source.replace(tok.to_string()).is_some() {
+                return None;
+            }
+        } else if matches!(low.as_str(), "stretch" | "repeat" | "round" | "space") {
+            repeat.push(low);
+        } else if mask && matches!(low.as_str(), "alpha" | "luminance") && mode.is_none() {
+            mode = Some(low);
+        } else {
+            rest.push(tok);
+        }
+    }
+    if repeat.len() > 2 {
+        return None;
+    }
+    // the slice, then `/` the width, then `/` the outset
+    let mut parts = rest.split(|t| *t == "/");
+    let slice = parts.next().unwrap_or_default().join(" ");
+    let width = parts.next().map(|p| p.join(" ")).unwrap_or_default();
+    let outset = parts.next().map(|p| p.join(" ")).unwrap_or_default();
+    if parts.next().is_some() || (slice.is_empty() && !rest.is_empty()) {
+        return None;
+    }
+    let pick = |v: String, default: &str| if v.is_empty() { default.to_string() } else { v };
+    let mut out = vec![
+        source.unwrap_or_else(|| "none".to_string()),
+        pick(slice, if mask { "0" } else { "100%" }),
+        pick(width, if mask { "auto" } else { "1" }),
+        pick(outset, "0"),
+        pick(repeat.join(" "), "stretch"),
+    ];
+    if mask {
+        out.push(mode.unwrap_or_else(|| "alpha".to_string()));
+    }
+    Some(out)
+}
+
 /// `mask`: layers separated by commas, each a picture, a place (`/` a
 /// size), a repeat, one or two boxes (origin, then clip; `no-clip` is a
 /// clip), a composite word and a mode word, in any order. The values are
@@ -503,6 +548,8 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family", "font-variant-caps", "font-stretch"]),
         "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric"]),
         "list-style" => list(&["list-style-type"]),
+        "border-image" => list(&["border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"]),
+        "mask-border" => list(&["mask-border-source", "mask-border-slice", "mask-border-width", "mask-border-outset", "mask-border-repeat", "mask-border-mode"]),
         "mask" => list(&["mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip", "mask-composite", "mask-mode"]),
         "columns" => list(&["column-width", "column-count"]),
         "container" => list(&["container-name", "container-type"]),
@@ -587,6 +634,9 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
     let value = value.trim();
     if name == "-webkit-mask" {
         return expand("mask", value, out);
+    }
+    if name == "-webkit-border-image" {
+        return expand("border-image", value, out);
     }
     // the old box of `-webkit-line-clamp`: `display: -webkit-box` with
     // `-webkit-box-orient: vertical` is a block that `line-clamp` cuts
@@ -689,6 +739,11 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                 Some(c) => set(2, c),
                 None if name == "outline" => set(2, "transparent"),
                 None => {}
+            }
+        }
+        "border-image" | "mask-border" => {
+            for (n, v) in names.iter().zip(border_image(value, name == "mask-border")?) {
+                out(n, v);
             }
         }
         "mask" => {
@@ -1197,6 +1252,17 @@ mod tests {
             "mask-image: url(a.png), linear-gradient(red, blue); mask-position: 0 0, 0 0; mask-size: auto, auto; mask-repeat: repeat, repeat; mask-origin: padding-box, content-box; mask-clip: no-clip, content-box; mask-composite: subtract, add; mask-mode: match-source, alpha"
         );
         assert_eq!(ex("mask", "url(a.png) no-clip border-box"), "invalid");
+        // border-image: the source, the slice / width / outset, the repeat
+        assert_eq!(
+            ex("border-image", "url(f.png) 30% fill / 2 auto / 4px round space"),
+            "border-image-source: url(f.png); border-image-slice: 30% fill; border-image-width: 2 auto; border-image-outset: 4px; border-image-repeat: round space"
+        );
+        assert_eq!(ex("-webkit-border-image", "repeat linear-gradient(red, blue) 1"), "border-image-source: linear-gradient(red, blue); border-image-slice: 1; border-image-width: 1; border-image-outset: 0; border-image-repeat: repeat");
+        assert_eq!(
+            ex("mask-border", "url(m.png) 20 luminance"),
+            "mask-border-source: url(m.png); mask-border-slice: 20; mask-border-width: auto; mask-border-outset: 0; mask-border-repeat: stretch; mask-border-mode: luminance"
+        );
+        assert_eq!(ex("border-image", "url(a.png) 1 / 2 / 3 / 4"), "invalid");
         assert_eq!(ex("mask", "red"), "invalid");
         assert_eq!(ex("-webkit-background-clip", "text"), "background-clip: text");
         assert_eq!(ex("-webkit-user-select", "none"), "user-select: none");

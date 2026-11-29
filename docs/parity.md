@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 81 | 18 | 33 | 3 |
+| 1. CSS | 83 | 18 | 31 | 3 |
 | 2. DOM and platform APIs | 33 | 21 | 5 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -47,7 +47,7 @@ The largest missing parts for a port of a React app:
 - **No touch events**: a touch screen comes in as one pointer and as finger scrolls, so there is no multi-touch of your own; pinches and turns come as one gesture event (from the platform on macOS only for now). Gestures, `touch-action`, pointer capture and drag and drop inside the app are there.
 - **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
 - **No video.** Rich text editing (`contenteditable`) keeps a model of blocks with styled text: images, tables and other nodes inside editable content are not kept.
-- **CSS**: no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no `@counter-style`, no logical sizes (`inline-size`), no `-webkit-` spellings past a few aliases.
+- **CSS**: no anchor positioning, no `writing-mode`, no `::first-line` and `::first-letter`, no `@counter-style`, no logical sizes (`inline-size`), no `-webkit-` spellings past a few aliases.
 
 ## 1. CSS
 
@@ -99,13 +99,13 @@ The largest missing parts for a port of a React app:
 | `border: 1px solid red`, `border-width`, `border-style: dashed`, `border-color`, `border-top-width`, `border-right-width`, `border-bottom-width`, `border-left-width`, `border-top-style`, `border-right-style`, `border-bottom-style`, `border-left-style`, `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color` | the same: [Borders and outlines](guide/css.md#borders-and-outlines) | done | `crates/renderfi/src/deco_tests.rs` | `effects/borders` |
 | `border-radius`, `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius`, `border-radius: 10px / 20px` | the same: [Borders and outlines](guide/css.md#borders-and-outlines) | done | `crates/renderfi/src/deco_tests.rs`, `crates/renderfi/tests/css_parity.rs` | |
 | `outline: 2px solid red`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` | the same. Not drawn around the pieces of an inline link: [Borders and outlines](guide/css.md#borders-and-outlines) | done | `crates/renderfi/src/deco_tests.rs` | `effects/borders`, `input/keyboard` |
-| `border-image: none` | `border-style`, a background picture | missing | | |
+| `border-image: url(frame.png) 30 round`, `border-image: linear-gradient(red, blue) 1`, `border-image-source: url(a.png)`, `border-image-slice: 30% fill`, `border-image-width: 2 auto`, `border-image-outset: 4px`, `border-image-repeat: repeat space`, `-webkit-border-image: url(a.png) 10` | the same: [Borders and outlines](guide/css.md#borders-and-outlines) | done | `crates/renderfi/src/deco_tests.rs` (`border_image_draws_nine_parts_over_the_border`), `crates/rf-render/tests/gpu/effects.rs` (`border_images_match`) | |
 | `border-block: 1px solid red`, `border-inline-start: 1px solid red`, `border-start-start-radius: 4px` | the physical sides: `border-top`, `border-left`, `border-top-left-radius` | missing | | |
 | `box-shadow: 0 1px 2px black, inset 0 0 4px red` | the same, several shadows: [Box shadow](guide/css.md#box-shadow) | done | `crates/renderfi/src/deco_tests.rs` | `effects/shadows` |
 | `opacity: 0.5`, `mix-blend-mode: multiply`, `filter: blur(4px)`, `backdrop-filter: blur(8px)`, `will-change: transform` | the same: [Effects](guide/css.md#effects) | done | `crates/renderfi/src/layer_tests.rs` | `effects/filters`, `effects/glass`, `effects/blend` |
 | `filter: url(#f)` | the filter functions; SVG filters are not drawn | missing | | |
 | `mask-image`, `mask-size`, `mask-position`, `mask-repeat`, `mask: url(m.svg) center / contain no-repeat`, `mask-image: linear-gradient(black, black), radial-gradient(black, transparent)`, `mask-composite: intersect`, `mask-mode: luminance`, `mask-clip: content-box`, `mask-origin: padding-box`, `mask: url(a.png) no-clip subtract, linear-gradient(black, black) luminance`, `-webkit-mask-composite: source-in` | the same, with several layers: [Effects](guide/css.md#effects) | done | `crates/renderfi/src/layer_tests.rs` (`mask_layers_are_drawn_bottom_up_with_their_composite_and_change_with_their_properties`), `crates/rf-render/tests/gpu/effects.rs` (`mask_layers_match`), `crates/renderfi/src/deco_tests.rs` | `effects/mask` |
-| `mask-border: url(frame.png) 30 round` | a mask layer, `clip-path` | missing | | |
+| `mask-border: url(frame.png) 30 round`, `mask-border-source`, `mask-border-slice`, `mask-border-width`, `mask-border-outset`, `mask-border-repeat`, `mask-border-mode: luminance` | the same: [Effects](guide/css.md#effects) | done | `crates/renderfi/src/deco_tests.rs` (`mask_border_masks_the_node_with_a_border_image`) | |
 | `clip-path: circle(50%)`, `clip-path: inset(10px round 8px 0)`, `clip-path: rect(0 100% 50% 0)`, `clip-path: xywh(0 0 50% 50%)`, `clip-path: ellipse(closest-side farthest-side)`, `clip-path: polygon(evenodd, 0 0, 100% 0, 0 100%)`, `clip-path: path('M 0 0 L 100 0 L 0 100 Z')`, `clip-path: shape(from 0 0, line to 100% 0, arc to 0 100% of 50% cw, close)`, `clip-path: circle() padding-box`, `clip-path: content-box`, `clip-path: url(#clip)` | the same; it animates between shapes of one kind and hit tests follow it: [Effects](guide/css.md#effects) | done | `crates/renderfi/src/layer_tests.rs` (`clip_paths_of_every_kind_cut_the_picture`, `a_click_outside_the_clip_path_misses`), `crates/rf-core/src/tests.rs` (`masks_and_clip_paths_parse`), `crates/rf-render/tests/gpu/effects.rs` (`clip_paths_match`) | `effects/clip-path` |
 | `transform: rotate(10deg) scale(1.2)`, `transform: matrix(1, 0, 0, 1, 10, 10)`, `transform-origin` | the same: [Transform](guide/css.md#transform) | done | `crates/renderfi/src/tests.rs` | `transitions/transform`, `transitions/origin` |
 | `transform-box: fill-box` | the box of a node is its border box | missing | | |

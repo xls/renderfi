@@ -786,3 +786,110 @@ fn a_clipped_card_keeps_its_border_at_every_corner() {
         }
     }
 }
+
+/// A 30 x 30 picture of nine 10 px squares: red corners, green edges and
+/// a blue middle, for `border-image`.
+fn nine_squares() -> (u32, u32, Vec<u32>) {
+    let mut px = Vec::with_capacity(900);
+    for y in 0..30u32 {
+        for x in 0..30u32 {
+            let (cx, cy) = (x / 10 == 1, y / 10 == 1);
+            px.push(match (cx, cy) {
+                (true, true) => 0xFF00_00FF,
+                (false, false) => 0xFFFF_0000,
+                _ => 0xFF00_FF00,
+            });
+        }
+    }
+    (30, 30, px)
+}
+
+#[test]
+fn border_image_draws_nine_parts_over_the_border() {
+    let css = "#b { width: 100; height: 60; border: 10px solid #000000; background-color: #ffffff; border-image: url(nine) 10 fill / 20px / 5px stretch }
+               #r { width: 100; height: 60; border: 10px solid #000000; border-image: url(nine) 10 round }
+               #g { width: 100; height: 60; border: 10px solid #000000; border-image: linear-gradient(to right, #ff0000, #0000ff) 30% }
+               #none { width: 100; height: 60; border: 10px solid #000000; border-image: url(missing) 10 }";
+    let markup = r#"<box style="width: 400; height: 400; background-color: #808080; flex-direction: column; gap: 20; padding: 20">
+        <box id="b"/><box id="r"/><box id="g"/><box id="none"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    let (w, h, px) = nine_squares();
+    ui.set_image("nine", w, h, px);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 400.0);
+    let s = ui.render(400, 400, 1.0);
+    // a point of a node's border box, from its top left corner
+    let at = |id: &str, x: f32, y: f32| {
+        let r = ui.layout(node(&ui, id)).unwrap().rect;
+        s.pixel((r.x + x) as u32, (r.y + y) as u32) & 0xFF_FFFF
+    };
+    // #b: the area reaches 5 px out and the parts are 20 px wide: corner, edge, middle (fill)
+    assert_eq!(at("b", -3.0, -3.0), 0xFF_0000, "a corner, in the outset");
+    assert_eq!(at("b", 60.0, 0.0), 0x00_FF00, "the top edge");
+    assert_eq!(at("b", 60.0, 40.0), 0x00_00FF, "the middle, with fill");
+    assert_eq!(at("b", -7.0, 40.0), 0x80_8080, "outside the outset");
+    // #r: 10 px parts (the border width); no fill: the middle shows the page
+    assert_eq!((at("r", 5.0, 5.0), at("r", 60.0, 5.0), at("r", 60.0, 40.0)), (0xFF_0000, 0x00_FF00, 0x80_8080));
+    // #g: a gradient cut at 30%: red on the left edge, blue on the right
+    let r = ui.layout(node(&ui, "g")).unwrap().rect;
+    let (left, right) = (at("g", 5.0, r.height / 2.0), at("g", r.width - 5.0, r.height / 2.0));
+    assert!((left >> 16) & 0xFF > 0xC0 && right & 0xFF > 0xC0, "{left:06x} {right:06x}");
+    // a picture that is not loaded: the border is drawn
+    assert_eq!(at("none", 5.0, 5.0), 0x00_0000);
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn border_image_reads_its_longhands_and_animates_its_sides() {
+    use rf_core::border_image::{Fit, Side};
+    let css = "#b { width: 100; height: 60; border: 10px solid #000; -webkit-border-image: url(nine) 30% 10 fill / 2 auto / 4px repeat space;
+                    transition: border-image-width 100ms linear } #b.on { border-image-width: 4 auto }";
+    let markup = r#"<box style="width: 400; height: 300"><box id="b"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(400.0, 300.0);
+    let b = node(&ui, "b");
+    let bi = ui.layout(b).unwrap().style.paint.deco.as_ref().unwrap().border_image.clone().unwrap();
+    assert_eq!(bi.slice[0], Side::Len(rf_core::effects::Len { px: 0.0, percent: 30.0 }));
+    assert_eq!((bi.slice[1], bi.fill, bi.width[0], bi.width[1]), (Side::Number(10.0), true, Side::Number(2.0), Side::Auto));
+    assert_eq!((bi.outset[0], bi.repeat), (Side::Len(rf_core::effects::Len::px(4.0)), (Fit::Repeat, Fit::Space)));
+    ui.set_class(b, "on", true).unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.05);
+    ui.update(400.0, 300.0);
+    let bi = ui.layout(b).unwrap().style.paint.deco.as_ref().unwrap().border_image.clone().unwrap();
+    assert_eq!(bi.width[0], Side::Number(3.0));
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", "#b { border-image: url(nine) 10 / 1 / 1 sideways }").unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    assert!(!ui.take_warnings().is_empty());
+}
+
+#[test]
+fn mask_border_masks_the_node_with_a_border_image() {
+    // the mask border keeps only the corners and edges (no fill): the middle is hidden
+    let css = "#m { width: 100; height: 60; background-color: #ff0000; mask-border: url(nine) 10 / 10px }
+               #l { width: 100; height: 60; background-color: #ff0000; mask-border: linear-gradient(black, white) 50% fill / 30px luminance }";
+    let markup = r#"<box style="width: 400; height: 300; background-color: #ffffff; flex-direction: column"><box id="m"/><box id="l"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    let (w, h, px) = nine_squares();
+    ui.set_image("nine", w, h, px);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let s = ui.render(400, 300, 1.0);
+    assert_eq!((s.pixel(5, 5), s.pixel(50, 5), s.pixel(50, 30)), (0xFFFF_0000, 0xFFFF_0000, 0xFFFF_FFFF));
+    // luminance (the corners: the middle parts have no width in the picture):
+    // black at the top hides, white at the bottom shows
+    assert!((s.pixel(15, 62) >> 8) & 0xFF > 0xE0, "{:08x}", s.pixel(15, 62));
+    assert!((s.pixel(15, 118) >> 8) & 0xFF < 0x20, "{:08x}", s.pixel(15, 118));
+    assert!(ui.take_warnings().is_empty());
+}

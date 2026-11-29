@@ -569,6 +569,37 @@ fn clip_paths_match() {
     }
 }
 
+/// `border-image` with a picture (stretch, round, space, fill, outset) and
+/// with a gradient, and `mask-border`: the GPU and fatmap agree.
+#[test]
+fn border_images_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut ui = renderfi::Ui::with_threads(0);
+    // nine squares of 10 px: red corners, green edges, a blue middle
+    let px: Vec<u32> = (0..900u32).map(|i| match ((i % 30) / 10 == 1, (i / 30) / 10 == 1) {
+        (true, true) => 0xFF00_00FF,
+        (false, false) => 0xFFFF_0000,
+        _ => 0xFF00_FF00,
+    }).collect();
+    ui.set_image("nine", 30, 30, px);
+    let css = "
+        .root { width: 400; height: 120; flex-direction: row; gap: 16; padding: 12; background-color: #202020 }
+        .b { width: 70; height: 90; flex-shrink: 0; border: 12px solid #ffffff; background-color: #405060 }
+        .s { border-image: url(nine) 10 fill stretch }
+        .r { border-image: url(nine) 10 / 1 / 4px round }
+        .p { border-image: url(nine) 10 space }
+        .g { border-image: linear-gradient(45deg, #ff6a00, #2060ff) 20 }
+        .m { mask-border: url(nine) 10 / 12px }";
+    ui.set_stylesheet("bi", css).unwrap();
+    let root = ui.load_markup(r#"<box class="root"><box class="b s"/><box class="b r"/><box class="b p"/><box class="b g"/><box class="b m"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let (list, fonts) = ui.prepare_frame(400.0, 120.0);
+    // Each piece is the whole picture under a clip: where a piece ends on
+    // a part of a pixel, the GPU and fatmap filter the picture there a
+    // little differently (a seam of one pixel between two colours).
+    compare_on(&mut gpu, "fx-border-images", list, fonts, 400, 120, 1.0, CLEAR, Limits { exact: 2, edge_fraction: 0.03, worst: 96 });
+}
+
 /// The brightest green channel in the rows `y0..y1` and columns `x0..x1`.
 fn brightest(s: &rf_render::Surface, x0: u32, x1: u32, y0: u32, y1: u32) -> u32 {
     (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| (s.pixel(x, y) >> 8) & 0xFF).max().unwrap_or(0)

@@ -2216,12 +2216,17 @@ fn is_deco(name: Atom) -> bool {
             | a::OUTLINE_STYLE
             | a::OUTLINE_COLOR
             | a::OUTLINE_OFFSET
+            | a::BORDER_IMAGE_SOURCE
+            | a::BORDER_IMAGE_SLICE
+            | a::BORDER_IMAGE_WIDTH
+            | a::BORDER_IMAGE_OUTSET
+            | a::BORDER_IMAGE_REPEAT
     )
 }
 
 /// The effect properties (see `effects.rs`).
 fn is_effect(name: Atom) -> bool {
-    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::MASK_SIZE | a::MASK_POSITION | a::MASK_REPEAT | a::MASK_CLIP | a::MASK_ORIGIN | a::MASK_COMPOSITE | a::MASK_MODE | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE | a::ISOLATION)
+    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::MASK_SIZE | a::MASK_POSITION | a::MASK_REPEAT | a::MASK_CLIP | a::MASK_ORIGIN | a::MASK_COMPOSITE | a::MASK_MODE | a::MASK_BORDER_SOURCE | a::MASK_BORDER_SLICE | a::MASK_BORDER_WIDTH | a::MASK_BORDER_OUTSET | a::MASK_BORDER_REPEAT | a::MASK_BORDER_MODE | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE | a::ISOLATION)
 }
 
 impl StyleBase {
@@ -3248,6 +3253,13 @@ fn deco(set: &[(Atom, &Value)], env: &LenEnv, warnings: &mut Vec<String>) -> Opt
     if !clips.is_empty() {
         d.color_clip = clips[(d.layers.len().max(1) - 1) % clips.len()];
     }
+    let source = text(a::BORDER_IMAGE_SOURCE);
+    if !source.is_empty() {
+        match crate::border_image::BorderImage::parse("border-image", source, text(a::BORDER_IMAGE_SLICE), text(a::BORDER_IMAGE_WIDTH), text(a::BORDER_IMAGE_OUTSET), text(a::BORDER_IMAGE_REPEAT), "") {
+            Ok(b) => d.border_image = b.map(Box::new),
+            Err(w) => warnings.push(w),
+        }
+    }
     let line = |x: Atom| match x {
         a::NONE | a::HIDDEN => Line::None,
         a::DASHED => Line::Dashed,
@@ -3421,6 +3433,13 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
     if !image.is_empty() {
         match crate::effects::parse_masks(image, text(a::MASK_SIZE), text(a::MASK_POSITION), text(a::MASK_REPEAT), text(a::MASK_CLIP), text(a::MASK_ORIGIN), text(a::MASK_COMPOSITE), text(a::MASK_MODE)) {
             Ok(masks) => e.masks = masks,
+            Err(w) => warnings.push(w),
+        }
+    }
+    let source = text(a::MASK_BORDER_SOURCE);
+    if !source.is_empty() {
+        match crate::border_image::BorderImage::parse("mask-border", source, text(a::MASK_BORDER_SLICE), text(a::MASK_BORDER_WIDTH), text(a::MASK_BORDER_OUTSET), text(a::MASK_BORDER_REPEAT), text(a::MASK_BORDER_MODE)) {
+            Ok(b) => e.mask_border = b.map(Box::new),
             Err(w) => warnings.push(w),
         }
     }
