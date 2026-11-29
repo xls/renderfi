@@ -611,7 +611,9 @@ impl NodeGraph {
         // (a drag ends here: what it moved is not live any more)
         if matches!(self.drag, Drag::Nodes { .. }) {
             let mut live = self.shared.live.lock().unwrap();
-            self.nodes.iter().for_each(|n| drop(live.remove(&n.node)));
+            for n in &self.nodes {
+                live.remove(&n.node);
+            }
         }
         let mut old_nodes: HashMap<NodeId, GNode> = std::mem::take(&mut self.nodes).into_iter().map(|n| (n.node, n)).collect();
         let mut old_edges: HashMap<NodeId, GEdge> = std::mem::take(&mut self.edges).into_iter().map(|e| (e.node, e)).collect();
@@ -1503,7 +1505,9 @@ impl Drop for NodeGraph {
         // (the node is gone: the hook looks at it no more)
         self.shared.graphs.lock().unwrap().retain(|g| *g != self.me);
         let mut live = self.shared.live.lock().unwrap();
-        self.nodes.iter().for_each(|n| drop(live.remove(&n.node)));
+        for n in &self.nodes {
+            live.remove(&n.node);
+        }
     }
 }
 
