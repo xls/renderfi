@@ -6229,7 +6229,6 @@ void g_rfCodeEditorAttachScript(asIScriptGeneric* gen) {
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
-// NOT BOUND: rfCheckNativeWidgets: pInfo: a pointer to RfWidgetCheckInfo without len=
 void g_rfWidgetFail(asIScriptGeneric* gen) {
     RfWidget self = static_cast<RfWidget>(gen->GetObject());
     if (!checkLive(self, "Widget")) return;

@@ -111,7 +111,8 @@ struct Done {
 pub(crate) struct Builds {
     memory: HashMap<u128, Arc<[u8]>>,
     dir: Option<PathBuf>,
-    done: Arc<Mutex<Vec<Done>>>,
+    /// Made with the first background build (an app without one pays nothing).
+    done: Option<Arc<Mutex<Vec<Done>>>>,
     next: u64,
     /// Background builds that have not reached the owner thread.
     running: usize,
@@ -236,7 +237,7 @@ impl Ui {
         let b = &mut self.scripts.build;
         b.next += 1;
         b.running += 1;
-        let (number, done) = (b.next, b.done.clone());
+        let (number, done) = (b.next, b.done.get_or_insert_with(Default::default).clone());
         self.scripts.entries[i].building = number;
         crate::pool::detached(move || {
             let (result, bytes, restored) = build(&*compiler, &job, cached.as_deref());
@@ -254,7 +255,8 @@ impl Ui {
 
     /// Take the background builds that ended, and start what may start.
     pub(crate) fn poll_builds(&mut self) {
-        let done: Vec<Done> = match self.scripts.build.done.lock() {
+        let Some(shared) = &self.scripts.build.done else { return };
+        let done: Vec<Done> = match shared.lock() {
             Ok(mut d) => std::mem::take(&mut *d),
             Err(_) => return,
         };
