@@ -4,9 +4,16 @@
 // with its own owner, so that a plugin can be unloaded, and hot reloaded
 // with its state kept. renderfi itself knows nothing about AngelScript.
 //
+// It is also the script host of markup (rfRegisterScriptHost): a
+// <script type="text/angelscript"> section of a document or a component is
+// built into a module of its own, actions call its functions by name, and
+// the text can be changed while it runs (--live shows it in a code editor).
+//
 //   scripts/build_angelscript_example.sh             build it and run the test
 //   out/angelscript/rf_as_host --window a.as b.as    a window; edit a script while it runs
 //   out/angelscript/rf_as_host a.as b.as             headless: run, print the tree, exit
+//   out/angelscript/rf_as_host --window --live examples/angelscript/live/counter.rfml
+//                                                    a component's script in an editor, applied as you type
 //   out/angelscript/rf_as_host --test DIR            the headless test of the scripts in DIR
 //
 // What a script may define (all optional):
@@ -16,6 +23,15 @@
 // What the host gives scripts: `Context@ ui`, `void print(const string &in)`,
 // `throw(string)`, math (sin, sqrt, ...), and a box with id "host-main" to put
 // their UI in.
+//
+// What a script section of markup may define (all optional):
+//   void load()                       after every (re)load, before the markup around it is built
+//   void unload()                     before the section is unloaded
+//   void NAME(...)                    called for the action NAME (on-click="NAME"), in one of the forms
+//                                       void NAME()                             void NAME(const Action &in)
+//                                       void NAME(Node self)                    void NAME(Node self, const Action &in)
+//                                     `self` is the component instance (null in a document's script)
+//   void ready(const Action &in a)    a document's script: its tree is built, a.node is the root
 
 #include <angelscript.h>
 #include "renderfi_as.h"
@@ -30,9 +46,11 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -106,12 +124,27 @@ struct Plugin {
     fs::file_time_type mtime{};
 };
 
+// A script section of markup (<script type="text/angelscript">) that runs.
+struct Section {
+    RfScript id = 0;
+    asIScriptModule* module = nullptr;
+    // The file for messages (the .rfml file, or the src file).
+    std::string name;
+    // Lines of the module are lines of the file: the section's text starts
+    // on line `firstLine` of it.
+    int firstLine = 1;
+};
+
+static const char kScriptType[] = "text/angelscript";
+
 class Host {
 public:
     RfContext ui = nullptr;
     asIScriptEngine* engine = nullptr;
     RfNode root = 0;
     std::vector<std::unique_ptr<Plugin>> plugins;
+    // The script sections of markup that run, by their handle.
+    std::map<RfScript, Section> sections;
     float width = 1024, height = 768;
     bool quiet = false;
     bool quit = false;
@@ -139,10 +172,28 @@ public:
         if (rfas::registerApi(engine) < 0) return false;
         engine->RegisterGlobalProperty("Context@ ui", &ui);
         engine->RegisterGlobalFunction("void print(const string &in)", asFUNCTION(scriptPrint), asCALL_GENERIC, this);
+
+        // region: register-script-host
+        // the script host of markup: <script type="text/angelscript"> sections
+        RfScriptHostInfo hi{};
+        hi.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO;
+        hi.types = kScriptType; // "text/angelscript"; several types are separated by spaces
+        hi.typesLength = sizeof kScriptType - 1;
+        hi.userData = this;
+        hi.load = sectionLoad;     // build and start a section
+        hi.unload = sectionUnload; // stop it and free its module
+        hi.reload = sectionReload; // a new text: keep the state, or keep the old code
+        hi.call = sectionCall;     // an action: call the script function of its name
+        if (rfRegisterScriptHost(ui, &hi) < 0) return false;
+        // endregion
+        rfas::setErrorHook(errorHook, this);
         return true;
     }
 
     ~Host() {
+        rfas::setErrorHook(nullptr, nullptr);
+        // the script sections are unloaded while the engine is still there
+        if (ui && engine) rfUnregisterScriptHost(ui, kScriptType, sizeof kScriptType - 1);
         // the nodes go first: their script objects are released by the
         // destroy callbacks, while the engine is still there
         if (ui) rfDestroyContext(ui);
@@ -234,22 +285,198 @@ public:
               const std::function<void(asIScriptContext*)>& result = {}) {
         asIScriptFunction* fn = p.module->GetFunctionByDecl(decl);
         if (!fn) return true;
-        Deadline deadline;
         RfOwner previous = 0;
         rfSetCurrentOwner(ui, p.owner, &previous);
+        bool ok = execute(fn, args, result, [&](asIScriptContext* c) {
+            std::string msg = p.name + ": " + rfas::describe(c);
+            rfas::report(ui, p.owner, RF_SEVERITY_ERROR, msg);
+            log("script error: " + msg);
+        });
+        rfSetCurrentOwner(ui, previous, nullptr);
+        return ok;
+    }
+
+    // Run a script function to its end. `failed` gets the context when the
+    // script threw or ran too long.
+    bool execute(asIScriptFunction* fn, const std::function<void(asIScriptContext*)>& args, const std::function<void(asIScriptContext*)>& result,
+                 const std::function<void(asIScriptContext*)>& failed) {
+        Deadline deadline;
         asIScriptContext* c = engine->RequestContext();
         bool ok = c->Prepare(fn) >= 0;
         if (ok && args) args(c);
         ok = ok && c->Execute() == asEXECUTION_FINISHED;
         if (ok && result) result(c);
-        if (!ok) {
-            std::string msg = p.name + ": " + rfas::describe(c);
-            rfas::report(ui, p.owner, RF_SEVERITY_ERROR, msg);
-            log("script error: " + msg);
-        }
+        if (!ok && failed) failed(c);
         engine->ReturnContext(c);
-        rfSetCurrentOwner(ui, previous, nullptr);
         return ok;
+    }
+
+    // ---- script sections of markup (rfRegisterScriptHost) ----
+    //
+    // renderfi keeps each <script type="text/angelscript"> and calls these
+    // four functions. The section's owner is current during each call, so
+    // what the script registers belongs to its section.
+
+    Section* section(RfScript id) {
+        auto it = sections.find(id);
+        return it == sections.end() ? nullptr : &it->second;
+    }
+
+    // Report a problem of a section with its line in the file. renderfi
+    // wants the line inside the section's text, and adds the file itself.
+    void reportSection(const Section& s, RfSeverity severity, int fileLine, int column, const std::string& message, RfNode about = 0) {
+        RfScriptDiagnostic d{};
+        d.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC;
+        d.severity = severity;
+        d.line = fileLine >= s.firstLine ? (uint32_t)(fileLine - s.firstLine + 1) : 0;
+        d.column = column > 0 ? (uint32_t)column : 0;
+        d.node = about;
+        d.message = message.data();
+        d.messageLength = message.size();
+        rfReportScriptDiagnostic(ui, s.id, &d);
+        if (!quiet) std::fprintf(stderr, "%s: %s:%d: %s\n", severity == RF_SEVERITY_ERROR ? "error" : "warning", s.name.c_str(), fileLine, message.c_str());
+    }
+
+    // A script exception (or a script that ran too long) in code of a section.
+    void reportFailure(const Section& s, asIScriptContext* c, RfNode about = 0) {
+        if (c->GetState() != asEXECUTION_EXCEPTION) {
+            reportSection(s, RF_SEVERITY_ERROR, 0, 0, rfas::describe(c), about);
+            return;
+        }
+        int column = 0;
+        int line = c->GetExceptionLineNumber(&column, nullptr);
+        std::string what = c->GetExceptionString() ? c->GetExceptionString() : "exception";
+        if (asIScriptFunction* f = c->GetExceptionFunction()) what += std::string(" (in ") + f->GetDeclaration() + ")";
+        reportSection(s, RF_SEVERITY_ERROR, line, column, what, about);
+    }
+
+    // Build the text of a section into a new module. Compiler messages
+    // become diagnostics of the section.
+    asIScriptModule* buildSection(const RfScriptInfo& info, Section& s) {
+        s.id = info.script;
+        s.name = info.fileLength ? std::string(info.file, info.fileLength) : "script";
+        s.firstLine = (int)info.line;
+        std::string name = "section" + std::to_string(info.script) + "#" + std::to_string(++moduleCount_);
+        asIScriptModule* m = engine->GetModule(name.c_str(), asGM_ALWAYS_CREATE);
+        compilingSection_ = &s;
+        // the line offset makes the module's lines the lines of the file
+        int r = m->AddScriptSection(s.name.c_str(), info.source, info.sourceLength, s.firstLine - 1);
+        if (r >= 0) r = m->Build();
+        compilingSection_ = nullptr;
+        if (r < 0) {
+            m->Discard();
+            return nullptr;
+        }
+        return m;
+    }
+
+    // Call `void NAME()` of a section, if it has one.
+    void callSection(Section& s, const char* decl) {
+        asIScriptFunction* fn = s.module->GetFunctionByDecl(decl);
+        if (!fn) return;
+        RfScript id = s.id;
+        execute(fn, {}, {}, [&](asIScriptContext* c) {
+            if (Section* now = section(id)) reportFailure(*now, c);
+        });
+    }
+
+    // region: script-host-callbacks
+    static RfResult RF_CALL sectionLoad(void* user, const RfScriptInfo* info) {
+        Host* h = static_cast<Host*>(user);
+        Section s;
+        s.module = h->buildSection(*info, s);
+        // (when it does not build, the messages are reported, and renderfi
+        // keeps the section: a reload with a text that builds loads it)
+        if (!s.module) return RF_ERROR_PARSE;
+        h->sections[s.id] = s;
+        h->callSection(h->sections[s.id], "void load()");
+        return RF_SUCCESS;
+    }
+
+    static void RF_CALL sectionUnload(void* user, const RfScriptInfo* info) {
+        Host* h = static_cast<Host*>(user);
+        Section* s = h->section(info->script);
+        if (!s) return;
+        h->callSection(*s, "void unload()");
+        s->module->Discard();
+        h->sections.erase(info->script);
+    }
+
+    // A new text for a running section: build it; when it builds, the new
+    // module gets the old one's globals and runs load() again. renderfi
+    // calls this between rfBeginOwnerReload and rfEndOwnerReload, so what
+    // load() does not register again goes away. When it does not build,
+    // the old module keeps running.
+    static RfResult RF_CALL sectionReload(void* user, const RfScriptInfo* info, const char*, size_t) {
+        Host* h = static_cast<Host*>(user);
+        Section* old = h->section(info->script);
+        if (!old) return sectionLoad(user, info);
+        Section fresh;
+        fresh.module = h->buildSection(*info, fresh);
+        if (!fresh.module) return RF_ERROR_PARSE;
+        rfas::copyGlobals(old->module, fresh.module);
+        asIScriptModule* before = old->module;
+        *old = fresh;
+        h->callSection(*old, "void load()");
+        before->Discard();
+        h->log("reloaded " + fresh.name);
+        return RF_SUCCESS;
+    }
+
+    // An action for a section: call the script function of its name.
+    static RfResult RF_CALL sectionCall(void* user, const RfScriptInfo* info, RfNode instance, const RfAction* action) {
+        Host* h = static_cast<Host*>(user);
+        Section* s = h->section(info->script);
+        if (!s) return RF_EMPTY;
+        std::string name(action->name ? action->name : "", action->nameLength);
+        asIScriptFunction* fn = s->module->GetFunctionByName(name.c_str());
+        if (!fn) return RF_EMPTY;
+        // void f(), void f(const Action &in), void f(Node), void f(Node, const Action &in)
+        int nodeType = h->engine->GetTypeIdByDecl("Node");
+        int actionType = h->engine->GetTypeIdByDecl("Action");
+        asUINT count = fn->GetParamCount();
+        int types[2] = {0, 0};
+        for (asUINT i = 0; i < count && i < 2; i++) fn->GetParam(i, &types[i]);
+        bool fits = count == 0 || (count == 1 && (types[0] == nodeType || types[0] == actionType)) || (count == 2 && types[0] == nodeType && types[1] == actionType);
+        RfScript id = s->id;
+        if (!fits) {
+            h->reportSection(*s, RF_SEVERITY_ERROR, 0, 0,
+                             "the action '" + name + "' cannot call " + fn->GetDeclaration() + ": write it as void " + name + "(), (const Action &in), (Node self) or (Node self, const Action &in)");
+            return RF_SUCCESS;
+        }
+        rfas::Holder holder;
+        h->execute(
+            fn,
+            [&](asIScriptContext* c) {
+                for (asUINT i = 0; i < count; i++) {
+                    if (types[i] == nodeType)
+                        c->SetArgObject(i, &instance);
+                    else
+                        rfas::setArg(c, i, *action, holder);
+                }
+            },
+            {},
+            [&](asIScriptContext* c) {
+                if (Section* now = h->section(id)) h->reportFailure(*now, c, action->node);
+            });
+        return RF_SUCCESS;
+    }
+    // endregion
+
+    // A script callback of the bindings failed (a method of a script widget,
+    // a callback function): when the code is a section's, report it there
+    // with its line. The bindings then stop that widget only (rfWidgetFail).
+    static void errorHook(asIScriptContext* failed, RfContext, void* user) {
+        Host* h = static_cast<Host*>(user);
+        asIScriptFunction* f = failed->GetState() == asEXECUTION_EXCEPTION ? failed->GetExceptionFunction() : failed->GetFunction();
+        asIScriptModule* module = f ? f->GetModule() : nullptr;
+        if (!module) return;
+        for (auto& it : h->sections) {
+            if (it.second.module == module) {
+                h->reportFailure(it.second, failed);
+                return;
+            }
+        }
     }
 
     // Give every action to every plugin's onAction.
@@ -263,11 +490,20 @@ public:
                 continue;
             }
             if (name == "host.quit") quit = true;
+            if (name == "live.edit") {
+                liveEdited();
+                continue;
+            }
+            if (name == "live.apply") {
+                liveApply();
+                continue;
+            }
             for (size_t i = 0; i < plugins.size(); i++) {
                 rfas::Holder holder;
                 call(*plugins[i], "void onAction(const Action &in)", [&](asIScriptContext* c) { rfas::setArg(c, 0, a, holder); });
             }
         }
+        liveSync();
     }
 
     // A frame without a window: layout, then paint into a render target, so
@@ -294,8 +530,197 @@ public:
         if (!quiet) std::printf("%s\n", line.c_str());
     }
 
+    // ---- the live-script demo (--live FILE.rfml) ----
+    //
+    // A code editor shows the script section of a component next to
+    // instances of the component. A change is applied with rfReloadScript
+    // when the user stops typing for a moment. Problems of the script
+    // (compiler errors, errors while it runs) show in the editor.
+
+    struct Problem {
+        int line = 0; // in the script text, from 1 (0: not known)
+        int column = 0;
+        RfSeverity severity = RF_SEVERITY_ERROR;
+        std::string message;
+    };
+
+    RfScript liveScript = 0;
+    RfNode liveEditor = 0;
+    // How often a text of the editor was applied.
+    int liveApplied = 0;
+    // The problems the editor shows now.
+    std::vector<Problem> liveProblems;
+    // The pause after the last key before the text is applied.
+    static constexpr uint32_t kLiveDelayMs = 250;
+
+    // Load the components file, show its component twice, and put the
+    // script of the component into the editor.
+    bool openLive(const std::string& path) {
+        fs::path file(path);
+        std::string dir = file.parent_path().empty() ? "." : file.parent_path().string();
+        std::string name = file.filename().string();
+        if (rfCodeEditorRegister(ui) < 0) return false;
+        // the file is an asset: renderfi watches it and loads it again when it changes
+        if (rfSetAssetDirectory(ui, dir.data(), dir.size()) < 0 || rfLoadComponentsFile(ui, name.data(), name.size()) < 0) {
+            const char* why = nullptr;
+            size_t n = 0;
+            rfGetLastError(ui, &why, &n);
+            std::fprintf(stderr, "cannot load %s: %.*s\n", path.c_str(), (int)n, why ? why : "");
+            return false;
+        }
+        static const char kLive[] = R"(
+<box id="live" style="flex-direction: row; flex-grow: 1; gap: 12; padding: 12">
+  <box id="live-preview" style="flex-direction: column; gap: 12; width: 300">
+    <text style="font-size: 16">Live script</text>
+    <text style="white-space: normal">Two instances of one component. Its script is on the right: change it, and it is applied when you stop typing.</text>
+    <live-counter id="counter-a"/>
+    <live-counter id="counter-b" count="5" step="2"/>
+    <text id="live-status" style="white-space: normal"/>
+  </box>
+  <code-editor id="live-editor" language="cpp" on-change="live.edit" style="flex-grow: 1"/>
+</box>)";
+        RfNode panel = 0;
+        if (rfLoadMarkup(ui, kLive, sizeof kLive - 1, &panel) < 0) return false;
+        RfNode main = 0;
+        rfGetNodeById(ui, "host-main", 9, &main);
+        rfAppendChild(ui, main, panel);
+        rfGetNodeById(ui, "live-editor", 11, &liveEditor);
+        // the script the editor shows: the first one that belongs to a component
+        uint32_t count = 0;
+        rfEnumerateScripts(ui, &count, nullptr);
+        std::vector<RfScript> ids(count);
+        rfEnumerateScripts(ui, &count, ids.data());
+        for (uint32_t i = 0; i < count && !liveScript; i++) {
+            RfScriptInfo info{};
+            if (rfGetScriptInfo(ui, ids[i], &info) == RF_SUCCESS && info.component) liveScript = ids[i];
+        }
+        liveSync();
+        return liveScript != 0 && liveEditor != 0;
+    }
+
+    std::string liveText() {
+        const char* p = nullptr;
+        size_t n = 0;
+        if (rfCodeEditorGetText(ui, liveEditor, &p, &n) < 0 || !p) return "";
+        return std::string(p, n);
+    }
+
+    // The editor's text changed (its on-change action): start the pause
+    // again. A timer of the same name replaces the one that runs.
+    void liveEdited() {
+        RfCodeEvent e{};
+        e.sType = RF_STRUCTURE_TYPE_CODE_EVENT;
+        bool changed = false;
+        while (rfCodeEditorNextEvent(ui, liveEditor, &e) == RF_SUCCESS) changed = changed || e.type == RF_CODE_EVENT_CHANGE || e.type == RF_CODE_EVENT_RESYNC;
+        // (a text the host put there itself is not a change to apply)
+        if (changed && liveText() != liveSource_) livePause();
+    }
+
+    void livePause() {
+        static const char kApply[] = "live.apply";
+        rfSetTimer(ui, kApply, sizeof kApply - 1, kLiveDelayMs, 0);
+    }
+
+    // The pause is over: give the editor's text to the script section.
+    // When it does not build, renderfi keeps the old code running.
+    void liveApply() {
+        std::string code = liveText();
+        liveSource_ = code;
+        RfResult r = rfReloadScript(ui, liveScript, code.data(), code.size());
+        liveApplied++;
+        liveShowProblems();
+        if (r >= 0) log("applied the script");
+    }
+
+    // Every frame: the section's text changed without the editor (the
+    // .rfml file was saved by another program): show the new text. And
+    // show problems that came up while the script ran.
+    void liveSync() {
+        if (!liveScript) return;
+        RfScriptInfo info{};
+        if (rfGetScriptInfo(ui, liveScript, &info) != RF_SUCCESS) return;
+        if (liveSource_.size() != info.sourceLength || std::memcmp(liveSource_.data(), info.source, info.sourceLength) != 0) {
+            liveSource_.assign(info.source, info.sourceLength);
+            rfCodeEditorSetText(ui, liveEditor, liveSource_.data(), liveSource_.size());
+            liveShown_ = "?";
+        }
+        liveShowProblems();
+    }
+
+    // Put the section's diagnostics into the editor: a squiggle under the
+    // line (the message shows when the pointer rests on it) and a red dot
+    // in the gutter.
+    void liveShowProblems() {
+        uint32_t count = 0;
+        rfGetScriptDiagnostics(ui, liveScript, &count, nullptr);
+        std::vector<RfScriptDiagnostic> raw(count);
+        if (count) rfGetScriptDiagnostics(ui, liveScript, &count, raw.data());
+        std::vector<Problem> problems;
+        std::string signature;
+        for (uint32_t i = 0; i < count; i++) {
+            Problem p{(int)raw[i].line, (int)raw[i].column, raw[i].severity, std::string(raw[i].message, raw[i].messageLength)};
+            signature += std::to_string(p.line) + ":" + p.message + "\n";
+            problems.push_back(std::move(p));
+        }
+        if (signature == liveShown_) return;
+        liveShown_ = signature;
+        liveProblems = problems;
+        // the lines of the text, for the ends of the squiggles
+        std::string code = liveText();
+        std::vector<size_t> lengths;
+        for (size_t at = 0;;) {
+            size_t end = code.find('\n', at);
+            lengths.push_back((end == std::string::npos ? code.size() : end) - at);
+            if (end == std::string::npos) break;
+            at = end + 1;
+        }
+        std::vector<RfCodeDiagnostic> marks;
+        std::vector<RfCodeMarker> dots;
+        static const char kSource[] = "script";
+        for (const Problem& p : liveProblems) {
+            if (p.line < 1 || (size_t)p.line > lengths.size()) continue;
+            RfCodeDiagnostic d{};
+            d.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC;
+            d.start.line = d.end.line = (uint32_t)p.line - 1;
+            d.start.column = 0;
+            d.end.column = (uint32_t)lengths[(size_t)p.line - 1];
+            d.severity = p.severity == RF_SEVERITY_ERROR ? RF_CODE_SEVERITY_ERROR : p.severity == RF_SEVERITY_WARNING ? RF_CODE_SEVERITY_WARNING : RF_CODE_SEVERITY_INFO;
+            d.message = p.message.data();
+            d.messageLength = p.message.size();
+            d.source = kSource;
+            d.sourceLength = sizeof kSource - 1;
+            marks.push_back(d);
+            if (p.severity == RF_SEVERITY_ERROR) {
+                RfCodeMarker m{};
+                m.sType = RF_STRUCTURE_TYPE_CODE_MARKER;
+                m.line = (uint32_t)p.line - 1;
+                m.kind = RF_CODE_MARKER_BREAKPOINT;
+                dots.push_back(m);
+            }
+        }
+        rfCodeEditorSetDiagnostics(ui, liveEditor, marks.data(), (uint32_t)marks.size());
+        rfCodeEditorSetMarkers(ui, liveEditor, dots.data(), (uint32_t)dots.size());
+        std::string status = "The script runs.";
+        if (!liveProblems.empty()) {
+            const Problem& first = liveProblems[0];
+            status = std::to_string(liveProblems.size()) + (liveProblems.size() == 1 ? " problem" : " problems") + ", line " + std::to_string(first.line) + ": " + first.message;
+        }
+        RfNode label = 0;
+        rfGetNodeById(ui, "live-status", 11, &label);
+        RfValue v{};
+        v.type = RF_VALUE_TYPE_STRING;
+        v.string = status.data();
+        v.stringLength = status.size();
+        rfSetProperty(ui, label, rfIntern(ui, "text", 4), &v);
+    }
+
 private:
+    // The text the editor and the section agreed on last.
+    std::string liveSource_;
+    // What liveShowProblems showed last (to do nothing when nothing changed).
+    std::string liveShown_ = "?";
     Plugin* compiling_ = nullptr;
+    Section* compilingSection_ = nullptr;
     unsigned moduleCount_ = 0;
 
     bool compile(Plugin& p, asIScriptModule** out) {
@@ -326,8 +751,13 @@ private:
     static void messageCallback(const asSMessageInfo* msg, void* param) {
         Host* h = static_cast<Host*>(param);
         if (msg->type == asMSGTYPE_INFORMATION) return;
-        std::string text = std::string(msg->section) + ":" + std::to_string(msg->row) + ":" + std::to_string(msg->col) + ": " + msg->message;
         RfSeverity sev = msg->type == asMSGTYPE_ERROR ? RF_SEVERITY_ERROR : RF_SEVERITY_WARNING;
+        if (h->compilingSection_) {
+            // a script section of markup: a diagnostic of the section
+            h->reportSection(*h->compilingSection_, sev, msg->row, msg->col, msg->message);
+            return;
+        }
+        std::string text = std::string(msg->section) + ":" + std::to_string(msg->row) + ":" + std::to_string(msg->col) + ": " + msg->message;
         if (h->ui) rfas::report(h->ui, h->compiling_ ? h->compiling_->owner : 0, sev, text);
         if (!h->quiet) std::fprintf(stderr, "%s: %s\n", sev == RF_SEVERITY_ERROR ? "error" : "warning", text.c_str());
     }
@@ -600,11 +1030,270 @@ static void testEditor(Test& t, const std::string& dir, const std::string& work)
     }
 }
 
+// ---- script sections of markup ----
+
+static RfNode inside(Host& h, RfNode scope, const char* selector) {
+    RfNode n = 0;
+    rfQuerySelector(h.ui, scope, selector, std::strlen(selector), &n);
+    return n;
+}
+
+static bool clickNode(Host& h, RfNode n) {
+    RfNodeBox box{};
+    box.sType = RF_STRUCTURE_TYPE_NODE_BOX;
+    if (!n || rfGetNodeBox(h.ui, n, &box) != RF_SUCCESS) return false;
+    RfInputEvent e{};
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
+    e.x = box.screenBox.x + box.screenBox.width / 2;
+    e.y = box.screenBox.y + box.screenBox.height / 2;
+    e.type = RF_INPUT_POINTER_MOVE;
+    rfInput(h.ui, &e);
+    e.type = RF_INPUT_POINTER_DOWN;
+    e.button = RF_POINTER_BUTTON_PRIMARY;
+    rfInput(h.ui, &e);
+    e.type = RF_INPUT_POINTER_UP;
+    rfInput(h.ui, &e);
+    h.frame();
+    return true;
+}
+
+static int64_t intProp(Host& h, RfNode n, const char* name) {
+    RfValue v{};
+    if (rfGetProperty(h.ui, n, rfIntern(h.ui, name, std::strlen(name)), &v) != RF_SUCCESS) return -9999;
+    return v.integer;
+}
+
+// A global int of a script section's module.
+static int sectionInt(Host& h, RfScript id, const char* name) {
+    Section* s = h.section(id);
+    if (!s) return -9999;
+    int i = s->module->GetGlobalVarIndexByName(name);
+    return i < 0 ? -9999 : *static_cast<int*>(s->module->GetAddressOfGlobalVar((asUINT)i));
+}
+
+// The line (from 1) of the first place `what` is at in `text`.
+static int lineOf(const std::string& text, const std::string& what) {
+    size_t at = text.find(what);
+    if (at == std::string::npos) return -1;
+    int line = 1;
+    for (size_t i = 0; i < at; i++)
+        if (text[i] == '\n') line++;
+    return line;
+}
+
+static bool replaceIn(std::string& text, const std::string& from, const std::string& to) {
+    size_t at = text.find(from);
+    if (at == std::string::npos) return false;
+    text.replace(at, from.size(), to);
+    return true;
+}
+
+// Frames until `done` says so (at most about five seconds).
+static bool waitFor(Host& h, const std::function<bool()>& done) {
+    for (int i = 0; i < 250; i++) {
+        h.frame();
+        if (done()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
+// What a user does in the live editor: a new text, then the pause.
+static void typeText(Host& h, const std::string& code) {
+    rfCodeEditorSetText(h.ui, h.liveEditor, code.data(), code.size());
+    h.livePause();
+}
+
+static void testDocumentScript(Test& t) {
+    std::printf("-- a <script> section of a document: ready, actions, reload from text, unload\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    const std::string page = R"(<box id="doc" style="flex-direction: column; gap: 8">
+  <script type="text/angelscript">
+    int clicks = 0;
+    Node root;
+    void ready(const Action &in a) { root = a.node; show(); }
+    void show() { ui.setProperty(ui.querySelector(root, "#doc-label"), "text", Value("Clicks: " + clicks)); }
+    void bump() { clicks++; show(); }
+    void crash() {
+        Node nothing;
+        ui.setProperty(nothing, "text", Value("never"));
+    }
+  </script>
+  <text id="doc-label"/>
+  <button id="doc-bump" on-click="bump"><text>Bump</text></button>
+  <button id="doc-crash" on-click="crash"><text>Crash</text></button>
+</box>)";
+    RfNode doc = 0;
+    t.check(rfLoadMarkup(h.ui, page.data(), page.size(), &doc) == RF_SUCCESS, "markup with a script section loads");
+    if (!doc) return;
+    rfAppendChild(h.ui, node(h, "host-main"), doc);
+    h.frame();
+    t.check(h.sections.size() == 1, "the section is a module of the host");
+    RfScript id = h.sections.empty() ? 0 : h.sections.begin()->first;
+    t.check(text(h, "doc-label") == "Clicks: 0", "ready() ran when the tree was built (got '" + text(h, "doc-label") + "')");
+    click(h, "doc-bump");
+    click(h, "doc-bump");
+    t.check(text(h, "doc-label") == "Clicks: 2", "on-click=\"bump\" calls the script function (got '" + text(h, "doc-label") + "')");
+
+    errors(h);
+    click(h, "doc-crash");
+    std::string e = errors(h);
+    int line = lineOf(page, "ui.setProperty(nothing");
+    t.check(e.find("script:" + std::to_string(line) + ":") != std::string::npos && e.find("rfSetProperty failed") != std::string::npos,
+            "a script error names the line of the markup (" + std::to_string(line) + "): " + e.substr(0, e.find('\n')));
+    click(h, "doc-bump");
+    t.check(text(h, "doc-label") == "Clicks: 3", "the script goes on after the error");
+
+    // a new text for the section: the globals stay, the new code runs
+    RfScriptInfo info{};
+    rfGetScriptInfo(h.ui, id, &info);
+    std::string code(info.source, info.sourceLength);
+    replaceIn(code, "\"Clicks: \"", "\"Count: \"");
+    t.check(rfReloadScript(h.ui, id, code.data(), code.size()) == RF_SUCCESS, "rfReloadScript with a new text");
+    click(h, "doc-bump");
+    t.check(text(h, "doc-label") == "Count: 4", "reload from text: new code, the count is kept (got '" + text(h, "doc-label") + "')");
+    std::string broken = code;
+    replaceIn(broken, "clicks++;", "clicks++; this does not build;");
+    t.check(rfReloadScript(h.ui, id, broken.data(), broken.size()) == RF_ERROR_PARSE, "a text that does not build is refused");
+    click(h, "doc-bump");
+    t.check(text(h, "doc-label") == "Count: 5", "the old code keeps running");
+
+    // the document goes: the section is unloaded with it
+    rfDestroyNode(h.ui, doc);
+    h.frame();
+    t.check(h.sections.empty(), "destroying the document unloads its script");
+
+    // a type nobody registered: a clear error
+    const std::string lua = "<box><script type=\"text/lua\">x = 1</script></box>";
+    RfNode none = 0;
+    t.check(rfLoadMarkup(h.ui, lua.data(), lua.size(), &none) == RF_ERROR_PARSE, "a script type without a host does not load");
+    const char* why = nullptr;
+    size_t n = 0;
+    rfGetLastError(h.ui, &why, &n);
+    std::string message(why ? why : "", n);
+    t.check(message.find("no script host is registered for 'text/lua'") != std::string::npos && message.find("text/angelscript") != std::string::npos,
+            "the error names the type and the hosts there are");
+}
+
+static void testLive(Test& t, const std::string& dir, const std::string& work) {
+    std::printf("-- live/counter.rfml: a component with a script section, edited while it runs\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    std::string path = copyScript(dir + "/../live", work + "/live", "counter.rfml");
+    t.check(h.openLive(path), "the components file loads and its script runs");
+    if (!h.liveScript) return;
+    RfScript id = h.liveScript;
+    h.frame();
+    h.frame();
+    RfNode a = node(h, "counter-a"), b = node(h, "counter-b");
+    t.check(intProp(h, a, "count") == 0 && intProp(h, b, "count") == 5, "two instances with their own props");
+    t.check(sectionInt(h, id, "paints") >= 2, "the widget the script draws paints in both (" + std::to_string(sectionInt(h, id, "paints")) + " paints)");
+    clickNode(h, inside(h, a, ".add"));
+    clickNode(h, inside(h, b, ".add"));
+    clickNode(h, inside(h, b, ".add"));
+    t.check(intProp(h, a, "count") == 1 && intProp(h, b, "count") == 9, "on-click=\"inc\" calls the script with the instance (a: " + std::to_string(intProp(h, a, "count")) +
+                                                                              ", b: " + std::to_string(intProp(h, b, "count")) + ")");
+    {
+        std::string e = errors(h);
+        t.check(e.empty(), "no errors so far" + (e.empty() ? std::string() : ": " + e));
+    }
+
+    // the .rfml file changes on disk, the script in it does not: the template
+    // is new, the script keeps running
+    asIScriptModule* module = h.section(id)->module;
+    t.check(edit(path, "<text>Add</text>", "<text>Plus</text>"), "edit the template in the file");
+    t.check(waitFor(h, [&] { return dump(h).find("Plus") != std::string::npos; }), "the changed .rfml is loaded again");
+    t.check(h.section(id) && h.section(id)->module == module, "its unchanged script was not reloaded");
+    t.check(intProp(h, node(h, "counter-b"), "count") == 9, "the instances kept their props");
+    // now the script in the file changes: that section is reloaded
+    t.check(edit(path, "count + step)", "count + step + 100)"), "edit the script in the file");
+    t.check(waitFor(h, [&] { return h.section(id) && h.section(id)->module != module; }), "the changed script section is reloaded");
+    t.check(h.liveText().find("count + step + 100") != std::string::npos, "the editor shows the new text");
+    clickNode(h, inside(h, node(h, "counter-a"), ".add"));
+    t.check(intProp(h, node(h, "counter-a"), "count") == 102, "the new code runs (1 + 1 + 100 = " + std::to_string(intProp(h, node(h, "counter-a"), "count")) + ")");
+    a = node(h, "counter-a");
+    b = node(h, "counter-b");
+
+    // typing: the text is applied after a short pause
+    std::string code = h.liveText();
+    t.check(replaceIn(code, "count + step + 100", "count + step * 10"), "change the text in the editor");
+    int applied = h.liveApplied;
+    int paints = sectionInt(h, id, "paints");
+    typeText(h, code);
+    t.check(h.liveApplied == applied, "nothing is applied at once: the pause runs first");
+    t.check(waitFor(h, [&] { return h.liveApplied == applied + 1; }), "the text is applied after the pause");
+    t.check(h.liveProblems.empty(), "no problems");
+    clickNode(h, inside(h, a, ".add"));
+    t.check(intProp(h, a, "count") == 112, "the new code runs (102 + 1 * 10 = " + std::to_string(intProp(h, a, "count")) + ")");
+    t.check(sectionInt(h, id, "paints") >= paints, "the script's globals are kept over the reload");
+
+    // a text that does not build: problems in the editor, the old code runs
+    errors(h);
+    std::string broken = code;
+    replaceIn(broken, "void reset(Node self) {", "void reset(Node self) { this does not build");
+    applied = h.liveApplied;
+    typeText(h, broken);
+    t.check(waitFor(h, [&] { return h.liveApplied == applied + 1; }), "a broken text is tried after the pause");
+    int line = lineOf(broken, "this does not build");
+    t.check(!h.liveProblems.empty() && h.liveProblems[0].line == line,
+            "the compiler error is at its line in the editor (line " + std::to_string(line) + ", got " + std::to_string(h.liveProblems.empty() ? 0 : h.liveProblems[0].line) + ")");
+    {
+        RfScriptInfo info{};
+        rfGetScriptInfo(h.ui, id, &info);
+        std::string e = errors(h);
+        std::string where = "counter.rfml:" + std::to_string((int)info.line + line - 1) + ":";
+        t.check(e.find(where) != std::string::npos, "the diagnostic names the line of the .rfml file (" + where + "): " + e.substr(0, e.find('\n')));
+    }
+    clickNode(h, inside(h, a, ".add"));
+    t.check(intProp(h, a, "count") == 122, "the old code keeps running (" + std::to_string(intProp(h, a, "count")) + ")");
+
+    // an error while the script's widget paints: only that widget stops
+    std::string throwing = code;
+    replaceIn(throwing, "lastValue = value;", "lastValue = value;\n        if (value > 200) throw(\"gauge overflow\");");
+    applied = h.liveApplied;
+    typeText(h, throwing);
+    t.check(waitFor(h, [&] { return h.liveApplied == applied + 1; }), "a text with a check is applied");
+    t.check(h.liveProblems.empty(), "a text that builds clears the problems");
+    errors(h);
+    clickNode(h, inside(h, b, ".reset"));
+    for (int i = 0; i < 11; i++) clickNode(h, inside(h, b, ".add")); // 0 + 11 * 20 = 220
+    h.frame();
+    t.check(intProp(h, b, "count") == 220, "counter-b counts to 220 (" + std::to_string(intProp(h, b, "count")) + ")");
+    line = lineOf(throwing, "throw(\"gauge overflow\")");
+    bool pointed = false;
+    for (const Host::Problem& p : h.liveProblems) pointed = pointed || (p.line == line && p.message.find("gauge overflow") != std::string::npos);
+    t.check(pointed, "the error while painting points at its line in the editor (line " + std::to_string(line) + ")");
+    {
+        std::string e = errors(h);
+        t.check(e.find("gauge overflow") != std::string::npos, "the failed widget is a diagnostic: " + e.substr(0, e.find('\n')));
+    }
+    clickNode(h, inside(h, a, ".add"));
+    h.frame(); // (the action came after that frame's paint)
+    t.check(sectionInt(h, id, "lastValue") == 132, "the other instance's widget still paints (it shows " + std::to_string(sectionInt(h, id, "lastValue")) + ")");
+    clickNode(h, inside(h, b, ".reset"));
+    t.check(intProp(h, b, "count") == 0, "the rest of the failed widget's component still works");
+    h.frame();
+    t.check(sectionInt(h, id, "lastValue") == 132, "the failed widget gets no more callbacks");
+
+    // the fixed text: the type is registered again and the widget comes back
+    applied = h.liveApplied;
+    typeText(h, code);
+    t.check(waitFor(h, [&] { return h.liveApplied == applied + 1; }), "the fixed text is applied");
+    clickNode(h, inside(h, b, ".add"));
+    h.frame();
+    t.check(sectionInt(h, id, "lastValue") == 20 && h.liveProblems.empty(), "the failed widget paints again (it shows " + std::to_string(sectionInt(h, id, "lastValue")) + ")");
+}
+
 static int runTest(const std::string& dir, const std::string& work) {
     Test t;
     testHello(t, dir, work);
     testWidget(t, dir, work);
     testEditor(t, dir, work);
+    testDocumentScript(t);
+    testLive(t, dir, work);
     std::printf("%s: %d failed\n", t.failures ? "FAILED" : "PASSED", t.failures);
     return t.failures ? 1 : 0;
 }
@@ -656,9 +1345,14 @@ static int runWindow(Host& h) {
 
 int main(int argc, char** argv) {
     std::vector<std::string> files;
+    std::string live;
     bool window = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
+        if (a == "--live" && i + 1 < argc) {
+            live = argv[++i];
+            continue;
+        }
         if (a == "--test" && i + 1 < argc) {
             std::string work = std::getenv("RF_AS_WORK") ? std::getenv("RF_AS_WORK") : "out/angelscript/work";
             return runTest(argv[i + 1], work);
@@ -668,8 +1362,8 @@ int main(int argc, char** argv) {
         else
             files.push_back(a);
     }
-    if (files.empty()) {
-        std::fprintf(stderr, "usage: rf_as_host [--window] script.as...  |  rf_as_host --test DIR\n");
+    if (files.empty() && live.empty()) {
+        std::fprintf(stderr, "usage: rf_as_host [--window] script.as...  |  rf_as_host [--window] --live FILE.rfml  |  rf_as_host --test DIR\n");
         return 2;
     }
     Host h;
@@ -679,6 +1373,7 @@ int main(int argc, char** argv) {
     }
     for (const std::string& f : files)
         if (!h.load(f)) std::fprintf(stderr, "cannot load %s\n", f.c_str());
+    if (!live.empty() && !h.openLive(live)) std::fprintf(stderr, "cannot open the live demo with %s\n", live.c_str());
     if (window) return runWindow(h);
     for (int i = 0; i < 3; i++) h.frame();
     std::printf("%s", dump(h).c_str());

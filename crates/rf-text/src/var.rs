@@ -59,7 +59,7 @@ pub(crate) fn normalize(data: &[u8], t: &VarTables, settings: &[([u8; 4], f32)])
         .axes
         .iter()
         .map(|a| {
-            let v = settings.iter().rev().find(|s| s.0 == a.tag).map_or(a.default, |s| s.1).clamp(a.min, a.max);
+            let v = settings.iter().rev().find(|s| s.0 == a.tag).map_or(a.default, |s| s.1).clamp(a.min, a.max.max(a.min));
             if v < a.default {
                 (v - a.default) / (a.default - a.min)
             } else if v > a.default {

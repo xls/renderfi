@@ -196,6 +196,23 @@ pub unsafe extern "C" fn rfShowToast(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetDrawerOpen(context: RfContext, drawer: RfNode, open: RfBool32) -> RfResult {
+    guard(|| {
+        let (_, ui, w) = match unsafe { parts(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if ui.context().node(NodeId(drawer)).is_none() {
+            return fail(RF_ERROR_INVALID_HANDLE, "rfSetDrawerOpen: no such node");
+        }
+        match w.set_drawer_open(ui, NodeId(drawer), open != 0) {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(crate::err(&e), format!("rfSetDrawerOpen: {e}")),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDismissToast(context: RfContext, toast: RfNode) -> RfResult {
     guard(|| {
         let (_, ui, w) = match unsafe { parts(context) } {

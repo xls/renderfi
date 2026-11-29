@@ -82,6 +82,8 @@ pub const SKIP: &[(&str, &str)] = &[
     ("rfGetProcAddress", "returns a C function pointer, which a script cannot call"),
     ("rfSetNodeUserData", "a void* is for native hosts; a script keeps its own map from Node to its data"),
     ("rfGetNodeUserData", "a void* is for native hosts"),
+    ("rfRegisterScriptHost", "host-owned: the host is the script host; its callbacks are C functions of the host"),
+    ("rfUnregisterScriptHost", "host-owned: a script that took the host out would unload itself while it runs"),
 ];
 
 /// Functions left out by their marks, and why: the host makes and frees
@@ -1540,6 +1542,16 @@ std::string describe(asIScriptContext* context);
 /// on stderr without a context.
 void report(RfContext context, RfOwner owner, RfSeverity severity, const std::string& message);
 
+/// Called when a script callback (a method of a script widget, a callback
+/// function) stopped with an exception, before the bindings report it.
+/// `failed` is the script context in its exception state, so a host that
+/// knows where the code came from (a script section of markup) can add a
+/// report of its own with the line (rfReportScriptDiagnostic).
+typedef void (*ErrorHook)(asIScriptContext* failed, RfContext context, void* user);
+
+/// Set the error hook of the process (NULL: none).
+void setErrorHook(ErrorHook hook, void* user);
+
 /// Copy the global variables of `from` into the ones of `to` that have the
 /// same name and type (numbers, bools, strings, registered value types and
 /// arrays of them): what a hot reload keeps of a module.
@@ -1797,7 +1809,12 @@ void setSlot(asIScriptEngine* e, const char* fn, const void* key, Callback* cb) 
     slot = cb;
 }
 
+// The host's error hook (rfas::setErrorHook).
+void (*g_errorHook)(asIScriptContext*, RfContext, void*) = nullptr;
+void* g_errorHookUser = nullptr;
+
 void callbackError(Callback* cb, asIScriptContext* sc, const char* what) {
+    if (g_errorHook) g_errorHook(sc, cb->ctx, g_errorHookUser);
     report(cb->ctx, 0, RF_SEVERITY_ERROR, std::string(what) + ": " + describe(sc));
 }
 
@@ -1842,6 +1859,7 @@ void copyObjectState(asIScriptObject* from, asIScriptObject* to) {
 // ---- native widgets: what the generated trampolines share ----
 
 void widgetError(WidgetBox* box, RfWidget w, asIScriptContext* sc, const char* what) {
+    if (g_errorHook) g_errorHook(sc, box->slot->ctx, g_errorHookUser);
     std::string msg = std::string(what) + ": " + describe(sc);
     if (w)
         rfWidgetFail(w, msg.data(), msg.size());
@@ -2022,6 +2040,11 @@ void shutdown(asIScriptEngine* engine) {
 std::string describe(asIScriptContext* context) { return ::describe(context); }
 
 void report(RfContext context, RfOwner owner, RfSeverity severity, const std::string& message) { ::report(context, owner, severity, message); }
+
+void setErrorHook(ErrorHook hook, void* user) {
+    g_errorHook = hook;
+    g_errorHookUser = user;
+}
 
 void copyGlobals(asIScriptModule* from, asIScriptModule* to) {
     asIScriptEngine* e = to->GetEngine();

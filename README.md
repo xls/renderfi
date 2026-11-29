@@ -303,6 +303,11 @@ In a browser (WebGPU), see [docs/platforms/web.md](docs/platforms/web.md):
 scripts/build_web.sh showcase && python3 scripts/serve_web.py out/web/showcase
 ```
 
+```bat
+rem Windows
+scripts\build_web.cmd showcase && python scripts\serve_web.py out\web\showcase
+```
+
 Other languages:
 
 ```sh
@@ -313,6 +318,19 @@ scripts/build_angelscript_example.sh                                   # AngelSc
 cargo run -p rf-gen                                                    # regenerate the bindings from the spec
 cargo run -p rf-shadergen                                              # regenerate the HLSL, MSL, WGSL UI shaders from the GLSL
 ```
+
+On Windows the scripts have the same names with `.cmd` (cmd.exe) and `.ps1`
+(PowerShell) in the place of `.sh`:
+
+```bat
+scripts\build_c_example.cmd
+scripts\build_cpp_example.cmd
+cargo build --release -p rf-capi && python examples\python\hello.py
+scripts\build_angelscript_example.cmd
+```
+
+They find Visual Studio's compiler (`clang-cl`, else `cl`) by themselves.
+[scripts/README.md](scripts/README.md) lists every script and its twins.
 
 To use renderfi in your own app, add path dependencies; the
 [quick start](docs/guide/README.md#quick-start) lists them.
@@ -368,7 +386,7 @@ The full list is in [docs/ROADMAP.md](docs/ROADMAP.md).
 | [Porting from the web](docs/guide/porting-from-the-web.md) | what carries over from HTML and CSS, and what is different |
 | [CSS reference](docs/guide/css.md) | every property and selector |
 | [C and other languages](docs/guide/c-and-bindings.md) | the C API, C++, Python, Swift and the binding rules |
-| [Scripting](docs/guide/scripting.md) | AngelScript: plugins, hot reload, the generated bindings |
+| [Scripting](docs/guide/scripting.md) | Script sections in markup, script hosts for any language, AngelScript: plugins, hot reload, the generated bindings |
 | [Inspecting a running app](docs/guide/inspecting.md) | the inspector, the protocol, and how an AI agent drives an app |
 | [Slim builds](docs/guide/slim-builds.md) | Cargo features and sizes |
 | [Security](docs/security.md) | the sandbox for markup that is not trusted, signed bundles |

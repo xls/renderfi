@@ -88,6 +88,9 @@ pub(crate) struct DataStore {
     bindings: HashMap<String, Vec<(NodeId, Atom)>>,
     /// list path -> row keys in order
     lists: HashMap<String, Vec<String>>,
+    /// list path -> the field names its rows had (to forget the data of a
+    /// removed row without looking at every value)
+    list_fields: HashMap<String, Vec<String>>,
     /// list path -> repeats showing it
     repeats: HashMap<String, Vec<Repeat>>,
     /// While building a row: what `item` stands for.
@@ -202,6 +205,7 @@ impl Ui {
                 errors.extend(self.set_data(&format!("{path}.{}.{name}", row.key), value.clone()));
             }
         }
+        self.note_fields(path, &rows);
         let keys: Vec<String> = rows.into_iter().map(|r| r.key).collect();
         // forget data of removed rows
         if let Some(old) = self.data.lists.get(path) {
@@ -215,6 +219,126 @@ impl Ui {
         self.data.lists.insert(path.to_string(), keys);
         self.sync_repeats(path);
         errors
+    }
+
+    /// Change a list in place: take out `remove` rows at `index` and put
+    /// `rows` there (C: no call yet; Rust views such as rf-store's use it).
+    /// Only those rows are built or destroyed; the nodes of the other rows
+    /// are not touched, so a change costs what changed, not the length of
+    /// the list (virtual lists rebuild only their window). A key that is
+    /// taken out and put back keeps its nodes (a move).
+    pub fn splice_list(&mut self, path: &str, index: usize, remove: usize, rows: Vec<Row>) -> Vec<(NodeId, Error)> {
+        let mut errors = Vec::new();
+        for row in &rows {
+            for (name, value) in &row.fields {
+                errors.extend(self.set_data(&format!("{path}.{}.{name}", row.key), value.clone()));
+            }
+        }
+        self.note_fields(path, &rows);
+        let added: Vec<String> = rows.into_iter().map(|r| r.key).collect();
+        let keys = self.data.lists.entry(path.to_string()).or_default();
+        let index = index.min(keys.len());
+        let end = index.saturating_add(remove).min(keys.len());
+        let removed: Vec<String> = keys.splice(index..end, added.iter().cloned()).collect();
+        let gone: Vec<&String> = removed.iter().filter(|k| !added.contains(k)).collect();
+        if let Some(names) = self.data.list_fields.get(path) {
+            for k in &gone {
+                for n in names {
+                    self.data.values.remove(&format!("{path}.{k}.{n}"));
+                }
+            }
+        }
+        self.splice_repeats(path, index, &gone, &added);
+        errors
+    }
+
+    /// Move a row of a list from `from` to `to` (`to` counts after the
+    /// row was taken out, like `Vec::remove` and `Vec::insert`). Its nodes
+    /// move; no other row is touched.
+    pub fn move_list_row(&mut self, path: &str, from: usize, to: usize) {
+        let Some(keys) = self.data.lists.get_mut(path) else { return };
+        if from >= keys.len() {
+            return;
+        }
+        let k = keys.remove(from);
+        let to = to.min(keys.len());
+        keys.insert(to, k.clone());
+        self.splice_repeats(path, to, &[], &[k]);
+    }
+
+    /// Remember the field names of a list's rows.
+    fn note_fields(&mut self, path: &str, rows: &[Row]) {
+        let names = self.data.list_fields.entry(path.to_string()).or_default();
+        let mut last: Option<&Row> = None;
+        for row in rows {
+            let same = last.is_some_and(|l| l.fields.len() == row.fields.len() && l.fields.iter().zip(&row.fields).all(|(a, b)| a.0 == b.0));
+            if !same {
+                for (n, _) in &row.fields {
+                    if !names.contains(n) {
+                        names.push(n.clone());
+                    }
+                }
+            }
+            last = Some(row);
+        }
+    }
+
+    /// Follow a splice in every repeat of a list: destroy the nodes of
+    /// `gone` rows, and build (or move) the rows `added` at `index`.
+    fn splice_repeats(&mut self, path: &str, index: usize, gone: &[&String], added: &[String]) {
+        let Some(mut repeats) = self.data.repeats.remove(path) else { return };
+        repeats.retain(|r| self.ctx.node(r.node).is_some());
+        let mut windowed = false;
+        for r in &mut repeats {
+            if r.window.is_some() {
+                windowed = true; // a virtual list rebuilds its window below
+                continue;
+            }
+            for k in gone {
+                for n in r.rows.remove(*k).unwrap_or_default() {
+                    let _ = self.ctx.destroy(n);
+                }
+            }
+            // the first node of the row after the new ones, and its place
+            let keys = self.data.lists.get(path).map(Vec::as_slice).unwrap_or(&[]);
+            let next = keys.get(index + added.len()).and_then(|k| r.rows.get(k)).and_then(|n| n.first().copied());
+            let children = self.ctx.node(r.node).map_or(&[][..], |n| &n.children[..]);
+            let per_row = r.rows.values().next().map_or(1, Vec::len).max(1);
+            let mut at = match next {
+                // rows have the same number of nodes, so the guess is
+                // nearly always right; else look for it
+                Some(n) if children.get(index * per_row) == Some(&n) => index * per_row,
+                Some(n) => children.iter().position(|&c| c == n).unwrap_or(children.len()),
+                None => children.len(),
+            };
+            for k in added {
+                let nodes = match r.rows.get(k) {
+                    Some(nodes) => nodes.clone(),
+                    None => {
+                        let mut errs = Vec::new();
+                        let nodes = self.instantiate(&r.template, &format!("{path}.{k}"), &mut errs);
+                        for e in errs {
+                            self.frame.warn(format!("repeat {path}: {}:{}: {}", e.pos.line, e.pos.col, e.message));
+                        }
+                        r.rows.insert(k.clone(), nodes.clone());
+                        nodes
+                    }
+                };
+                for n in nodes {
+                    // a node that moves forward leaves a gap before its new place
+                    let before = self.ctx.node(r.node).and_then(|p| p.children.iter().position(|&c| c == n)).is_some_and(|i| i < at);
+                    if before {
+                        at -= 1;
+                    }
+                    let _ = self.ctx.insert_child(r.node, at, n);
+                    at += 1;
+                }
+            }
+        }
+        self.data.repeats.insert(path.to_string(), repeats);
+        if windowed {
+            self.sync_repeats(path);
+        }
     }
 
     /// Row keys of a list, in order.

@@ -37,6 +37,7 @@ mod fontface;
 mod textfield;
 mod richtext;
 mod sandbox;
+pub mod script;
 mod select;
 mod sheet_cache;
 mod frame;
@@ -78,6 +79,7 @@ pub use targets::MAX_TARGET_SIDE;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
 pub use hook::UiHook;
+pub use script::{ScriptCall, ScriptDiagnostic, ScriptHost, ScriptId, ScriptSection, ScriptSeverity};
 pub use data::{DataSender, Row};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, parse_language, placeholders};
@@ -283,6 +285,8 @@ pub struct Ui {
     memory_log: Option<Box<memory::MemoryLog>>,
     /// The host's add-ins (hook.rs).
     hooks: hook::Hooks,
+    /// Script sections and their hosts (script.rs).
+    scripts: script::Scripts,
 }
 
 /// Code that runs for each new node of a type, at the start of the next
@@ -344,6 +348,7 @@ impl Ui {
             type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
             hooks: hook::Hooks::default(),
+            scripts: Default::default(),
         };
         ui.load_default_fonts();
         ui
@@ -1010,6 +1015,9 @@ impl Ui {
         }
         if self.sandbox.active() {
             self.sandbox_before_update(); // documents whose container is gone
+        }
+        if !self.scripts.is_empty() {
+            self.scripts_before_update(); // script sections whose document is gone (script.rs)
         }
         {
             rf_trace::zone!("ui.apply.assets");

@@ -60,7 +60,14 @@ input { height: 22; padding: 2 6 }
 .dialog-input { padding: 4 8 }
 textarea { padding: 4 6 }
 input:focus, textarea:focus { border-color: var(--accent) }
-input:user-invalid, textarea:user-invalid { border-color: var(--danger) }
+input:user-invalid, textarea:user-invalid,
+select:user-invalid, combo-box:user-invalid, number-field:user-invalid, date-picker:user-invalid, time-picker:user-invalid,
+checkbox:user-invalid check-box, toggle:user-invalid toggle-track, radio-group:user-invalid radio-circle { border-color: var(--danger) }
+
+/* disabled widgets */
+checkbox:disabled, toggle:disabled, radio:disabled, slider:disabled, select:disabled, input:disabled, textarea:disabled,
+number-field:disabled, combo-box:disabled, segmented:disabled, date-picker:disabled, time-picker:disabled, color-picker:disabled,
+search-field:disabled, password-field:disabled { opacity: 0.45 }
 
 /* dock */
 dock-area { background-color: var(--panel) }

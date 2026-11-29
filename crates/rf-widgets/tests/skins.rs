@@ -508,3 +508,186 @@ fn every_text_is_readable_in_every_skin_and_state() {
     }
     assert!(bad.is_empty(), "{} texts are hard to read:\n{}", bad.len(), bad.join("\n"));
 }
+
+/// A wrong value (`:user-invalid`) shows on a select, a checkbox, a radio
+/// group, a number field and a date picker in every skin, and a disabled
+/// date, time or color picker looks disabled.
+#[test]
+fn wrong_values_and_disabled_pickers_show_in_every_skin() {
+    for skin in Skin::ALL {
+        let (mut ui, mut g) = open(skin, Scheme::Dark);
+        let root = ui.context().root().unwrap();
+        // (the widget, its part that shows the error: "" is the widget)
+        for (ty, part) in [("select", ""), ("number-field", ""), ("date-picker", ""), ("checkbox", "check-box"), ("radio-group", "radio-circle")] {
+            let widget = descendant(&ui, root, ty);
+            let shown = if part.is_empty() { widget } else { descendant(&ui, widget, part) };
+            let look = |ui: &Ui| ["border-color", "border-style", "box-shadow"].map(|p| ui.computed(shown, p));
+            let before = look(&ui);
+            ui.set(widget, "validity", "user-invalid").unwrap();
+            g.settle(&mut ui);
+            assert_ne!(look(&ui), before, "{}: a wrong <{ty}> looks like a right one", skin.name());
+        }
+        for ty in ["date-picker", "time-picker", "color-picker"] {
+            let widget = descendant(&ui, root, ty);
+            ui.set(widget, "disabled", true).unwrap();
+            g.settle(&mut ui);
+            let opacity = ui.computed(widget, "opacity");
+            assert!(matches!(opacity, Some(Value::Float(o)) if o < 0.9), "{}: a disabled <{ty}> looks enabled: {opacity:?}", skin.name());
+        }
+    }
+}
+
+/// The rule for the knob of a checked toggle is as weak as a plain
+/// `toggle-knob` rule (`:where`), so an app's own knob color wins.
+#[test]
+fn an_app_rule_for_the_toggle_knob_wins_when_checked() {
+    for skin in [Skin::Default, Skin::Harbor] {
+        let (mut ui, mut g) = open(skin, Scheme::Dark);
+        ui.set_stylesheet("app", "toggle-knob { background-color: #ff0000 }").unwrap();
+        let root = ui.context().root().unwrap();
+        let toggle = descendant(&ui, root, "toggle");
+        ui.set(toggle, "checked", true).unwrap();
+        g.settle(&mut ui);
+        let knob = descendant(&ui, toggle, "toggle-knob");
+        assert_eq!(ui.computed(knob, "background-color"), Some(Value::Color(0xFFFF_0000)), "{}", skin.name());
+    }
+}
+
+/// All nodes of type `ty` below `root`, in tree order.
+fn all_of(ui: &Ui, root: renderfi::NodeId, ty: &str) -> Vec<renderfi::NodeId> {
+    let ctx = ui.context();
+    let want = ctx.registry().find(ctx.intern(ty)).unwrap_or_else(|| panic!("no type {ty}"));
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        let node = ctx.node(n).unwrap();
+        if node.ty == want {
+            out.push(n);
+        }
+        stack.extend(node.children.iter().rev());
+    }
+    out
+}
+
+/// What shows of a node: its colors, border, shadow and opacity.
+fn look(ui: &Ui, node: renderfi::NodeId) -> [Option<Value>; 6] {
+    ["background-color", "border-color", "border-style", "box-shadow", "color", "opacity"].map(|p| ui.computed(node, p))
+}
+
+fn middle(ui: &Ui, node: renderfi::NodeId) -> (f32, f32) {
+    let r = ui.screen_rect(node).unwrap();
+    (r.x + r.width / 2.0, r.y + r.height / 2.0)
+}
+
+/// A disabled checkbox and a disabled toggle in every skin, dark and
+/// light: dimmed (the box and the label), no hover look, the not-allowed
+/// cursor, and a click changes nothing.
+#[test]
+fn a_disabled_checkbox_and_toggle_show_it_in_every_skin() {
+    for skin in Skin::ALL {
+        for scheme in SCHEMES {
+            for (ty, part) in [("checkbox", "check-box"), ("toggle", "toggle-track")] {
+                let what = format!("{} {}: a disabled <{ty}>", skin.name(), scheme.class());
+                let (mut ui, mut g) = open(skin, scheme);
+                let root = ui.context().root().unwrap();
+                // (the second one of the gallery: not checked, not disabled)
+                let widget = all_of(&ui, root, ty)[1];
+                let box_ = descendant(&ui, widget, part);
+                assert_eq!(ui.computed(widget, "opacity"), Some(Value::Float(1.0)), "{what}: full while enabled");
+                // hover changes the enabled one, or at least gives it the pointer state
+                let (x, y) = middle(&ui, widget);
+                ui.set(widget, "disabled", true).unwrap();
+                g.settle(&mut ui);
+                let rest = (look(&ui, widget), look(&ui, box_));
+                let opacity = ui.computed(widget, "opacity");
+                assert!(matches!(opacity, Some(Value::Float(o)) if o <= 0.6), "{what} is not dimmed: {opacity:?}");
+                // the pointer over it: no hover state, no hover look, the not-allowed cursor
+                g.input(&mut ui, Input::PointerMove { x, y });
+                g.settle(&mut ui);
+                assert!(ui.hovered().is_none_or(|h| !ui.context().tree().is_ancestor(widget, h)), "{what} is hovered");
+                assert_eq!((look(&ui, widget), look(&ui, box_)), rest, "{what} has a hover look");
+                assert_eq!(ui.cursor(), renderfi::atoms::NOT_ALLOWED, "{what}: the cursor");
+                // a click changes nothing
+                let checked = ui.get(widget, "checked");
+                g.click(&mut ui, widget);
+                assert_eq!(ui.get(widget, "checked"), checked, "{what} took a click");
+                // away from it the cursor is the usual one again
+                g.input(&mut ui, Input::PointerMove { x: 1.0, y: 1.0 });
+                assert_ne!(ui.cursor(), renderfi::atoms::NOT_ALLOWED);
+                // enabled again: the pointer has it, a click checks it
+                ui.set(widget, "disabled", false).unwrap();
+                g.settle(&mut ui);
+                assert_eq!(ui.computed(widget, "opacity"), Some(Value::Float(1.0)), "{what}: full again");
+                g.click(&mut ui, widget);
+                assert_ne!(ui.get(widget, "checked"), checked, "{what}: enabled again, a click changes it");
+            }
+        }
+    }
+}
+
+/// A required checkbox, toggle and select shown as wrong (`:user-invalid`)
+/// are right again with the change that fills them, in every skin: the
+/// state changes at once and the error look goes away. Emptied again,
+/// the error is back.
+#[test]
+fn a_required_widget_is_valid_as_soon_as_it_is_filled_in_every_skin() {
+    let validity = |ui: &Ui, n| match ui.get(n, "validity") {
+        Ok(Value::Atom(a)) => ui.context().atom_name(a).map(|s| s.to_string()).unwrap_or_default(),
+        other => format!("{other:?}"),
+    };
+    for skin in Skin::ALL {
+        let name = skin.name();
+        let (mut ui, mut g) = open(skin, Scheme::Dark);
+        let root = ui.context().root().unwrap();
+        let away = |ui: &mut Ui, g: &mut Gallery| {
+            g.input(ui, Input::PointerMove { x: 1.0, y: 1.0 });
+            g.settle(ui);
+        };
+        // (the unchecked ones of the gallery)
+        for (ty, part, at) in [("checkbox", "check-box", 1), ("toggle", "toggle-track", 2)] {
+            let widget = all_of(&ui, root, ty)[at];
+            let box_ = descendant(&ui, widget, part);
+            assert_eq!(ui.get(widget, "checked"), Ok(Value::Bool(false)));
+            // how it looks checked and right
+            g.click(&mut ui, widget);
+            away(&mut ui, &mut g);
+            assert_eq!(ui.get(widget, "checked"), Ok(Value::Bool(true)));
+            let right = look(&ui, box_);
+            g.click(&mut ui, widget);
+            away(&mut ui, &mut g);
+            let empty = look(&ui, box_);
+            // required and shown as wrong
+            ui.set(widget, "required", true).unwrap();
+            ui.set(widget, "validity", "user-invalid").unwrap();
+            g.settle(&mut ui);
+            let wrong = look(&ui, box_);
+            assert_ne!(wrong, empty, "{name}: a wrong <{ty}> looks like a right one");
+            // the user checks it: right at once, the error look is gone
+            g.click(&mut ui, widget);
+            away(&mut ui, &mut g);
+            assert_eq!(validity(&ui, widget), "valid", "{name}: a checked required <{ty}>");
+            assert_eq!(look(&ui, box_), right, "{name}: a checked required <{ty}> still looks wrong");
+            // unchecked again: wrong again
+            g.click(&mut ui, widget);
+            away(&mut ui, &mut g);
+            assert_eq!(validity(&ui, widget), "user-invalid", "{name}: an unchecked required <{ty}>");
+            assert_eq!(look(&ui, box_), wrong, "{name}: an unchecked required <{ty}>");
+        }
+        // a select: empty and wrong, then a value from the list
+        let select = node(&ui, "select");
+        let right = look(&ui, select);
+        ui.set(select, "required", true).unwrap();
+        ui.set(select, "value", "").unwrap();
+        ui.set(select, "validity", "user-invalid").unwrap();
+        g.settle(&mut ui);
+        assert_eq!(validity(&ui, select), "user-invalid");
+        assert_ne!(look(&ui, select), right, "{name}: a wrong select looks like a right one");
+        g.click(&mut ui, select);
+        let row = all_of(&ui, g.widgets.popup_node().expect("the list is open"), "popup-item")[0];
+        g.click(&mut ui, row);
+        ui.focus(None); // (the select keeps the focus, which has a look of its own)
+        away(&mut ui, &mut g);
+        assert_eq!(validity(&ui, select), "valid", "{name}: a filled required select");
+        assert_eq!(look(&ui, select), right, "{name}: a filled required select still looks wrong");
+    }
+}
