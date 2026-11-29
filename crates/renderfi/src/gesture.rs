@@ -273,6 +273,18 @@ impl Ui {
         self.input.capture.filter(|&n| self.ctx.node(n).is_some())
     }
 
+    /// Give `node` the `:dragging` state, or take it away: for a drag that
+    /// the app or a widget runs itself (an item lifted with the keys). The
+    /// engine sets it by itself for pans, `on-drag` drags and drags of
+    /// `draggable` nodes.
+    pub fn set_dragging(&mut self, node: NodeId, on: bool) {
+        if on {
+            self.set_state_chain_single(None, Some(node), state::DRAGGING);
+        } else {
+            self.set_state_chain_single(Some(node), None, state::DRAGGING);
+        }
+    }
+
     /// `hit`, or the node that has the pointer capture.
     pub(crate) fn captured_or(&self, hit: Option<NodeId>) -> Option<NodeId> {
         self.pointer_capture().or(hit)
