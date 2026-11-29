@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Turkish (tr).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows tr (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = Tamam
+rf.cancel = İptal
+rf.close = Kapat
+rf.today = Bugün
+rf.week.short = Hf
+rf.calendar = Takvim
+rf.more = Diğer
+rf.clear = Temizle
+rf.busy = Meşgul
+rf.browse = Gözat
+rf.carousel = Kaydırmalı galeri
+rf.data-grid = Veri tablosu
+rf.code-editor = Kod düzenleyici
+rf.password.show = Parolayı göster
+rf.password.hide = Parolayı gizle
+rf.dock.maximize = Büyüt
+rf.property.search = Ara…
+rf.property.copy = Değeri kopyala
+rf.property.paste = Değeri yapıştır
+rf.property.reset = Varsayılana sıfırla
+rf.edit.undo = Geri al
+rf.edit.redo = Yinele
+rf.edit.cut = Kes
+rf.edit.copy = Kopyala
+rf.edit.paste = Yapıştır
+rf.edit.select-all = Tümünü seç
+rf.code.find = Bul
+rf.code.replace = Değiştir
+rf.code.go-to-line = Satıra git
+rf.code.find-next = Sonrakini bul
+rf.code.find-previous = Öncekini bul
+rf.code.add-next-match = Sonraki eşleşmeyi ekle
+rf.code.select-all-matches = Tüm eşleşmeleri seç
+rf.code.toggle-comment = Satır yorumunu aç/kapat
+rf.code.indent = Girintiyi artır
+rf.code.outdent = Girintiyi azalt
+rf.code.move-lines-up = Satırları yukarı taşı
+rf.code.move-lines-down = Satırları aşağı taşı
+rf.code.copy-lines-up = Satırları yukarı kopyala
+rf.code.copy-lines-down = Satırları aşağı kopyala
+rf.code.delete-lines = Satırları sil
+rf.code.insert-line-below = Alta satır ekle
+rf.code.add-caret-above = Yukarıya imleç ekle
+rf.code.add-caret-below = Aşağıya imleç ekle
+rf.code.fold = Daralt
+rf.code.unfold = Genişlet
+rf.code.go-to-bracket = Paranteze git
+rf.code.word-wrap = Sözcük kaydırma
+rf.code.complete = Önerileri göster
+rf.code.go-to-definition = Tanıma git
+rf.code.save = Kaydet
+rf.code.no-results = Sonuç yok
+rf.code.match-of = {i}/{n}
+rf.code.match-case = Büyük/küçük harf duyarlı (Alt+C)
+rf.code.whole-word = Tam sözcük (Alt+W)
+rf.code.regex = Normal ifade kullan (Alt+R)
+rf.code.all = Tümü

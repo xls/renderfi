@@ -394,7 +394,7 @@ impl Widgets {
         }
         let row = &g.rows[r];
         let can = [row.value.is_some() && row.mixed == 0, !row.field.read_only, !row.field.read_only && row.field.default.is_some()];
-        for ((name, label, key), can) in [(action::PROP_COPY, "Copy value", "property.copy"), (action::PROP_PASTE, "Paste value", "property.paste"), (action::PROP_RESET, "Reset to default", "property.reset")].into_iter().zip(can) {
+        for ((name, label, key), can) in [(action::PROP_COPY, "Copy value", "rf.property.copy"), (action::PROP_PASTE, "Paste value", "rf.property.paste"), (action::PROP_RESET, "Reset to default", "rf.property.reset")].into_iter().zip(can) {
             let item = ui.add(Some(menu), "menu-item", "")?;
             ui.set(item, atoms::ON_CLICK, name)?;
             ui.set(item, atoms::TEXT, label)?;

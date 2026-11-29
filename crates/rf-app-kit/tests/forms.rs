@@ -285,7 +285,7 @@ fn pickers_combo_and_radios_are_fields() {
     assert_eq!(t.error("size-error").as_deref(), Some("XL is sold out."));
 
     // in German: the messages, and the date written the language's way
-    t.ui.set_language_text("de", &format!("{}\n{GERMAN}", rf_widgets::LANG_DE));
+    t.ui.set_language_text("de", GERMAN);
     t.frame();
     assert_eq!(t.error("day-error").as_deref(), Some("Bitte ein Datum eingeben."));
     t.set("day", "2026-07-01");

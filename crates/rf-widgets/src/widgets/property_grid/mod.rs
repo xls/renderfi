@@ -311,7 +311,7 @@ impl PropertyGrid {
         }
         let search = parts::add(ui, node, 0, "prop-search", "")?;
         ui.set(search, atoms::PLACEHOLDER, "Search…")?;
-        ui.set(search, atoms::PLACEHOLDER_KEY, "property.search")?;
+        ui.set(search, atoms::PLACEHOLDER_KEY, "rf.property.search")?;
         Ok(PropertyGrid {
             node,
             search,
@@ -784,6 +784,7 @@ impl PropertyGrid {
                         ui.set(b, atoms::CLASS, "prop-browse")?;
                         ui.set(b, atoms::ON_CLICK, action::PROP_BROWSE)?;
                         ui.set(b, atoms::LABEL, "Browse")?;
+                        ui.set(b, atoms::LABEL_KEY, "rf.browse")?;
                         ui.add_text(b, "…", "")?;
                         if f.read_only {
                             ui.set(b, atoms::DISABLED, true)?;

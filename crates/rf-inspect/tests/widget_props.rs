@@ -74,6 +74,7 @@ const NEEDS_CONTENT: &[(&str, &str, &str)] = &[
     ("*", "step", "it counts at the user's next change"),
     ("*", "password", "text to hide (the cases test input)"),
     ("textarea", "text-key", "(a text area shows its own text, not a language's)"),
+    ("dock-max", "label", "no language on show (its label-key rf.dock.maximize wins, the widgets' tables have it)"),
     ("textarea", "overflow", "more text than fits"),
     ("menu-item", "*", "an open menu (the cases)"),
     ("option", "*", "a select around it (the cases)"),

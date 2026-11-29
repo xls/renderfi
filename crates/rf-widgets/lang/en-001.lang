@@ -1,0 +1,6 @@
+# rf-widgets: the words of the widgets in English (outside the US: en-GB, en-IN, en-AU...) (en-001).
+#
+# Only the keys that differ from en.lang are here; the others come
+# from en.lang, then from English (en.lang).
+
+rf.dock.maximize = Maximise

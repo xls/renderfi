@@ -66,7 +66,10 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     let shown = flag(ui, field, n.pack.revealed);
     ui.set(input, atoms::PASSWORD, !shown)?;
     ui.set(toggle, atoms::CHECKED, shown)?;
-    ui.set(toggle, atoms::LABEL, if shown { "Hide password" } else { "Show password" })?;
+    // the label in the language on show (a switch syncs every widget again)
+    let key = if shown { "rf.password.hide" } else { "rf.password.show" };
+    let label = ui.translate(key).unwrap_or(super::lang::english(key)).to_string();
+    ui.set(toggle, atoms::LABEL, label)?;
     ui.set(parts::part(ui, toggle, 0)?, atoms::SRC, if shown { "rf-eye-slash" } else { "rf-eye" })
 }
 
