@@ -160,6 +160,7 @@ fn options(r: &mut Rng) -> LayoutOptions {
         keep_words: r.below(4) == 0,
         break_spaces: r.below(4) == 0,
         no_hyphens: r.below(4) == 0,
+        tab_size: *r.pick(&[TabSize::Spaces(8.0), TabSize::Spaces(0.0), TabSize::Spaces(-3.0), TabSize::Spaces(f32::NAN), TabSize::Px(1e-30), TabSize::Px(f32::INFINITY), TabSize::Px(25.0), TabSize::Px(1e30)]),
     }
 }
 
@@ -174,6 +175,8 @@ fn style(r: &mut Rng, nasty: bool) -> TextStyle {
         tabular: r.below(4) == 0,
         word_spacing: *r.pick(spacing),
         rise: *r.pick(&[0.0, 0.0, 3.0, -3.0]),
+        caps: *r.pick(&[Caps::Normal, Caps::Normal, Caps::SmallCaps, Caps::AllSmallCaps, Caps::PetiteCaps, Caps::AllPetiteCaps, Caps::Unicase, Caps::TitlingCaps]),
+        kerning: r.below(4) != 0,
         ..TextStyle::default()
     }
 }

@@ -49,6 +49,20 @@ A stylesheet sets the look with variables, on `:root` or on one container:
 :root { --scrollbar-color: #00000055; --scrollbar-size: 6; --scrollbar-hover-size: 10 }
 ```
 
+The web's properties work on top of the variables, on the scroll container:
+
+| property | values | what |
+|---|---|---|
+| `scrollbar-width` | `auto`, `thin`, `none` | `thin`: the skin's thin size, `--scrollbar-thin-size` (3 by default). `none`: no bar and no gutter, but the container still scrolls with the wheel, touchpads, keys and code |
+| `scrollbar-color` | `auto`, or two colors | the thumb, then the track. The hover and held colors follow the thumb; the track shows while the pointer is over the bar, as with the variables. It is inherited, so one rule on `:root` colors every bar |
+
+```css
+.side-list { overflow: scroll; scrollbar-width: thin; scrollbar-color: #4a8cff #4a8cff22 }
+.carousel { overflow: scroll; scrollbar-width: none }
+```
+
+`::-webkit-scrollbar` and its parts are not supported: use these two properties or the variables.
+
 Screen readers see each bar as a `scrollbar` with the scroll position as its value, from 0 to the largest offset; setting the value (AT-SPI `SetCurrentValue`) scrolls there. In code: the bars are children of the container in `ui.accessibility_tree()` (virtual ids `scrollbar::ACCESS_VERTICAL` and `ACCESS_HORIZONTAL`), and `ui.access_set_value(container, id, value)` scrolls.
 
 ### Scroll bars in native widgets
@@ -72,17 +86,21 @@ A native widget that scrolls on its own (the data grid, the code editor) uses th
 | property | on | values | default |
 |---|---|---|---|
 | `scroll-behavior` | the container | `auto`, `smooth`: `scroll_to` and `scroll_into_view` glide | `auto` |
-| `overscroll-behavior` | the container | `auto` (at the end, the scroll goes on to the container around it), `contain` (it stays here), `none` (it stays here, and no rubber band) | `auto` |
+| `overscroll-behavior` | the container | `auto` (at the end, the scroll goes on to the container around it), `contain` (it stays here), `none` (it stays here, and no rubber band). Two values: horizontal, then vertical | `auto` |
+| `overscroll-behavior-x`, `overscroll-behavior-y` | the container | the same for one axis (`-inline` and `-block` are other names). A scroll is kept here when an axis it moves along says so | `auto` |
 | `scroll-snap-type` | the container | `none`, or `x`, `y`, `both` (also `inline`, `block`), then `mandatory` or `proximity` | `none` |
 | `scroll-snap-align` | an item | `none`, `start`, `center`, `end`; two values: vertical, then horizontal | `none` |
-| `scroll-padding` | the container | edges (top right bottom left): space at the edges of the view that snapping and `scroll_into_view` leave free, such as under a header | `0` |
+| `scroll-padding` | the container | edges (top right bottom left): space at the edges of the view that snapping and `scroll_into_view` leave free, such as under a header. One side: `scroll-padding-top` (`-right`, `-bottom`, `-left`); by the text direction: `scroll-padding-inline`, `scroll-padding-block` and their `-start` and `-end` forms | `0` |
+| `scroll-margin` | an item | edges: room around the item that `scroll_into_view` keeps in view, and by which its snap area grows. The same longhands as `scroll-padding` | `0` |
+| `scroll-snap-stop` | an item | `normal`, `always`: a fling or a key does not pass this item, it stops on it | `normal` |
 | `scroll-drag` | the container | `none` (the wheel, touchpads and touch screens scroll it), `mouse` (a mouse drag scrolls it too) | `none` |
 
 With `mandatory` the view always comes to rest on a snap position. With `proximity` it snaps only when one is near (within 30% of the view). It snaps after a fling, after a burst of wheel notches (150 ms after the last one), and keys go to the next snap position.
 
 ```css
 .pages { overflow: scroll; scroll-snap-type: x mandatory; overscroll-behavior: contain }
-.page { width: 100%; flex-shrink: 0; scroll-snap-align: center }
+.page { width: 100%; flex-shrink: 0; scroll-snap-align: center; scroll-snap-stop: always }
+.section { scroll-margin-top: 48 }
 .chat { overflow: scroll; flex-direction: column; scroll-behavior: smooth; scroll-padding: 48 0 0 0 }
 ```
 

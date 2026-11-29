@@ -1,0 +1,43 @@
+<box class="demo s-bars">
+  <text class="hint">scrollbar-width and scrollbar-color style the built-in bars: the skin's size, thin, and none (it still scrolls). Point at a bar to see its track. Right: scroll-margin keeps room above each section when it snaps, and scroll-snap-stop: always stops a fling at the yellow section.</text>
+  <box class="row">
+    <box class="col">
+      <text class="title">auto</text>
+      <box class="list try">
+        <box class="line"><text>Line 1</text></box><box class="line"><text>Line 2</text></box><box class="line"><text>Line 3</text></box>
+        <box class="line"><text>Line 4</text></box><box class="line"><text>Line 5</text></box><box class="line"><text>Line 6</text></box>
+        <box class="line"><text>Line 7</text></box><box class="line"><text>Line 8</text></box><box class="line"><text>Line 9</text></box>
+        <box class="line"><text>Line 10</text></box><box class="line"><text>Line 11</text></box><box class="line"><text>Line 12</text></box>
+      </box>
+    </box>
+    <box class="col">
+      <text class="title">thin, colored</text>
+      <box class="list thin">
+        <box class="line"><text>Line 1</text></box><box class="line"><text>Line 2</text></box><box class="line"><text>Line 3</text></box>
+        <box class="line"><text>Line 4</text></box><box class="line"><text>Line 5</text></box><box class="line"><text>Line 6</text></box>
+        <box class="line"><text>Line 7</text></box><box class="line"><text>Line 8</text></box><box class="line"><text>Line 9</text></box>
+        <box class="line"><text>Line 10</text></box><box class="line"><text>Line 11</text></box><box class="line"><text>Line 12</text></box>
+      </box>
+    </box>
+    <box class="col">
+      <text class="title">none</text>
+      <box class="list hidden-bar">
+        <box class="line"><text>Line 1</text></box><box class="line"><text>Line 2</text></box><box class="line"><text>Line 3</text></box>
+        <box class="line"><text>Line 4</text></box><box class="line"><text>Line 5</text></box><box class="line"><text>Line 6</text></box>
+        <box class="line"><text>Line 7</text></box><box class="line"><text>Line 8</text></box><box class="line"><text>Line 9</text></box>
+        <box class="line"><text>Line 10</text></box><box class="line"><text>Line 11</text></box><box class="line"><text>Line 12</text></box>
+      </box>
+    </box>
+    <box class="col">
+      <text class="title">scroll-margin, snap-stop</text>
+      <box class="list sections">
+        <box class="section"><text>Section 1</text></box>
+        <box class="section"><text>Section 2</text></box>
+        <box class="section stop"><text>Section 3: always</text></box>
+        <box class="section"><text>Section 4</text></box>
+        <box class="section"><text>Section 5</text></box>
+        <box class="section"><text>Section 6</text></box>
+      </box>
+    </box>
+  </box>
+</box>

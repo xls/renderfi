@@ -51,6 +51,8 @@ const EXTRA_CSS: &str = "
     .rtl { direction: rtl }
     .snap { overflow: scroll; scroll-snap-type: y mandatory; max-height: 70px }
     .snap > * { scroll-snap-align: start }
+    .snap:modal, .snap:popover-open { scrollbar-color: #ff0000 #0000ff; scrollbar-width: thin }
+    :indeterminate, :read-write { outline: 1px solid #00ff00 }
     .smooth { overflow: auto; scroll-behavior: smooth; max-height: 50px; max-width: 120px }
     .g2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); grid-auto-rows: 20px; gap: 2px }
     .g3 { display: grid; grid-template-areas: 'a a b' 'c d b'; grid-template-rows: auto 1fr }
@@ -64,20 +66,41 @@ const EXTRA_CSS: &str = "
     .t-all:hover::before { margin-left: 10px; color: #ff0000 }
     @container (min-width: 100px) { .t-layout { padding: 8px } .a-grow { animation-duration: 0.2s } }
     @media (min-width: 500px) { .t-size { width: 55px } .tf { transform: none } }
+    @layer base { .lb { width: 40px; color: #00ff00 } .lr { padding: 7px } }
+    .lr { width: revert-layer; padding: revert-layer }
+    .imp { width: 66px !important; opacity: 0.7 !important }
+    .all-u { all: unset; display: flex }
+    .inh { padding: inherit; width: inherit; color: inherit }
+    .cnt { counter-reset: n } .cnt > * { counter-increment: n } .cnt > *::before { content: counter(n) '.' counters(n, '-', lower-roman) }
+    .a-grow.t-size, .a-pad.t-layout { transition: width 0.3s, padding 0.2s }
+    .sqv { --k: 1 }
+    @container style(--k: 1) { .sq { padding-left: 6px; color: #aa0000 } }
+    @container style(--k) and (not style(--k: 2)) { .sq { height: 21px } }
+    .envp { padding-top: env(safe-area-inset-top); margin-left: max(env(safe-area-inset-left), 2px); height: env(titlebar-area-height, 14px) }
+    .lhs { line-height: 2lh; width: calc(3lh + 1rlh) }
 ";
 
 const EXTRA_CLASSES: &[&str] = &[
     "t-all", "t-size", "t-paint", "t-layout", "a-spin", "a-grow", "a-tint", "a-pad", "a-paused", "tf", "tf2", "op", "blur", "sh", "grad", "clipc", "clipi", "mask", "blend", "back", "p3d", "r3d", "will", "out", "tsh", "clamp", "rtl", "snap", "smooth", "g2", "g3", "ga",
-    "gb", "gs", "jc", "bd",
+    "gb", "gs", "jc", "bd", "lb", "lr", "imp", "all-u", "inh", "cnt", "sqv", "sq", "envp", "lhs",
 ];
 
 const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("transform", &["none", "translate(5px, 9px)", "rotate(15deg)", "scale(1.3)", "scale(0)", "translate(50%, 0) rotate(3deg)", "matrix(1, 0.2, 0, 1, 4, 0)", "rotateX(40deg)", "perspective(200px) rotateY(20deg)"]),
     ("transform-origin", &["center", "0 0", "100% 50%", "10px 20px"]),
-    ("opacity", &["1", "0.5", "0", "0.99"]),
+    ("translate", &["none", "5px", "10px 20%", "1px 2px 30px"]),
+    ("rotate", &["none", "15deg", "x 40deg", "1 1 0 60deg", "calc(asin(1) / 3)"]),
+    ("scale", &["none", "1.3", "1 2", "50%", "0"]),
+    ("isolation", &["auto", "isolate"]),
+    ("object-fit", &["fill", "contain", "cover", "none", "scale-down"]),
+    ("object-position", &["center", "left top", "20% 10px"]),
+    ("image-rendering", &["auto", "pixelated"]),
+    ("opacity", &["1", "0.5", "0", "0.99", "calc(cos(60deg))"]),
     ("filter", &["none", "blur(1px)", "brightness(1.2)", "drop-shadow(1px 1px 2px #000000)", "grayscale(1) blur(2px)"]),
     ("backdrop-filter", &["none", "blur(2px)"]),
-    ("box-shadow", &["none", "0 1px 3px #000000", "inset 0 0 4px #ff0000", "2px 2px 0 1px #00ff00, 0 0 9px #0000ff"]),
+    ("box-shadow", &["none", "0 1px 3px #000000", "inset 0 0 4px #ff0000", "2px 2px 0 1px #00ff00, 0 0 9px #0000ff", "0 0 4px light-dark(#ff0000, #0000ff)"]),
+    ("background-color", &["transparent", "light-dark(#ffffff, #000000)", "rgb(from currentcolor r g b / 25%)", "color(display-p3 1 0 0)"]),
+    ("color-scheme", &["normal", "light", "dark", "light dark"]),
     ("border-radius", &["0", "4", "50%", "2px 8px"]),
     ("background-image", &["none", "linear-gradient(#ff0000, #00ff00)", "radial-gradient(circle, #ffffff, #000000)", "conic-gradient(#ff0000, #0000ff)", "repeating-linear-gradient(45deg, #000000 0, #ffffff 6px)"]),
     ("background-size", &["auto", "cover", "10px 10px", "50%"]),
@@ -112,15 +135,34 @@ const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("scroll-snap-align", &["none", "start", "center"]),
     ("scroll-behavior", &["auto", "smooth"]),
     ("overscroll-behavior", &["auto", "contain"]),
+    ("overscroll-behavior-y", &["auto", "none"]),
+    ("scroll-snap-stop", &["normal", "always"]),
+    ("scroll-margin", &["0", "10px", "4px 8px"]),
+    ("scroll-padding-top", &["0", "12px"]),
+    ("scroll-padding-inline", &["0", "6px 2px"]),
+    ("scrollbar-width", &["auto", "thin", "none"]),
+    ("scrollbar-color", &["auto", "#ff0000 #00ff00", "currentcolor transparent"]),
     ("user-select", &["auto", "none", "text"]),
     ("text-wrap", &["wrap", "balance", "nowrap"]),
     ("hyphens", &["manual", "auto"]),
     ("word-spacing", &["0", "3px"]),
+    ("text-underline-offset", &["auto", "4px", "-30%"]),
+    ("text-underline-position", &["auto", "under"]),
+    ("tab-size", &["8", "2", "30px"]),
+    ("font-variant-caps", &["normal", "small-caps", "all-small-caps", "unicase"]),
+    ("font-kerning", &["auto", "none"]),
+    ("font-stretch", &["normal", "condensed", "150%"]),
     ("background-color", &["#00000000", "#336699", "#ff000080"]),
-    ("width", &["auto", "44", "130"]),
-    ("height", &["auto", "25", "80"]),
+    ("width", &["auto", "44", "130", "round(30%, 7px)", "hypot(30px, 40px)", "10dvw"]),
+    ("height", &["auto", "25", "80", "mod(77px, 25px)", "env(safe-area-inset-bottom, 9px)", "2lh"]),
+    ("--k", &["1", "2", "0"]),
     ("padding", &["0", "6"]),
     ("left", &["auto", "15"]),
+    ("all", &["unset", "initial", "revert"]),
+    ("width", &["inherit", "50px !important", "revert-layer"]),
+    ("counter-reset", &["none", "n", "n 3", "reversed(n)"]),
+    ("counter-increment", &["none", "n", "n 2"]),
+    ("counter-set", &["none", "n 7"]),
 ];
 
 /// A step of a run.
@@ -303,6 +345,8 @@ fn random_step(r: &mut Rng, ui: &Ui, size: (f32, f32), now: f64, mix: Mix) -> Op
                 _ => Input::Key { key: r.pick(&[Key::Tab, Key::Backspace, Key::Left, Key::Right, Key::Home, Key::End, Key::Enter, Key::Down, Key::PageDown, Key::Char('a'), Key::Char(' '), Key::Delete, Key::Escape]).clone(), pressed: true, mods },
             })
         }
+        // new env() values
+        29 => Step::Op(Op::Env(*r.pick(&[0.0, 10.0, 33.5]), *r.pick(&[None, Some(20.0)]))),
         _ => return None,
     })
 }
@@ -839,4 +883,219 @@ fn a_focus_scope_restyles_in_the_same_frame() {
         Step::Update,
     ];
     assert_eq!(replay_pixels(&steps), None);
+}
+
+/// A new node, with `made` as its id in the first run.
+fn add(parent: NodeId, kind: &'static str, class: &'static str, word: &'static str, made: u64) -> Step {
+    Step::Op(Op::Add { parent, at: 9, kind, class, word, made: NodeId(made) })
+}
+
+/// A width that slides to `auto` is measured again when its parent gets
+/// another width in the slide (here the root, whose size slides after a
+/// new window size), not only when its content changes. (Found by the
+/// random test with `RF_SEED` 0xB060004, case 6.)
+#[test]
+fn a_slide_to_auto_follows_a_parent_that_changes() {
+    let root = NodeId(4294967297);
+    let field = NodeId(4294967298);
+    same_after(&[
+        add(root, "input", "revwrap", "a longer line of text that wraps in a narrow box", field.0),
+        Step::Op(Op::Toggle(field, "t-size")),
+        add(field, "box", "pin", "", 4294967299),
+        Step::Time(11.7),
+        Step::Op(Op::Style(root, "transition: all 0.2s".into())),
+        Step::Update,
+        Step::Op(Op::Size(300.0, 200.0)),
+        Step::Op(Op::Toggle(field, "inh")),
+        Step::Update,
+        Step::Time(11.752),
+        Step::Update,
+    ]);
+}
+
+/// Text that starts to move in a node with a mask is drawn unhinted: the
+/// kept picture of the masked layer is made again. (Found by the random
+/// test with `RF_SEED` 0xB060004, case 14.)
+#[test]
+fn text_that_starts_to_move_in_a_masked_node_drops_its_hinting() {
+    let root = NodeId(4294967297);
+    let text = NodeId(4294967298);
+    same_after(&[
+        Step::Op(Op::Style(root, "mask-image: linear-gradient(to right, #000000, transparent)".into())),
+        add(root, "text", "block", "a paragraph of many short words", text.0),
+        Step::Op(Op::Toggle(text, "t-layout")),
+        Step::Op(Op::Toggle(text, "envp")),
+        Step::Update,
+        Step::Op(Op::Env(33.5, None)),
+        Step::Update,
+    ]);
+}
+
+/// A span with `display: none` adds no text to its text node. Before, it
+/// was drawn, and with an animation it showed the colors of the time it
+/// went to sleep. (Found by the random test with `RF_SEED=44`, case 15.)
+#[test]
+fn a_span_with_display_none_shows_no_text() {
+    let root = NodeId(4294967297);
+    let (text, span) = (NodeId(4294967298), NodeId(4294967299));
+    same_after(&[add(root, "text", "cq", "two words", text.0), Step::Update, add(text, "span", "hide", "ok done", span.0), Step::Op(Op::Toggle(span, "a-pad")), Step::Update, Step::Time(2.436), Step::Update]);
+    let mut ui = extra_ui();
+    let root = ui.context().root().unwrap();
+    let text = ui.add_text(root, "", "").unwrap();
+    let shown = ui.add(Some(text), "span", "").unwrap();
+    ui.set(shown, "text", "seen").unwrap();
+    let hidden = ui.add(Some(text), "span", "display: none").unwrap();
+    ui.set(hidden, "text", " hidden").unwrap();
+    ui.update(480.0, 600.0);
+    let glyphs = |ui: &Ui| ui.layout(text).unwrap().text.as_ref().unwrap().glyphs.len();
+    let seen = glyphs(&ui);
+    ui.set(hidden, "text", " hidden and longer").unwrap();
+    ui.update(480.0, 600.0);
+    assert_eq!(glyphs(&ui), seen, "only the text of the span that is shown");
+    ui.set_style(hidden, "display: inline").unwrap();
+    ui.update(480.0, 600.0);
+    assert!(glyphs(&ui) > seen + 10, "the span shows again");
+}
+
+/// A transition of a typed custom property (`@property --tint`) ends on
+/// the value as the cascade writes it (`#204060`), not on the last mixed
+/// value (`#204060ff`): a node styled again later reads the same text. A
+/// native widget below painted again for the other text. (Found by the
+/// random test with `RF_SEED=22`, case 2.)
+#[test]
+fn a_custom_property_transition_ends_on_the_value_as_written() {
+    let root = NodeId(4294967297);
+    let (t1, t2) = (NodeId(4294967298), NodeId(4294967299));
+    same_after(&[
+        Step::Op(Op::Toggle(root, "envp")),
+        add(root, "text", "rev", "a longer line of text that wraps in a narrow box", t1.0),
+        Step::Op(Op::Style(root, "transition: all 0.2s".into())),
+        add(t1, "text", "deco", "two words", t2.0),
+        Step::Update,
+        Step::Op(Op::Toggle(root, "reg")),
+        Step::Op(Op::Style(root, "transform: perspective(200px) rotateY(20deg)".into())),
+        add(t2, "meter", "base", "two words", 4294967301),
+        Step::Op(Op::Add { parent: t2, at: 0, kind: "box", class: "wide", made: NodeId(4294967303), word: "a paragraph of many short words that goes on and on, long enough to fill a few columns of a box with columns" }),
+        Step::Update,
+        Step::Time(6.216),
+        Step::Update,
+        Step::Op(Op::Style(t2, "opacity: 0.5".into())),
+        Step::Update,
+    ]);
+    let mut ui = extra_ui();
+    let root = ui.context().root().unwrap();
+    ui.set_style(root, "transition: all 0.2s").unwrap();
+    ui.update(480.0, 600.0);
+    ui.toggle_class(root, "reg").unwrap();
+    ui.update(480.0, 600.0);
+    ui.set_time(0.1);
+    ui.update(480.0, 600.0);
+    ui.set_time(1.0);
+    ui.update(480.0, 600.0);
+    assert_eq!(ui.frame.css_var(root, "--tint"), Some("#204060"));
+}
+
+/// A `preserve-3d` node that gets a backdrop filter is flat now: its
+/// children are drawn again as flattened. (Found by the random test after
+/// the merge of the text group, case 5.)
+#[test]
+fn children_of_a_3d_node_made_flat_are_drawn_again() {
+    let root = NodeId(4294967297);
+    let (ghost, over, space, field) = (NodeId(4294967298), NodeId(4294967299), NodeId(4294967300), NodeId(4294967301));
+    same_after(&[
+        Step::Op(Op::Add { parent: root, at: 1, kind: "box", class: "ghost", word: "", made: ghost }),
+        Step::Op(Op::Toggle(root, "tsh")),
+        Step::Op(Op::Add { parent: ghost, at: 1, kind: "box", class: "over", word: "", made: over }),
+        Step::Op(Op::Add { parent: root, at: 2, kind: "tagged", class: "revwrap", word: "", made: space }),
+        Step::Op(Op::Toggle(space, "r3d")),
+        Step::Op(Op::Add { parent: space, at: 2, kind: "textarea", class: "cq", word: "two words", made: field }),
+        Step::Update,
+        Step::Op(Op::Style(field, "transform: perspective(200px) rotateY(20deg)".into())),
+        Step::Update,
+        Step::Op(Op::Scroll(over, 15.0, 71.0)),
+        Step::Update,
+        Step::Op(Op::Style(space, "backdrop-filter: blur(2px)".into())),
+        Step::Update,
+    ]);
+}
+
+/// A width that slides to `auto` is measured again when its end style
+/// changes in the slide (a new padding). (Found by the random test with
+/// `RF_CASES=3000`, case 1048.)
+#[test]
+fn a_slide_to_auto_follows_a_new_end_style() {
+    let root = NodeId(4294967297);
+    let (field, text) = (NodeId(4294967298), NodeId(4294967299));
+    same_after(&[
+        Step::Op(Op::Add { parent: root, at: 5, kind: "input", class: "grow", word: "two words", made: field }),
+        Step::Op(Op::Toggle(field, "imp")),
+        Step::Op(Op::Toggle(field, "t-all")),
+        Step::Op(Op::Style(field, "max-width: min-content".into())),
+        Step::Update,
+        Step::Op(Op::Add { parent: root, at: 0, kind: "text", class: "regc", word: "render", made: text }),
+        Step::Op(Op::Toggle(field, "imp")),
+        Step::Time(19.278),
+        Step::Update,
+        Step::Time(19.328),
+        Step::Op(Op::Style(field, "padding: 4".into())),
+        Step::Update,
+    ]);
+}
+
+/// A node with `display: none` whose transform moves cannot be seen: it
+/// sleeps, also after every node is styled again. (Found by the random
+/// test with `RF_CASES=3000`, case 734.)
+#[test]
+fn a_spinning_node_with_display_none_sleeps() {
+    let root = NodeId(4294967297);
+    same_after(&[
+        Step::Op(Op::Toggle(root, "hide")),
+        Step::Op(Op::Toggle(root, "a-spin")),
+        Step::Op(Op::Style(root, "animation-play-state: paused".into())),
+        Step::Update,
+        Step::Op(Op::Style(root, "animation: spin 0.5s infinite".into())),
+        Step::Update,
+    ]);
+}
+
+/// A node that shows again (`display: none` goes) tells the nodes below
+/// it, also those it does not style again: a transition of one of them
+/// later starts from what it showed, it does not appear. (Found by the
+/// random test with `RF_CASES=3000`, case 118.)
+#[test]
+fn nodes_below_a_node_that_shows_again_know_it() {
+    let root = NodeId(4294967297);
+    same_after(&[
+        Step::Op(Op::Toggle(root, "hide")),
+        Step::Op(Op::Toggle(root, "t-all")),
+        Step::Update,
+        Step::Op(Op::Toggle(root, "g2")),
+        Step::Update,
+        Step::Op(Op::Toggle(root, "a-pad")),
+        Step::Update,
+    ]);
+}
+
+/// A sticky node inside a layer (here `mix-blend-mode`) is drawn where
+/// it sticks now: the kept picture of the layer is not used when the
+/// boxes around it moved. (Found by the random test with `RF_SEED=33`,
+/// case 18.)
+#[test]
+fn a_sticky_node_in_a_layer_follows_a_move() {
+    let root = NodeId(4294967297);
+    same_after(&[
+        Step::Op(Op::Style(root, "height: 20".into())),
+        Step::Op(Op::Toggle(root, "revwrap")),
+        Step::Op(Op::Toggle(root, "a-pad")),
+        Step::Op(Op::Add { parent: root, at: 6, kind: "box", class: "over", word: "render", made: NodeId(4294967298) }),
+        Step::Op(Op::Toggle(root, "short")),
+        Step::Op(Op::Add { parent: NodeId(4294967298), at: 1, kind: "pile", class: "grid", word: "x", made: NodeId(4294967302) }),
+        Step::Op(Op::Add { parent: NodeId(4294967302), at: 2, kind: "pile", class: "stick", word: "x", made: NodeId(4294967303) }),
+        Step::Op(Op::Add { parent: root, at: 7, kind: "meter", class: "gen", word: "render", made: NodeId(4294967304) }),
+        Step::Op(Op::Style(NodeId(4294967298), "mix-blend-mode: difference".into())),
+        Step::Op(Op::Add { parent: NodeId(4294967304), at: 1, kind: "pile", class: "cols", word: "x y z", made: NodeId(4294967308) }),
+        Step::Update,
+        Step::Op(Op::Destroy(NodeId(4294967308))),
+        Step::Update,
+    ]);
 }

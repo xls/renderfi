@@ -35,6 +35,7 @@ inline RfResult check(RfContext ctx, RfResult r, const char* what) {
 template <class T> T init();
 template <> inline RfInputEvent init<RfInputEvent>() { RfInputEvent v{}; v.sType = RF_STRUCTURE_TYPE_INPUT_EVENT; return v; }
 template <> inline RfScrollToInfo init<RfScrollToInfo>() { RfScrollToInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO; return v; }
+template <> inline RfCssEnvInfo init<RfCssEnvInfo>() { RfCssEnvInfo v{}; v.sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO; return v; }
 template <> inline RfScrollToIndexInfo init<RfScrollToIndexInfo>() { RfScrollToIndexInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO; return v; }
 template <> inline RfVirtualRange init<RfVirtualRange>() { RfVirtualRange v{}; v.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE; return v; }
 template <> inline RfAction init<RfAction>() { RfAction v{}; v.sType = RF_STRUCTURE_TYPE_ACTION; return v; }
@@ -251,6 +252,35 @@ struct ScrollToInfo {
         return v;
     }
     operator RfScrollToInfo() const { return c(); }
+};
+
+/// What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports.
+/// The C++ form of RfCssEnvInfo: `c()` gives the C struct.
+struct CssEnvInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO;
+    const void* pNext = nullptr;
+    /// env(safe-area-inset-top) in logical pixels.
+    float safeAreaInsetTop{};
+    float safeAreaInsetRight{};
+    float safeAreaInsetBottom{};
+    float safeAreaInsetLeft{};
+    /// True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback.
+    RfBool32 hasTitlebarArea{};
+    RfRect titlebarArea{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfCssEnvInfo c() const {
+        RfCssEnvInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.safeAreaInsetTop = safeAreaInsetTop;
+        v.safeAreaInsetRight = safeAreaInsetRight;
+        v.safeAreaInsetBottom = safeAreaInsetBottom;
+        v.safeAreaInsetLeft = safeAreaInsetLeft;
+        v.hasTitlebarArea = hasTitlebarArea;
+        v.titlebarArea = titlebarArea;
+        return v;
+    }
+    operator RfCssEnvInfo() const { return c(); }
 };
 
 /// How rfScrollToIndex shows a row of a virtual repeat.
@@ -4684,6 +4714,9 @@ public:
     RfResult setFile(std::string_view name, std::string_view path) const { return check(ctx_, rfSetStylesheetFile(ctx_, name.data(), name.size(), path.data(), path.size()), "rfSetStylesheetFile"); }
     /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)
     RfResult setPreferredColorScheme(RfPreferredColorScheme scheme) const { return check(ctx_, rfSetPreferredColorScheme(ctx_, scheme), "rfSetPreferredColorScheme"); }
+    /// Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
+    RfResult setCssEnv(const RfCssEnvInfo* pInfo) const { return check(ctx_, rfSetCssEnv(ctx_, pInfo), "rfSetCssEnv"); }
+    RfResult setCssEnv(const rf::CssEnvInfo& pInfo) const { RfCssEnvInfo pInfo_ = pInfo.c(); return setCssEnv(&pInfo_); }
     /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
     RfResult setSubpixelOrder(RfSubpixelOrder order) const { return check(ctx_, rfSetSubpixelOrder(ctx_, order), "rfSetSubpixelOrder"); }
     /// How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.

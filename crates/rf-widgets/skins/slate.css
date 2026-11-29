@@ -183,10 +183,10 @@ check-box { width: 20; height: 20; border-radius: 4; border-color: var(--strong)
 checkbox::part(mark) { width: 14; height: 14;
   icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.3 L6.8 11 L12 5.2"/></svg>' }
 checkbox:hover check-box { border-color: var(--strong); background-color: var(--button-hover) }
-checkbox:checked check-box { background-color: var(--accent); border-color: var(--accent) }
+checkbox:checked check-box { background-color: -rf-accent(var(--accent)); border-color: -rf-accent(var(--accent)) }
 radio-circle { width: 20; height: 20; border-radius: 10; border-color: var(--strong); background-color: var(--field) }
 radio:hover radio-circle, radio:focus radio-circle { border-color: var(--strong) }
-radio:checked radio-circle { background-color: var(--accent); border-color: var(--accent) }
+radio:checked radio-circle { background-color: -rf-accent(var(--accent)); border-color: -rf-accent(var(--accent)) }
 /* (after the checked rules, which are as strong: a wrong value shows on a checked box too) */
 checkbox:user-invalid check-box, toggle:user-invalid toggle-track, radio-group:user-invalid radio-circle { border-color: var(--danger) }
 radio-dot { width: 10; height: 10; border-radius: 5; background-color: var(--accent-fg) }
@@ -195,7 +195,7 @@ toggle-knob { top: 3; left: 3; width: 12; height: 12; border-radius: 6; backgrou
               transition: left 167ms cubic-bezier(0, 0, 0, 1), background-color 167ms ease }
 toggle-track { transition: background-color 167ms ease, border-color 167ms ease }
 toggle:hover toggle-track { border-color: var(--strong) }
-toggle:checked toggle-track { background-color: var(--accent); border-color: var(--accent) }
+toggle:checked toggle-track { background-color: -rf-accent(var(--accent)); border-color: -rf-accent(var(--accent)) }
 toggle:checked toggle-knob { left: 23; background-color: var(--accent-fg) }
 [dir=rtl] toggle-knob { left: 23 }
 [dir=rtl] toggle:checked toggle-knob { left: 3 }

@@ -1,0 +1,18 @@
+<box class="demo i-states">
+  <text class="hint">The pseudo-classes of form controls: :required and :optional, :in-range and :out-of-range (min and max), :read-only and :read-write, :placeholder-shown, :indeterminate (a mixed checkbox, a progress with no value) and :default (the button Enter picks).</text>
+  <box class="grid">
+    <text class="name">Name (required)</text><input class="try" required placeholder="Ada"/>
+    <text class="name">Nickname (optional)</text><input placeholder="not needed"/>
+    <text class="name">Age 13 to 130</text><input min="13" max="130" text="42"/>
+    <text class="name">Age 13 to 130</text><input min="13" max="130" text="7"/>
+    <text class="name">Read only</text><input readonly text="ID 2041"/>
+  </box>
+  <box class="row">
+    <checkbox indeterminate>Some files</checkbox>
+    <progress class="busy" indeterminate/>
+  </box>
+  <box class="row">
+    <dialog-button class="act" cancel>Cancel</dialog-button>
+    <dialog-button class="act" default>Save</dialog-button>
+  </box>
+</box>

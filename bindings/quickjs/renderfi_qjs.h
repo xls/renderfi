@@ -84,6 +84,7 @@ JSValue toJS(JSContext* js, const RfRect& value);
 JSValue toJS(JSContext* js, const RfSize& value);
 JSValue toJS(JSContext* js, const RfInputEvent& value);
 JSValue toJS(JSContext* js, const RfScrollToInfo& value);
+JSValue toJS(JSContext* js, const RfCssEnvInfo& value);
 JSValue toJS(JSContext* js, const RfScrollToIndexInfo& value);
 JSValue toJS(JSContext* js, const RfVirtualRange& value);
 JSValue toJS(JSContext* js, const RfAction& value);

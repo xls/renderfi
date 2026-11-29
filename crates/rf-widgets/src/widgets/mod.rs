@@ -263,7 +263,8 @@ impl UiHook for Attached {
 
 /// A `required` widget whose `validity` was set by hand (in markup or by
 /// the app) follows its value from then on: it is `valid` as soon as it
-/// is filled or checked, and `user-invalid` when it is empty again. So an
+/// is filled or checked (`user-valid`: the user mended it), and
+/// `user-invalid` when it is empty again. So an
 /// error shown on it goes away with the change that mends it, not at the
 /// next submit. Inside a `form` rf-app-kit keeps the validity (with all
 /// its rules); a widget without `validity` is left alone.
@@ -287,8 +288,8 @@ fn follow_required(ui: &mut Ui, node: NodeId) -> Result<(), Error> {
         Ok(_) => false,
     };
     let want = match (empty, validity) {
-        (false, atoms::INVALID | atoms::USER_INVALID) => atoms::VALID,
-        (true, atoms::VALID) => atoms::USER_INVALID,
+        (false, atoms::INVALID | atoms::USER_INVALID) => atoms::USER_VALID,
+        (true, atoms::VALID | atoms::USER_VALID) => atoms::USER_INVALID,
         _ => return Ok(()),
     };
     ui.set(node, atoms::VALIDITY, Value::Atom(want))
@@ -428,7 +429,8 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "context-menu", "box", "Menu-items the app opens at a point with Widgets::open_context_menu.", &hidden, vec![])?;
 
     // checkbox and toggle
-    let check_props = || with(with(with(label(), vec![change()]), tip()), rules("Form validation: it must be checked (to accept terms)."));
+    let default = || vec![prop("default", Kind::Bool, false, "The box is checked by default (set it in markup with checked, as HTML marks a box that is checked at first): matches :default.")];
+    let check_props = || with(with(with(with(label(), vec![change()]), tip()), rules("Form validation: it must be checked (to accept terms).")), default());
     add_type(ctx, "checkbox", "box", "A box with a check mark. `checked` is its state.", &both(&widget("checkbox", "pointer"), &[("on-click", action::CHECK), row[0], row[1]]), check_props())?;
     add_type(ctx, "toggle", "box", "An on/off switch. `checked` is its state.", &both(&widget("switch", "pointer"), &[("on-click", action::CHECK), row[0], row[1]]), check_props())?;
     add_type(ctx, "check-box", "box", "The box of a checkbox. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0"), ("justify-content", "center"), ("align-items", "center"), ("width", "14"), ("height", "14")], vec![])?;

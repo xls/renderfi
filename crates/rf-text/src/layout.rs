@@ -56,7 +56,7 @@ const F_INLINE: u16 = 512;
 /// Items that end a substitution run.
 /// Most system fonts one layout call can use.
 const MAX_SYSTEM_FONTS: usize = 32;
-const NOSUB_MASK: u16 = F_SPACE | F_MARK | F_TERM | F_NOSUB;
+const NOSUB_MASK: u16 = F_SPACE | F_MARK | F_TERM | F_NOSUB | F_SMALL;
 /// A later character of a grapheme cluster that is not a combining mark
 /// (part of an emoji sequence, a Hangul jamo, a spacing mark).
 const F_CONT: u16 = 1024;
@@ -67,6 +67,12 @@ const F_IGNORABLE: u16 = 2048;
 const F_SKIP: u16 = 4096;
 /// Items that can not start a line or a caret unit.
 const INNER_MASK: u16 = F_MARK | F_LIG | F_CONT;
+/// A tab: its advance is the distance of the tab stops, and where it ends
+/// is found when its line is placed (`tab_to_stop`).
+const F_TAB: u16 = 8192;
+/// A capital letter drawn at [`SMALL_CAPS_SCALE`] of the size: a small
+/// capital made for a font that has none (`caps_glyph`).
+const F_SMALL: u16 = 16384;
 
 #[derive(Clone, Copy)]
 struct Item {
@@ -557,8 +563,13 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
                 let (f, g) = ctx.space_glyph(st.font);
                 font = f.0;
                 glyph = g.0;
-                advance = 4.0 * ctx.advance_px(font, glyph, st.size) + st.letter_spacing;
-                flags = F_SPACE | F_NOSUB;
+                // (the distance of the tab stops; `tab_to_stop` gives the advance)
+                advance = match options.tab_size {
+                    TabSize::Spaces(n) => n * (ctx.advance_px(font, glyph, st.size) + st.letter_spacing + st.word_spacing),
+                    TabSize::Px(px) => px,
+                };
+                advance = if advance.is_finite() { advance.max(0.0) } else { 0.0 };
+                flags = F_SPACE | F_NOSUB | if advance > 0.0 { F_TAB } else { 0 };
             } else if is_invisible(ch) {
                 let (f, g) = ctx.space_glyph(st.font);
                 font = f.0;
@@ -572,7 +583,14 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
                     }
                 }
             } else {
-                if (ch as u32) < 128 {
+                let mut small = 0;
+                if st.caps != Caps::Normal && ch.is_alphabetic() {
+                    let (f, g, made) = caps_glyph(ctx, &st, ch);
+                    font = f;
+                    glyph = g;
+                    advance = ctx.advance_em(font, GlyphId(glyph)) * if made { st.size * SMALL_CAPS_SCALE } else { st.size };
+                    small = if made { F_SMALL } else { 0 };
+                } else if (ch as u32) < 128 {
                     if cache.font != st.font.0 {
                         cache.font = st.font.0;
                         cache.valid = [false; 128];
@@ -600,7 +618,7 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
                     advance = ctx.advance_char(font, g, ch) * st.size;
                 }
                 advance += st.letter_spacing;
-                flags = classify(ch);
+                flags = classify(ch) | small;
                 if st.word_spacing != 0.0 && flags & F_SPACE != 0 {
                     advance += st.word_spacing;
                 }
@@ -792,7 +810,7 @@ fn justify(glyphs: &mut [PositionedGlyph], spaces: &[usize], end: f32, free: f32
 #[cold]
 #[inline(never)]
 fn tabular_digit(ctx: &Ctx, st: &TextStyle, font: u32, glyph: u16, cache: &mut (u32, u32, f32)) -> (u16, f32) {
-    if let Some(g) = ctx.fd(font).font.and_then(|f| f.gsub_tabular(glyph)) {
+    if let Some(g) = ctx.fd(font).font.and_then(|f| f.gsub_single(gsub::TNUM, glyph)) {
         return (g, ctx.advance_px(font, g, st.size));
     }
     if (cache.0, cache.1) != (st.font.0, st.size.to_bits()) {
@@ -800,6 +818,73 @@ fn tabular_digit(ctx: &Ctx, st: &TextStyle, font: u32, glyph: u16, cache: &mut (
         *cache = (st.font.0, st.size.to_bits(), widest);
     }
     (glyph, cache.2)
+}
+
+/// The glyph of letter `ch` in the capital forms of `st.caps`: (font,
+/// glyph, made small). The font's OpenType forms when it has one for the
+/// letter; else, for the forms that are small capitals, the capital
+/// letter, to be drawn at [`SMALL_CAPS_SCALE`] of the size (as browsers
+/// make them). Kept out of the character loop: text without caps never
+/// gets here.
+#[cold]
+#[inline(never)]
+fn caps_glyph(ctx: &Ctx, st: &TextStyle, ch: char) -> (u32, u16, bool) {
+    use gsub::{C2PC, C2SC, PCAP, SMCP, TITL, UNIC};
+    let (lower, upper) = (ch.is_lowercase(), ch.is_uppercase());
+    let (f, g) = ctx.fonts.glyph_for(ch, st.font);
+    // the features to try for this letter, in order
+    let tries: &[usize] = match st.caps {
+        Caps::SmallCaps if lower => &[SMCP],
+        Caps::AllSmallCaps if lower => &[SMCP],
+        Caps::AllSmallCaps if upper => &[C2SC],
+        Caps::PetiteCaps | Caps::AllPetiteCaps if lower => &[PCAP, SMCP],
+        Caps::AllPetiteCaps if upper => &[C2PC, C2SC],
+        Caps::Unicase => &[UNIC],
+        Caps::TitlingCaps => &[TITL],
+        _ => &[],
+    };
+    if let Some(font) = ctx.fd(f.0).font {
+        for &k in tries {
+            if let Some(n) = font.gsub_single(k, g.0) {
+                return (f.0, n, false);
+            }
+        }
+    }
+    let made = match st.caps {
+        Caps::SmallCaps | Caps::PetiteCaps => lower,
+        Caps::AllSmallCaps | Caps::AllPetiteCaps => lower || upper,
+        // (the capital letters are made small; the small ones stay)
+        Caps::Unicase => upper,
+        Caps::TitlingCaps | Caps::Normal => false,
+    };
+    if made {
+        let mut up = ch.to_uppercase();
+        // (a letter whose capital is two letters, like ß, stays as it is)
+        if let (Some(u), None) = (up.next(), up.next()) {
+            let (uf, ug) = ctx.fonts.glyph_for(u, st.font);
+            return (uf.0, ug.0, true);
+        }
+    }
+    (f.0, g.0, false)
+}
+
+/// The advance of tab item `it` that starts at `x` (pixels from the start
+/// of the line box): on to the next tab stop. A stop nearer than half a
+/// space is passed (as CSS says). `it.advance` is the distance of the stops.
+#[cold]
+#[inline(never)]
+fn tab_to_stop(ctx: &Ctx, it: &Item, x: f32) -> f32 {
+    let step = it.advance;
+    let half = (ctx.advance_px(it.font, it.glyph, ctx.style(it.style).size) * 0.5).max(step * 1e-3);
+    let stop = ((x + half) / step).ceil() * step;
+    if stop.is_finite() { (stop - x).max(0.0) } else { step }
+}
+
+/// The advance of item `it` at `x` on its line: its own, or for a tab the
+/// way to the next tab stop.
+#[inline(always)]
+fn advance_at(ctx: &Ctx, it: &Item, x: f32) -> f32 {
+    if it.flags & F_TAB == 0 { it.advance } else { tab_to_stop(ctx, it, x) }
 }
 
 /// The item of a later character of a cluster: it shares the cluster of the
@@ -1018,11 +1103,14 @@ fn kern_items(ctx: &Ctx, items: &mut [Item], cache: &mut KernCache) {
             let fd = ctx.fd(cur.font);
             if l.font == cur.font
                 && l.flags & (F_MARK | F_TERM) == 0
+                && (l.flags ^ cur.flags) & F_SMALL == 0
                 && fd.kerning
                 && let Some(f) = fd.font
             {
-                let size = ctx.style(cur.style).size;
-                if ctx.style(l.style).size == size {
+                let (st, lst) = (ctx.style(cur.style), ctx.style(l.style));
+                let size = st.size;
+                if lst.size == size && st.kerning && lst.kerning {
+                    let size = if cur.flags & F_SMALL != 0 { size * SMALL_CAPS_SCALE } else { size };
                     if known.0 != cur.font {
                         known = (cur.font, cache.font(f));
                     }
@@ -1050,7 +1138,7 @@ fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Optio
             last_brk = i;
         }
         let kern = if i > ls { items[i - 1].kern } else { 0.0 };
-        let nx = x + kern + it.advance;
+        let nx = x + kern + advance_at(ctx, it, x + kern);
         if let Some(mw) = max_w
             && i > ls && (it.flags & F_SPACE == 0 || (rules.break_spaces && it.flags & F_TERM == 0)) && nx > mw + 1e-3 {
                 let brk = if last_brk > ls {
@@ -1074,7 +1162,7 @@ fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Optio
                         if j > brk {
                             x += items[j - 1].kern;
                         }
-                        x += items[j].advance;
+                        x += advance_at(ctx, &items[j], x);
                     }
                     continue;
                 }
@@ -1179,7 +1267,8 @@ impl LineBox {
 
 #[inline]
 fn glyph_of(it: &Item, st: &TextStyle, x: f32) -> PositionedGlyph {
-    PositionedGlyph { font: FontId(it.font), glyph: GlyphId(it.glyph), x, y: -st.rise, size: st.size, color: st.color, cluster: it.cluster }
+    let size = if it.flags & F_SMALL == 0 { st.size } else { st.size * SMALL_CAPS_SCALE };
+    PositionedGlyph { font: FontId(it.font), glyph: GlyphId(it.glyph), x, y: -st.rise, size, color: st.color, cluster: it.cluster }
 }
 
 fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &mut TextLayout, visual: &mut Option<Visual>) {
@@ -1204,7 +1293,7 @@ fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &m
         }
         let st = ctx.style(it.style);
         out.glyphs.push(glyph_of(it, st, x));
-        x += it.advance;
+        x += advance_at(ctx, it, x);
         if it.flags & F_SPACE == 0 {
             width = x;
         }

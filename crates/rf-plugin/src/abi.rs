@@ -203,6 +203,7 @@ pub const RF_STRUCTURE_TYPE_SIGNAL_WRITE: RfStructureType = 77;
 pub const RF_STRUCTURE_TYPE_WATCH_INFO: RfStructureType = 78;
 pub const RF_STRUCTURE_TYPE_SIGNAL_CHANGE: RfStructureType = 79;
 pub const RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO: RfStructureType = 80;
+pub const RF_STRUCTURE_TYPE_CSS_ENV_INFO: RfStructureType = 81;
 pub const RF_STRUCTURE_TYPE_NAVIGATE_INFO: RfStructureType = 81;
 pub const RF_STRUCTURE_TYPE_ROUTE_INFO: RfStructureType = 82;
 pub const RF_STRUCTURE_TYPE_OBSERVER_INFO: RfStructureType = 83;
@@ -493,6 +494,26 @@ pub const RF_LENGTH_UNIT_MIN_CONTENT: RfLengthUnit = 13;
 pub const RF_LENGTH_UNIT_MAX_CONTENT: RfLengthUnit = 14;
 /// fit-content: the content's size, within the space offered (number ignored).
 pub const RF_LENGTH_UNIT_FIT_CONTENT: RfLengthUnit = 15;
+/// Percent of the nearest container's width.
+pub const RF_LENGTH_UNIT_CQW: RfLengthUnit = 16;
+/// Percent of the nearest container's height.
+pub const RF_LENGTH_UNIT_CQH: RfLengthUnit = 17;
+/// Percent of the nearest container's inline size (its width).
+pub const RF_LENGTH_UNIT_CQI: RfLengthUnit = 18;
+/// Percent of the nearest container's block size (its height).
+pub const RF_LENGTH_UNIT_CQB: RfLengthUnit = 19;
+/// Percent of the smaller side of the nearest container.
+pub const RF_LENGTH_UNIT_CQMIN: RfLengthUnit = 20;
+/// Percent of the larger side of the nearest container.
+pub const RF_LENGTH_UNIT_CQMAX: RfLengthUnit = 21;
+/// Times the node's line height.
+pub const RF_LENGTH_UNIT_LH: RfLengthUnit = 22;
+/// Times the root node's line height.
+pub const RF_LENGTH_UNIT_RLH: RfLengthUnit = 23;
+/// The height of a capital letter (taken as 0.7 em).
+pub const RF_LENGTH_UNIT_CAP: RfLengthUnit = 24;
+/// The width of a CJK ideograph (taken as one em).
+pub const RF_LENGTH_UNIT_IC: RfLengthUnit = 25;
 
 /// How the color stripes of the screen's pixels are laid out (for LCD text).
 pub type RfSubpixelOrder = i32;
@@ -712,6 +733,22 @@ pub struct RfScrollToInfo {
     pub setX: RfBool32,
     pub setY: RfBool32,
     pub behavior: RfScrollBehavior,
+}
+
+/// What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfCssEnvInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// env(safe-area-inset-top) in logical pixels.
+    pub safeAreaInsetTop: f32,
+    pub safeAreaInsetRight: f32,
+    pub safeAreaInsetBottom: f32,
+    pub safeAreaInsetLeft: f32,
+    /// True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback.
+    pub hasTitlebarArea: RfBool32,
+    pub titlebarArea: RfRect,
 }
 
 /// How rfScrollToIndex shows a row of a virtual repeat.
@@ -4499,6 +4536,7 @@ pub type PFN_rfSetDebugOverlay = unsafe extern "C" fn(RfContext, RfBool32) -> Rf
 pub type PFN_rfGetMode = unsafe extern "C" fn(RfContext, *mut RfMode) -> RfResult;
 pub type PFN_rfSetMode = unsafe extern "C" fn(RfContext, RfMode) -> RfResult;
 pub type PFN_rfSetPreferredColorScheme = unsafe extern "C" fn(RfContext, RfPreferredColorScheme) -> RfResult;
+pub type PFN_rfSetCssEnv = unsafe extern "C" fn(RfContext, *const RfCssEnvInfo) -> RfResult;
 pub type PFN_rfSetSubpixelOrder = unsafe extern "C" fn(RfContext, RfSubpixelOrder) -> RfResult;
 pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResult;
 pub type PFN_rfSetClipboardKeys = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
@@ -4869,6 +4907,7 @@ pub struct Api {
     pub rfGetMode: PFN_rfGetMode,
     pub rfSetMode: PFN_rfSetMode,
     pub rfSetPreferredColorScheme: PFN_rfSetPreferredColorScheme,
+    pub rfSetCssEnv: PFN_rfSetCssEnv,
     pub rfSetSubpixelOrder: PFN_rfSetSubpixelOrder,
     pub rfSetTextContrast: PFN_rfSetTextContrast,
     pub rfSetClipboardKeys: PFN_rfSetClipboardKeys,
@@ -5249,6 +5288,7 @@ impl Api {
             rfGetMode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetMode>(f("rfGetMode")?) },
             rfSetMode: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetMode>(f("rfSetMode")?) },
             rfSetPreferredColorScheme: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreferredColorScheme>(f("rfSetPreferredColorScheme")?) },
+            rfSetCssEnv: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetCssEnv>(f("rfSetCssEnv")?) },
             rfSetSubpixelOrder: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetSubpixelOrder>(f("rfSetSubpixelOrder")?) },
             rfSetTextContrast: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTextContrast>(f("rfSetTextContrast")?) },
             rfSetClipboardKeys: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetClipboardKeys>(f("rfSetClipboardKeys")?) },

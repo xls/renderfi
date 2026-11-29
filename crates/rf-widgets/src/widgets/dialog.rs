@@ -13,7 +13,7 @@
 //! A dialog in markup is hidden until its `open` property is set. It then
 //! shows in the top layer (above everything) and stays where it is in the
 //! tree, so its part of the page styles it; a modal one moves into a
-//! backdrop that takes its place, and moves back when it closes. [`Widgets::open_dialog`], [`Widgets::confirm`] and
+//! `backdrop` that takes its place, and moves back when it closes. [`Widgets::open_dialog`], [`Widgets::confirm`] and
 //! [`Widgets::prompt`] build dialogs in code; those are destroyed when they
 //! close.
 //!
@@ -28,7 +28,8 @@
 //!   goes back to the first one when it closes.
 //!
 //! Parts: `dialog-header` (made by the widget) with `dialog-title` and a
-//! `dialog-close` button; `dialog-backdrop` around a modal dialog.
+//! `dialog-close` button. A modal dialog lies in a `backdrop` (a node of
+//! the core) that covers the window: CSS styles it as `dialog::backdrop`.
 
 use super::{Anchor, Widgets, action, parts};
 use crate::tree::{add_type, ancestors, children, closest, copy_props, flag, is, parent, prop, resting_rect, root_rect, string, type_id};
@@ -62,9 +63,6 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             b("default", "Enter picks this button."),
             b("cancel", "Escape (and the close button) picks this button."),
         ])?;
-    add_type(ctx, "dialog-backdrop", "box", "Covers the window behind a modal dialog and centers it, in the top layer. Made by the widget.",
-        &[("position", "absolute"), ("top-layer", "true"), ("left", "0"), ("top", "0"), ("width", "100%"), ("height", "100%"), ("justify-content", "center"), ("align-items", "center"), ("role", "none")],
-        vec![])?;
     Ok(())
 }
 
@@ -330,7 +328,9 @@ impl Widgets {
         // one in a backdrop that takes its place, a floating one itself.
         // One made in code is at the end of the root.
         let backdrop = if modal {
-            let b = ui.add(None, "dialog-backdrop", "")?;
+            // (the core's `backdrop`: CSS styles it as `dialog::backdrop`)
+            let b = ui.add(None, "backdrop", "")?;
+            ui.set(b, atoms::ROLE, "none")?;
             match home {
                 Some((p, at)) => ui.insert_child(p, at, b)?,
                 None => ui.append_child(root, b)?,

@@ -162,6 +162,16 @@ To show an image **file**, let renderfi decode it: see [Image files](#image-file
 | `cover` | fills the box, the rest is cut |
 | `fill` | stretched to the box |
 | `none` | natural size, centered |
+| `scale-down` | `none` or `contain`, the smaller |
+
+- `fit` is the markup spelling of CSS `object-fit`. When CSS sets `object-fit`, it wins. An `<img>` of the [HTML preset](porting-from-the-web.md) fills its box (`fill`), as on the web.
+- `object-position` places the picture in the box, like `background-position`: `left top`, `right 20%`, `10px 50%`. Default: the center. It animates.
+- `image-rendering: pixelated` (or `crisp-edges`) scales the picture with the nearest pixel, so pixel art stays sharp. It is inherited. `auto`, `smooth` and `high-quality` filter it.
+
+```css
+.avatar { width: 48px; height: 48px; object-fit: cover; object-position: top }
+.sprite { width: 64px; height: 64px; image-rendering: pixelated }
+```
 
 - The image takes its pixel size unless `width` or `height` is set.
 - Set the pixels **before** the first update, or you get `image: no image named 'photo' (set it with Ui::set_image)`. A 1x1 placeholder is enough.

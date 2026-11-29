@@ -158,6 +158,14 @@ pub(crate) fn sync_group(ui: &mut Ui, n: &Names, group: NodeId) -> Result<(), Er
             }
         }
     }
+    // the radios of a group with no choice match :indeterminate, as on the web
+    if !is(ui, group, n.pack.segmented) {
+        for &i in &items {
+            if flag(ui, i, atoms::INDETERMINATE) != chosen.is_none() {
+                ui.set(i, atoms::INDETERMINATE, chosen.is_none())?;
+            }
+        }
+    }
     // the chosen item is the Tab stop; with none, the one used last
     let stop = chosen.or_else(|| tab_stop(ui, &items));
     rove(ui, &items, stop)

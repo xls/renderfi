@@ -512,3 +512,21 @@ fn the_new_commands_do_not_make_a_command_larger() {
     assert_eq!(size_of::<crate::Cmd>(), size_of::<(Arc<Path>, crate::Transform, Option<(Paint, FillRule)>, Option<(Paint, crate::StrokeStyle)>)>().next_multiple_of(8));
     assert!(size_of::<Layer>() <= 80 && size_of::<Matrix3d>() + 8 < size_of::<crate::Cmd>());
 }
+
+/// A wide blur near a small clip: the picture holds the bounds and the
+/// clip with a little room, not the bounds grown by the whole reach; a
+/// picture over the limit keeps the part around the clip.
+#[test]
+fn a_layer_picture_covers_what_can_show() {
+    let blur = [FilterOp::Blur(2000.0)];
+    let (bounds, cut) = ([10.0, 10.0, 50.0, 30.0], Some([0.0, 0.0, 64.0, 48.0]));
+    let wide = effect_cpu::layer_rect(bounds, &blur, 1.0, cut).unwrap();
+    let shown = effect_cpu::layer_rect_shown(bounds, &blur, 1.0, cut).unwrap();
+    let area = |r: [i32; 4]| (r[2] - r[0]) as i64 * (r[3] - r[1]) as i64;
+    assert!(area(shown) * 4 < area(wide), "{shown:?} against {wide:?}");
+    assert!(shown[0] <= 0 && shown[1] <= 0 && shown[2] >= 64 && shown[3] >= 48, "the clip is inside: {shown:?}");
+    // a huge box: at most 8192 pixels, with the clip inside
+    let huge = effect_cpu::layer_rect_shown([-1e7, -1e7, 1e7, 1e7], &blur, 1.0, Some([0.0, 0.0, 128.0, 96.0])).unwrap();
+    assert!(huge[2] - huge[0] <= 8192 && huge[3] - huge[1] <= 8192, "{huge:?}");
+    assert!(huge[0] <= 0 && huge[1] <= 0 && huge[2] >= 128 && huge[3] >= 96, "{huge:?}");
+}

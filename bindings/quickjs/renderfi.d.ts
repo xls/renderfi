@@ -16,7 +16,7 @@ declare namespace rf {
     type Result = "success" | "incomplete" | "queued" | "empty" | "errorInvalidArgument" | "errorInvalidHandle" | "errorWrongThread" | "errorUnknownType" | "errorUnknownProperty" | "errorTypeMismatch" | "errorIncompatibleVersion" | "errorIo" | "errorCycle" | "errorReadOnly" | "errorInternal" | "errorParse" | "errorBusy" | "errorFeatureNotPresent";
 
     /** Identifies extensible structs (sType). */
-    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState";
+    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState";
 
     /** Kind of an RfInputEvent. */
     type InputType = "pointerMove" | "pointerDown" | "pointerUp" | "pointerLeave" | "wheel" | "keyDown" | "keyUp" | "text" | "imePreedit" | "dropEnter" | "dropMove" | "dropLeave" | "drop" | "pointerCancel" | "scrollWheel" | "scrollTouch" | "scrollBegin" | "scrollEnd" | "momentumBegin" | "momentumEnd" | "pinchBegin" | "pinch" | "pinchEnd";
@@ -47,7 +47,7 @@ declare namespace rf {
     type ValueType = "null" | "bool" | "int" | "float" | "string" | "color" | "length" | "edges" | "atom" | "node";
 
     /** Unit of a RF_VALUE_TYPE_LENGTH value. */
-    type LengthUnit = "px" | "percent" | "auto" | "calc" | "em" | "rem" | "vw" | "vh" | "vmin" | "vmax" | "ch" | "ex" | "expr" | "minContent" | "maxContent" | "fitContent";
+    type LengthUnit = "px" | "percent" | "auto" | "calc" | "em" | "rem" | "vw" | "vh" | "vmin" | "vmax" | "ch" | "ex" | "expr" | "minContent" | "maxContent" | "fitContent" | "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax" | "lh" | "rlh" | "cap" | "ic";
 
     /** How the color stripes of the screen's pixels are laid out (for LCD text). */
     type SubpixelOrder = "unknown" | "none" | "rgb" | "bgr" | "verticalRgb" | "verticalBgr";
@@ -413,6 +413,18 @@ declare namespace rf {
         setX: boolean;
         setY: boolean;
         behavior: ScrollBehavior;
+    }
+
+    /** What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports. */
+    interface CssEnvInfo {
+        /** env(safe-area-inset-top) in logical pixels. */
+        safeAreaInsetTop: number;
+        safeAreaInsetRight: number;
+        safeAreaInsetBottom: number;
+        safeAreaInsetLeft: number;
+        /** True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback. */
+        hasTitlebarArea: boolean;
+        titlebarArea: Rect;
     }
 
     /** How rfScrollToIndex shows a row of a virtual repeat. */
@@ -2130,6 +2142,8 @@ declare namespace rf {
         setFile(name: string, path: string): void;
         /** Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.) */
         setPreferredColorScheme(scheme: PreferredColorScheme): void;
+        /** Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. */
+        setCssEnv(info: Init<CssEnvInfo>): void;
         /** Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). */
         setSubpixelOrder(order: SubpixelOrder): void;
         /** How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5. */

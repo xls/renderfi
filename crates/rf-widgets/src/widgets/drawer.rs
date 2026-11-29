@@ -39,9 +39,9 @@
 //!   it lies at moves (see [`measure_push`]), so its content keeps its
 //!   layout and the content next to it moves aside.
 //!
-//! Parts: `drawer-handle` (a grip, shown with `handle`); `dialog-backdrop`
+//! Parts: `drawer-handle` (a grip, shown with `handle`); the `backdrop`
 //! with the class `drawer-backdrop` around a modal drawer
-//! (`drawer::part(backdrop)`).
+//! (`drawer::backdrop`, also `drawer::part(backdrop)`).
 //!
 //! Roles: `dialog` when modal, `complementary` when not; named by `title`.
 
@@ -224,7 +224,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, drawer: NodeId) -> Result<(), Error> 
 /// part of the drawer (`drawer::part(backdrop)`).
 pub(crate) fn dress_backdrop(ui: &mut Ui, backdrop: NodeId, drawer: NodeId) -> Result<(), Error> {
     ui.add_class(backdrop, "drawer-backdrop")?;
-    mark_part(ui, backdrop, drawer, "dialog-backdrop", "drawer-backdrop")
+    mark_part(ui, backdrop, drawer, "backdrop", "drawer-backdrop")
 }
 
 /// Put an opening drawer at its edge: absolutely placed in its backdrop

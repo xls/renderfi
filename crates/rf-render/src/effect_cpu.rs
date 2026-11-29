@@ -145,6 +145,9 @@ pub fn filter_levels(ops: &[FilterOp], scale: f32) -> u32 {
         .unwrap_or(0)
 }
 
+/// The most pixels a layer's picture has across and down.
+const MAX_PICTURE: i32 = 8192;
+
 /// A pixel edge this close to a whole number counts as on it.
 const SNAP: f32 = 0.01;
 
@@ -162,6 +165,36 @@ const SNAP: f32 = 0.01;
 /// - A picture is at most 8192 pixels wide and high.
 pub fn layer_rect(bounds: [f32; 4], ops: &[FilterOp], scale: f32, cut: Option<[f32; 4]>) -> Option<[i32; 4]> {
     layer_rect_with(bounds, filter_reach(ops, scale) as i32, 1 << filter_levels(ops, scale), cut)
+}
+
+/// [`layer_rect`] for a renderer that draws the picture once: it covers
+/// only what can show. With a cut, the picture holds the part of the
+/// bounds whose filter reaches into the cut (the input), and the part of
+/// the bounds grown by the reach that is inside the cut (the output), plus
+/// two of the blur's blocks (an enlarged blur reads one small pixel past).
+/// Outside the bounds nothing is drawn, so a smaller picture gives the
+/// same pixels inside the cut. A wide blur near a small window is then a
+/// small picture, not one of 8192 x 8192 pixels.
+pub fn layer_rect_shown(bounds: [f32; 4], ops: &[FilterOp], scale: f32, cut: Option<[f32; 4]>) -> Option<[i32; 4]> {
+    let (reach, block) = (filter_reach(ops, scale).min(1 << 24) as i32, 1i32 << filter_levels(ops, scale));
+    let Some(cut) = cut else { return layer_rect_with(bounds, reach, block, None) };
+    if !bounds.iter().chain(&cut).all(|v| v.is_finite() && v.abs() < 1.0e9) {
+        return None;
+    }
+    let whole = |r: [f32; 4], m: i32| [(r[0] + SNAP).floor() as i32 - m, (r[1] + SNAP).floor() as i32 - m, (r[2] - SNAP).ceil() as i32 + m, (r[3] - SNAP).ceil() as i32 + m];
+    let meet = |a: [i32; 4], b: [i32; 4]| Some([a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]).filter(|r| r[0] < r[2] && r[1] < r[3]);
+    let input = meet(whole(bounds, 0), whole(cut, reach))?;
+    let output = meet(whole(bounds, reach), whole(cut, 2 * block))?;
+    let mut r = [input[0].min(output[0]), input[1].min(output[1]), input[2].max(output[2]), input[3].max(output[3])];
+    // at most 8192 pixels: around what shows (the input far from it counts least)
+    for (a, b) in [(0, 2), (1, 3)] {
+        if r[b] - r[a] > MAX_PICTURE {
+            let middle = (output[a] + output[b]) / 2;
+            r[a] = (middle - MAX_PICTURE / 2).clamp(r[a], r[b] - MAX_PICTURE);
+            r[b] = r[a] + MAX_PICTURE - block;
+        }
+    }
+    layer_rect_with([r[0] as f32, r[1] as f32, r[2] as f32, r[3] as f32], 0, block, None)
 }
 
 /// [`layer_rect`] with the room around the bounds (`reach`, at least the
@@ -184,7 +217,7 @@ pub fn layer_rect_with(bounds: [f32; 4], reach: i32, block: i32, cut: Option<[f3
         return None;
     }
     (r[0], r[1]) = (r[0] - r[0].rem_euclid(block), r[1] - r[1].rem_euclid(block));
-    Some([r[0], r[1], r[2].min(r[0] + 8192), r[3].min(r[1] + 8192)])
+    Some([r[0], r[1], r[2].min(r[0] + MAX_PICTURE), r[3].min(r[1] + MAX_PICTURE)])
 }
 
 /// The whole pixels a backdrop filter reads and writes: the box (`device`,

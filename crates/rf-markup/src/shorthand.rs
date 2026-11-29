@@ -56,7 +56,7 @@ pub const ANIMATION_LONGHANDS: [&str; 8] = [
 ];
 
 /// The shorthands that are also properties of their own, with their longhands.
-const FAMILIES: [(&str, &[&str]); 12] = [
+const FAMILIES: [(&str, &[&str]); 15] = [
     ("margin", &["margin-top", "margin-right", "margin-bottom", "margin-left"]),
     ("padding", &["padding-top", "padding-right", "padding-bottom", "padding-left"]),
     ("gap", &["row-gap", "column-gap"]),
@@ -69,10 +69,13 @@ const FAMILIES: [(&str, &[&str]); 12] = [
     ("border-style", &["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"]),
     ("border-color", &["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"]),
     ("border-radius", &["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"]),
+    ("scroll-padding", &["scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"]),
+    ("scroll-margin", &["scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"]),
+    ("overscroll-behavior", &["overscroll-behavior-x", "overscroll-behavior-y"]),
 ];
-/// The first of the [`FAMILIES`] whose own property holds one value only:
-/// several values (`border-radius: 8px 0`) always need the longhands.
-const ONE_VALUE: usize = 8;
+/// The [`FAMILIES`] whose own property holds one value only: several
+/// values (`border-radius: 8px 0`) always need the longhands.
+const ONE_VALUE: std::ops::Range<usize> = 8..12;
 
 /// Which of the [`FAMILIES`] must be expanded, as bits, given every
 /// declaration of the sheets: a family whose longhand is declared
@@ -124,7 +127,7 @@ pub(crate) fn expand_keyframes(frames: &mut [(f32, Vec<Declaration>)]) {
     let decls = || frames.iter().flat_map(|(_, d)| d);
     let mut mask = families(decls());
     for d in decls() {
-        if let Some(f) = family_of(&d.name).filter(|f| *f >= ONE_VALUE)
+        if let Some(f) = family_of(&d.name).filter(|f| ONE_VALUE.contains(f))
             && tokens(&d.value, "/").len() > 1
         {
             mask |= 1 << f;
@@ -300,8 +303,16 @@ fn weight(v: &str) -> Option<String> {
 /// math function or a size keyword.
 fn font_size_like(t: &str) -> bool {
     t.starts_with(|c: char| c.is_ascii_digit() || c == '.')
-        || ["calc(", "min(", "max(", "clamp(", "var("].iter().any(|f| t.starts_with(f))
+        || is_math(t)
+        || t.starts_with("var(")
         || matches!(t, "xx-small" | "x-small" | "small" | "medium" | "large" | "x-large" | "xx-large" | "xxx-large" | "smaller" | "larger")
+}
+
+/// Is `t` a math function of CSS (`calc()`, `round()`, `sin()` ...) or
+/// `env()`: a value that can be a length or a number.
+fn is_math(t: &str) -> bool {
+    const NAMES: [&str; 23] = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "env", "-webkit-calc"];
+    t.split_once('(').is_some_and(|(name, _)| NAMES.iter().any(|n| n.eq_ignore_ascii_case(name)))
 }
 
 fn is_length(t: &str) -> bool {
@@ -423,6 +434,13 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "margin" => sides("margin-"),
         "padding" => sides("padding-"),
         "inset" => sides(""),
+        "scroll-padding" => sides("scroll-padding-"),
+        "scroll-margin" => sides("scroll-margin-"),
+        "scroll-padding-inline" => list(&["scroll-padding-inline-start", "scroll-padding-inline-end"]),
+        "scroll-margin-inline" => list(&["scroll-margin-inline-start", "scroll-margin-inline-end"]),
+        "scroll-padding-block" => list(&["scroll-padding-top", "scroll-padding-bottom"]),
+        "scroll-margin-block" => list(&["scroll-margin-top", "scroll-margin-bottom"]),
+        "overscroll-behavior" => list(&["overscroll-behavior-x", "overscroll-behavior-y"]),
         "margin-inline" => list(&["margin-inline-start", "margin-inline-end"]),
         "padding-inline" => list(&["padding-inline-start", "padding-inline-end"]),
         "margin-block" => list(&["margin-top", "margin-bottom"]),
@@ -447,8 +465,10 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "border-top" | "border-right" | "border-bottom" | "border-left" => list(&["width", "style", "color"]).iter().map(|part| format!("{name}-{part}")).collect(),
         "outline" => list(&["outline-width", "outline-style", "outline-color"]),
         "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip"]),
-        "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family"]),
+        "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family", "font-variant-caps", "font-stretch"]),
+        "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric"]),
         "list-style" => list(&["list-style-type"]),
+        "mask" => list(&["mask-image", "mask-position", "mask-size", "mask-repeat"]),
         "columns" => list(&["column-width", "column-count"]),
         "container" => list(&["container-name", "container-type"]),
         "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
@@ -466,9 +486,28 @@ fn alias(name: &str) -> Option<&'static str> {
         "padding-block-end" => "padding-bottom",
         "inset-block-start" => "top",
         "inset-block-end" => "bottom",
+        "scroll-padding-block-start" => "scroll-padding-top",
+        "scroll-padding-block-end" => "scroll-padding-bottom",
+        "scroll-margin-block-start" => "scroll-margin-top",
+        "scroll-margin-block-end" => "scroll-margin-bottom",
+        "overscroll-behavior-inline" => "overscroll-behavior-x",
+        "overscroll-behavior-block" => "overscroll-behavior-y",
         // (the old name)
         "word-wrap" => "overflow-wrap",
         "-webkit-line-clamp" => "line-clamp",
+        // (the new name of `font-stretch`)
+        "font-width" => "font-stretch",
+        // (the `-webkit-` names that web CSS still writes for a standard property)
+        "-webkit-background-clip" => "background-clip",
+        "-webkit-backdrop-filter" => "backdrop-filter",
+        "-webkit-mask-image" => "mask-image",
+        "-webkit-mask-size" => "mask-size",
+        "-webkit-mask-position" => "mask-position",
+        "-webkit-mask-repeat" => "mask-repeat",
+        "-webkit-user-select" => "user-select",
+        "-webkit-appearance" => "appearance",
+        // (it fills the glyphs: renderfi takes it as the text color)
+        "-webkit-text-fill-color" => "color",
         // (the web's names of renderfi's `font-smooth`; `expand` maps the values)
         "font-smoothing" | "-webkit-font-smoothing" | "-moz-osx-font-smoothing" => "font-smooth",
         _ => return None,
@@ -508,6 +547,18 @@ fn auto_flow_value(value: &str) -> Option<String> {
 /// the block directions are top and bottom.
 pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Expanded {
     let value = value.trim();
+    if name == "-webkit-mask" {
+        return expand("mask", value, out);
+    }
+    // the old box of `-webkit-line-clamp`: `display: -webkit-box` with
+    // `-webkit-box-orient: vertical` is a block that `line-clamp` cuts
+    if name == "-webkit-box-orient" {
+        return Expanded::Yes;
+    }
+    if name == "display" && (value.eq_ignore_ascii_case("-webkit-box") || value.eq_ignore_ascii_case("-webkit-inline-box")) {
+        out(name, if value.eq_ignore_ascii_case("-webkit-box") { "block" } else { "inline-block" }.to_string());
+        return Expanded::Yes;
+    }
     if let Some(to) = alias(name) {
         out(to, if to == "font-smooth" { smoothing_value(value) } else { value.to_string() });
         return Expanded::Yes;
@@ -530,7 +581,7 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
         return Expanded::Yes;
     }
     // (`from-font` is what `auto` does here)
-    if name == "text-decoration-thickness" && value == "from-font" {
+    if matches!(name, "text-decoration-thickness" | "text-underline-offset") && value.eq_ignore_ascii_case("from-font") {
         out(name, "auto".to_string());
         return Expanded::Yes;
     }
@@ -547,7 +598,7 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
     let Some(names) = longhands(name) else { return Expanded::No };
     // the keywords every property takes go to every longhand, and so
     // does a value that still waits for the shorthand above this one
-    if matches!(value, "inherit" | "initial" | "unset" | "revert") || value.starts_with(PENDING) {
+    if crate::css_wide(value).is_some() || value.starts_with(PENDING) {
         for n in &names {
             out(n, value.to_string());
         }
@@ -574,7 +625,7 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
     let mut set = |i: usize, v: &str| out(&names[i], v.to_string());
     match name {
         // one to four values: all; top-bottom, left-right; top, sides, bottom; each
-        "margin" | "padding" | "inset" | "border-width" | "border-style" | "border-color" => {
+        "margin" | "padding" | "inset" | "border-width" | "border-style" | "border-color" | "scroll-padding" | "scroll-margin" => {
             four(&t)?.iter().enumerate().for_each(|(i, v)| set(i, v));
         }
         // the corners from the top left, clockwise; after a `/` how far
@@ -602,6 +653,20 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                 None => {}
             }
         }
+        // one layer: a picture, a place (`/` a size) and a repeat, as in
+        // `background`; the mode and composite words are taken and left out
+        "mask" => {
+            let words = ["alpha", "luminance", "match-source", "add", "subtract", "intersect", "exclude"];
+            let kept: Vec<&str> = tokens(value, "").into_iter().filter(|w| !words.iter().any(|x| w.eq_ignore_ascii_case(x))).collect();
+            let [color, image, size, place, repeat, ..] = background(&kept.join(" "))?;
+            if color.as_deref() != Some("transparent") || tokens(value, ",").contains(&",") {
+                return None;
+            }
+            out(&names[0], image.unwrap_or_else(|| "none".to_string()));
+            out(&names[1], place.unwrap_or_else(|| "0 0".to_string()));
+            out(&names[2], size.unwrap_or_else(|| "auto".to_string()));
+            out(&names[3], repeat.unwrap_or_else(|| "repeat".to_string()));
+        }
         "background" => {
             for (n, v) in names.iter().zip(background(value)?) {
                 if let Some(v) = v {
@@ -610,7 +675,7 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             }
         }
         // one or two values: start, end
-        "margin-inline" | "padding-inline" | "margin-block" | "padding-block" | "inset-block" | "inset-inline" | "overflow" => {
+        "margin-inline" | "padding-inline" | "margin-block" | "padding-block" | "inset-block" | "inset-inline" | "overflow" | "scroll-padding-inline" | "scroll-margin-inline" | "scroll-padding-block" | "scroll-margin-block" | "overscroll-behavior" => {
             if t.len() > 2 {
                 return None;
             }
@@ -738,15 +803,37 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(2, "none");
         }
         // [style] [variant] [weight] [stretch] size[/line-height] family
+        // the parts of the longhands renderfi has; the other words
+        // (east asian forms, positions, alternates, emoji) are read and left out
+        "font-variant" => {
+            let (mut lig, mut caps, mut numeric) = (Vec::new(), "normal", Vec::new());
+            let one = t.len() == 1;
+            for w in &t {
+                match *w {
+                    "normal" => {}
+                    "none" if one => lig.push("none"),
+                    "common-ligatures" | "no-common-ligatures" | "discretionary-ligatures" | "no-discretionary-ligatures" | "historical-ligatures" | "no-historical-ligatures" | "contextual" | "no-contextual" => lig.push(w),
+                    "small-caps" | "all-small-caps" | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps" => caps = w,
+                    "lining-nums" | "oldstyle-nums" | "proportional-nums" | "tabular-nums" | "diagonal-fractions" | "stacked-fractions" | "ordinal" | "slashed-zero" => numeric.push(*w),
+                    "sub" | "super" | "full-width" | "proportional-width" | "ruby" | "jis78" | "jis83" | "jis90" | "jis04" | "simplified" | "traditional" | "historical-forms" | "text" | "emoji" | "unicode" => {}
+                    _ => return None,
+                }
+            }
+            let words = |v: &[&str]| if v.is_empty() { "normal".to_string() } else { v.join(" ") };
+            set(0, &words(&lig));
+            set(1, caps);
+            set(2, &words(&numeric));
+        }
         "font" => {
-            let (mut style, mut bold) = ("normal", "normal".to_string());
+            let (mut style, mut bold, mut caps, mut stretch) = ("normal", "normal".to_string(), "normal", "normal");
             let mut i = 0;
             // the words before the size, in any order
             while i < t.len() {
                 match t[i] {
-                    "normal" | "small-caps" => {}
+                    "normal" => {}
+                    "small-caps" => caps = t[i],
                     "italic" | "oblique" => style = t[i],
-                    "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed" | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => {}
+                    "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed" | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => stretch = t[i],
                     // a plain number is the weight only when a size follows:
                     // `font: 14 sans` and `font: 12/1.5 sans` start with the size
                     w if weight(w).is_some() && (w.parse::<f32>().is_err() || t.get(i + 1).is_some_and(|next| font_size_like(next))) => bold = weight(w)?,
@@ -771,6 +858,8 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             // (`normal` is the default of 1.25)
             set(3, if line == "normal" { "1.25" } else { line });
             set(4, &family);
+            set(5, caps);
+            set(6, stretch);
         }
         // name [/ type]
         "container" => {
@@ -812,7 +901,7 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                     "none" | "hidden" | "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset" if style.is_none() => style = Some(*tok),
                     "thin" | "medium" | "thick" if width.is_none() => width = Some(*tok),
                     w if width.is_none() && w.starts_with(|c: char| c.is_ascii_digit() || c == '.') => width = Some(w),
-                    w if width.is_none() && (w.starts_with("calc(") || w.starts_with("min(") || w.starts_with("max(") || w.starts_with("clamp(")) => width = Some(w),
+                    w if width.is_none() && is_math(w) => width = Some(w),
                     c if color.is_none() => color = Some(c),
                     _ => return None,
                 }
@@ -830,7 +919,7 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                     "blink" => {}
                     "solid" | "double" | "dotted" | "dashed" | "wavy" if style.is_none() => style = Some(*tok),
                     "auto" | "from-font" if thick.is_none() => thick = Some("auto"),
-                    w if thick.is_none() && (w.starts_with(|c: char| c.is_ascii_digit() || c == '.') || w.starts_with("calc(") || w.starts_with("min(") || w.starts_with("max(") || w.starts_with("clamp(")) => thick = Some(w),
+                    w if thick.is_none() && (w.starts_with(|c: char| c.is_ascii_digit() || c == '.') || is_math(w)) => thick = Some(w),
                     c if color.is_none() => color = Some(c),
                     _ => return None,
                 }
@@ -964,20 +1053,31 @@ mod tests {
 
     #[test]
     fn font_and_list() {
-        assert_eq!(ex("font", "12px Arial"), "font-style: normal; font-weight: normal; font-size: 12px; line-height: 1.25; font-family: Arial");
+        assert_eq!(ex("font", "12px Arial"), "font-style: normal; font-weight: normal; font-size: 12px; line-height: 1.25; font-family: Arial; font-variant-caps: normal; font-stretch: normal");
         assert_eq!(
             ex("font", "italic 600 1.2em/1.5 \"Helvetica Neue\", Arial, sans-serif"),
-            "font-style: italic; font-weight: 600; font-size: 1.2em; line-height: 1.5; font-family: \"Helvetica Neue\", Arial, sans-serif"
+            "font-style: italic; font-weight: 600; font-size: 1.2em; line-height: 1.5; font-family: \"Helvetica Neue\", Arial, sans-serif; font-variant-caps: normal; font-stretch: normal"
         );
-        assert_eq!(ex("font", "bold 14px / 20px mono"), "font-style: normal; font-weight: bold; font-size: 14px; line-height: 20px; font-family: mono");
+        assert_eq!(ex("font", "bold 14px / 20px mono"), "font-style: normal; font-weight: bold; font-size: 14px; line-height: 20px; font-family: mono; font-variant-caps: normal; font-stretch: normal");
         assert_eq!(ex("font", "12px"), "invalid");
         assert_eq!(ex("font", "caption"), "invalid");
         // a size without a unit (px): a number next to a slash, or before
         // the family, is the size, not the weight
-        assert_eq!(ex("font", "12/1.5 sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 1.5; font-family: sans-serif");
-        assert_eq!(ex("font", "12 / 30px sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 30px; font-family: sans-serif");
-        assert_eq!(ex("font", "14 mono"), "font-style: normal; font-weight: normal; font-size: 14; line-height: 1.25; font-family: mono");
-        assert_eq!(ex("font", "700 14/2 mono"), "font-style: normal; font-weight: 700; font-size: 14; line-height: 2; font-family: mono");
+        assert_eq!(ex("font", "12/1.5 sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 1.5; font-family: sans-serif; font-variant-caps: normal; font-stretch: normal");
+        assert_eq!(ex("font", "12 / 30px sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 30px; font-family: sans-serif; font-variant-caps: normal; font-stretch: normal");
+        assert_eq!(ex("font", "14 mono"), "font-style: normal; font-weight: normal; font-size: 14; line-height: 1.25; font-family: mono; font-variant-caps: normal; font-stretch: normal");
+        assert_eq!(ex("font", "700 14/2 mono"), "font-style: normal; font-weight: 700; font-size: 14; line-height: 2; font-family: mono; font-variant-caps: normal; font-stretch: normal");
+        assert_eq!(
+            ex("font", "small-caps condensed italic 16px sans"),
+            "font-style: italic; font-weight: normal; font-size: 16px; line-height: 1.25; font-family: sans; font-variant-caps: small-caps; font-stretch: condensed"
+        );
+        assert_eq!(ex("font-variant", "small-caps"), "font-variant-ligatures: normal; font-variant-caps: small-caps; font-variant-numeric: normal");
+        assert_eq!(ex("font-variant", "none"), "font-variant-ligatures: none; font-variant-caps: normal; font-variant-numeric: normal");
+        assert_eq!(ex("font-variant", "no-common-ligatures all-small-caps tabular-nums slashed-zero"), "font-variant-ligatures: no-common-ligatures; font-variant-caps: all-small-caps; font-variant-numeric: tabular-nums slashed-zero");
+        assert_eq!(ex("font-variant", "small-caps none"), "invalid");
+        assert_eq!(ex("font-variant", "wide"), "invalid");
+        assert_eq!(ex("font-width", "75%"), "font-stretch: 75%");
+        assert_eq!(ex("text-underline-offset", "from-font"), "text-underline-offset: auto");
         assert_eq!(ex("font-weight", "600"), "no");
         assert_eq!(ex("font-weight", "350"), "no");
         assert_eq!(ex("font-weight", "350.4"), "font-weight: 350");
@@ -1056,6 +1156,13 @@ mod tests {
         assert_eq!(resolve_pending("flex-basis", "\u{1}flex\u{1}2 10px"), Some("10px".to_string()));
         assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}2 10px"), Some("2".to_string()));
         assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}1 2 3 4"), None);
+        assert_eq!(ex("mask", "url(m.svg) center / contain no-repeat"), "mask-image: url(m.svg); mask-position: center; mask-size: contain; mask-repeat: no-repeat");
+        assert_eq!(ex("-webkit-mask", "linear-gradient(black, transparent) luminance"), "mask-image: linear-gradient(black, transparent); mask-position: 0 0; mask-size: auto; mask-repeat: repeat");
+        assert_eq!(ex("mask", "red"), "invalid");
+        assert_eq!(ex("-webkit-background-clip", "text"), "background-clip: text");
+        assert_eq!(ex("-webkit-user-select", "none"), "user-select: none");
+        assert_eq!(ex("display", "-webkit-box"), "display: block");
+        assert_eq!(ex("-webkit-box-orient", "vertical"), "");
         assert_eq!(ex("margin", "inherit"), "margin-top: inherit; margin-right: inherit; margin-bottom: inherit; margin-left: inherit");
     }
 

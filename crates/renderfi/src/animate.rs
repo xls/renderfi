@@ -10,7 +10,7 @@
 use rf_core::NodeId;
 use rf_core::deco::{BgLayer, Shadow, TextShadows};
 use rf_core::effects::{Blend, ClipPath, FilterList, MaskImage};
-use rf_core::style::{ComputedStyle, TransformList, TransformOrigin};
+use rf_core::style::{ComputedStyle, ObjectPlace, Single, TransformFn, TransformList, TransformOrigin};
 use rf_layout::{Dimension, Edges};
 use crate::custom::Typed;
 use rf_util::FastMap;
@@ -401,6 +401,9 @@ enum Val {
     E([f32; 4]),
     /// (in a box: a list is far larger than the other values)
     T(Box<TransformList>),
+    /// `translate`, `rotate` or `scale`: one function (`TransformFn::None`
+    /// for `none`).
+    S(Single, Box<TransformFn>),
     /// A `transform-origin` or `perspective-origin`: x and y in px, x and y
     /// in percent, then z in px. `None` for a node without a transform: its
     /// origin is not known (the computed style keeps an origin only next
@@ -418,6 +421,8 @@ enum Val {
     Corner([f32; 2]),
     /// A `font-weight`, 1 to 1000.
     Weight(f32),
+    /// A `font-stretch` as a percentage (100 is normal).
+    Stretch(f32),
     TextShadows(Vec<rf_core::deco::TextShadow>),
     /// A `mask-image` (`None`: no mask).
     Mask(Option<MaskImage>),
@@ -451,6 +456,7 @@ impl Val {
         };
         match self {
             Val::F(v) | Val::Weight(v) => n(*v),
+            Val::Stretch(v) => format!("{}%", n(*v)),
             Val::C(c) => format!("#{:06x}{}", c & 0xFF_FFFF, if c >> 24 == 0xFF { String::new() } else { format!("{:02x}", c >> 24) }),
             Val::D(v) => d(v),
             Val::E(e) => e.iter().map(|v| format!("{}px", n(*v))).collect::<Vec<_>>().join(" "),
@@ -498,6 +504,7 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
         (Val::Layers(x), Val::Layers(y)) => Val::Layers(rf_core::deco::mix_layers(x, y, t)),
         (Val::Corner(x), Val::Corner(y)) => Val::Corner([l(x[0], y[0]), l(x[1], y[1])]),
         (Val::Weight(x), Val::Weight(y)) => Val::Weight(l(*x, *y)),
+        (Val::Stretch(x), Val::Stretch(y)) => Val::Stretch(l(*x, *y)),
         (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(TextShadows::mix_lists(x, y, t)),
         (Val::Mask(Some(x)), Val::Mask(Some(y))) => rf_core::deco::mix_image(x, y, t).map_or_else(|| flip(a, b, t), |m| Val::Mask(Some(m))),
         (Val::Mask(_), Val::Mask(_)) | (Val::Blend(_), Val::Blend(_)) => flip(a, b, t),
@@ -532,6 +539,12 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
         (Val::O(Some(x)), Val::O(Some(y))) => Val::O(Some([0, 1, 2, 3, 4].map(|i| l(x[i], y[i])))),
         // lists with different functions switch at the end too
         (Val::T(x), Val::T(y)) => x.mix(y, t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, |l| Val::T(Box::new(l))),
+        // each by itself, as a list of one function (turns around two
+        // axes blend through their matrices)
+        (Val::S(k, x), Val::S(_, y)) => {
+            let one = |f: &TransformFn| TransformList([*f, TransformFn::None, TransformFn::None, TransformFn::None, TransformFn::None, TransformFn::None]);
+            one(x).mix(&one(y), t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, |l| Val::S(*k, Box::new(l.0[0])))
+        }
         // filter lists blend function by function; lists that do not match switch
         (Val::Filter(x), Val::Filter(y)) => x.mix(y, t).map_or_else(|| if t < 1.0 { a.clone() } else { b.clone() }, Val::Filter),
         // shapes of the same kind blend; others switch
@@ -652,6 +665,26 @@ macro_rules! side_width {
     };
 }
 
+/// The field of `translate`, `rotate` or `scale`.
+const fn single(which: Single) -> Field {
+    let get: fn(&ComputedStyle) -> Val = match which {
+        Single::Translate => |s| Val::S(Single::Translate, Box::new(s.paint.single_transform(Single::Translate))),
+        Single::Rotate => |s| Val::S(Single::Rotate, Box::new(s.paint.single_transform(Single::Rotate))),
+        Single::Scale => |s| Val::S(Single::Scale, Box::new(s.paint.single_transform(Single::Scale))),
+    };
+    let set: fn(&mut ComputedStyle, Val) = |s, v| {
+        if let Val::S(k, f) = v {
+            s.paint.set_single_transform(k, *f)
+        }
+    };
+    let name = match which {
+        Single::Translate => "translate",
+        Single::Rotate => "rotate",
+        Single::Scale => "scale",
+    };
+    Field { name, get, set }
+}
+
 /// Every animatable property and where it lives in the computed style.
 static FIELDS: &[Field] = &[
     field!("background-color", C, paint.background),
@@ -661,7 +694,10 @@ static FIELDS: &[Field] = &[
     field!("opacity", F, paint.opacity),
     field!("border-radius", F, paint.border_radius),
     Field { name: "transform", get: |s| Val::T(Box::new(s.paint.transform_list())), set: |s, v| if let Val::T(x) = v { s.paint.set_transform_list(*x) } },
-    // after `transform`: an origin is kept only next to a transform
+    single(Single::Translate),
+    single(Single::Rotate),
+    single(Single::Scale),
+    // after the transforms: an origin is kept only next to a transform
     Field {
         name: "transform-origin",
         get: |s| s.paint.transform.as_ref().map_or(Val::O(None), |t| origin_val(&t.origin)),
@@ -739,6 +775,19 @@ static FIELDS: &[Field] = &[
             {
                 let e = s.paint.effects_mut();
                 (e.mask_place.x, e.mask_place.y) = (x, y);
+            }
+        },
+    },
+    Field {
+        name: "object-position",
+        get: |s| Val::MaskPos(s.paint.object.as_ref().map_or(ObjectPlace::DEFAULT.position, |o| o.position)),
+        set: |s, v| {
+            if let Val::MaskPos(position) = v {
+                let o = s.paint.object.get_or_insert_with(|| Box::new(ObjectPlace::DEFAULT));
+                o.position = position;
+                if **o == ObjectPlace::DEFAULT {
+                    s.paint.object = None;
+                }
             }
         },
     },
@@ -822,6 +871,28 @@ static FIELDS: &[Field] = &[
     },
     Field { name: "text-shadow", get: |s| Val::TextShadows(s.text.shadows.list()), set: |s, v| if let Val::TextShadows(x) = v { s.text.shadows = TextShadows::from_list(&x) } },
     Field { name: "font-variation-settings", get: |s| Val::Tags(s.text.variations()), set: |s, v| if let Val::Tags(x) = v { s.text.set_variations(x) } },
+    Field { name: "font-stretch", get: |s| Val::Stretch(s.text.rare().stretch()), set: |s, v| if let Val::Stretch(x) = v { s.text.set_stretch(x) } },
+    // (px for the node's font size: a percentage is resolved; auto is 0)
+    Field { name: "text-decoration-thickness", get: |s| Val::F(s.text.rare().thickness(s.text.font_size).unwrap_or(0.0)), set: |s, v| if let Val::F(x) = v { s.text.set_thickness(x) } },
+    Field {
+        name: "text-underline-offset",
+        // (auto moves like 0: the offset of the font is not known here)
+        get: |s| Val::F(s.text.rare().underline_offset(s.text.font_size).unwrap_or(0.0)),
+        set: |s, v| if let Val::F(x) = v { s.text.set_underline_offset(Some(x)) },
+    },
+    Field {
+        name: "tab-size",
+        get: |s| {
+            let r = s.text.rare();
+            Val::F(if r.more & rf_core::style::TextRare::TAB != 0 { r.tab_size } else { 8.0 })
+        },
+        set: |s, v| {
+            if let Val::F(x) = v {
+                let px = s.text.rare().more & rf_core::style::TextRare::TAB_PX != 0;
+                s.text.set_tab_size(x, px)
+            }
+        },
+    },
     Field { name: "font-weight", get: |s| Val::Weight(s.text.weight as f32), set: |s, v| if let Val::Weight(x) = v { s.text.weight = x.round().clamp(1.0, 1000.0) as u16 } },
     field!("font-size", F, text.font_size),
     field!("flex-grow", F, layout.flex_grow),
@@ -887,6 +958,9 @@ fn is_layout(field: usize) -> bool {
             | "opacity"
             | "border-radius"
             | "transform"
+            | "translate"
+            | "rotate"
+            | "scale"
             | "transform-origin"
             | "perspective"
             | "perspective-origin"
@@ -895,6 +969,7 @@ fn is_layout(field: usize) -> bool {
             | "clip-path"
             | "mask-image"
             | "mask-position"
+            | "object-position"
             | "mask-size"
             | "mix-blend-mode"
             | "box-shadow"
@@ -916,7 +991,7 @@ fn is_layout(field: usize) -> bool {
 
 /// The field moves the node's transform: its functions or its origin.
 fn is_transform(field: usize) -> bool {
-    matches!(FIELDS[field].name, "transform" | "transform-origin")
+    matches!(FIELDS[field].name, "transform" | "translate" | "rotate" | "scale" | "transform-origin")
 }
 
 fn is_origin(field: usize) -> bool {
@@ -1138,7 +1213,8 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
             Some(p) => Val::F(p.trim().parse::<f32>().ok()? / 100.0),
             None => Val::F(px(t)?),
         },
-        Val::C(_) => Val::C(rf_core::value::parse_color(t)?),
+        // (`light-dark()` in a keyframe: the node's side, `env.dark`)
+        Val::C(_) => Val::C(rf_core::color::with_context(rf_core::color::ColorContext { dark: env.dark, ..Default::default() }, || rf_core::value::parse_color(t)).0?),
         Val::D(_) => Val::D(rf_core::Length::parse(t)?.resolve(env)),
         Val::E(_) => Val::E(match rf_core::value::parse_edges(t) {
             Some(e) => e,
@@ -1154,6 +1230,7 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
             }
         }),
         Val::T(_) => Val::T(Box::new(TransformList::parse(t).ok()?)),
+        Val::S(k, _) => Val::S(*k, Box::new(k.parse(t).ok()?)),
         Val::O(_) => origin_val(&TransformOrigin::parse(t).ok()?),
         Val::Filter(_) => Val::Filter(FilterList::parse(t).ok()?),
         Val::Clip(_) => Val::Clip(ClipPath::parse(t).ok()?),
@@ -1168,6 +1245,7 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
                 _ => return None,
             },
         }),
+        Val::Stretch(_) => Val::Stretch(rf_util::text::font_stretch(t)?),
         Val::Weight(_) => Val::Weight(match t {
             "normal" => 400.0,
             "bold" => 700.0,
@@ -1434,8 +1512,15 @@ impl Animator {
         // (a target style is read when a transition starts: it holds its shared values)
         let new_target = new_target.clone();
         rf_core::style::TextStyle::pin(new_target.text.handles());
+        let slides_to_auto = self.tracks.get(&node).is_some_and(|ts| ts.iter().any(|t| !t.pending && is_size(t.field) && t.end == Val::D(Dimension::Auto)));
+        let new_end = slides_to_auto && !self.pending.contains(&node) && self.targets.get(&node).is_some_and(|old| *old != new_target);
         if let Some(old) = self.targets.insert(node, new_target) {
             rf_core::style::TextStyle::unpin(old.text.handles());
+        }
+        // a size that slides to `auto` is measured with the end style:
+        // another end style (a new padding) measures it again
+        if new_end {
+            self.pending.push(node);
         }
 
         let mut running = Running::default();
@@ -1706,7 +1791,13 @@ impl Animator {
             }
             tracks.retain(|t| {
                 let (v, done) = t.value(now);
-                out.push((t.name.clone(), v));
+                // once over, the value is the cascade's, as written there (a
+                // mixed value is spelled another way: `#204060ff`)
+                match (done, &t.end) {
+                    (false, _) => out.push((t.name.clone(), v)),
+                    (true, Some(end)) => out.push((t.name.clone(), end.clone())),
+                    (true, None) => {}
+                }
                 running |= !done;
                 !done
             });

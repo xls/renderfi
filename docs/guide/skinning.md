@@ -89,6 +89,10 @@ pub fn built_in_skins(h: &mut Harness) {
 
 **Dark and light.** A skin sets its variables for the dark side on `:root, .dark` and for the light side on `.light`. The class also works on any other node: the nodes below it get that side, so one window can show both.
 
+The CSS property `color-scheme` does not choose the side of a skin: it picks the side of `light-dark()` (see [light-dark() and color-scheme](css.md#light-dark-and-color-scheme)). To keep the skin and your own colors in step, set the class with `skin::set_scheme` and write your colors with `light-dark()` under a `color-scheme` that follows the app (the default).
+
+**The accent color.** The filled parts of the checkbox, toggle, radio, slider and progress use `-rf-accent(var(--accent))`: the node's `accent-color` (inherited), or the skin's `--accent` while it is `auto`. In a skin of your own, write the filled parts the same way, so `accent-color` works with it (see [accent-color and appearance](css.md#accent-color-and-appearance)).
+
 **Fonts.** `Harbor`, `Mono` and `Slate` name font families with fallbacks. `Harbor` names the system font of macOS (the file `SFNS.ttf` names it `.SF NS` or `System Font`), then `"SF Pro Text"`, `"Helvetica Neue"`; `Slate` names `"Segoe UI Variable"`, `"Segoe UI"`. The names apply when the app calls `ui.enable_system_fonts()` and the system has one of them. Without that, the built-in fonts are used and the app looks the same on every machine.
 
 ## What a skin can change
@@ -457,5 +461,5 @@ When a look needs another structure of the whole widget, write the widget as a [
 - Harbor's `.sidebar` class is a half-transparent color, not glass. A skin of your own can use `backdrop-filter: blur(...)` there.
 - The "open" state is the class `.open`, not a pseudo-class.
 - A part template is made when the part is made. Parts that exist do not get a template that is defined later.
-- A few parts that the widgets make without the shared helpers have no `::part()` name yet (rows of the property grid made for groups, the `dialog-backdrop`). Their type names and classes work.
+- A few parts that the widgets make without the shared helpers have no `::part()` name yet (rows of the property grid made for groups). The backdrop of a modal dialog is styled with `dialog::backdrop`. Their type names and classes work.
 - The width of the code editor's minimap is fixed.

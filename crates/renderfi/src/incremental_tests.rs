@@ -117,8 +117,8 @@ const PROPS: &[(&str, &[&str])] = &[
     ("container-type", &["normal", "inline-size", "size"]),
     ("contain", &["none", "size", "inline-size", "layout", "paint", "strict", "content", "layout paint"]),
     ("pointer-events", &["auto", "none"]),
-    ("width", &["auto", "30", "120", "50%", "8em", "20vw", "min(50%, 12em)", "min-content", "max-content", "fit-content"]),
-    ("height", &["auto", "20", "75", "3rem", "clamp(20px, 10vh, 5em)", "max-content"]),
+    ("width", &["auto", "30", "120", "50%", "8em", "20vw", "min(50%, 12em)", "min-content", "max-content", "fit-content", "round(40%, 9px)", "10dvw", "calc(sin(30deg) * 80px)", "3lh"]),
+    ("height", &["auto", "20", "75", "3rem", "clamp(20px, 10vh, 5em)", "max-content", "mod(77px, 25px)", "2rlh", "calc(env(safe-area-inset-top) + 9px)"]),
     ("align-items", &["stretch", "baseline", "center", "flex-start"]),
     ("align-self", &["auto", "baseline", "flex-end"]),
     ("flex-wrap", &["nowrap", "wrap", "wrap-reverse"]),
@@ -155,7 +155,9 @@ const PROPS: &[(&str, &[&str])] = &[
     ("bottom", &["auto", "3"]),
     ("display", &["flex", "block", "none", "grid", "contents"]),
     ("overflow", &["visible", "hidden", "scroll", "auto", "clip"]),
-    ("color", &["#ff0000", "#00ff00", "#8080ff"]),
+    ("color", &["#ff0000", "#00ff00", "#8080ff", "light-dark(#ff0000, #0000ff)", "rgb(from currentcolor r g b / 50%)", "lab(50 20 20)"]),
+    ("color-scheme", &["normal", "light", "dark", "light dark"]),
+    ("accent-color", &["auto", "#ff0000"]),
     ("background-color", &["#202020", "#404060"]),
     ("font-size", &["11", "16", "1.5em", "90%", "1.1rem"]),
     ("font-family", &["sans", "mono", "\"Noto Serif\", serif", "monospace", "no-such-font, sans-serif"]),
@@ -164,7 +166,7 @@ const PROPS: &[(&str, &[&str])] = &[
     ("letter-spacing", &["0", "1.5", "-0.5"]),
     ("white-space", &["normal", "nowrap", "pre-wrap", "break-spaces"]),
     ("text-decoration", &["none", "underline", "line-through overline double", "underline wavy red 3px"]),
-    ("text-decoration-color", &["currentcolor", "#3366ff"]),
+    ("text-decoration-color", &["currentcolor", "#3366ff", "light-dark(#3366ff, #ff6633)"]),
     ("text-overflow", &["clip", "ellipsis"]),
     ("text-transform", &["none", "uppercase", "capitalize", "lowercase"]),
     ("word-break", &["normal", "break-all", "keep-all"]),
@@ -172,6 +174,11 @@ const PROPS: &[(&str, &[&str])] = &[
     ("text-indent", &["0", "15px", "20%", "1em"]),
     ("vertical-align", &["baseline", "middle", "sub", "super", "text-top", "text-bottom", "4px", "-20%"]),
     ("font-variant-numeric", &["normal", "tabular-nums"]),
+    ("text-underline-offset", &["auto", "3px", "20%"]),
+    ("tab-size", &["8", "3", "25px"]),
+    ("font-variant-caps", &["normal", "small-caps", "all-small-caps"]),
+    ("font-kerning", &["auto", "none"]),
+    ("font-stretch", &["normal", "condensed"]),
     ("text-align", &["start", "center", "end"]),
     ("opacity", &["1", "0.5"]),
     ("vertical-align", &["baseline", "middle", "top"]),
@@ -282,6 +289,11 @@ pub(crate) enum Op {
     Size(f32, f32),
     Pointer(f32, f32),
     Leave,
+    /// The app's color scheme: dark or light (`light-dark()` reads it).
+    Scheme(bool),
+    /// New `env()` values: every safe area inset, and the title bar area
+    /// (`Some`: its height).
+    Env(f32, Option<f32>),
 }
 
 /// A random change for the tree of `ui`. [`apply`] gives the id of a new
@@ -325,6 +337,7 @@ pub(crate) fn random_op(r: &mut Rng, ui: &Ui, size: (f32, f32)) -> Option<Op> {
         13 => Op::Size(*r.pick(&[300.0, 480.0, 520.0, 800.0]), *r.pick(&[200.0, 600.0])),
         // the pointer: hover styles
         14 => Op::Pointer(r.below(size.0 as usize) as f32, r.below(size.1 as usize) as f32),
+        15 if r.below(3) == 0 => Op::Scheme(r.below(2) == 0),
         _ => Op::Leave,
     })
 }
@@ -384,6 +397,8 @@ pub(crate) fn apply(op: &Op, ui: &mut Ui, size: &mut (f32, f32), mut ids: Option
         Op::Size(w, h) => *size = (*w, *h),
         Op::Pointer(x, y) => drop(ui.input(Input::PointerMove { x: *x, y: *y })),
         Op::Leave => drop(ui.input(Input::PointerLeave)),
+        Op::Scheme(dark) => ui.set_preferred_color_scheme(Some(if *dark { crate::ColorScheme::Dark } else { crate::ColorScheme::Light })),
+        Op::Env(inset, bar) => ui.set_css_env(CssEnv { safe_area: [*inset; 4], titlebar_area: bar.map(|h| [10.0, 0.0, 200.0, h]) }),
     }
     None
 }
@@ -762,7 +777,7 @@ fn selector_sheet(r: &mut Rng) -> String {
         3 => format!("{}:hover", c(r)),
         4 => format!("{}:focus", c(r)),
         5 => format!("{}{}", r.pick(&["box", "text", "tagged"]), c(r)),
-        6 => format!("{}{}", c(r), r.pick(&[":checked", ":disabled", ":first-child", ":last-child", ":only-child", ":empty", ":first-of-type", ":focus-within"])),
+        6 => format!("{}{}", c(r), r.pick(&[":checked", ":disabled", ":first-child", ":last-child", ":only-child", ":empty", ":first-of-type", ":focus-within", ":indeterminate", ":modal", ":popover-open", ":read-write", ":optional"])),
         7 => format!("{}:not({})", c(r), c(r)),
         8 => format!(":is({}, #{})", c(r), r.pick(SEL_IDS)),
         // :has() below, among the children, and after the node
@@ -866,7 +881,7 @@ fn selector_change(r: &mut Rng, uis: &mut [&mut Ui], size: (f32, f32)) {
             all(&|ui| drop(ui.set(n, "kind", kind)));
         }
         10 => {
-            let (prop, on) = (*r.pick(&["checked", "disabled"]), r.one_in(2));
+            let (prop, on) = (*r.pick(&["checked", "disabled", "indeterminate", "modal", "readonly", "top-layer"]), r.one_in(2));
             all(&|ui| drop(ui.set(n, prop, on)));
         }
         11 | 12 => {
@@ -911,6 +926,48 @@ fn selector_changes_match_a_full_restyle() {
     }
     // (the incremental updates did match selectors, but not everywhere)
     assert!(matched > 2000 && matched < styled, "matched {matched}, styled {styled}");
+}
+
+/// The top layer keeps the order its nodes joined it through a full
+/// update (`invalidate`), and nodes that join it in one update are in
+/// tree order, however the update styles them. (Found by the random
+/// selector test once `top-layer` was in it.)
+#[test]
+fn the_top_layer_order_holds_through_a_full_update() {
+    let build = || {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.add(None, "box", "flex-direction: column").unwrap();
+        ui.set_root(root).unwrap();
+        let first = ui.add(Some(root), "box", "").unwrap();
+        let deep = ui.add(Some(first), "box", "width: 100px; height: 100px; left: 0; top: 0").unwrap();
+        let next = ui.add(Some(root), "box", "width: 100px; height: 100px; left: 0; top: 0").unwrap();
+        ui.update(400.0, 300.0);
+        (ui, deep, next)
+    };
+    // `next` joins first, `deep` later: `deep` is on top, also after a full update
+    let (mut ui, deep, next) = build();
+    ui.set(next, "top-layer", true).unwrap();
+    ui.update(400.0, 300.0);
+    ui.set(deep, "top-layer", true).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.hit_test(50.0, 50.0), Some(deep));
+    ui.frame.invalidate();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.hit_test(50.0, 50.0), Some(deep), "the order of joining holds");
+    // both join in one update: `next` comes later in tree order and is on
+    // top, whether only the changes are styled or everything
+    let (mut inc, deep, next) = build();
+    let (mut full, ..) = build();
+    for ui in [&mut inc, &mut full] {
+        ui.set(next, "top-layer", true).unwrap();
+        ui.set(deep, "top-layer", true).unwrap();
+    }
+    inc.update(400.0, 300.0);
+    full.frame.invalidate();
+    full.update(400.0, 300.0);
+    assert_eq!(inc.hit_test(50.0, 50.0), Some(next));
+    assert_eq!(full.hit_test(50.0, 50.0), Some(next));
+    assert_same(&mut inc, &mut full, "joined together");
 }
 
 /// A change in one row of a big list costs that row, not the list.

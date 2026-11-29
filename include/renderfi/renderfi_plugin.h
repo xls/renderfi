@@ -180,6 +180,7 @@ typedef struct RfPluginApi {
     PFN_rfGetMode rfGetMode;
     PFN_rfSetMode rfSetMode;
     PFN_rfSetPreferredColorScheme rfSetPreferredColorScheme;
+    PFN_rfSetCssEnv rfSetCssEnv;
     PFN_rfSetSubpixelOrder rfSetSubpixelOrder;
     PFN_rfSetTextContrast rfSetTextContrast;
     PFN_rfSetClipboardKeys rfSetClipboardKeys;
@@ -558,6 +559,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfGetMode = (PFN_rfGetMode)pContext->getProcAddress("rfGetMode", 9);
     rf_plugin_api.rfSetMode = (PFN_rfSetMode)pContext->getProcAddress("rfSetMode", 9);
     rf_plugin_api.rfSetPreferredColorScheme = (PFN_rfSetPreferredColorScheme)pContext->getProcAddress("rfSetPreferredColorScheme", 25);
+    rf_plugin_api.rfSetCssEnv = (PFN_rfSetCssEnv)pContext->getProcAddress("rfSetCssEnv", 11);
     rf_plugin_api.rfSetSubpixelOrder = (PFN_rfSetSubpixelOrder)pContext->getProcAddress("rfSetSubpixelOrder", 18);
     rf_plugin_api.rfSetTextContrast = (PFN_rfSetTextContrast)pContext->getProcAddress("rfSetTextContrast", 17);
     rf_plugin_api.rfSetClipboardKeys = (PFN_rfSetClipboardKeys)pContext->getProcAddress("rfSetClipboardKeys", 18);
@@ -928,6 +930,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfGetMode rf_plugin_api.rfGetMode
 #define rfSetMode rf_plugin_api.rfSetMode
 #define rfSetPreferredColorScheme rf_plugin_api.rfSetPreferredColorScheme
+#define rfSetCssEnv rf_plugin_api.rfSetCssEnv
 #define rfSetSubpixelOrder rf_plugin_api.rfSetSubpixelOrder
 #define rfSetTextContrast rf_plugin_api.rfSetTextContrast
 #define rfSetClipboardKeys rf_plugin_api.rfSetClipboardKeys

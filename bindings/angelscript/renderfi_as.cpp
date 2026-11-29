@@ -599,6 +599,34 @@ struct M_RfScrollToInfo {
     m.behavior = c.behavior;
 }
 
+// What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports.
+struct M_RfCssEnvInfo {
+    float safeAreaInsetTop{};
+    float safeAreaInsetRight{};
+    float safeAreaInsetBottom{};
+    float safeAreaInsetLeft{};
+    bool hasTitlebarArea{};
+    M_RfRect titlebarArea;
+};
+[[maybe_unused]] inline void toC(const M_RfCssEnvInfo& m, RfCssEnvInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO;
+    c.pNext = nullptr;
+    c.safeAreaInsetTop = (float)(m.safeAreaInsetTop);
+    c.safeAreaInsetRight = (float)(m.safeAreaInsetRight);
+    c.safeAreaInsetBottom = (float)(m.safeAreaInsetBottom);
+    c.safeAreaInsetLeft = (float)(m.safeAreaInsetLeft);
+    c.hasTitlebarArea = (RfBool32)((m.hasTitlebarArea) ? 1 : 0);
+    toC(m.titlebarArea, c.titlebarArea, s);
+}
+[[maybe_unused]] inline void fromC(const RfCssEnvInfo& c, M_RfCssEnvInfo& m) {
+    m.safeAreaInsetTop = (float)(c.safeAreaInsetTop);
+    m.safeAreaInsetRight = (float)(c.safeAreaInsetRight);
+    m.safeAreaInsetBottom = (float)(c.safeAreaInsetBottom);
+    m.safeAreaInsetLeft = (float)(c.safeAreaInsetLeft);
+    m.hasTitlebarArea = (c.hasTitlebarArea) != 0;
+    fromC(c.titlebarArea, m.titlebarArea);
+}
+
 // How rfScrollToIndex shows a row of a virtual repeat.
 struct M_RfScrollToIndexInfo {
     RfScrollAlign align{};
@@ -5875,6 +5903,15 @@ void g_rfSetPreferredColorScheme(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetPreferredColorScheme", r); return; }
 }
 
+void g_rfSetCssEnv(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfCssEnvInfo c0{};
+    toC(*static_cast<const M_RfCssEnvInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfSetCssEnv(self, &c0);
+    if (r < 0) { fail("rfSetCssEnv", r); return; }
+}
+
 void g_rfSetSubpixelOrder(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfSubpixelOrder v0 = (RfSubpixelOrder)(int32_t)gen->GetArgDWord(0);
@@ -8389,6 +8426,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_WATCH_INFO", 78},
         {"StructureType", "RF_STRUCTURE_TYPE_SIGNAL_CHANGE", 79},
         {"StructureType", "RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO", 80},
+        {"StructureType", "RF_STRUCTURE_TYPE_CSS_ENV_INFO", 81},
         {"StructureType", "RF_STRUCTURE_TYPE_NAVIGATE_INFO", 81},
         {"StructureType", "RF_STRUCTURE_TYPE_ROUTE_INFO", 82},
         {"StructureType", "RF_STRUCTURE_TYPE_OBSERVER_INFO", 83},
@@ -8532,6 +8570,16 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"LengthUnit", "RF_LENGTH_UNIT_MIN_CONTENT", 13},
         {"LengthUnit", "RF_LENGTH_UNIT_MAX_CONTENT", 14},
         {"LengthUnit", "RF_LENGTH_UNIT_FIT_CONTENT", 15},
+        {"LengthUnit", "RF_LENGTH_UNIT_CQW", 16},
+        {"LengthUnit", "RF_LENGTH_UNIT_CQH", 17},
+        {"LengthUnit", "RF_LENGTH_UNIT_CQI", 18},
+        {"LengthUnit", "RF_LENGTH_UNIT_CQB", 19},
+        {"LengthUnit", "RF_LENGTH_UNIT_CQMIN", 20},
+        {"LengthUnit", "RF_LENGTH_UNIT_CQMAX", 21},
+        {"LengthUnit", "RF_LENGTH_UNIT_LH", 22},
+        {"LengthUnit", "RF_LENGTH_UNIT_RLH", 23},
+        {"LengthUnit", "RF_LENGTH_UNIT_CAP", 24},
+        {"LengthUnit", "RF_LENGTH_UNIT_IC", 25},
         {"SubpixelOrder", "RF_SUBPIXEL_ORDER_UNKNOWN", 0},
         {"SubpixelOrder", "RF_SUBPIXEL_ORDER_NONE", 1},
         {"SubpixelOrder", "RF_SUBPIXEL_ORDER_RGB", 2},
@@ -9163,6 +9211,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Size", (int)sizeof(M_RfSize), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfSize>()},
         {"InputEvent", (int)sizeof(M_RfInputEvent), asOBJ_VALUE | asGetTypeTraits<M_RfInputEvent>()},
         {"ScrollToInfo", (int)sizeof(M_RfScrollToInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScrollToInfo>()},
+        {"CssEnvInfo", (int)sizeof(M_RfCssEnvInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCssEnvInfo>()},
         {"ScrollToIndexInfo", (int)sizeof(M_RfScrollToIndexInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScrollToIndexInfo>()},
         {"VirtualRange", (int)sizeof(M_RfVirtualRange), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfVirtualRange>()},
         {"Action", (int)sizeof(M_RfAction), asOBJ_VALUE | asGetTypeTraits<M_RfAction>()},
@@ -9327,6 +9376,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InputEvent", asBEHAVE_CONSTRUCT, "void f(const InputEvent &in other)", valueCopy<M_RfInputEvent>},
         {"InputEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfInputEvent>},
         {"ScrollToInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScrollToInfo>},
+        {"CssEnvInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCssEnvInfo>},
         {"ScrollToIndexInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScrollToIndexInfo>},
         {"VirtualRange", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfVirtualRange>},
         {"Action", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfAction>},
@@ -9657,6 +9707,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScrollToInfo", "bool setX", asOFFSET(M_RfScrollToInfo, setX)},
         {"ScrollToInfo", "bool setY", asOFFSET(M_RfScrollToInfo, setY)},
         {"ScrollToInfo", "ScrollBehavior behavior", asOFFSET(M_RfScrollToInfo, behavior)},
+        {"CssEnvInfo", "float safeAreaInsetTop", asOFFSET(M_RfCssEnvInfo, safeAreaInsetTop)},
+        {"CssEnvInfo", "float safeAreaInsetRight", asOFFSET(M_RfCssEnvInfo, safeAreaInsetRight)},
+        {"CssEnvInfo", "float safeAreaInsetBottom", asOFFSET(M_RfCssEnvInfo, safeAreaInsetBottom)},
+        {"CssEnvInfo", "float safeAreaInsetLeft", asOFFSET(M_RfCssEnvInfo, safeAreaInsetLeft)},
+        {"CssEnvInfo", "bool hasTitlebarArea", asOFFSET(M_RfCssEnvInfo, hasTitlebarArea)},
+        {"CssEnvInfo", "Rect titlebarArea", asOFFSET(M_RfCssEnvInfo, titlebarArea)},
         {"ScrollToIndexInfo", "ScrollAlign align", asOFFSET(M_RfScrollToIndexInfo, align)},
         {"ScrollToIndexInfo", "ScrollBehavior behavior", asOFFSET(M_RfScrollToIndexInfo, behavior)},
         {"ScrollToIndexInfo", "bool focus", asOFFSET(M_RfScrollToIndexInfo, focus)},
@@ -10575,6 +10631,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"UiTools", nullptr, "Mode getMode()", g_rfGetMode, 0},
         {"UiTools", nullptr, "void setMode(Mode mode)", g_rfSetMode, 0},
         {"UiStyles", nullptr, "void setPreferredColorScheme(PreferredColorScheme scheme)", g_rfSetPreferredColorScheme, 0},
+        {"UiStyles", nullptr, "void setCssEnv(const CssEnvInfo &in info)", g_rfSetCssEnv, 0},
         {"UiStyles", nullptr, "void setSubpixelOrder(SubpixelOrder order)", g_rfSetSubpixelOrder, 0},
         {"UiStyles", nullptr, "void setTextContrast(float contrast)", g_rfSetTextContrast, 0},
         {"Context", nullptr, "void setClipboardKeys(bool enabled)", g_rfSetClipboardKeys, 0},
@@ -10872,6 +10929,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfScrollToInfo & value, 
     M_RfScrollToInfo* m = new M_RfScrollToInfo();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfScrollToInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfCssEnvInfo & value, Holder& holder) {
+    M_RfCssEnvInfo* m = new M_RfCssEnvInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfCssEnvInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -11768,6 +11832,9 @@ const DocEntry kDocs[] = {
     {"ContextCreateInfo::apiVersion", "RF_MAKE_API_VERSION of the API the caller was written against."},
     {"ContextCreateInfo::loadDefaultFonts", "Load the bundled Noto Sans fonts."},
     {"ContextCreateInfo::workerThreads", "Render worker threads: 0 = one per CPU core, 1 = render on the calling thread."},
+    {"CssEnvInfo", "What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports."},
+    {"CssEnvInfo::hasTitlebarArea", "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."},
+    {"CssEnvInfo::safeAreaInsetTop", "env(safe-area-inset-top) in logical pixels."},
     {"Cull", "Which side of triangles is not drawn."},
     {"DestroyedNode", "A node that was destroyed, with the user data it had."},
     {"DestroyedNode::node", "Its handle (already invalid)."},
@@ -12487,16 +12554,26 @@ const DocEntry kDocs[] = {
     {"RF_KEY_INSERT", "Insert. Ctrl+Insert copies and Shift+Insert pastes in text fields (Windows, Linux)."},
     {"RF_LENGTH_UNIT_AUTO", "Automatic (number ignored)."},
     {"RF_LENGTH_UNIT_CALC", "calc(): number[0] percent plus number[1] px."},
+    {"RF_LENGTH_UNIT_CAP", "The height of a capital letter (taken as 0.7 em)."},
     {"RF_LENGTH_UNIT_CH", "The width of a '0' (taken as half an em)."},
+    {"RF_LENGTH_UNIT_CQB", "Percent of the nearest container's block size (its height)."},
+    {"RF_LENGTH_UNIT_CQH", "Percent of the nearest container's height."},
+    {"RF_LENGTH_UNIT_CQI", "Percent of the nearest container's inline size (its width)."},
+    {"RF_LENGTH_UNIT_CQMAX", "Percent of the larger side of the nearest container."},
+    {"RF_LENGTH_UNIT_CQMIN", "Percent of the smaller side of the nearest container."},
+    {"RF_LENGTH_UNIT_CQW", "Percent of the nearest container's width."},
     {"RF_LENGTH_UNIT_EM", "Times the node's font size."},
     {"RF_LENGTH_UNIT_EX", "The height of an 'x' (taken as half an em)."},
     {"RF_LENGTH_UNIT_EXPR", "A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value."},
     {"RF_LENGTH_UNIT_FIT_CONTENT", "fit-content: the content's size, within the space offered (number ignored)."},
+    {"RF_LENGTH_UNIT_IC", "The width of a CJK ideograph (taken as one em)."},
+    {"RF_LENGTH_UNIT_LH", "Times the node's line height."},
     {"RF_LENGTH_UNIT_MAX_CONTENT", "max-content: the size of the content without wrapping (number ignored)."},
     {"RF_LENGTH_UNIT_MIN_CONTENT", "min-content: the smallest size the content can take (number ignored)."},
     {"RF_LENGTH_UNIT_PERCENT", "Percent of the containing block (50 = 50%)."},
     {"RF_LENGTH_UNIT_PX", "Logical pixels."},
     {"RF_LENGTH_UNIT_REM", "Times the root node's font size."},
+    {"RF_LENGTH_UNIT_RLH", "Times the root node's line height."},
     {"RF_LENGTH_UNIT_VH", "Percent of the window's height."},
     {"RF_LENGTH_UNIT_VMAX", "Percent of the larger side of the window."},
     {"RF_LENGTH_UNIT_VMIN", "Percent of the smaller side of the window."},
@@ -13193,6 +13270,7 @@ const DocEntry kDocs[] = {
     {"UiStorage::setItem", "Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB."},
     {"UiStyles", "Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`)."},
     {"UiStyles::set", "Add or replace a named stylesheet (replacing keeps its cascade position: themes)."},
+    {"UiStyles::setCssEnv", "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."},
     {"UiStyles::setFile", "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."},
     {"UiStyles::setPreferredColorScheme", "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)"},
     {"UiStyles::setSkin", "Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets."},

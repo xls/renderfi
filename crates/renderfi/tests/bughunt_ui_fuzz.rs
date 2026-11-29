@@ -37,7 +37,9 @@ fn env_number(name: &str, default: u64) -> u64 {
 const HARD: &[&str] = &[
     "0", "-0", "1", "-1", "0.0001", "-0.0001", "1e-30", "1e30", "-1e30", "3.4e38", "1e39", "99999999", "-99999999", "16777216", "NaN", "inf", "-inf", "infinity", "50%", "-50%", "1000000%", "0%", "auto", "none", "normal", "inherit", "initial", "unset", "0px",
     "1px", "-1px", "0.5px", "1e30px", "1e-30px", "100vw", "100vh", "-100vw", "1e9em", "0em", "1rem", "calc(100% - 1e30px)", "calc(1px / 0)", "calc(0 / 0)", "calc(1e30px * 1e30)", "calc(100% + 100%)", "min(1px, 100%)", "max(-1e30px, 100%)",
-    "clamp(100px, 50%, 1px)", "clamp(1px, 1e30px, 2px)", "NaN%", "inf%", "-inf%", "1e39%", "NaNem", "infvw", "calc(NaN% + 1px)", "calc(inf * 1px)", "min-content", "max-content", "fit-content", "var(--v)", "var(--w, 5px)", "", " ",
+    "clamp(100px, 50%, 1px)", "clamp(1px, 1e30px, 2px)", "NaN%", "inf%", "-inf%", "1e39%", "NaNem", "infvw", "calc(NaN% + 1px)", "calc(inf * 1px)", "calc(infinity * 1px)", "round(50%, 7px)", "round(1px, 0px)", "mod(100%, 0px)",
+    "calc(sin(1e30deg) * 1px)", "hypot(1e30px, 1e30px)", "calc(1px / 0px * 1px)", "calc(pow(10, 40) * 1px)", "calc(exp(1000) * 1px)", "calc(log(0) * 1px)", "calc(sign(50% - 1px) * 1e30px)",
+    "env(safe-area-inset-top)", "env(nope, 3px)", "env(titlebar-area-width, 100%)", "10dvh", "-5svw", "2lh", "1e9rlh", "3cap", "min-content", "max-content", "fit-content", "var(--v)", "var(--w, 5px)", "", " ",
 ];
 
 /// Values per property that the property can read, with hard numbers inside.
@@ -151,6 +153,10 @@ const PROPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("transform-origin", &["center", "0 0", "1e30px 1e30px", "-1000000% 50%", "NaN NaN", "left top 1e30px"]),
+    ("translate", &["none", "1e30px", "NaN", "10px 20% 1e30px", "1px 2px 3px 4px", "no"]),
+    ("rotate", &["none", "1e30deg", "x 30deg", "0 0 0 90deg", "NaN NaN NaN 1deg", "z 1turn"]),
+    ("scale", &["none", "0", "1e30", "-1 1", "NaN", "1 2 0"]),
+    ("isolation", &["auto", "isolate"]),
     ("perspective", &["none", "0", "0px", "1e-30px", "1e30px", "-100px", "NaN", "100px"]),
     ("perspective-origin", &["center", "1e30px 1e30px", "NaN"]),
     ("transform-style", &["flat", "preserve-3d"]),
@@ -176,7 +182,10 @@ const PROPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("will-change", &["auto", "transform", "opacity", "transform, opacity", "contents"]),
-    ("color", &["#ffffff", "#00000000", "currentcolor", "rgb(1e30 0 0)", "red"]),
+    ("color", &["#ffffff", "#00000000", "currentcolor", "rgb(1e30 0 0)", "red", "lab(1e30 -1e30 NaN)", "light-dark(red, blue)", "rgb(from currentcolor r g b / 50%)", "color(display-p3 1e30 0 -1e30)", "oklch(from red calc(l / 0) c h)", "lch(50 1e30 1e30)"]),
+    ("color-scheme", &["normal", "light", "dark", "light dark", "only dark", "nonsense"]),
+    ("accent-color", &["auto", "red", "light-dark(red, blue)", "currentcolor", "nocolor"]),
+    ("appearance", &["auto", "none", "textfield"]),
     ("font-size", &["0", "1", "13", "0.0001", "1e-30", "500", "5000", "1e30", "-5", "NaN", "inf", "1e9em", "0em", "1000000%", "200%", "calc(1em * 1e30)", "smaller", "xx-large"]),
     ("font-weight", &["normal", "bold", "100", "900", "0", "1000", "1001", "1e30", "bolder"]),
     ("font-family", &["sans", "mono", "serif", "no-such-font", "\"\"", ",", "sans, , mono", "emoji"]),
@@ -203,6 +212,13 @@ const PROPS: &[(&str, &[&str])] = &[
     ("text-indent", &["0", "1e30px", "-1e30px", "1000000%", "-500px", "NaN", "50%"]),
     ("font-variant-ligatures", &["normal", "none", "no-common-ligatures"]),
     ("font-variant-numeric", &["normal", "tabular-nums", "slashed-zero"]),
+    ("text-underline-offset", &["auto", "from-font", "0", "1e30px", "-1e30px", "NaN", "1e-30px", "-50%", "1000000%"]),
+    ("text-underline-position", &["auto", "under", "left", "under right", "from-font"]),
+    ("tab-size", &["8", "0", "1e30", "-1", "NaN", "1e30px", "1e-30px", "3em", "x"]),
+    ("font-variant-caps", &["normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps"]),
+    ("font-kerning", &["auto", "normal", "none"]),
+    ("font-stretch", &["normal", "ultra-condensed", "ultra-expanded", "0%", "1e30%", "-5%", "NaN%", "wide"]),
+    ("font-variant", &["normal", "small-caps", "none", "all-small-caps tabular-nums", "bad"]),
     ("font-variation-settings", &["normal", "'wght' 1e30", "'wght' -1e30", "'wght' NaN", "'xxxx' 1", "'wg' 1", "'wght' 400, 'wdth' 1e30"]),
     ("font-feature-settings", &["normal", "'liga' 0", "'liga' 4294967296", "'xxxx' -1", "'kern'"]),
     ("vertical-align", &["baseline", "middle", "top", "bottom", "sub", "super", "text-top", "text-bottom", "1e30px", "-1e30px", "1000000%", "NaN"]),
@@ -213,6 +229,7 @@ const PROPS: &[(&str, &[&str])] = &[
     ("user-select", &["auto", "text", "none", "all", "contain"]),
     ("disabled", &["true", "false"]),
     ("checked", &["true", "false"]),
+    ("indeterminate", &["true", "false"]),
     ("inert", &["true", "false"]),
     ("modal", &["true", "false"]),
     ("focusable", &["true", "false"]),
@@ -242,10 +259,18 @@ const PROPS: &[(&str, &[&str])] = &[
     ("transition-delay", &["0s", "NaNs", "infs", "-infs"]),
     ("transition-behavior", &["normal", "allow-discrete"]),
     ("scroll-behavior", &["auto", "smooth"]),
-    ("overscroll-behavior", &["auto", "contain", "none"]),
+    ("overscroll-behavior", &["auto", "contain", "none", "auto contain", "contain contain contain"]),
     ("scroll-snap-type", &["none", "x mandatory", "y proximity", "both mandatory", "y mandatory"]),
     ("scroll-snap-align", &["none", "start", "center", "end", "start end"]),
     ("scroll-padding", &["0", "1e30", "-1e30", "NaN", "50%"]),
+    ("scroll-padding-inline-start", &["auto", "0", "1e30", "-1e30", "NaN", "50%"]),
+    ("scroll-padding-block", &["0", "1e30 -1e30", "NaN"]),
+    ("scroll-margin", &["0", "1e30", "-1e30", "NaN", "50%", "1px 2px 3px 4px"]),
+    ("scroll-margin-inline-end", &["auto", "1e30", "-1e30", "NaN"]),
+    ("scroll-snap-stop", &["normal", "always", "sometimes"]),
+    ("overscroll-behavior-x", &["auto", "contain", "none", "auto contain"]),
+    ("scrollbar-width", &["auto", "thin", "none", "wide"]),
+    ("scrollbar-color", &["auto", "red blue", "red", "NaN NaN", "light-dark(red, blue) currentcolor", "transparent transparent", "red blue green"]),
     ("scroll-drag", &["none", "mouse"]),
     ("--v", &["5px", "1e30px", "red", "var(--v)", "var(--w)", "var(--v, var(--v))", "NaN", "", "calc(1px / 0)", "50%", "45deg"]),
     ("--w", &["var(--v)", "1e30", "blue", "var(--w)"]),
@@ -283,8 +308,13 @@ const PROPS: &[(&str, &[&str])] = &[
     ("on-drag", &["d"]),
     ("on-drop", &["p"]),
     ("drop-accept", &["text/plain", "*/*", "", "image/*, text/uri-list"]),
-    ("class", &["a", "b", "a b", "c", "g", ""]),
+    ("class", &["a", "b", "a b", "c", "g", "k", "a k", ""]),
     ("id", &["x", "y", ""]),
+    ("all", &["unset", "initial", "inherit", "revert", "revert-layer"]),
+    ("color", &["inherit", "red !important", "revert-layer"]),
+    ("counter-reset", &["none", "n", "n 1e30", "n 99999999999999999999", "reversed(n)", "n -9223372036854775808"]),
+    ("counter-increment", &["none", "n", "n 9223372036854775807", "n -1"]),
+    ("counter-set", &["none", "n 2147483647"]),
 ];
 
 const CSS: &str = "
@@ -308,6 +338,8 @@ const CSS: &str = "
     @container (max-width: 1e30px) { box { margin: -1e30px } }
     @media (min-width: 100px) { .a { height: 1e30px } }
     box:hover > text { font-size: 0 } :focus { outline: 1e30px solid red } :active { transform: scale(1e30) }
+    @layer l1 { .k { width: 1e30px; all: initial } } .k { width: revert-layer; padding: 1e30px !important }
+    .k::before { counter-increment: n 9223372036854775807; content: counters(n, '.', upper-roman) counter(n, lower-greek) }
 ";
 
 const KINDS: &[&str] = &["box", "box", "box", "text", "text", "span", "b", "i", "code", "input", "textarea", "image", "svg", "canvas", "splitter"];

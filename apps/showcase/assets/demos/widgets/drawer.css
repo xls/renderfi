@@ -1,6 +1,6 @@
 /* drawer: side (left, right, top, bottom), modal, mode (overlay, push),
    handle (the drawer-handle part). An open drawer has the class open, a
-   closing one closing, and a modal one lies in a dialog-backdrop with
+   closing one closing, and a modal one lies in a backdrop with
    the class drawer-backdrop. Size it with width (or height for top and
    bottom); --drawer-time is the length of the slide. */
 .w-drawer .page { container: page / inline-size; flex-direction: row; height: 180; overflow: hidden; border-radius: 6;

@@ -6,7 +6,7 @@ use std::fmt;
 use crate::cursor::{Cursor, diag};
 use crate::{Generated, AttrMatch, AttrOp, Combinator, Compound, Diagnostic, Element, Nth, Pos, PseudoClass, Relative, Selector, state};
 
-const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :read-only, :read-write, :checked, :placeholder-shown, :drop-target, :dragging, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :dir(), :lang(), :link, :any-link, :visited, :target, :exiting, :loading, :broken, :host";
+const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :read-only, :read-write, :checked, :placeholder-shown, :drop-target, :dragging, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :dir(), :lang(), :link, :any-link, :visited, :target, :exiting, :loading, :broken, :required, :optional, :indeterminate, :in-range, :out-of-range, :default, :user-valid, :popover-open, :modal, :fullscreen, :host";
 
 /// The most compound selectors (the parts between combinators) of one selector.
 const MAX_PARTS: usize = 256;
@@ -353,6 +353,7 @@ fn generated(name: &str) -> Option<Generated> {
         "marker" => Generated::Marker,
         "placeholder" => Generated::Placeholder,
         "selection" => Generated::Selection,
+        "backdrop" => Generated::Backdrop,
         _ => return None,
     })
 }
@@ -361,7 +362,7 @@ fn generated(name: &str) -> Option<Generated> {
 fn parse_part(c: &mut Cursor, pos: Pos) -> Result<String, Diagnostic> {
     let name = read_ident(c).unwrap_or_default().to_ascii_lowercase();
     if name != "part" || c.peek() != Some('(') {
-        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts")));
+        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts")));
     }
     c.bump();
     skip_ws_comments(c)?;
@@ -608,8 +609,9 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "target" => PseudoClass::Target,
         "exiting" => PseudoClass::Exiting,
         "broken" => PseudoClass::Broken,
+        n if crate::FORM_PSEUDO.iter().any(|(x, _)| *x == n) => PseudoClass::Form(crate::FORM_PSEUDO.iter().find(|(x, _)| *x == n).map_or(0, |p| p.1)),
         "first-line" | "first-letter" => {
-            return Err(diag(pos, format!("the pseudo-element ':{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts")));
+            return Err(diag(pos, format!("the pseudo-element ':{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts")));
         }
         _ => {
             return Err(diag(pos, format!("unsupported pseudo-class ':{name}'; supported: {SUPPORTED_PSEUDO}")));
@@ -736,6 +738,7 @@ impl fmt::Display for PseudoClass {
             PseudoClass::Root => ":root",
             PseudoClass::Loading => ":loading",
             PseudoClass::Broken => ":broken",
+            PseudoClass::Form(bit) => return write!(f, ":{}", crate::FORM_PSEUDO.iter().find(|p| p.1 == *bit).map_or("", |p| p.0)),
         })
     }
 }
@@ -787,6 +790,7 @@ impl fmt::Display for Compound {
             Some(Generated::Marker) => f.write_str("::marker")?,
             Some(Generated::Placeholder) => f.write_str("::placeholder")?,
             Some(Generated::Selection) => f.write_str("::selection")?,
+            Some(Generated::Backdrop) => f.write_str("::backdrop")?,
             None => {}
         }
         Ok(())
@@ -812,7 +816,9 @@ pub(crate) fn matches<E: Element>(sel: &Selector, el: E, scope: Option<u32>) -> 
     let n = sel.parts.len() - 1;
     // `x::before`: `el` is the generated node, the compound matches its parent
     if let Some(g) = last.generated {
-        return el.tag() == g.tag() && el.parent().is_some_and(|p| match_from(sel, n, p, scope) == Match::Yes);
+        // (the element of a backdrop is inside it, the others' outside)
+        let owner = if g == Generated::Backdrop { el.first_child() } else { el.parent() };
+        return el.tag() == g.tag() && owner.is_some_and(|p| match_from(sel, n, p, scope) == Match::Yes);
     }
     match &last.part {
         // `x::part(name)`: `el` is the part, the compound matches its component
@@ -1072,6 +1078,7 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
                 PseudoClass::Target => st & state::TARGET != 0,
                 PseudoClass::Exiting => st & state::EXITING != 0,
                 PseudoClass::Starting => st & state::STARTING != 0,
+                PseudoClass::Form(bit) => el.form_state() & bit != 0,
                 PseudoClass::Nth(n) => nth_matches(n, el, scope),
                 PseudoClass::Not(list) => !any_matches(list, el, scope),
                 PseudoClass::Is(list) | PseudoClass::Where(list) => any_matches(list, el, scope),

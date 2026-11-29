@@ -429,6 +429,43 @@ fn images_match() {
     compare(&mut gpu, "images-v2", &dl2, &FontCollection::new(), 100, 80, 1.0, EXACT);
 }
 
+/// The colours of a picture that has no colour of `colors` mixed in
+/// (pixels inside `r` only).
+fn foreign_pixels(s: &Surface, r: [u32; 4], colors: &[u32]) -> usize {
+    let mut n = 0;
+    for y in r[1]..r[3] {
+        for x in r[0]..r[2] {
+            n += !colors.contains(&s.pixel(x, y)) as usize;
+        }
+    }
+    n
+}
+
+#[test]
+fn nearest_images_match_and_stay_sharp() {
+    // CSS `image-rendering: pixelated`: a 4 x 4 checker scaled up 12 times
+    // has only its own colours, on the GPU as on the CPU, also through a
+    // transform that scales it up
+    let Some(mut gpu) = renderer() else { return };
+    let (a, b) = (0xFFE0_3020u32, 0xFF20_60E0u32);
+    let px: Vec<u32> = (0..16).map(|i| if (i % 4 + i / 4) % 2 == 0 { a } else { b }).collect();
+    let img = Arc::new(rf_render::Image::new(4, 4, px));
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 200.0, 120.0), 0.0, Fill::Solid(0xFF20_2428));
+    dl.image_sampled(Rect::new(4.0, 4.0, 48.0, 48.0), img.clone(), 1.0, rf_render::Sampling::Nearest);
+    dl.image_sampled(Rect::new(60.0, 4.0, 48.0, 48.0), img.clone(), 1.0, rf_render::Sampling::Smooth);
+    // scaled 3 times by a transform that moves (animating: filtered by the shader)
+    dl.push_transform([3.0, 0.0, 0.0, 3.0, 116.0, 4.0], true);
+    dl.image_sampled(Rect::new(0.0, 0.0, 16.0, 16.0), img.clone(), 1.0, rf_render::Sampling::Nearest);
+    dl.pop_transform();
+    let (_, got) = compare_on(&mut gpu, "images-nearest", &dl, &FontCollection::new(), 200, 120, 1.0, CLEAR, Limits { exact: 3, edge_fraction: 0.05, worst: 255 });
+    assert_eq!(foreign_pixels(&got, [4, 4, 52, 52], &[a, b]), 0, "pixelated: only the picture's own colours");
+    assert!(foreign_pixels(&got, [60, 4, 108, 52], &[a, b]) > 100, "smooth: the colours are mixed at the edges of the pixels");
+    // through the transform: sharp but for a thin line at the edges of the pixels
+    let mixed = foreign_pixels(&got, [117, 5, 163, 51], &[a, b]);
+    assert!(mixed < 46 * 46 / 3, "pixelated through a transform stays nearly sharp: {mixed} mixed pixels");
+}
+
 #[test]
 fn volatile_paths_match() {
     // paths the app replaces each frame (canvas drawings) are not cached on the GPU

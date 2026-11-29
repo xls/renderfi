@@ -94,16 +94,16 @@ check-box { border-radius: 3; border-width: 1; border-color: var(--line, #3a3d44
             color: var(--accent-fg, #ffffff) }
 .check-mark { opacity: 0; transition: opacity 120ms ease-out }
 checkbox:hover check-box, toggle:hover toggle-track { border-color: var(--accent, #4a8cff) }
-checkbox:checked check-box { background-color: var(--accent, #4a8cff); border-color: var(--accent, #4a8cff) }
+checkbox:checked check-box { background-color: -rf-accent(var(--accent, #4a8cff)); border-color: -rf-accent(var(--accent, #4a8cff)) }
 checkbox:checked .check-mark { opacity: 1 }
 toggle-track { border-radius: 7; border-width: 1; border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21) }
 toggle-knob { border-radius: 6; width: 12; height: 12; background-color: var(--muted, #9aa0aa); transition: left 150ms ease-out }
-toggle:checked toggle-track { background-color: var(--accent, #4a8cff); border-color: var(--accent, #4a8cff) }
+toggle:checked toggle-track { background-color: -rf-accent(var(--accent, #4a8cff)); border-color: -rf-accent(var(--accent, #4a8cff)) }
 :where(toggle:checked) toggle-knob { left: 12; background-color: var(--accent-fg, #ffffff) }
 
 /* slider */
 slider-track { border-radius: 2; background-color: var(--slider-track, var(--line, #3a3d44)) }
-slider-fill { border-radius: 2; background-color: var(--accent, #4a8cff) }
+slider-fill { border-radius: 2; background-color: -rf-accent(var(--accent, #4a8cff)) }
 slider-thumb { border-radius: 7; background-color: var(--slider-thumb, #eef1f6); box-shadow: var(--slider-thumb-shadow, 0 1px 3px rgba(0, 0, 0, 0.55)) }
 /* hover and focus: a soft accent halo around the knob */
 slider:hover slider-thumb, slider:focus slider-thumb { background-color: var(--slider-thumb-hover, #ffffff); box-shadow: 0 0 0 4px var(--slider-halo, rgba(74, 140, 255, 0.28)) }
@@ -221,7 +221,7 @@ radio-circle { border-radius: 7; border-width: 1; border-color: var(--line, #3a3
 radio-dot { border-radius: 3; background-color: var(--accent-fg, #ffffff); opacity: 0; transform: scale(0.3);
             transition: opacity 120ms ease-out, transform 120ms ease-out }
 radio:hover radio-circle, radio:focus radio-circle { border-color: var(--accent, #4a8cff) }
-radio:checked radio-circle { background-color: var(--accent, #4a8cff); border-color: var(--accent, #4a8cff) }
+radio:checked radio-circle { background-color: -rf-accent(var(--accent, #4a8cff)); border-color: -rf-accent(var(--accent, #4a8cff)) }
 radio:checked radio-dot { opacity: 1; transform: scale(1) }
 
 /* segmented: a thumb slides under the chosen segment */
@@ -229,12 +229,12 @@ segmented { height: 26; padding: 2; border-radius: 6; border-width: 1; border-co
 segment { padding: 0 10; gap: 4; border-radius: 4; color: var(--muted, #9aa0aa); transition: color 150ms ease-out }
 segment:hover { color: var(--fg, #d8dbe0) }
 segment:checked { color: var(--accent-fg, #ffffff) }
-segmented-thumb { top: 2; bottom: 2; border-radius: 4; background-color: var(--accent, #4a8cff);
+segmented-thumb { top: 2; bottom: 2; border-radius: 4; background-color: -rf-accent(var(--accent, #4a8cff));
                   transition: left 180ms ease-out, width 180ms ease-out }
 
 /* progress and spinner */
 progress { height: 6; border-radius: 3; background-color: var(--progress-track, var(--line, #3a3d44)) }
-progress-fill { border-radius: 3; background-color: var(--accent, #4a8cff); transition: width 200ms ease-out }
+progress-fill { border-radius: 3; background-color: -rf-accent(var(--accent, #4a8cff)); transition: width 200ms ease-out }
 progress.indeterminate progress-fill { width: 35%; animation: rf-progress-run 1.2s ease-in-out infinite }
 @keyframes rf-progress-run { from { left: -35% } to { left: 100% } }
 spinner { width: 16; height: 16; color: var(--accent, #4a8cff); animation: rf-spin 0.8s linear infinite }
@@ -279,8 +279,8 @@ code-find-toggle.word > text { text-decoration: underline }
 code-find-button.replace, code-find-button.replace-all { padding: 0 6 }
 code-find-expand { width: 20; height: 20; padding: 0 }
 /* dialogs: the backdrop fades, the dialog scales in */
-dialog-backdrop { background-color: var(--backdrop, rgba(0, 0, 0, 0.45)); animation: rf-backdrop-in 160ms ease-out }
-dialog-backdrop.closing { animation: rf-backdrop-out 120ms ease-in forwards }
+dialog::backdrop, drawer::backdrop { background-color: var(--backdrop, rgba(0, 0, 0, 0.45)); animation: rf-backdrop-in 160ms ease-out }
+dialog.closing::backdrop, drawer.closing::backdrop { animation: rf-backdrop-out 120ms ease-in forwards }
 @keyframes rf-backdrop-in { from { background-color: rgba(0, 0, 0, 0) } }
 @keyframes rf-backdrop-out { to { background-color: rgba(0, 0, 0, 0) } }
 dialog { min-width: 280; max-width: 520; padding: 0 16 14 16; gap: 10; border-radius: 8; border-width: 1; border-color: var(--line, #3a3d44);
@@ -448,7 +448,7 @@ prop-row.read-only > prop-cells { opacity: 0.55 }
 /* a value that differs between the objects */
 slider.mixed slider-fill, slider.mixed slider-thumb { opacity: 0.35 }
 color-picker.mixed color-swatch { opacity: 0.25 }
-checkbox.mixed check-box { background-color: var(--muted, #9aa0aa); border-color: var(--muted, #9aa0aa) }
+checkbox.mixed check-box, checkbox:indeterminate check-box { background-color: var(--muted, #9aa0aa); border-color: var(--muted, #9aa0aa) }
 /* data-grid: the editor over the cell being edited */
 .grid-editor { border-radius: 0; border-width: 2; border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }
 input.grid-editor { padding: 0 6; justify-content: center; overflow: hidden; cursor: text }

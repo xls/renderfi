@@ -665,7 +665,7 @@ fn a_required_widget_is_valid_as_soon_as_it_is_filled_in_every_skin() {
             // the user checks it: right at once, the error look is gone
             g.click(&mut ui, widget);
             away(&mut ui, &mut g);
-            assert_eq!(validity(&ui, widget), "valid", "{name}: a checked required <{ty}>");
+            assert_eq!(validity(&ui, widget), "user-valid", "{name}: a checked required <{ty}>");
             assert_eq!(look(&ui, box_), right, "{name}: a checked required <{ty}> still looks wrong");
             // unchecked again: wrong again
             g.click(&mut ui, widget);
@@ -687,7 +687,7 @@ fn a_required_widget_is_valid_as_soon_as_it_is_filled_in_every_skin() {
         g.click(&mut ui, row);
         ui.focus(None); // (the select keeps the focus, which has a look of its own)
         away(&mut ui, &mut g);
-        assert_eq!(validity(&ui, select), "valid", "{name}: a filled required select");
+        assert_eq!(validity(&ui, select), "user-valid", "{name}: a filled required select");
         assert_eq!(look(&ui, select), right, "{name}: a filled required select still looks wrong");
     }
 }

@@ -130,23 +130,37 @@ pub(crate) fn parse_container(src: &str, pos: Pos) -> Result<ContainerQuery, Dia
     let s = src.trim();
     crate::media::too_deep(s, pos)?;
     let Some(open) = s.find('(') else {
-        return Err(diag(pos, "@container needs a size condition: @container (min-width: 400px) { ... }"));
+        return Err(diag(pos, "@container needs a condition: @container (min-width: 400px) { ... } or @container style(--x: 1) { ... }"));
     };
-    let name = s[..open].trim();
-    if name.contains(char::is_whitespace) || name.eq_ignore_ascii_case("not") {
+    // the name, unless the first word is `not` or a function (`style(`)
+    let word_end = s.find(|c: char| c.is_whitespace() || c == '(').unwrap_or(s.len());
+    let word = &s[..word_end];
+    let named = word_end < open && !word.eq_ignore_ascii_case("not");
+    let (name, rest) = if named { (word, s[word_end..].trim_start()) } else { ("", s) };
+    let lower = rest.to_ascii_lowercase();
+    let condition_next = rest.starts_with('(') || lower.starts_with("not") || lower.starts_with("style(");
+    if name.contains(['(', ')', ':']) || (named && !condition_next) {
         return Err(diag(pos, format!("'{name}' is not a container name; write @container [name] (min-width: 400px)")));
     }
-    let size = crate::media::parse_condition(&s[open..], pos)?;
+    let size = crate::media::parse_condition(rest, pos)?;
     if size.reads_env() {
-        return Err(diag(pos, "only sizes, orientation and aspect-ratio go in @container; (prefers-...), (hover), (pointer), (renderfi-mode) and the like belong in @media"));
+        return Err(diag(pos, "only sizes, orientation, aspect-ratio and style() go in @container; (prefers-...), (hover), (pointer), (resolution), (renderfi-mode) and the like belong in @media"));
     }
-    Ok(ContainerQuery { name: (!name.is_empty()).then(|| name.to_string()), size })
+    Ok(ContainerQuery { name: (!name.is_empty()).then(|| name.to_string()), size, outer: None })
 }
 
 impl ContainerQuery {
-    /// True when a container of `size` (its content box) fits.
+    /// True when a container of `size` (its content box) fits the size
+    /// features (a `style()` query does not hold here: see
+    /// [`ContainerQuery::fits`]).
     pub fn matches(&self, size: (f32, f32)) -> bool {
-        self.size.matches(size)
+        self.size.matches_container(Some(size), &|_, _| false)
+    }
+
+    /// This query and the ones of the `@container` blocks around it,
+    /// inside out.
+    pub fn parts(&self) -> impl Iterator<Item = &ContainerQuery> {
+        std::iter::successors(Some(self), |q| q.outer.as_deref())
     }
 }
 
@@ -246,9 +260,17 @@ pub(crate) fn font_face(decls: &[Declaration], pos: Pos, warn: &mut dyn FnMut(Po
             },
             "font-variation-settings" => face.variation_settings = v.to_string(),
             "font-feature-settings" => face.feature_settings = v.to_string(),
+            "font-stretch" | "font-width" => {
+                let w: Vec<f32> = v.split_whitespace().map(|w| rf_util::text::font_stretch(w).ok_or_else(bad)).collect::<Result<_, _>>()?;
+                face.stretch = match w.as_slice() {
+                    [one] => Some((*one, *one)),
+                    [a, b] => Some((a.min(*b), a.max(*b))),
+                    _ => return Err(bad()),
+                };
+            }
             // read, and without effect
-            "font-stretch" | "ascent-override" | "descent-override" | "line-gap-override" | "size-adjust" | "font-named-instance" => {}
-            other => warn(d.pos, format!("unknown @font-face descriptor '{other}' was skipped; known: font-family, src, font-weight, font-style, unicode-range, font-display, font-variation-settings")),
+            "ascent-override" | "descent-override" | "line-gap-override" | "size-adjust" | "font-named-instance" => {}
+            other => warn(d.pos, format!("unknown @font-face descriptor '{other}' was skipped; known: font-family, src, font-weight, font-style, font-stretch, unicode-range, font-display, font-variation-settings")),
         }
     }
     if face.family.is_empty() {
@@ -340,6 +362,7 @@ mod tests {
             d("font-style", "oblique 0deg 10deg"),
             d("unicode-range", "U+0000-00FF, U+0131, U+4??"),
             d("font-display", "swap"),
+            d("font-stretch", "125% condensed"),
         ];
         let f = font_face(&decls, Pos::default(), &mut |_, m| panic!("{m}")).unwrap();
         assert_eq!(f.family, "Inter Var");
@@ -348,6 +371,10 @@ mod tests {
         assert!(f.italic);
         assert_eq!(f.ranges, vec![(0, 0xFF), (0x131, 0x131), (0x400, 0x4FF)]);
         assert_eq!(f.display, "swap");
+        assert_eq!(f.stretch, Some((75.0, 125.0)));
+        let f = font_face(&[d("font-family", "x"), d("src", "url(a.ttf)"), d("font-width", "semi-condensed")], Pos::default(), &mut |_, m| panic!("{m}")).unwrap();
+        assert_eq!(f.stretch, Some((87.5, 87.5)));
+        assert!(font_face(&[d("font-family", "x"), d("src", "url(a.ttf)"), d("font-stretch", "wide")], Pos::default(), &mut |_, _| {}).is_err());
         assert!(font_face(&[d("src", "url(a.ttf)")], Pos::default(), &mut |_, _| {}).is_err());
         assert!(font_face(&[d("font-family", "x"), d("src", "nonsense")], Pos::default(), &mut |_, _| {}).is_err());
     }
@@ -390,6 +417,17 @@ mod tests {
         assert!(c.matches((300.0, 0.0)) && !c.matches((300.5, 0.0)));
         assert!(parse_container("card", Pos::default()).is_err());
         assert!(parse_container("a b (min-width: 1px)", Pos::default()).is_err());
+        // a style query; a name before it
+        let c = parse_container("style(--x: 1)", Pos::default()).unwrap();
+        assert_eq!((c.name.as_deref(), c.size.to_string()), (None, "style(--x: 1)".to_string()));
+        let c = parse_container("card style(--x) and (min-width: 10px)", Pos::default()).unwrap();
+        assert_eq!(c.name.as_deref(), Some("card"));
+        assert!(c.size.reads_style() && c.size.reads_size());
+        let c = parse_container("not style(--x: a b)", Pos::default()).unwrap();
+        assert!(!c.size.matches_container(None, &|n, v| n == "--x" && v == Some("a b")));
+        assert!(parse_container("style(color: red)", Pos::default()).is_err(), "only custom properties");
+        assert!(parse_container("style(--x:)", Pos::default()).is_err());
+        assert!(crate::media::parse_media_list("style(--x: 1)", Pos::default()).is_err(), "not in @media");
         let c = parse_container("(orientation: portrait) or (not (min-width: 500px))", Pos::default()).unwrap();
         assert!(c.matches((600.0, 700.0)) && c.matches((400.0, 100.0)) && !c.matches((600.0, 100.0)));
     }

@@ -432,7 +432,8 @@ fn tabs_and_controls() {
     let fc = coll();
     let l = lay(&fc, "a\tb", None, TextAlign::Start);
     let space = 260.0 * 0.02;
-    assert!((l.glyphs[2].x - l.glyphs[1].x - 4.0 * space).abs() < EPS);
+    // (the tab goes on to the first tab stop: 8 spaces from the line start)
+    assert!((l.glyphs[2].x - 8.0 * space).abs() < EPS);
     let l = lay(&fc, "a\u{200B}b\u{FEFF}c", None, TextAlign::Start);
     assert_eq!(l.glyphs[1].x, l.glyphs[2].x);
     assert_ne!(l.glyphs[1].glyph, GlyphId(0));

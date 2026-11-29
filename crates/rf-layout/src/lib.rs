@@ -792,6 +792,6 @@ const MAX_TRACKS: usize = 1000;
 mod algo;
 mod expr;
 mod parse;
-pub use expr::DimExpr;
+pub use expr::{DimExpr, MATH_MAX, MathFn, RoundMode, eval as eval_expr, finish as finish_math};
 #[cfg(test)]
 mod tests;
