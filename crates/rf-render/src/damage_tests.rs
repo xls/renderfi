@@ -138,7 +138,7 @@ fn command(rng: &mut Rng, p: &Parts) -> Cmd {
             let smoothing = *rng.pick(&[Smoothing::Gray, Smoothing::Gray, Smoothing::Lcd(SubpixelOrder::Rgb), Smoothing::None]);
             let render = TextRender { smoothing, hint: rng.one_in(2), contrast: 0.5 };
             let size = *rng.pick(&[9.0, 12.0, 13.5, 22.0]);
-            Cmd::Glyphs { color: color(rng), glyphs: text(p, rng.pick(&words), coord(rng, W - 60.0), 10.0 + coord(rng, H - 20.0), size), render }
+            Cmd::Glyphs { color: color(rng), origin: (0.0, 0.0), glyphs: text(p, rng.pick(&words), coord(rng, W - 60.0), 10.0 + coord(rng, H - 20.0), size), render }
         }
         8 | 9 => {
             let k = *rng.pick(&[1.0, 1.0, 0.5, 1.7]);

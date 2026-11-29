@@ -582,7 +582,7 @@ mod tests {
         let mut none = DisplayList::new();
         none.styled_box(StyledBox::new(rect));
         none.box_shadow(BoxShadow::outer(rect, Radii::ZERO, 0.0, 0.0, 4.0, 0.0, 0x00FF_FFFF));
-        none.text_shadow(0, &[], crate::TextRender::default(), 1.0, 1.0, 2.0);
+        none.text_shadow(0, (0.0, 0.0), &[], crate::TextRender::default(), 1.0, 1.0, 2.0);
         assert!(none.is_empty());
         // a layer that could not get a texture: its opacity goes on every color
         let faded = crate::faded(&inner.cmds, 0.5);

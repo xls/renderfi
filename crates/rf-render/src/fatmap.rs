@@ -1057,17 +1057,18 @@ impl FatmapRenderer {
                         fm::fm2d_fill_path(ctx, p.0, fm::FM_FILL_EVENODD);
                         self.keep_paths.push(p);
                     }
-                    Cmd::Glyphs { color, glyphs, render } => {
+                    Cmd::Glyphs { color, origin, glyphs, render } => {
                         pass.glyphs += glyphs.len();
                         let content = pass.content();
                         // text from masks is images on whole pixels; outlines are shapes
-                        let moved = pass.transforms.last().map(|t| crate::glyph::moved(glyphs, t, scale));
+                        let moved = pass.transforms.last().map(|t| crate::glyph::moved(glyphs, *origin, t, scale));
                         if !pass.begin() {
                             continue;
                         }
                         let run = |glyphs, offset, lcd| crate::fatmap_text::RunArgs { fonts, color: *color, glyphs, render, scale, lcd, size: pass.size, offset };
                         match &moved {
-                            None => self.text.draw(ctx, content, &run(glyphs, (dx, dy), pass.lcd)),
+                            // (the offset is added to the origin first: see `Cmd::Glyphs`)
+                            None => self.text.draw(ctx, content, &run(glyphs, (origin.0 + dx, origin.1 + dy), pass.lcd)),
                             // Only moved: still on the pixel grid. LCD text stays
                             // LCD when no transform around it turns, scales or
                             // animates (the GPU builder has the same rule).
@@ -1077,8 +1078,9 @@ impl FatmapRenderer {
                             }
                             Some(None) => {
                                 let t = pass.transforms.last().expect("checked");
-                                self.keep_paths.push(self.text.draw_outlines(ctx, fonts, *color, glyphs, t));
-                                self.text.draw_color_transformed(ctx, fonts, *color, glyphs, t, scale, &mut self.keep_images);
+                                let glyphs = crate::glyph::placed(glyphs, *origin);
+                                self.keep_paths.push(self.text.draw_outlines(ctx, fonts, *color, &glyphs, t));
+                                self.text.draw_color_transformed(ctx, fonts, *color, &glyphs, t, scale, &mut self.keep_images);
                             }
                         }
                     }

@@ -457,6 +457,12 @@ fn outside(ink: Bounds, off: (f32, f32), clip: Bounds) -> bool {
     ink[0] - off.0 - CULL_MARGIN >= clip[2] || ink[2] - off.0 + CULL_MARGIN <= clip[0] || ink[1] - off.1 - CULL_MARGIN >= clip[3] || ink[3] - off.1 + CULL_MARGIN <= clip[1]
 }
 
+/// Is `ink` (layout coordinates), moved by `off`, inside `clip` across and
+/// down? Nothing of it is left out of the list for the clip there.
+fn inside(ink: Bounds, off: (f32, f32), clip: Bounds) -> crate::kept::Whole {
+    [ink[0] - off.0 >= clip[0] && ink[2] - off.0 <= clip[2], ink[1] - off.1 >= clip[1] && ink[3] - off.1 <= clip[3]]
+}
+
 /// A node whose children are drawn in parts (they cross in 3D,
 /// space3d.rs), while the display list is built. Every child is recorded
 /// once, one after the other. Then `close` puts the parts in paint order.
@@ -559,6 +565,10 @@ const SPARE_GLYPHS: usize = 4096;
 const RUN_OPEN: u16 = 512;
 const RUN_CLOSE: u16 = 1024;
 const RUN_PIECE: u16 = 2048;
+/// With `RUN_OPEN`: every child of the run is drawn and in the clip across
+/// and down (`kept::Whole`).
+const RUN_WHOLE_X: u16 = 4096;
+const RUN_WHOLE_Y: u16 = 8192;
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -1386,6 +1396,20 @@ fn snap(r: Rect, scale: f32) -> Rect {
     Rect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
+/// The box `r` (layout coordinates) less `off`, snapped to the device
+/// pixel grid. When `off` is on the grid itself, the box is snapped first
+/// and then moved: a box moved by whole pixels then has the very same
+/// edges, moved (a kept run of children used at an offset draws what a new
+/// recording draws, kept.rs).
+fn snap_off(r: Rect, off: (f32, f32), scale: f32) -> Rect {
+    let s = if scale > 0.0 { scale } else { 1.0 };
+    if (off.0 * s).fract() == 0.0 && (off.1 * s).fract() == 0.0 {
+        let q = snap(r, scale);
+        return Rect::new(q.x - off.0, q.y - off.1, q.width, q.height);
+    }
+    snap(Rect::new(r.x - off.0, r.y - off.1, r.width, r.height), scale)
+}
+
 #[derive(Clone, Default)]
 /// The label of a sandboxed document's frame, shaped once.
 pub(crate) struct Badge {
@@ -1476,7 +1500,7 @@ impl FrameState {
     /// The text of a node as a drawing in opaque colors: the mask of
     /// `background-clip: text`. `None` for a node without text.
     #[cold]
-    fn text_mask(&self, l: &NodeLayout, scroll: &HashMap<NodeId, (f32, f32)>, at: (f32, f32), moving: bool) -> Option<std::sync::Arc<DisplayList>> {
+    fn text_mask(&self, l: &NodeLayout, scroll: &HashMap<NodeId, (f32, f32)>, at: crate::textfield::TextAt, moving: bool) -> Option<std::sync::Arc<DisplayList>> {
         l.text.as_ref()?;
         // (the text in an opaque color: a transparent text color is the usual way to show the background)
         let mut opaque = l.clone();
@@ -2390,6 +2414,8 @@ fn pieces<'a>(
 
 /// The pieces and boxes of `children` for [`pieces`]: `start` is where the
 /// text of the node they are in starts (a `::before` box stands there).
+/// `styles` gives no style for a node with `display: none`: a span that is
+/// not shown has no text and no boxes in the text.
 #[allow(clippy::too_many_arguments)]
 fn add_pieces<'a>(
     ctx: &'a Context,
@@ -2980,7 +3006,7 @@ impl<'a> Adapter<'a> {
     }
 
     fn pieces(&self, node: NodeId) -> Pieces<'a> {
-        pieces(self.ctx, node, self.ime, self.language, self.types, &|n| self.computed(n).map(|c| (c.text, c.inline)))
+        pieces(self.ctx, node, self.ime, self.language, self.types, &|n| self.computed(n).filter(|c| n == node || c.layout.display != L::Display::None).map(|c| (c.text, c.inline)))
     }
 
     /// The text of `node` laid out for a wrap width, with its boxes.
@@ -3567,9 +3593,8 @@ impl FrameState {
         let mut frame = FrameState::default();
         frame.flat = rf_util::env::on("RF_PAINT_FLAT");
         frame.kept.set_runs(rf_util::env::flag("RF_PAINT_RUNS") != Some(false));
-        // (off: a moved run's glyph positions can differ from a new
-        // recording in their last bits, see kept.rs)
-        frame.kept.set_moves(rf_util::env::on("RF_PAINT_MOVES"));
+        // (kept runs of children used again at an offset, see kept.rs)
+        frame.kept.set_moves(rf_util::env::flag("RF_PAINT_MOVES") != Some(false));
         frame.cache.set_checks(rf_util::env::flag("RF_LAYOUT_CHECKS") != Some(false));
         if frame.flat {
             // nothing is kept: no need to note what changed
@@ -3815,7 +3840,7 @@ impl FrameState {
     /// `text-transform`) as one string: the offsets of its layout are
     /// offsets in it.
     pub(crate) fn laid_text(&self, ctx: &Context, node: NodeId, language: Option<crate::lang::ActiveLang<'_>>) -> String {
-        let styles = |n: NodeId| self.layout_style(n).map(|c| (c.text, c.inline));
+        let styles = |n: NodeId| self.layout_style(n).filter(|c| n == node || c.layout.display != L::Display::None).map(|c| (c.text, c.inline));
         pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
     }
 
@@ -4953,6 +4978,30 @@ impl FrameState {
         let no_transform = cs.paint.transform.is_none();
         // the sheets have `@starting-style` rules (few do)
         let starting = pass.inputs.index.is_some_and(|x| x.state_bits() & rf_markup::state::STARTING != 0);
+        // Keyframe animations first, then transitions: the CSS cascade puts
+        // running transitions above animations (see `Animator::apply`).
+        // `cascaded`: the style without the animations, the transitions' target.
+        let cascaded = (transition.is_some() && animation.is_some()).then(|| cs.clone());
+        let mut animated = 0;
+        match &animation {
+            Some(a) => {
+                // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
+                let node_env = rf_core::LenEnv::new(cs.text.font_size, self.root_font, pass.viewport);
+                let font_env = rf_core::LenEnv::new(parent.text.font_size, self.root_font, pass.viewport);
+                let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env, vars: &vars };
+                let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
+                self.units_used |= node_env.used.get() | font_env.used.get();
+                pass.any_running |= r.any;
+                if r.any {
+                    pass.running.push(id);
+                }
+                transform_animating |= r.transform;
+                layout_animating |= r.layout;
+                origin_animated = r.origin;
+                animated = r.fields;
+            }
+            _ => self.animator.stop_animations(id),
+        }
         match &transition {
             Some(t) => {
                 let specs = self.animator.specs(t, &mut pass.warnings);
@@ -4973,7 +5022,7 @@ impl FrameState {
                     .layout(id)
                     .or_else(|| self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed))
                     .map(|l| if content_box { (l.content.width, l.content.height) } else { (l.rect.width, l.rect.height) });
-                let r = self.animator.apply(id, Arc::make_mut(&mut cs), &specs, now, last, before);
+                let r = self.animator.apply(id, Arc::make_mut(&mut cs), cascaded.as_deref(), animated, parent.hidden, &specs, now, last, before);
                 pass.any_running |= r.any;
                 if r.any {
                     pass.running.push(id);
@@ -5000,24 +5049,6 @@ impl FrameState {
                     self.kept.touch(id);
                 }
             }
-        }
-        match &animation {
-            Some(a) => {
-                // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
-                let node_env = rf_core::LenEnv::new(cs.text.font_size, self.root_font, pass.viewport);
-                let font_env = rf_core::LenEnv::new(parent.text.font_size, self.root_font, pass.viewport);
-                let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env, vars: &vars };
-                let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
-                self.units_used |= node_env.used.get() | font_env.used.get();
-                pass.any_running |= r.any;
-                if r.any {
-                    pass.running.push(id);
-                }
-                transform_animating |= r.transform;
-                layout_animating |= r.layout;
-                origin_animated = r.origin;
-            }
-            _ => self.animator.stop_animations(id),
         }
         // (after the transitions: one with `allow-discrete` may keep the node shown)
         let hidden = parent.hidden || cs.layout.display == L::Display::None;
@@ -5207,8 +5238,9 @@ impl FrameState {
         // changed (the variables are looked at below)
         let kept = match &self.layouts[i] {
             // (a node that appears or goes: the nodes inside appear or go
-            // too, which matters for `@starting-style` only)
-            Some(l) if l.id == id && l.style.text == text && l.cursor == cursor && l.pointer == pointer && l.inert == inert && (l.hidden == hidden || !starting) => match self.child_vars.get(&id) {
+            // too, which matters for `@starting-style` and transitions only:
+            // a node that appears starts none)
+            Some(l) if l.id == id && l.style.text == text && l.cursor == cursor && l.pointer == pointer && l.inert == inert && (l.hidden == hidden || !(starting || self.animator.has_transitions())) => match self.child_vars.get(&id) {
                 Some((_, below)) => Some(below.clone()),
                 None => self.vars[i].clone(),
             },
@@ -5629,20 +5661,18 @@ impl FrameState {
         }
         // Sizes that slide to `auto` are measured with a layout on the side
         // (the kept layout is not touched): when the slide starts, and again
-        // in each frame in which something inside the node got a new
-        // layout (a section that opens or shuts inside a section that
-        // slides, new content). So a slide follows its content, as `auto`
-        // does in CSS, and it does not jump at its end.
+        // in each frame that lays out something else than the slides (new
+        // content inside, a section that opens inside a section that
+        // slides, a node around it, a new window size). So a slide follows
+        // its content and its room, as `auto` does in CSS, and it does not
+        // jump at its end. (The end depends on what is around the node too:
+        // the frame cannot know which changes reach it.)
         let mut measure = self.animator.take_pending();
         let slides = self.animator.auto_slides();
-        if !slides.is_empty() {
-            for &id in &relaid {
-                let mut up = ctx.node(id).and_then(|n| n.parent);
-                while let Some(a) = up {
-                    if slides.contains(&a) && !measure.contains(&a) {
-                        measure.push(a);
-                    }
-                    up = ctx.node(a).and_then(|n| n.parent);
+        if !slides.is_empty() && (!same_size || relaid.iter().any(|n| !slides.contains(n))) {
+            for a in slides {
+                if !measure.contains(&a) {
+                    measure.push(a);
                 }
             }
         }
@@ -6154,7 +6184,7 @@ impl FrameState {
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
-                    let style_of = |n: NodeId| if n == id { Some((own, false)) } else { self.layout_style(n).map(|c| (c.text, c.inline)) };
+                    let style_of = |n: NodeId| if n == id { Some((own, false)) } else { self.layout_style(n).filter(|c| c.layout.display != L::Display::None).map(|c| (c.text, c.inline)) };
                     let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
                     let mut end = 0;
@@ -6620,7 +6650,7 @@ impl FrameState {
         self.kept.set_runs(on);
     }
 
-    /// Use runs again at an offset (off by default; for tests).
+    /// Use runs again at an offset (on by default; for tests).
     #[cfg(test)]
     pub(crate) fn keep_moves(&mut self, on: bool) {
         self.kept.set_moves(on);
@@ -6681,6 +6711,13 @@ impl FrameState {
         }
         if l.style.text.hidden && ctx.node(id).is_none_or(|n| n.children.is_empty()) {
             return true;
+        }
+        // a span has no box: its glyphs are drawn by the text node it is in
+        // (with the span's color), so it shows where that node shows
+        if l.is_span
+            && let Some(&text) = path.iter().find(|&&p| self.layout(p).is_some_and(|l| !l.is_span))
+        {
+            return self.unseen_with(ctx, scroll, ink, text);
         }
         // (the node itself is culled by its ink, which is `ALL` when it is drawn
         // somewhere else than its box: `own_ink`)
@@ -7312,8 +7349,8 @@ impl FrameState {
                     }
                 }
                 if leave & (RUN_OPEN | RUN_CLOSE | RUN_PIECE) != 0 {
-                    match leave {
-                        RUN_OPEN => kept.open_run(id, target, dl.cmds.len(), crate::kept::Above { opacity: parent_opacity, off, snapping, clip }, quiet),
+                    match leave & (RUN_OPEN | RUN_CLOSE | RUN_PIECE) {
+                        RUN_OPEN => kept.open_run(id, target, dl.cmds.len(), crate::kept::Above { opacity: parent_opacity, off, snapping, clip }, [leave & RUN_WHOLE_X != 0, leave & RUN_WHOLE_Y != 0]),
                         RUN_CLOSE => kept.close(&mut dl),
                         _ => {
                             if let Some(piece) = kept.held() {
@@ -7353,8 +7390,7 @@ impl FrameState {
                                 && let Some(Some(badge)) = self.contained.get(&id)
                             {
                                 // the box the children are clipped to, as on entry
-                                let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
-                                let r = if snapping { snap(r, self.pixel_scale) } else { r };
+                                let r = if snapping { snap_off(l.rect, off, self.pixel_scale) } else { Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height) };
                                 let (clip, radii) = crate::deco::child_clip(&l.style.paint, &r);
                                 badge.draw(&mut dl, clip, radii);
                             }
@@ -7496,7 +7532,7 @@ impl FrameState {
                     snapping = false;
                 }
                 let snapped = |r: Rect| if snapping { snap(r, self.pixel_scale) } else { r };
-                let mut r = snapped(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
+                let mut r = if snapping { snap_off(l.rect, off, self.pixel_scale) } else { Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height) };
                 // a clip from the native widget that placed the node
                 if let Some(c) = l.clip() {
                     dl.push_clip(Rect::new(r.x + c.x, r.y + c.y, c.width, c.height), 0.0);
@@ -7567,7 +7603,7 @@ impl FrameState {
                     match ps.deco.as_deref() {
                         Some(d) => {
                             let content = Rect::new(l.content.x - off.0, l.content.y - off.1, l.content.width, l.content.height);
-                            let text_mask = crate::deco::wants_text(d).then(|| self.text_mask(l, scroll, (content.x, content.y), !snapping)).flatten();
+                            let text_mask = crate::deco::wants_text(d).then(|| self.text_mask(l, scroll, crate::textfield::TextAt { at: (l.content.x, l.content.y), off }, !snapping)).flatten();
                             let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask };
                             if crate::deco::is_styled(d) {
                                 crate::deco::paint(&mut dl, ps, d, &args);
@@ -7585,7 +7621,7 @@ impl FrameState {
                         self.column_rules(&mut dl, ctx, id, l, off, with_opacity(rule.color, op), rule.width);
                     }
                     // text, and the selection, composition and caret of the edited field
-                    crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, (l.content.x - off.0, l.content.y - off.1), op, !snapping);
+                    crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, crate::textfield::TextAt { at: (l.content.x, l.content.y), off }, op, !snapping);
                     // a canvas: the app's drawing, in its content box
                     if !drawings.is_empty()
                         && let Some(Value::String(name)) = ctx.get_set(id, atoms::SRC)
@@ -7753,12 +7789,20 @@ impl FrameState {
                     }
                     for run in chunk.chunks(run_len).rev() {
                         let mut run_quiet = quiet;
-                        // (every child of the run in view: a kept run recorded
-                        // so can be moved by whole pixels, as in a list that
-                        // scrolls; asked only for a run that moved)
-                        let whole = || !cull || run.iter().all(|&c| !outside(self.ink_of(ctx, &mut ink, c), child_off, clip));
+                        // (every child of the run all in view: a kept run
+                        // recorded so can be moved by whole pixels, as in a
+                        // list that scrolls; asked only for a run that moved.
+                        // A child only partly in view may have parts left
+                        // out of the list for the clip.)
+                        let whole = |ink: &mut Vec<(u32, Bounds)>| match cull {
+                            true => run.iter().fold([true; 2], |w, &c| {
+                                let i = inside(self.ink_of(ctx, ink, c), child_off, clip);
+                                [w[0] && i[0], w[1] && i[1]]
+                            }),
+                            false => [true; 2],
+                        };
                         let marks = runs
-                            && match kept.reuse_run(id, run, run_above, whole, self.pixel_scale) {
+                            && match kept.reuse_run(id, run, run_above, || whole(&mut ink), self.pixel_scale) {
                                 crate::kept::Reuse::Piece(piece) => {
                                     kept.hold(piece);
                                     stack.push((run[0], op, child_off, RUN_PIECE, snapping, NodeId::NULL, quiet, clip));
@@ -7786,9 +7830,10 @@ impl FrameState {
                                 // nothing of it in view
                                 stack.pop();
                             } else {
-                                // (the entry's `quiet`: every child is in view)
-                                let whole = stack.len() == below + 1 + run.len();
-                                stack.push((run[0], op, child_off, RUN_OPEN, snapping, run[run.len() - 1], whole, clip));
+                                // (whether every child is drawn and in the clip)
+                                let w = if stack.len() == below + 1 + run.len() { whole(&mut ink) } else { [false; 2] };
+                                let open = RUN_OPEN | if w[0] { RUN_WHOLE_X } else { 0 } | if w[1] { RUN_WHOLE_Y } else { 0 };
+                                stack.push((run[0], op, child_off, open, snapping, run[run.len() - 1], quiet, clip));
                             }
                         }
                     }

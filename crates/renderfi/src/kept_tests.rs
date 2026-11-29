@@ -226,6 +226,7 @@ pub(crate) fn check(ui: &mut Ui, what: &str) {
                 layer.cache = None;
             }
         }
+        crate::incremental_tests::glyphs_placed(&mut list);
         list
     };
     let own = no_cache(ui.display_list().flatten());
@@ -367,10 +368,8 @@ fn kept_pieces_match_a_list_made_from_nothing() {
         if case % 2 == 1 {
             ui.frame.keep_from(2);
         }
-        // (and every fourth with runs moved by an offset, RF_PAINT_MOVES)
-        if case % 4 >= 2 {
-            ui.frame.keep_moves(true);
-        }
+        // (and half of them with runs moved by an offset, RF_PAINT_MOVES)
+        ui.frame.keep_moves(case % 4 >= 2);
         let mut st = State { size: (480.0, 600.0), time: 0.0, scale: 1.0 };
         let mut seen = ui.frame.paint_state(&ui.ctx);
         for round in 0..200 {
@@ -520,8 +519,11 @@ fn a_change_in_a_long_list_records_one_run() {
         painted.push((ui.stats().painted, ui.stats().reused));
         check(&mut ui, &format!("scroll step {step}"));
     }
-    // (ten rows show: at most two runs at the edges, and the root and the list)
-    assert!(painted[3..].iter().all(|&(p, _)| p <= 2 + 2 * 2 * crate::kept::RUN), "nodes recorded and pieces used per step: {painted:?}");
+    // (ten rows show: the root, the list, and at most three runs: the ones
+    // at the edges and the run next to one, whose ink (the text reaches a
+    // little above its box) was not all in view)
+    assert!(painted[3..].iter().all(|&(p, _)| p <= 2 + 3 * 2 * crate::kept::RUN), "nodes recorded and pieces used per step: {painted:?}");
+    assert!(painted[3..].iter().all(|&(_, r)| r >= 1), "nodes recorded and pieces used per step: {painted:?}");
 }
 
 /// Pixels replaced from outside reach a picture inside a layer whose
@@ -743,4 +745,53 @@ fn a_list_made_after_moves_of_lifted_nodes_stays_bounded() {
             ui.hit_test(x, y);
         }
     }
+}
+
+/// A run of rows moved by an offset (a list that scrolls by whole pixels)
+/// draws bit for bit what a new recording draws: boxes on the pixel grid
+/// land on the same pixels, and a glyph run keeps its glyph places while
+/// only its origin moves (`Cmd::Glyphs`). The rows have heights and
+/// paddings in parts of a pixel, so the glyph places are too. The CPU
+/// renderer draws the same pixels from both lists.
+#[test]
+fn runs_moved_by_an_offset_are_exact() {
+    let mut ui = Ui::with_threads(1);
+    // (a run of three rows is six commands: small pieces too)
+    ui.frame.keep_from(2);
+    ui.frame.keep_moves(true);
+    ui.set_stylesheet("main", ".list { flex-direction: column; overflow: scroll; height: 300 } .row { height: 21.3; flex-shrink: 0; padding-left: 3.7; background-color: #202020 }").unwrap();
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.set_root(root).unwrap();
+    let list = ui.add(Some(root), "box", "").unwrap();
+    ui.set(list, "class", "list").unwrap();
+    for i in 0..200 {
+        let row = ui.add(Some(list), "box", "").unwrap();
+        ui.set(row, "class", "row").unwrap();
+        ui.add_text(row, &format!("row {i}: a few words, Wq"), "").unwrap();
+    }
+    fn offsets(list: &DisplayList) -> usize {
+        list.cmds.iter().map(|c| if let rf_render::Cmd::List { list, offset } = c { (*offset != (0.0, 0.0)) as usize + offsets(list) } else { 0 }).sum()
+    }
+    let mut moved = 0;
+    // (scale 1, then 2 with steps of half a pixel: whole device pixels)
+    let steps = [0.0, 7.0, 47.0, 40.0, 60.0, 61.0, 20.0, 33.0, 34.0, 35.0].map(|at| (at, 1.0)).into_iter().chain([3.0, 40.5, 41.0, 41.5, 80.0, 79.5, 52.5, 52.0, 10.5, 11.0].map(|at| (at, 2.0)));
+    for (step, (at, scale)) in steps.enumerate() {
+        ui.set_pixel_scale(scale);
+        ui.set_scroll_offset(list, 0.0, at);
+        ui.update(400.0, 400.0);
+        moved += offsets(ui.display_list());
+        let kept = ui.display_list().clone();
+        let fresh = ui.flat_display_list();
+        let (a, b) = (kept.flatten(), fresh.flatten());
+        if let Some(i) = a.cmds.iter().zip(&b.cmds).position(|(x, y)| x != y).or((a.len() != b.len()).then_some(0)) {
+            panic!("step {step}: command {i} differs:\n{:?}\n{:?}", a.cmds.get(i), b.cmds.get(i));
+        }
+        let side = (400.0 * scale) as u32;
+        let mut renderer = rf_render::FatmapRenderer::new(1);
+        let (mut pa, mut pb) = (rf_render::Surface::new(side, side), rf_render::Surface::new(side, side));
+        renderer.render(&kept, ui.fonts(), &mut pa, scale, 0xFF00_0000);
+        renderer.render(&fresh, ui.fonts(), &mut pb, scale, 0xFF00_0000);
+        assert!(pa.pixels().0 == pb.pixels().0, "step {step}: the pixels differ");
+    }
+    assert!(moved >= 20, "runs used again at an offset: {moved}");
 }

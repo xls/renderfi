@@ -63,7 +63,7 @@ impl Scene {
             }
             3 | 4 => {
                 let words = ["kept", "pieces", "of a frame", "Row 17", "x"];
-                dl.cmds.push(Cmd::Glyphs { color: Self::color(r), glyphs: text(&self.fonts, self.font, r.pick(&words), rect.x, rect.y + 12.0, 11.0 + r.below(3) as f32), render: Default::default() });
+                dl.cmds.push(Cmd::Glyphs { color: Self::color(r), origin: (0.0, 0.0), glyphs: text(&self.fonts, self.font, r.pick(&words), rect.x, rect.y + 12.0, 11.0 + r.below(3) as f32), render: Default::default() });
             }
             5 => dl.path(r.pick(&self.paths).clone(), [1.0, 0.0, 0.0, 1.0, rect.x, rect.y], Some((Paint::Solid(Self::color(r)), FillRule::NonZero)), None),
             6 => dl.shadow(rect, 4.0, 2.0 + r.below(6) as f32, Self::color(r)),
@@ -89,7 +89,7 @@ impl Scene {
                 };
                 dl.cmds.push(Cmd::PushTransform { transform: t, animating });
                 dl.rect(Rect::new(0.0, 0.0, 30.0, 20.0), 2.0, Fill::Solid(Self::color(r)));
-                dl.cmds.push(Cmd::Glyphs { color: Self::color(r), glyphs: text(&self.fonts, self.font, "turn", 2.0, 14.0, 12.0), render: Default::default() });
+                dl.cmds.push(Cmd::Glyphs { color: Self::color(r), origin: (0.0, 0.0), glyphs: text(&self.fonts, self.font, "turn", 2.0, 14.0, 12.0), render: Default::default() });
                 dl.cmds.push(Cmd::PopTransform);
             }
             13..=15 => {
@@ -423,7 +423,7 @@ fn a_piece_that_cuts_the_pass_makes_the_same_frames() {
         let piece = {
             let mut dl = DisplayList::new();
             dl.rect(Rect::new(20.0, 20.0, 200.0, 120.0), 6.0, Fill::Solid(0xFF20_4060));
-            dl.cmds.push(Cmd::Glyphs { color: 0xFFFF_FFFF, glyphs: text(&fonts, font, "under the glass", 30.0, 50.0, 12.0), render: Default::default() });
+            dl.cmds.push(Cmd::Glyphs { color: 0xFFFF_FFFF, origin: (0.0, 0.0), glyphs: text(&fonts, font, "under the glass", 30.0, 50.0, 12.0), render: Default::default() });
             if cut != "blend" {
                 dl.backdrop(Rect::new(40.0, 30.0, 120.0, 60.0), Radii::uniform(8.0), filter([FilterOp::Blur(4.0)]), None);
             }
@@ -435,7 +435,7 @@ fn a_piece_that_cuts_the_pass_makes_the_same_frames() {
                 dl.pop_layer();
             }
             dl.rect(Rect::new(80.0, 100.0, 40.0, 20.0), 3.0, Fill::Solid(0x8030_90F0));
-            dl.cmds.push(Cmd::Glyphs { color: 0xFF10_1010, glyphs: text(&fonts, font, "on top", 84.0, 114.0, 11.0), render: Default::default() });
+            dl.cmds.push(Cmd::Glyphs { color: 0xFF10_1010, origin: (0.0, 0.0), glyphs: text(&fonts, font, "on top", 84.0, 114.0, 11.0), render: Default::default() });
             Arc::new(dl)
         };
         // many batches before the piece: text and shapes in turns
@@ -450,7 +450,7 @@ fn a_piece_that_cuts_the_pass_makes_the_same_frames() {
                 dl.push_layer(faded);
                 dl.rect(Rect::new(170.0, y, 30.0, 24.0), 0.0, Fill::Solid(0xFF40_90E0));
                 dl.pop_layer();
-                dl.cmds.push(Cmd::Glyphs { color: 0xFFFF_FFFF, glyphs: text(&fonts, font, "row", 14.0, y + 16.0, 12.0), render: Default::default() });
+                dl.cmds.push(Cmd::Glyphs { color: 0xFFFF_FFFF, origin: (0.0, 0.0), glyphs: text(&fonts, font, "row", 14.0, y + 16.0, 12.0), render: Default::default() });
                 let shape = Path::new(vec![PathVerb::MoveTo(140.0, y), PathVerb::LineTo(160.0, y), PathVerb::LineTo(150.0, y + 14.0), PathVerb::Close]);
                 dl.path(Arc::new(shape), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], Some((Paint::Solid(0xFF80_C040), FillRule::NonZero)), None);
             }

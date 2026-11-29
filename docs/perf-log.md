@@ -28,7 +28,7 @@ twice.
 | `RF_LAYOUT_CHECKS=0` | The layout does not end a change at the first node that keeps its size: it lays out every node above a change up to a box of a set size (the way before section 7). The layout is the same. |
 | `RF_PAINT_FLAT=1` | Builds every display list in one piece, with no kept pieces (the way before kept pieces). Also tells whether a wrong picture comes from a kept piece. |
 | `RF_PAINT_RUNS=0` | No runs of children as kept pieces (the way before section 8). |
-| `RF_PAINT_MOVES=1` | A run that only moved by whole pixels is used again at an offset (section 8). Off by default: not exact for text. |
+| `RF_PAINT_MOVES=0` | A run that only moved by whole pixels is recorded again, not used again at an offset (the way before section 8, "exact scroll reuse"). |
 | `RF_STARTUP_TRACE=1` | Prints where the time from the start of `main` to the first frame went (`rf_trace::startup`). |
 | `RF_VULKAN_ALL_DRIVERS=1` | Loads every installed Vulkan driver, also the ones for GPUs that are not in the machine. |
 
@@ -724,19 +724,56 @@ master with the same seeds: `bughunt_moving_styles_match_a_full_update`
 (seeds 3 and 10) and
 `bughunt_changes_drawn_equal_everything_drawn_while_moving` (seed 4).
 They are about the styles of a transition and a pixel of a moving node,
-not the display list. A new test is `a_change_in_a_long_list_records_one_run`. It counts the
+not the display list (fixed since: transitions over keyframes as in the
+CSS cascade, no transition in a hidden node, and a focus scope that
+restyles in the same update). A new test is `a_change_in_a_long_list_records_one_run`. It counts the
 nodes recorded for a change in view and out of view, and for a scroll
 with moves on.
 
-Tried, and off by default: **a run that only moved**
-(`RF_PAINT_MOVES=1`). A run whose children are all in view, moved by
-whole pixels, is used again with an offset. The 40 px scroll step of
-`list_bench` then goes from 13.3 to 4.1 µs (26 nodes instead of 138).
-It is not exact. Glyph positions moved by an offset differ from a new
-recording in their last bits. The CPU renderer then draws one pixel at
-the edge of a glyph in another way (`tree_pictures`, seed 5: `0A0A0A`
-against `060606`). Exact moves need glyph runs with an origin on the
-pixel grid. That is a change of `Cmd::Glyphs` in every backend.
+**Exact scroll reuse: a run that only moved** (on by default,
+`RF_PAINT_MOVES=0` turns it off). A run whose children are all in view,
+moved by whole pixels, is used again with an offset. At first it was off,
+because it was not exact. Two faults made other pixels than a new
+recording (`tree_pictures`, seed 5):
+
+1. Glyph places moved by an offset differed from a new recording in
+   their last bits, and the CPU renderer drew a pixel at the edge of a
+   glyph otherwise. Now a glyph run has an origin (`Cmd::Glyphs::origin`):
+   the whole pixels of the text's layout box less the scroll offsets. The
+   glyph places hold only the part within the pixel and the place in the
+   text, so an offset cannot change them. Every backend adds the offset
+   of a nested list to the origin first: the CPU renderer, the damage
+   bounds and the GPU builder (Vulkan, Direct3D 12, Metal, WebGPU). A box
+   snapped to the pixel grid is snapped before the scroll offset is taken
+   off (`frame::snap_off`): its edges move with it. Moves are used at
+   scales that are powers of two and with offsets on the pixel grid, where
+   these numbers are exact; at other scales a moved run is recorded again.
+2. A row at the edge of the view was counted as "in view" when any of it
+   was. Parts of it that were all outside the clip were left out of the
+   run, and the run, moved into the view, missed them (a row without its
+   icon). Now every child of the run must have its ink inside the clip in
+   the direction of the move.
+
+`kept_tests::runs_moved_by_an_offset_are_exact` compares the list (bit
+for bit) and the CPU pixels with a new recording at scales 1 and 2, rows
+with heights and paddings in parts of a pixel. `tree_pictures` passes
+with moves on (16 seeds). The random tests ran on 10 seeds with moves on
+(`random_changes`, `selector_changes`, `random_motion`, the kept test,
+`contain`), the bug hunts of moving styles and pixels on 20.
+
+`list_bench` (1,000 rows), display list in µs, the median of three runs
+in turns:
+
+| Case | moves off | moves on | nodes off | on |
+|---|---|---|---|---|
+| the list scrolls 40 px | 12.4 | 4.8 | 136 | 34 |
+| the label of one row | 2.9 | 2.9 | 22 | 22 |
+| hover from row to row | 4.4 | 4.4 | 31.6 | 31.6 |
+
+The scroll step costs 4.8 µs, not the 4.1 µs of the first, inexact
+version: the run at each edge that is only partly in view is recorded
+again (34 nodes, not 26). An origin per glyph run costs nothing that
+the benches can see.
 
 ## Tried, and what came of it
 
@@ -747,7 +784,7 @@ pixel grid. That is a change of `Cmd::Glyphs` in every backend.
 | Building the list in one piece when half of the nodes changed | no gain for scrolling, and the timeline's zoom lost its gain; reverted (it is done when more than twice as many marks as nodes came in) |
 | A texture for each region (dock area, panel, scroll container), put over the window when the region scrolls or moves | not built: it is not the same picture in every case (blending in other steps, no LCD text in a picture that is not opaque, other edge pixels at another place on the pixel grid), and the damage already leaves the regions that did not change alone, with no memory. See DESIGN 4.4 |
 | Matching the instances between two changes one by one for a list that scrolls | every search fails there and cost 50 µs a frame; the search stops after 16 instances in a row without a match (section 6) |
-| A run of rows that only scrolled, used again with an offset (`RF_PAINT_MOVES=1`) | a scroll step of `list_bench` from 13.3 to 4.1 µs, but glyph positions differ from a new recording in their last bits, and the CPU renderer draws a pixel of a glyph's edge otherwise; off by default (section 8) |
+| A run of rows that only scrolled, used again with an offset | not exact at first (glyph places in their last bits, rows partly in view); made exact with an origin per glyph run, and on by default (section 8, "exact scroll reuse") |
 | Runs of 8 children instead of 4 | one changed label recorded 38 nodes instead of 22 (4.0 against 3.5 µs); 4 kept (section 8) |
 | Looking for hello's memory in renderfi | of 39 MB resident, 26 MB are the Vulkan driver and libLLVM; the trace rings (3 MB of address space) were never resident |
 
