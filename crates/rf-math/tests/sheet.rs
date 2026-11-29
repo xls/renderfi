@@ -49,6 +49,13 @@ fn the_guide_code_runs() {
 }
 
 #[test]
+fn the_guide_editor_runs() {
+    let (mathml, tex) = example::editor();
+    assert_eq!(tex, r"E=mc^2+\frac{1}{2}");
+    assert!(mathml.starts_with("<math") && mathml.contains("<mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac>"), "{mathml}");
+}
+
+#[test]
 fn a_redraw_paints_no_formula_and_an_edit_paints_one() {
     let t = example::timings();
     assert_eq!(t.painted, (0, 1), "{t:?}");

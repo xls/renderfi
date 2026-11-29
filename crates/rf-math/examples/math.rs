@@ -5,6 +5,7 @@
 //!   cargo run --release -p rf-math --example math   # -> out/math-*.png
 
 use renderfi::{Clip, Font, Ui};
+use rf_math::edit::{Command, Structure};
 use rf_math::{Item, Metrics};
 use std::time::Instant;
 
@@ -91,6 +92,91 @@ pub fn measure(tex: &str, font_size: f32) -> Result<(f32, f32, f32, usize), rf_m
     Ok((layout.width, layout.ascent, layout.descent, glyphs))
 }
 // endregion
+
+// region: editor
+/// An equation editor: `editable` on a formula, a toolbar of boxes with
+/// `on-click` (with rf-widgets: buttons), and the formula bound to a
+/// signal as MathML.
+pub const EDITOR: &str = r##"
+<box class="editor">
+  <style>
+    .editor { flex-direction: column; gap: 8; padding: 16; background-color: #ffffff; color: #1a1a1a }
+    .tools { flex-direction: row; gap: 4 }
+    .tool { padding: 4 8; border-width: 1; border-color: #c0c4cc; border-radius: 4 }
+    .tool.on { background-color: #0b57d0; color: #ffffff }
+    .eq { font-size: 28; padding: 12; border-width: 1; border-color: #c0c4cc; border-radius: 6 }
+  </style>
+  <box class="tools">
+    <box class="tool" id="frac" on-click="eq.frac"><text>a/b</text></box>
+    <box class="tool" id="sqrt" on-click="eq.sqrt"><text>√</text></box>
+    <box class="tool" id="matrix" on-click="eq.matrix"><text>Matrix</text></box>
+    <box class="tool" id="undo" on-click="eq.undo"><text>Undo</text></box>
+  </box>
+  <math id="eq" class="eq" editable="true" display="block" text={bind note.formula} on-input="eq.input" on-selectionchange="eq.moved"/>
+</box>"##;
+// endregion
+
+// region: editor-toolbar
+/// A toolbar button: one command on the formula, like `execCommand`. The
+/// button took the focus, so the formula gets it back.
+pub fn on_editor_action(ui: &mut Ui, name: &str) {
+    let Some(eq) = ui.find("eq") else { return };
+    let command = match name {
+        "eq.frac" => Command::Fraction,
+        "eq.sqrt" => Command::SquareRoot,
+        "eq.matrix" => Command::Matrix { rows: 2, cols: 2 },
+        "eq.undo" => Command::Undo,
+        // the formula changed or the caret moved: the toolbar follows
+        "eq.input" | "eq.moved" => return sync_editor_toolbar(ui, eq),
+        _ => return,
+    };
+    rf_math::edit(ui, eq, &command);
+    ui.focus(Some(eq));
+    sync_editor_toolbar(ui, eq);
+}
+
+/// The buttons show where the caret is (in a fraction? in a matrix?).
+pub fn sync_editor_toolbar(ui: &mut Ui, eq: renderfi::NodeId) {
+    let Some(state) = rf_math::edit_state(ui, eq) else { return };
+    for (id, on) in [("frac", state.structure == Structure::Fraction), ("matrix", state.structure == Structure::Matrix)] {
+        if let Some(n) = ui.find(id) {
+            let _ = ui.set_class(n, "on", on);
+        }
+    }
+    if let Some(n) = ui.find("undo") {
+        let _ = ui.set(n, "disabled", !state.can_undo);
+    }
+}
+// endregion
+
+/// The editor of the guide, run: type a formula, use the toolbar, and
+/// return the signal (MathML) and the linear form (TeX).
+pub fn editor() -> (String, String) {
+    let mut ui = ui();
+    ui.set_data("note.formula", "<math><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></math>");
+    let root = ui.load_markup(EDITOR).expect("markup");
+    ui.set_root(root).unwrap();
+    ui.update(640.0, 240.0);
+    let eq = ui.find("eq").unwrap();
+    ui.focus(Some(eq));
+    let typ = |ui: &mut Ui, text: &str| {
+        for c in text.chars() {
+            for a in ui.input(renderfi::Input::Text(c.to_string())) {
+                on_editor_action(ui, &a.name);
+            }
+            ui.update(640.0, 240.0);
+        }
+    };
+    // typed: a sign and a number; the toolbar: a fraction of the number
+    typ(&mut ui, "+1");
+    on_editor_action(&mut ui, "eq.frac");
+    typ(&mut ui, "2");
+    std::fs::create_dir_all("out/guide").ok();
+    ui.render_to_image("out/guide/math-editor.png", &renderfi::ImageOptions::new(640, 240)).expect("png");
+    let mathml = ui.data("note.formula").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let tex = rf_math::with_editor(&mut ui, eq, |e, _| e.tex()).unwrap_or_default();
+    (mathml, tex)
+}
 
 /// The formulas of the sheet: a title and TeX.
 pub const FORMULAS: &[(&str, &str)] = &[
