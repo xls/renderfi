@@ -91,8 +91,12 @@ pub(crate) struct Space {
 /// True when the children of the node stay in its 3D space
 /// (`transform-style: preserve-3d`, and nothing that makes it flat).
 pub(crate) fn shares(l: &NodeLayout) -> bool {
-    let p = &l.style.paint;
-    p.transform.as_ref().is_some_and(|t| t.preserve_3d) && !p.clip && p.opacity >= 1.0 && p.effects.is_none() && l.clip().is_none()
+    shares_style(&l.style.paint) && l.clip().is_none()
+}
+
+/// What of [`shares`] the style says.
+pub(crate) fn shares_style(p: &rf_core::style::PaintStyle) -> bool {
+    p.transform.as_ref().is_some_and(|t| t.preserve_3d) && !p.clip && p.opacity >= 1.0 && p.effects.is_none()
 }
 
 /// The matrix of a child in `space`, or on its own when it is flattened.

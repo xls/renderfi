@@ -770,6 +770,30 @@ fn a_custom_property_transition_ends_on_the_value_as_written() {
     assert_eq!(ui.frame.css_var(root, "--tint"), Some("#204060"));
 }
 
+/// A `preserve-3d` node that gets a backdrop filter is flat now: its
+/// children are drawn again as flattened. (Found by the random test after
+/// the merge of the text group, case 5.)
+#[test]
+fn children_of_a_3d_node_made_flat_are_drawn_again() {
+    let root = NodeId(4294967297);
+    let (ghost, over, space, field) = (NodeId(4294967298), NodeId(4294967299), NodeId(4294967300), NodeId(4294967301));
+    same_after(&[
+        Step::Op(Op::Add { parent: root, at: 1, kind: "box", class: "ghost", word: "", made: ghost }),
+        Step::Op(Op::Toggle(root, "tsh")),
+        Step::Op(Op::Add { parent: ghost, at: 1, kind: "box", class: "over", word: "", made: over }),
+        Step::Op(Op::Add { parent: root, at: 2, kind: "tagged", class: "revwrap", word: "", made: space }),
+        Step::Op(Op::Toggle(space, "r3d")),
+        Step::Op(Op::Add { parent: space, at: 2, kind: "textarea", class: "cq", word: "two words", made: field }),
+        Step::Update,
+        Step::Op(Op::Style(field, "transform: perspective(200px) rotateY(20deg)".into())),
+        Step::Update,
+        Step::Op(Op::Scroll(over, 15.0, 71.0)),
+        Step::Update,
+        Step::Op(Op::Style(space, "backdrop-filter: blur(2px)".into())),
+        Step::Update,
+    ]);
+}
+
 /// A node that shows again (`display: none` goes) tells the nodes below
 /// it, also those it does not style again: a transition of one of them
 /// later starts from what it showed, it does not appear. (Found by the

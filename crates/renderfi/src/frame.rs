@@ -5666,6 +5666,13 @@ impl FrameState {
                 if !(same_vars && equal && same_off && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
                     self.kept.touch(id);
                 }
+                // the children stay in the node's 3D space or are flattened:
+                // their pieces hold that (`PushTransform3d::flatten`)
+                if !equal && crate::space3d::shares_style(&l.style.paint) != crate::space3d::shares_style(&cs.paint) {
+                    for &c in ctx.node(id).map_or(&[][..], |n| &n.children) {
+                        self.kept.touch(c);
+                    }
+                }
                 l.edit_rare(bar == ScrollbarStyle::DEFAULT, |r| r.bar = bar);
                 if l.icon() != icon.as_ref() {
                     // another graphic: another size, another picture
