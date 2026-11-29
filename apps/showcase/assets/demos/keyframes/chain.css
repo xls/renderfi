@@ -1,21 +1,67 @@
-/* A sequence: one `animation` value lists three animations; each starts
-   when the one before ends (its delay is the sum of the times before). */
-.k-chain .stage { width: 420; height: 200; border-radius: 8; background-color: var(--panel) }
-.k-chain .box {
-  position: absolute; left: 20; top: 20; width: 50; height: 50; border-radius: 6;
-  background-color: var(--accent);
-  animation: k-chain-right 0.8s ease-in-out forwards,
-             k-chain-down 0.8s ease-in-out 0.8s forwards,
-             k-chain-spin 0.8s ease-in-out 1.6s forwards;
-}
-.k-chain .box2 { left: 20; top: 120; background-color: #3fb950;
-  animation: k-chain-color 2.4s linear infinite }
-@keyframes k-chain-right { from { left: 20 } to { left: 340 } }
-@keyframes k-chain-down { from { top: 20 } to { top: 120 } }
-@keyframes k-chain-spin { from { transform: rotate(0deg) scale(1) } to { transform: rotate(180deg) scale(0.6) } }
-@keyframes k-chain-color { from { background-color: #3fb950 } 33% { background-color: #4a8cff }
-                           66% { background-color: #e5534b } to { background-color: #3fb950 } }
-/* with reduced motion the box is at its end place at once */
+/* Sequences: one `animation` value lists several animations, and each
+   delay is the sum of the times before it. `forwards` keeps the end of
+   a step, `backwards` holds the start during the delay. */
+.k-chain .row { gap: 16 }
+.k-chain .stage { width: 440; height: 250; flex-direction: column; border-radius: 14; align-items: center; justify-content: center; overflow: hidden;
+  background-image: radial-gradient(circle at 50% 40%, #312e81, #0f172a 75%) }
+.k-chain .stage > .label { position: absolute; bottom: 10; color: #94a3b8 }
+
+/* 1: the button is pressed, 2: it shrinks to a circle, 3: a loader turns,
+   4: it turns green and a check is drawn, 5: it grows into a card */
+.k-chain .send { width: 170; height: 48; border-radius: 24; align-items: center; justify-content: center; overflow: hidden;
+  background-color: #6366f1; box-shadow: 0 8px 24px #6366f160;
+  animation: k-chain-press 300ms ease-in-out 400ms,
+             k-chain-shrink 400ms cubic-bezier(0.6, 0, 0.4, 1) 700ms forwards,
+             k-chain-done 300ms ease-out 2100ms forwards,
+             k-chain-card 500ms cubic-bezier(0.2, 0.9, 0.3, 1) 2800ms forwards }
+.k-chain .word { color: #ffffff; font-weight: bold; font-size: 15;
+  animation: k-chain-out 150ms linear 700ms forwards }
+.k-chain .ring { position: absolute; width: 24; height: 24; border-radius: 12; border-width: 3;
+  border-color: #ffffff #ffffff #ffffff #ffffff30; opacity: 0;
+  animation: k-chain-turn 700ms linear infinite, k-chain-in 200ms 1000ms forwards, k-chain-out 150ms 2000ms forwards }
+.k-chain .check { position: absolute; width: 26; height: 26; color: #ffffff; clip-path: inset(0 100% 0 0);
+  icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 L10 17.5 L19 7"/></svg>';
+  animation: k-chain-draw 350ms ease-out 2200ms forwards, k-chain-up 500ms cubic-bezier(0.2, 0.9, 0.3, 1) 2800ms forwards }
+.k-chain .note { position: absolute; bottom: 20; flex-direction: column; align-items: center; opacity: 0;
+  animation: k-chain-rise 400ms ease-out 3200ms forwards }
+.k-chain .note .t { color: #ffffff; font-weight: bold }
+.k-chain .note .s { color: #dcfce7; font-size: 12 }
+
+/* 1: the mark drops in turning, 2: the name is wiped in, 3: a shine
+   passes over it, 4: the line below fades up, 5: the mark glows on */
+.k-chain .logo { flex-direction: row; align-items: center; gap: 14 }
+.k-chain .mark { width: 56; height: 56; border-radius: 16; align-items: center; justify-content: center;
+  background-image: linear-gradient(135deg, #22d3ee, #8b5cf6 55%, #ec4899);
+  animation: k-chain-drop 700ms cubic-bezier(0.34, 1.56, 0.64, 1) 200ms backwards,
+             k-chain-glow 1.6s ease-in-out 2400ms infinite alternate }
+.k-chain .inner { width: 22; height: 22; border-radius: 6; border-width: 4; border-color: #ffffff; transform: rotate(45deg) }
+.k-chain .name { overflow: hidden; clip-path: inset(0 100% 0 0); animation: k-chain-draw 600ms ease-out 800ms forwards }
+.k-chain .name text { color: #ffffff; font-size: 38; font-weight: bold }
+.k-chain .shine { position: absolute; left: 0; top: 0; width: 50; height: 100%; transform: translateX(-80px) skewX(-20deg);
+  background-image: linear-gradient(90deg, #ffffff00, #ffffffb0, #ffffff00);
+  animation: k-chain-shine 700ms ease-in-out 1500ms forwards }
+.k-chain .tagline { margin: 10 0 0 0; color: #c7d2fe; opacity: 0; animation: k-chain-rise 500ms ease-out 2000ms forwards }
+
+@keyframes k-chain-press { 50% { transform: scale(0.94) } }
+@keyframes k-chain-shrink { to { width: 48 } }
+@keyframes k-chain-done { to { background-color: #22c55e; box-shadow: 0 8px 28px #22c55e70 } }
+@keyframes k-chain-card { to { width: 260; height: 150; border-radius: 18 } }
+@keyframes k-chain-in { to { opacity: 1 } }
+@keyframes k-chain-out { to { opacity: 0 } }
+@keyframes k-chain-turn { to { transform: rotate(360deg) } }
+@keyframes k-chain-draw { to { clip-path: inset(0 0 0 0) } }
+@keyframes k-chain-up { to { transform: translateY(-22px) scale(1.4) } }
+@keyframes k-chain-rise { from { opacity: 0; transform: translateY(10px) } to { opacity: 1; transform: translateY(0px) } }
+@keyframes k-chain-drop { from { opacity: 0; transform: scale(0.2) rotate(-180deg) } }
+@keyframes k-chain-glow { from { box-shadow: 0 0 12px #8b5cf660 } to { box-shadow: 0 0 36px 6px #a78bfaa0 } }
+@keyframes k-chain-shine { to { transform: translateX(260px) skewX(-20deg) } }
+
+/* with reduced motion every scene shows its end at once */
 @media (prefers-reduced-motion: reduce) {
-  .k-chain .box:not(.box2) { animation: none; left: 340; top: 120; transform: rotate(180deg) scale(0.6) }
+  .k-chain .stage * { animation: none }
+  .k-chain .send { width: 260; height: 150; border-radius: 18; background-color: #22c55e }
+  .k-chain .word, .k-chain .ring, .k-chain .shine { opacity: 0 }
+  .k-chain .check { clip-path: none; transform: translateY(-22px) scale(1.4) }
+  .k-chain .name { clip-path: none }
+  .k-chain .note, .k-chain .tagline { opacity: 1 }
 }

@@ -83,7 +83,7 @@ pub const DEMOS: &[Demo] = &[
     live("keyframes/marquee", "Marquee", "a ticker through a clipping box"),
     live("keyframes/stagger", "Staggered entrance", "photos, avatars and cards, with growing delays"),
     live("keyframes/iterations", "Iterations", "infinite, alternate, a count, forwards"),
-    live("keyframes/chain", "A chain", "three animations, one after another"),
+    live("keyframes/chain", "A chain", "a button that turns into a loader, a check and a card; a logo reveal"),
     live("interaction/buttons", "Buttons", "lift, press, ripple, focus rings"),
     live("interaction/cards", "Cards", "lift, tilt and zoom under the pointer"),
     live("layout/filter", "Filtered grid", "cards fade out where they are, the rest glide over"),
