@@ -199,6 +199,9 @@ pub const RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO: RfStructureType = 73;
 pub const RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO: RfStructureType = 74;
 pub const RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO: RfStructureType = 75;
 pub const RF_STRUCTURE_TYPE_WIDGET_PROBLEM: RfStructureType = 76;
+pub const RF_STRUCTURE_TYPE_SIGNAL_WRITE: RfStructureType = 77;
+pub const RF_STRUCTURE_TYPE_WATCH_INFO: RfStructureType = 78;
+pub const RF_STRUCTURE_TYPE_SIGNAL_CHANGE: RfStructureType = 79;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1369,9 +1372,12 @@ pub struct RfDocumentPolicy {
     /// Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings.
     pub actions: *const c_char,
     pub actionsLength: usize,
-    /// Data paths the document may bind to (a path or a prefix up to a dot).
+    /// Signal paths the document may read in bindings (a path or a prefix up to a dot).
     pub dataPaths: *const c_char,
     pub dataPathsLength: usize,
+    /// Signal paths the document may write, with {bind path} and with handlers like on-click={open = !open} (a path or a prefix up to a dot). Empty: it writes nothing.
+    pub writePaths: *const c_char,
+    pub writePathsLength: usize,
     /// Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'.
     pub origins: *const c_char,
     pub originsLength: usize,
@@ -1427,6 +1433,93 @@ pub struct RfDocumentInfo {
     /// NULL: the strict policy.
     pub pPolicy: *const RfDocumentPolicy,
 }
+
+/// What one RfSignalWrite does.
+pub type RfSignalOp = i32;
+/// Set the signal at path to value. A value of RF_VALUE_TYPE_NULL takes the value away.
+pub const RF_SIGNAL_OP_SET: RfSignalOp = 0;
+/// Set the fields pFields below path ('user' and the field 'name' is 'user.name'). Other fields stay.
+pub const RF_SIGNAL_OP_SET_RECORD: RfSignalOp = 1;
+/// Replace the list at path with pRows, matched by key: a row that stays keeps its nodes. The fields of a row are the signals '<path>.<key>.<field>'.
+pub const RF_SIGNAL_OP_SET_LIST: RfSignalOp = 2;
+/// In the list at path, at index: take out removeCount rows and put in pRows.
+pub const RF_SIGNAL_OP_SPLICE_LIST: RfSignalOp = 3;
+/// Move the row at index of the list at path to toIndex (counted after the row was taken out).
+pub const RF_SIGNAL_OP_MOVE_ROW: RfSignalOp = 4;
+/// Set the fields pFields of the row of the list at path whose key is value (a string). Other fields and rows stay.
+pub const RF_SIGNAL_OP_PATCH_ROW: RfSignalOp = 5;
+/// Make path a computed signal: value is its expression as text ('cart.price * cart.qty'). It is computed when it is read and stale, never else.
+pub const RF_SIGNAL_OP_DEFINE_COMPUTED: RfSignalOp = 6;
+
+/// One write of rfWriteSignals. Zero it, set sType, op and path, then what the op needs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfSignalWrite {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub op: RfSignalOp,
+    /// The path of the signal: dotted names. The state of a component instance is '#<node id in hex>.<name>'.
+    pub path: *const c_char,
+    pub pathLength: usize,
+    /// SET: the value. PATCH_ROW: the key of the row. DEFINE_COMPUTED: the expression.
+    pub value: RfValue,
+    /// SET_RECORD, PATCH_ROW: the fields.
+    pub pFields: *const RfField,
+    pub fieldCount: u32,
+    /// SET_LIST, SPLICE_LIST: the rows.
+    pub pRows: *const RfRow,
+    pub rowCount: u32,
+    /// SPLICE_LIST, MOVE_ROW: the place in the list.
+    pub index: u32,
+    /// SPLICE_LIST: rows to take out.
+    pub removeCount: u32,
+    /// MOVE_ROW: the new place.
+    pub toIndex: u32,
+}
+
+/// What a watch looks at.
+pub type RfWatchKind = i32;
+/// One signal: 'cart.count'.
+pub const RF_WATCH_KIND_PATH: RfWatchKind = 0;
+/// Every signal below a path: 'form' hears 'form.name' and 'form.agree'.
+pub const RF_WATCH_KIND_PREFIX: RfWatchKind = 1;
+/// The value of an expression: 'cart.total > 100'. It is told when the value is another one.
+pub const RF_WATCH_KIND_EXPRESSION: RfWatchKind = 2;
+
+/// What rfCreateWatch watches.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfWatchInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub kind: RfWatchKind,
+    /// The path, the prefix or the expression.
+    pub text: *const c_char,
+    pub textLength: usize,
+}
+
+/// A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch. [own: caller, destroy: rfDestroyWatch]
+pub type RfWatch = u64;
+
+/// A change that a watch heard: the signal and its value now.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfSignalChange {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The watch that heard it.
+    pub watch: RfWatch,
+    /// The path of the signal; for an expression watch, the expression.
+    pub path: *const c_char,
+    pub pathLength: usize,
+    /// The value now. RF_VALUE_TYPE_NULL for a list and for a signal with no value.
+    pub value: RfValue,
+    /// 1: the signal is a list, and its rows changed.
+    pub list: RfBool32,
+}
+
+/// A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited]
+pub type RfWatchFn = Option<unsafe extern "C" fn(*mut c_void, *const RfSignalChange)>;
 
 /// Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox.
 #[repr(C)]
@@ -3374,12 +3467,14 @@ pub const RF_STORE_CHANGE_RESET: RfStoreChangeKind = 4;
 
 /// What rfBindStoreQuery shows a query in.
 pub type RfStoreViewKind = i32;
-/// The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field.
+/// The list signal path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. An insert is a splice of one row, an update writes the fields that changed.
 pub const RF_STORE_VIEW_LIST: RfStoreViewKind = 0;
 /// A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query.
 pub const RF_STORE_VIEW_DATA_GRID: RfStoreViewKind = 1;
 /// A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets.
 pub const RF_STORE_VIEW_TREE_VIEW: RfStoreViewKind = 2;
+/// The record signal path: the fields of the first row of the query are the signals '<path>.<field>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value.
+pub const RF_STORE_VIEW_RECORD: RfStoreViewKind = 3;
 
 /// How rfCreateStore makes a store.
 #[repr(C)]
@@ -3664,10 +3759,14 @@ pub type PFN_rfDestroyTarget = unsafe extern "C" fn(RfContext, *const c_char, us
 pub type PFN_rfRenderNodeToTarget = unsafe extern "C" fn(RfContext, *const c_char, usize, RfNode, f32, u32) -> RfResult;
 pub type PFN_rfLoadImage = unsafe extern "C" fn(RfContext, *const c_char, usize, *const u8, usize) -> RfResult;
 pub type PFN_rfSetDrawing = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfDrawCommand, usize) -> RfResult;
-pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfValue) -> RfResult;
-pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfRow, u32) -> RfResult;
+pub type PFN_rfWriteSignals = unsafe extern "C" fn(RfContext, *const RfSignalWrite, u32) -> RfResult;
+pub type PFN_rfGetSignal = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfValue) -> RfResult;
+pub type PFN_rfBindProperty = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
+pub type PFN_rfCreateWatch = unsafe extern "C" fn(RfContext, *const RfWatchInfo, RfWatchFn, *mut c_void, *mut RfWatch) -> RfResult;
+pub type PFN_rfDestroyWatch = unsafe extern "C" fn(RfContext, RfWatch) -> RfResult;
+pub type PFN_rfNextSignalChange = unsafe extern "C" fn(RfContext, *mut RfSignalChange) -> RfResult;
+pub type PFN_rfDumpSignals = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfSetPropertySchema = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfPropertyField, u32) -> RfResult;
-pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
 pub type PFN_rfScrollTo = unsafe extern "C" fn(RfContext, RfNode, *const RfScrollToInfo) -> RfResult;
 pub type PFN_rfScrollIntoView = unsafe extern "C" fn(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult;
@@ -3997,10 +4096,14 @@ pub struct Api {
     pub rfRenderNodeToTarget: PFN_rfRenderNodeToTarget,
     pub rfLoadImage: PFN_rfLoadImage,
     pub rfSetDrawing: PFN_rfSetDrawing,
-    pub rfSetData: PFN_rfSetData,
-    pub rfSetList: PFN_rfSetList,
+    pub rfWriteSignals: PFN_rfWriteSignals,
+    pub rfGetSignal: PFN_rfGetSignal,
+    pub rfBindProperty: PFN_rfBindProperty,
+    pub rfCreateWatch: PFN_rfCreateWatch,
+    pub rfDestroyWatch: PFN_rfDestroyWatch,
+    pub rfNextSignalChange: PFN_rfNextSignalChange,
+    pub rfDumpSignals: PFN_rfDumpSignals,
     pub rfSetPropertySchema: PFN_rfSetPropertySchema,
-    pub rfBind: PFN_rfBind,
     pub rfInput: PFN_rfInput,
     pub rfScrollTo: PFN_rfScrollTo,
     pub rfScrollIntoView: PFN_rfScrollIntoView,
@@ -4340,10 +4443,14 @@ impl Api {
             rfRenderNodeToTarget: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRenderNodeToTarget>(f("rfRenderNodeToTarget")?) },
             rfLoadImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfLoadImage>(f("rfLoadImage")?) },
             rfSetDrawing: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetDrawing>(f("rfSetDrawing")?) },
-            rfSetData: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetData>(f("rfSetData")?) },
-            rfSetList: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetList>(f("rfSetList")?) },
+            rfWriteSignals: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfWriteSignals>(f("rfWriteSignals")?) },
+            rfGetSignal: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetSignal>(f("rfGetSignal")?) },
+            rfBindProperty: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfBindProperty>(f("rfBindProperty")?) },
+            rfCreateWatch: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCreateWatch>(f("rfCreateWatch")?) },
+            rfDestroyWatch: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyWatch>(f("rfDestroyWatch")?) },
+            rfNextSignalChange: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNextSignalChange>(f("rfNextSignalChange")?) },
+            rfDumpSignals: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDumpSignals>(f("rfDumpSignals")?) },
             rfSetPropertySchema: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPropertySchema>(f("rfSetPropertySchema")?) },
-            rfBind: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfBind>(f("rfBind")?) },
             rfInput: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfInput>(f("rfInput")?) },
             rfScrollTo: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollTo>(f("rfScrollTo")?) },
             rfScrollIntoView: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollIntoView>(f("rfScrollIntoView")?) },

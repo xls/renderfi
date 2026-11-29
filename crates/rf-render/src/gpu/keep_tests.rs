@@ -51,7 +51,7 @@ impl Scene {
     fn commands(&self, r: &mut Rng, into: &mut Vec<Item>) {
         let rect = Self::place(r);
         let mut dl = DisplayList::new();
-        match r.below(12) {
+        match r.below(13) {
             0 | 1 => dl.rect(rect, r.below(8) as f32, Fill::Solid(Self::color(r))),
             2 => {
                 // a fill and its border: one instance
@@ -65,6 +65,11 @@ impl Scene {
             }
             5 => dl.path(r.pick(&self.paths).clone(), [1.0, 0.0, 0.0, 1.0, rect.x, rect.y], Some((Paint::Solid(Self::color(r)), FillRule::NonZero)), None),
             6 => dl.shadow(rect, 4.0, 2.0 + r.below(6) as f32, Self::color(r)),
+            12 => {
+                // a line that the app makes new in every frame (a wire being
+                // dragged): its sprite lives for one frame
+                dl.path(Self::wire(r, rect), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], None, Some((Paint::Solid(Self::color(r)), crate::StrokeStyle { width: 2.0, cap: crate::LineCap::Round, join: crate::LineJoin::Round, miter_limit: 4.0, dash: Arc::from([]), dash_offset: 0.0 })));
+            }
             7 => dl.cmds.push(Cmd::BoxShadow(Box::new(BoxShadow { rect, radii: Radii::uniform(3.0), blur: 1.0 + r.below(5) as f32, color: Self::color(r), cut: ShadowCut::None }))),
             8 => {
                 // a clip around some shapes
@@ -93,6 +98,14 @@ impl Scene {
             }
         }
         into.extend(dl.cmds.into_iter().map(Item::Cmd));
+    }
+
+    /// A line from the corner of `rect` to its other corner, one-frame.
+    fn wire(r: &mut Rng, rect: Rect) -> Arc<Path> {
+        let bend = r.below(30) as f32;
+        let mut p = Path::new(vec![PathVerb::MoveTo(rect.x, rect.y), PathVerb::CubicTo(rect.x + bend, rect.y, rect.x + rect.width - bend, rect.y + rect.height, rect.x + rect.width, rect.y + rect.height)]);
+        p.set_volatile(true);
+        Arc::new(p)
     }
 
     fn new(r: &mut Rng) -> Scene {
@@ -148,6 +161,15 @@ impl Scene {
                     Item::Cmd(Cmd::Rect { fill, .. }) => *fill = Fill::Solid(Self::color(r)),
                     Item::Cmd(Cmd::Glyphs { color, .. }) => *color = Self::color(r),
                     Item::Cmd(Cmd::Shadow { rect, .. }) => rect.x += 3.0,
+                    // the wire being dragged: a new path, its end moved
+                    Item::Cmd(Cmd::Path { path, .. }) if path.is_volatile() => {
+                        let (x, y) = match path.verbs[0] {
+                            PathVerb::MoveTo(x, y) => (x, y),
+                            _ => (0.0, 0.0),
+                        };
+                        let to = Rect::new(x, y, 10.0 + r.below(120) as f32, 5.0 + r.below(80) as f32);
+                        *path = Self::wire(r, to);
+                    }
                     _ => return,
                 }
             }
@@ -204,6 +226,7 @@ fn kept_instances_make_the_same_frames() {
         full.set_keep(false);
         // the frame before, as a backend's buffers would hold it
         let (mut instances, mut clips): (Vec<Instance>, Vec<Clip>) = (Vec::new(), Vec::new());
+        let mut old = Vec::new();
         let scale = *r.pick(&[1.0, 1.0, 1.5, 2.0]);
         let lcd = r.one_in(2);
         kept.set_lcd(lcd);
@@ -231,12 +254,11 @@ fn kept_instances_make_the_same_frames() {
                 }
             }
             // the damage holds every instance that is new, gone or another one
+            let new = boxes(frame.instances, frame.clips, frame.batches, kept.sprites.atlas(), step);
             if let Some(damage) = kept.damage() {
-                let old = boxes(&instances, &clips);
-                let new = boxes(frame.instances, frame.clips);
                 check_damage(&name, &old, &new, damage);
             }
-            (instances, clips) = (frame.instances.to_vec(), frame.clips.to_vec());
+            (instances, clips, old) = (frame.instances.to_vec(), frame.clips.to_vec(), new);
             kept.uploads_done();
             full.uploads_done();
         }
@@ -245,11 +267,23 @@ fn kept_instances_make_the_same_frames() {
 }
 
 /// Each instance as (all the shader reads of it, the pixels it can touch).
-fn boxes(instances: &[Instance], clips: &[Clip]) -> Vec<(Vec<u8>, PixelRect)> {
+/// The pages its batch reads are part of it. A sprite in a page of
+/// sprites that live for one frame shows something else in every frame
+/// (`frame` makes it unique).
+fn boxes(instances: &[Instance], clips: &[Clip], batches: &[Batch], atlas: &Atlas, frame: usize) -> Vec<(Vec<u8>, PixelRect)> {
     instances
         .iter()
-        .map(|i| {
+        .enumerate()
+        .map(|(k, i)| {
             let mut bytes = as_bytes(std::slice::from_ref(&Instance { clip: 0, ..*i })).to_vec();
+            if let Some(b) = batches.iter().find(|b| (b.first..b.first + b.count).contains(&(k as u32))) {
+                bytes.extend_from_slice(&b.mask_page.to_le_bytes());
+                bytes.extend_from_slice(&b.color_page.to_le_bytes());
+                let passing = |page: u32| page != NO_PAGE && atlas.pool(page) == Some(atlas::Pool::Transient);
+                if (passing(b.mask_page) || passing(b.color_page)) && matches!(i.kind & 0xFF, KIND_MASK | KIND_COLOR | KIND_LCD) {
+                    bytes.extend_from_slice(&frame.to_le_bytes());
+                }
+            }
             bytes.extend_from_slice(as_bytes(std::slice::from_ref(&clips[i.clip as usize])));
             if matches!(i.kind & 0xFF, KIND_BOX | KIND_BOX_SHADOW) {
                 // the numbers of the box, not where they are
@@ -292,6 +326,10 @@ fn check_damage(name: &str, old: &[(Vec<u8>, PixelRect)], new: &[(Vec<u8>, Pixel
 fn a_frame_that_did_not_change_has_no_damage_and_no_changed_bytes() {
     let mut r = Rng::new(7);
     let mut scene = Scene::new(&mut r);
+    // (a path made for one frame counts as changed in every frame: none here)
+    for p in &mut scene.pieces {
+        p.items.retain(|i| !matches!(i, Item::Cmd(Cmd::Path { path, .. }) if path.is_volatile()));
+    }
     let mut b = Builder::new(BuilderOptions::default());
     b.set_keep(true);
     let list = scene.list(0);
@@ -312,4 +350,40 @@ fn a_frame_that_did_not_change_has_no_damage_and_no_changed_bytes() {
     // another size: all of it
     b.build(&list, &scene.fonts, 641, 480, 1.0);
     assert_eq!(b.damage(), None);
+}
+
+/// A wire that is dragged: a new one-frame path in every frame, over a
+/// page of other shapes. The damage is the old and the new box of the
+/// wire, not the whole target.
+#[test]
+fn a_path_made_for_each_frame_damages_its_old_and_new_box() {
+    let (fonts, _) = fonts();
+    let mut b = Builder::new(BuilderOptions::default());
+    b.set_keep(true);
+    let list = |end: f32| {
+        let mut dl = DisplayList::new();
+        for i in 0..40 {
+            dl.rect(Rect::new((i % 8) as f32 * 80.0, (i / 8) as f32 * 90.0, 70.0, 80.0), 4.0, Fill::Solid(0xFF20_3040));
+        }
+        let mut path = Path::new(vec![PathVerb::MoveTo(100.0, 100.0), PathVerb::CubicTo(150.0, 100.0, end - 50.0, 200.0, end, 200.0)]);
+        path.set_volatile(true);
+        let style = crate::StrokeStyle { width: 2.0, cap: crate::LineCap::Round, join: crate::LineJoin::Round, miter_limit: 4.0, dash: Arc::from([]), dash_offset: 0.0 };
+        dl.path(Arc::new(path), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], None, Some((Paint::Solid(0xFFE0_A030), style)));
+        dl.rect(Rect::new(600.0, 420.0, 20.0, 20.0), 0.0, Fill::Solid(0xFFFF_FFFF));
+        Arc::new(dl)
+    };
+    b.build(&list(200.0), &fonts, 640, 480, 1.0);
+    b.build(&list(200.0), &fonts, 640, 480, 1.0);
+    for (step, end) in [210.0f32, 230.0, 260.0].into_iter().enumerate() {
+        b.build(&list(end), &fonts, 640, 480, 1.0);
+        let damage = b.damage().unwrap_or_else(|| panic!("step {step}: the whole target is damaged"));
+        let area: u64 = damage.iter().map(PixelRect::area).sum();
+        // the wire's boxes: about 100..end+4 x 96..204
+        assert!(area > 0 && area < (end as u64 + 10 - 90) * 120, "step {step}: {area} pixels: {damage:?}");
+        let inside = |x: i32, y: i32| damage.iter().any(|d| x >= d.x0 && x < d.x1 && y >= d.y0 && y < d.y1);
+        // the start, the old end and the new end of the wire
+        assert!(inside(101, 100) && inside(end as i32 - 1, 200), "step {step}: {damage:?}");
+        assert!(!inside(610, 430), "step {step}: the shapes far away keep their pixels: {damage:?}");
+        b.uploads_done();
+    }
 }

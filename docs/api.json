@@ -111,7 +111,10 @@
       {"name": "RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO", "value": 73, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO", "value": 74, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO", "value": 75, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", "value": 76, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", "value": 76, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SIGNAL_WRITE", "value": 77, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_WATCH_INFO", "value": 78, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SIGNAL_CHANGE", "value": 79, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -1278,8 +1281,10 @@
       {"name": "elementsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "actions", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings."},
       {"name": "actionsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
-      {"name": "dataPaths", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Data paths the document may bind to (a path or a prefix up to a dot)."},
+      {"name": "dataPaths", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Signal paths the document may read in bindings (a path or a prefix up to a dot)."},
       {"name": "dataPathsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "writePaths", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Signal paths the document may write, with {bind path} and with handlers like on-click={open = !open} (a path or a prefix up to a dot). Empty: it writes nothing."},
+      {"name": "writePathsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "origins", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'."},
       {"name": "originsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "schemes", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Origin policy: URL schemes that load (empty: https)."},
@@ -1438,18 +1443,93 @@
       {"name": "pCommands", "type": "const RfDrawCommand*", "dir": "in", "len": "commandCount", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "commandCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetData", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Set a data value; every property bound to the path ({path} in markup) updates.", "params": [
-      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    {"kind": "enum", "name": "RfSignalOp", "type": "int32_t", "doc": "What one RfSignalWrite does.", "values": [
+      {"name": "RF_SIGNAL_OP_SET", "value": 0, "doc": "Set the signal at path to value. A value of RF_VALUE_TYPE_NULL takes the value away."},
+      {"name": "RF_SIGNAL_OP_SET_RECORD", "value": 1, "doc": "Set the fields pFields below path ('user' and the field 'name' is 'user.name'). Other fields stay."},
+      {"name": "RF_SIGNAL_OP_SET_LIST", "value": 2, "doc": "Replace the list at path with pRows, matched by key: a row that stays keeps its nodes. The fields of a row are the signals '<path>.<key>.<field>'."},
+      {"name": "RF_SIGNAL_OP_SPLICE_LIST", "value": 3, "doc": "In the list at path, at index: take out removeCount rows and put in pRows."},
+      {"name": "RF_SIGNAL_OP_MOVE_ROW", "value": 4, "doc": "Move the row at index of the list at path to toIndex (counted after the row was taken out)."},
+      {"name": "RF_SIGNAL_OP_PATCH_ROW", "value": 5, "doc": "Set the fields pFields of the row of the list at path whose key is value (a string). Other fields and rows stay."},
+      {"name": "RF_SIGNAL_OP_DEFINE_COMPUTED", "value": 6, "doc": "Make path a computed signal: value is its expression as text ('cart.price * cart.qty'). It is computed when it is read and stale, never else."}
     ]},
-    {"kind": "function", "name": "rfSetList", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes).", "params": [
+    {"kind": "struct", "name": "RfSignalWrite", "sType": "RF_STRUCTURE_TYPE_SIGNAL_WRITE", "doc": "One write of rfWriteSignals. Zero it, set sType, op and path, then what the op needs.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "op", "type": "RfSignalOp", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The path of the signal: dotted names. The state of a component instance is '#<node id in hex>.<name>'."},
+      {"name": "pathLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "value", "type": "RfValue", "array": null, "len": null, "nullable": false, "doc": "SET: the value. PATCH_ROW: the key of the row. DEFINE_COMPUTED: the expression."},
+      {"name": "pFields", "type": "const RfField*", "array": null, "len": "fieldCount", "nullable": true, "doc": "SET_RECORD, PATCH_ROW: the fields."},
+      {"name": "fieldCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pRows", "type": "const RfRow*", "array": null, "len": "rowCount", "nullable": true, "doc": "SET_LIST, SPLICE_LIST: the rows."},
+      {"name": "rowCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "SPLICE_LIST, MOVE_ROW: the place in the list."},
+      {"name": "removeCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "SPLICE_LIST: rows to take out."},
+      {"name": "toIndex", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "MOVE_ROW: the new place."}
+    ]},
+    {"kind": "function", "name": "rfWriteSignals", "returns": "RfResult", "returnsNullable": false, "thread": "any", "read": false, "empty": false, "async": null, "feature": null, "doc": "Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pWrites", "type": "const RfSignalWrite*", "dir": "in", "len": "writeCount", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "writeCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetSignal", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": null, "doc": "Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "pRows", "type": "const RfRow*", "dir": "in", "len": "rowCount", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "rowCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+      {"name": "pValue", "type": "RfValue*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "change", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfBindProperty", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "binding", "type": "const char*", "dir": "in", "len": "bindingLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "bindingLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfWatchKind", "type": "int32_t", "doc": "What a watch looks at.", "values": [
+      {"name": "RF_WATCH_KIND_PATH", "value": 0, "doc": "One signal: 'cart.count'."},
+      {"name": "RF_WATCH_KIND_PREFIX", "value": 1, "doc": "Every signal below a path: 'form' hears 'form.name' and 'form.agree'."},
+      {"name": "RF_WATCH_KIND_EXPRESSION", "value": 2, "doc": "The value of an expression: 'cart.total > 100'. It is told when the value is another one."}
+    ]},
+    {"kind": "struct", "name": "RfWatchInfo", "sType": "RF_STRUCTURE_TYPE_WATCH_INFO", "doc": "What rfCreateWatch watches.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfWatchKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The path, the prefix or the expression."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "handle", "name": "RfWatch", "dispatchable": false, "own": "caller", "destroy": "rfDestroyWatch", "doc": "A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch."},
+    {"kind": "struct", "name": "RfSignalChange", "sType": "RF_STRUCTURE_TYPE_SIGNAL_CHANGE", "doc": "A change that a watch heard: the signal and its value now.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "watch", "type": "RfWatch", "array": null, "len": null, "nullable": false, "doc": "The watch that heard it."},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The path of the signal; for an expression watch, the expression."},
+      {"name": "pathLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "value", "type": "RfValue", "array": null, "len": null, "nullable": false, "doc": "The value now. RF_VALUE_TYPE_NULL for a list and for a signal with no value."},
+      {"name": "list", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "1: the signal is a list, and its rows changed."}
+    ]},
+    {"kind": "callback", "name": "RfWatchFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The userData given to rfCreateWatch."},
+      {"name": "pChange", "type": "const RfSignalChange*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Valid during the call."}
+    ]},
+    {"kind": "function", "name": "rfCreateWatch", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfWatchInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "callback", "type": "RfWatchFn", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "NULL: the changes queue for rfNextSignalChange."},
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "Given back to the callback."},
+      {"name": "pWatch", "type": "RfWatch*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": "rfDestroyWatch", "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyWatch", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "watch", "type": "RfWatch", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfNextSignalChange", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pChange", "type": "RfSignalChange*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDumpSignals", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetPropertySchema", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -1457,13 +1537,6 @@
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pFields", "type": "const RfPropertyField*", "dir": "in", "len": "fieldCount", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "The fields in row order. A field with a parent comes after it."},
       {"name": "fieldCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
-    ]},
-    {"kind": "function", "name": "rfBind", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Bind a node property to a data path.", "params": [
-      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfInput", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Feed an input event. Actions it triggers are read with rfNextAction.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -3703,9 +3776,10 @@
       {"name": "RF_STORE_CHANGE_RESET", "value": 4, "doc": "Everything changed (another order or window): read all rows again."}
     ]},
     {"kind": "enum", "name": "RfStoreViewKind", "type": "int32_t", "doc": "What rfBindStoreQuery shows a query in.", "values": [
-      {"name": "RF_STORE_VIEW_LIST", "value": 0, "doc": "The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field."},
+      {"name": "RF_STORE_VIEW_LIST", "value": 0, "doc": "The list signal path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. An insert is a splice of one row, an update writes the fields that changed."},
       {"name": "RF_STORE_VIEW_DATA_GRID", "value": 1, "doc": "A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query."},
-      {"name": "RF_STORE_VIEW_TREE_VIEW", "value": 2, "doc": "A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets."}
+      {"name": "RF_STORE_VIEW_TREE_VIEW", "value": 2, "doc": "A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets."},
+      {"name": "RF_STORE_VIEW_RECORD", "value": 3, "doc": "The record signal path: the fields of the first row of the query are the signals '<path>.<field>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value."}
     ]},
     {"kind": "struct", "name": "RfStoreInfo", "sType": "RF_STRUCTURE_TYPE_STORE_INFO", "doc": "How rfCreateStore makes a store.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -4184,6 +4258,9 @@
     ], "events": []},
     {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
       {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
+    ], "events": []},
+    {"kind": "nodeType", "name": "show", "base": "box", "doc": "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents). Inside a component template the children are made with the instance and hidden while false.", "properties": [
+      {"name": "when", "kind": "bool", "values": [], "default": "false", "flags": ["layout"], "category": "", "doc": "The children are there while this is true. Bind it: when={user.loggedIn}."}
     ], "events": []},
     {"kind": "nodeType", "name": "image", "base": "node", "doc": "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set.", "properties": [
       {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Name given to Ui::set_image or Ui::create_target, or an asset file ('images/logo.png', a URL) decoded on a worker thread."},

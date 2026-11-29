@@ -87,7 +87,7 @@ What it costs: a UI without add-ins pays one branch per input event and one per 
 
 | Key | What it does |
 |---|---|
-| **Ctrl+Shift+C** | Pick: move the mouse over the app, click an element. The click does not reach the app. Escape ends it. |
+| **Ctrl+Shift+C** | Pick: move the mouse over the app, click an element. The click does not reach the app, and the pick ends. Escape ends it too. |
 | **Ctrl+Shift+I** | Show or hide the inspector where it is. |
 | **Ctrl+Shift+E** | Start or end the layout editor ([editing-layouts.md](editing-layouts.md)). |
 
@@ -121,6 +121,8 @@ Edits are **live edits**: the stylesheets keep what was loaded, and the edits li
 ```
 
 The inspector has three places, like the profiler. **Detach** puts it into its own window, **Attach** brings it back; **Dock** asks the app for a panel (the modeler docks it beside the properties). Its own work is recorded on the profiler lane "inspector", so the profiler's numbers for your app stay your app's.
+
+In each place the app keeps its input, as with a browser's developer tools. The inspector takes only the input for its own panel: a click, a drag or the wheel over the panel, and the keys while the panel has the keyboard (it was clicked last, or one of its fields is edited). A click in the app gives the keys back. Only a pick takes a click in the app (one click; Escape ends a pick that waits). The [layout editor](editing-layouts.md) is the one mode that takes the app's pointer and keys, as a design tool does; its Edit button shows that it is on. A pick, the layout editor and what the panel shows stay as they are when you dock, detach or attach it.
 
 ### The Animations tab
 
@@ -416,6 +418,8 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Renderfi.setProperty` | nodeId, name, value, thisNode? | Set a property (null resets it). A text with a language key: like `DOM.setAttributeValue`. |
 | `Renderfi.snapshot` | nodeId?, all? | The UI as text: role, name, state and ref per element. |
 | `Renderfi.dumpTree` | | The laid-out node tree as text. |
+| `Renderfi.getSignals` | nodeId?, prefix? | The signals: `path`, `kind` (`value`, `list` or `computed`), `value`, `expression` and `stale` of a computed signal, `rows` of a list, and `readers`: who reads the signal (a property of a node with `nodeId` and `expression`, a computed signal, a watch). `nodeId`: only the signals that node reads. |
+| `Renderfi.dumpSignals` | | The signals as text: a line per signal with its value, and under it who reads it. |
 | `Renderfi.getBlockedActions` | | Actions of sandboxed documents that their policies dropped. |
 | `Renderfi.find` | &lt;locator&gt; or x, y | Elements with nodeId, role, name, bounds, visible, enabled. A selector with `>>` finds parts (with `heldNodeIds`, the real nodes a part holds). With x and y: the deepest node or part at that point. |
 | `Renderfi.getParts` | nodeId or partId | The parts inside a native widget or a part host: kind, id, label, bounds, states, properties (name, value, type, editable, choices), vars (name, value, styleId) and children. |

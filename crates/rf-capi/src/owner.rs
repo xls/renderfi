@@ -41,6 +41,8 @@ pub(crate) enum Reg {
     Codec(String),
     /// A function in the registry (plugin.rs).
     Function(String),
+    /// A watch on signals (signals.rs).
+    Watch(u64),
 }
 
 struct OwnerData {
@@ -230,6 +232,9 @@ fn remove(c: &CContext, ui: &mut Ui, owner: RfOwner, regs: Vec<Reg>) {
             Reg::Font(id) => crate::providers::remove_font(ui, id),
             Reg::Codec(id) => crate::providers::remove_codec(ui, &id),
             Reg::Function(name) => crate::plugin::remove_function(c, owner, &name),
+            Reg::Watch(id) => {
+                ui.unwatch(renderfi::WatchId(id));
+            }
         }
     }
     if !types.is_empty() {

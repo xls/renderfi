@@ -64,11 +64,10 @@ pub fn data_bindings() {
         .unwrap();
     ui.set_root(root).unwrap();
 
-    // one value: every property bound to the path changes, and nothing else is touched
-    let errors = ui.set_data("user.name", "Ada"); // errors of the bound properties, if any
-    assert!(errors.is_empty());
+    // one value: every property bound to the path changes at the next update, and nothing else is touched
+    ui.set_data("user.name", "Ada");
     ui.set_data("user.color", "#ffa040");
-    assert_eq!(ui.data("user.name"), Some(&Value::from("Ada")));
+    assert_eq!(ui.data("user.name"), Some(&Value::from("Ada"))); // the value is stored at once
 
     // a list: rows have a key and fields. Rows are matched by key, so a row that stays keeps its nodes.
     let rows = |labels: &[&str]| labels.iter().map(|l| Row::new(l.to_lowercase()).with("label", *l)).collect::<Vec<_>>();
@@ -78,15 +77,16 @@ pub fn data_bindings() {
     assert_eq!(ui.list_keys("tags"), ["ui", "rust"]);
 
     // from another thread: the changes wait for the next update
-    let sender = ui.data_sender();
+    let sender = ui.signal_sender();
     std::thread::spawn(move || sender.set("user.name", "Grace")).join().unwrap();
     ui.update(300.0, 100.0);
     assert_eq!(ui.data("user.name"), Some(&Value::from("Grace")));
 
-    // bind in code, what `attr={path}` does in markup
+    // bind in code, what `attr={...}` does in markup: a path or an expression
     let first = ui.context().node(root).unwrap().children[0];
     ui.bind(first, "opacity", "user.opacity").unwrap();
     ui.set_data("user.opacity", 0.5);
+    ui.flush_signals(); // what `update` does first: the readers of the written signals follow
     assert_eq!(ui.get(first, "opacity"), Ok(Value::Float(0.5)));
     assert!(ui.binding_count() >= 3);
     assert!(ui.take_warnings().is_empty());

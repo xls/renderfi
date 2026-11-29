@@ -92,6 +92,9 @@ fn the_node_graph_looks_the_same_on_gpu_and_cpu() {
 ///   in full. (A node is moved by its widget, not by a layout: its piece
 ///   and the wires at it must be drawn again where they are now, and the
 ///   damage must cover where they were.)
+/// - while a node or a wire is dragged, a frame draws a small part of the
+///   picture: the wires that follow the pointer are paths made for one
+///   frame, and they damage their old and new boxes, not the whole target.
 #[test]
 fn a_node_graph_drag_is_drawn_where_the_nodes_are_and_kept_frames_match_full_frames() {
     let (Some(mut kept), Some(mut full)) = (renderer(), renderer()) else { return };
@@ -115,9 +118,9 @@ fn a_node_graph_drag_is_drawn_where_the_nodes_are_and_kept_frames_match_full_fra
         let r = ui.screen_rect(ui.find(id).unwrap()).unwrap();
         ((r.x + 16.0) as usize, (r.y + r.height - 4.0) as usize)
     };
-    let (mut frames, mut partial, mut kept_instances) = (0, 0, 0);
+    let (mut frames, mut partial, mut kept_instances, mut worst) = (0, 0, 0, 0.0f64);
     // draw a frame with both renderers and compare; `node`: its body is drawn where it is
-    let mut draw = |ui: &mut Ui, what: &str, node: Option<&str>, look: &mut Option<u32>| {
+    let mut draw = |ui: &mut Ui, what: &str, node: Option<&str>, look: &mut Option<u32>| -> f64 {
         ui.set_time(frames as f64 / 60.0);
         ui.update(w as f32, h as f32);
         let at = node.map(|id| body(ui, id));
@@ -150,6 +153,7 @@ fn a_node_graph_drag_is_drawn_where_the_nodes_are_and_kept_frames_match_full_fra
                 panic!("{what}: the node's body at {x},{y} is {px:08x}, not {want:08x}: it is not drawn where it is; pictures in {}", dir.display());
             }
         }
+        stats.drawn_pixels as f64 / (w as u64 * h as u64) as f64
     };
     type Path = Box<dyn Fn(&Ui) -> ((f32, f32), (f32, f32))>;
     // (what, the node that moves, from and to): a node, the node with two
@@ -175,9 +179,25 @@ fn a_node_graph_drag_is_drawn_where_the_nodes_are_and_kept_frames_match_full_fra
             } else if step > 0 {
                 ui.input(Input::PointerMove { x, y });
             }
-            draw(&mut ui, &format!("{what}, step {step}"), *node, &mut look);
+            let drawn = draw(&mut ui, &format!("{what}, step {step}"), *node, &mut look);
+            // The share of the picture a frame of the drag may draw again:
+            // the old and new boxes of the dragged node and of the wires that
+            // follow it. (The first move also selects the node, raises it and
+            // takes its wires out of the path of the others; a pan moves the
+            // grid, so all of the graph is new.)
+            let budget = match *what {
+                "pull a wire" => 0.15,
+                "pan" => 1.0,
+                _ if step < 2 => 1.0,
+                _ => 0.35,
+            };
+            if (1..10).contains(&step) && budget < 1.0 {
+                assert!(drawn <= budget, "{what}, step {step}: {:.1}% of the picture was drawn again, the budget is {:.1}%", drawn * 100.0, budget * 100.0);
+                worst = worst.max(drawn);
+            }
         }
     }
+    println!("{}: a drag frame draws at most {:.1}% of the picture again", crate::backend::NAME, worst * 100.0);
     // the arrow keys move the selected node (mix, from its drag): its wires
     // are not pulled live, so these frames draw only their damage
     let mut look = None;
@@ -187,8 +207,7 @@ fn a_node_graph_drag_is_drawn_where_the_nodes_are_and_kept_frames_match_full_fra
         draw(&mut ui, &format!("key {step}"), Some("mix"), &mut look);
     }
     // the test must test something: instances kept from the frame before,
-    // and frames that drew only their damage (a frame with a wire that is
-    // being moved draws all: its path lives for one frame, see keep.rs)
+    // and frames that drew only their damage
     assert!(kept_instances > 0, "no instance was kept");
-    assert!(partial >= 6, "only {partial} of {frames} frames drew a part of the picture");
+    assert!(partial >= 30, "only {partial} of {frames} frames drew a part of the picture");
 }

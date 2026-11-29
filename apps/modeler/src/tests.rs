@@ -14,6 +14,8 @@ use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, Ui, Value, atoms};
 use timeline::{Timeline, TimelineView};
 use rf_widgets::Widgets;
 
+mod inspector_input;
+
 const W: f32 = 1600.0;
 const H: f32 = 1000.0;
 
@@ -2187,4 +2189,28 @@ fn the_outliner_icons_are_not_under_the_scroll_bar() {
         let root = t.doc().scene().roots()[0];
         assert!(!t.doc().scene().get(root).unwrap().visible, "{size:?}");
     }
+}
+
+
+#[test]
+fn scrubbing_the_ruler_far_left_stops_at_frame_zero_and_the_view_starts_there() {
+    let mut t = rigged();
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 10.0);
+    let ruler = t.ui.screen_rect(t.ui.find_by_class("tl-ruler")[0]).unwrap();
+    let y = ruler.y + 8.0;
+    let from = (ruler.x + 100.0, y);
+    t.move_to(from);
+    t.press(from, PointerButton::Primary, NONE);
+    for x in [ruler.x, ruler.x - 20.0, ruler.x - 300.0, 0.0] {
+        t.move_to((x, y));
+        for _ in 0..10 {
+            t.frame();
+            assert_eq!(t.scene.playhead, 0.0);
+            assert!(t.timeline.view_range().0 >= 0.0, "{:?}", t.timeline.view_range());
+        }
+    }
+    t.release((0.0, y), PointerButton::Primary);
+    let field = t.ui.find("frame").unwrap();
+    assert_eq!(rf_widgets::number::value(&t.ui, field), 0.0);
+    assert!(t.timeline.view_range().0 >= 0.0);
 }

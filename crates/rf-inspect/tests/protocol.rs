@@ -42,7 +42,11 @@ fn temp_dir(name: &str) -> PathBuf {
 fn app() -> TestApp {
     let mut ui = TestApp::widgets_ui();
     ui.set_mode(Mode::Debug);
-    TestApp::with_widgets(ui, MARKUP, (400.0, 300.0))
+    let mut app = TestApp::with_widgets(ui, MARKUP, (400.0, 300.0));
+    // signals for Renderfi.getSignals
+    app.ui.set_data("probe.count", 3);
+    app.ui.set_computed("probe.double", "probe.count * 2").unwrap();
+    app
 }
 
 /// Run `script` as a client on another thread while this thread is the
@@ -256,6 +260,19 @@ fn round_trips_over_a_unix_socket() {
         assert_eq!((props.get("type").as_str(), text.get("value").as_str(), text.get("isSet").as_bool()), (Some("input"), Some("Cube"), Some(true)));
         c.call("Renderfi.setProperty", obj(&[("nodeId", name.clone()), ("name", "text".into()), ("value", "Sphere".into())])).unwrap();
         assert!(c.call("Renderfi.dumpTree", Json::Null).unwrap().get("text").as_str().unwrap().contains("Sphere"));
+
+        // ---- signals: values and who reads them ----
+        let signals = c.call("Renderfi.getSignals", Json::Null).unwrap();
+        let list = signals.get("signals").items();
+        let find = |path: &str| list.iter().find(|s| s.get("path").as_str() == Some(path)).unwrap_or_else(|| panic!("no signal {path}: {signals:?}"));
+        let count = find("probe.count");
+        assert_eq!((count.get("kind").as_str(), count.get("value").as_u64()), (Some("value"), Some(3)));
+        let readers = count.get("readers").items();
+        assert!(readers.iter().any(|r| r.get("kind").as_str() == Some("computed") && r.get("path").as_str() == Some("probe.double")), "{readers:?}");
+        let double = find("probe.double");
+        assert_eq!((double.get("kind").as_str(), double.get("expression").as_str()), (Some("computed"), Some("probe.count * 2")));
+        let text = c.call("Renderfi.dumpSignals", Json::Null).unwrap();
+        assert!(text.get("text").as_str().unwrap().contains("probe.count = 3\n  <- computed probe.double"), "{text:?}");
 
         // ---- errors name the problem ----
         assert!(c.call("DOM.noSuchThing", Json::Null).unwrap_err().contains("no method"));

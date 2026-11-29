@@ -544,3 +544,37 @@ Not done, and why:
 | Tree view with template rows, wheel step, 218 µs | style and layout of the row nodes that come into view | |
 | Live charts on the GPU, 0.92 ms per frame (`bench/`) | each of the 4 drawings is a new path of 200 points per frame; a path that is replaced is drawn into a sprite as big as its box on the CPU and uploaded, every frame | not done here. A stroked line of many points as short pieces (sprites that hug the line) or as line instances in the shader would cut it; the second needs new shaders for the three GPU backends |
 | A display list command is 200 bytes (`size_of::<Cmd>()`; a paint is 64, a stroke style 32) | every pass over a list (GPU builder, damage, CPU renderer) reads it | `Cmd::Path` holds two paints and a stroke style inline and sets the size of every command; a box for them would make all commands much smaller. It changes the shape of a public enum that five crates match on, so it was left for a time when no other work is in those files |
+
+## Signals: what a write costs (2026-11-29)
+
+The state of the UI is in signals (docs/guide/state.md, docs/design/reactive-state.md). A write stores the value and puts the signal on a dirty list. The flush at the start of `Ui::update` goes to the readers of the written signals and to nothing else.
+
+`cargo run --release -p renderfi --example signal_bench`: a UI with 100,000 bindings on 79,804 signals. The load takes 116 ms and the first flush of all signals 12 ms. Then one signal is written and flushed, 200 times; the table has the median.
+
+| Case | Time | What the flush did |
+|---|---|---|
+| Idle flush (nothing written) | 20 ns | one check |
+| An equal write, and the flush | 50 ns | nothing |
+| 1 reader (an expression) | 230 ns | 1 expression, 1 property set |
+| 1 reader, through a typed handle (`Signal<T>`) | 200 ns | no lookup of the path |
+| 100 readers (plain paths) | 10 µs | 100 property sets |
+| 100 readers (expressions) | 15 µs | 100 expressions, 100 property sets |
+| 10,000 readers (plain paths) | 0.94 ms | 10,000 property sets |
+| 10,000 readers (expressions) | 1.46 ms | 10,000 expressions, 10,000 property sets |
+| 100 writes of one signal with 100 readers, one flush | 17 µs | 100 expressions, 100 property sets |
+| A write, then a read of a computed signal | 110 ns | computed once, at the read |
+| One field of a row; `count(rows, "done")` over 10,000 rows reads the list | 423 µs | 1 expression, 1 property set |
+
+What the numbers say:
+
+- The time follows the readers of the written signal: about 95 ns for a plain path and 150 ns for an expression, with 1, 100 or 10,000 readers. The other 90,000 bindings of the UI cost nothing.
+- A frame with no write pays 20 ns. A UI with no signals has empty tables.
+- A signal that is written 100 times before the update sets its properties once.
+- A list function (`count`, `sum`, `min`, `max`, `any`, `all`) walks the rows when the list or a field of a row changed: 42 ns per row here. It runs only then, and only once per flush. A list function over a very long list that changes in every frame is the case for a number that the app keeps itself, or for an rf-store query.
+
+The tests keep these properties with exact counters (`Ui::signal_stats`): an idle update runs no flush; a write with N readers sets N properties; a diamond of computed signals runs each one once; an equal write does nothing (crates/renderfi/src/signal_tests.rs). A random test compares the flush with a UI built from nothing, for 5 seeds.
+
+Not done, and why:
+
+- A list function reads the whole list, not one field of it: a change of a field that the function does not name runs it again (the last row of the table costs the same for `title`). The result is the same, so no property is set. Following single fields needs a reader list per field of a list; it waits for a case that needs it.
+- A property in a hidden subtree (`display: none`) is still set. The pipeline skips its layout and paint, as for every hidden node. What is not built (rows of a virtual list out of view, the children of a false `<show>`) has no readers.

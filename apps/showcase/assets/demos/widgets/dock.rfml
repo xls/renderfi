@@ -8,7 +8,7 @@
       </dock-area>
       <dock-split axis="column">
         <dock-area>
-          <dock-panel title="Editor"><text class="panel">fn main() {}</text></dock-panel>
+          <dock-panel title="Editor"><text class="panel">fn main() &#123;&#125;</text></dock-panel>
           <dock-panel title="Preview"><text class="panel">A second tab.</text></dock-panel>
         </dock-area>
         <dock-area size="90">

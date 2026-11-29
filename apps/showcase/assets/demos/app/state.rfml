@@ -1,0 +1,47 @@
+<box class="demo a-state">
+  <component name="state-more" props="title" state="open:bool=false">
+    <box class="more-head" on-click={open = !open}>
+      <text class="mark">{open ? "▾" : "▸"}</text>
+      <text>{title}</text>
+    </box>
+    <show when={open}><slot/></show>
+  </component>
+  <text class="hint">State is in signals: values with a name, like demo.count. Markup reads them in braces and writes them with bind and with one-line handlers. A write changes the readers of that signal and nothing else. Only "Add" and "Remove" below run code of the app.</text>
+  <box class="row top">
+    <box class="widget-card">
+      <text class="label">A counter: on-click=&#123;demo.count = demo.count + 1&#125;</text>
+      <box class="row">
+        <button on-click={demo.count = demo.count - 1}><text>−</text></button>
+        <text class="big">{demo.count ?? 0}</text>
+        <button class="try primary" on-click={demo.count = demo.count + 1}><text>+</text></button>
+        <text class="muted">{demo.count > 9 ? "many clicks" : (demo.count ?? 0) + " " + plural(demo.count, "click", "clicks")}</text>
+      </box>
+      <text class="label">Two-way: text=&#123;bind demo.name&#125;</text>
+      <box class="row">
+        <input class="field" text={bind demo.name} placeholder="Your name"/>
+        <text class={["hello", len(trim(demo.name)) == 0 && "muted"]}>{len(trim(demo.name)) == 0 ? "Type a name." : "Hello, " + trim(demo.name) + "!"}</text>
+      </box>
+      <state-more title="State of a component: state=&quot;open:bool=false&quot;">
+        <text class="muted">This text is in a show element. The component owns the state "open"; no signal of the app holds it.</text>
+      </state-more>
+    </box>
+    <box class="widget-card todos">
+      <text class="label">A list: count(demo.todos, "done") and len(demo.todos)</text>
+      <box class="row">
+        <input class="field" text={bind demo.draft} placeholder="A new task" on-submit="state.add"/>
+        <button on-click="state.add" disabled={len(trim(demo.draft)) == 0}><text>Add</text></button>
+      </box>
+      <repeat each={demo.todos} class="rows">
+        <box class={["todo", item.done && "done"]}>
+          <checkbox checked={bind item.done}/>
+          <text class="title">{item.title}</text>
+          <button class="remove" on-click={item.remove}><text>Remove</text></button>
+        </box>
+      </repeat>
+      <text class="muted">{count(demo.todos, "done")} of {len(demo.todos)} done</text>
+      <show when={len(demo.todos) > 0 && all(demo.todos, "done")}>
+        <text class="ok">All done.</text>
+      </show>
+    </box>
+  </box>
+</box>

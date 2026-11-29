@@ -150,10 +150,14 @@ typedef struct RfPluginApi {
     PFN_rfRenderNodeToTarget rfRenderNodeToTarget;
     PFN_rfLoadImage rfLoadImage;
     PFN_rfSetDrawing rfSetDrawing;
-    PFN_rfSetData rfSetData;
-    PFN_rfSetList rfSetList;
+    PFN_rfWriteSignals rfWriteSignals;
+    PFN_rfGetSignal rfGetSignal;
+    PFN_rfBindProperty rfBindProperty;
+    PFN_rfCreateWatch rfCreateWatch;
+    PFN_rfDestroyWatch rfDestroyWatch;
+    PFN_rfNextSignalChange rfNextSignalChange;
+    PFN_rfDumpSignals rfDumpSignals;
     PFN_rfSetPropertySchema rfSetPropertySchema;
-    PFN_rfBind rfBind;
     PFN_rfInput rfInput;
     PFN_rfScrollTo rfScrollTo;
     PFN_rfScrollIntoView rfScrollIntoView;
@@ -491,10 +495,14 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfRenderNodeToTarget = (PFN_rfRenderNodeToTarget)pContext->getProcAddress("rfRenderNodeToTarget", 20);
     rf_plugin_api.rfLoadImage = (PFN_rfLoadImage)pContext->getProcAddress("rfLoadImage", 11);
     rf_plugin_api.rfSetDrawing = (PFN_rfSetDrawing)pContext->getProcAddress("rfSetDrawing", 12);
-    rf_plugin_api.rfSetData = (PFN_rfSetData)pContext->getProcAddress("rfSetData", 9);
-    rf_plugin_api.rfSetList = (PFN_rfSetList)pContext->getProcAddress("rfSetList", 9);
+    rf_plugin_api.rfWriteSignals = (PFN_rfWriteSignals)pContext->getProcAddress("rfWriteSignals", 14);
+    rf_plugin_api.rfGetSignal = (PFN_rfGetSignal)pContext->getProcAddress("rfGetSignal", 11);
+    rf_plugin_api.rfBindProperty = (PFN_rfBindProperty)pContext->getProcAddress("rfBindProperty", 14);
+    rf_plugin_api.rfCreateWatch = (PFN_rfCreateWatch)pContext->getProcAddress("rfCreateWatch", 13);
+    rf_plugin_api.rfDestroyWatch = (PFN_rfDestroyWatch)pContext->getProcAddress("rfDestroyWatch", 14);
+    rf_plugin_api.rfNextSignalChange = (PFN_rfNextSignalChange)pContext->getProcAddress("rfNextSignalChange", 18);
+    rf_plugin_api.rfDumpSignals = (PFN_rfDumpSignals)pContext->getProcAddress("rfDumpSignals", 13);
     rf_plugin_api.rfSetPropertySchema = (PFN_rfSetPropertySchema)pContext->getProcAddress("rfSetPropertySchema", 19);
-    rf_plugin_api.rfBind = (PFN_rfBind)pContext->getProcAddress("rfBind", 6);
     rf_plugin_api.rfInput = (PFN_rfInput)pContext->getProcAddress("rfInput", 7);
     rf_plugin_api.rfScrollTo = (PFN_rfScrollTo)pContext->getProcAddress("rfScrollTo", 10);
     rf_plugin_api.rfScrollIntoView = (PFN_rfScrollIntoView)pContext->getProcAddress("rfScrollIntoView", 16);
@@ -824,10 +832,14 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfRenderNodeToTarget rf_plugin_api.rfRenderNodeToTarget
 #define rfLoadImage rf_plugin_api.rfLoadImage
 #define rfSetDrawing rf_plugin_api.rfSetDrawing
-#define rfSetData rf_plugin_api.rfSetData
-#define rfSetList rf_plugin_api.rfSetList
+#define rfWriteSignals rf_plugin_api.rfWriteSignals
+#define rfGetSignal rf_plugin_api.rfGetSignal
+#define rfBindProperty rf_plugin_api.rfBindProperty
+#define rfCreateWatch rf_plugin_api.rfCreateWatch
+#define rfDestroyWatch rf_plugin_api.rfDestroyWatch
+#define rfNextSignalChange rf_plugin_api.rfNextSignalChange
+#define rfDumpSignals rf_plugin_api.rfDumpSignals
 #define rfSetPropertySchema rf_plugin_api.rfSetPropertySchema
-#define rfBind rf_plugin_api.rfBind
 #define rfInput rf_plugin_api.rfInput
 #define rfScrollTo rf_plugin_api.rfScrollTo
 #define rfScrollIntoView rf_plugin_api.rfScrollIntoView

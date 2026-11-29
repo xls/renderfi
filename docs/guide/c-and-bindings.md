@@ -37,7 +37,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | properties | `rfSetProperty` (a null-typed value resets it), `rfGetProperty` |
 | markup and style | `rfLoadMarkup`, `rfSetStylesheet`, `rfSetLanguageText`, `rfAddSvg` |
 | files ([assets](assets.md#c-and-c)) | `rfSetAssetBundle` (an archive from `rf-bundle pack`, also as a C array), `rfSetAssetDirectory`, `rfLoadMarkupFile`, `rfSetStylesheetFile`, `rfLoadLanguageFile`, `rfAssetsPending`; `RF_ACTION_LOAD` / `RF_ACTION_ERROR` actions |
-| data | `rfSetData`, `rfSetList`, `rfBind` |
+| signals ([state](state.md)) | `rfWriteSignals` (set, record, list, splice, move, patch, computed: one function with `RfSignalWrite`), `rfGetSignal`, `rfBindProperty`, `rfCreateWatch`, `rfDestroyWatch`, `rfNextSignalChange`, `rfDumpSignals` |
 | property schemas | `rfSetPropertySchema`: describe an app object (an array of `RfPropertyField`) for `<property-grid schema="name"/>` |
 | pictures | `rfSetImage`, `rfLoadImage` (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS), `rfSetDrawing` |
 | render targets | `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget`, `rfRenderNodeToTarget` |
@@ -220,7 +220,7 @@ static int make(RfContext ctx, RfNode parent, const char* type, const char* clas
 static const char* MARKUP =
     "<box style='flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0'>"
     "  <style> .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42 } </style>"
-    "  <text text={title}>Title</text>"
+    "  <text id='title'>{title} ({len(files)} files)</text>"
     "  <repeat each={files} style='flex-direction: column'><text text={item.name}/></repeat>"
     "  <canvas src='plot' style='height: 60; background-color: #111317'/>"
     "</box>";
@@ -233,12 +233,16 @@ static int setup(RfContext ctx, RfNode* root, RfNode* button) {
     const char* css = ".btn:hover { background-color: #454953 }";
     CHECK(rfSetStylesheet(ctx, "theme", 5, css, strlen(css))); /* same name again: replace it */
 
-    RfValue title = string_value("Hello from C");
-    CHECK(rfSetData(ctx, "title", 5, &title));
+    /* the state is in signals: a value and a list, written as one step.
+       The markup reads them in braces; only their readers change. */
     RfField f1[1] = { { "name", 4, string_value("main.c") } };
     RfField f2[1] = { { "name", 4, string_value("renderfi.h") } };
     RfRow rows[2] = { { "a", 1, f1, 1 }, { "b", 1, f2, 1 } };
-    CHECK(rfSetList(ctx, "files", 5, rows, 2));
+    RfSignalWrite writes[2] = {
+        { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_SET, .path = "title", .pathLength = 5, .value = string_value("Hello from C") },
+        { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_SET_LIST, .path = "files", .pathLength = 5, .pRows = rows, .rowCount = 2 },
+    };
+    CHECK(rfWriteSignals(ctx, writes, 2));
 
     /* markup gives no handles to its nodes: keep the handles of nodes you make yourself */
     CHECK(make(ctx, *root, "box", "btn", NULL, NULL, button));
@@ -631,6 +635,137 @@ What it saves (`cargo run --release -p rf-capi --example call_overhead`, 20000 c
 | create a node and append it, same | 115 | 62 |
 | set a property, from Python ctypes | 820 | 45 for the call (plus the time Python takes to fill the array) |
 
+## Signals
+
+The state of a UI is in signals: values with a name that markup reads in braces. [state.md](state.md) is the model; this is how each language writes them. Every binding uses the same few C functions.
+
+| function | what it does |
+|---|---|
+| `rfWriteSignals(ctx, writes, count)` | apply writes as one step. An `RfSignalWrite` has an `op`: set a value, the fields of a record, a list, a splice, a moved row, fields of one row, or a computed signal. From another thread the writes are queued (`RF_QUEUED`) |
+| `rfGetSignal(ctx, path, len, &value)` | read a signal, also a computed one. `RF_EMPTY`: no value |
+| `rfBindProperty(ctx, node, property, binding, len)` | what `attr={...}` does in markup: a path, an expression, or `bind path` |
+| `rfCreateWatch(ctx, &info, callback, userData, &watch)` | run code when a signal, a prefix or the value of an expression changed. With no callback, the changes wait for `rfNextSignalChange` |
+| `rfDestroyWatch`, `rfNextSignalChange` | end a watch; take a queued change |
+| `rfDumpSignals(ctx, &text, &len)` | every signal with its value and who reads it |
+
+In C:
+
+```c
+// from: examples/c/guide.c#c-signals
+/* Signals are the state by name. A value that follows from other values is a
+   computed signal: an expression, with no code and no list of dependencies.
+   A watch runs code when a signal changed: for work outside the UI. */
+static int saves = 0;
+static void on_total(void* user, const RfSignalChange* change) {
+    (void)user;
+    if (change->value.type != RF_VALUE_TYPE_NULL) saves++; /* here an app saves, or sends a request */
+}
+
+static int signals(RfContext ctx) {
+    const char* expr = "cart.price * cart.qty";
+    RfSignalWrite writes[3] = {
+        { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_SET, .path = "cart.price", .pathLength = 10, .value = { .type = RF_VALUE_TYPE_FLOAT, .number = { 2.5 } } },
+        { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_SET, .path = "cart.qty", .pathLength = 8, .value = { .type = RF_VALUE_TYPE_INT, .integer = 2 } },
+        { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_DEFINE_COMPUTED, .path = "cart.total", .pathLength = 10, .value = string_value(expr) },
+    };
+    CHECK(rfWriteSignals(ctx, writes, 3)); /* one step: a frame never shows half of it */
+
+    RfWatchInfo info = { .sType = RF_STRUCTURE_TYPE_WATCH_INFO, .kind = RF_WATCH_KIND_PATH, .text = "cart.total", .textLength = 10 };
+    RfWatch watch;
+    CHECK(rfCreateWatch(ctx, &info, on_total, NULL, &watch));
+
+    RfValue total; memset(&total, 0, sizeof total);
+    CHECK(rfGetSignal(ctx, "cart.total", 10, &total)); /* computed now: 5 */
+    if (total.integer != 5) { fprintf(stderr, "cart.total is %lld\n", (long long)total.integer); return 1; }
+
+    RfSignalWrite more = { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_SET, .path = "cart.qty", .pathLength = 8, .value = { .type = RF_VALUE_TYPE_INT, .integer = 4 } };
+    CHECK(rfWriteSignals(ctx, &more, 1));
+    CHECK(rfUpdate(ctx, 480.0f, 300.0f)); /* the readers follow here, and the watch is called once */
+    if (saves != 1) { fprintf(stderr, "the watch ran %d times\n", saves); return 1; }
+    CHECK(rfDestroyWatch(ctx, watch));
+    return 0;
+}
+```
+
+In C++, `rf::Signal<T>` is a typed handle, `rf::setComputed` names a derived value and `rf::watch` takes a callable:
+
+```cpp
+// from: examples/cpp/guide.cpp#cpp-signals
+// rf::Signal<T> is a typed handle of a signal. A value that follows from other
+// values is a computed signal: an expression, with no list of dependencies.
+// rf::watch runs a callable when a signal changed: for work outside the UI.
+static void signals(rf::Context& ui) {
+    rf::Signal<double> price{ui, "cart.price", 2.5};
+    rf::Signal<int64_t> qty{ui, "cart.qty", 2};
+    rf::setComputed(ui, "cart.total", "cart.price * cart.qty");
+
+    int saves = 0;
+    rf::SignalWatch watch = rf::watch(ui, "cart.total", [&](const RfSignalChange&) { saves++; });  // it ends with the object
+
+    qty = 3;   // a write
+    qty += 1;  // read, then write
+    int64_t n = qty;
+    rf::Signal<double> total{ui, "cart.total"};  // a computed signal reads like any other
+    if (n != 4 || total.get() != 10.0) throw rf::Error(RF_ERROR_INVALID_ARGUMENT, "cart.total is not 10");
+    ui.update(480, 300);  // the readers follow here, and the watch is called once
+    if (saves != 1) throw rf::Error(RF_ERROR_INVALID_ARGUMENT, "the watch did not run once");
+}
+```
+
+In Python, `rf.Model` makes signals attributes of an object, and `@model.watch` is the watch:
+
+```python
+# from: examples/python/guide.py#py-signals
+class Cart(rf.Model):
+    """Signals as attributes: reading reads the signal, setting writes it."""
+    price = rf.signal("cart.price", 2.5)
+    qty = rf.signal("cart.qty", 2)
+    total = rf.signal("cart.total")  # a computed signal: see below
+
+def signals(ctx):
+    cart = Cart(lib, ctx)
+    # a value that follows from other values is a computed signal: an expression,
+    # with no code and no list of dependencies
+    rf.set_computed(lib, ctx, "cart.total", "cart.price * cart.qty")
+    saves = []
+
+    @cart.watch("cart.total")  # a watch: for work outside the UI (save, send)
+    def save(change):
+        saves.append(change.value)
+
+    cart.qty = 4
+    assert cart.total == 10, cart.total  # true at once: computed when it is read
+    check(lib.rfUpdate(ctx, 480.0, 300.0))  # the readers follow here, and the watch runs once
+    assert saves == [10], saves
+    cart.close()
+```
+
+In Swift, `@Signal` is a property wrapper for the properties of a `SignalModel` class (this part of the wrapper is written by hand in `crates/rf-gen/src/signals.swift`):
+
+```swift
+final class SignUp: SignalModel {
+    @Signal("form.name") var name = ""
+    @Signal("form.agree") var agree = false
+}
+
+let model = SignUp(ui)
+model.name = "Ada"                                              // one write
+model.onChange("form.name") { (name: String) in draft.save(name) }  // a watch
+try ui.setComputed("form.valid", "len(trim(form.name)) > 0 && form.agree")
+let valid: Bool = ui.signal("form.valid") ?? false
+```
+
+In AngelScript, `IntSignal`, `FloatSignal`, `BoolSignal` and `StringSignal` are typed handles, with `ui.setSignal`, `ui.signal` and `ui.setComputed` (`examples/angelscript/scripts/signals.as`):
+
+```text
+IntSignal count(ui, "cart.count", 0);   // a signal that has a value keeps it
+count = count.get() + 1;
+ui.setComputed("cart.total", "cart.count * cart.price");
+ui.setSignal("cart.note", Value("full"));
+```
+
+The rules are the same in every language: a value that follows from other values is a computed signal or an expression in markup, with no list of dependencies; a watch is for work outside the UI.
+
 ## C++
 
 `renderfi.hpp` is generated by rules, so it is always complete:
@@ -658,7 +793,7 @@ What it saves (`cargo run --release -p rf-capi --example call_overhead`, 20000 c
 static const char* MARKUP =
     "<box style='flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0'>"
     "  <style> .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42 } </style>"
-    "  <text text={title}>Title</text>"
+    "  <text id='title'>{title} ({len(files)} files)</text>"
     "  <repeat each={files} style='flex-direction: column'><text text={item.name}/></repeat>"
     "  <canvas src='plot' style='height: 60; background-color: #111317'/>"
     "</box>";
@@ -669,12 +804,18 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
     ui.setRoot(root);
     ui.setStylesheet("theme", ".btn:hover { background-color: #454953 }");
 
-    RfValue title = rf::value(std::string_view("Hello from C++"));
-    ui.setData("title", &title);
+    // the state is in signals: the markup reads them in braces
+    rf::setSignal(ui, "title", "Hello from C++");
     RfField f1[1] = {{"name", 4, rf::value(std::string_view("main.cpp"))}};
     RfField f2[1] = {{"name", 4, rf::value(std::string_view("renderfi.hpp"))}};
     RfRow rows[2] = {{"a", 1, f1, 1}, {"b", 1, f2, 1}};
-    ui.setList("files", rows, 2);
+    RfSignalWrite list = rf::init<RfSignalWrite>();  // sType is set
+    list.op = RF_SIGNAL_OP_SET_LIST;
+    list.path = "files";
+    list.pathLength = 5;
+    list.pRows = rows;
+    list.rowCount = 2;
+    ui.writeSignals(&list, 1);
 
     // markup gives no handles to its nodes: keep the handles of nodes you make yourself
     auto set = [&](RfNode node, const char* prop, std::string_view text) {
@@ -863,7 +1004,7 @@ def make(ctx, parent, type_name, classes=None, css=None, text=None):
 MARKUP = """
 <box style='flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0'>
   <style> .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42 } </style>
-  <text text={title}>Title</text>
+  <text id='title'>{title} ({len(files)} files)</text>
   <repeat each={files} style='flex-direction: column'><text text={item.name}/></repeat>
   <canvas src='plot' style='height: 60; background-color: #111317'/>
 </box>
@@ -880,16 +1021,9 @@ def setup(ctx):
     name, css = rf.utf8("theme"), rf.utf8(".btn:hover { background-color: #454953 }")
     check(lib.rfSetStylesheet(ctx, name[0], name[1], css[0], css[1]))
 
-    path = rf.utf8("title")
-    check(lib.rfSetData(ctx, path[0], path[1], ctypes.byref(value("Hello from Python"))))
-    fields = (rf.RfField * 2)(field("name", "main.py"), field("name", "renderfi.py"))
-    rows = (rf.RfRow * 2)()
-    for i, key in enumerate(["a", "b"]):
-        row = rf.RfRow(key=key, pFields=ctypes.pointer(fields[i]), fieldCount=1)
-        keep.append(row)
-        rows[i] = row
-    files = rf.utf8("files")
-    check(lib.rfSetList(ctx, files[0], files[1], rows, 2))
+    # the state is in signals: the markup reads them in braces
+    rf.set_signal(lib, ctx, "title", "Hello from Python")
+    rf.set_list(lib, ctx, "files", [("a", {"name": "main.py"}), ("b", {"name": "renderfi.py"})])
 
     # markup gives no handles to its nodes: keep the handles of nodes you make yourself
     button = make(ctx, root, "box", classes="btn")

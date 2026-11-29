@@ -129,7 +129,7 @@ impl Bound {
         // else a pooled row would still show the row it showed before
         let failed: Vec<(NodeId, Atom)> = match &f.target {
             Target::Data(path) => {
-                let errors = ui.set_data(path, f.value.clone());
+                let errors = ui.set_data_now(path, f.value.clone());
                 errors.into_iter().filter_map(|(node, _)| self.binds.iter().find(|b| b.field == i && b.node == node).map(|b| (node, b.prop))).collect()
             }
             Target::Prop(node, prop) => ui.set(*node, *prop, f.value.clone()).err().map(|_| (*node, *prop)).into_iter().collect(),
@@ -163,7 +163,7 @@ impl Bound {
             let f = &mut self.fields[field];
             f.value = now.clone();
             if let Target::Data(path) = &f.target {
-                let _ = ui.set_data(path, now.clone());
+                let _ = ui.set_data_now(path, now.clone());
             }
             self.see(ui, field);
             edits.push((field, now));
