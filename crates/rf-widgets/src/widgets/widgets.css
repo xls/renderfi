@@ -39,6 +39,12 @@ menu-bar { gap: 2 }
 menu { height: 22; padding: 0 8; border-radius: 4 }
 menu:hover, menu.open { background-color: var(--button-hover, #454953) }
 
+/* disabled widgets: each skin dims them; the pointer shows that they
+   take no input (a disabled widget is never hovered or pressed) */
+button:disabled, checkbox:disabled, toggle:disabled, radio:disabled, radio-group:disabled, slider:disabled, select:disabled,
+input:disabled, textarea:disabled, number-field:disabled, combo-box:disabled, segmented:disabled, date-picker:disabled,
+time-picker:disabled, color-picker:disabled, search-field:disabled, password-field:disabled { cursor: not-allowed }
+
 /* checkbox and toggle */
 checkbox, toggle { gap: 6; height: 20 }
 check-box { border-radius: 3; border-width: 1; border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21);

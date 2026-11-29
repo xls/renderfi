@@ -255,6 +255,39 @@ impl UiHook for Attached {
     }
 }
 
+/// A `required` widget whose `validity` was set by hand (in markup or by
+/// the app) follows its value from then on: it is `valid` as soon as it
+/// is filled or checked, and `user-invalid` when it is empty again. So an
+/// error shown on it goes away with the change that mends it, not at the
+/// next submit. Inside a `form` rf-app-kit keeps the validity (with all
+/// its rules); a widget without `validity` is left alone.
+fn follow_required(ui: &mut Ui, node: NodeId) -> Result<(), Error> {
+    let ctx = ui.context();
+    let Some(Value::Atom(validity)) = ctx.get_set(node, atoms::VALIDITY).cloned() else { return Ok(()) };
+    let required = ctx.intern("required");
+    if validity == atoms::NONE || ctx.get_set(node, required) != Some(&Value::Bool(true)) {
+        return Ok(());
+    }
+    if crate::tree::ancestors(ui, node).any(|n| crate::tree::is_a(ui, n, "form")) {
+        return Ok(());
+    }
+    // the value as rf-app-kit reads it: `value`, else `checked`
+    let value = ctx.intern("value");
+    let has_value = ctx.type_info(node).is_some_and(|t| t.property(value).is_some());
+    let empty = match ui.get(node, if has_value { value } else { atoms::CHECKED }) {
+        Ok(Value::String(s)) => s.is_empty(),
+        Ok(Value::Bool(b)) => !b,
+        Ok(Value::Null) | Err(_) => true,
+        Ok(_) => false,
+    };
+    let want = match (empty, validity) {
+        (false, atoms::INVALID | atoms::USER_INVALID) => atoms::VALID,
+        (true, atoms::VALID) => atoms::USER_INVALID,
+        _ => return Ok(()),
+    };
+    ui.set(node, atoms::VALIDITY, Value::Atom(want))
+}
+
 impl Widgets {
     /// Move the widgets into the UI (as a [`UiHook`]). From then on the
     /// app calls only `Ui::input` and `Ui::update`:
@@ -1377,6 +1410,7 @@ impl Widgets {
     }
 
     pub(crate) fn sync_kind(&self, ui: &mut Ui, node: NodeId, kind: WidgetKind) -> Result<(), Error> {
+        follow_required(ui, node)?;
         match kind {
             WidgetKind::Custom(i) => self.custom.sync(ui, i, node),
             kind => parts::sync(ui, &self.n, node, kind),

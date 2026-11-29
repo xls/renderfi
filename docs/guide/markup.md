@@ -494,6 +494,7 @@ Rules to know:
 - Name actions like `area.verb` (`file.save`, `tool.move`). Names starting with `widget:` and `dock:` belong to [rf-widgets](widgets.md); `Widgets::input` and `Dock::handle` take them.
 - To tell rows apart, bind the handler to a field of the row (`on-click={item.open}`), or read the `id` of `a.node`.
 - `disabled` nodes and nodes with `pointer-events: none` (and their children) get no input.
+- A `disabled` node still shows its own `cursor` when it has one (set on it or by a stylesheet, such as `button:disabled { cursor: not-allowed }`; the default cursor of its type does not count). rf-widgets sets `not-allowed` on its disabled widgets.
 - Tab and Shift+Tab move the focus through nodes with `on-click`, `on-key` or `focusable`, and inputs. `focusable="false"` opts out. The focused node matches `:focus`.
 - Hover, press and focus are CSS states (`:hover`, `:active`, `:focus`). Use them for looks: they cost no app code.
 - Escape during a drag sends `drag-cancel`.

@@ -1765,6 +1765,8 @@ Right-to-left UIs: the widgets mirror with `dir="rtl"` on the root. See [right-t
 
 The widgets set only what they need to work. `STYLE` is the default look. A whole other look is a skin: see [Skinning widgets](skinning.md) for the built-in skins and how to write one.
 
+**Disabled and wrong values.** Every skin dims a `disabled` widget, and the pointer over it is `not-allowed`; it is never hovered or pressed. A wrong value is styled with `:user-invalid` (the `validity` property). Inside a `form`, rf-app-kit sets `validity` after every change. Outside a form, a widget with `required` whose `validity` you set yourself follows its value from then on: it is `valid` as soon as it is checked or has a value, and `user-invalid` when it is empty again.
+
 **What CSS reaches.** Most widgets are made of nodes. Each node is a **part** with a type name (`slider-thumb`) or a class (`.check-mark`). Every [CSS property](css.md#properties) works on every part:
 
 - layout and size;

@@ -639,6 +639,9 @@ pub(crate) struct FrameState {
     top: FastMap<NodeId, u64>,
     /// The number the next node that joins the top layer gets.
     top_next: u64,
+    /// A disabled node with a `cursor` of its own was styled (ever): only
+    /// then the cursor is looked up under the pointer a second time.
+    disabled_cursors: bool,
     layout_key: (u64, u32, u32),
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
@@ -1006,6 +1009,10 @@ const SHEET_CACHE_MAX: usize = 1 << 14;
 const POINTER_NONE: u8 = 1;
 /// `disabled` or `inert` here or above (nothing below takes it back).
 const POINTER_OFF: u8 = 2;
+/// Inside a `disabled` node that has a `cursor` of its own (set on it or
+/// by a stylesheet, not its type's default): the pointer shows that
+/// cursor (`cursor: not-allowed`), though the node takes no input.
+const POINTER_DISABLED_CURSOR: u8 = 4;
 
 /// What a node hands down to its children when styles are computed.
 #[derive(Clone)]
@@ -4211,6 +4218,10 @@ impl FrameState {
         if inert || matches!(prop(OWN_DISABLED), Some(Value::Bool(true))) {
             pointer |= POINTER_OFF;
         }
+        if matches!(prop(OWN_DISABLED), Some(Value::Bool(true))) && matches!(own[OWN_CURSOR], Some(Value::Atom(c)) if *c != atoms::AUTO) {
+            pointer |= POINTER_DISABLED_CURSOR;
+            self.disabled_cursors = true;
+        }
         let ignores = pointer != 0;
         let text = cs.text;
         // drawn out of tree order, or moved by scrolling (nearly no node is)
@@ -6202,6 +6213,22 @@ impl FrameState {
     pub(crate) fn pick(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
         let root = ctx.root()?;
         self.hit(ctx, scroll, root, x, y, (0.0, 0.0), true, Visit::Tree, None)
+    }
+
+    /// The `cursor` of the disabled node under (x, y), when it has one of
+    /// its own (see `POINTER_DISABLED_CURSOR`). A disabled node takes no
+    /// pointer input, so the usual lookup (the hovered node) does not see it.
+    pub(crate) fn disabled_cursor_at(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<Atom> {
+        if !self.disabled_cursors {
+            return None;
+        }
+        // up to the disabled node itself: the parts below it may have other cursors
+        let marked = |n: NodeId| self.layout(n).is_some_and(|l| l.pointer & POINTER_DISABLED_CURSOR != 0);
+        let mut node = self.pick(ctx, scroll, x, y).filter(|&n| marked(n))?;
+        while let Some(p) = ctx.node(node).and_then(|n| n.parent).filter(|&p| marked(p)) {
+            node = p;
+        }
+        Some(self.layout(node)?.cursor)
     }
 
     /// Layout coordinates of `node` to the window (`Ui::node_to_screen`):

@@ -637,6 +637,10 @@ impl Ui {
         if let Some(c) = self.native_cursor() {
             return c;
         }
+        // a disabled node shows its own cursor (`cursor: not-allowed`)
+        if let Some(c) = self.input.pointer.and_then(|(x, y)| self.frame.disabled_cursor_at(&self.ctx, &self.input.scroll, x, y)) {
+            return c;
+        }
         let Some((n, c)) = self.input.hovered.and_then(|n| Some((n, self.frame.layout(n)?.cursor))) else { return atoms::DEFAULT };
         match c {
             atoms::AUTO if self.is_input(n) || self.text_selectable(n) => atoms::TEXT,
