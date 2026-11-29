@@ -1446,14 +1446,11 @@ fn plain_box(dl: &mut DisplayList, ps: &rf_core::style::PaintStyle, r: Rect, op:
         Some((top, bottom)) => Fill::VerticalGradient(with_opacity(top, op), with_opacity(bottom, op)),
         None => Fill::Solid(with_opacity(ps.background, op)),
     };
-    let border = with_opacity(ps.border_color, op);
-    // Under an opaque border, end the background in the middle of
-    // the border: else its soft (antialiased) edge shows through
-    // the border's soft edge as a light rim around round shapes.
-    let inset = if ps.border_width > 0.0 && border >> 24 == 0xFF { ps.border_width * 0.5 } else { 0.0 };
-    let bg = Rect::new(r.x + inset, r.y + inset, r.width - 2.0 * inset, r.height - 2.0 * inset);
-    dl.rect(bg, (ps.border_radius - inset).max(0.0), fill);
-    dl.border(r, ps.border_radius, ps.border_width, border);
+    // the background on the whole border box, under the border: the
+    // renderers keep its soft edge from showing through an opaque border
+    // (the GPU draws both as one shape)
+    dl.rect(r, ps.border_radius, fill);
+    dl.border(r, ps.border_radius, ps.border_width, with_opacity(ps.border_color, op));
 }
 
 /// The font of a text style. Plain sans and mono text (nearly all text)
@@ -7023,7 +7020,11 @@ impl FrameState {
                             if !self.contained.is_empty()
                                 && let Some(Some(badge)) = self.contained.get(&id)
                             {
-                                badge.draw(&mut dl, Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
+                                // the box the children are clipped to, as on entry
+                                let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
+                                let r = if snapping { snap(r, self.pixel_scale) } else { r };
+                                let (clip, radii) = crate::deco::child_clip(&l.style.paint, &r);
+                                badge.draw(&mut dl, clip, radii);
                             }
                         }
                         dl.pop_clip_radii(crate::deco::clip_is_layer(&l.style.paint, &l.rect));
@@ -7968,11 +7969,15 @@ pub(crate) fn fmt_value(ctx: &Context, v: &Value) -> String {
 }
 
 impl Badge {
-    /// A frame around `r` (the container's box) and the label in its top
-    /// right corner, over the document's own drawing.
-    fn draw(&self, dl: &mut DisplayList, r: Rect) {
+    /// A frame along the inside of `r` and the label in its top right
+    /// corner, over the document's own drawing. `r` and `radii` are the
+    /// clip of the container's children (its padding box, with the inner
+    /// radii of its corners): the frame follows the round corners of the
+    /// clip, so it is as wide in a corner as along a side.
+    fn draw(&self, dl: &mut DisplayList, r: Rect, radii: rf_render::styled::Radii) {
+        use rf_render::styled::{BorderSide, BoxFill, StyledBox};
         const COLOR: u32 = 0xFFD9_7706;
-        dl.border(r, 0.0, 2.0, COLOR);
+        dl.styled_box(StyledBox { rect: r, radii, fill: BoxFill::None, border: [BorderSide::solid(2.0, COLOR); 4] });
         let (w, h) = (self.size.0 + 10.0, self.size.1 + 4.0);
         let bg = Rect::new(r.x + r.width - w, r.y, w, h);
         dl.rect(bg, 0.0, Fill::Solid(COLOR));

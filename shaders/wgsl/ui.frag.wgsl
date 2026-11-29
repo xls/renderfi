@@ -91,6 +91,16 @@ fn text_coverage(coverage: f32, gamma: f32) -> f32 {
     return select(coverage, pow(coverage, gamma), gamma > 0.0);
 }
 
+// A box with a border, in one pixel: `outer` is the part of the pixel inside
+// the box, `inner` the part inside the border's inner edge, and the colors
+// are premultiplied. The fill shows alone on the inner part, and under the
+// border on the ring (CSS draws the background under the border). On a
+// pixel of the outer edge an opaque border so hides the fill: no fringe of
+// the fill's color shows outside the border.
+fn border_over_fill(fill: vec4f, border: vec4f, outer: f32, inner: f32) -> vec4f {
+    return fill * inner + (border + fill * (1.0 - border.a)) * (outer - inner);
+}
+
 // Part of the pixel at center `p` that is inside the rectangle `r`. Exact.
 fn box_coverage(p: vec2f, r: vec4f) -> f32 {
     let c: vec2f = clamp(min(p + 0.5, r.zw) - max(p - 0.5, r.xy), vec2f(0.0), vec2f(1.0));
@@ -329,9 +339,7 @@ fn transformed(p: vec2f) -> vec4f {
             inner = local_round_coverage(q, vec4f(v_rect.xy + width, v_rect.zw - width), max(radius - width, 0.0));
         }
         let t: f32 = clamp((q.y - v_rect.y) / (v_rect.w - v_rect.y), 0.0, 1.0);
-        let fill: vec4f = mix(v_color0, v_color1, t) * outer;
-        let border: vec4f = v_border * (outer - inner);
-        color = border + fill * (1.0 - border.a);
+        color = border_over_fill(mix(v_color0, v_color1, t), v_border, outer, inner);
     } else if (kind == KIND_MASK) {
         color = v_color0 * text_coverage(filtered(u_mask, q).r, v_shape.x);
     } else if (kind == KIND_SHADOW) {
@@ -679,13 +687,13 @@ fn styled_box(p: vec2f, flags: u32) -> vec4f {
     let r: vec4f = e.bounds;
     let outer: f32 = radii_coverage(q, r, e.round_rect, e.local);
     let base: u32 = index + select(1u, 2u, (flags & BOX_SIDE_COLORS) != 0u);
-    var color: vec4f = box_fill(q, e, base, flags) * outer;
+    let fill: vec4f = box_fill(q, e, base, flags);
+    var color: vec4f = fill * outer;
     if ((flags & BOX_BORDER) != 0u) {
         let w: vec4f = e.transform;
         let inside: vec4f = vec4f(r.xy + w.wx, r.zw - w.yz);
         let inner: f32 = min(outer, radii_coverage(q, inside, max(e.round_rect - w.wyyw, vec4f(0.0)), max(e.local - w.xxzz, vec4f(0.0))));
-        let border: vec4f = box_border(q, r, w, e, index, flags) * (outer - inner);
-        color = border + color * (1.0 - border.a); // border over fill
+        color = border_over_fill(fill, box_border(q, r, w, e, index, flags), outer, inner);
     }
     return color * box_clip(p, q);
 }
@@ -861,9 +869,7 @@ fn main(in: Varyings) -> @location(0) vec4f {
             inner = round_coverage(p, vec4f(v_rect.xy + width, v_rect.zw - width), max(radius - width, 0.0));
         }
         let t: f32 = clamp((p.y - v_rect.y) / (v_rect.w - v_rect.y), 0.0, 1.0);
-        let fill: vec4f = mix(v_color0, v_color1, t) * outer;
-        let border: vec4f = v_border * (outer - inner);
-        color = border + fill * (1.0 - border.a); // border over fill
+        color = border_over_fill(mix(v_color0, v_color1, t), v_border, outer, inner);
     } else if (v_kind == KIND_MASK) {
         color = v_color0 * text_coverage(textureLoad(u_mask, vec2i(p) + v_texel, 0).r, v_shape.x);
     } else if (v_kind == KIND_SHADOW) {

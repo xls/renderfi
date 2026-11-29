@@ -1,0 +1,14 @@
+box [0 0 400x260] align-content=flex-start background-color=#1d1f23ff flex-direction=row flex-wrap=wrap gap=12 padding=12 12 12 12 width=400px
+  box .b [12 12 80x56] border-radius=6 border-width=1
+  box .b [104 12 80x56] border-radius=12 border-width=3
+  box .b [196 12 80x56] border-bottom-left-radius="8" border-bottom-right-radius="16" border-bottom-width=4px border-left-width=1px border-right-width=6px border-top-left-radius="14" border-top-right-radius="10" border-top-width=2px
+  box .b [288 12 80x56] border-bottom-color="#f2b84b" border-left-color="#40c060" border-radius=12 border-right-color="#40c060" border-top-color="#e04040" border-width=4
+  box .b [12 80 80x56] border-bottom-color="#e04040" border-bottom-left-radius="6" border-bottom-right-radius="16" border-bottom-width=5px border-left-color="#f2b84b" border-left-width=3px border-right-color="#40c060" border-right-width=8px border-top-color="#e04040" border-top-left-radius="10" border-top-right-radius="0" border-top-width=2px
+  box .b [104 80 80x56] border-bottom-left-radius="3" border-bottom-right-radius="5" border-bottom-width=9px border-left-width=7px border-right-width=7px border-top-left-radius="5" border-top-right-radius="8" border-top-width=9px
+  box .b [196 80 112x40] border-bottom-left-radius="40" border-bottom-right-radius="30" border-top-left-radius="40" border-top-right-radius="30" border-width=3 height=40px width=112px
+  box .b [12 148 80x56] border-bottom-left-radius="30px 12px" border-bottom-right-radius="30px 12px" border-bottom-width=3px border-left-width=6px border-right-width=6px border-top-left-radius="30px 12px" border-top-right-radius="30px 12px" border-top-width=3px
+  box .b [104 148 80x56] border-color=#f2b84b80 border-radius=12 border-width=4
+  box #frame [196 148 120x64] background-color=#1d1f23ff border-color=#3a3d44ff border-radius=6 border-width=1 height=64px width=120px
+    box [197 149 48x62] padding=8 8 8 8
+      box [197 149 3000x3000] background-color=#e0505030 height=3000px left=0px position=fixed top=0px width=3000px
+      text [205 157 32x46] color=#f2b84bff text="Hello"

@@ -3793,7 +3793,10 @@ every hook starts with a test that is false while no document is loaded
   nothing of the document can be outside. Popups of widgets go into the
   container (`Ui::document_popup_scope`, used by rf-widgets). `modal` is
   refused (attribute and CSS). The badge is drawn when the container's
-  clip is popped, so it is over the document.
+  clip is popped, so it is over the document. Its frame lies along the
+  inside of that clip (the padding box, with the inner radii of the
+  corners), so a round corner shows the frame as wide as a side and not
+  cut off by the clip.
 - **Style isolation reuses the component scopes** (2.8.1), not a second
   scheme: the container is the `host` of the document's nodes, its style
   scope is a number above every type id (`Context::set_document_scope`),
