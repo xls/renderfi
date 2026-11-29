@@ -226,8 +226,12 @@ impl Ui {
                     stack.pop();
                 }
             }
-            // a node that is not shown (`display: none`) does nothing to counters
-            let ops = if self.frame.layout(n).is_some_and(|l| l.hidden) { &none } else { ops };
+            // a node that is not shown (`display: none` on it or above) does
+            // nothing to counters. (The styles of the nodes are read, not
+            // `NodeLayout::hidden`: a subtree that shows again keeps it
+            // until it is styled.)
+            let none_display = |x: NodeId| self.frame.layout(x).is_some_and(|l| l.style.layout.display == rf_layout::Display::None);
+            let ops = if none_display(n) || above.iter().any(|&a| none_display(a)) { &none } else { ops };
             let parent = above.first().copied().unwrap_or(NodeId::NULL);
             let stack_of = |stacks: &mut Vec<(Arc<str>, Vec<Instance>)>, name: &str| -> usize {
                 match stacks.iter().position(|(k, _)| &**k == name) {

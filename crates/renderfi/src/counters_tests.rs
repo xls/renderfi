@@ -153,3 +153,23 @@ fn html_lists_count_with_list_item() {
     let first = ui.context().node(li).unwrap().children[0];
     assert_eq!(ui.get(first, "text").unwrap(), Value::from("4."));
 }
+
+#[test]
+fn a_list_that_shows_again_counts_its_items() {
+    // a hidden list does nothing to counters; shown again, its items count
+    let css = ".hide { display: none } .all-u { all: unset; display: flex } .cnt { counter-reset: n } .cnt > * { counter-increment: n } .cnt > *::before { content: counter(n) }";
+    let run = |full: bool| {
+        let (mut ui, root) = page(css);
+        let item = ui.add(Some(root), "box", "").unwrap();
+        ui.set(root, "class", "hide cnt").unwrap();
+        ui.update(400.0, 300.0);
+        ui.set(root, "class", "hide cnt all-u").unwrap();
+        if full {
+            ui.frame.invalidate();
+        }
+        ui.update(400.0, 300.0);
+        before(&ui, item)
+    };
+    assert_eq!(run(true), "1");
+    assert_eq!(run(false), "1");
+}
