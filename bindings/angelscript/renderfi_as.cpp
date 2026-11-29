@@ -587,6 +587,58 @@ struct M_RfScrollToInfo {
     m.behavior = c.behavior;
 }
 
+// How rfScrollToIndex shows a row of a virtual repeat.
+struct M_RfScrollToIndexInfo {
+    RfScrollAlign align{};
+    RfScrollBehavior behavior{};
+    bool focus{};
+};
+[[maybe_unused]] inline void toC(const M_RfScrollToIndexInfo& m, RfScrollToIndexInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO;
+    c.pNext = nullptr;
+    c.align = m.align;
+    c.behavior = m.behavior;
+    c.focus = (RfBool32)((m.focus) ? 1 : 0);
+}
+[[maybe_unused]] inline void fromC(const RfScrollToIndexInfo& c, M_RfScrollToIndexInfo& m) {
+    m.align = c.align;
+    m.behavior = c.behavior;
+    m.focus = (c.focus) != 0;
+}
+
+// What a virtual repeat shows after the last rfUpdate.
+struct M_RfVirtualRange {
+    uint32_t count{};
+    uint32_t first{};
+    uint32_t last{};
+    uint32_t builtFirst{};
+    uint32_t builtLast{};
+    float offset{};
+    float totalSize{};
+};
+[[maybe_unused]] inline void toC(const M_RfVirtualRange& m, RfVirtualRange& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE;
+    c.pNext = nullptr;
+    c.count = (uint32_t)(m.count);
+    c.first = (uint32_t)(m.first);
+    c.last = (uint32_t)(m.last);
+    c.builtFirst = (uint32_t)(m.builtFirst);
+    c.builtLast = (uint32_t)(m.builtLast);
+    c.offset = (float)(m.offset);
+    c.totalSize = (float)(m.totalSize);
+}
+[[maybe_unused]] inline void fromC(const RfVirtualRange& c, M_RfVirtualRange& m) {
+    m.count = (uint32_t)(c.count);
+    m.first = (uint32_t)(c.first);
+    m.last = (uint32_t)(c.last);
+    m.builtFirst = (uint32_t)(c.builtFirst);
+    m.builtLast = (uint32_t)(c.builtLast);
+    m.offset = (float)(c.offset);
+    m.totalSize = (float)(c.totalSize);
+}
+
 // Something the user did that the app may act on (see the on-* properties).
 struct M_RfAction {
     RfActionEvent event{};
@@ -3215,6 +3267,77 @@ struct M_RfRouteInfo {
     m.historyLength = (uint32_t)(c.historyLength);
 }
 
+// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting.
+struct M_RfLocaleInfo {
+    std::string language;
+    std::string format;
+};
+[[maybe_unused]] inline void toC(const M_RfLocaleInfo& m, RfLocaleInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_LOCALE_INFO;
+    c.pNext = nullptr;
+    c.language = m.language.empty() ? nullptr : m.language.data();
+    c.languageLength = m.language.size();
+    c.format = m.format.empty() ? nullptr : m.format.data();
+    c.formatLength = m.format.size();
+}
+[[maybe_unused]] inline void fromC(const RfLocaleInfo& c, M_RfLocaleInfo& m) {
+    m.language.assign(c.language ? c.language : "", c.language ? c.languageLength : 0);
+    m.format.assign(c.format ? c.format : "", c.format ? c.formatLength : 0);
+}
+
+// One text of an RF_FORMAT_LIST.
+struct M_RfFormatItem {
+    std::string text;
+};
+[[maybe_unused]] inline void toC(const M_RfFormatItem& m, RfFormatItem& c, Scratch& s) {
+    (void)s;
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+}
+[[maybe_unused]] inline void fromC(const RfFormatItem& c, M_RfFormatItem& m) {
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+}
+
+// What rfFormat formats. Zero it, set sType and kind, then what the kind needs.
+struct M_RfFormatInfo {
+    RfFormatKind kind{};
+    std::string locale;
+    double value{};
+    double value2{};
+    std::string unit;
+    ArrRef pItems;
+    std::string options;
+};
+[[maybe_unused]] inline void toC(const M_RfFormatInfo& m, RfFormatInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_FORMAT_INFO;
+    c.pNext = nullptr;
+    c.kind = m.kind;
+    c.locale = m.locale.empty() ? nullptr : m.locale.data();
+    c.localeLength = m.locale.size();
+    c.value = (double)(m.value);
+    c.value2 = (double)(m.value2);
+    c.unit = m.unit.empty() ? nullptr : m.unit.data();
+    c.unitLength = m.unit.size();
+    if (m.pItems.p && m.pItems.p->GetSize()) {
+        asUINT n = m.pItems.p->GetSize();
+        RfFormatItem* p = s.alloc<RfFormatItem>(n);
+        for (asUINT i = 0; i < n; i++) toC(*static_cast<const M_RfFormatItem*>(m.pItems.p->At(i)), p[i], s);
+        c.pItems = p;
+        c.itemCount = (uint32_t)n;
+    }
+    c.options = m.options.empty() ? nullptr : m.options.data();
+    c.optionsLength = m.options.size();
+}
+[[maybe_unused]] inline void fromC(const RfFormatInfo& c, M_RfFormatInfo& m) {
+    m.kind = c.kind;
+    m.locale.assign(c.locale ? c.locale : "", c.locale ? c.localeLength : 0);
+    m.value = (double)(c.value);
+    m.value2 = (double)(c.value2);
+    m.unit.assign(c.unit ? c.unit : "", c.unit ? c.unitLength : 0);
+    m.options.assign(c.options ? c.options : "", c.options ? c.optionsLength : 0);
+}
+
 // How rfCreateStore makes a store.
 struct M_RfStoreInfo {
     RfStoreBackend backend{};
@@ -3872,6 +3995,11 @@ void ctor_RfFetchInfo(asIScriptGeneric* gen) {
 void ctor_RfSocketInfo(asIScriptGeneric* gen) {
     M_RfSocketInfo* m = new (gen->GetObject()) M_RfSocketInfo();
     m->pHeaders.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<HttpHeader>"));
+}
+
+void ctor_RfFormatInfo(asIScriptGeneric* gen) {
+    M_RfFormatInfo* m = new (gen->GetObject()) M_RfFormatInfo();
+    m->pItems.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<FormatItem>"));
 }
 
 void ctor_RfStoreCollectionInfo(asIScriptGeneric* gen) {
@@ -5323,6 +5451,28 @@ void g_rfScrollTo(asIScriptGeneric* gen) {
     toC(*static_cast<const M_RfScrollToInfo*>(gen->GetArgAddress(1)), c1, s);
     RfResult r = rfScrollTo(self, v0, &c1);
     if (r < 0) { fail("rfScrollTo", r); return; }
+}
+
+void g_rfScrollToIndex(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
+    RfScrollToIndexInfo c2{};
+    toC(*static_cast<const M_RfScrollToIndexInfo*>(gen->GetArgAddress(2)), c2, s);
+    RfResult r = rfScrollToIndex(self, v0, v1, &c2);
+    if (r < 0) { fail("rfScrollToIndex", r); return; }
+}
+
+void g_rfGetVirtualRange(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfVirtualRange o2{};
+    o2.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE;
+    RfResult r = rfGetVirtualRange(self, v0, &o2);
+    if (r < 0) { fail("rfGetVirtualRange", r); return; }
+    fromC(o2, *static_cast<M_RfVirtualRange*>(gen->GetArgAddress(1)));
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfScrollIntoView(asIScriptGeneric* gen) {
@@ -7133,6 +7283,28 @@ void g_rfGetRoute(asIScriptGeneric* gen) {
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
+void g_rfSetLocale(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfLocaleInfo c0{};
+    toC(*static_cast<const M_RfLocaleInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfSetLocale(self, &c0);
+    if (r < 0) { fail("rfSetLocale", r); return; }
+}
+
+void g_rfFormat(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfFormatInfo c0{};
+    toC(*static_cast<const M_RfFormatInfo*>(gen->GetArgAddress(0)), c0, s);
+    const char* o2 = nullptr;
+    size_t o2n = 0;
+    RfResult r = rfFormat(self, &c0, &o2, &o2n);
+    if (r < 0) { fail("rfFormat", r); return; }
+    std::string rv = std::string(o2 ? o2 : "", o2 ? o2n : 0);
+    gen->SetReturnObject(&rv);
+}
+
 void g_rfDefineStoreCollection(asIScriptGeneric* gen) {
     RfStore self = static_cast<RfStore>(gen->GetObject());
     Scratch s;
@@ -7645,6 +7817,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "SocketState",
         "SocketEventType",
         "NavigateKind",
+        "FormatKind",
         "StoreBackend",
         "StoreFieldKind",
         "StoreWriteKind",
@@ -7762,10 +7935,14 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_ROUTE_INFO", 82},
         {"StructureType", "RF_STRUCTURE_TYPE_OBSERVER_INFO", 83},
         {"StructureType", "RF_STRUCTURE_TYPE_OBSERVER_ENTRY", 84},
-        {"StructureType", "RF_STRUCTURE_TYPE_TEXT_EDIT_INFO", 85},
-        {"StructureType", "RF_STRUCTURE_TYPE_TEXT_FORMAT", 86},
-        {"StructureType", "RF_STRUCTURE_TYPE_TEXT_SELECTION", 87},
-        {"StructureType", "RF_STRUCTURE_TYPE_BEFORE_INPUT", 88},
+        {"StructureType", "RF_STRUCTURE_TYPE_FORMAT_INFO", 85},
+        {"StructureType", "RF_STRUCTURE_TYPE_LOCALE_INFO", 86},
+        {"StructureType", "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", 87},
+        {"StructureType", "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", 88},
+        {"StructureType", "RF_STRUCTURE_TYPE_TEXT_EDIT_INFO", 89},
+        {"StructureType", "RF_STRUCTURE_TYPE_TEXT_FORMAT", 90},
+        {"StructureType", "RF_STRUCTURE_TYPE_TEXT_SELECTION", 91},
+        {"StructureType", "RF_STRUCTURE_TYPE_BEFORE_INPUT", 92},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -7853,9 +8030,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ActionEvent", "RF_ACTION_NAVIGATE", 37},
         {"ActionEvent", "RF_ACTION_RESIZE", 38},
         {"ActionEvent", "RF_ACTION_INTERSECT", 39},
-        {"ActionEvent", "RF_ACTION_BEFORE_INPUT", 40},
-        {"ActionEvent", "RF_ACTION_INPUT", 41},
-        {"ActionEvent", "RF_ACTION_SELECTION_CHANGE", 42},
+        {"ActionEvent", "RF_ACTION_END_REACHED", 40},
+        {"ActionEvent", "RF_ACTION_START_REACHED", 41},
+        {"ActionEvent", "RF_ACTION_RANGE", 42},
+        {"ActionEvent", "RF_ACTION_BEFORE_INPUT", 43},
+        {"ActionEvent", "RF_ACTION_INPUT", 44},
+        {"ActionEvent", "RF_ACTION_SELECTION_CHANGE", 45},
         {"MotionKind", "RF_MOTION_KIND_SET", 0},
         {"MotionKind", "RF_MOTION_KIND_SPRING", 1},
         {"MotionKind", "RF_MOTION_KIND_DECAY", 2},
@@ -8201,6 +8381,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"NavigateKind", "RF_NAVIGATE_PUSH", 1},
         {"NavigateKind", "RF_NAVIGATE_REPLACE", 2},
         {"NavigateKind", "RF_NAVIGATE_GO", 3},
+        {"FormatKind", "RF_FORMAT_NUMBER", 0},
+        {"FormatKind", "RF_FORMAT_DATE", 1},
+        {"FormatKind", "RF_FORMAT_DATE_RANGE", 2},
+        {"FormatKind", "RF_FORMAT_RELATIVE_TIME", 3},
+        {"FormatKind", "RF_FORMAT_PLURAL", 4},
+        {"FormatKind", "RF_FORMAT_LIST", 5},
         {"StoreBackend", "RF_STORE_BACKEND_MEMORY", 0},
         {"StoreBackend", "RF_STORE_BACKEND_LOG", 1},
         {"StoreBackend", "RF_STORE_BACKEND_SQLITE", 2},
@@ -8325,7 +8511,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     };
     for (const Pair& t : kTypedefs)
         if ((r = e->RegisterTypedef(t.a, t.b)) < 0) return bad(r, t.a);
-    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 536870912u, 1073741824u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 32u, };
+    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 536870912u, 1073741824u, 2147483648u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 32u, };
     static const char* const kConsts[] = {
         "const ModifierFlags RF_MODIFIER_SHIFT_BIT",
         "const ModifierFlags RF_MODIFIER_CTRL_BIT",
@@ -8385,6 +8571,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const FeatureFlags RF_FEATURE_NET_BIT",
         "const FeatureFlags RF_FEATURE_NODE_GRAPH_BIT",
         "const FeatureFlags RF_FEATURE_ROUTER_BIT",
+        "const FeatureFlags RF_FEATURE_INTL_BIT",
         "const FeatureFlags RF_FEATURE_CONTENTEDITABLE_BIT",
         "const AppFlags RF_APP_HEADLESS_BIT",
         "const ToolFlags RF_TOOL_PROFILER_BIT",
@@ -8444,6 +8631,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Size", (int)sizeof(M_RfSize), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfSize>()},
         {"InputEvent", (int)sizeof(M_RfInputEvent), asOBJ_VALUE | asGetTypeTraits<M_RfInputEvent>()},
         {"ScrollToInfo", (int)sizeof(M_RfScrollToInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScrollToInfo>()},
+        {"ScrollToIndexInfo", (int)sizeof(M_RfScrollToIndexInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScrollToIndexInfo>()},
+        {"VirtualRange", (int)sizeof(M_RfVirtualRange), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfVirtualRange>()},
         {"Action", (int)sizeof(M_RfAction), asOBJ_VALUE | asGetTypeTraits<M_RfAction>()},
         {"MotionInfo", (int)sizeof(M_RfMotionInfo), asOBJ_VALUE | asGetTypeTraits<M_RfMotionInfo>()},
         {"Field", (int)sizeof(M_RfField), asOBJ_VALUE | asGetTypeTraits<M_RfField>()},
@@ -8524,6 +8713,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SocketEvent", (int)sizeof(M_RfSocketEvent), asOBJ_VALUE | asGetTypeTraits<M_RfSocketEvent>()},
         {"NavigateInfo", (int)sizeof(M_RfNavigateInfo), asOBJ_VALUE | asGetTypeTraits<M_RfNavigateInfo>()},
         {"RouteInfo", (int)sizeof(M_RfRouteInfo), asOBJ_VALUE | asGetTypeTraits<M_RfRouteInfo>()},
+        {"LocaleInfo", (int)sizeof(M_RfLocaleInfo), asOBJ_VALUE | asGetTypeTraits<M_RfLocaleInfo>()},
+        {"FormatItem", (int)sizeof(M_RfFormatItem), asOBJ_VALUE | asGetTypeTraits<M_RfFormatItem>()},
+        {"FormatInfo", (int)sizeof(M_RfFormatInfo), asOBJ_VALUE | asGetTypeTraits<M_RfFormatInfo>()},
         {"StoreInfo", (int)sizeof(M_RfStoreInfo), asOBJ_VALUE | asGetTypeTraits<M_RfStoreInfo>()},
         {"StoreField", (int)sizeof(M_RfStoreField), asOBJ_VALUE | asGetTypeTraits<M_RfStoreField>()},
         {"StoreIndex", (int)sizeof(M_RfStoreIndex), asOBJ_VALUE | asGetTypeTraits<M_RfStoreIndex>()},
@@ -8591,6 +8783,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InputEvent", asBEHAVE_CONSTRUCT, "void f(const InputEvent &in other)", valueCopy<M_RfInputEvent>},
         {"InputEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfInputEvent>},
         {"ScrollToInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScrollToInfo>},
+        {"ScrollToIndexInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScrollToIndexInfo>},
+        {"VirtualRange", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfVirtualRange>},
         {"Action", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfAction>},
         {"Action", asBEHAVE_CONSTRUCT, "void f(const Action &in other)", valueCopy<M_RfAction>},
         {"Action", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfAction>},
@@ -8791,6 +8985,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"RouteInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfRouteInfo>},
         {"RouteInfo", asBEHAVE_CONSTRUCT, "void f(const RouteInfo &in other)", valueCopy<M_RfRouteInfo>},
         {"RouteInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfRouteInfo>},
+        {"LocaleInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfLocaleInfo>},
+        {"LocaleInfo", asBEHAVE_CONSTRUCT, "void f(const LocaleInfo &in other)", valueCopy<M_RfLocaleInfo>},
+        {"LocaleInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfLocaleInfo>},
+        {"FormatItem", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfFormatItem>},
+        {"FormatItem", asBEHAVE_CONSTRUCT, "void f(const FormatItem &in other)", valueCopy<M_RfFormatItem>},
+        {"FormatItem", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfFormatItem>},
+        {"FormatInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfFormatInfo},
+        {"FormatInfo", asBEHAVE_CONSTRUCT, "void f(const FormatInfo &in other)", valueCopy<M_RfFormatInfo>},
+        {"FormatInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfFormatInfo>},
         {"StoreInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreInfo>},
         {"StoreInfo", asBEHAVE_CONSTRUCT, "void f(const StoreInfo &in other)", valueCopy<M_RfStoreInfo>},
         {"StoreInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreInfo>},
@@ -8903,6 +9106,16 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScrollToInfo", "bool setX", asOFFSET(M_RfScrollToInfo, setX)},
         {"ScrollToInfo", "bool setY", asOFFSET(M_RfScrollToInfo, setY)},
         {"ScrollToInfo", "ScrollBehavior behavior", asOFFSET(M_RfScrollToInfo, behavior)},
+        {"ScrollToIndexInfo", "ScrollAlign align", asOFFSET(M_RfScrollToIndexInfo, align)},
+        {"ScrollToIndexInfo", "ScrollBehavior behavior", asOFFSET(M_RfScrollToIndexInfo, behavior)},
+        {"ScrollToIndexInfo", "bool focus", asOFFSET(M_RfScrollToIndexInfo, focus)},
+        {"VirtualRange", "uint count", asOFFSET(M_RfVirtualRange, count)},
+        {"VirtualRange", "uint first", asOFFSET(M_RfVirtualRange, first)},
+        {"VirtualRange", "uint last", asOFFSET(M_RfVirtualRange, last)},
+        {"VirtualRange", "uint builtFirst", asOFFSET(M_RfVirtualRange, builtFirst)},
+        {"VirtualRange", "uint builtLast", asOFFSET(M_RfVirtualRange, builtLast)},
+        {"VirtualRange", "float offset", asOFFSET(M_RfVirtualRange, offset)},
+        {"VirtualRange", "float totalSize", asOFFSET(M_RfVirtualRange, totalSize)},
         {"Action", "ActionEvent event", asOFFSET(M_RfAction, event)},
         {"Action", "string name", asOFFSET(M_RfAction, name)},
         {"Action", "Node node", asOFFSET(M_RfAction, node)},
@@ -9417,6 +9630,16 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"RouteInfo", "bool canGoForward", asOFFSET(M_RfRouteInfo, canGoForward)},
         {"RouteInfo", "uint historyIndex", asOFFSET(M_RfRouteInfo, historyIndex)},
         {"RouteInfo", "uint historyLength", asOFFSET(M_RfRouteInfo, historyLength)},
+        {"LocaleInfo", "string language", asOFFSET(M_RfLocaleInfo, language)},
+        {"LocaleInfo", "string format", asOFFSET(M_RfLocaleInfo, format)},
+        {"FormatItem", "string text", asOFFSET(M_RfFormatItem, text)},
+        {"FormatInfo", "FormatKind kind", asOFFSET(M_RfFormatInfo, kind)},
+        {"FormatInfo", "string locale", asOFFSET(M_RfFormatInfo, locale)},
+        {"FormatInfo", "double value", asOFFSET(M_RfFormatInfo, value)},
+        {"FormatInfo", "double value2", asOFFSET(M_RfFormatInfo, value2)},
+        {"FormatInfo", "string unit", asOFFSET(M_RfFormatInfo, unit)},
+        {"FormatInfo", "array<FormatItem>@ items", asOFFSET(M_RfFormatInfo, pItems)},
+        {"FormatInfo", "string options", asOFFSET(M_RfFormatInfo, options)},
         {"StoreInfo", "StoreBackend backend", asOFFSET(M_RfStoreInfo, backend)},
         {"StoreInfo", "string path", asOFFSET(M_RfStoreInfo, path)},
         {"StoreField", "string name", asOFFSET(M_RfStoreField, name)},
@@ -9582,6 +9805,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SocketEvent", "SocketEvent &opAssign(const SocketEvent &in other)", valueAssign<M_RfSocketEvent>, 0},
         {"NavigateInfo", "NavigateInfo &opAssign(const NavigateInfo &in other)", valueAssign<M_RfNavigateInfo>, 0},
         {"RouteInfo", "RouteInfo &opAssign(const RouteInfo &in other)", valueAssign<M_RfRouteInfo>, 0},
+        {"LocaleInfo", "LocaleInfo &opAssign(const LocaleInfo &in other)", valueAssign<M_RfLocaleInfo>, 0},
+        {"FormatItem", "FormatItem &opAssign(const FormatItem &in other)", valueAssign<M_RfFormatItem>, 0},
+        {"FormatInfo", "FormatInfo &opAssign(const FormatInfo &in other)", valueAssign<M_RfFormatInfo>, 0},
         {"StoreInfo", "StoreInfo &opAssign(const StoreInfo &in other)", valueAssign<M_RfStoreInfo>, 0},
         {"StoreField", "StoreField &opAssign(const StoreField &in other)", valueAssign<M_RfStoreField>, 0},
         {"StoreIndex", "StoreIndex &opAssign(const StoreIndex &in other)", valueAssign<M_RfStoreIndex>, 0},
@@ -9726,6 +9952,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void setPropertySchema(const string &in name, const array<PropertyField>@+ fields)", g_rfSetPropertySchema, 0},
         {"Context", "void input(const InputEvent &in event)", g_rfInput, 0},
         {"Context", "void scrollTo(Node node, const ScrollToInfo &in info)", g_rfScrollTo, 0},
+        {"Context", "void scrollToIndex(Node node, uint index, const ScrollToIndexInfo &in info)", g_rfScrollToIndex, 0},
+        {"Context", "bool getVirtualRange(Node node, VirtualRange &out range)", g_rfGetVirtualRange, 0},
         {"Context", "void scrollIntoView(Node node, ScrollAlign block, ScrollAlign inlineAlign, ScrollBehavior behavior)", g_rfScrollIntoView, 0},
         {"Context", "void finishTransitions(Node node)", g_rfFinishTransitions, 0},
         {"Context", "void setMotion(const MotionInfo &in info)", g_rfSetMotion, 0},
@@ -9918,6 +10146,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "uint storageGetCount()", g_rfStorageGetCount, RF_FEATURE_NET_BIT},
         {"Context", "bool navigate(const NavigateInfo &in info)", g_rfNavigate, RF_FEATURE_ROUTER_BIT},
         {"Context", "bool getRoute(RouteInfo &out info)", g_rfGetRoute, RF_FEATURE_ROUTER_BIT},
+        {"Context", "void setLocale(const LocaleInfo &in info)", g_rfSetLocale, 0},
+        {"Context", "string format(const FormatInfo &in info)", g_rfFormat, RF_FEATURE_INTL_BIT},
         {"Store", "void defineCollection(const StoreCollectionInfo &in info)", g_rfDefineStoreCollection, RF_FEATURE_STORE_BIT},
         {"Store", "void write(const StoreWriteInfo &in info)", g_rfWriteStore, RF_FEATURE_STORE_BIT},
         {"Store", "StoreApplyResult apply()", g_rfApplyStore, RF_FEATURE_STORE_BIT},
@@ -10023,6 +10253,20 @@ int setArg(asIScriptContext* context, asUINT arg, const RfScrollToInfo & value, 
     M_RfScrollToInfo* m = new M_RfScrollToInfo();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfScrollToInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfScrollToIndexInfo & value, Holder& holder) {
+    M_RfScrollToIndexInfo* m = new M_RfScrollToIndexInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfScrollToIndexInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfVirtualRange & value, Holder& holder) {
+    M_RfVirtualRange* m = new M_RfVirtualRange();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfVirtualRange*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -10586,6 +10830,27 @@ int setArg(asIScriptContext* context, asUINT arg, const RfRouteInfo & value, Hol
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfLocaleInfo & value, Holder& holder) {
+    M_RfLocaleInfo* m = new M_RfLocaleInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfLocaleInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfFormatItem & value, Holder& holder) {
+    M_RfFormatItem* m = new M_RfFormatItem();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfFormatItem*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfFormatInfo & value, Holder& holder) {
+    M_RfFormatInfo* m = new M_RfFormatInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfFormatInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreInfo & value, Holder& holder) {
     M_RfStoreInfo* m = new M_RfStoreInfo();
     fromC(value, *m);
@@ -10893,6 +11158,7 @@ const DocEntry kDocs[] = {
     {"Context::findType", "Look a type up by name."},
     {"Context::finishTransitions", "End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust."},
     {"Context::focus", "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus."},
+    {"Context::format", "Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat."},
     {"Context::getAtomName", "The string of an atom; the pointer is valid for the context's lifetime."},
     {"Context::getCancelReason", "Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs."},
     {"Context::getChildCount", "How many children a node has."},
@@ -10926,6 +11192,7 @@ const DocEntry kDocs[] = {
     {"Context::getTextContent", "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call."},
     {"Context::getTextFormat", "The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable."},
     {"Context::getTextSelection", "The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection."},
+    {"Context::getVirtualRange", "The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet."},
     {"Context::hitTest", "The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing."},
     {"Context::input", "Feed an input event. Actions it triggers are read with rfNextAction."},
     {"Context::insertChild", "Move `child` to position `index` among `parent`'s children (a large index appends)."},
@@ -10969,6 +11236,7 @@ const DocEntry kDocs[] = {
     {"Context::resizeTarget", "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target."},
     {"Context::scrollIntoView", "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust."},
     {"Context::scrollTo", "Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container."},
+    {"Context::scrollToIndex", "Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row."},
     {"Context::setAssetBundle", "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken."},
     {"Context::setAssetBundleSigned", "Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken."},
     {"Context::setAssetDirectory", "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle."},
@@ -10982,6 +11250,7 @@ const DocEntry kDocs[] = {
     {"Context::setImage", "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only."},
     {"Context::setImageBudget", "The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back."},
     {"Context::setLanguageText", "Use a language table given as 'key = value' lines for text-key properties."},
+    {"Context::setLocale", "Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust."},
     {"Context::setMode", "Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once."},
     {"Context::setMotion", "Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust."},
     {"Context::setNodesDestroyedCallback", "Set the one destroy callback of the context; a second call replaces it, NULL removes it."},
@@ -11156,6 +11425,15 @@ const DocEntry kDocs[] = {
     {"FormField::contentType", "MULTIPART: the type of a file, or NULL (application/octet-stream)."},
     {"FormField::fileName", "MULTIPART: the name of a file field. NULL: a text field."},
     {"FormField::value", "The text, or the bytes of a file."},
+    {"FormatInfo", "What rfFormat formats. Zero it, set sType and kind, then what the kind needs."},
+    {"FormatInfo::items", "RF_FORMAT_LIST: the texts."},
+    {"FormatInfo::locale", "A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale)."},
+    {"FormatInfo::options", "The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none."},
+    {"FormatInfo::unit", "RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second."},
+    {"FormatInfo::value", "The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time."},
+    {"FormatInfo::value2", "RF_FORMAT_DATE_RANGE: the end of the range."},
+    {"FormatItem", "One text of an RF_FORMAT_LIST."},
+    {"FormatKind", "What rfFormat makes."},
     {"GpuApi", "The GPU API behind a render target pass."},
     {"GridColumn", "One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs."},
     {"GridColumn::key", "The field name of the column in each RfRow."},
@@ -11212,6 +11490,9 @@ const DocEntry kDocs[] = {
     {"IntSignal::set", "Write the value. An equal value does nothing."},
     {"Key", "Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character."},
     {"LengthUnit", "Unit of a RF_VALUE_TYPE_LENGTH value."},
+    {"LocaleInfo", "What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting."},
+    {"LocaleInfo::format", "The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep."},
+    {"LocaleInfo::language", "The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep."},
     {"MeshVertex", "One vertex of a mesh (rfCreateMesh)."},
     {"MeshVertex::color", "Straight alpha 0xAARRGGBB, multiplied with the color of the draw. When every vertex has 0 the mesh has no colors of its own (white)."},
     {"MeshVertex::get_normal", "For lighting. Not used by lines and points. (3 values)"},
@@ -11375,6 +11656,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_DROP_ENTER", "on-drop: a drag from another app or window moved onto the node"},
     {"RF_ACTION_DROP_LEAVE", "on-drop: the drag moved off the node, left the window or was dropped elsewhere"},
     {"RF_ACTION_EMIT", "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"},
+    {"RF_ACTION_END_REACHED", "on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)"},
     {"RF_ACTION_ENTER", "on-hover: the pointer entered the node"},
     {"RF_ACTION_ERROR", "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"},
     {"RF_ACTION_INPUT", "on-input: editable content changed; payload is the inputType"},
@@ -11394,12 +11676,14 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_PINCH_END", "on-pinch: the pinch ended; payload the last scale"},
     {"RF_ACTION_PINCH_START", "on-pinch: a pinch started; payload the scale (1)"},
     {"RF_ACTION_PRESS", "on-press"},
+    {"RF_ACTION_RANGE", "on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)"},
     {"RF_ACTION_RELEASE", "on-release"},
     {"RF_ACTION_RESIZE", "on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)"},
     {"RF_ACTION_ROTATE", "on-rotate: payload the angle since the start, in degrees"},
     {"RF_ACTION_ROTATE_END", "on-rotate: the turn ended; payload the last angle"},
     {"RF_ACTION_ROTATE_START", "on-rotate: a two finger turn started; payload the angle (0)"},
     {"RF_ACTION_SELECTION_CHANGE", "on-selectionchange: the selection or the caret of editable content moved"},
+    {"RF_ACTION_START_REACHED", "on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)"},
     {"RF_ACTION_SUBMIT", "on-submit (Enter in an input, Ctrl+Enter in a textarea)"},
     {"RF_ACTION_SWIPE", "on-swipe: a fast pan was let go; payload left, right, up or down"},
     {"RF_ACTION_TAP", "on-tap: a press was let go without moving"},
@@ -11541,6 +11825,7 @@ const DocEntry kDocs[] = {
     {"RF_FEATURE_HTML_PRESET_BIT", "The HTML preset (feature html-preset)."},
     {"RF_FEATURE_ICO_BIT", "ICO and CUR images."},
     {"RF_FEATURE_INSPECT_BIT", "Source positions of nodes and rules for tools (feature inspect)."},
+    {"RF_FEATURE_INTL_BIT", "Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates."},
     {"RF_FEATURE_JPEG_BIT", "JPEG images. PNG is always in."},
     {"RF_FEATURE_LANGUAGE_SERVER_BIT", "Language servers for the code editor (feature lsp)."},
     {"RF_FEATURE_NET_BIT", "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."},
@@ -11574,6 +11859,12 @@ const DocEntry kDocs[] = {
     {"RF_FILE_DIALOG_OPEN", "One file to open."},
     {"RF_FILE_DIALOG_OPEN_MULTIPLE", "One or more files to open."},
     {"RF_FILE_DIALOG_SAVE", "Where to save a file (it may not exist yet)."},
+    {"RF_FORMAT_DATE", "value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it."},
+    {"RF_FORMAT_DATE_RANGE", "value to value2 as one range (formatRange of Intl.DateTimeFormat)."},
+    {"RF_FORMAT_LIST", "The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'."},
+    {"RF_FORMAT_NUMBER", "value as Intl.NumberFormat writes it."},
+    {"RF_FORMAT_PLURAL", "The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'."},
+    {"RF_FORMAT_RELATIVE_TIME", "value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'."},
     {"RF_GRID_COLUMN_BOOL", "A check box."},
     {"RF_GRID_COLUMN_CHOICE", "One of `options`, edited with a drop-down list."},
     {"RF_GRID_COLUMN_COLOR", "A color swatch, edited with the color picker."},
@@ -11987,6 +12278,9 @@ const DocEntry kDocs[] = {
     {"ScriptTiming", "When a script section runs, in the words of the web."},
     {"ScrollAlign", "Where rfScrollIntoView puts a node in the view of a scroll container."},
     {"ScrollBehavior", "How rfScrollTo and rfScrollIntoView move the view."},
+    {"ScrollToIndexInfo", "How rfScrollToIndex shows a row of a virtual repeat."},
+    {"ScrollToIndexInfo::align", "Where the row goes in the view. NEAREST: move as little as possible."},
+    {"ScrollToIndexInfo::focus", "1: give the focus to the first node of the row that can take it, once the row is built."},
     {"ScrollToInfo", "Where rfScrollTo scrolls a scroll container."},
     {"ScrollToInfo::x", "The new horizontal offset in logical pixels, used when setX is true."},
     {"ScrollToInfo::y", "The new vertical offset, used when setY is true."},
@@ -12168,6 +12462,14 @@ const DocEntry kDocs[] = {
     {"Value::type", "Which fields are meaningful."},
     {"Value::unit", "RF_VALUE_TYPE_LENGTH only."},
     {"ValueType", "Kind of an RfValue."},
+    {"VirtualRange", "What a virtual repeat shows after the last rfUpdate."},
+    {"VirtualRange::builtFirst", "The first row that has nodes (the view and the overscan)."},
+    {"VirtualRange::builtLast", "One past the last row that has nodes."},
+    {"VirtualRange::count", "All rows of the list."},
+    {"VirtualRange::first", "The first row in view."},
+    {"VirtualRange::last", "One past the last row in view."},
+    {"VirtualRange::offset", "How far the view is scrolled into the list, in logical pixels along its axis."},
+    {"VirtualRange::totalSize", "The length of all rows: measured rows with their size, the others with the estimate."},
     {"Watch", "A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch. [own: caller, destroy: rfDestroyWatch]"},
     {"Watch::isNull", "True for the null handle (0)."},
     {"WatchFn", "A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values."},

@@ -110,10 +110,14 @@ enum StructureType {
     RF_STRUCTURE_TYPE_ROUTE_INFO = 82,
     RF_STRUCTURE_TYPE_OBSERVER_INFO = 83,
     RF_STRUCTURE_TYPE_OBSERVER_ENTRY = 84,
-    RF_STRUCTURE_TYPE_TEXT_EDIT_INFO = 85,
-    RF_STRUCTURE_TYPE_TEXT_FORMAT = 86,
-    RF_STRUCTURE_TYPE_TEXT_SELECTION = 87,
-    RF_STRUCTURE_TYPE_BEFORE_INPUT = 88,
+    RF_STRUCTURE_TYPE_FORMAT_INFO = 85,
+    RF_STRUCTURE_TYPE_LOCALE_INFO = 86,
+    RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO = 87,
+    RF_STRUCTURE_TYPE_VIRTUAL_RANGE = 88,
+    RF_STRUCTURE_TYPE_TEXT_EDIT_INFO = 89,
+    RF_STRUCTURE_TYPE_TEXT_FORMAT = 90,
+    RF_STRUCTURE_TYPE_TEXT_SELECTION = 91,
+    RF_STRUCTURE_TYPE_BEFORE_INPUT = 92,
 }
 
 // Kind of an RfInputEvent.
@@ -221,9 +225,12 @@ enum ActionEvent {
     RF_ACTION_NAVIGATE = 37,
     RF_ACTION_RESIZE = 38,
     RF_ACTION_INTERSECT = 39,
-    RF_ACTION_BEFORE_INPUT = 40,
-    RF_ACTION_INPUT = 41,
-    RF_ACTION_SELECTION_CHANGE = 42,
+    RF_ACTION_END_REACHED = 40,
+    RF_ACTION_START_REACHED = 41,
+    RF_ACTION_RANGE = 42,
+    RF_ACTION_BEFORE_INPUT = 43,
+    RF_ACTION_INPUT = 44,
+    RF_ACTION_SELECTION_CHANGE = 45,
 }
 
 // How rfSetMotion moves a value.
@@ -811,6 +818,16 @@ enum NavigateKind {
     RF_NAVIGATE_GO = 3,
 }
 
+// What rfFormat makes.
+enum FormatKind {
+    RF_FORMAT_NUMBER = 0,
+    RF_FORMAT_DATE = 1,
+    RF_FORMAT_DATE_RANGE = 2,
+    RF_FORMAT_RELATIVE_TIME = 3,
+    RF_FORMAT_PLURAL = 4,
+    RF_FORMAT_LIST = 5,
+}
+
 // Where a store is saved.
 enum StoreBackend {
     RF_STORE_BACKEND_MEMORY = 0,
@@ -1026,7 +1043,8 @@ const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT = 33554432;
 const FeatureFlags RF_FEATURE_NET_BIT = 67108864;
 const FeatureFlags RF_FEATURE_NODE_GRAPH_BIT = 268435456;
 const FeatureFlags RF_FEATURE_ROUTER_BIT = 536870912;
-const FeatureFlags RF_FEATURE_CONTENTEDITABLE_BIT = 1073741824;
+const FeatureFlags RF_FEATURE_INTL_BIT = 1073741824;
+const FeatureFlags RF_FEATURE_CONTENTEDITABLE_BIT = 2147483648;
 const AppFlags RF_APP_HEADLESS_BIT = 4;
 const ToolFlags RF_TOOL_PROFILER_BIT = 1;
 const ToolFlags RF_TOOL_INSPECTOR_BIT = 2;
@@ -1202,6 +1220,10 @@ class Context {
     void input(const InputEvent &in event);
     // Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
     void scrollTo(Node node, const ScrollToInfo &in info);
+    // Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.
+    void scrollToIndex(Node node, uint index, const ScrollToIndexInfo &in info);
+    // The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.
+    bool getVirtualRange(Node node, VirtualRange &out range);
     // Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.
     void scrollIntoView(Node node, ScrollAlign block, ScrollAlign inlineAlign, ScrollBehavior behavior);
     // End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
@@ -1534,6 +1556,10 @@ class Context {
     bool navigate(const NavigateInfo &in info);
     // Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START.
     bool getRoute(RouteInfo &out info);
+    // Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.
+    void setLocale(const LocaleInfo &in info);
+    // Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat.
+    string format(const FormatInfo &in info);
     // Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     void bindStoreQuery(StoreQuery@ query, const StoreViewInfo &in info);
     // Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus.
@@ -1956,6 +1982,35 @@ class ScrollToInfo {
     bool setY;
     ScrollBehavior behavior;
     ScrollToInfo();
+}
+
+// How rfScrollToIndex shows a row of a virtual repeat.
+class ScrollToIndexInfo {
+    // Where the row goes in the view. NEAREST: move as little as possible.
+    ScrollAlign align;
+    ScrollBehavior behavior;
+    // 1: give the focus to the first node of the row that can take it, once the row is built.
+    bool focus;
+    ScrollToIndexInfo();
+}
+
+// What a virtual repeat shows after the last rfUpdate.
+class VirtualRange {
+    // All rows of the list.
+    uint count;
+    // The first row in view.
+    uint first;
+    // One past the last row in view.
+    uint last;
+    // The first row that has nodes (the view and the overscan).
+    uint builtFirst;
+    // One past the last row that has nodes.
+    uint builtLast;
+    // How far the view is scrolled into the list, in logical pixels along its axis.
+    float offset;
+    // The length of all rows: measured rows with their size, the others with the estimate.
+    float totalSize;
+    VirtualRange();
 }
 
 // Something the user did that the app may act on (see the on-* properties).
@@ -3389,6 +3444,45 @@ class RouteInfo {
     RouteInfo();
     RouteInfo(const RouteInfo &in other);
     RouteInfo &opAssign(const RouteInfo &in other);
+}
+
+// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting.
+class LocaleInfo {
+    // The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep.
+    string language;
+    // The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep.
+    string format;
+    LocaleInfo();
+    LocaleInfo(const LocaleInfo &in other);
+    LocaleInfo &opAssign(const LocaleInfo &in other);
+}
+
+// One text of an RF_FORMAT_LIST.
+class FormatItem {
+    string text;
+    FormatItem();
+    FormatItem(const FormatItem &in other);
+    FormatItem &opAssign(const FormatItem &in other);
+}
+
+// What rfFormat formats. Zero it, set sType and kind, then what the kind needs.
+class FormatInfo {
+    FormatKind kind;
+    // A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale).
+    string locale;
+    // The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time.
+    double value;
+    // RF_FORMAT_DATE_RANGE: the end of the range.
+    double value2;
+    // RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second.
+    string unit;
+    // RF_FORMAT_LIST: the texts.
+    array<FormatItem>@ items;
+    // The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none.
+    string options;
+    FormatInfo();
+    FormatInfo(const FormatInfo &in other);
+    FormatInfo &opAssign(const FormatInfo &in other);
 }
 
 // How rfCreateStore makes a store.

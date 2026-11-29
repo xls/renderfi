@@ -120,10 +120,14 @@
       {"name": "RF_STRUCTURE_TYPE_ROUTE_INFO", "value": 82, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_OBSERVER_INFO", "value": 83, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_OBSERVER_ENTRY", "value": 84, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_TEXT_EDIT_INFO", "value": 85, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_TEXT_FORMAT", "value": 86, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_TEXT_SELECTION", "value": 87, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_BEFORE_INPUT", "value": 88, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_FORMAT_INFO", "value": 85, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_LOCALE_INFO", "value": 86, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", "value": 87, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", "value": 88, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TEXT_EDIT_INFO", "value": 89, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TEXT_FORMAT", "value": 90, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TEXT_SELECTION", "value": 91, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_BEFORE_INPUT", "value": 92, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -227,9 +231,12 @@
       {"name": "RF_ACTION_NAVIGATE", "value": 37, "doc": "The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)"},
       {"name": "RF_ACTION_RESIZE", "value": 38, "doc": "on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)"},
       {"name": "RF_ACTION_INTERSECT", "value": 39, "doc": "on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)"},
-      {"name": "RF_ACTION_BEFORE_INPUT", "value": 40, "doc": "on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can"},
-      {"name": "RF_ACTION_INPUT", "value": 41, "doc": "on-input: editable content changed; payload is the inputType"},
-      {"name": "RF_ACTION_SELECTION_CHANGE", "value": 42, "doc": "on-selectionchange: the selection or the caret of editable content moved"}
+      {"name": "RF_ACTION_END_REACHED", "value": 40, "doc": "on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)"},
+      {"name": "RF_ACTION_START_REACHED", "value": 41, "doc": "on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)"},
+      {"name": "RF_ACTION_RANGE", "value": 42, "doc": "on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)"},
+      {"name": "RF_ACTION_BEFORE_INPUT", "value": 43, "doc": "on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can"},
+      {"name": "RF_ACTION_INPUT", "value": 44, "doc": "on-input: editable content changed; payload is the inputType"},
+      {"name": "RF_ACTION_SELECTION_CHANGE", "value": 45, "doc": "on-selectionchange: the selection or the caret of editable content moved"}
     ]},
     {"kind": "enum", "name": "RfMotionKind", "type": "int32_t", "doc": "How rfSetMotion moves a value.", "values": [
       {"name": "RF_MOTION_KIND_SET", "value": 0, "doc": "Jump to `to` now (a finger that drags). A running motion stops."},
@@ -391,6 +398,24 @@
       {"name": "setX", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "setY", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "behavior", "type": "RfScrollBehavior", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfScrollToIndexInfo", "sType": "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", "doc": "How rfScrollToIndex shows a row of a virtual repeat.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "align", "type": "RfScrollAlign", "array": null, "len": null, "nullable": false, "doc": "Where the row goes in the view. NEAREST: move as little as possible."},
+      {"name": "behavior", "type": "RfScrollBehavior", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "focus", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "1: give the focus to the first node of the row that can take it, once the row is built."}
+    ]},
+    {"kind": "struct", "name": "RfVirtualRange", "sType": "RF_STRUCTURE_TYPE_VIRTUAL_RANGE", "doc": "What a virtual repeat shows after the last rfUpdate.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "count", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "All rows of the list."},
+      {"name": "first", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The first row in view."},
+      {"name": "last", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "One past the last row in view."},
+      {"name": "builtFirst", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The first row that has nodes (the view and the overscan)."},
+      {"name": "builtLast", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "One past the last row that has nodes."},
+      {"name": "offset", "type": "float", "array": null, "len": null, "nullable": false, "doc": "How far the view is scrolled into the list, in logical pixels along its axis."},
+      {"name": "totalSize", "type": "float", "array": null, "len": null, "nullable": false, "doc": "The length of all rows: measured rows with their size, the others with the estimate."}
     ]},
     {"kind": "struct", "name": "RfAction", "sType": "RF_STRUCTURE_TYPE_ACTION", "doc": "Something the user did that the app may act on (see the on-* properties).", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -1572,6 +1597,17 @@
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pInfo", "type": "const RfScrollToInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfScrollToIndex", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The repeat node."},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfScrollToIndexInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetVirtualRange", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": null, "doc": "The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The repeat node."},
+      {"name": "pRange", "type": "RfVirtualRange*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfScrollIntoView", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -1908,7 +1944,8 @@
       {"name": "RF_FEATURE_NET_BIT", "value": 67108864, "doc": "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."},
       {"name": "RF_FEATURE_NODE_GRAPH_BIT", "value": 268435456, "doc": "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."},
       {"name": "RF_FEATURE_ROUTER_BIT", "value": 536870912, "doc": "The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types."},
-      {"name": "RF_FEATURE_CONTENTEDITABLE_BIT", "value": 1073741824, "doc": "Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions."}
+      {"name": "RF_FEATURE_INTL_BIT", "value": 1073741824, "doc": "Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates."},
+      {"name": "RF_FEATURE_CONTENTEDITABLE_BIT", "value": 2147483648, "doc": "Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions."}
     ]},
     {"kind": "function", "name": "rfGetFeatures", "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": true, "empty": false, "async": null, "feature": null, "doc": "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.", "params": [
       {"name": "pFeatures", "type": "RfFeatureFlags*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
@@ -3902,6 +3939,51 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pInfo", "type": "RfRouteInfo*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "change", "destroy": null, "doc": ""}
     ]},
+    {"kind": "struct", "name": "RfLocaleInfo", "sType": "RF_STRUCTURE_TYPE_LOCALE_INFO", "doc": "What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "language", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep."},
+      {"name": "languageLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "format", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep."},
+      {"name": "formatLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetLocale", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfLocaleInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfFormatKind", "type": "int32_t", "doc": "What rfFormat makes.", "values": [
+      {"name": "RF_FORMAT_NUMBER", "value": 0, "doc": "value as Intl.NumberFormat writes it."},
+      {"name": "RF_FORMAT_DATE", "value": 1, "doc": "value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it."},
+      {"name": "RF_FORMAT_DATE_RANGE", "value": 2, "doc": "value to value2 as one range (formatRange of Intl.DateTimeFormat)."},
+      {"name": "RF_FORMAT_RELATIVE_TIME", "value": 3, "doc": "value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'."},
+      {"name": "RF_FORMAT_PLURAL", "value": 4, "doc": "The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'."},
+      {"name": "RF_FORMAT_LIST", "value": 5, "doc": "The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'."}
+    ]},
+    {"kind": "struct", "name": "RfFormatItem", "sType": null, "doc": "One text of an RF_FORMAT_LIST.", "fields": [
+      {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfFormatInfo", "sType": "RF_STRUCTURE_TYPE_FORMAT_INFO", "doc": "What rfFormat formats. Zero it, set sType and kind, then what the kind needs.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfFormatKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "locale", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale)."},
+      {"name": "localeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "value", "type": "double", "array": null, "len": null, "nullable": false, "doc": "The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time."},
+      {"name": "value2", "type": "double", "array": null, "len": null, "nullable": false, "doc": "RF_FORMAT_DATE_RANGE: the end of the range."},
+      {"name": "unit", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second."},
+      {"name": "unitLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pItems", "type": "const RfFormatItem*", "array": null, "len": "itemCount", "nullable": false, "doc": "RF_FORMAT_LIST: the texts."},
+      {"name": "itemCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "options", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none."},
+      {"name": "optionsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFormat", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "intl", "doc": "Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfFormatInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "handle", "name": "RfStore", "dispatchable": true, "own": "caller", "destroy": "rfDestroyStore", "doc": "A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread."},
     {"kind": "handle", "name": "RfStoreQuery", "dispatchable": true, "own": "caller", "destroy": "rfDestroyStoreQuery", "doc": "A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread."},
     {"kind": "enum", "name": "RfStoreBackend", "type": "int32_t", "doc": "Where a store is saved.", "values": [
@@ -4457,6 +4539,8 @@
       {"name": "col-count", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "A table or grid: how many columns it has. -1: count the cells of a row."},
       {"name": "row-index", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "A row or cell of a table: its row, from 0. -1: its place among the rows."},
       {"name": "col-index", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "A cell of a table: its column, from 0. -1: its place in the row."},
+      {"name": "set-size", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "An item of a list, a tree or a group (like aria-setsize): how many items the set has, also those not made. A virtual repeat sets it on its rows. -1: not set."},
+      {"name": "pos-in-set", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "An item of a list (like aria-posinset): its place in the set, from 1. A virtual repeat sets it on its rows. -1: not set."},
       {"name": "contenteditable", "kind": "string", "values": [], "default": "", "flags": [], "category": "Behavior", "doc": "Like the HTML attribute: true (or empty) makes the text inside the node editable in place, as rich text: the caret, the selection, typing, the formatting keys (Ctrl+B, I, U, K), lists, undo and the clipboard work, and edits change the real nodes (p, strong, ul, li) so CSS styles them. plaintext-only: editable as plain text (no styles, plain paste). false or unset: not editable. See docs/guide/rich-text.md."},
       {"name": "markup", "kind": "string", "values": [], "default": "", "flags": [], "category": "Behavior", "doc": "The content of an editable node (contenteditable) as markup: p, h1 to h6, ul, ol, li, blockquote, strong, em, u, s, code, a and br. Written by renderfi after each edit; set it to replace the content. Bind it to a signal with markup={bind path}."},
       {"name": "spellcheck", "kind": "bool", "values": [], "default": "true", "flags": [], "category": "Behavior", "doc": "Like the HTML attribute: kept, for the app and for tools. renderfi has no spell checker."},
@@ -4495,6 +4579,7 @@
       {"name": "validity", "kind": "enum", "values": ["none", "valid", "invalid", "user-invalid"], "default": "none", "flags": ["paint"], "category": "Events", "doc": "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."},
       {"name": "described-by", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "id of a node whose text describes this one, such as an error message; screen readers read it after the name."},
       {"name": "scroll-behavior", "kind": "enum", "values": ["auto", "smooth"], "default": "auto", "flags": [], "category": "Scrolling", "doc": "smooth: Ui::scroll_to and Ui::scroll_into_view (with the auto behavior) glide to the new place. The wheel and keys glide either way. Never animated when the system asks for reduced motion."},
+      {"name": "overflow-anchor", "kind": "enum", "values": ["auto", "none"], "default": "auto", "flags": [], "category": "Scrolling", "doc": "auto: when rows of a virtual list above the view change their size or are added or removed, the scroll offset moves with them, so that what you look at stays in place (scroll anchoring). none: the offset stays."},
       {"name": "overscroll-behavior", "kind": "enum", "values": ["auto", "contain", "none"], "default": "auto", "flags": [], "category": "Scrolling", "doc": "What happens at the end of this scroll container. auto: the scroll goes on to the scroll container around it, and a rubber band may show (touchpads; on by default on macOS). contain: the scroll stays here; the rubber band may show. none: the scroll stays here and no rubber band shows."},
       {"name": "scroll-snap-type", "kind": "string", "values": [], "default": "", "flags": [], "category": "Scrolling", "doc": "Snapping of this scroll container: none, or x, y, both (also inline, block), then mandatory or proximity (the default), e.g. 'y mandatory'. After a fling, a burst of wheel notches or a key, the view comes to rest where an item (scroll-snap-align) lines up. mandatory: always; proximity: only when such a place is near."},
       {"name": "scroll-snap-align", "kind": "string", "values": [], "default": "", "flags": [], "category": "Scrolling", "doc": "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'."},
@@ -4594,9 +4679,26 @@
     {"kind": "nodeType", "name": "i", "base": "span", "doc": "Italic rich text.", "properties": [
       {"name": "font-style", "kind": "enum", "values": ["normal", "italic", "oblique"], "default": "italic", "flags": ["layout", "inherited"], "category": "", "doc": "Italic by default."}
     ], "events": []},
-    {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
-      {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
-    ], "events": []},
+    {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed. With item-size, virtual or estimate-size the list is virtual: only the rows near the view of the nearest scroll container have nodes (docs/guide/virtual-lists.md).", "properties": [
+      {"name": "item-size", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "When > 0 the list is virtual and every row is this long along the axis (its height, or its width with axis x). Rows are not measured: the fastest form."},
+      {"name": "virtual", "kind": "bool", "values": [], "default": "false", "flags": ["layout"], "category": "", "doc": "The list is virtual and its rows may have any length: the rows near the view are built, laid out and measured, and the rows not built count as estimate-size."},
+      {"name": "estimate-size", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "The length a row of a virtual list counts as until it was built and measured. More than 0 also makes the list virtual. 0 with virtual: the length of the first row that was measured."},
+      {"name": "axis", "kind": "enum", "values": ["y", "x"], "default": "y", "flags": ["layout"], "category": "", "doc": "The direction of a virtual list: y (rows go down; the scroll container scrolls up and down) or x (rows go right)."},
+      {"name": "lanes", "kind": "int", "values": [], "default": "1", "flags": ["layout"], "category": "", "doc": "A virtual grid: this many rows side by side in each line (columns for axis y), of equal width. A line is as long as its longest row."},
+      {"name": "lane-size", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "When > 0: as many lanes as fit, each at least this wide (like grid-template-columns: repeat(auto-fill, minmax(N, 1fr))). Wins over lanes."},
+      {"name": "overscan", "kind": "int", "values": [], "default": "4", "flags": [], "category": "", "doc": "Lines built beyond each end of the view, so that small scrolls build nothing."},
+      {"name": "keep-rows", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "", "doc": "Rows that left the view and are kept with their nodes and state (out of the tree), so that they come back without a build. -1: three times the rows built for the view, at least 64. 0: none."},
+      {"name": "sticky-field", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "The name of a field that marks the header rows of groups (a true value). The header of the group at the top of the view sticks there until the next header pushes it out. The field is read when a row is added."},
+      {"name": "stick-to-end", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "", "doc": "For chats and logs: the list starts at its end, and while the view is at the end it stays there when rows are added or grow."},
+      {"name": "threshold", "kind": "int", "values": [], "default": "5", "flags": [], "category": "", "doc": "How many rows from the end or the start count as near, for on-end-reached and on-start-reached."},
+      {"name": "on-end-reached", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent as end-reached when the view comes within threshold rows of the last row (load more rows). Sent once per length of the list. Payload: the number of rows."},
+      {"name": "on-start-reached", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent as start-reached when the view comes within threshold rows of the first row (older messages of a chat). Sent once per first row. Payload: the number of rows."},
+      {"name": "on-range", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent as range when the rows in view change. Payload: 'first last', the indexes of the first and the last row in view."}
+    ], "events": [
+      {"name": "end-reached", "handler": "on-end-reached", "payload": "int", "doc": "The view came within threshold rows of the last row."},
+      {"name": "start-reached", "handler": "on-start-reached", "payload": "int", "doc": "The view came within threshold rows of the first row."},
+      {"name": "range", "handler": "on-range", "payload": "string", "doc": "The rows in view changed: 'first last'."}
+    ]},
     {"kind": "nodeType", "name": "show", "base": "box", "doc": "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents). Inside a component template the children are made with the instance and hidden while false.", "properties": [
       {"name": "when", "kind": "bool", "values": [], "default": "false", "flags": ["layout"], "category": "", "doc": "The children are there while this is true. Bind it: when={user.loggedIn}."}
     ], "events": []},

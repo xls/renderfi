@@ -464,7 +464,8 @@ fn drop_text_and_drag_the_selection() {
 #[test]
 fn beforeinput_can_cancel() {
     let (mut ui, ed) = editor("<p>ab</p>");
-    let seen: Arc<Mutex<Vec<(String, Option<String>, usize, usize)>>> = Arc::default();
+    type Seen = Vec<(String, Option<String>, usize, usize)>;
+    let seen: Arc<Mutex<Seen>> = Arc::default();
     let s = seen.clone();
     ui.set_before_input(
         ed,

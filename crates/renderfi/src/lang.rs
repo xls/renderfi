@@ -26,11 +26,42 @@ pub(crate) struct Lang {
 pub(crate) struct Languages {
     pub list: Vec<Lang>,
     pub active: Option<usize>,
+    /// The app chose the language (else the best match of the system's languages is shown).
+    pub chosen: bool,
+    /// The system's languages, the best liked first (rf-app sets them).
+    pub system: Vec<String>,
+    /// The system's regional format.
+    pub system_format: String,
+    /// The app's regional format (None: the system's).
+    pub format: Option<String>,
+}
+
+/// The text of a plural form of `key` (`books.one`, `books.other`) for
+/// the `count` of the arguments, in the plural rules of the language.
+pub(crate) fn plural_text<'a>(l: ActiveLang<'a>, key: &str, args: &str) -> Option<&'a str> {
+    let count = args.split(';').filter_map(|p| p.split_once('=')).find(|(k, _)| k.trim() == "count")?.1.trim();
+    let n: f64 = count.parse().ok()?;
+    let form = crate::locales::plural_form(l.code, n);
+    l.table.get(&format!("{key}.{form}")).or_else(|| l.table.get(&format!("{key}.other"))).map(String::as_str)
+}
+
+/// The active language: its code (for its plural rules) and its table.
+#[derive(Clone, Copy)]
+pub(crate) struct ActiveLang<'a> {
+    pub code: &'a str,
+    pub table: &'a HashMap<String, String>,
+}
+
+impl std::ops::Deref for ActiveLang<'_> {
+    type Target = HashMap<String, String>;
+    fn deref(&self) -> &Self::Target {
+        self.table
+    }
 }
 
 impl Languages {
-    pub fn active_table(&self) -> Option<&HashMap<String, String>> {
-        self.list.get(self.active?).map(|l| &l.table)
+    pub fn active_table(&self) -> Option<ActiveLang<'_>> {
+        self.list.get(self.active?).map(|l| ActiveLang { code: &l.code, table: &l.table })
     }
 
     pub fn find(&self, code: &str) -> Option<usize> {
@@ -100,6 +131,7 @@ impl Ui {
     pub fn set_language(&mut self, code: &str, table: HashMap<String, String>) {
         let i = self.languages.put(code, table, None);
         self.languages.active = Some(i);
+        self.languages.chosen = true;
         self.frame.invalidate();
     }
 
@@ -111,6 +143,7 @@ impl Ui {
     /// Back to the plain `text` of every node. The languages stay known.
     pub fn clear_language(&mut self) {
         self.languages.active = None;
+        self.languages.chosen = true;
         self.frame.invalidate();
     }
 
@@ -122,6 +155,7 @@ impl Ui {
     /// Make a language that the UI knows the active one.
     pub fn use_language(&mut self, code: &str) -> Result<(), String> {
         let i = self.languages.find(code).ok_or_else(|| format!("no language '{code}' is loaded (known: {})", self.language_codes().join(", ")))?;
+        self.languages.chosen = true;
         if self.languages.active != Some(i) {
             self.languages.active = Some(i);
             self.frame.invalidate();
@@ -158,13 +192,13 @@ impl Ui {
     /// The text of `key` in the active language. None when no language is
     /// set or the table has no such key.
     pub fn translate(&self, key: &str) -> Option<&str> {
-        self.languages.active_table()?.get(key).map(String::as_str)
+        self.languages.active_table()?.table.get(key).map(String::as_str)
     }
 
     /// How the active language writes numbers and dates (its `locale.*`
     /// keys; English without a language). See [`crate::locale`].
     pub fn locale(&self) -> crate::locale::Locale<'_> {
-        self.languages.active_table().map(crate::locale::Locale::from_table).unwrap_or_default()
+        self.languages.active_table().map(|l| crate::locale::Locale::from_table(l.table)).unwrap_or_default()
     }
 
     /// The text a node shows: its `text-key` translated (else its `text`),
@@ -179,6 +213,10 @@ impl Ui {
         let i = self.languages.put(code, parse_language(text), Some(path.to_string()));
         if activate {
             self.languages.active = Some(i);
+            self.languages.chosen = true;
+        } else if !self.languages.chosen {
+            // a new table may match the system's languages better
+            self.follow_system_language();
         }
         if activate || self.languages.active == Some(i) {
             self.frame.invalidate();

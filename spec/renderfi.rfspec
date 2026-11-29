@@ -201,10 +201,14 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_ROUTE_INFO 82 ""
   RF_STRUCTURE_TYPE_OBSERVER_INFO 83 ""
   RF_STRUCTURE_TYPE_OBSERVER_ENTRY 84 ""
-  RF_STRUCTURE_TYPE_TEXT_EDIT_INFO 85 ""
-  RF_STRUCTURE_TYPE_TEXT_FORMAT 86 ""
-  RF_STRUCTURE_TYPE_TEXT_SELECTION 87 ""
-  RF_STRUCTURE_TYPE_BEFORE_INPUT 88 ""
+  RF_STRUCTURE_TYPE_FORMAT_INFO 85 ""
+  RF_STRUCTURE_TYPE_LOCALE_INFO 86 ""
+  RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO 87 ""
+  RF_STRUCTURE_TYPE_VIRTUAL_RANGE 88 ""
+  RF_STRUCTURE_TYPE_TEXT_EDIT_INFO 89 ""
+  RF_STRUCTURE_TYPE_TEXT_FORMAT 90 ""
+  RF_STRUCTURE_TYPE_TEXT_SELECTION 91 ""
+  RF_STRUCTURE_TYPE_BEFORE_INPUT 92 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -314,9 +318,12 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_NAVIGATE 37 "The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)"
   RF_ACTION_RESIZE 38 "on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)"
   RF_ACTION_INTERSECT 39 "on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)"
-  RF_ACTION_BEFORE_INPUT 40 "on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can"
-  RF_ACTION_INPUT 41 "on-input: editable content changed; payload is the inputType"
-  RF_ACTION_SELECTION_CHANGE 42 "on-selectionchange: the selection or the caret of editable content moved"
+  RF_ACTION_END_REACHED 40 "on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)"
+  RF_ACTION_START_REACHED 41 "on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)"
+  RF_ACTION_RANGE 42 "on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)"
+  RF_ACTION_BEFORE_INPUT 43 "on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can"
+  RF_ACTION_INPUT 44 "on-input: editable content changed; payload is the inputType"
+  RF_ACTION_SELECTION_CHANGE 45 "on-selectionchange: the selection or the caret of editable content moved"
 end
 
 enum RfMotionKind int32_t "How rfSetMotion moves a value."
@@ -498,6 +505,26 @@ struct RfScrollToInfo stype=RF_STRUCTURE_TYPE_SCROLL_TO_INFO "Where rfScrollTo s
   RfBool32 setX ""
   RfBool32 setY ""
   RfScrollBehavior behavior ""
+end
+
+struct RfScrollToIndexInfo stype=RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO "How rfScrollToIndex shows a row of a virtual repeat."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfScrollAlign align "Where the row goes in the view. NEAREST: move as little as possible."
+  RfScrollBehavior behavior ""
+  RfBool32 focus "1: give the focus to the first node of the row that can take it, once the row is built."
+end
+
+struct RfVirtualRange stype=RF_STRUCTURE_TYPE_VIRTUAL_RANGE "What a virtual repeat shows after the last rfUpdate."
+  RfStructureType sType ""
+  const void* pNext ""
+  uint32_t count "All rows of the list."
+  uint32_t first "The first row in view."
+  uint32_t last "One past the last row in view."
+  uint32_t builtFirst "The first row that has nodes (the view and the overscan)."
+  uint32_t builtLast "One past the last row that has nodes."
+  float offset "How far the view is scrolled into the list, in logical pixels along its axis."
+  float totalSize "The length of all rows: measured rows with their size, the others with the estimate."
 end
 
 struct RfAction stype=RF_STRUCTURE_TYPE_ACTION "Something the user did that the app may act on (see the on-* properties)."
@@ -1875,6 +1902,19 @@ fn rfScrollTo -> RfResult thread=owner "Scroll a scroll container (overflow: scr
   in const RfScrollToInfo* pInfo ""
 end
 
+fn rfScrollToIndex -> RfResult thread=owner "Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row."
+  in RfContext context ""
+  in RfNode node "The repeat node."
+  in uint32_t index ""
+  in const RfScrollToIndexInfo* pInfo ""
+end
+
+fn rfGetVirtualRange -> RfResult thread=owner read empty "The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet."
+  in RfContext context ""
+  in RfNode node "The repeat node."
+  out RfVirtualRange* pRange ""
+end
+
 fn rfScrollIntoView -> RfResult thread=owner "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust."
   in RfContext context ""
   in RfNode node ""
@@ -2292,7 +2332,8 @@ flags RfFeatureFlags uint32_t "The parts this build of the library has (its Carg
   RF_FEATURE_NET_BIT 67108864 "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."
   RF_FEATURE_NODE_GRAPH_BIT 268435456 "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."
   RF_FEATURE_ROUTER_BIT 536870912 "The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types."
-  RF_FEATURE_CONTENTEDITABLE_BIT 1073741824 "Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions."
+  RF_FEATURE_INTL_BIT 1073741824 "Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates."
+  RF_FEATURE_CONTENTEDITABLE_BIT 2147483648 "Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions."
 end
 
 fn rfGetFeatures -> RfResult thread=free read "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."
@@ -4703,6 +4744,64 @@ fn rfGetRoute -> RfResult thread=owner read empty feature=router "Where the app 
   out RfRouteInfo* pInfo life=change ""
 end
 
+# ---- languages and locale formatting (docs/guide/locale-formatting.md) ----
+# The UI shows the language table that best matches the system's languages
+# and writes numbers and dates in the system's regional format, unless the
+# app chooses (rfSetLocale, or a write of env.language / env.locale).
+# rfGetSignal("env.language") and rfGetSignal("env.locale") read the
+# active values.
+
+struct RfLocaleInfo stype=RF_STRUCTURE_TYPE_LOCALE_INFO "What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* language nullable "The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep."
+  size_t languageLength ""
+  const char* format nullable "The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep."
+  size_t formatLength ""
+end
+
+fn rfSetLocale -> RfResult thread=owner "Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust."
+  in RfContext context ""
+  in const RfLocaleInfo* pInfo ""
+end
+
+enum RfFormatKind int32_t "What rfFormat makes."
+  RF_FORMAT_NUMBER 0 "value as Intl.NumberFormat writes it."
+  RF_FORMAT_DATE 1 "value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it."
+  RF_FORMAT_DATE_RANGE 2 "value to value2 as one range (formatRange of Intl.DateTimeFormat)."
+  RF_FORMAT_RELATIVE_TIME 3 "value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'."
+  RF_FORMAT_PLURAL 4 "The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'."
+  RF_FORMAT_LIST 5 "The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'."
+end
+
+struct RfFormatItem "One text of an RF_FORMAT_LIST."
+  const char* text ""
+  size_t textLength ""
+end
+
+struct RfFormatInfo stype=RF_STRUCTURE_TYPE_FORMAT_INFO feature=intl "What rfFormat formats. Zero it, set sType and kind, then what the kind needs."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfFormatKind kind ""
+  const char* locale nullable "A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale)."
+  size_t localeLength ""
+  double value "The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time."
+  double value2 "RF_FORMAT_DATE_RANGE: the end of the range."
+  const char* unit nullable "RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second."
+  size_t unitLength ""
+  const RfFormatItem* pItems len=itemCount "RF_FORMAT_LIST: the texts."
+  uint32_t itemCount ""
+  const char* options nullable "The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none."
+  size_t optionsLength ""
+end
+
+fn rfFormat -> RfResult thread=owner read feature=intl "Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat."
+  in RfContext context ""
+  in const RfFormatInfo* pInfo ""
+  out const char** pText len=pLength life=next ""
+  out size_t* pLength ""
+end
+
 # ---- the local database (rf-store, docs/guide/data-store.md) ----
 
 handle RfStore dispatchable own=caller destroy=rfDestroyStore "A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread."
@@ -5322,6 +5421,8 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop col-count int -1 flags= "A table or grid: how many columns it has. -1: count the cells of a row."
   prop row-index int -1 flags= "A row or cell of a table: its row, from 0. -1: its place among the rows."
   prop col-index int -1 flags= "A cell of a table: its column, from 0. -1: its place in the row."
+  prop set-size int -1 flags= "An item of a list, a tree or a group (like aria-setsize): how many items the set has, also those not made. A virtual repeat sets it on its rows. -1: not set."
+  prop pos-in-set int -1 flags= "An item of a list (like aria-posinset): its place in the set, from 1. A virtual repeat sets it on its rows. -1: not set."
   category Behavior
   prop contenteditable string "" flags= "Like the HTML attribute: true (or empty) makes the text inside the node editable in place, as rich text: the caret, the selection, typing, the formatting keys (Ctrl+B, I, U, K), lists, undo and the clipboard work, and edits change the real nodes (p, strong, ul, li) so CSS styles them. plaintext-only: editable as plain text (no styles, plain paste). false or unset: not editable. See docs/guide/rich-text.md."
   prop markup string "" flags= "The content of an editable node (contenteditable) as markup: p, h1 to h6, ul, ol, li, blockquote, strong, em, u, s, code, a and br. Written by renderfi after each edit; set it to replace the content. Bind it to a signal with markup={bind path}."
@@ -5363,6 +5464,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop described-by string "" flags= "id of a node whose text describes this one, such as an error message; screen readers read it after the name."
   category Scrolling
   prop scroll-behavior enum(auto|smooth) auto flags= "smooth: Ui::scroll_to and Ui::scroll_into_view (with the auto behavior) glide to the new place. The wheel and keys glide either way. Never animated when the system asks for reduced motion."
+  prop overflow-anchor enum(auto|none) auto flags= "auto: when rows of a virtual list above the view change their size or are added or removed, the scroll offset moves with them, so that what you look at stays in place (scroll anchoring). none: the offset stays."
   prop overscroll-behavior enum(auto|contain|none) auto flags= "What happens at the end of this scroll container. auto: the scroll goes on to the scroll container around it, and a rubber band may show (touchpads; on by default on macOS). contain: the scroll stays here; the rubber band may show. none: the scroll stays here and no rubber band shows."
   prop scroll-snap-type string "" flags= "Snapping of this scroll container: none, or x, y, both (also inline, block), then mandatory or proximity (the default), e.g. 'y mandatory'. After a fling, a burst of wheel notches or a key, the view comes to rest where an item (scroll-snap-align) lines up. mandatory: always; proximity: only when such a place is near."
   prop scroll-snap-align string "" flags= "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'."
@@ -5471,8 +5573,24 @@ type i : span "Italic rich text."
   prop font-style enum(normal|italic|oblique) italic flags=layout,inherited "Italic by default."
 end
 
-type repeat : box "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed."
-  prop row-height float 0 flags=layout "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."
+type repeat : box "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed. With item-size, virtual or estimate-size the list is virtual: only the rows near the view of the nearest scroll container have nodes (docs/guide/virtual-lists.md)."
+  prop item-size float 0 flags=layout "When > 0 the list is virtual and every row is this long along the axis (its height, or its width with axis x). Rows are not measured: the fastest form."
+  prop virtual bool false flags=layout "The list is virtual and its rows may have any length: the rows near the view are built, laid out and measured, and the rows not built count as estimate-size."
+  prop estimate-size float 0 flags=layout "The length a row of a virtual list counts as until it was built and measured. More than 0 also makes the list virtual. 0 with virtual: the length of the first row that was measured."
+  prop axis enum(y|x) y flags=layout "The direction of a virtual list: y (rows go down; the scroll container scrolls up and down) or x (rows go right)."
+  prop lanes int 1 flags=layout "A virtual grid: this many rows side by side in each line (columns for axis y), of equal width. A line is as long as its longest row."
+  prop lane-size float 0 flags=layout "When > 0: as many lanes as fit, each at least this wide (like grid-template-columns: repeat(auto-fill, minmax(N, 1fr))). Wins over lanes."
+  prop overscan int 4 flags= "Lines built beyond each end of the view, so that small scrolls build nothing."
+  prop keep-rows int -1 flags= "Rows that left the view and are kept with their nodes and state (out of the tree), so that they come back without a build. -1: three times the rows built for the view, at least 64. 0: none."
+  prop sticky-field string "" flags=layout "The name of a field that marks the header rows of groups (a true value). The header of the group at the top of the view sticks there until the next header pushes it out. The field is read when a row is added."
+  prop stick-to-end bool false flags= "For chats and logs: the list starts at its end, and while the view is at the end it stays there when rows are added or grow."
+  prop threshold int 5 flags= "How many rows from the end or the start count as near, for on-end-reached and on-start-reached."
+  prop on-end-reached string "" flags= "Action name sent as end-reached when the view comes within threshold rows of the last row (load more rows). Sent once per length of the list. Payload: the number of rows."
+  prop on-start-reached string "" flags= "Action name sent as start-reached when the view comes within threshold rows of the first row (older messages of a chat). Sent once per first row. Payload: the number of rows."
+  prop on-range string "" flags= "Action name sent as range when the rows in view change. Payload: 'first last', the indexes of the first and the last row in view."
+  event end-reached handler=on-end-reached payload=int "The view came within threshold rows of the last row."
+  event start-reached handler=on-start-reached payload=int "The view came within threshold rows of the first row."
+  event range handler=on-range payload=string "The rows in view changed: 'first last'."
 end
 
 type show : box "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents). Inside a component template the children are made with the instance and hidden while false."

@@ -119,10 +119,14 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_ROUTE_INFO 82
   RF_STRUCTURE_TYPE_OBSERVER_INFO 83
   RF_STRUCTURE_TYPE_OBSERVER_ENTRY 84
-  RF_STRUCTURE_TYPE_TEXT_EDIT_INFO 85
-  RF_STRUCTURE_TYPE_TEXT_FORMAT 86
-  RF_STRUCTURE_TYPE_TEXT_SELECTION 87
-  RF_STRUCTURE_TYPE_BEFORE_INPUT 88
+  RF_STRUCTURE_TYPE_FORMAT_INFO 85
+  RF_STRUCTURE_TYPE_LOCALE_INFO 86
+  RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO 87
+  RF_STRUCTURE_TYPE_VIRTUAL_RANGE 88
+  RF_STRUCTURE_TYPE_TEXT_EDIT_INFO 89
+  RF_STRUCTURE_TYPE_TEXT_FORMAT 90
+  RF_STRUCTURE_TYPE_TEXT_SELECTION 91
+  RF_STRUCTURE_TYPE_BEFORE_INPUT 92
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -220,9 +224,12 @@ enum RfActionEvent
   RF_ACTION_NAVIGATE 37
   RF_ACTION_RESIZE 38
   RF_ACTION_INTERSECT 39
-  RF_ACTION_BEFORE_INPUT 40
-  RF_ACTION_INPUT 41
-  RF_ACTION_SELECTION_CHANGE 42
+  RF_ACTION_END_REACHED 40
+  RF_ACTION_START_REACHED 41
+  RF_ACTION_RANGE 42
+  RF_ACTION_BEFORE_INPUT 43
+  RF_ACTION_INPUT 44
+  RF_ACTION_SELECTION_CHANGE 45
 enum RfMotionKind
   RF_MOTION_KIND_SET 0
   RF_MOTION_KIND_SPRING 1
@@ -364,6 +371,22 @@ struct RfScrollToInfo size=40 align=8
   setX offset=24 size=4
   setY offset=28 size=4
   behavior offset=32 size=4
+struct RfScrollToIndexInfo size=32 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  align offset=16 size=4
+  behavior offset=20 size=4
+  focus offset=24 size=4
+struct RfVirtualRange size=48 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  count offset=16 size=4
+  first offset=20 size=4
+  last offset=24 size=4
+  builtFirst offset=28 size=4
+  builtLast offset=32 size=4
+  offset offset=36 size=4
+  totalSize offset=40 size=4
 struct RfAction size=176 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -923,6 +946,8 @@ fn rfDumpSignals(RfContext, const char**, size_t*) -> RfResult
 fn rfSetPropertySchema(RfContext, const char*, size_t, const RfPropertyField*, uint32_t) -> RfResult
 fn rfInput(RfContext, const RfInputEvent*) -> RfResult
 fn rfScrollTo(RfContext, RfNode, const RfScrollToInfo*) -> RfResult
+fn rfScrollToIndex(RfContext, RfNode, uint32_t, const RfScrollToIndexInfo*) -> RfResult
+fn rfGetVirtualRange(RfContext, RfNode, RfVirtualRange*) -> RfResult
 fn rfScrollIntoView(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult
 fn rfFinishTransitions(RfContext, RfNode) -> RfResult
 fn rfSetMotion(RfContext, const RfMotionInfo*) -> RfResult
@@ -1052,7 +1077,8 @@ flags RfFeatureFlags
   RF_FEATURE_NET_BIT 67108864
   RF_FEATURE_NODE_GRAPH_BIT 268435456
   RF_FEATURE_ROUTER_BIT 536870912
-  RF_FEATURE_CONTENTEDITABLE_BIT 1073741824
+  RF_FEATURE_INTL_BIT 1073741824
+  RF_FEATURE_CONTENTEDITABLE_BIT 2147483648
 fn rfGetFeatures(RfFeatureFlags*) -> RfResult
 fn rfEnumerateExtensions(uint32_t*, RfExtensionProperties*) -> RfResult
 enum RfRendererPreference
@@ -2165,6 +2191,39 @@ struct RfRouteInfo size=72 align=8
   historyLength offset=64 size=4
 fn rfNavigate(RfContext, const RfNavigateInfo*) -> RfResult
 fn rfGetRoute(RfContext, RfRouteInfo*) -> RfResult
+struct RfLocaleInfo size=48 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  language offset=16 size=8
+  languageLength offset=24 size=8
+  format offset=32 size=8
+  formatLength offset=40 size=8
+fn rfSetLocale(RfContext, const RfLocaleInfo*) -> RfResult
+enum RfFormatKind
+  RF_FORMAT_NUMBER 0
+  RF_FORMAT_DATE 1
+  RF_FORMAT_DATE_RANGE 2
+  RF_FORMAT_RELATIVE_TIME 3
+  RF_FORMAT_PLURAL 4
+  RF_FORMAT_LIST 5
+struct RfFormatItem size=16 align=8
+  text offset=0 size=8
+  textLength offset=8 size=8
+struct RfFormatInfo size=104 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  kind offset=16 size=4
+  locale offset=24 size=8
+  localeLength offset=32 size=8
+  value offset=40 size=8
+  value2 offset=48 size=8
+  unit offset=56 size=8
+  unitLength offset=64 size=8
+  pItems offset=72 size=8
+  itemCount offset=80 size=4
+  options offset=88 size=8
+  optionsLength offset=96 size=8
+fn rfFormat(RfContext, const RfFormatInfo*, const char**, size_t*) -> RfResult
 handle RfStore pointer
 handle RfStoreQuery pointer
 enum RfStoreBackend

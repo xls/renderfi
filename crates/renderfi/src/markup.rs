@@ -512,7 +512,7 @@ impl Ui {
             if self.data.scoped(target).is_none() || e.names.iter().any(|n| self.data.scoped(n).is_none()) {
                 return Err(at("item.* only works inside <repeat each={...}>".into()));
             }
-            if target.starts_with("env.") {
+            if target.starts_with("env.") && !crate::locales::is_locale_signal(target) {
                 return Err(at(format!("'{target}' is read-only: the env.* signals are written by renderfi")));
             }
             let names: Vec<&str> = e.names.iter().map(|n| &**n).collect();

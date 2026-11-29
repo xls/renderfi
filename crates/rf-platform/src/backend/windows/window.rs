@@ -415,7 +415,11 @@ impl WindowState {
             WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 // The user changed something in the settings. Every
                 // top-level window gets this; `refresh_settings` does
-                // nothing when nothing we use changed.
+                // nothing when nothing we use changed. The languages and
+                // the regional format ("intl") are read again too.
+                if msg == WM_SETTINGCHANGE {
+                    crate::locale::changed();
+                }
                 self.shared.refresh_settings();
                 None
             }

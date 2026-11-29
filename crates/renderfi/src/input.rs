@@ -915,8 +915,11 @@ impl Ui {
     fn is_focusable(&self, n: NodeId) -> bool {
         // (a piece of text that takes the pointer, a link, can have the focus)
         let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.style.text.hidden && !l.ignores_pointer) && self.in_scope(n);
+        // nodes inside editable content (a link) are part of it: the editable node takes the focus (rich/)
+        let in_editable = self.rich_host_of(n).is_some_and(|h| h != n);
         // `focusable` set on the node or by its type wins (false opts out)
         visible
+            && !in_editable
             && match self.ctx.get_set(n, atoms::FOCUSABLE).cloned().or_else(|| self.ctx.type_default(n, atoms::FOCUSABLE)) {
                 Some(Value::Bool(b)) => b,
                 _ => self.is_input(n) || self.is_contenteditable(n) || self.handler_of(n, atoms::ON_CLICK).is_some() || self.handler_of(n, atoms::ON_KEY).is_some(),

@@ -187,10 +187,14 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_ROUTE_INFO = 82,
     RF_STRUCTURE_TYPE_OBSERVER_INFO = 83,
     RF_STRUCTURE_TYPE_OBSERVER_ENTRY = 84,
-    RF_STRUCTURE_TYPE_TEXT_EDIT_INFO = 85,
-    RF_STRUCTURE_TYPE_TEXT_FORMAT = 86,
-    RF_STRUCTURE_TYPE_TEXT_SELECTION = 87,
-    RF_STRUCTURE_TYPE_BEFORE_INPUT = 88,
+    RF_STRUCTURE_TYPE_FORMAT_INFO = 85,
+    RF_STRUCTURE_TYPE_LOCALE_INFO = 86,
+    RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO = 87,
+    RF_STRUCTURE_TYPE_VIRTUAL_RANGE = 88,
+    RF_STRUCTURE_TYPE_TEXT_EDIT_INFO = 89,
+    RF_STRUCTURE_TYPE_TEXT_FORMAT = 90,
+    RF_STRUCTURE_TYPE_TEXT_SELECTION = 91,
+    RF_STRUCTURE_TYPE_BEFORE_INPUT = 92,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -313,9 +317,12 @@ typedef enum RfActionEvent {
     RF_ACTION_NAVIGATE = 37, /* The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it) */
     RF_ACTION_RESIZE = 38, /* on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it) */
     RF_ACTION_INTERSECT = 39, /* on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it) */
-    RF_ACTION_BEFORE_INPUT = 40, /* on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can */
-    RF_ACTION_INPUT = 41, /* on-input: editable content changed; payload is the inputType */
-    RF_ACTION_SELECTION_CHANGE = 42, /* on-selectionchange: the selection or the caret of editable content moved */
+    RF_ACTION_END_REACHED = 40, /* on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it) */
+    RF_ACTION_START_REACHED = 41, /* on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it) */
+    RF_ACTION_RANGE = 42, /* on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it) */
+    RF_ACTION_BEFORE_INPUT = 43, /* on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can */
+    RF_ACTION_INPUT = 44, /* on-input: editable content changed; payload is the inputType */
+    RF_ACTION_SELECTION_CHANGE = 45, /* on-selectionchange: the selection or the caret of editable content moved */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -533,6 +540,28 @@ typedef struct RfScrollToInfo {
     RfBool32 setY;
     RfScrollBehavior behavior;
 } RfScrollToInfo;
+
+/* How rfScrollToIndex shows a row of a virtual repeat. */
+typedef struct RfScrollToIndexInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfScrollAlign align; /* Where the row goes in the view. NEAREST: move as little as possible. */
+    RfScrollBehavior behavior;
+    RfBool32 focus; /* 1: give the focus to the first node of the row that can take it, once the row is built. */
+} RfScrollToIndexInfo;
+
+/* What a virtual repeat shows after the last rfUpdate. */
+typedef struct RfVirtualRange {
+    RfStructureType sType;
+    const void* pNext;
+    uint32_t count; /* All rows of the list. */
+    uint32_t first; /* The first row in view. */
+    uint32_t last; /* One past the last row in view. */
+    uint32_t builtFirst; /* The first row that has nodes (the view and the overscan). */
+    uint32_t builtLast; /* One past the last row that has nodes. */
+    float offset; /* How far the view is scrolled into the list, in logical pixels along its axis. */
+    float totalSize; /* The length of all rows: measured rows with their size, the others with the estimate. */
+} RfVirtualRange;
 
 /* Something the user did that the app may act on (see the on-* properties). */
 typedef struct RfAction {
@@ -1231,7 +1260,8 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_NET_BIT = 0x04000000, /* The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions. */
     RF_FEATURE_NODE_GRAPH_BIT = 0x10000000, /* The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions. */
     RF_FEATURE_ROUTER_BIT = 0x20000000, /* The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types. */
-    RF_FEATURE_CONTENTEDITABLE_BIT = 0x40000000, /* Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions. */
+    RF_FEATURE_INTL_BIT = 0x40000000, /* Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates. */
+    RF_FEATURE_CONTENTEDITABLE_BIT = 0x80000000, /* Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions. */
     RF_FEATURE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
 } RfFeatureFlagBits;
 typedef uint32_t RfFeatureFlags;
@@ -2621,6 +2651,50 @@ typedef struct RfRouteInfo {
     uint32_t historyLength;
 } RfRouteInfo;
 
+/* What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting. */
+typedef struct RfLocaleInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* language; /* The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep. [nullable] */
+    size_t languageLength;
+    const char* format; /* The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep. [nullable] */
+    size_t formatLength;
+} RfLocaleInfo;
+
+/* What rfFormat makes. */
+typedef enum RfFormatKind {
+    RF_FORMAT_NUMBER = 0, /* value as Intl.NumberFormat writes it. */
+    RF_FORMAT_DATE = 1, /* value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it. */
+    RF_FORMAT_DATE_RANGE = 2, /* value to value2 as one range (formatRange of Intl.DateTimeFormat). */
+    RF_FORMAT_RELATIVE_TIME = 3, /* value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'. */
+    RF_FORMAT_PLURAL = 4, /* The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'. */
+    RF_FORMAT_LIST = 5, /* The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'. */
+    RF_FORMAT_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfFormatKind;
+
+/* One text of an RF_FORMAT_LIST. */
+typedef struct RfFormatItem {
+    const char* text;
+    size_t textLength;
+} RfFormatItem;
+
+/* What rfFormat formats. Zero it, set sType and kind, then what the kind needs. */
+typedef struct RfFormatInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfFormatKind kind;
+    const char* locale; /* A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale). [nullable] */
+    size_t localeLength;
+    double value; /* The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time. */
+    double value2; /* RF_FORMAT_DATE_RANGE: the end of the range. */
+    const char* unit; /* RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second. [nullable] */
+    size_t unitLength;
+    const RfFormatItem* pItems; /* RF_FORMAT_LIST: the texts. */
+    uint32_t itemCount;
+    const char* options; /* The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none. [nullable] */
+    size_t optionsLength;
+} RfFormatInfo;
+
 /* A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore] */
 typedef struct RfStore_T* RfStore;
 
@@ -3085,6 +3159,8 @@ typedef RfResult (RF_CALL *PFN_rfDumpSignals)(RfContext context, const char** pT
 typedef RfResult (RF_CALL *PFN_rfSetPropertySchema)(RfContext context, const char* name, size_t nameLength, const RfPropertyField* pFields, uint32_t fieldCount);
 typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* pEvent);
 typedef RfResult (RF_CALL *PFN_rfScrollTo)(RfContext context, RfNode node, const RfScrollToInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfScrollToIndex)(RfContext context, RfNode node, uint32_t index, const RfScrollToIndexInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfGetVirtualRange)(RfContext context, RfNode node, RfVirtualRange* pRange);
 typedef RfResult (RF_CALL *PFN_rfScrollIntoView)(RfContext context, RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior);
 typedef RfResult (RF_CALL *PFN_rfFinishTransitions)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfSetMotion)(RfContext context, const RfMotionInfo* pInfo);
@@ -3298,6 +3374,8 @@ typedef RfResult (RF_CALL *PFN_rfStorageGetKey)(RfContext context, uint32_t inde
 typedef RfResult (RF_CALL *PFN_rfStorageGetCount)(RfContext context, uint32_t* pCount);
 typedef RfResult (RF_CALL *PFN_rfNavigate)(RfContext context, const RfNavigateInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfGetRoute)(RfContext context, RfRouteInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfSetLocale)(RfContext context, const RfLocaleInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfFormat)(RfContext context, const RfFormatInfo* pInfo, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfCreateStore)(const RfStoreInfo* pInfo, RfStore* pStore);
 typedef RfResult (RF_CALL *PFN_rfDestroyStore)(RfStore store);
 typedef RfResult (RF_CALL *PFN_rfDefineStoreCollection)(RfStore store, const RfStoreCollectionInfo* pInfo);
@@ -3898,6 +3976,17 @@ RF_API RfResult RF_CALL rfInput(RfContext context, const RfInputEvent* pEvent);
 
 /* Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container. [thread: owner] */
 RF_API RfResult RF_CALL rfScrollTo(RfContext context, RfNode node, const RfScrollToInfo* pInfo);
+
+/* Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row. [thread: owner]
+ * node (in): The repeat node.
+ */
+RF_API RfResult RF_CALL rfScrollToIndex(RfContext context, RfNode node, uint32_t index, const RfScrollToIndexInfo* pInfo);
+
+/* The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet. [thread: owner, read] [may return RF_EMPTY]
+ * node (in): The repeat node.
+ * pRange (out)
+ */
+RF_API RfResult RF_CALL rfGetVirtualRange(RfContext context, RfNode node, RfVirtualRange* pRange);
 
 /* Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust. [thread: owner]
  * block (in): Vertical place.
@@ -4903,6 +4992,15 @@ RF_API RfResult RF_CALL rfNavigate(RfContext context, const RfNavigateInfo* pInf
  * pInfo (out, life=change)
  */
 RF_API RfResult RF_CALL rfGetRoute(RfContext context, RfRouteInfo* pInfo);
+
+/* Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust. [thread: owner] */
+RF_API RfResult RF_CALL rfSetLocale(RfContext context, const RfLocaleInfo* pInfo);
+
+/* Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat. [thread: owner, read] [feature: intl]
+ * pText (out, len=pLength, life=next)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfFormat(RfContext context, const RfFormatInfo* pInfo, const char** pText, size_t* pLength);
 
 /* Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. [thread: free] [feature: store]
  * pStore (out, destroy=rfDestroyStore)

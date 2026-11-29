@@ -1,0 +1,302 @@
+
+
+.|,|%|+|-|E|∞|非數值|‰|||~
+
+
+
+
+
+
+
+
+
+
+
+3:other=0|4:other=0萬|5:other=00萬|6:other=000萬|7:other=0000萬|8:other=0億|9:other=00億|10:other=000億|11:other=0000億|12:other=0兆|13:other=00兆|14:other=000兆
+^
+3:other=0|4:other=¤0萬|5:other=¤00萬|6:other=¤000萬|7:other=¤0000萬|8:other=¤0億|9:other=¤00億|10:other=¤000億|11:other=¤0000億|12:other=¤0兆|13:other=¤00兆|14:other=¤000兆
+
+
+1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月
+^
+1|2|3|4|5|6|7|8|9|10|11|12
+週日|週一|週二|週三|週四|週五|週六
+星期日|星期一|星期二|星期三|星期四|星期五|星期六
+日|一|二|三|四|五|六
+^
+1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月
+^
+1|2|3|4|5|6|7|8|9|10|11|12
+週日|週一|週二|週三|週四|週五|週六
+星期日|星期一|星期二|星期三|星期四|星期五|星期六
+日|一|二|三|四|五|六
+^
+上午|下午
+^
+^
+西元前|西元
+^
+^
+y年M月d日 EEEE
+y年M月d日
+^
+y/M/d
+Bh:mm:ss [zzzz]
+Bh:mm:ss [z]
+Bh:mm:ss
+Bh:mm
+{1}{0}
+^
+^
+^
+^
+^
+^
+^
+d=d日|E=ccc|Ed=d E|Eh=Eah時|Ehm=EBh:mm|EHm=E HH:mm|Ehms=EBh:mm:ss|EHms=E HH:mm:ss|Gy=Gy年|GyM=Gy/M|GyMd=G y/M/d|GyMEd=Gy/M/d（E）|GyMMM=Gy年M月|GyMMMd=Gy年M月d日|GyMMMEd=Gy年M月d日 E|h=Bh時|H=H時|hm=Bh:mm|Hm=HH:mm|hms=Bh:mm:ss|Hms=HH:mm:ss|hmsv=Bh:mm:ss [v]|Hmsv=HH:mm:ss [v]|hmv=Bh:mm [v]|Hmv=HH:mm [v]|hv=ah v|Hv=HH'h' v|M=M月|Md=M/d|MEd=M/d（E）|MMdd=MM/dd|MMM=LLL|MMMd=M月d日|MMMEd=M月d日E|MMMMd=M月d日|ms=mm:ss|y=y年|yM=y/M|yMd=y/M/d|yMEd=y/M/d（E）|yMEEEEd=y年M月d日 EEEE|yMM=y/MM|yMMM=y年M月|yMMMd=y年M月d日|yMMMEd=y年M月d日E|yMMMM=y年M月|yQQQ=y年QQQ|yQQQQ=y年QQQQ
+d:d=d日至d日|h:a=ah時至ah時|h:B=Bh時至Bh時|h:h=Bh時至h時|H:H=HH – HH|hm:a=ah:mm至ah:mm|hm:B=Bh:mm至Bh:mm|hm:h=Bh:mm至h:mm|hm:m=Bh:mm至h:mm|Hm:H=HH:mm – HH:mm|Hm:m=HH:mm – HH:mm|hmv:a=ah:mm至ah:mm [v]|hmv:B=Bh:mm至Bh:mm [v]|hmv:h=Bh:mm至h:mm [v]|hmv:m=Bh:mm至h:mm [v]|Hmv:H=HH:mm – HH:mm [v]|Hmv:m=HH:mm – HH:mm [v]|M:M=M月至M月|Md:d=M/d至M/d|Md:M=M/d至M/d|MEd:d=M/dE至M/dE|MEd:M=M/dE至M/dE|MMM:M=LLL至LLL|MMMd:d=M月d日至d日|MMMd:M=M月d日至M月d日|MMMEd:d=M月d日E至d日E|MMMEd:M=M月d日E至M月d日E|y:y=y至y|yM:M=y/M至y/M|yM:y=y/M至y/M|yMd:d=y/M/d至y/M/d|yMd:M=y/M/d至y/M/d|yMd:y=y/M/d至y/M/d|yMEd:d=y/M/dE至y/M/dE|yMEd:M=y/M/dE至y/M/dE|yMEd:y=y/M/dE至y/M/dE|yMMM:M=y年M月至M月|yMMM:y=y年M月至y年M月|yMMMd:d=y年M月d日至d日|yMMMd:M=y年M月d日至M月d日|yMMMd:y=y年M月d日至y年M月d日|yMMMEd:d=y年M月d日E至M月d日E|yMMMEd:M=y年M月d日E至M月d日E|yMMMEd:y=y年M月d日E至y年M月d日E|yMMMM:M=y年M月至M月|yMMMM:y=y年M月至y年M月
+
+
+
+
+世界標準時間|||UTC||
+|英國夏令時間||||
+|愛爾蘭標準時間||||
+{0}、{1}|{0}、{1}|{0}和{1}|{0}和{1}
+^
+{0}、{1}|{0}、{1}|{0}和{1}|{0}、{1}
+{0}、{1}|{0}、{1}|{0}或{1}|{0}或{1}
+^
+^
+{0} {1}|{0} {1}|{0} {1}|{0} {1}
+^
+{0}{1}|{0}{1}|{0}{1}|{0}{1}
+每{1} {0}|{0}/{1}|{0}/{1}
+symbol=US$|narrow=$|name=美元
+symbol=€|name=歐元
+symbol=£|name=英鎊
+symbol=¥|name=日圓
+symbol=CN¥|narrow=¥|name=人民幣
+name=瑞士法郎
+symbol=CA$|narrow=$|name=加幣
+symbol=AU$|narrow=$|name=澳幣
+symbol=NZ$|narrow=$|name=紐西蘭幣
+narrow=kr|name=瑞典克朗
+narrow=kr|name=挪威克朗
+narrow=kr|name=丹麥克朗
+narrow=zł|name=波蘭茲羅提
+narrow=Kč|name=捷克克朗
+narrow=Ft|name=匈牙利福林
+narrow=₺|name=土耳其里拉
+narrow=₽|name=俄羅斯盧布
+narrow=₴|name=烏克蘭格里夫納
+symbol=₹|name=印度盧比
+symbol=₪|name=以色列新謝克爾
+name=伊朗里亞爾
+name=沙烏地里亞爾
+name=阿拉伯聯合大公國迪爾汗
+narrow=E£|name=埃及鎊
+symbol=￦|narrow=₩|name=韓元
+symbol=R$|name=巴西雷亞爾
+symbol=MX$|narrow=$|name=墨西哥披索
+symbol=HK$|narrow=$|name=港幣
+symbol=$|name=新台幣
+narrow=$|name=新加坡幣
+narrow=R|name=南非蘭特
+narrow=฿|name=泰銖
+other={0} 英畝
+^
+other={0}英畝
+other={0} bit
+
+
+other={0} byte
+
+other={0}byte
+other=攝氏 {0} 度
+
+
+other={0} 公分|per=每公分 {0}
+other={0} 公分|per={0}/公分
+other={0}公分|per={0}/公分
+other={0} 天|per=每天 {0}
+other={0} 天|per={0}/天
+^
+other={0} 度
+^
+
+other=華氏 {0} 度
+
+^
+other={0} 液盎司
+^
+other={0}液盎司
+other={0} 英尺|per=每英尺 {0}
+other={0}英尺|per={0}/英尺
+^
+other={0} 加侖|per=每加侖 {0}
+other={0} 加侖|per={0}/加侖
+other={0}加侖|per={0}/加侖
+other={0} Gb
+
+
+other={0} GB
+
+
+other={0} 克|per=每克 {0}
+other={0} 克|per={0}/克
+other={0}克|per={0}/克
+other={0} 公頃
+^
+other={0}公頃
+other={0} 小時|per=每小時 {0}
+other={0} 小時|per={0}/小時
+^
+other={0} 英寸|per=每英寸 {0}
+other={0} 吋|per={0}/吋
+other={0}吋|per={0}/吋
+other={0} kb
+
+
+other={0} kB
+
+
+other={0} 公斤|per=每公斤 {0}
+other={0} 公斤|per={0}/公斤
+other={0}公斤|per={0}/公斤
+other={0} 公里|per=每公里 {0}
+other={0} 公里|per={0}/公里
+other={0}公里|per={0}/公里
+other={0} 公升|per=每公升 {0}
+other={0} 升|per={0}/升
+other={0}升|per={0}/L
+other={0} Mb
+
+
+other={0} MB
+
+
+other={0} 公尺|per=每公尺 {0}
+other={0} 公尺|per={0}/公尺
+other={0}公尺|per={0}/公尺
+other={0} 微秒
+^
+
+other={0} 英里
+^
+other={0}英里
+other={0} 斯堪地那維亞里
+^
+
+other={0} 毫升
+^
+other={0}毫升
+other={0} 公釐
+^
+other={0}公釐
+other={0} 毫秒
+^
+^
+other={0} 分鐘|per=每分鐘 {0}
+other={0} 分鐘|per={0}/分鐘
+^
+other={0} 個月|per=每月 {0}
+other={0} 個月|per={0}/月
+^
+other={0} 奈秒
+^
+
+other={0} 盎司|per=每盎司 {0}
+other={0} 盎司|per={0}/盎司
+other={0}盎司|per={0}/盎司
+other={0}%
+
+
+other={0} PB
+
+
+other={0} 磅|per=每磅 {0}
+other={0} 磅|per={0}/磅
+other={0}磅|per={0}/磅
+other={0} 秒|per=每秒 {0}
+other={0} 秒|per={0}/秒
+^
+other={0} 英石
+^
+other={0}英石
+other={0} Tb
+
+
+other={0} TB
+
+
+other={0} 週|per=每週 {0}
+other={0} 週|per={0}/週
+^
+other={0} 碼
+^
+other={0}碼
+other={0} 年|per=每年 {0}
+other={0} 年|per={0}/年
+^
+other=每小時 {0} 公里
+other={0} 公里/小時
+other={0}公里/小時
+other=每小時 {0} 英里
+other={0} 英里/小時
+other={0}英里/小時
+other=每秒 {0} 公尺
+other={0} 公尺/秒
+other={0}公尺/秒
+-1=去年|0=今年|1=明年|f.other={0} 年後|p.other={0} 年前
+^
+^
+-1=上一季|0=這一季|1=下一季|f.other={0} 季後|p.other={0} 季前
+^
+^
+-1=上個月|0=本月|1=下個月|f.other={0} 個月後|p.other={0} 個月前
+^
+^
+-1=上週|0=本週|1=下週|f.other={0} 週後|p.other={0} 週前
+^
+^
+-2=前天|-1=昨天|0=今天|1=明天|2=後天|f.other={0} 天後|p.other={0} 天前
+^
+^
+0=這一小時|f.other={0} 小時後|p.other={0} 小時前
+^
+^
+0=這一分鐘|f.other={0} 分鐘後|p.other={0} 分鐘前
+^
+^
+0=現在|f.other={0} 秒後|p.other={0} 秒前
+^
+^
+格林威治標準時間|||GMT||
+中歐標準時間|中歐夏令時間|中歐時間|||
+東歐標準時間|東歐夏令時間|東歐時間|||
+西歐標準時間|西歐夏令時間|西歐時間|||
+東部標準時間|東部夏令時間|東部時間|EST|EDT|ET
+中部標準時間|中部夏令時間|中部時間|CST|CDT|CT
+山區標準時間|山區夏令時間|山區時間|MST|MDT|MT
+太平洋標準時間|太平洋夏令時間|太平洋時間|PST|PDT|PT
+阿拉斯加標準時間|阿拉斯加夏令時間|阿拉斯加時間|AKST|AKDT|AKT
+夏威夷-阿留申標準時間|夏威夷-阿留申夏令時間|夏威夷-阿留申時間|HAST|HADT|HAT
+大西洋標準時間|大西洋夏令時間|大西洋時間|AST|ADT|AT
+巴西利亞標準時間|巴西利亞夏令時間|巴西利亞時間|||
+日本標準時間|日本夏令時間|日本時間|||
+中國標準時間|中國夏令時間|中國時間|||
+韓國標準時間|韓國夏令時間|韓國時間|||
+印度標準時間|||||
+澳洲東部標準時間|澳洲東部夏令時間|澳洲東部時間|||
+澳洲中部標準時間|澳洲中部夏令時間|澳洲中部時間|||
+澳洲西部標準時間|澳洲西部夏令時間|澳洲西部時間|||
+紐西蘭標準時間|紐西蘭夏令時間|紐西蘭時間|||
+莫斯科標準時間|莫斯科夏令時間|莫斯科時間|||
+以色列標準時間|以色列夏令時間|以色列時間|||
+伊朗標準時間|伊朗夏令時間|伊朗時間|||
+阿拉伯標準時間|阿拉伯夏令時間|阿拉伯時間|||
+波斯灣海域標準時間|||||
+中非時間|||||
+東非時間|||||
+南非標準時間|||||

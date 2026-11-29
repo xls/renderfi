@@ -75,6 +75,8 @@ mod lang;
 mod image_cache;
 mod images;
 pub mod locale;
+mod locales;
+pub use locales::{LocaleChoice, LocaleInfo, negotiate_language, plural_form};
 mod markup;
 mod material;
 pub mod links;
@@ -87,6 +89,7 @@ pub mod schema;
 pub mod viewport;
 mod targets;
 mod vectors;
+pub mod virtual_list;
 mod memory;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
@@ -104,6 +107,7 @@ pub use script::{
 };
 pub use script_build::{SCRIPT_CACHE_FOLDER, ScriptCacheStats};
 pub use data::Row;
+pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
 pub use signals::{ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, Watch, WatchId};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, parse_language, placeholders};
@@ -178,6 +182,8 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("inspect", cfg!(feature = "inspect")),
     ("accessibility", cfg!(feature = "accessibility")),
     ("animations", cfg!(feature = "animations")),
+    ("intl", cfg!(feature = "intl")),
+    ("intl-locales", cfg!(feature = "intl-locales")),
 ];
 
 /// True when this build of renderfi has the Cargo feature `name`.
@@ -319,6 +325,7 @@ pub struct Ui {
     /// The HTML preset, when it is on (html.rs).
     html: Option<Box<html::Html>>,
     /// Editable nodes (contenteditable, rich/).
+    #[cfg_attr(not(feature = "contenteditable"), allow(dead_code))]
     rich: rich::RichStore,
     /// The nodes `::before` and `::after` rules made (generated.rs).
     generated: generated::GeneratedNodes,
@@ -1242,7 +1249,7 @@ impl Ui {
             return self.update(width, height);
         }
         // virtual lists follow the scroll position: build what came into view
-        if self.sync_virtual() {
+        if self.data.has_virtual && self.sync_virtual(stats.relayout) {
             return self.update(width, height);
         }
         // resize and intersection observers: after the layout, before the
@@ -1250,6 +1257,7 @@ impl Ui {
         if self.observe_pass(stats.relayout) {
             return self.update(width, height);
         }
+        self.data.virtual_passes = 0;
         // signals written while the frame was made (a widget in its layout)
         if self.signals.pending() && self.signal_reruns < 4 {
             self.signal_reruns += 1;

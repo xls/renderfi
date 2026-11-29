@@ -96,6 +96,8 @@ pub const DEMOS: &[Demo] = &[
     live("scrolling/parallax", "Parallax", "layers at three speeds"),
     live("scrolling/overscroll", "Overscroll", "overscroll-behavior and the rubber band"),
     live("scrolling/observers", "Observers", "in-view, content-width and intersect-once: rows that fade in, a size in a signal"),
+    live("scrolling/virtual-list", "Virtual list", "100 000 rows of many heights: repeat virtual, sticky headers, scroll to a row"),
+    live("scrolling/chat", "Chat", "repeat virtual stick-to-end: new messages, older ones at the start"),
     live("text/decoration", "Decorations", "underline, overline, line-through and their styles"),
     live("text/ellipsis", "Ellipsis", "text-overflow in a box that grows"),
     live("text/columns", "Columns", "multi-column flow with a rule"),

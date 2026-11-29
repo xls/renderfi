@@ -25,7 +25,7 @@ impl Scenario for List {
   </style>
   <text class="title">10,000 rows</text>
   <box id="scroll" class="grow" style="overflow: scroll">
-    <repeat each={rows} row-height="24" style="flex-direction: column">
+    <repeat each={rows} item-size="24" style="flex-direction: column">
       <box class={item.cls}>
         <text class="n" text={item.n}/><text class="name" text={item.name}/>
         <text class="v" text={item.value}/><text text={item.status}/>

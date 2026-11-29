@@ -192,11 +192,42 @@ page is [guide/state.md](guide/state.md). In short:
   rows destroyed, moved rows moved, and kept rows keep their nodes and
   state. List functions (`len`, `count`, `sum`, `min`, `max`, `any`, `all`)
   read the rows.
-- Virtual lists: `row-height="20"` on a repeat builds only the rows inside
-  the nearest scroll container's view (plus a few extra), at their index.
-  The repeat is as tall as all rows, so scrolling works. 100k rows: a
-  scroll step (build rows coming into view, layout, display list) is
-  about 0.14 ms.
+- Virtual lists (virtual_list.rs): `item-size="20"` (one height) or
+  `virtual` (any height) on a repeat builds only the rows inside the
+  nearest scroll container's view plus `overscan` lines, placed with
+  `position: absolute` at their offset. The repeat is as long as all rows,
+  so scrolling works. One building block, not a widget:
+  - `Virtualizer` is the math without nodes: one length for all rows, or
+    lengths of their own in a Fenwick tree (O(log n) lookups, O(n)
+    splices). The data grid takes its row tops from it too.
+  - After each layout `sync_virtual` measures the built rows (not with
+    `item-size`), moves the window, and keeps the first row in view in
+    place when rows above it change length or come and go (scroll
+    anchoring, `overflow-anchor`). The anchor is taken before a splice
+    from the placed rows (the keys are new already) and before measuring
+    from the view; the scroll motion and a running `scroll_to_index` move
+    with it. A limit of 12 passes per update stops loops.
+  - List changes reach a virtual repeat as splices and moves
+    (`ListChange`), so a splice in the middle of 100k rows touches the
+    lengths only, and builds nothing out of view.
+  - Rows are keyed and never get another key: a row that leaves the view
+    is detached and kept (`keep-rows`, LRU) with its nodes and state.
+    Recycling nodes by position (react-window) was rejected: bindings
+    would change and state could show on the wrong row.
+  - The focused row and its neighbours, the sticky header and the target
+    of `scroll_to_index` are pinned (always built), so Tab reaches rows
+    that were not built, and `scroll_to_index(.., focus)` focuses one.
+  - Rows get `set-size` and `pos-in-set` (`aria-setsize`,
+    `aria-posinset`) for screen readers.
+  - `stick-to-end`, `sticky-field`, `lanes`/`lane-size`, `axis="x"`, and the
+    actions `end-reached`, `start-reached` and `range` (queued in update).
+  100k rows (virtual_bench): first frame about 50 ms (most of it
+  `set_list`), a scroll step about 0.02 ms, a jump 0.3 ms, a splice in the
+  middle 0.1 to 0.2 ms; 100k real rows with `content-visibility: auto`:
+  630 ms, 8 ms, 71 ms and 58 ms.
+  The tree view and the data grid keep their own slot pools (rf-widgets
+  reuse.rs): their rows come from a model, not from a keyed list signal,
+  and a slot shows whatever row is at its place.
 - Other threads: `ui.signal_sender()` gives a `SignalSender` (`Clone +
   Send`). The writes of one call are applied together, in order, at the
   start of the next `update`, and the loop is woken.
@@ -4586,7 +4617,7 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 | GPU frame | about 0.1 ms (one draw call) |
 | GPU frame with the four 3D views drawn again (4x MSAA) | about 0.22 ms at 1600 x 1000, 0.6 ms at 3200 x 2000 |
 | The four 3D views on the CPU (soft3d, 4x MSAA) | about 5.6 ms at 1600 x 1000, 19 ms at 3200 x 2000 |
-| Scrolling a 100k-row virtual list | about 0.14 ms per step |
+| Scrolling a 100k-row virtual list | about 0.02 ms per step (virtual_bench) |
 | Idle | zero work |
 
 `tree-view` with 100,000 items ten levels deep, all open (a 400x800

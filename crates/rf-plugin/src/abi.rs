@@ -207,10 +207,14 @@ pub const RF_STRUCTURE_TYPE_NAVIGATE_INFO: RfStructureType = 81;
 pub const RF_STRUCTURE_TYPE_ROUTE_INFO: RfStructureType = 82;
 pub const RF_STRUCTURE_TYPE_OBSERVER_INFO: RfStructureType = 83;
 pub const RF_STRUCTURE_TYPE_OBSERVER_ENTRY: RfStructureType = 84;
-pub const RF_STRUCTURE_TYPE_TEXT_EDIT_INFO: RfStructureType = 85;
-pub const RF_STRUCTURE_TYPE_TEXT_FORMAT: RfStructureType = 86;
-pub const RF_STRUCTURE_TYPE_TEXT_SELECTION: RfStructureType = 87;
-pub const RF_STRUCTURE_TYPE_BEFORE_INPUT: RfStructureType = 88;
+pub const RF_STRUCTURE_TYPE_FORMAT_INFO: RfStructureType = 85;
+pub const RF_STRUCTURE_TYPE_LOCALE_INFO: RfStructureType = 86;
+pub const RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO: RfStructureType = 87;
+pub const RF_STRUCTURE_TYPE_VIRTUAL_RANGE: RfStructureType = 88;
+pub const RF_STRUCTURE_TYPE_TEXT_EDIT_INFO: RfStructureType = 89;
+pub const RF_STRUCTURE_TYPE_TEXT_FORMAT: RfStructureType = 90;
+pub const RF_STRUCTURE_TYPE_TEXT_SELECTION: RfStructureType = 91;
+pub const RF_STRUCTURE_TYPE_BEFORE_INPUT: RfStructureType = 92;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -392,12 +396,18 @@ pub const RF_ACTION_NAVIGATE: RfActionEvent = 37;
 pub const RF_ACTION_RESIZE: RfActionEvent = 38;
 /// on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)
 pub const RF_ACTION_INTERSECT: RfActionEvent = 39;
+/// on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)
+pub const RF_ACTION_END_REACHED: RfActionEvent = 40;
+/// on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)
+pub const RF_ACTION_START_REACHED: RfActionEvent = 41;
+/// on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)
+pub const RF_ACTION_RANGE: RfActionEvent = 42;
 /// on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can
-pub const RF_ACTION_BEFORE_INPUT: RfActionEvent = 40;
+pub const RF_ACTION_BEFORE_INPUT: RfActionEvent = 43;
 /// on-input: editable content changed; payload is the inputType
-pub const RF_ACTION_INPUT: RfActionEvent = 41;
+pub const RF_ACTION_INPUT: RfActionEvent = 44;
 /// on-selectionchange: the selection or the caret of editable content moved
-pub const RF_ACTION_SELECTION_CHANGE: RfActionEvent = 42;
+pub const RF_ACTION_SELECTION_CHANGE: RfActionEvent = 45;
 
 /// How rfSetMotion moves a value.
 pub type RfMotionKind = i32;
@@ -699,6 +709,41 @@ pub struct RfScrollToInfo {
     pub setX: RfBool32,
     pub setY: RfBool32,
     pub behavior: RfScrollBehavior,
+}
+
+/// How rfScrollToIndex shows a row of a virtual repeat.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScrollToIndexInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// Where the row goes in the view. NEAREST: move as little as possible.
+    pub align: RfScrollAlign,
+    pub behavior: RfScrollBehavior,
+    /// 1: give the focus to the first node of the row that can take it, once the row is built.
+    pub focus: RfBool32,
+}
+
+/// What a virtual repeat shows after the last rfUpdate.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfVirtualRange {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// All rows of the list.
+    pub count: u32,
+    /// The first row in view.
+    pub first: u32,
+    /// One past the last row in view.
+    pub last: u32,
+    /// The first row that has nodes (the view and the overscan).
+    pub builtFirst: u32,
+    /// One past the last row that has nodes.
+    pub builtLast: u32,
+    /// How far the view is scrolled into the list, in logical pixels along its axis.
+    pub offset: f32,
+    /// The length of all rows: measured rows with their size, the others with the estimate.
+    pub totalSize: f32,
 }
 
 /// Something the user did that the app may act on (see the on-* properties).
@@ -1711,8 +1756,10 @@ pub const RF_FEATURE_NET_BIT: RfFeatureFlags = 67108864;
 pub const RF_FEATURE_NODE_GRAPH_BIT: RfFeatureFlags = 268435456;
 /// The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types.
 pub const RF_FEATURE_ROUTER_BIT: RfFeatureFlags = 536870912;
+/// Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates.
+pub const RF_FEATURE_INTL_BIT: RfFeatureFlags = 1073741824;
 /// Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions.
-pub const RF_FEATURE_CONTENTEDITABLE_BIT: RfFeatureFlags = 1073741824;
+pub const RF_FEATURE_CONTENTEDITABLE_BIT: RfFeatureFlags = 2147483648;
 
 /// Which renderer the windows of an app use.
 pub type RfRendererPreference = i32;
@@ -3573,6 +3620,68 @@ pub struct RfRouteInfo {
     pub historyLength: u32,
 }
 
+/// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfLocaleInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep.
+    pub language: *const c_char,
+    pub languageLength: usize,
+    /// The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep.
+    pub format: *const c_char,
+    pub formatLength: usize,
+}
+
+/// What rfFormat makes.
+pub type RfFormatKind = i32;
+/// value as Intl.NumberFormat writes it.
+pub const RF_FORMAT_NUMBER: RfFormatKind = 0;
+/// value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it.
+pub const RF_FORMAT_DATE: RfFormatKind = 1;
+/// value to value2 as one range (formatRange of Intl.DateTimeFormat).
+pub const RF_FORMAT_DATE_RANGE: RfFormatKind = 2;
+/// value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'.
+pub const RF_FORMAT_RELATIVE_TIME: RfFormatKind = 3;
+/// The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'.
+pub const RF_FORMAT_PLURAL: RfFormatKind = 4;
+/// The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'.
+pub const RF_FORMAT_LIST: RfFormatKind = 5;
+
+/// One text of an RF_FORMAT_LIST.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfFormatItem {
+    pub text: *const c_char,
+    pub textLength: usize,
+}
+
+/// What rfFormat formats. Zero it, set sType and kind, then what the kind needs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfFormatInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub kind: RfFormatKind,
+    /// A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale).
+    pub locale: *const c_char,
+    pub localeLength: usize,
+    /// The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time.
+    pub value: f64,
+    /// RF_FORMAT_DATE_RANGE: the end of the range.
+    pub value2: f64,
+    /// RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second.
+    pub unit: *const c_char,
+    pub unitLength: usize,
+    /// RF_FORMAT_LIST: the texts.
+    pub pItems: *const RfFormatItem,
+    pub itemCount: u32,
+    /// The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none.
+    pub options: *const c_char,
+    pub optionsLength: usize,
+}
+
 /// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore]
 #[repr(C)]
 pub struct RfStore_T {
@@ -4184,6 +4293,8 @@ pub type PFN_rfDumpSignals = unsafe extern "C" fn(RfContext, *mut *const c_char,
 pub type PFN_rfSetPropertySchema = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfPropertyField, u32) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
 pub type PFN_rfScrollTo = unsafe extern "C" fn(RfContext, RfNode, *const RfScrollToInfo) -> RfResult;
+pub type PFN_rfScrollToIndex = unsafe extern "C" fn(RfContext, RfNode, u32, *const RfScrollToIndexInfo) -> RfResult;
+pub type PFN_rfGetVirtualRange = unsafe extern "C" fn(RfContext, RfNode, *mut RfVirtualRange) -> RfResult;
 pub type PFN_rfScrollIntoView = unsafe extern "C" fn(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult;
 pub type PFN_rfFinishTransitions = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetMotion = unsafe extern "C" fn(RfContext, *const RfMotionInfo) -> RfResult;
@@ -4397,6 +4508,8 @@ pub type PFN_rfStorageGetKey = unsafe extern "C" fn(RfContext, u32, *mut *const 
 pub type PFN_rfStorageGetCount = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
 pub type PFN_rfNavigate = unsafe extern "C" fn(RfContext, *const RfNavigateInfo) -> RfResult;
 pub type PFN_rfGetRoute = unsafe extern "C" fn(RfContext, *mut RfRouteInfo) -> RfResult;
+pub type PFN_rfSetLocale = unsafe extern "C" fn(RfContext, *const RfLocaleInfo) -> RfResult;
+pub type PFN_rfFormat = unsafe extern "C" fn(RfContext, *const RfFormatInfo, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfCreateStore = unsafe extern "C" fn(*const RfStoreInfo, *mut RfStore) -> RfResult;
 pub type PFN_rfDestroyStore = unsafe extern "C" fn(RfStore) -> RfResult;
 pub type PFN_rfDefineStoreCollection = unsafe extern "C" fn(RfStore, *const RfStoreCollectionInfo) -> RfResult;
@@ -4541,6 +4654,8 @@ pub struct Api {
     pub rfSetPropertySchema: PFN_rfSetPropertySchema,
     pub rfInput: PFN_rfInput,
     pub rfScrollTo: PFN_rfScrollTo,
+    pub rfScrollToIndex: PFN_rfScrollToIndex,
+    pub rfGetVirtualRange: PFN_rfGetVirtualRange,
     pub rfScrollIntoView: PFN_rfScrollIntoView,
     pub rfFinishTransitions: PFN_rfFinishTransitions,
     pub rfSetMotion: PFN_rfSetMotion,
@@ -4754,6 +4869,8 @@ pub struct Api {
     pub rfStorageGetCount: PFN_rfStorageGetCount,
     pub rfNavigate: PFN_rfNavigate,
     pub rfGetRoute: PFN_rfGetRoute,
+    pub rfSetLocale: PFN_rfSetLocale,
+    pub rfFormat: PFN_rfFormat,
     pub rfCreateStore: PFN_rfCreateStore,
     pub rfDestroyStore: PFN_rfDestroyStore,
     pub rfDefineStoreCollection: PFN_rfDefineStoreCollection,
@@ -4908,6 +5025,8 @@ impl Api {
             rfSetPropertySchema: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPropertySchema>(f("rfSetPropertySchema")?) },
             rfInput: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfInput>(f("rfInput")?) },
             rfScrollTo: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollTo>(f("rfScrollTo")?) },
+            rfScrollToIndex: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollToIndex>(f("rfScrollToIndex")?) },
+            rfGetVirtualRange: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetVirtualRange>(f("rfGetVirtualRange")?) },
             rfScrollIntoView: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfScrollIntoView>(f("rfScrollIntoView")?) },
             rfFinishTransitions: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFinishTransitions>(f("rfFinishTransitions")?) },
             rfSetMotion: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetMotion>(f("rfSetMotion")?) },
@@ -5121,6 +5240,8 @@ impl Api {
             rfStorageGetCount: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfStorageGetCount>(f("rfStorageGetCount")?) },
             rfNavigate: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNavigate>(f("rfNavigate")?) },
             rfGetRoute: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetRoute>(f("rfGetRoute")?) },
+            rfSetLocale: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetLocale>(f("rfSetLocale")?) },
+            rfFormat: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFormat>(f("rfFormat")?) },
             rfCreateStore: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCreateStore>(f("rfCreateStore")?) },
             rfDestroyStore: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyStore>(f("rfDestroyStore")?) },
             rfDefineStoreCollection: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDefineStoreCollection>(f("rfDefineStoreCollection")?) },

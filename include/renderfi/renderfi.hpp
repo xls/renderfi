@@ -35,6 +35,8 @@ inline RfResult check(RfContext ctx, RfResult r, const char* what) {
 template <class T> T init();
 template <> inline RfInputEvent init<RfInputEvent>() { RfInputEvent v{}; v.sType = RF_STRUCTURE_TYPE_INPUT_EVENT; return v; }
 template <> inline RfScrollToInfo init<RfScrollToInfo>() { RfScrollToInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO; return v; }
+template <> inline RfScrollToIndexInfo init<RfScrollToIndexInfo>() { RfScrollToIndexInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO; return v; }
+template <> inline RfVirtualRange init<RfVirtualRange>() { RfVirtualRange v{}; v.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE; return v; }
 template <> inline RfAction init<RfAction>() { RfAction v{}; v.sType = RF_STRUCTURE_TYPE_ACTION; return v; }
 template <> inline RfMotionInfo init<RfMotionInfo>() { RfMotionInfo v{}; v.sType = RF_STRUCTURE_TYPE_MOTION_INFO; return v; }
 template <> inline RfPropertyDesc init<RfPropertyDesc>() { RfPropertyDesc v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_DESC; return v; }
@@ -112,6 +114,8 @@ template <> inline RfSocketInfo init<RfSocketInfo>() { RfSocketInfo v{}; v.sType
 template <> inline RfSocketEvent init<RfSocketEvent>() { RfSocketEvent v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT; return v; }
 template <> inline RfNavigateInfo init<RfNavigateInfo>() { RfNavigateInfo v{}; v.sType = RF_STRUCTURE_TYPE_NAVIGATE_INFO; return v; }
 template <> inline RfRouteInfo init<RfRouteInfo>() { RfRouteInfo v{}; v.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; return v; }
+template <> inline RfLocaleInfo init<RfLocaleInfo>() { RfLocaleInfo v{}; v.sType = RF_STRUCTURE_TYPE_LOCALE_INFO; return v; }
+template <> inline RfFormatInfo init<RfFormatInfo>() { RfFormatInfo v{}; v.sType = RF_STRUCTURE_TYPE_FORMAT_INFO; return v; }
 template <> inline RfStoreInfo init<RfStoreInfo>() { RfStoreInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_INFO; return v; }
 template <> inline RfStoreCollectionInfo init<RfStoreCollectionInfo>() { RfStoreCollectionInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO; return v; }
 template <> inline RfStoreWriteInfo init<RfStoreWriteInfo>() { RfStoreWriteInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO; return v; }
@@ -244,6 +248,65 @@ struct ScrollToInfo {
         return v;
     }
     operator RfScrollToInfo() const { return c(); }
+};
+
+/// How rfScrollToIndex shows a row of a virtual repeat.
+/// The C++ form of RfScrollToIndexInfo: `c()` gives the C struct.
+struct ScrollToIndexInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO;
+    const void* pNext = nullptr;
+    /// Where the row goes in the view. NEAREST: move as little as possible.
+    RfScrollAlign align{};
+    RfScrollBehavior behavior{};
+    /// 1: give the focus to the first node of the row that can take it, once the row is built.
+    RfBool32 focus{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScrollToIndexInfo c() const {
+        RfScrollToIndexInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.align = align;
+        v.behavior = behavior;
+        v.focus = focus;
+        return v;
+    }
+    operator RfScrollToIndexInfo() const { return c(); }
+};
+
+/// What a virtual repeat shows after the last rfUpdate.
+/// The C++ form of RfVirtualRange: `c()` gives the C struct.
+struct VirtualRange {
+    RfStructureType sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE;
+    const void* pNext = nullptr;
+    /// All rows of the list.
+    uint32_t count{};
+    /// The first row in view.
+    uint32_t first{};
+    /// One past the last row in view.
+    uint32_t last{};
+    /// The first row that has nodes (the view and the overscan).
+    uint32_t builtFirst{};
+    /// One past the last row that has nodes.
+    uint32_t builtLast{};
+    /// How far the view is scrolled into the list, in logical pixels along its axis.
+    float offset{};
+    /// The length of all rows: measured rows with their size, the others with the estimate.
+    float totalSize{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfVirtualRange c() const {
+        RfVirtualRange v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.count = count;
+        v.first = first;
+        v.last = last;
+        v.builtFirst = builtFirst;
+        v.builtLast = builtLast;
+        v.offset = offset;
+        v.totalSize = totalSize;
+        return v;
+    }
+    operator RfVirtualRange() const { return c(); }
 };
 
 /// Something the user did that the app may act on (see the on-* properties).
@@ -3093,6 +3156,77 @@ struct RouteInfo {
     operator RfRouteInfo() const { return c(); }
 };
 
+/// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting.
+/// The C++ form of RfLocaleInfo: `c()` gives the C struct.
+struct LocaleInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_LOCALE_INFO;
+    const void* pNext = nullptr;
+    /// The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep.
+    std::string_view language{};
+    /// The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep.
+    std::string_view format{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfLocaleInfo c() const {
+        RfLocaleInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.language = language.data(); v.languageLength = language.size();
+        v.format = format.data(); v.formatLength = format.size();
+        return v;
+    }
+    operator RfLocaleInfo() const { return c(); }
+};
+
+/// One text of an RF_FORMAT_LIST.
+/// The C++ form of RfFormatItem: `c()` gives the C struct.
+struct FormatItem {
+    std::string_view text{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfFormatItem c() const {
+        RfFormatItem v{};
+        v.text = text.data(); v.textLength = text.size();
+        return v;
+    }
+    operator RfFormatItem() const { return c(); }
+};
+
+/// What rfFormat formats. Zero it, set sType and kind, then what the kind needs.
+/// The C++ form of RfFormatInfo: `c()` gives the C struct.
+struct FormatInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_FORMAT_INFO;
+    const void* pNext = nullptr;
+    RfFormatKind kind{};
+    /// A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale).
+    std::string_view locale{};
+    /// The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time.
+    double value{};
+    /// RF_FORMAT_DATE_RANGE: the end of the range.
+    double value2{};
+    /// RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second.
+    std::string_view unit{};
+    /// RF_FORMAT_LIST: the texts.
+    const RfFormatItem* pItems = nullptr;
+    uint32_t itemCount{};
+    /// The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none.
+    std::string_view options{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfFormatInfo c() const {
+        RfFormatInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.locale = locale.data(); v.localeLength = locale.size();
+        v.value = value;
+        v.value2 = value2;
+        v.unit = unit.data(); v.unitLength = unit.size();
+        v.pItems = pItems;
+        v.itemCount = itemCount;
+        v.options = options.data(); v.optionsLength = options.size();
+        return v;
+    }
+    operator RfFormatInfo() const { return c(); }
+};
+
 /// How rfCreateStore makes a store.
 /// The C++ form of RfStoreInfo: `c()` gives the C struct.
 struct StoreInfo {
@@ -3700,6 +3834,11 @@ public:
     /// Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
     RfResult scrollTo(RfNode node, const RfScrollToInfo* pInfo) { return check(ctx_, rfScrollTo(ctx_, node, pInfo), "rfScrollTo"); }
     RfResult scrollTo(RfNode node, const rf::ScrollToInfo& pInfo) { RfScrollToInfo pInfo_ = pInfo.c(); return scrollTo(node, &pInfo_); }
+    /// Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.
+    RfResult scrollToIndex(RfNode node, uint32_t index, const RfScrollToIndexInfo* pInfo) { return check(ctx_, rfScrollToIndex(ctx_, node, index, pInfo), "rfScrollToIndex"); }
+    RfResult scrollToIndex(RfNode node, uint32_t index, const rf::ScrollToIndexInfo& pInfo) { RfScrollToIndexInfo pInfo_ = pInfo.c(); return scrollToIndex(node, index, &pInfo_); }
+    /// The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.
+    std::optional<RfVirtualRange> getVirtualRange(RfNode node) { RfVirtualRange pRange{}; pRange.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE; if (check(ctx_, rfGetVirtualRange(ctx_, node, &pRange), "rfGetVirtualRange") == RF_EMPTY) return std::nullopt; return pRange; }
     /// Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.
     RfResult scrollIntoView(RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior) { return check(ctx_, rfScrollIntoView(ctx_, node, block, inlineAlign, behavior), "rfScrollIntoView"); }
     /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
@@ -4080,6 +4219,12 @@ public:
     RfResult navigate(const rf::NavigateInfo& pInfo) { RfNavigateInfo pInfo_ = pInfo.c(); return navigate(&pInfo_); }
     /// Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START. [The result is valid until what it describes changes.]
     std::optional<RfRouteInfo> getRoute() { RfRouteInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; if (check(ctx_, rfGetRoute(ctx_, &pInfo), "rfGetRoute") == RF_EMPTY) return std::nullopt; return pInfo; }
+    /// Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.
+    RfResult setLocale(const RfLocaleInfo* pInfo) { return check(ctx_, rfSetLocale(ctx_, pInfo), "rfSetLocale"); }
+    RfResult setLocale(const rf::LocaleInfo& pInfo) { RfLocaleInfo pInfo_ = pInfo.c(); return setLocale(&pInfo_); }
+    /// Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat. [The result is valid until the next call of this function.]
+    std::string_view format(const RfFormatInfo* pInfo) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfFormat(ctx_, pInfo, &pText, &pTextLength), "rfFormat"); return std::string_view(pText, pTextLength); }
+    std::string_view format(const rf::FormatInfo& pInfo) { RfFormatInfo pInfo_ = pInfo.c(); return format(&pInfo_); }
     /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     RfResult bindStoreQuery(RfStoreQuery query, const RfStoreViewInfo* pInfo) { return check(ctx_, rfBindStoreQuery(ctx_, query, pInfo), "rfBindStoreQuery"); }
     RfResult bindStoreQuery(RfStoreQuery query, const rf::StoreViewInfo& pInfo) { RfStoreViewInfo pInfo_ = pInfo.c(); return bindStoreQuery(query, &pInfo_); }
@@ -4547,6 +4692,54 @@ private:
 inline SignalWatch watch(Context& ui, std::string_view path, SignalWatch::Fn fn) { return SignalWatch(ui, RF_WATCH_KIND_PATH, path, std::move(fn)); }
 /// Watch the value of an expression: the callable runs when it is another value.
 inline SignalWatch watchExpression(Context& ui, std::string_view expression, SignalWatch::Fn fn) { return SignalWatch(ui, RF_WATCH_KIND_EXPRESSION, expression, std::move(fn)); }
+
+// ---- locale formatting: Intl of JavaScript (written by hand, on rfFormat) ----
+// `options` are Intl's options as a JavaScript object or JSON:
+// rf::formatNumber(ui, 1234.5, "{style: 'currency', currency: 'EUR'}").
+// An empty locale is the context's (env.locale).
+
+namespace detail {
+inline std::string intl(Context& ui, RfFormatKind kind, double value, double value2, std::string_view unit, const RfFormatItem* items, uint32_t count, std::string_view options, std::string_view locale) {
+    FormatInfo i;
+    i.kind = kind;
+    i.value = value;
+    i.value2 = value2;
+    i.unit = unit;
+    i.pItems = items;
+    i.itemCount = count;
+    i.options = options;
+    i.locale = locale;
+    return std::string(ui.format(i));
+}
+} // namespace detail
+
+/// A number as Intl.NumberFormat writes it.
+inline std::string formatNumber(Context& ui, double x, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_NUMBER, x, 0, {}, nullptr, 0, options, locale);
+}
+/// A time (ms since 1970 UTC) as Intl.DateTimeFormat writes it.
+inline std::string formatDate(Context& ui, double ms, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_DATE, ms, 0, {}, nullptr, 0, options, locale);
+}
+/// Two times as one range (formatRange).
+inline std::string formatDateRange(Context& ui, double start, double end, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_DATE_RANGE, start, end, {}, nullptr, 0, options, locale);
+}
+/// `rf::relativeTime(ui, -1, "day", "{numeric: 'auto'}")` -> "yesterday".
+inline std::string relativeTime(Context& ui, double value, std::string_view unit, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_RELATIVE_TIME, value, 0, unit, nullptr, 0, options, locale);
+}
+/// The plural form of n: "one", "few", "other"... ("{type: 'ordinal'}" for 1st, 2nd).
+inline std::string plural(Context& ui, double n, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_PLURAL, n, 0, {}, nullptr, 0, options, locale);
+}
+/// `rf::formatList(ui, {"a", "b", "c"})` -> "a, b, and c".
+inline std::string formatList(Context& ui, std::initializer_list<std::string_view> items, std::string_view options = {}, std::string_view locale = {}) {
+    std::vector<RfFormatItem> c;
+    c.reserve(items.size());
+    for (std::string_view s : items) c.push_back(RfFormatItem{s.data(), s.size()});
+    return detail::intl(ui, RF_FORMAT_LIST, 0, 0, {}, c.data(), static_cast<uint32_t>(c.size()), options, locale);
+}
 
 /// A widget written in C++: derive from it, override what the widget needs
 /// (only `paint` is required) and register the class with

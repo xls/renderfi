@@ -3,7 +3,7 @@
 //! from its old box to its new one, the fades, CSS that changes them.
 
 use crate::*;
-use rf_render::Cmd;
+use rf_render::{Cmd, DisplayList};
 
 const CSS: &str = "
     .page { width: 400; height: 300; background-color: #202020; position: relative }
@@ -182,4 +182,150 @@ fn a_transition_can_be_skipped_and_a_new_one_ends_the_old() {
     at(&mut ui, 1.1);
     assert!(part(&ui, "view-transition-group", "card").is_none());
     assert!(!ui.skip_view_transition());
+}
+
+// ---- the order of the groups, scale, the cross-fade of a pair -----------------
+
+const CARDS: &str = "
+    .page { width: 600; height: 400; background-color: #202020; position: relative; flex-direction: row; gap: 10 }
+    .c { width: 100; height: 60; flex-shrink: 0 }
+    .a { background-color: #ff0000; view-transition-name: a }
+    .b { background-color: #00ff00; view-transition-name: b }
+    .k { background-color: #0000ff; view-transition-name: k }
+    .open { position: absolute; left: 0; top: 0; width: 600; height: 400; z-index: 1 }
+    .plain { background-color: #ffff00 }
+    .moved { margin-left: 200 }
+    ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-timing-function: linear }
+";
+
+fn cards(extra: &str) -> (Ui, NodeId, [NodeId; 4]) {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", CARDS).unwrap();
+    ui.set_stylesheet("extra", extra).unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    ui.set(root, "class", "page").unwrap();
+    let mut n = |class: &str| {
+        let c = ui.add(Some(root), "box", "").unwrap();
+        ui.set(c, "class", class).unwrap();
+        c
+    };
+    let nodes = [n("c a"), n("c b"), n("c k"), n("c plain")];
+    ui.set_root(root).unwrap();
+    at(&mut ui, 0.0);
+    (ui, root, nodes)
+}
+
+/// The names of the groups, in the order they are drawn.
+fn group_names(ui: &Ui) -> Vec<String> {
+    let atom = ui.context().lookup_atom("view-transition-name").unwrap();
+    let ty = ui.context().registry().find(ui.context().lookup_atom("view-transition-group").unwrap()).unwrap();
+    let overlay = ui.context().tree().iter().find(|n| n.children.iter().any(|&c| ui.context().node(c).is_some_and(|c| c.ty == ty))).unwrap();
+    overlay.children.iter().filter_map(|&c| ui.context().node(c)?.get_set(atom)?.as_str().map(str::to_string)).collect()
+}
+
+/// Where the first box of `color` is in the flat display list.
+fn first_of(ui: &mut Ui, color: u32) -> Option<usize> {
+    ui.display_list().flatten().cmds.iter().position(|c| matches!(c, Cmd::Rect { fill: rf_render::Fill::Solid(f), .. } if f & 0xFF_FFFF == color & 0xFF_FFFF))
+}
+
+#[test]
+fn the_groups_follow_the_paint_order_of_the_old_state() {
+    // in the old state `a` is lifted (z-index): it is drawn last
+    let (mut ui, _root, [a, ..]) = cards(".a { z-index: 2 }");
+    ui.start_view_transition(|ui| ui.set(a, "class", "c a open").unwrap());
+    at(&mut ui, 1.0);
+    assert_eq!(group_names(&ui), ["root", "b", "k", "a"]);
+    // and so in every frame `a` is drawn over the others
+    for t in [1.05, 1.1, 1.2] {
+        at(&mut ui, t);
+        let (ra, rb, rk) = (first_of(&mut ui, 0xFF0000), first_of(&mut ui, 0x00FF00), first_of(&mut ui, 0x0000FF));
+        assert!(ra > rb && ra > rk, "at {t}: a at {ra:?}, b at {rb:?}, k at {rk:?}");
+    }
+}
+
+#[test]
+fn z_index_lifts_a_group() {
+    let (mut ui, _root, [a, ..]) = cards(":has(.a.open)::view-transition-group(a) { z-index: 1 }");
+    ui.start_view_transition(|ui| ui.set(a, "class", "c a open").unwrap());
+    at(&mut ui, 1.0);
+    // the order of the old state: a first
+    assert_eq!(group_names(&ui), ["root", "a", "b", "k"]);
+    for t in [1.05, 1.1, 1.2] {
+        at(&mut ui, t);
+        let (ra, rb, rk) = (first_of(&mut ui, 0xFF0000), first_of(&mut ui, 0x00FF00), first_of(&mut ui, 0x0000FF));
+        assert!(ra > rb && ra > rk, "at {t}: the opening card is drawn last: a at {ra:?}, b at {rb:?}, k at {rk:?}");
+    }
+}
+
+/// The boxes of `color` in `list`: (x scale, y scale, x), with the
+/// transforms around them applied.
+fn drawn(list: &DisplayList, color: u32) -> Vec<(f32, f32, f32)> {
+    let mut stack = vec![(1.0f32, 1.0f32, 0.0f32)];
+    let mut out = Vec::new();
+    for c in &list.cmds {
+        match c {
+            Cmd::PushTransform { transform: m, .. } => {
+                let s = *stack.last().unwrap();
+                stack.push((s.0 * m[0], s.1 * m[3], s.2 + m[4] * s.0));
+            }
+            Cmd::PopTransform => drop(stack.pop()),
+            Cmd::List { list, offset } => {
+                let s = *stack.last().unwrap();
+                out.extend(drawn(&list.flatten(), color).into_iter().map(|(a, b, x)| (a * s.0, b * s.1, s.2 + (x + offset.0) * s.0)));
+            }
+            Cmd::Rect { rect, fill: rf_render::Fill::Solid(f), .. } if f & 0xFF_FFFF == color => {
+                let s = *stack.last().unwrap();
+                out.push((s.0, s.1, s.2 + rect.x * s.0));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn a_node_without_a_name_never_scales() {
+    let (mut ui, _root, [a, _, _, plain]) = cards("");
+    let start = ui.layout(plain).unwrap().rect.x;
+    ui.start_view_transition(|ui| {
+        ui.set(a, "class", "c a open").unwrap();
+        ui.set(plain, "class", "c plain moved").unwrap();
+    });
+    at(&mut ui, 1.0);
+    let end = ui.layout(plain).unwrap().rect.x;
+    assert_ne!(start, end);
+    for t in [1.05, 1.1, 1.2] {
+        at(&mut ui, t);
+        // the yellow box is in the old picture of the window and in place:
+        // both at scale 1, at its old and at its new place
+        let seen = drawn(&ui.display_list().clone(), 0xFFFF00);
+        assert!(!seen.is_empty(), "at {t}");
+        for (sx, sy, x) in seen {
+            assert!((sx - 1.0).abs() < 1e-4 && (sy - 1.0).abs() < 1e-4, "at {t}: the yellow box is drawn at scale {sx} x {sy}");
+            assert!((x - start).abs() < 0.5 || (x - end).abs() < 0.5, "at {t}: the yellow box is at {x}, not at its old ({start}) or new ({end}) place");
+        }
+    }
+}
+
+#[test]
+fn the_pictures_of_a_pair_add_up_to_full_cover() {
+    let (mut ui, _root, [a, ..]) = cards("");
+    ui.start_view_transition(|ui| ui.set(a, "class", "c a open").unwrap());
+    at(&mut ui, 1.0);
+    at(&mut ui, 1.125);
+    // half way: new at 0.5 over old at 0.5 / (1 - 0.5) = 1
+    let layers: Vec<f32> = ui
+        .display_list()
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::PushLayer(l) if l.cache.is_some() && l.bounds.width == 100.0 => Some(l.opacity),
+            _ => None,
+        })
+        .collect();
+    // (the old pictures of a, b and k; b and k do not change, and so look the same all the time)
+    assert_eq!(layers.len(), 3, "{layers:?}");
+    assert!(layers.iter().all(|o| (o - 1.0).abs() < 0.01), "{layers:?}");
+    assert!((crate::view_transition::old_opacity(0.25, 0.75) - 1.0).abs() < 1e-6);
+    assert!((crate::view_transition::old_opacity(0.4, 0.2) - 0.5).abs() < 1e-6);
 }

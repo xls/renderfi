@@ -1,0 +1,302 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+3:other=0 k|4:other=00 k|5:other=000 k|6:other=0 M|7:other=00 M|8:other=000 M|9:other=0000 M|10:other=00 mil M|11:other=000 mil M|12:other=0 B|13:other=00 B|14:other=000 B
+
+3:other=¤0 k|4:other=¤00 k|5:other=¤000 k|6:other=¤0 M|7:other=¤00 M|8:other=¤000 M|9:other=¤0000 M|10:other=¤00 mil M|11:other=¤000 mil M|12:other=¤0 B|13:other=¤00 B|14:other=¤000 B
+
+
+ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic
+
+
+
+
+
+
+ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic
+
+
+
+
+
+
+
+
+a. m.|p. m.
+
+
+
+
+
+
+dd/MM/yy
+
+
+
+
+
+
+
+
+
+
+
+
+d=d|E=ccc|Ed=E d|Eh=E h a|Ehm=E h:mm a|EHm=E HH:mm|Ehms=E h:mm:ss a|EHms=E HH:mm:ss|Gy=y G|GyM=M/y G|GyMd=d/M/y G|GyMEd=E, d/M/y G|GyMMM=MMM y G|GyMMMd=d MMM y G|GyMMMEd=E, d MMM y G|GyMMMM=MMMM 'de' y G|GyMMMMd=d 'de' MMMM 'de' y G|GyMMMMEd=E, d 'de' MMMM 'de' y G|h=h a|H=HH|hm=h:mm a|Hm=HH:mm|hms=h:mm:ss a|Hms=HH:mm:ss|hmsv=h:mm:ss a v|Hmsv=HH:mm:ss v|hmsvvvv=h:mm:ss a (vvvv)|Hmsvvvv=HH:mm:ss (vvvv)|hmv=h:mm a v|Hmv=HH:mm v|hv=h a v|Hv=H 'h' v|M=L|Md=d/M|MEd=E, d/M|MMd=d/MM|MMdd=dd/MM|MMM=LLL|MMMd=d MMM|MMMdd=dd-MMM|MMMEd=E d 'de' MMM|MMMMd=d 'de' MMMM|MMMMEd=E, d 'de' MMMM|ms=mm:ss|y=y|yM=M/y|yMd=d/M/y|yMEd=E, d/M/y|yMM=MM/y|yMMM=MMM y|yMMMd=d MMM y|yMMMEd=EEE, d 'de' MMM 'de' y|yMMMM=MMMM 'de' y|yMMMMd=d 'de' MMMM 'de' y|yMMMMEd=EEE, d 'de' MMMM 'de' y|yQQQ=QQQ y|yQQQQ=QQQQ 'de' y
+d:d=d–d|h:a=h a – h a|h:h=h–h a|H:H=HH–HH|hm:a=h:mm a – h:mm a|hm:h=h:mm–h:mm a|hm:m=h:mm–h:mm a|Hm:H=HH:mm–HH:mm|Hm:m=HH:mm–HH:mm|hmv:a=h:mm a – h:mm a v|hmv:h=h:mm–h:mm a v|hmv:m=h:mm–h:mm a v|Hmv:H=HH:mm–HH:mm v|Hmv:m=HH:mm–HH:mm v|M:M=M–M|Md:d=d/M – d/M|Md:M=d/M – d/M|MEd:d=E, d/M – E, d/M|MEd:M=E, d/M–E, d/M|MMM:M=MMM–MMM|MMMd:d=d–d 'de' MMM|MMMd:M=d 'de' MMM – d 'de' MMM|MMMEd:d=E d 'de' MMM – E d 'de' MMM|MMMEd:M=E d 'de' MMM – E d 'de' MMM|MMMMd:d=d–d 'de' MMMM|MMMMd:M=d 'de' MMMM – d 'de' MMMM|y:y=y–y|yM:M=M/y – M/y|yM:y=M/y – M/y|yMd:d=d/M/y – d/M/y|yMd:M=d/M/y – d/M/y|yMd:y=d/M/y – d/M/y|yMEd:d=E, d/M/y – E, d/M/y|yMEd:M=E, d/M/y – E, d/M/y|yMEd:y=E, d/M/y – E, d/M/y|yMMM:M=MMM–MMM 'de' y|yMMM:y=MMM 'de' y – MMM 'de' y|yMMMd:d=d–d 'de' MMM 'de' y|yMMMd:M=d 'de' MMM – d 'de' MMM y|yMMMd:y=d 'de' MMM 'de' y – d 'de' MMM 'de' y|yMMMEd:d=E d 'de' MMM – E d 'de' MMM 'de' y|yMMMEd:M=E d 'de' MMM – E d 'de' MMM 'de' y|yMMMEd:y=E d 'de' MMM 'de' y – E d 'de' MMM 'de' y|yMMMM:M=MMMM–MMMM 'de' y|yMMMM:y=MMMM 'de' y – MMMM 'de' y|yMMMMd:d=d–d 'de' MMMM 'de' y|yMMMMd:M=d 'de' MMMM – d 'de' MMMM 'de' y|yMMMMd:y=d 'de' MMMM 'de' y – d 'de' MMMM 'de' y
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+symbol=$|name=peso mexicano|one=peso mexicano|other=pesos mexicanos
+
+
+
+
+narrow=฿|name=baht tailandés|one=baht tailandés|other=bahts tailandeses
+
+
+
+
+
+
+
+one={0} B|other={0} byte
+
+
+
+
+
+
+one={0} cm|other={0}cm|per={0}/cm
+
+one={0} día|other={0} días|per={0}/d
+other={0}d|per={0}/d
+
+other={0} grados
+^
+
+
+
+one={0} onza líquida|other={0} onzas líquidas
+
+
+
+
+
+
+
+
+
+
+
+
+
+one={0} GB|other={0}GB
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+one={0} kb|other={0}kb
+
+
+
+
+
+one={0} kg|other={0}kg|per={0}/kg
+
+
+one={0} km|other={0}km|per={0}/km
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+one={0} mm|other={0}mm
+
+
+
+
+
+
+
+one={0} m.|other={0} m|per={0}/m.
+other={0}m|per={0}/m.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+one={0} Tb|other={0}Tb
+
+
+one={0} TB|other={0}TB
+
+one={0} sem.|other={0} sem|per={0}/sem.
+other={0}sem|per={0}/sem.
+
+
+
+
+other={0} a|per={0}/a
+other={0}a|per={0}/a
+
+
+
+
+
+
+
+
+
+-1=el año pasado|0=este año|1=el año próximo|f.one=dentro de {0} año|f.other=dentro de {0} años|p.one=hace {0} año|p.other=hace {0} años
+-1=el año pasado|0=este año|1=el año próximo|f.other=en {0} a|p.other=hace {0} a
+^
+-1=el trimestre pasado|0=este trimestre|1=el próximo trimestre|f.one=en {0} trimestre|f.other=dentro de {0} trimetres|p.one=hace {0} trimestre|p.other=hace {0} trimestres
+-1=el trimestre pasado|0=este trimestre|1=el próximo trimestre|f.one=en {0} trim.|f.other=en {0} trim|p.other=hace {0} trim.
+-1=el trimestre pasado|0=este trimestre|1=el próximo trimestre|f.other=en {0} trim.|p.other=hace {0} trim.
+-1=el mes pasado|0=este mes|1=el mes próximo|f.one=en {0} mes|f.other=en {0} meses|p.one=hace {0} mes|p.other=hace {0} meses
+-1=el mes pasado|0=este mes|1=el mes próximo|f.other=en {0} m|p.other=hace {0} m
+^
+-1=la semana pasada|0=esta semana|1=la semana próxima|f.one=dentro de {0} semana|f.other=dentro de {0} semanas|p.one=hace {0} semana|p.other=hace {0} semanas
+-1=sem. pas.|0=esta sem.|1=próx. sem.|f.other=en {0} sem.|p.other=hace {0} sem.
+^
+
+-2=anteayer|-1=ayer|0=hoy|1=mañana|2=pasado mañana|f.one=en {0} día|f.other=en {0} días|p.one=hace {0} día|p.other=hace {0} días
+^
+
+0=esta hora|f.other=en {0} h|p.other=hace {0} h
+^
+
+
+
+
+0=ahora|f.other=en {0} s|p.other=hace {0} s
+^
+
+
+hora estándar de Europa oriental|hora de verano de Europa oriental|hora de Europa oriental|||
+hora estándar de Europa occidental|hora de verano de Europa occidental|hora de Europa occidental|||
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

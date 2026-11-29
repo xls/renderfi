@@ -52,7 +52,7 @@ The built-in types:
 | `include` | Markup from another file, put in its place. | `src`, `on-load`, `on-error` |
 | `canvas` | A drawing the app makes in code. | `src` |
 | `splitter` | A bar you drag to resize another node. | `resizes`, `axis`, `invert` |
-| `repeat` | Builds its children once per row of a data list. | `each`, `row-height` |
+| `repeat` | Builds its children once per row of a data list; a virtual list builds only the rows in view. | `each`, `item-size`, `virtual`, `estimate-size` |
 
 Every node also has `slot` and `part`, for [components](components.md): `slot` names the slot of a component a child goes in, `part` marks a node inside a component's template that outside CSS can style with `card::part(name)`.
 
@@ -352,16 +352,29 @@ pub fn data_bindings() {
 - The action of a row: bind the handler to a field, `on-click={item.open}`, with the field `"open:" + key`. See [actions](#events-and-actions).
 - Expressions read the list: `{len(files)}`, `{count(files, "selected")}`, `{sum(files, "size")}`. A field of a row is a signal (`files.<key>.<field>`), so `checked={bind item.selected}` writes the row. See [lists in state.md](state.md#lists).
 
-A **virtual list** builds only the rows in view. Put `row-height` on the `repeat` and put it inside a scroll container.
-Every row must be exactly that tall. 100 000 rows scroll at full speed.
+A **virtual list** builds only the rows in view. Put `item-size` (rows of one height) or `virtual` (rows of any height, measured as they come) on the `repeat` and put it inside a scroll container. 100 000 rows scroll at full speed. [virtual-lists.md](virtual-lists.md) has all of it: horizontal lists, grids, sticky headers, chats, loading more, going to a row, the keyboard and screen readers.
 
 ```html
 <box style="height: 200; overflow: scroll">
-  <repeat each={lines} row-height="22" style="flex-direction: column">
-    <text text={item.name} style="height: 22"/>
+  <repeat each={lines} item-size="22">
+    <text text={item.name}/>
   </repeat>
 </box>
 ```
+
+| attribute of `repeat` | what it does |
+|---|---|
+| `item-size` | every row is this long (height, or width with `axis="x"`); nothing is measured |
+| `virtual` | rows may have any length; they are measured when they are built |
+| `estimate-size` | the length of a row that was not measured yet (also makes the list virtual) |
+| `axis` | `y` (rows go down) or `x` (rows go right) |
+| `lanes`, `lane-size` | a grid: this many rows side by side, or as many as fit at this width |
+| `overscan` | lines built beyond each end of the view (4) |
+| `keep-rows` | rows kept with their nodes after they left the view (-1: a few screens) |
+| `sticky-field` | a field that marks group headers; the header of the group at the top sticks |
+| `stick-to-end` | a chat: start at the end and stay there while rows come |
+| `threshold`, `on-end-reached`, `on-start-reached` | actions when the view comes within `threshold` rows of the end or the start |
+| `on-range` | an action when the rows in view change |
 
 Other threads use `ui.data_sender()` (`Clone + Send`). Its `set` and `set_list` are applied in order at the next `update`.
 
@@ -658,6 +671,7 @@ Lists and grids that the user reorders, with the keys too, are the [sortable](wi
 | `caret-offset` | The caret of a node that shows text but is not a text field (a terminal's cursor), in characters of its `value-text`. -1: none. |
 | `row-count`, `col-count` | A table or grid: all its rows and columns, also those not made (a long list makes only the rows in view). -1: count the ones inside. A `tree` with `col-count` is a tree table. |
 | `row-index`, `col-index` | A row or cell of a table: its row and column, from 0. -1: its place among the rows, or in its row. |
+| `set-size`, `pos-in-set` | An item of a list or a group: how many items the set has (also those not made) and its place in it, from 1 (`aria-setsize`, `aria-posinset`). A [virtual list](virtual-lists.md) sets them on its rows. -1: not set. |
 | `validity` | Set by form validation: `valid`, `invalid`, `user-invalid` (default `none`). CSS reads it as `:valid`, `:invalid` and `:user-invalid`. See [App kit](app-kit.md#form-validation). |
 
 `ui.accessible_name(node)` gives the name of one node, as the tree computes it.

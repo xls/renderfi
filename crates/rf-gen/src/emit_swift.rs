@@ -786,6 +786,10 @@ pub fn binding(spec: &Spec) -> String {
     if spec.funcs().any(|f| f.name == "rfWriteSignals") && spec.funcs().any(|f| f.name == "rfCreateWatch") {
         o.push_str(include_str!("signals.swift"));
     }
+    // Intl: ui.formatNumber(x, options:) (plain Swift)
+    if spec.funcs().any(|f| f.name == "rfFormat") {
+        o.push_str(include_str!("intl.swift"));
+    }
     o.push_str("/// The functions that take no handle.\nextension RenderFi {\n");
     for f in spec.funcs() {
         if m.receiver(f).is_none() && f.name != "rfCreateContext" {

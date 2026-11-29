@@ -87,7 +87,7 @@ RFBENCH done
   the window. Use the toolkit's normal virtual list (Electron: a small
   hand-written virtual list or `content-visibility`; Flutter:
   `ListView.builder`; Qt: `ListView` with a delegate; Slint: `ListView`;
-  egui: `ScrollArea::show_rows`; renderfi: `<repeat row-height>`).
+  egui: `ScrollArea::show_rows`; renderfi: `<repeat item-size>`).
 - Row `i` (0-based), height **24 px**, four cells in a row: the number
   `i+1` padded to 5 digits (`00001`, width 60), `Item {i+1}` (width
   200), the value `(hash(i) % 100000) / 100` with two decimals (width
