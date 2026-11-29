@@ -214,6 +214,7 @@ const PROPS: &[(&str, &[&str])] = &[
     ("font-variant-numeric", &["normal", "tabular-nums", "slashed-zero"]),
     ("text-underline-offset", &["auto", "from-font", "0", "1e30px", "-1e30px", "NaN", "1e-30px", "-50%", "1000000%"]),
     ("text-underline-position", &["auto", "under", "left", "under right", "from-font"]),
+    ("text-decoration-skip-ink", &["auto", "none", "all", "bad"]),
     ("tab-size", &["8", "0", "1e30", "-1", "NaN", "1e30px", "1e-30px", "3em", "x"]),
     ("font-variant-caps", &["normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps"]),
     ("font-kerning", &["auto", "normal", "none"]),

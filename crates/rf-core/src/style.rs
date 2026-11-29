@@ -1876,6 +1876,9 @@ impl TextStyle {
     pub const NO_KERNING: u32 = 1 << 20;
     /// text-underline-position: under.
     pub const UNDERLINE_UNDER: u32 = 1 << 21;
+    /// `text-decoration-skip-ink`: 0 auto, 1 none, 2 all.
+    pub const SKIP_INK_SHIFT: u32 = 22;
+    pub const SKIP_INK: u32 = 3 << 22;
     /// The bits that change how text is laid out (the others only how it is drawn).
     pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING;
 
@@ -2773,6 +2776,14 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                     r.more = (r.more & !(TextRare::OFFSET | TextRare::OFFSET_PERCENT)) | bits;
                 });
             }
+        }
+        a::TEXT_DECORATION_SKIP_INK => {
+            let n = match atom(v()) {
+                a::NONE => 1,
+                a::ALL => 2,
+                _ => 0,
+            };
+            cs.text.set_bits(TextStyle::SKIP_INK, n << TextStyle::SKIP_INK_SHIFT);
         }
         a::TEXT_UNDERLINE_POSITION => {
             let under = text().split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("under"));

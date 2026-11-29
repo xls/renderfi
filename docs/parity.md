@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 80 | 21 | 31 | 3 |
+| 1. CSS | 81 | 21 | 30 | 3 |
 | 2. DOM and platform APIs | 33 | 21 | 5 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -137,7 +137,7 @@ The largest missing parts for a port of a React app:
 | `font-stretch: condensed`, `font-width: 75%` | the face of the family with the nearest width (CSS font matching; `@font-face` `font-stretch` and installed faces), or the `wdth` axis of a variable font. A width the family lacks is not made by drawing: [Font widths](guide/css.md#font-widths) | done | `crates/rf-text/tests/caps.rs`, `crates/renderfi/src/fontvariant_tests.rs` | `text/caps` |
 | `text-emphasis: dot` | none | missing | | |
 | `list-style-type: decimal`, `list-style: none` | `list-style-type` on the `ul`, `ol` and `li` of the HTML preset: `disc`, `circle`, `square`, `decimal`, `none` or a string. Not on other nodes; `list-style-position` and `list-style-image` are missing: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/renderfi/src/html_tests.rs` | |
-| `text-decoration-skip-ink: none` | the underline is drawn through the descenders (as `none`); `text-underline-position: under` puts it below them | missing | | |
+| `text-decoration-skip-ink: none`, `text-decoration-skip-ink: auto`, `text-decoration-skip-ink: all` | the same: underlines and overlines (not wavy ones) have gaps where the ink of a glyph crosses them, found from the glyph outlines on the CPU and drawn as pieces of the line by every renderer. `auto` skips at every glyph, like `all`: [Text extras](guide/css.md#text-extras) | done | `crates/renderfi/src/skip_ink_tests.rs`, `crates/rf-render/tests/gpu/boxes.rs` | `text/decoration` |
 | `font-synthesis: none`, `font-optical-sizing: auto`, `font-palette: dark` | a bold or italic that the font lacks is made from the regular face | missing | | |
 | `white-space-collapse: preserve`, `text-wrap-mode: nowrap` | the shorthands `white-space` and `text-wrap` | missing | | |
 | `text-align-last: center`, `text-box: trim-both cap alphabetic`, `line-break: strict`, `hanging-punctuation: first`, `hyphenate-character: '-'`, `initial-letter: 2`, `quotes: none` | none | missing | | |

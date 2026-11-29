@@ -286,8 +286,11 @@ fn wave_path(r: Rect) -> rf_render::Path {
 /// that has a `text-decoration-line`. `pieces`: (end byte, node, style).
 /// The pieces before byte `first` are styled by `::first-line` or
 /// `::first-letter`: their lines keep the color of the piece's style.
-fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &[(usize, NodeId, TextStyle)], first: usize) -> Vec<Decoration> {
+/// Underlines and overlines leave gaps where glyphs cross them, unless
+/// `text-decoration-skip-ink` is `none` (skip_ink.rs).
+fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &[(usize, NodeId, TextStyle)], first: usize, ink: &mut crate::skip_ink::InkCache) -> Vec<Decoration> {
     let mut out = Vec::new();
+    let mut clear = Vec::new();
     let mut start = 0;
     for &(end, node, st) in pieces {
         let from = std::mem::replace(&mut start, end);
@@ -317,6 +320,8 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
             true => Some(rare.decoration_color).filter(|c| c >> 24 != 0).unwrap_or(st.color),
             false => 0,
         };
+        // (1: text-decoration-skip-ink: none)
+        let skip = (st.bits & TextStyle::SKIP_INK) >> TextStyle::SKIP_INK_SHIFT != 1;
         for (li, line) in tl.lines.iter().enumerate() {
             let (a, z) = (from.max(line.start), end.min(line.end));
             if a >= z {
@@ -326,9 +331,25 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
                 for (bit, up) in [(TextStyle::UNDERLINE, under), (TextStyle::OVERLINE, over), (TextStyle::LINE_THROUGH, through)] {
                     if lines & bit != 0 && x1 > x0 {
                         let y = (line.baseline - st.rise - up).round();
-                        let (rect, style) = (Rect::new(x0, y, x1 - x0, thick), st.decoration_style() as u8);
-                        let wave = (style == DECORATION_WAVY).then(|| Arc::new(wave_path(rect)));
-                        out.push(Decoration { rect, style, node, wave, color });
+                        let style = st.decoration_style() as u8;
+                        let mut push = |x0: f32, x1: f32| {
+                            let rect = Rect::new(x0, y, x1 - x0, thick);
+                            let wave = (style == DECORATION_WAVY).then(|| Arc::new(wave_path(rect)));
+                            out.push(Decoration { rect, style, node, wave, color });
+                        };
+                        // (a wave is as high as three lines: cut at every
+                        // letter it would be bits; it and a line through stay whole)
+                        if !skip || bit == TextStyle::LINE_THROUGH || style == DECORATION_WAVY {
+                            push(x0, x1);
+                            continue;
+                        }
+                        // the height the line's ink takes: a double line is higher
+                        let (top, bottom) = if style == 1 { (y, y + 3.0 * thick) } else { (y, y + thick) };
+                        let glyphs = tl.glyphs.get(line.glyph_start..line.glyph_end).unwrap_or(&[]);
+                        ink.clear_pieces(fonts, glyphs, x0, x1, top, bottom, thick.max(1.0), &mut clear);
+                        for &(a, z) in &clear {
+                            push(a, z);
+                        }
                     }
                 }
             });
@@ -767,6 +788,8 @@ pub(crate) struct FrameState {
     pub(crate) generated: u32,
     /// `::first-line` and `::first-letter` (first_line.rs).
     pub(crate) first: crate::first_line::FirstLines,
+    /// What glyphs cover at the height of decoration lines (skip_ink.rs).
+    skip_ink: RefCell<crate::skip_ink::InkCache>,
     /// Keep the nodes each update styles in `styled_nodes` (generated.rs).
     pub(crate) keep_styled: bool,
     pub(crate) styled_nodes: Vec<NodeId>,
@@ -4148,6 +4171,12 @@ impl FrameState {
         self.repaint();
     }
 
+    /// How many glyph bands the decoration lines keep (skip_ink.rs).
+    #[cfg(test)]
+    pub(crate) fn ink_entries(&self) -> usize {
+        self.skip_ink.borrow().len()
+    }
+
     /// The style of `node` (and its layout when it has one), also when it
     /// is not placed (`display: none` here or above).
     #[cfg(test)]
@@ -6917,7 +6946,7 @@ impl FrameState {
                                 tl = Arc::new(tl.fragmented(&pieces));
                             }
                             if !decorated.is_empty() {
-                                decorations = Some(self::decorations(fonts, &set, &tl, &decorated, first.as_ref().map_or(0, |f| f.end)).into_boxed_slice()).filter(|d| !d.is_empty());
+                                decorations = Some(self::decorations(fonts, &set, &tl, &decorated, first.as_ref().map_or(0, |f| f.end), &mut self.skip_ink.borrow_mut()).into_boxed_slice()).filter(|d| !d.is_empty());
                             }
                         }
                         inlines = p.inlines.iter().map(|&(_, c)| c).collect();

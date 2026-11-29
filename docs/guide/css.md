@@ -404,6 +404,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `text-decoration-thickness` | `auto`, `from-font`, a length, a percentage of the font size | `auto` | yes |
 | `text-underline-offset` | `auto`, `from-font`, a length, a percentage of the font size | `auto` | yes |
 | `text-underline-position` | `auto`, `from-font`, `under` (`left` and `right` are read as `auto`) | `auto` | yes |
+| `text-decoration-skip-ink` | `auto`, `none`, `all`: gaps in an underline or overline where letters cross it (see [Text extras](#text-extras)) | `auto` | yes |
 | `text-overflow` | `clip`, `ellipsis` | `clip` | no |
 | `text-transform` | `none`, `uppercase`, `lowercase`, `capitalize` | `none` | yes |
 | `word-break` | `normal`, `break-all`, `keep-all`, `break-word` | `normal` | yes |
@@ -1246,6 +1247,7 @@ h1 { text-wrap: balance }
 .figures { font-feature-settings: "tnum", "liga" 0 }
 .link { text-underline-offset: 3px; text-decoration-thickness: 8% }
 .formula { text-decoration: underline; text-underline-position: under }
+.strike-through-ink { text-decoration: underline; text-decoration-skip-ink: none }
 pre { tab-size: 4 }
 .caps { font-variant-caps: small-caps }
 .tight { font-kerning: none }
@@ -1272,6 +1274,7 @@ pre { tab-size: 4 }
 
 **`text-underline-offset`** moves the underline: a length or a percentage of the font size below the baseline (negative values move it up). **`text-underline-position: under`** puts it below the descenders, where it does not cross letters like g and p; an offset then counts from there. `auto` and `from-font` are where the font puts the line. A percentage of **`text-decoration-thickness`** or **`text-underline-offset`** is of the font size of each piece of text, so a child with another font size gets its own. Both can be animated and transitioned (in px; `auto` moves like 0). The lines are rectangles in the display list, so every renderer draws them the same.
 
+**`text-decoration-skip-ink`**: with `auto` (the default, as on the web) and `all`, an underline or an overline leaves a gap where a letter crosses it (the descenders of g, j, p, q and y, an accent above a capital), with room of one line thickness on each side of the ink. `none` draws the line through the letters. A `line-through` and a `wavy` line never have gaps (a wave is as high as three lines: cut at every letter it would be bits). The gaps come from the outlines of the glyphs: when the text is laid out, the line is cut into pieces, and each piece is a rectangle (or a piece of the wave) in the display list, so every renderer draws the same. What a glyph covers at the height of a line is kept, so a new layout of the same text reads no outline again. `auto` makes gaps at every glyph, like `all`. Emoji and other picture glyphs make no gaps. With `text-underline-position: under` the line is below the descenders and has no gaps.
 
 **`text-decoration`** is the shorthand of the four `text-decoration-*` properties (lines, style, color, thickness, in any order).
 The lines are drawn per text line, at the place and with the thickness the font asks for (else a tenth and a fifteenth of the font size).

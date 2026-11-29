@@ -149,6 +149,7 @@ const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("word-spacing", &["0", "3px"]),
     ("text-underline-offset", &["auto", "4px", "-30%"]),
     ("text-underline-position", &["auto", "under"]),
+    ("text-decoration-skip-ink", &["auto", "none", "all"]),
     ("tab-size", &["8", "2", "30px"]),
     ("font-variant-caps", &["normal", "small-caps", "all-small-caps", "unicase"]),
     ("font-kerning", &["auto", "none"]),
