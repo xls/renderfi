@@ -296,6 +296,14 @@ fn weight(v: &str) -> Option<String> {
     }
 }
 
+/// Can `t` be the size in the `font` shorthand: a number, a length, a
+/// math function or a size keyword.
+fn font_size_like(t: &str) -> bool {
+    t.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+        || ["calc(", "min(", "max(", "clamp(", "var("].iter().any(|f| t.starts_with(f))
+        || matches!(t, "xx-small" | "x-small" | "small" | "medium" | "large" | "x-large" | "xx-large" | "xxx-large" | "smaller" | "larger")
+}
+
 fn is_length(t: &str) -> bool {
     let number = t.strip_suffix("px").or_else(|| t.strip_suffix('%')).unwrap_or(t);
     !number.is_empty() && number.parse::<f32>().is_ok()
@@ -739,7 +747,9 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                     "normal" | "small-caps" => {}
                     "italic" | "oblique" => style = t[i],
                     "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed" | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => {}
-                    w if weight(w).is_some() => bold = weight(w)?,
+                    // a plain number is the weight only when a size follows:
+                    // `font: 14 sans` and `font: 12/1.5 sans` start with the size
+                    w if weight(w).is_some() && (w.parse::<f32>().is_err() || t.get(i + 1).is_some_and(|next| font_size_like(next))) => bold = weight(w)?,
                     _ => break,
                 }
                 i += 1;
@@ -937,6 +947,7 @@ mod tests {
     #[test]
     fn grid_and_place() {
         assert_eq!(ex("grid-area", "1 / 2 / 3 / 4"), "grid-row: 1 / 3; grid-column: 2 / 4");
+        assert_eq!(ex("grid-row", "2/4"), "grid-row-start: 2; grid-row-end: 4");
         assert_eq!(ex("grid-area", "2 / span 3"), "grid-row: 2; grid-column: span 3");
         assert_eq!(ex("grid-area", "2"), "grid-row: 2; grid-column: auto");
         assert_eq!(ex("grid-area", "main"), "grid-row: main / main; grid-column: main / main");
@@ -961,6 +972,12 @@ mod tests {
         assert_eq!(ex("font", "bold 14px / 20px mono"), "font-style: normal; font-weight: bold; font-size: 14px; line-height: 20px; font-family: mono");
         assert_eq!(ex("font", "12px"), "invalid");
         assert_eq!(ex("font", "caption"), "invalid");
+        // a size without a unit (px): a number next to a slash, or before
+        // the family, is the size, not the weight
+        assert_eq!(ex("font", "12/1.5 sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 1.5; font-family: sans-serif");
+        assert_eq!(ex("font", "12 / 30px sans-serif"), "font-style: normal; font-weight: normal; font-size: 12; line-height: 30px; font-family: sans-serif");
+        assert_eq!(ex("font", "14 mono"), "font-style: normal; font-weight: normal; font-size: 14; line-height: 1.25; font-family: mono");
+        assert_eq!(ex("font", "700 14/2 mono"), "font-style: normal; font-weight: 700; font-size: 14; line-height: 2; font-family: mono");
         assert_eq!(ex("font-weight", "600"), "no");
         assert_eq!(ex("font-weight", "350"), "no");
         assert_eq!(ex("font-weight", "350.4"), "font-weight: 350");
@@ -1082,6 +1099,12 @@ mod tests {
         assert_eq!(ex("border-width", "1 2 3 4 5"), "invalid");
         assert_eq!(ex("border-radius", "8px 0"), "border-top-left-radius: 8px; border-top-right-radius: 0; border-bottom-right-radius: 8px; border-bottom-left-radius: 0");
         assert!(ex("border-radius", "20px / 10px").starts_with("border-top-left-radius: 20px 10px; "));
+        // numbers without a unit around the slash: across / down, never a division
+        assert_eq!(
+            ex("border-radius", "30 / 12"),
+            "border-top-left-radius: 30 12; border-top-right-radius: 30 12; border-bottom-right-radius: 30 12; border-bottom-left-radius: 30 12"
+        );
+        assert!(ex("border-radius", "10 20 / 5").starts_with("border-top-left-radius: 10 5; border-top-right-radius: 20 5; "));
         assert_eq!(ex("border-radius", "1 2 3 4/5 6"), "border-top-left-radius: 1 5; border-top-right-radius: 2 6; border-bottom-right-radius: 3 5; border-bottom-left-radius: 4 6");
         assert_eq!(ex("border-radius", "1 / 2 / 3"), "invalid");
     }
