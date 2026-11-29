@@ -99,6 +99,13 @@ pub(crate) fn shares_style(p: &rf_core::style::PaintStyle) -> bool {
     p.transform.as_ref().is_some_and(|t| t.preserve_3d) && !p.clip && p.opacity >= 1.0 && p.effects.is_none()
 }
 
+/// The node's `perspective` and `perspective-origin`, which are in the
+/// matrices of its children. `None`: no perspective.
+#[inline]
+pub(crate) fn eye(p: &rf_core::style::PaintStyle) -> Option<(f32, &rf_core::style::TransformOrigin)> {
+    p.transform.as_ref().filter(|t| t.perspective > 0.0).map(|t| (t.perspective, &t.perspective_origin))
+}
+
 /// The matrix of a child in `space`, or on its own when it is flattened.
 pub(crate) fn total(space: Option<&Space>, matrix: &Matrix3d, flatten: bool) -> Matrix3d {
     match space {

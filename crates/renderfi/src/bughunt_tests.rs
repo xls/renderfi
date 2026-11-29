@@ -1117,3 +1117,24 @@ fn a_moving_padding_in_a_hidden_span_does_not_sleep() {
         Step::Update,
     ]);
 }
+
+/// The `perspective` of a node is in the matrices of its children: when
+/// it changes, their kept pieces are not used again. (Random test with
+/// `RF_CASES=3000`, case 901.)
+#[test]
+fn a_new_perspective_draws_the_children_again() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 0, kind: "text", class: "short", word: "x y z", made: n(2) }),
+        Step::Op(Op::Toggle(n(2), "bd")),
+        Step::Op(Op::Toggle(n(2), "clipi")),
+        Step::Op(Op::Add { parent: n(2), at: 6, kind: "box", class: "gen", word: "a longer line of text that wraps in a narrow box", made: NodeId(8589934598) }),
+        Step::Op(Op::Toggle(n(2), "r3d")),
+        Step::Update,
+        Step::Op(Op::Toggle(NodeId(8589934598), "mask")),
+        Step::Update,
+        Step::Op(Op::Scroll(n(1), 23.0, 5.0)),
+        Step::Update,
+        Step::Op(Op::Style(n(1), "perspective: 150px".into())),
+        Step::Update,
+    ]);
+}

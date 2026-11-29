@@ -5701,9 +5701,10 @@ impl FrameState {
                 if !(same_vars && equal && same_off && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
                     self.kept.touch(id);
                 }
-                // the children stay in the node's 3D space or are flattened:
-                // their pieces hold that (`PushTransform3d::flatten`)
-                if !equal && crate::space3d::shares_style(&l.style.paint) != crate::space3d::shares_style(&cs.paint) {
+                // the children stay in the node's 3D space or are flattened,
+                // and the node's `perspective` is in their matrices: their
+                // pieces hold that (`PushTransform3d`)
+                if !equal && (crate::space3d::shares_style(&l.style.paint) != crate::space3d::shares_style(&cs.paint) || crate::space3d::eye(&l.style.paint) != crate::space3d::eye(&cs.paint)) {
                     for &c in ctx.node(id).map_or(&[][..], |n| &n.children) {
                         self.kept.touch(c);
                     }
@@ -6640,6 +6641,13 @@ impl FrameState {
             return;
         }
         self.kept.touch(id);
+        // the node's `perspective` is in the matrices of its children, from
+        // its box: their pieces hold the old box
+        if crate::space3d::eye(&nl.style.paint).is_some() && (rect.width, rect.height) != (nl.rect.width, nl.rect.height) {
+            for &c in ctx.node(id).map_or(&[][..], |n| &n.children) {
+                self.kept.touch(c);
+            }
+        }
         let content = content_box(rect, &nl.style.layout);
         (nl.rect, nl.content, nl.placed, nl.is_span) = (rect, content, true, false);
         let is_text = is_kind(ctx, id, types.text);
