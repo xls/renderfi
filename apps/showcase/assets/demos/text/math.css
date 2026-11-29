@@ -1,0 +1,10 @@
+/* Math in renderfi (rf-math): the math element lays out TeX or MathML with
+   the bundled Latin Modern Math font. A formula is a node like any other:
+   font-size and color reach it, and inside a text it sits on the baseline. */
+.x-math { flex-direction: column; gap: 12; align-items: flex-start }
+.x-math .card { flex-direction: column; gap: 8; padding: 12 16; border-radius: 8; background-color: var(--panel); min-width: 420 }
+.x-math .label { font-size: 12; color: var(--muted) }
+.x-math math { font-size: 20 }
+.x-math .big { font-size: 28 }
+.x-math .line { font-size: 16 }
+.x-math .glow { color: var(--accent) }

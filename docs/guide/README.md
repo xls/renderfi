@@ -205,6 +205,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [skinning.md](skinning.md) | skins: a whole look for every widget as one CSS file (macOS-inspired, Windows-11-inspired, flat), parts, icons, metrics, how to write a skin |
 | [app-kit.md](app-kit.md) | `rf-app-kit`: undo and redo, form validation; numbers and dates in the user's language |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
+| [networking.md](networking.md) | `rf-net`: fetch and axios, WebSockets, Server-Sent Events and `localStorage` for ported web apps, through the OS network stacks; the UI executor; tests with a mock; the C API |
 | [assets.md](assets.md) | files: one binary with its markup, CSS, languages and images inside, `<link>`, `<include>`, `@import`, the network, loading remote UI safely (documents with a policy), hot reload |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
 | [scripting.md](scripting.md) | script sections in markup (`<script type="...">`), the script host registry, how to write a host for a language, generated script bindings, the AngelScript host, plugins and hot reload |

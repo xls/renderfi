@@ -69,13 +69,18 @@ pub trait App {
 }
 
 /// One turn of the loop. `wait`: how long to wait for events at most.
-fn turn(app: &mut impl App, platform: &mut pf::Platform, wait: Option<Duration>) -> Flow {
+/// [`run`] calls it. A test or a bench with a loop of its own (a headless
+/// platform with injected events) calls it too, so it runs what the real
+/// loop runs.
+pub fn turn(app: &mut impl App, platform: &mut pf::Platform, wait: Option<Duration>) -> Flow {
     let events = platform.wait_events(wait);
     for event in app.begin(platform, events) {
         // events of the add-ins' own windows are theirs (`crate::add_in`)
         if crate::add_in::claim(None, &event) {
             continue;
         }
+        // (a zone per event: the profiler counts it as input time)
+        rf_trace::zone!("loop.event");
         if app.event(platform, event) == Flow::Exit {
             return Flow::Exit;
         }

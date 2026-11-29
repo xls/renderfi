@@ -2,94 +2,12 @@
 //! interface. libcurl is opened at run time, or linked statically with the
 //! `curl-static` feature; see rf-syslib.
 
+use crate::curl_sys::*;
 use crate::{Error, Hop, Request, Response, push_body, remaining};
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
-use std::sync::OnceLock;
 use rf_util::time::Instant;
 
-rf_syslib::syslib! {
-    /// The few libcurl functions we use.
-    struct Lib {
-        dynamic: ["libcurl.so.4", "libcurl.so", "libcurl-gnutls.so.4"],
-        linked_if: rf_curl_static,
-        fn curl_global_init(flags: c_long) -> c_int;
-        fn curl_easy_init() -> *mut c_void;
-        fn curl_easy_setopt(h: *mut c_void, opt: c_int, ...) -> c_int;
-        fn curl_easy_perform(h: *mut c_void) -> c_int;
-        fn curl_easy_getinfo(h: *mut c_void, info: c_int, ...) -> c_int;
-        fn curl_easy_cleanup(h: *mut c_void);
-        fn curl_easy_strerror(code: c_int) -> *const c_char;
-        fn curl_version() -> *const c_char;
-    }
-}
-
-// Values from curl/curl.h (checked against libcurl 8.x headers).
-const CURL_GLOBAL_DEFAULT: c_long = 3;
-const CURL_ERROR_SIZE: usize = 256;
-
-const CURLOPT_WRITEDATA: c_int = 10001;
-const CURLOPT_URL: c_int = 10002;
-const CURLOPT_ERRORBUFFER: c_int = 10010;
-const CURLOPT_WRITEFUNCTION: c_int = 20011;
-const CURLOPT_USERAGENT: c_int = 10018;
-const CURLOPT_NOPROGRESS: c_int = 43;
-const CURLOPT_FOLLOWLOCATION: c_int = 52;
-const CURLOPT_XFERINFODATA: c_int = 10057;
-const CURLOPT_MAXREDIRS: c_int = 68;
-const CURLOPT_NOSIGNAL: c_int = 99;
-const CURLOPT_TIMEOUT_MS: c_int = 155;
-const CURLOPT_CONNECTTIMEOUT_MS: c_int = 156;
-const CURLOPT_XFERINFOFUNCTION: c_int = 20219;
-const CURLOPT_PROTOCOLS_STR: c_int = 10318;
-const CURLOPT_REDIR_PROTOCOLS_STR: c_int = 10319;
-const CURLOPT_PREREQFUNCTION: c_int = 20312;
-const CURLOPT_PREREQDATA: c_int = 10313;
-
-const CURLINFO_EFFECTIVE_URL: c_int = 0x100000 + 1;
-const CURLINFO_RESPONSE_CODE: c_int = 0x200000 + 2;
-const CURLINFO_CONTENT_TYPE: c_int = 0x100000 + 18;
-const CURLINFO_REDIRECT_URL: c_int = 0x100000 + 31;
-
-const CURLE_OK: c_int = 0;
-const CURLE_UNSUPPORTED_PROTOCOL: c_int = 1;
-const CURLE_URL_MALFORMAT: c_int = 3;
-const CURLE_OPERATION_TIMEDOUT: c_int = 28;
-const CURLE_ABORTED_BY_CALLBACK: c_int = 42;
-const CURLE_TOO_MANY_REDIRECTS: c_int = 47;
-
-type WriteFn = extern "C" fn(*const c_char, usize, usize, *mut c_void) -> usize;
-type XferInfoFn = extern "C" fn(*mut c_void, i64, i64, i64, i64) -> c_int;
-type PrereqFn = extern "C" fn(*mut c_void, *const c_char, *const c_char, c_int, c_int) -> c_int;
-
-/// libcurl, initialized once, and its name.
-struct Ready {
-    lib: &'static Lib,
-    name: String,
-}
-
-fn ready() -> Result<&'static Ready, String> {
-    static READY: OnceLock<Result<Ready, String>> = OnceLock::new();
-    READY
-        .get_or_init(|| {
-            let lib = Lib::get().map_err(|e| format!("https needs libcurl: {e}"))?;
-            // SAFETY: called once, before any other curl call.
-            let rc = unsafe { (lib.curl_global_init)(CURL_GLOBAL_DEFAULT) };
-            if rc != CURLE_OK {
-                return Err(format!("curl_global_init failed ({rc})"));
-            }
-            // SAFETY: curl_version returns a static C string.
-            let version = unsafe { CStr::from_ptr((lib.curl_version)()) }.to_string_lossy();
-            // "libcurl/8.11.0 OpenSSL/3.4.0 ..." -> "libcurl 8.11.0"
-            let name = version.split_whitespace().next().unwrap_or("libcurl").replacen('/', " ", 1);
-            Ok(Ready { lib, name })
-        })
-        .as_ref()
-        .map_err(Clone::clone)
-}
-
-pub fn name() -> Result<&'static str, String> {
-    ready().map(|r| r.name.as_str())
-}
+pub use crate::curl_sys::name;
 
 /// What the callbacks see.
 struct Sink<'r> {
@@ -146,7 +64,7 @@ extern "C" fn on_prereq(sink: *mut c_void, primary_ip: *const c_char, _: *const 
 }
 
 /// An easy handle, cleaned up on drop.
-struct Easy(&'static Lib, *mut c_void);
+struct Easy(&'static Curl, *mut c_void);
 
 impl Drop for Easy {
     fn drop(&mut self) {
@@ -180,7 +98,7 @@ pub fn get(req: &Request, url: &str, max_redirects: u32, deadline: Instant) -> R
 /// One transfer. `follow`: curl follows up to that many redirects; None:
 /// it follows none and the redirect target comes back with the response.
 fn perform(req: &Request, url: &str, follow: Option<u32>, deadline: Instant) -> Result<(Response, Option<String>), Error> {
-    let lib = ready().map_err(Error::Unsupported)?.lib;
+    let lib = lib().map_err(Error::Unsupported)?;
     let left = remaining(deadline)?;
     let ms = |d: std::time::Duration| d.as_millis().clamp(1, c_long::MAX as u128) as c_long;
     let c_url = CString::new(url).map_err(|_| Error::InvalidUrl(url.into()))?;

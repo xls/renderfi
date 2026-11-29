@@ -965,3 +965,22 @@ fn a_fixed_node_in_a_placed_child_is_against_the_window() {
     ui.update(300.0, 500.0);
     assert_eq!(ui.layout(pin).unwrap().rect, Rect::new(290.0, 490.0, 10.0, 10.0));
 }
+
+/// A callback that panics must not lose the widget. An app that catches
+/// the panic (the C API does, at its boundary) goes on with the same node,
+/// and the node still has its widget.
+#[test]
+fn a_panic_in_a_callback_keeps_the_widget() {
+    let mut s = Setup::new(false);
+    s.load(PAGE);
+    let p = s.ui.find("p").unwrap();
+    s.ui.render(400, 300, 1.0);
+    let live = s.live.load(Ordering::SeqCst);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        s.ui.with_native::<Probe, _>(p, |_, _| panic!("a bug in a widget callback (this panic is wanted)"));
+    }));
+    assert!(caught.is_err());
+    assert_eq!(s.live.load(Ordering::SeqCst), live, "the widget was dropped by the panic");
+    assert!(s.ui.is_native(p));
+    assert!(s.ui.with_native::<Probe, _>(p, |_, _| ()).is_some(), "the widget is still in its node");
+}

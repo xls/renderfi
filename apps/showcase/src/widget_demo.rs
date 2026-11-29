@@ -40,6 +40,8 @@ pub fn register(ui: &mut Ui) -> Result<WidgetDemo, String> {
     rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled()).map_err(err("widgets"))?;
     #[cfg(not(target_arch = "wasm32"))]
     rf_charts::register(ui).map_err(err("charts"))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    rf_math::register(ui).map_err(err("math"))?;
     Ok(WidgetDemo {
         docks: Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]

@@ -1101,3 +1101,258 @@ fn the_memory_pane_samples_the_app_and_diffs_snapshots() {
     profiler.close(&mut ui);
     rf_trace::set_enabled(false);
 }
+
+// ---- the frame history ----------------------------------------------------------
+
+/// A capture of `frames` frames whose zones are fast, with one frame that
+/// comes late. Every frame ends with 10 ms of zones (6 ms `ui.update`, 4 ms
+/// `render.frame`). A frame takes 20 ms and waits 10 ms of it
+/// (`loop.wait`). Frame `late` takes 200 ms: it waits 150 ms, and 40 ms
+/// are in no zone.
+fn late_capture(frames: u64, late: u64) -> Capture {
+    let mut c = Capture::new();
+    let main = c.add_thread("main", LaneKind::Thread);
+    let [wait, update, render] = ["loop.wait", "ui.update", "render.frame"].map(|n| c.name_id(n));
+    let mut t = 0;
+    for f in 0..frames {
+        let (gap, waited) = if f == late { (200 * MS, 150 * MS) } else { (20 * MS, 10 * MS) };
+        c.push_zone(main, wait, t, t + waited, 0);
+        let work = t + gap - 10 * MS;
+        c.push_zone(main, update, work, work + 6 * MS, 0);
+        c.push_zone(main, render, work + 6 * MS, work + 10 * MS, 0);
+        t += gap;
+        c.push_frame(0, t);
+    }
+    c.frame_thread = Some(main);
+    c
+}
+
+/// One of the viewer's own click actions.
+fn viewer_action(name: &str) -> Action {
+    Action { name: format!("rf-profiler:{name}").into(), event: "click", ..Action::default() }
+}
+
+impl Harness {
+    /// A node of the viewer by its class.
+    fn part(&self, class: &str) -> renderfi::NodeId {
+        rf_widgets::tree::find_class(self.viewer(), self.profiler.node("window").unwrap(), class).unwrap_or_else(|| panic!("no {class}"))
+    }
+
+    fn text_of(&self, node: renderfi::NodeId) -> String {
+        self.viewer().get(node, renderfi::atoms::TEXT).unwrap().as_str().unwrap_or_default().to_string()
+    }
+
+    fn act(&mut self, name: &str) {
+        assert!(self.profiler.handle(&mut self.ui, &viewer_action(name)));
+        self.settle();
+    }
+}
+
+#[test]
+fn a_late_frame_shows_its_wait_and_its_untraced_time_in_the_history() {
+    let mut h = Harness::new();
+    h.profiler.load_capture(late_capture(30, 12));
+    h.settle();
+    // the frame bars see 10 ms of zones in every frame, also in the late one
+    let bars = h.profiler.bars();
+    assert_eq!((bars[11].cpu, bars[12].cpu), (10 * MS, 10 * MS));
+    assert_eq!(bars[12].end - bars[12].start, 200 * MS);
+    // the history has the whole gap, and where it went
+    let history = h.profiler.frame_history();
+    assert_eq!(history.len(), 30);
+    let ms = |ns: u32| ns as u64 / MS;
+    let r = history[12];
+    assert_eq!((r.index, ms(r.interval), ms(r.wait), ms(r.update), ms(r.build)), (12, 200, 150, 6, 4));
+    assert_eq!((ms(r.untraced()), ms(r.work()), r.input, r.present, r.other, r.tools), (40, 50, 0, 0, 0, 0));
+    assert_eq!(r.text(), "gap 200.0 ms = wait 150.0 + input 0.00 + update 6.00 + build 4.00 + present 0.00 + other 0.00 + untraced 40.0");
+    let fast = history[11];
+    assert_eq!((ms(fast.interval), ms(fast.wait), fast.untraced()), (20, 10, 0));
+    let s = h.profiler.history_stats();
+    assert_eq!((s.frames, ms(s.min_gap), ms(s.max_gap), ms(s.max_work), ms(s.max_untraced)), (30, 20, 200, 50, 40));
+    assert_eq!(s.mean_gap(), (29 * 20 + 200) * MS / 30);
+    let slowest = h.profiler.slowest();
+    assert_eq!((slowest.len(), slowest[0]), (10, r));
+
+    // the gap graph is there, above the frame bars, and paints
+    h.render();
+    let (graph, bars) = (h.rect("history"), h.rect("bars"));
+    assert!(graph.height >= 56.0 && graph.height <= 64.0 && graph.width > 600.0, "{graph:?}");
+    assert!(graph.y + graph.height <= bars.y, "{graph:?} above {bars:?}");
+    assert!(h.viewer().native_stats(h.profiler.node("history").unwrap()).unwrap().paints >= 1);
+    assert_eq!(h.text_of(h.part("pf-history-stats")), "30 frames   gap min 20.0 ms  mean 26.0 ms  max 200.0 ms   max work 50.0 ms   max untraced 40.0 ms");
+    // a click on a column selects its frame (2 pixels per frame here)
+    assert_eq!(h.profiler.selection(), None);
+    h.click((graph.x + 12.0 * 2.0 + 1.0, graph.y + 40.0));
+    assert_eq!(h.profiler.selection(), Some((12, 12)));
+    let (from, to) = h.profiler.view();
+    assert!(from > (12 * 20 * MS + 180 * MS) as f64 && to < (12 * 20 * MS + 205 * MS) as f64, "the flame chart shows the work of frame 12: {from}..{to}");
+    // a click right of the last frame does nothing
+    h.click((graph.x + graph.width - 3.0, graph.y + 40.0));
+    assert_eq!(h.profiler.selection(), Some((12, 12)));
+    assert!(h.ui.take_warnings().is_empty());
+    assert!(h.profiler.overlay().unwrap().ui.take_warnings().is_empty());
+}
+
+#[test]
+fn clear_forgets_the_history_and_keeps_the_capture() {
+    let mut h = Harness::new();
+    h.profiler.load_capture(late_capture(30, 12));
+    h.settle();
+    assert_eq!(h.profiler.history_stats().frames, 30);
+    // the button is in the toolbar
+    let button = h.viewer().layout(h.part("pf-clear")).unwrap().rect;
+    h.click((button.x + button.width / 2.0, button.y + button.height / 2.0));
+    assert_eq!(h.profiler.history_stats(), rf_profiler::HistoryStats::default());
+    assert!(h.profiler.frame_history().is_empty() && h.profiler.slowest().is_empty());
+    assert_eq!(h.profiler.status(), "frame history cleared");
+    assert_eq!(h.text_of(h.part("pf-history-stats")), "no frames yet");
+    assert_eq!(h.profiler.bars().len(), 30, "the capture stays");
+    // from code too
+    h.profiler.load_capture(late_capture(30, 12));
+    assert_eq!(h.profiler.slowest().len(), 10);
+    h.profiler.clear_history();
+    assert!(h.profiler.slowest().is_empty());
+}
+
+#[test]
+fn the_slowest_tab_lists_the_slowest_frames_and_a_click_selects_one() {
+    let mut h = Harness::new();
+    h.profiler.load_capture(late_capture(30, 12));
+    h.settle();
+    h.render();
+    let paints = |h: &Harness| h.viewer().native_stats(h.profiler.node("slowest").unwrap()).unwrap().paints;
+    assert_eq!(paints(&h), 0, "the counters are on show first");
+    h.act("show-slowest");
+    h.render();
+    assert!(paints(&h) >= 1);
+    assert!(h.viewer().has_class(h.part("pf-show-slowest"), "primary"));
+    assert!(!h.viewer().has_class(h.part("pf-show-counters"), "primary") && !h.viewer().has_class(h.part("pf-show-memory"), "primary"));
+    let list = h.rect("slowest");
+    assert!(list.width > 200.0 && list.height > 80.0, "{list:?}");
+    // the first line is the late frame
+    assert_eq!(h.profiler.slowest()[0].index, 12);
+    h.click((list.x + 60.0, list.y + 10.0));
+    assert_eq!(h.profiler.selection(), Some((12, 12)));
+    // the other tabs come back
+    h.act("show-memory");
+    assert!(h.viewer().has_class(h.part("pf-show-memory"), "primary") && !h.viewer().has_class(h.part("pf-show-slowest"), "primary"));
+    h.profiler.show_slowest(true);
+    h.settle();
+    assert!(h.viewer().has_class(h.part("pf-show-slowest"), "primary"));
+
+    // a frame whose zones the viewer shows no more: its numbers stay, a
+    // click says why nothing is selected
+    h.profiler.load_capture(late_capture(450, 5));
+    h.settle();
+    assert!(h.profiler.bars().iter().all(|f| f.index != 5), "the bars keep the last 400 frames");
+    let slow = h.profiler.slowest()[0];
+    assert_eq!((slow.index, slow.interval as u64, slow.untraced() as u64), (5, 200 * MS, 40 * MS));
+    h.click((list.x + 60.0, list.y + 10.0));
+    assert_eq!(h.profiler.selection(), None);
+    assert_eq!(h.profiler.status(), "frame 5 is not in the capture any more: only its numbers are kept");
+}
+
+#[test]
+fn the_pause_over_field_sets_the_limit() {
+    let mut h = Harness::new();
+    assert_eq!(h.profiler.pause_over(), None);
+    let field = h.profiler.node("spike").unwrap();
+    assert_eq!(h.text_of(field), "");
+    // set in code: the field shows it, and the field's own action reads it back
+    h.profiler.set_pause_over(Some(std::time::Duration::from_micros(12_500)));
+    h.settle();
+    assert_eq!(h.text_of(field), "12.5");
+    h.act("spike");
+    assert_eq!(h.profiler.pause_over(), Some(std::time::Duration::from_micros(12_500)));
+    assert_eq!(h.profiler.status(), "pauses at the first frame that takes over 12.5 ms");
+    // an empty field: no limit
+    h.profiler.set_pause_over(None);
+    h.settle();
+    assert_eq!(h.text_of(field), "");
+    h.act("spike");
+    assert_eq!(h.profiler.pause_over(), None);
+    // a loaded capture never pauses anything, whatever the limit
+    h.profiler.set_pause_over(Some(std::time::Duration::from_millis(50)));
+    h.profiler.load_capture(late_capture(30, 12));
+    h.settle();
+    assert_eq!(h.profiler.selection(), None);
+}
+
+/// The real thing: a frame comes late while the viewer watches.
+#[test]
+fn a_gap_over_the_limit_pauses_the_viewer_and_selects_the_frame() {
+    use std::time::Duration;
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ui = Ui::new();
+    let root = ui.load_markup(r#"<box id="app"><text id="t">frame</text></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(W, H);
+    let options = Options { background: false, open_at_start: false, modal: true, ..Options::default() };
+    let mut profiler = Profiler::with_options(&mut ui, options).unwrap();
+    rf_trace::set_thread_name("late-main");
+    profiler.open(&mut ui).unwrap();
+    // (far over what a frame of this test takes on a busy machine)
+    let limit = Duration::from_millis(250);
+    profiler.set_pause_over(Some(limit));
+    let mut clock = 0.0;
+    let mut app_frame = |ui: &mut Ui, profiler: &mut Profiler, late: bool| {
+        {
+            rf_trace::zone!("loop.wait");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        {
+            rf_trace::zone!("app.work");
+            std::thread::sleep(Duration::from_micros(300));
+        }
+        if late {
+            // work that no zone covers
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        clock += 0.2;
+        ui.set_time(clock);
+        profiler.frame(ui);
+        draw(ui, profiler);
+        rf_trace::frame_mark();
+    };
+    for _ in 0..8 {
+        app_frame(&mut ui, &mut profiler, false);
+    }
+    assert!(!profiler.is_paused());
+    let before = profiler.frame_history();
+    assert!(before.len() >= 5 && before.iter().all(|r| r.wait >= 2 * MS as u32 && (r.interval as u64) < 250 * MS), "{before:?}");
+    assert!(before.iter().all(|r| r.other >= 300_000), "app.work is the app's own zone: {before:?}");
+    // the late frame ends with its mark; the next turn of the loop sees it
+    app_frame(&mut ui, &mut profiler, true);
+    assert!(!profiler.is_paused());
+    app_frame(&mut ui, &mut profiler, false);
+    assert!(profiler.is_paused(), "paused at the late frame");
+    let (first, last) = profiler.selection().expect("the late frame is selected");
+    assert_eq!(first, last);
+    let history = profiler.frame_history();
+    let late = *history.iter().find(|r| r.index == first).expect("in the history");
+    assert!(late.interval as u64 >= 400 * MS && late.untraced() as u64 >= 390 * MS, "{late:?}");
+    assert!(late.wait >= 2 * MS as u32 && (late.wait as u64) < 100 * MS, "{late:?}");
+    assert_eq!(profiler.slowest()[0], late);
+    assert!(profiler.bars().iter().any(|f| f.index == first), "its zones are in the frozen capture");
+    let status = profiler.status();
+    assert!(status.starts_with(&format!("paused: frame {first} took ")) && status.ends_with("(the limit is 250.0 ms)"), "{status}");
+    assert!(profiler.state_text(&ui).0.starts_with("paused"));
+    // paused: the history stays as it is
+    for _ in 0..3 {
+        app_frame(&mut ui, &mut profiler, false);
+    }
+    assert_eq!(profiler.frame_history(), history);
+    // resume: the time of the pause is not a late frame
+    std::thread::sleep(Duration::from_millis(300));
+    profiler.set_paused(false);
+    for _ in 0..6 {
+        app_frame(&mut ui, &mut profiler, false);
+    }
+    assert!(!profiler.is_paused(), "{}", profiler.status());
+    let after = profiler.frame_history();
+    assert!(after.len() > history.len());
+    assert!(after[history.len()..].iter().all(|r| (r.interval as u64) < 250 * MS), "{after:?}");
+    // a closed viewer does not pause
+    profiler.close(&mut ui);
+    rf_trace::set_enabled(false);
+}

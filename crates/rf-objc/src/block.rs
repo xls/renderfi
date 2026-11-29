@@ -169,3 +169,18 @@ pub unsafe fn call_block1<T>(block: Id, a: T) {
         f(block, a)
     }
 }
+
+/// Calls a block that takes two arguments.
+///
+/// # Safety
+/// `block` is nil or a block of type `void (^)(T, U)`.
+pub unsafe fn call_block2<T, U>(block: Id, a: T, b: U) {
+    if block.is_null() {
+        return;
+    }
+    // SAFETY: as promised by the caller
+    unsafe {
+        let f: unsafe extern "C" fn(Id, T, U) = std::mem::transmute((*(block as *const Header)).invoke);
+        f(block, a, b)
+    }
+}

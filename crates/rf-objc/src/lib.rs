@@ -62,7 +62,7 @@
 //! # Blocks and the main thread
 //!
 //! Completion handlers are blocks: [`block1`] and [`block2`] make one from
-//! a Rust closure, [`call_block0`] and [`call_block1`] call one the system
+//! a Rust closure, [`call_block0`], [`call_block1`] and [`call_block2`] call one the system
 //! gave us (see `block.rs` for the ABI). [`on_main`] runs a closure on the
 //! main thread, where AppKit must be used.
 //!
@@ -78,7 +78,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 mod block;
-pub use block::{Block, block1, block2, call_block0, call_block1};
+pub use block::{Block, block1, block2, call_block0, call_block1, call_block2};
 
 /// An Objective-C object pointer (`id`). May be null (`nil`); messages to
 /// nil do nothing and return zero.
