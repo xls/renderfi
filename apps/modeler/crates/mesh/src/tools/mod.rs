@@ -414,7 +414,7 @@ mod tests {
         time("duplicate", &stripes, &|m, s| duplicate(m, s));
         time("loop_cut", &all, &|m, _| loop_cut(m, 0, 2));
         let start = std::time::Instant::now();
-        let buffers = grid.triangulate(false);
+        let buffers = grid.triangulate(crate::render::Normals::Flat);
         println!(
             "tools: triangulate (flat) {} triangles: {:?}",
             buffers.tri_count(),

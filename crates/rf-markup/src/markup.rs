@@ -64,6 +64,10 @@ struct TextBuf {
     first_space: bool,
     /// The bytes from the first to the last char that is not white space.
     span: Option<Span>,
+    /// A `{` as written: the text has bindings.
+    braces: bool,
+    /// A brace from a character reference (`&#123;`): it is text.
+    escaped: bool,
 }
 
 impl TextBuf {
@@ -76,6 +80,7 @@ impl TextBuf {
     }
 
     fn push(&mut self, ch: char, pos: Pos) {
+        self.braces |= ch == '{';
         self.s.push(ch);
         self.last_space = false;
         self.pos.get_or_insert(pos);
@@ -174,7 +179,14 @@ impl<'a> Parser<'a> {
             }
         } else if self.c.starts_with("&") {
             if let Some(ch) = self.entity() {
-                self.text.push(ch, pos);
+                // a brace written as a character reference is text, not a binding
+                match crate::escape_brace(ch) {
+                    Some(e) => {
+                        self.text.push(e, pos);
+                        self.text.escaped = true;
+                    }
+                    None => self.text.push(ch, pos),
+                }
             }
         } else if let Some(ch) = self.c.bump() {
             if is_ws(ch) {
@@ -213,7 +225,8 @@ impl<'a> Parser<'a> {
             end += 1 + more.find(|c: char| !is_name_char(c)).unwrap_or(more.len());
         }
         self.c.advance_to(self.c.i + end);
-        rest[..end].to_ascii_lowercase()
+        // (the name of a custom property keeps its case, as in CSS)
+        if rest.starts_with("--") { rest[..end].to_string() } else { rest[..end].to_ascii_lowercase() }
     }
 
     /// Decode an entity at the cursor (`&...;`). Reports bad ones and returns
@@ -262,10 +275,28 @@ impl<'a> Parser<'a> {
 
     /// End the current text run. `before_element`: an element follows.
     fn flush_text(&mut self, before_element: bool) {
-        let t = std::mem::take(&mut self.text);
+        let mut t = std::mem::take(&mut self.text);
+        // in a text with `text-args`, `{name}` is a placeholder of the
+        // arguments (the language tables use the same form), not a binding
+        if t.braces
+            && let Some(open) = self.stack.last()
+            && let NodeKind::Element { attrs, .. } = &self.doc.nodes[open.node].kind
+            && attrs.iter().any(|a| a.name == "text-args")
+        {
+            t.braces = false;
+            t.escaped = true;
+        }
+        if t.escaped && !t.braces {
+            t.s = crate::plain_text(&t.s).into_owned();
+        }
         match t.pos {
             Some(pos) => {
+                if t.braces && !balanced(&t.s) {
+                    self.error(pos, "a '{' in text starts a binding like {user.name} and needs its '}'; write &#123; for a brace as text");
+                    t.braces = false;
+                }
                 let idx = self.add_node(NodeKind::Text(t.s), pos);
+                self.doc.nodes[idx].dynamic = t.braces;
                 self.text_edges.push((idx, t.first_space, t.last_space));
                 if let (Some(spans), Some(span)) = (&mut self.spans, t.span) {
                     spans.nodes[idx].node = span;
@@ -304,7 +335,7 @@ impl<'a> Parser<'a> {
         }
         let idx = self.doc.nodes.len();
         let parent = self.stack.last().map(|o| o.node);
-        self.doc.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos });
+        self.doc.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos, dynamic: false });
         if let Some(spans) = &mut self.spans {
             // (the caller fills in the spans it knows)
             spans.nodes.push(NodeSpan { first_attr: spans.attrs.len() as u32, ..NodeSpan::default() });
@@ -346,7 +377,8 @@ impl<'a> Parser<'a> {
                     }
                     return;
                 }
-                Some(ch) if is_name_start(ch) => {
+                // (`--gap="8px"`: a custom property of the element's own style)
+                Some(ch) if is_name_start(ch) || (ch == '-' && self.c.rest().starts_with("--") && self.c.rest()[2..].starts_with(is_name_start)) => {
                     if !had_ws && !after_bad_char {
                         self.error(apos, format!("missing space before attribute in <{tag}>"));
                     }
@@ -797,4 +829,25 @@ impl<'a> Parser<'a> {
             }
         }
     }
+}
+
+/// Does every `{` of a text with bindings have its `}`? Braces inside
+/// quoted texts of an expression do not count.
+fn balanced(text: &str) -> bool {
+    let (mut depth, mut quote) = (0u32, None);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(_), '\\') => {
+                chars.next();
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') if depth > 0 => quote = Some(c),
+            (None, '{') => depth += 1,
+            (None, '}') => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    depth == 0 && quote.is_none()
 }

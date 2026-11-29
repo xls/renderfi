@@ -303,7 +303,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     let s = |name: &str, doc: &str| prop(name, Kind::String, "", doc);
     let f = |name: &str, v: f64, doc: &str| prop(name, Kind::Float, v, doc);
     add_type(ctx, "tree-view", "box", "An outliner: a tree of items from a TreeModel, scrolled, with only the rows on screen as nodes.",
-        &[("on-key", action::KEY), ("on-press", action::TREE), ("role", "tree"), ("overflow", "scroll"), ("flex-direction", "column"), ("focusable", "true")],
+        &[("on-key", action::KEY), ("on-press", action::TREE), ("role", "tree"), ("overflow", "scroll"), ("scrollbar-gutter", "stable"), ("flex-direction", "column"), ("focusable", "true")],
         vec![
             f("row-height", 20.0, "Height of every row in pixels."),
             f("indent", 16.0, "Indent per level in pixels."),

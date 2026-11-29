@@ -91,6 +91,8 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .outliner-tree tree-row.open tree-twirl {
   icon: '<svg viewBox="0 0 16 16"><path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>' }
 .outliner-tree tree-match { color: var(--accent) }
+/* an object that is hidden, or below a hidden one: the row is dimmed, the eye stays clear */
+.outliner-tree tree-row.hidden tree-label, .outliner-tree tree-row.hidden tree-icon, .outliner-tree tree-row.hidden tree-twirl { opacity: 0.45 }
 /* the Properties panel is a property-grid (rf-widgets) and the material section: the panel scrolls */
 .properties { overflow-y: auto; overflow-x: hidden }
 #props { flex-shrink: 0 }

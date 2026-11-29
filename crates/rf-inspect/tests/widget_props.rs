@@ -66,6 +66,7 @@ const NEEDS_CONTENT: &[(&str, &str, &str)] = &[
     ("svg", "icon", "an icon of the skin with that name"),
     ("*", "placeholder", "(image, svg) a picture that is still loading"),
     ("image", "fit", "a picture"),
+    ("show", "when", "children to show or hide"),
     ("image", "playing", "an animated picture"),
     ("*", "value", "a choice with that value (the cases test select, radio-group and segmented)"),
     ("*", "min", "a value the range changes the place of (the cases test slider); a number-field's range counts at the user's next change"),

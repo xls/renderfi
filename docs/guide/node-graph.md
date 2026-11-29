@@ -85,7 +85,9 @@ Run it: `cargo run --release -p rf-nodegraph --example guide_nodegraph` (writes 
 | `snap` | 0 | nodes that are dragged snap to this step. 0: no snap |
 | `detail-zoom` | 0.35 | below this zoom the nodes are drawn as plain boxes (see [How fast](#how-fast)) |
 | `controlled` | false | the graph only reports edits; the app changes the tree (see [Controlled](#controlled-the-model-is-yours)) |
-| `readonly` | false | the user can pan, zoom and select, but not edit |
+| `readonly` | false | the user can pan, zoom and select, but not edit. The lock of `graph-controls` turns it on and off |
+| `pan-on-scroll` | false | the wheel pans; Ctrl + wheel zooms (React Flow's `panOnScroll`) |
+| `zoom-on-double-click` | true | a double click on the background zooms in by 2 about the pointer |
 
 Give the graph a size: a CSS `width` and `height`, or `flex-grow` in a flex container. Its children are `graph-node`, `graph-edge` and the parts over the graph (`graph-minimap`, `graph-controls`, `graph-panel`).
 
@@ -195,9 +197,9 @@ These children do not pan or zoom. `place` puts them in a corner or at the middl
 | type | |
 |---|---|
 | `graph-minimap` | a small picture of the whole graph and the part in view. A press or a drag in it moves the view |
-| `graph-controls` | three buttons: zoom in, zoom out, show all |
+| `graph-controls` | as React Flow's `<Controls>`: a column of square icon buttons with tooltips: zoom in, zoom out, show all, lock. The zoom buttons are disabled at `min-zoom` and `max-zoom`; the lock is checked while the graph is `readonly`. The skins set its look with the `--graph-control-*` variables; a page restyles a button with `graph-controls::part(button)` |
 | `graph-panel` | a box for your own UI (a legend, a toolbar, a status text) |
-| `graph-button` | a button that runs a command of the graph it is in. `do`: `zoom-in`, `zoom-out`, `zoom-reset`, `fit`, `delete`, `select-all`, `copy`, `cut`, `paste`, `undo`, `redo`. Put it in a panel or in a node |
+| `graph-button` | a button that runs a command of the graph it is in. `do`: `zoom-in`, `zoom-out`, `zoom-reset`, `fit`, `lock`, `delete`, `select-all`, `copy`, `cut`, `paste`, `undo`, `redo`. It is a Tab stop; a click, Enter or Space runs the command. `tooltip` shows with rf-widgets. Put it in a panel or in a node |
 
 ### Parts of a node
 
@@ -216,7 +218,8 @@ A **group** is a node with other nodes inside its box: give the inner nodes `par
 | click a node, a wire or a label | selects it. Shift or Ctrl adds it to the selection or takes it out |
 | drag the background | pans. With Shift: a box that selects what it touches |
 | middle drag | pans, also over nodes |
-| the wheel | zooms about the pointer |
+| the wheel | zooms about the pointer, by the same factor for each pixel (one notch: 13 %). A touchpad pinch zooms about the fingers; a pinch that comes as Ctrl + wheel (a browser) too |
+| double click the background | zooms in by 2 about the pointer (`zoom-on-double-click`) |
 | drag from a port to a port | makes a wire, when the kinds fit. The port lights up when the wire is allowed |
 | drag the end of a wire off its input | moves the wire to another input, or takes it off when it is dropped on nothing |
 | Delete, Backspace | removes the selection (the wires at a removed node go too) |
@@ -225,6 +228,8 @@ A **group** is a node with other nodes inside its box: give the inner nodes `par
 | Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V | select all, copy, cut, paste (the keys of `Ui::edit_keys`) |
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |
 | F, +, -, 0 | show all, zoom in, zoom out, zoom 1 |
+
+The zoom buttons and keys zoom about the middle by 1.2, and "show all" leaves 40 pixels of room. These glide for a short time (0.2 s, show all 0.3 s); a second click goes on from where the first one goes. With less motion (`Ui::set_reduced_motion`) they are there at once. `set_view` from code is always at once.
 | Escape | stops a drag, else clears the selection |
 
 Tab moves the focus through the widgets inside the nodes, as everywhere.

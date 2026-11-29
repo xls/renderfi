@@ -644,3 +644,23 @@ fn a_mouse_drag_pulls_the_rubber_band() {
     lift(&mut ui, 1.0, 50.0, 80.0);
     assert_eq!(at(&mut ui, 3.0, l), (0.0, 0.0), "it springs back");
 }
+
+// ---- scrollbar-gutter -------------------------------------------------------
+
+#[test]
+fn a_stable_gutter_keeps_room_for_the_bar_also_when_it_is_not_shown() {
+    // the bar strip is 14 px; the rows (width: auto) fill what is left
+    let row = |css: &str, rows: usize| {
+        let mut ui = Ui::with_threads(1);
+        let (_, r) = list(&mut ui, rows, css, "");
+        let r = ui.screen_rect(r[0]).unwrap();
+        (r.x, r.width)
+    };
+    assert_eq!(row("", 10), (0.0, 100.0), "auto: the bar floats over the rows");
+    assert_eq!(row("scrollbar-gutter: stable", 10), (0.0, 86.0), "room at the end");
+    assert_eq!(row("scrollbar-gutter: stable", 1), (0.0, 86.0), "also with no bar");
+    assert_eq!(row("scrollbar-gutter: stable both-edges", 10), (14.0, 72.0), "room at both sides");
+    assert_eq!(row("scrollbar-gutter: stable; direction: rtl", 10), (14.0, 86.0), "the left side in rtl");
+    assert_eq!(row("scrollbar-gutter: stable; padding: 0 6 0 0", 10), (0.0, 80.0), "added to the padding");
+    assert_eq!(row("scrollbar-gutter: sideways", 10), (0.0, 100.0), "a value that cannot be read is auto");
+}

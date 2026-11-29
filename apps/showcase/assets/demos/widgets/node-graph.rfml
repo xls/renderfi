@@ -1,6 +1,6 @@
 <box class="demo w-graph">
   <text class="hint">The nodes are real UI: drag the slider, open the select on the wire. Drag a node by its title, drag from a port to another to wire them. A drag on the background pans (with Shift it selects), the wheel zooms.</text>
-  <node-graph class="graph try" grid="dots" snap="10" pan-x="10" pan-y="10">
+  <node-graph class="graph try" grid="dots" snap="10" pan-x="56" pan-y="10">
     <graph-node id="noise" x="10" y="20">
       <text class="node-title">Noise</text>
       <box class="node-row"><text class="grow">Value</text><text class="value" text={demo.graph.noise}>0.50</text><node-port name="value" side="right" kind="float"/></box>

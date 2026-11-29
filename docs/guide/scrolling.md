@@ -26,6 +26,14 @@ What the user can do with a bar:
 
 A bar is on top of the content under it: a press there never reaches a row or a button below, and the pointer shows the default arrow. The strip that takes the pointer is as wide as the thickest thumb plus a small gap on both sides (14 px by default). A hidden bar (`--scrollbar-size: 0`) takes nothing; the wheel, touchpads and keys still scroll.
 
+### Room for the bar
+
+A bar floats over the content, so a row with something at its right edge (an icon, a number) can lie under it. `scrollbar-gutter: stable` keeps room for the bar: the container adds the width of the bar's strip (14 px by default) to its padding at the end of the lines, also while no bar shows, so the layout does not jump when the bar comes. `scrollbar-gutter: stable both-edges` keeps the same room at the other side too. `auto` (the default) keeps none. With `--scrollbar-size: 0` there is no bar and no room. The `tree-view` widget has `scrollbar-gutter: stable`, so the icons at the right of a row (the eye and the lock of an outliner) stay clear of the bar.
+
+```css
+.chat-list { overflow: scroll; scrollbar-gutter: stable }
+```
+
 A stylesheet sets the look with variables, on `:root` or on one container:
 
 | variable | default | what |

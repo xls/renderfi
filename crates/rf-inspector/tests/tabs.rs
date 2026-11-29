@@ -165,3 +165,30 @@ fn the_console_shows_log_lines_and_runs_typed_lines() {
     assert!(h.texts("ins-log-text").is_empty(), "{:?}", h.texts("ins-log-text"));
     assert_eq!(h.ins.take_warnings(), Vec::<String>::new());
 }
+
+/// The Signals tab: every signal with its value, and under it who reads it.
+#[test]
+fn the_signals_tab_shows_values_and_readers() {
+    let mut h = Harness::new();
+    let root = h.app.ui.find("root").unwrap();
+    let label = h.app.ui.load_markup(r#"<text id="total">Total: {cart.total}</text>"#).unwrap();
+    h.app.ui.append_child(root, label).unwrap();
+    h.app.ui.set_data("cart.price", 5);
+    h.app.ui.set_data("cart.qty", 2);
+    h.app.ui.set_computed("cart.total", "cart.price * cart.qty").unwrap();
+    h.turn();
+    h.click("ins-tab", Some("Signals"));
+    let keys = h.texts("ins-key");
+    assert!(["cart.price", "cart.qty", "cart.total"].iter().all(|k| keys.iter().any(|x| x == k)), "{keys:?}");
+    let values = h.texts("ins-val").join(" | ");
+    assert!(values.contains("10  = cart.price * cart.qty"), "the computed signal shows its value and its expression: {values}");
+    let readers = h.texts("ins-reader");
+    assert!(readers.iter().any(|r| r == "<- computed cart.total"), "{readers:?}");
+    assert!(readers.iter().any(|r| r == "<- text of <text>  {Total: {cart.total}}"), "{readers:?}");
+    // a write in the app shows after the next refresh
+    h.app.ui.set_data("cart.qty", 3);
+    h.app.advance(0.3); // (the panel reads the app again every 0.1 s)
+    h.turn();
+    assert!(h.texts("ins-val").join(" | ").contains("15  = cart.price * cart.qty"), "{:?}", h.texts("ins-val"));
+    assert_eq!(h.ins.take_warnings(), Vec::<String>::new());
+}

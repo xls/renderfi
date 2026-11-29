@@ -7,7 +7,9 @@
 //! - The default scene and its node tree, with TRS or matrix transforms (a
 //!   matrix is split into TRS; shear is lost).
 //! - Meshes with triangle primitives (lists, strips and fans): `POSITION`,
-//!   one set of texture coordinates (`TEXCOORD_n`, the set the base color
+//!   `NORMAL` (as the mesh's own normals, one per corner; without it the
+//!   mesh has none and is drawn flat, as glTF asks), one set of texture
+//!   coordinates (`TEXCOORD_n`, the set the base color
 //!   map reads), `JOINTS_0` and `WEIGHTS_0`, and indices of any allowed
 //!   type, or none. Vertices with exactly the same position are merged per
 //!   primitive, so the result is an editable surface and not loose
@@ -29,8 +31,8 @@
 //!   STEP and CUBICSPLINE samplers into `Scene::animations`; the first one
 //!   is the active one.
 //!
-//! What is not read: normals and tangents (normals come from the faces),
-//! vertex colours, a second UV set, morph targets and their weights,
+//! What is not read: tangents (the renderer makes the tangent frame per
+//! pixel), vertex colours, a second UV set, morph targets and their weights,
 //! cameras, lights, other extensions, point and line primitives. Sparse
 //! accessors are refused with an error.
 
@@ -527,6 +529,10 @@ impl Importer {
             }
             None => None,
         };
+        let normals = match attribute("NORMAL") {
+            Some(a) => Some(self.accessor(a)?).filter(|a| a.width == 3 && a.count >= positions.count),
+            None => None,
+        };
         let joints = match attribute("JOINTS_0") {
             Some(a) => Some(self.accessor(a)?).filter(|a| a.width == 4 && a.count >= positions.count && matches!(a.component, 5121 | 5123)),
             None => None,
@@ -585,10 +591,22 @@ impl Importer {
                 [a.float(i as usize, 0), a.float(i as usize, 1)]
             })
         };
+        // the file's normals, one per corner (set on the mesh at the end)
+        let mut corner_normals: Vec<Vec3> = Vec::new();
         let mut triangle = |a: u32, b: u32, c: u32| {
             let v = [a, b, c].map(|i| vertex_of[i as usize]);
             if v[0] != v[1] && v[1] != v[2] && v[2] != v[0] {
                 mesh.push_face(&v, &[uv(a), uv(b), uv(c)]);
+                if let Some(n) = &normals {
+                    let [pa, pb, pc] = v.map(|i| mesh.position(i));
+                    let face = (pb - pa).cross(pc - pa).normalize();
+                    for i in [a, b, c] {
+                        let i = i as usize;
+                        let normal = Vec3::new(n.float(i, 0), n.float(i, 1), n.float(i, 2)).normalize();
+                        // a broken normal (zero, not a number): the face's
+                        corner_normals.push(if normal.is_finite() && normal != Vec3::ZERO { normal } else { face });
+                    }
+                }
             }
         };
         match mode {
@@ -611,6 +629,9 @@ impl Importer {
                 .windows(2)
                 .skip(1)
                 .for_each(|t| triangle(indices[0], t[0], t[1])),
+        }
+        if normals.is_some() {
+            mesh.set_normals(Some(corner_normals));
         }
         let weights = (!skin.joints.is_empty()).then(|| Arc::new(skin));
         Ok(Some(Primitive {
@@ -840,6 +861,7 @@ impl Importer {
 mod tests {
     use super::*;
     use crate::primitives;
+    use crate::render::Normals;
     use crate::testutil::assert_closed;
     use crate::util::base64_encode;
 
@@ -891,7 +913,7 @@ mod tests {
     #[test]
     fn cube_in_a_glb_with_a_node_tree() {
         // Flat shaded: 24 split vertices, as exporters write them.
-        let source = primitives::cube(2.0).triangulate(false);
+        let source = primitives::cube(2.0).triangulate(crate::render::Normals::Flat);
         let mut bin = Bin::default();
         let (p_at, p_len) = bin.floats(source.positions.as_flattened());
         let (t_at, t_len) = bin.floats(source.uvs.as_flattened());
@@ -1123,6 +1145,61 @@ mod tests {
             meshes[0].face_uvs(0).unwrap(),
             &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
         );
+    }
+
+    #[test]
+    fn normals_are_read_per_corner_and_kept() {
+        let mut bin = Bin::default();
+        // A square of two triangles that share an edge (0 2), with smooth
+        // normals that lean out, and a second copy of corner 2 with a
+        // normal of its own (a hard edge in the file).
+        let (p_at, p_len) = bin.floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0]);
+        let s = 0.6f32;
+        let c = (1.0 - s * s).sqrt();
+        let (n_at, n_len) = bin.floats(&[-s, 0.0, c, s, 0.0, c, s, 0.0, c, -s, 0.0, c, 0.0, 0.0, 1.0]);
+        let (i_at, i_len) = bin.u16s(&[0, 1, 2, 0, 4, 3]);
+        let json = format!(
+            r#"{{
+            "nodes": [{{"mesh": 0}}, {{"mesh": 1}}],
+            "meshes": [{{"primitives": [{{"attributes": {{"POSITION": 0, "NORMAL": 1}}, "indices": 2}}]}},
+                       {{"primitives": [{{"attributes": {{"POSITION": 0}}, "indices": 2}}]}}],
+            "buffers": [{{"byteLength": {}}}],
+            "bufferViews": [
+                {{"buffer": 0, "byteOffset": {p_at}, "byteLength": {p_len}}},
+                {{"buffer": 0, "byteOffset": {n_at}, "byteLength": {n_len}}},
+                {{"buffer": 0, "byteOffset": {i_at}, "byteLength": {i_len}}}],
+            "accessors": [
+                {{"bufferView": 0, "componentType": 5126, "count": 5, "type": "VEC3"}},
+                {{"bufferView": 1, "componentType": 5126, "count": 5, "type": "VEC3"}},
+                {{"bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR"}}]
+            }}"#,
+            bin.0.len()
+        );
+        let scene = import(&glb(&json, &bin.0), no_files).unwrap();
+        let meshes: Vec<&PolyMesh> = scene.iter().filter_map(|(_, o)| o.mesh.as_deref()).collect();
+        let (with, without) = (meshes[0], meshes[1]);
+        // the position of corner 2 and 4 is the same: one vertex
+        assert_eq!(with.vertex_count(), 4);
+        assert!(!without.has_normals(), "a primitive without NORMAL has no normals of its own");
+        let normals = with.normals().expect("the file's normals");
+        assert_eq!(normals.len(), 6);
+        assert_eq!(normals[0], Vec3::new(-s, 0.0, c));
+        assert_eq!(normals[4], Vec3::new(0.0, 0.0, 1.0));
+        // drawn with them: the shared vertex at (1, 1) is split, the one
+        // at (0, 0) is not
+        let tris = with.triangulate(Normals::Own);
+        assert_eq!(tris.positions.len(), 5);
+        assert!(tris.normals.contains(&[-s, 0.0, c]));
+        // flat and computed smooth normals do not use them
+        assert!(with.triangulate(Normals::Smooth).normals.iter().all(|n| (n[2] - 1.0).abs() < 1e-6));
+        // export writes them, and they come back
+        let again = import(&crate::gltf_export::export_glb(&scene), no_files).unwrap();
+        let back = again.iter().find_map(|(_, o)| o.mesh.as_deref().filter(|m| m.has_normals())).unwrap();
+        let tris_back = back.triangulate(Normals::Own);
+        assert_eq!(tris_back.normals.len(), tris.normals.len());
+        for n in &tris.normals {
+            assert!(tris_back.normals.iter().any(|m| (0..3).all(|k| (m[k] - n[k]).abs() < 1e-6)));
+        }
     }
 
     #[test]

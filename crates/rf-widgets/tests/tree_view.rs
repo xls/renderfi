@@ -603,3 +603,41 @@ fn opening_ten_thousand_children_moves_only_the_rows_on_screen() {
     assert!(drawn(&t, tree, b).is_some_and(|d| d.1 == 1.0), "B is back, as it was");
 }
 
+/// A tall tree with a scroll bar: the toggles are never under the bar
+/// (the bar strip is 14 px), at any width, and a click on one reaches it.
+#[test]
+fn toggles_are_not_under_the_scroll_bar() {
+    for width in [120.0, 180.0, 300.0] {
+        let mut t = Test::open(&format!(
+            r#"<box id="root" style="padding: 10"><tree-view id="tree" style="width: {width}; height: 200" row-height="20" indent="16" on-toggle="toggle"/></box>"#
+        ));
+        let tree = t.by_id("tree");
+        let mut m = TreeModel::with_toggles(vec![Toggle::visible(), Toggle::lock()]);
+        let items: Vec<ItemId> = (0..40).map(|i| m.add(None, format!("Item {i}"))).collect();
+        for &i in &items {
+            m.set_flag(i, 0, true);
+        }
+        t.app.set_tree_model(&mut t.ui, tree, m).unwrap();
+        t.update();
+        let view = t.rect_of(tree);
+        let bar_left = view.x + view.width - 14.0;
+        let mut seen = 0;
+        for &item in &items {
+            let Some(row) = t.app.tree_row(tree, item) else { continue };
+            let kids = t.ui.context().node(row).unwrap().children.clone();
+            for &k in &kids[4..] {
+                let r = t.rect_of(k);
+                assert!(r.x + r.width <= bar_left + 0.01, "width {width}: a toggle at {} reaches the bar at {bar_left}", r.x + r.width);
+                seen += 1;
+            }
+        }
+        assert!(seen >= 2, "rows with toggles are on screen");
+        // the lock of the first row: a click on it switches it
+        let row = t.app.tree_row(tree, items[0]).unwrap();
+        let lock = t.ui.context().node(row).unwrap().children[5];
+        let at = t.center_of(lock);
+        let a = click_with(&mut t, at, Modifiers::default());
+        assert_eq!(names(&a), ["toggle/toggle"], "width {width}");
+    }
+}
+

@@ -35,20 +35,9 @@ if lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root_node)) != rf.RF_SUCCESS:
     sys.exit("markup error: " + rf.last_error(lib, ctx))
 lib.rfSetRoot(ctx, root_node)
 
-# a data list: rows of fields
+# a list signal: rows with a key and fields (the markup shows them in a repeat)
 names = ["C", "Rust", "Python", "Swift", "C#"]
-keep = []
-fields = (rf.RfField * len(names))()
-rows = (rf.RfRow * len(names))()
-for i, name in enumerate(names):
-    # a str for a string field sets the pointer and the length; the struct
-    # keeps the bytes, so keep the struct while the C side reads the copy
-    field = rf.RfField(name="name", value=rf.string_value(name))
-    row = rf.RfRow(key=str(i), pFields=ctypes.pointer(fields[i]), fieldCount=1)
-    keep += [field, row]
-    fields[i], rows[i] = field, row
-lp, ln = rf.utf8("langs")
-assert lib.rfSetList(ctx, lp, ln, rows, len(names)) == rf.RF_SUCCESS
+rf.set_list(lib, ctx, "langs", [(str(i), {"name": name}) for i, name in enumerate(names)])
 
 out = os.path.join(root, "out", "hello_python.png")
 os.makedirs(os.path.join(root, "out"), exist_ok=True)

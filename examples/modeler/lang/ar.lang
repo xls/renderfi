@@ -225,6 +225,7 @@ undo.shade = التظليل
 undo.parent = ربط بأصل
 undo.rename = إعادة تسمية
 undo.visibility = الظهور
+undo.lock = القفل
 undo.open = فتح ملف
 undo.import = استيراد ملف
 undo.new = مشهد جديد

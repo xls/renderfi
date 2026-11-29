@@ -1621,7 +1621,7 @@ pub fn knob_action(ui: &mut Ui, a: &renderfi::Action, start: &mut f32) {
 
 ### Work on a background thread
 
-A worker sends data with `DataSender` and nodes with a `Transaction`. The UI thread applies them at the next update. The `wake` function wakes a sleeping event loop. Picture: `worker`.
+A worker writes signals with a `SignalSender` and makes nodes with a `Transaction`. The UI thread applies them at the next update. The `wake` function wakes a sleeping event loop. Picture: `worker`.
 
 ```rust
 // from: crates/renderfi/examples/guide_data.rs#worker
@@ -1634,11 +1634,11 @@ const JOBS: &str = r##"
 </box>"##;
 
 /// Work on another thread. Nothing here touches the `Ui` directly:
-/// `DataSender` and `Remote` queue their changes, and the next `Ui::update`
+/// `SignalSender` and `Remote` queue their changes, and the next `Ui::update`
 /// on the UI thread applies them in order. `wake` makes a sleeping event
 /// loop run that update (with rf-platform: `platform.waker()`).
 pub fn spawn_worker(ui: &Ui, log: NodeId, wake: impl Fn() + Send + 'static) -> std::thread::JoinHandle<()> {
-    let data = ui.data_sender();
+    let data = ui.signal_sender();
     let remote = ui.remote();
     std::thread::spawn(move || {
         for step in 1..=4 {

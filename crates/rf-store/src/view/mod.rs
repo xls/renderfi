@@ -4,10 +4,13 @@
 //! after [`crate::Store::apply`]: it takes the diffs and changes only the
 //! rows they name.
 //!
-//! - [`ListView`]: a renderfi data list, for `<repeat each={path}>`
+//! - [`ListView`]: a renderfi list signal, for `<repeat each={path}>`
 //!   (feature `ui`). Inserted rows are built, removed rows destroyed,
 //!   moved rows moved, and a changed field sets only the properties bound
-//!   to it.
+//!   to it. Expressions over the list (`len(tasks)`, `count(tasks,
+//!   "done")`) follow by themselves.
+//! - [`RecordView`]: the first row of a query as a record signal
+//!   (`{selected.title}`), for a detail panel.
 //! - [`GridView`] (feature `widgets`): a data grid whose source is the
 //!   live query itself. The grid reads only the rows in view; a change
 //!   outside the view costs no paint.
@@ -18,6 +21,8 @@
 
 mod list;
 pub use list::ListView;
+mod record;
+pub use record::RecordView;
 
 #[cfg(feature = "widgets")]
 mod grid;
