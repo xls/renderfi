@@ -2186,7 +2186,8 @@
       {"name": "RF_SKIN_HARBOR", "value": 1, "doc": "Inspired by macOS: round push buttons, a blue focus ring."},
       {"name": "RF_SKIN_MONO", "value": 2, "doc": "Flat: square corners, outlines, monospace."},
       {"name": "RF_SKIN_SLATE", "value": 3, "doc": "Inspired by Windows 11."},
-      {"name": "RF_SKIN_PLATFORM", "value": 4, "doc": "The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default."}
+      {"name": "RF_SKIN_PLATFORM", "value": 4, "doc": "The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default."},
+      {"name": "RF_SKIN_TOKYO", "value": 5, "doc": "The colors of the Tokyo Night theme: deep navy with soft blue, purple and cyan."}
     ]},
     {"kind": "enum", "name": "RfSkinScheme", "type": "int32_t", "doc": "The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)", "values": [
       {"name": "RF_SKIN_SCHEME_DARK", "value": 0, "doc": "The dark side (what a skin shows without a class)."},

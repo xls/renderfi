@@ -78,6 +78,7 @@
       <segment value="harbor"><text>Harbor</text></segment>
       <segment value="mono"><text>Mono</text></segment>
       <segment value="slate"><text>Slate</text></segment>
+      <segment value="tokyo"><text>Tokyo</text></segment>
       <segment value="platform" tooltip="The skin made for this system: Harbor on macOS, Slate on Windows, else Default"><text>Platform</text></segment>
     </segmented>
     <toggle id="dark" checked on-change="app.scheme">Dark</toggle>

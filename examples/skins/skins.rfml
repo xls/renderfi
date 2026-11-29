@@ -56,6 +56,7 @@
       <segment value="harbor"><text>Harbor</text></segment>
       <segment value="mono"><text>Mono</text></segment>
       <segment value="slate"><text>Slate</text></segment>
+      <segment value="tokyo"><text>Tokyo</text></segment>
     </segmented>
     <toggle id="dark" checked on-change="gallery.scheme">Dark</toggle>
   </box>

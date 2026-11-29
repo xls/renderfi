@@ -9,7 +9,7 @@
 //! top right. Ctrl+Shift+P shows the profiler, and in debug mode
 //! (`RF_MODE=debug`) Ctrl+Shift+C picks an element for the inspector.
 //! `RF_SHOW_FPS=1` adds the frame rate overlay of rf-app, `SHOWCASE_DEMO=keyframes/spinner`
-//! opens a demo at the start, `RF_SKIN` (`default`, `harbor`, `mono`, `slate`,
+//! opens a demo at the start, `RF_SKIN` (`default`, `harbor`, `mono`, `slate`, `tokyo`,
 //! `platform`) and `RF_COLOR_SCHEME` choose the look,
 //! `RF_SYSTEM_FONTS=0` keeps the installed fonts off (the emoji demo needs
 //! them), `RF_RENDERER=cpu` forces the CPU renderer and `RF_AUTOCLOSE_MS`

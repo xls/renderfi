@@ -138,7 +138,7 @@ declare namespace rf {
     type FileDialogType = "open" | "openMultiple" | "save" | "folder";
 
     /** A built-in skin: a whole look for every widget (docs/guide/skinning.md). */
-    type Skin = "default" | "harbor" | "mono" | "slate" | "platform";
+    type Skin = "default" | "harbor" | "mono" | "slate" | "platform" | "tokyo";
 
     /** The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.) */
     type SkinScheme = "dark" | "light";
