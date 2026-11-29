@@ -7244,6 +7244,9 @@ impl FrameState {
                 }
                 // a named node of a view transition: its part draws it
                 if !self.vt.hidden.is_empty() && leave & PASS == 0 && self.paint_root != Some(id) && self.vt.hidden.contains(&id) {
+                    if let Some(order) = &self.vt.order {
+                        order.borrow_mut().push(id);
+                    }
                     continue;
                 }
                 if l.is_span {
@@ -7281,6 +7284,12 @@ impl FrameState {
                 // (a node with a layer is drawn as it is; the layer fades)
                 let mut op = parent_opacity * own_opacity;
                 if op <= 0.0 {
+                    continue;
+                }
+                // a hidden node with nothing inside draws nothing, not even
+                // a clip (whatever its opacity: a moving node that sleeps
+                // out of sight keeps an old one)
+                if !pass && l.style.text.hidden && ctx.node(id).is_none_or(|n| n.children.is_empty()) {
                     continue;
                 }
                 let mut leave = if pass { PASS } else { 0 };
@@ -7428,6 +7437,11 @@ impl FrameState {
                     if !self.vt.pictures.is_empty()
                         && let Some(p) = self.vt.pictures.get(&id)
                     {
+                        // (an old picture under the new one of its pair: their opacities add up)
+                        let op = match p.pair.and_then(|n| self.layout(n)) {
+                            Some(new) => op / own_opacity.max(1e-6) * crate::view_transition::old_opacity(own_opacity, new.style.paint.opacity),
+                            None => op,
+                        };
                         crate::view_transition::draw(&mut dl, p, r, op);
                         kept.shows_outside(id);
                     }
