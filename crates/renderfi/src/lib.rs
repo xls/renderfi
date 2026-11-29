@@ -91,6 +91,7 @@ mod targets;
 mod vectors;
 pub mod virtual_list;
 mod memory;
+mod page;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
@@ -107,6 +108,7 @@ pub use script::{
 };
 pub use script_build::{SCRIPT_CACHE_FOLDER, ScriptCacheStats};
 pub use data::Row;
+pub use page::PageState;
 pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
 pub use signals::{BindingInfo, BindingKind, ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalLogState, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, SignalWrite, Watch, WatchId, WriteSource};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
@@ -297,6 +299,8 @@ pub struct Ui {
     signal_reruns: u8,
     built: builder::Built,
     viewport: (f32, f32),
+    /// The window's life as the env signals show it (`Ui::set_page_state`).
+    page: page::PageState,
     /// Fixed time set by `set_time` (tests, recording); None = real time.
     fixed_time: Option<f64>,
     started: rf_util::time::Instant,
@@ -394,6 +398,7 @@ impl Ui {
             signal_reruns: 0,
             built: builder::Built::default(),
             viewport: (0.0, 0.0),
+            page: page::PageState::default(),
             fixed_time: None,
             started: rf_util::time::Instant::now(),
             present_time: 0.0,
@@ -868,6 +873,29 @@ impl Ui {
     /// light (headless, tests).
     pub fn set_system_color_scheme(&mut self, scheme: ColorScheme) {
         self.set_look(Look { system_scheme: scheme, ..self.look });
+    }
+
+    /// The system's accent color (0xAARRGGBB; the alpha is not used), as
+    /// CSS variables on the root, in a stylesheet named `system-accent`:
+    /// `--system-accent` (the color), `--system-accent-on-dark` (a lighter
+    /// shade for dark backgrounds) and `--system-accent-on-light` (a
+    /// darker shade for light ones), as Windows shows its accent. The
+    /// platform skins of rf-widgets take their `--accent` from them.
+    /// `None` takes them away. rf-app's `AppWindow` sets it from the
+    /// platform. Each call with a new value styles the UI again.
+    pub fn set_system_accent(&mut self, accent: Option<u32>) {
+        const SHEET: &str = "system-accent";
+        match accent {
+            Some(c) => {
+                let c = c & 0x00FF_FFFF;
+                let css = format!(
+                    ":root {{ --system-accent: #{c:06x}; --system-accent-on-dark: color-mix(in oklab, #{c:06x}, #ffffff 40%); --system-accent-on-light: color-mix(in oklab, #{c:06x}, #000000 18%) }}"
+                );
+                let r = self.set_stylesheet(SHEET, &css);
+                debug_assert!(r.is_ok(), "the accent sheet parses: {r:?}");
+            }
+            None => self.remove_stylesheet(SHEET),
+        }
     }
 
     /// The app's own choice of color scheme for `@media

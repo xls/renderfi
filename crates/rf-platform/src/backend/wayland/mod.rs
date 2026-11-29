@@ -133,8 +133,8 @@ use super::linux_sys::{CLOCK_MONOTONIC, POLLERR, POLLHUP, POLLIN, POLLOUT, PollF
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::DamageRect;
 use crate::{
-    Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, GesturePhase, Material, MimeData, Modifiers, MouseButton,
-    RawHandle, Selection, Subpixel, WheelSource, WindowDesc, WindowId,
+    Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, GesturePhase, Lifecycle, Material, MimeData, Modifiers,
+    MouseButton, RawHandle, Selection, Subpixel, WheelSource, WindowDesc, WindowId,
 };
 
 /// `wl_shm` format code of ARGB8888.
@@ -676,6 +676,13 @@ struct Win {
     fullscreen: bool,
     /// Minimized by `set_visible(false)`, until the next activation.
     hidden: bool,
+    /// The compositor says the window is maximized (configure states).
+    maximized: bool,
+    /// The compositor says nobody can see the window (the `suspended`
+    /// state of xdg-shell 6: minimized, on another workspace, covered).
+    suspended: bool,
+    /// What the app was told last: `Lifecycle::Shown` (true) or `Hidden`.
+    told_shown: bool,
 }
 
 
@@ -796,6 +803,8 @@ struct Conn {
     transfers: Vec<Transfer>,
     /// Reused for every `poll`.
     poll_set: Vec<PollFd>,
+    /// Wake from sleep, low memory and the network (`linux_life`).
+    life: super::linux_life::SystemWatch,
     /// `RF_PLATFORM_LOG`: how the socket is read (see `io_log.rs`).
     io: IoLog,
     ime: TextInput,
@@ -1008,8 +1017,10 @@ impl Conn {
         fds.push(display);
         fds.push(PollFd { fd: self.wake.raw(), events: POLLIN, revents: 0 });
         fds.extend(self.transfers.iter().map(Transfer::poll_fd));
+        self.life.add_fds(&mut fds);
         poll_fds(&mut fds, wait);
         let (display, woken) = (fds[0].revents, fds[1].revents & POLLIN != 0);
+        self.life.take(&fds, &mut self.events);
         self.poll_set = fds;
         if reading {
             // SAFETY: each branch ends the prepare_read above exactly once.
@@ -1861,12 +1872,25 @@ impl Conn {
                 let has = |want: u32| states.as_chunks::<4>().0.iter().any(|c| u32::from_ne_bytes(*c) == want);
                 let w = &mut self.windows[i];
                 w.fullscreen = has(2);
+                w.maximized = has(1);
+                w.suspended = has(9);
                 if has(4) {
                     w.hidden = false;
                 }
+                self.tell_shown(i);
             }
             (ev::EV_CLOSE, _) => self.events.push(Event::CloseRequested { window: self.windows[i].id }),
             _ => {}
+        }
+    }
+
+    /// Tell the app when window `i` became visible or not.
+    fn tell_shown(&mut self, i: usize) {
+        let w = &mut self.windows[i];
+        let shown = !w.suspended && !w.hidden;
+        if std::mem::replace(&mut w.told_shown, shown) != shown {
+            let change = if shown { Lifecycle::Shown } else { Lifecycle::Hidden };
+            self.events.push(Event::Lifecycle { window: w.id, change });
         }
     }
 
@@ -2197,6 +2221,9 @@ impl Conn {
             ime_area: None,
             fullscreen: false,
             hidden: false,
+            maximized: false,
+            suspended: false,
+            told_shown: true,
         };
         if surface.is_null() || xdg_surface.is_null() || (toplevel.is_null() && parent.is_none()) {
             self.destroy_window_objects(&mut win);
@@ -2808,6 +2835,7 @@ impl WaylandBackend {
             drag_out: None,
             transfers: Vec::new(),
             poll_set: Vec::new(),
+            life: super::linux_life::SystemWatch::new(),
             io: IoLog::default(),
             ime: TextInput::default(),
             dead: false,
@@ -2919,6 +2947,10 @@ impl BackendImpl for WaylandBackend {
     fn appearance(&self) -> crate::Appearance {
         self.appearance.get()
     }
+
+    fn online(&self) -> bool {
+        self.conn.borrow().life.online()
+    }
 }
 
 /// What drives the frame clocks: the compositor's frame callbacks, or a
@@ -3011,6 +3043,7 @@ impl WindowImpl for WaylandWindow {
             conn.windows[i].hidden = true;
             conn.send(conn.windows[i].toplevel, p::xdg_toplevel::REQ_SET_MINIMIZED, &mut []);
             conn.flush();
+            conn.tell_shown(i);
         }
     }
 
@@ -3036,6 +3069,22 @@ impl WindowImpl for WaylandWindow {
     fn is_fullscreen(&self) -> bool {
         let conn = self.conn.borrow();
         conn.win_index(self.id).is_some_and(|i| conn.windows[i].fullscreen)
+    }
+
+    fn set_maximized(&mut self, maximized: bool) {
+        let conn = self.conn.borrow();
+        if let Some(i) = conn.win_index(self.id)
+            && !conn.windows[i].toplevel.is_null()
+        {
+            let req = if maximized { p::xdg_toplevel::REQ_SET_MAXIMIZED } else { p::xdg_toplevel::REQ_UNSET_MAXIMIZED };
+            conn.send(conn.windows[i].toplevel, req, &mut []);
+            conn.flush();
+        }
+    }
+
+    fn is_maximized(&self) -> bool {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).is_some_and(|i| conn.windows[i].maximized)
     }
 
     fn set_cursor(&mut self, cursor: CursorIcon) {

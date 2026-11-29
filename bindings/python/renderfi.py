@@ -167,6 +167,7 @@ RF_STRUCTURE_TYPE_TEXT_EDIT_INFO = 89
 RF_STRUCTURE_TYPE_TEXT_FORMAT = 90
 RF_STRUCTURE_TYPE_TEXT_SELECTION = 91
 RF_STRUCTURE_TYPE_BEFORE_INPUT = 92
+RF_STRUCTURE_TYPE_SAVED_STATE_INFO = 93
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1322,9 +1323,11 @@ class RfWindowCreateInfo(_Struct):
         ("parent", RfWindow),
         ("anchor", RfRect),
         ("grab", RfBool32),
+        ("stateKey", ctypes.POINTER(ctypes.c_char)),
+        ("stateKeyLength", ctypes.c_size_t),
     ]
     _stype_ = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO
-    _strings_ = ("title",)
+    _strings_ = ("title", "stateKey",)
     __setattr__ = _Struct._set_field
 
 
@@ -1345,6 +1348,8 @@ class RfWindowState(_Struct):
         ("gpu", RfBool32),
         ("transparent", RfBool32),
         ("material", RfWindowMaterial),
+        ("maximized", RfBool32),
+        ("shown", RfBool32),
     ]
     _stype_ = RF_STRUCTURE_TYPE_WINDOW_STATE
 
@@ -1360,6 +1365,17 @@ RF_APP_EVENT_REOPEN = 7
 RF_APP_EVENT_CLIPBOARD_TEXT = 8
 RF_APP_EVENT_FILES_CHOSEN = 9
 RF_APP_EVENT_REQUEST_FAILED = 10
+RF_APP_EVENT_LIFECYCLE = 11
+
+RfLifecycle = ctypes.c_int32
+RF_LIFECYCLE_SHOWN = 0
+RF_LIFECYCLE_HIDDEN = 1
+RF_LIFECYCLE_FREEZE = 2
+RF_LIFECYCLE_RESUME = 3
+RF_LIFECYCLE_LOW_MEMORY = 4
+RF_LIFECYCLE_QUIT_REQUESTED = 5
+RF_LIFECYCLE_ONLINE = 6
+RF_LIFECYCLE_OFFLINE = 7
 
 
 class RfAppEvent(_Struct):
@@ -1382,9 +1398,26 @@ class RfAppEvent(_Struct):
         ("request", ctypes.c_uint64),
         ("text", ctypes.POINTER(ctypes.c_char)),
         ("textLength", ctypes.c_size_t),
+        ("lifecycle", RfLifecycle),
     ]
     _stype_ = RF_STRUCTURE_TYPE_APP_EVENT
     _strings_ = ("text",)
+    __setattr__ = _Struct._set_field
+
+
+class RfSavedStateInfo(_Struct):
+    """Parameters for rfOpenSavedState."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("folder", ctypes.POINTER(ctypes.c_char)),
+        ("folderLength", ctypes.c_size_t),
+        ("path", ctypes.POINTER(ctypes.c_char)),
+        ("pathLength", ctypes.c_size_t),
+        ("autosaveMs", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SAVED_STATE_INFO
+    _strings_ = ("folder", "path",)
     __setattr__ = _Struct._set_field
 
 RfFileDialogType = ctypes.c_int32
@@ -3318,6 +3351,12 @@ _SIGNATURES = {
     "rfSetWindowVisible": (RfResult, [RfWindow, RfBool32]),
     "rfFocusWindow": (RfResult, [RfWindow]),
     "rfSetWindowFullscreen": (RfResult, [RfWindow, RfBool32]),
+    "rfSetWindowMaximized": (RfResult, [RfWindow, RfBool32]),
+    "rfSetPreventQuit": (RfResult, [RfApp, RfBool32]),
+    "rfOpenSavedState": (RfResult, [RfApp, ctypes.POINTER(RfSavedStateInfo)]),
+    "rfGetSavedValue": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfSetSavedValue": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfSaveState": (RfResult, [RfApp]),
     "rfSetWindowMaterial": (RfResult, [RfWindow, RfWindowMaterial]),
     "rfSetClipboardText": (RfResult, [RfWindow, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfRequestClipboardText": (RfResult, [RfWindow]),
@@ -6946,6 +6985,43 @@ class App:
         _ok(lib, None, lib.rfCreateWindow(self.handle, ctypes.byref(pCreateInfo), ctypes.byref(pWindow)), "rfCreateWindow")
         return Window(lib, pWindow)
 
+    def set_prevent_quit(self, prevent):
+        """The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user. (rfSetPreventQuit)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSetPreventQuit(self.handle, prevent), "rfSetPreventQuit")
+
+    def open_saved_state(self, pInfo):
+        """Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state. (rfOpenSavedState)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfOpenSavedState(self.handle, ctypes.byref(pInfo)), "rfOpenSavedState")
+
+    def get_saved_value(self, key):
+        """A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'. (rfGetSavedValue)"""
+        pass
+        lib = self.lib
+        key_ = utf8(key)
+        pValue = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        if _ok(lib, None, lib.rfGetSavedValue(self.handle, key_[0], key_[1], ctypes.byref(pValue), ctypes.byref(pLength)), "rfGetSavedValue") == RF_EMPTY:
+            return None
+        return ctypes.string_at(pValue, pLength.value).decode("utf-8") if pValue else ""
+
+    def set_saved_value(self, key, value):
+        """Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open. (rfSetSavedValue)"""
+        pass
+        lib = self.lib
+        key_ = utf8(key)
+        value_ = utf8(value)
+        return _ok(lib, None, lib.rfSetSavedValue(self.handle, key_[0], key_[1], value_[0], value_[1]), "rfSetSavedValue")
+
+    def save_state(self):
+        """Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why). (rfSaveState)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSaveState(self.handle), "rfSaveState")
+
     def show_file_dialog(self, pInfo):
         """Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id. (rfShowFileDialog)"""
         pass
@@ -7058,6 +7134,12 @@ class Window:
         pass
         lib = self.lib
         return _ok(lib, None, lib.rfSetWindowFullscreen(self.handle, fullscreen), "rfSetWindowFullscreen")
+
+    def set_maximized(self, maximized):
+        """Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it. (rfSetWindowMaximized)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSetWindowMaximized(self.handle, maximized), "rfSetWindowMaximized")
 
     def set_material(self, material):
         """Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes. (rfSetWindowMaterial)"""

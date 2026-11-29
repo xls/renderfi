@@ -54,7 +54,7 @@ pub fn settings_page() -> Harness {
 pub fn built_in_skins(h: &mut Harness) {
     let apply = h.ui.find("apply").unwrap();
     let radius = |ui: &Ui| ui.layout(apply).unwrap().style.paint.border_radius;
-    assert_eq!(radius(&h.ui), 6.0); // Harbor: round push buttons
+    assert_eq!(radius(&h.ui), 5.0); // Harbor: the push buttons of macOS
     h.png("skin-harbor");
 
     skin::set(&mut h.ui, Skin::Mono).unwrap();

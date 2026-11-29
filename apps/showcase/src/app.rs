@@ -81,6 +81,13 @@ impl rf_app::App for App {
         // switch shows it from the start)
         ui.set_reduced_motion(platform.appearance().reduced_motion);
         let mut show = showcase::load_named(&mut ui, &skin, scheme);
+        // the window's place and the dock layouts of the last run (not in
+        // tests: a headless platform keeps them in memory only)
+        let mut saved = if platform.backend() == pf::Backend::Headless { rf_app::SavedState::in_memory() } else { rf_app::SavedState::open("renderfi-showcase") };
+        saved.set_autosave(Some(rf_app::saved::AUTOSAVE_DELAY));
+        let mut desc = pf::WindowDesc { title: "renderfi Showcase".into(), width: 1280, height: 820, app_id: "renderfi.showcase".into(), ..Default::default() };
+        let placement = saved.restore_window("main", &mut desc, &platform.monitors());
+        show.remember(saved);
         if let Some(i) = showcase::demos::find(&std::env::var("SHOWCASE_DEMO").unwrap_or_default()) {
             show.open(&mut ui, i);
         }
@@ -88,16 +95,22 @@ impl rf_app::App for App {
         rf_app::tools::install(&mut ui);
         rf_app::tools::set_app_name(&mut ui, "showcase");
 
-        let desc = pf::WindowDesc { title: "renderfi Showcase".into(), width: 1280, height: 820, app_id: "renderfi.showcase".into(), ..Default::default() };
-        let win = AppWindow::open(platform, &desc, Stage { ui, show }, None)?;
+        let mut win = AppWindow::open(platform, &desc, Stage { ui, show }, None)?;
+        if let Some(p) = &placement {
+            rf_app::SavedState::apply_window(p, &mut win.window);
+        }
         println!("window system: {:?}, renderer: {}", platform.backend(), win.renderer.name());
         let access = rf_app::accessibility(platform, &desc.title);
         self.0 = Some(Running { win, access, auto_close: rf_app::auto_close(), started: Instant::now() });
         Ok(())
     }
 
-    fn event(&mut self, _platform: &mut pf::Platform, event: pf::Event) -> Flow {
+    fn event(&mut self, platform: &mut pf::Platform, event: pf::Event) -> Flow {
         let Running { win, .. } = self.running();
+        // the window's place and size, written on a close or a quit request
+        if let Some(saved) = win.ui.show.saved() {
+            saved.observe("main", &win.window, platform, &event);
+        }
         if let pf::Event::CloseRequested { window } = event
             && window == win.id()
         {
@@ -134,6 +147,10 @@ impl rf_app::App for App {
             return Flow::Exit;
         }
         win.ui.show.tick_clock(&mut win.ui.ui, Instant::now());
+        // a changed dock layout or window size is written a moment later
+        if let Some(saved) = win.ui.show.saved() {
+            saved.tick();
+        }
         let drew = win.draw();
         if drew {
             let Stage { ui, show } = &mut win.ui;
@@ -145,6 +162,7 @@ impl rf_app::App for App {
 
     fn timeout(&self) -> Option<Duration> {
         let Running { win, auto_close, .. } = self.0.as_ref()?;
-        [win.timeout(), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min()
+        let save = win.ui.show.saved_timeout();
+        [win.timeout(), auto_close.map(|_| Duration::from_millis(50)), save].into_iter().flatten().min()
     }
 }

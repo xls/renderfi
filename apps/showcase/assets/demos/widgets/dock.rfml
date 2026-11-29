@@ -1,5 +1,5 @@
 <box class="demo w-dock">
-  <text class="hint">Drag a tab onto another area, to an edge to split it, or between tabs. Drag the bars between areas. The box at the end of a tab strip maximizes its area.</text>
+  <text class="hint">Drag a tab onto another area, to an edge to split it, or between tabs. Drag the bars between areas. The box at the end of a tab strip maximizes its area. Drop a tab with Shift held to float it; drag the empty part of a floating strip to move it. The layout comes back the next time the showcase starts.</text>
   <dock class="layout">
     <dock-split axis="row">
       <dock-area size="170">
@@ -16,5 +16,10 @@
         </dock-area>
       </dock-split>
     </dock-split>
+    <dock-float style="left: 260; top: 150; width: 240; height: 120">
+      <dock-area>
+        <dock-panel title="Terminal"><text class="panel">$ cargo run</text></dock-panel>
+      </dock-area>
+    </dock-float>
   </dock>
 </box>

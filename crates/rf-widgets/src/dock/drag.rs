@@ -79,6 +79,10 @@ impl Dock {
         let Some(drag) = self.drag else { return Ok(()) };
         let target = self.drop_target(ui, drag.panel, a);
         self.cancel_drag(ui)?;
+        if a.mods.shift {
+            // a drop with Shift held: the panel floats there
+            return self.float_at_pointer(ui, drag.panel, a);
+        }
         match target {
             Some((area, zone)) => self.move_panel(ui, drag.panel, area, zone),
             None => Ok(()), // dropped outside of every area

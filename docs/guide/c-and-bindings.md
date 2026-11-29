@@ -116,8 +116,8 @@ The mark `group=<path>` in the spec gives the object of each function. rf-gen ch
 | `node.propertyGrid` | `node.propertyGrid` | the values of a property-grid | `setValues`, `nextEvent`, `paste` |
 | `node.nodeGraph` | `node.nodeGraph` | the view of a node-graph | `setView`, `getView`, `convertPoint` |
 | `node.controls` | `node.controls` | context menus, toasts, drawers | `openContextMenu`, `dismissToast`, `setDrawerOpen` |
-| `app` | `App` | the running app: the loop, windows, file dialogs, URLs | `createWindow`, `run`, `pollEvents`, `nextEvent`, `quit`, `showFileDialog`, `openUrl` |
-| `window` | `Window` | a native window: size, place, title, the clipboard | `getState`, `setTitle`, `setSize`, `setFullscreen`, `setClipboardText` |
+| `app` | `App` | the running app: the loop, windows, file dialogs, URLs, quitting, the saved state | `createWindow`, `run`, `pollEvents`, `nextEvent`, `quit`, `setPreventQuit`, `openSavedState`, `getSavedValue`, `setSavedValue`, `saveState` |
+| `window` | `Window` | a native window: size, place, title, the clipboard | `getState`, `setTitle`, `setSize`, `setMaximized`, `setFullscreen`, `setClipboardText` |
 | `widget`, `children`, `textLayout`, `painter`, `access`, `inspect` | `Widget`, `Children`, `TextLayout`, `Painter`, `AccessBuilder`, `InspectBuilder` | what a native widget gets in its callbacks | `widget.requestRepaint`, `painter.rect`, `children.place` |
 | `store`, `storeQuery` | `Store`, `StoreQuery` | a store of collections and its live queries | `write`, `apply`, `createQuery`, `getValue` |
 | `library` | `rf::library`, `Library`, `library::` | the library: version, parts, extensions | `getApiVersion`, `getFeatures`, `getProcAddress` |

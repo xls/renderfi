@@ -611,3 +611,84 @@ fn a_header_slot_sits_in_the_tab_strip_and_follows_its_panel() {
     let (strip_c, pick) = (strip_of(&t, "c"), t.rect_of(t.by_id("pick")));
     assert!(pick.x >= strip_c.x && pick.y >= strip_c.y && pick.y + pick.height <= strip_c.y + strip_c.height, "{pick:?} in {strip_c:?}");
 }
+
+#[test]
+fn a_panel_floats_and_docks_again() {
+    let mut t = Test::open(TWO_AREAS);
+    let b = t.by_id("b");
+    let float = t.app.float_panel(&mut t.ui, b, Rect::new(300.0, 200.0, 240.0, 160.0)).unwrap();
+    t.update();
+    assert_eq!(t.layout(), "row(200:[a] [c]) float(300,200,240,160 [b])");
+    assert_eq!(t.xywh(float), (300.0, 200.0, 240.0, 160.0));
+    assert_eq!(t.app.float_of(&t.ui, b), Some(float));
+    assert!(t.shown("b"));
+    // the empty part of the floating strip moves the group
+    t.drag2((520.0, 210.0), (420.0, 260.0));
+    assert_eq!(t.app.float_rect(&t.ui, float), Rect::new(200.0, 250.0, 240.0, 160.0));
+    // a group is kept inside the dock
+    t.app.set_float_rect(&mut t.ui, float, Rect::new(700.0, -50.0, 240.0, 160.0)).unwrap();
+    assert_eq!(t.app.float_rect(&t.ui, float), Rect::new(W - 240.0, 0.0, 240.0, 160.0));
+    // its tab docks again like any other tab; the empty group goes away
+    t.update();
+    t.drag2(t.tab("b"), (400.0, 300.0));
+    assert_eq!(t.layout(), "row(200:[a] [c,b]@1)");
+    assert!(t.app.floats(&t.ui).is_empty());
+}
+
+#[test]
+fn a_tab_dropped_with_shift_floats() {
+    let mut t = Test::open(TWO_AREAS);
+    t.hold(renderfi::Modifiers { shift: true, ..Default::default() });
+    t.drag2(t.tab("b"), (400.0, 300.0));
+    t.hold(renderfi::Modifiers::default());
+    t.update();
+    let floats = t.app.floats(&t.ui);
+    assert_eq!(floats.len(), 1);
+    assert_eq!(t.app.float_of(&t.ui, t.by_id("b")), Some(floats[0]));
+    // at the pointer, as large as the area it came from (at most 480 x 360),
+    // and moved up to stay inside the dock
+    assert_eq!(t.layout(), "row(200:[a] [c]) float(380,240,200,360 [b])");
+}
+
+#[test]
+fn floating_groups_round_trip_through_the_layout_text() {
+    let mut t = Test::open(TWO_AREAS);
+    let nodes = ["a", "b", "c", "field"].map(|id| t.by_id(id));
+    let text = "[c] float(40,60,320,240 col([a] [b])) float(400,100,200,150 [gone])";
+    t.app.restore(&mut t.ui, text).unwrap();
+    t.update();
+    // the group with no panel is not built
+    assert_eq!(t.layout(), "[c] float(40,60,320,240 col([a] [b]))");
+    assert_eq!(["a", "b", "c", "field"].map(|id| t.by_id(id)), nodes, "panels are moved, not rebuilt");
+    let float = t.app.floats(&t.ui)[0];
+    assert_eq!(t.xywh(float), (40.0, 60.0, 320.0, 240.0));
+    // 240 - 4 = 236: two tab groups of 118 inside the group
+    assert_eq!(t.xywh(t.area("b")), (40.0, 182.0, 320.0, 118.0));
+    // maximize leaves floating groups alone
+    let area = t.area("a");
+    t.app.toggle_maximize(&mut t.ui, area).unwrap();
+    assert_eq!(t.app.maximized(), None);
+    // back to the start: the floating group goes
+    t.app.restore(&mut t.ui, "row(200:[a,b] [c])").unwrap();
+    t.update();
+    assert_eq!(t.layout(), "row(200:[a,b] [c])");
+    assert!(t.app.floats(&t.ui).is_empty());
+    for bad in ["[c] float(", "[c] float(1,2,3 [a])", "[c] float(1,2,3,4 [a]", "[c] floats(1,2,3,4 [a])", "[c] float(1,2,3,4)"] {
+        assert!(t.app.restore(&mut t.ui, bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn floating_groups_in_markup_are_adopted() {
+    let mut t = Test::open(
+        r#"<dock id="dock">
+             <dock-area><dock-panel id="a" title="A"/></dock-area>
+             <dock-float style="left: 10; top: 20; width: 200; height: 100">
+               <dock-area><dock-panel id="f" title="F"/></dock-area>
+             </dock-float>
+           </dock>"#,
+    );
+    t.update();
+    assert_eq!(t.layout(), "[a] float(10,20,200,100 [f])");
+    assert!(t.shown("f"));
+}

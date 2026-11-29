@@ -102,6 +102,11 @@ fn check_groups(spec: &Spec) -> Result<(), String> {
                 if g.handle.is_some() {
                     return Err(format!(" group {}: only a root group (a path without a dot) says handle=", g.path));
                 }
+                // the bindings make parts of the context and of nodes only
+                let root = spec.group(g.path.split('.').next().unwrap_or_default()).and_then(|r| r.handle.as_deref());
+                if !matches!(root, Some("RfContext" | "RfNode")) {
+                    return Err(format!(" group {}: only the groups of the context and of nodes have parts; put its functions in its root group", g.path));
+                }
             }
             None => {
                 if let Some(h) = &g.handle
@@ -448,6 +453,7 @@ mod tests {
         refused(&f("fn rfX -> RfResult thread=owner group=ui.nope \"\"\n", ctx), "group=ui.nope is not defined");
         refused(&f("group a.b \"\"\nfn rfX -> RfResult thread=owner group=ui \"\"\n", ctx), "its parent group a is not defined");
         refused(&f("fn rfX -> RfResult thread=owner group=node \"\"\n", ctx), "takes the context and then the node first");
+        refused(&f("group trace \"\"\ngroup trace.zones \"\"\nfn rfX -> RfResult thread=owner group=ui \"\"\n", ctx), "only the groups of the context and of nodes have parts");
         check(&f("fn rfDestroyNode -> RfResult thread=owner group=node \"\"\n", node)).unwrap();
         refused(&f("fn rfX -> RfResult thread=owner group=node also=node \"\"\n", node), "must name a group of the context");
         check(&f("fn rfQuerySelector -> RfResult thread=owner group=node also=ui \"\"\n", node)).unwrap();

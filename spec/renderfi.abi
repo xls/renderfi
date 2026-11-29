@@ -127,6 +127,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_TEXT_FORMAT 90
   RF_STRUCTURE_TYPE_TEXT_SELECTION 91
   RF_STRUCTURE_TYPE_BEFORE_INPUT 92
+  RF_STRUCTURE_TYPE_SAVED_STATE_INFO 93
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -1104,7 +1105,7 @@ enum RfWindowMaterial
   RF_WINDOW_MATERIAL_MICA 2
   RF_WINDOW_MATERIAL_ACRYLIC 3
   RF_WINDOW_MATERIAL_VIBRANCY 4
-struct RfWindowCreateInfo size=112 align=8
+struct RfWindowCreateInfo size=128 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   context offset=16 size=8
@@ -1123,7 +1124,9 @@ struct RfWindowCreateInfo size=112 align=8
   parent offset=80 size=8
   anchor offset=88 size=16
   grab offset=104 size=4
-struct RfWindowState size=64 align=8
+  stateKey offset=112 size=8
+  stateKeyLength offset=120 size=8
+struct RfWindowState size=72 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   width offset=16 size=4
@@ -1138,6 +1141,8 @@ struct RfWindowState size=64 align=8
   gpu offset=52 size=4
   transparent offset=56 size=4
   material offset=60 size=4
+  maximized offset=64 size=4
+  shown offset=68 size=4
 enum RfAppEventType
   RF_APP_EVENT_CLOSE_REQUESTED 0
   RF_APP_EVENT_RESIZED 1
@@ -1150,7 +1155,17 @@ enum RfAppEventType
   RF_APP_EVENT_CLIPBOARD_TEXT 8
   RF_APP_EVENT_FILES_CHOSEN 9
   RF_APP_EVENT_REQUEST_FAILED 10
-struct RfAppEvent size=96 align=8
+  RF_APP_EVENT_LIFECYCLE 11
+enum RfLifecycle
+  RF_LIFECYCLE_SHOWN 0
+  RF_LIFECYCLE_HIDDEN 1
+  RF_LIFECYCLE_FREEZE 2
+  RF_LIFECYCLE_RESUME 3
+  RF_LIFECYCLE_LOW_MEMORY 4
+  RF_LIFECYCLE_QUIT_REQUESTED 5
+  RF_LIFECYCLE_ONLINE 6
+  RF_LIFECYCLE_OFFLINE 7
+struct RfAppEvent size=104 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   type offset=16 size=4
@@ -1168,6 +1183,15 @@ struct RfAppEvent size=96 align=8
   request offset=72 size=8
   text offset=80 size=8
   textLength offset=88 size=8
+  lifecycle offset=96 size=4
+struct RfSavedStateInfo size=56 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  folder offset=16 size=8
+  folderLength offset=24 size=8
+  path offset=32 size=8
+  pathLength offset=40 size=8
+  autosaveMs offset=48 size=4
 enum RfFileDialogType
   RF_FILE_DIALOG_OPEN 0
   RF_FILE_DIALOG_OPEN_MULTIPLE 1
@@ -1336,6 +1360,12 @@ fn rfSetWindowPosition(RfWindow, int32_t, int32_t) -> RfResult
 fn rfSetWindowVisible(RfWindow, RfBool32) -> RfResult
 fn rfFocusWindow(RfWindow) -> RfResult
 fn rfSetWindowFullscreen(RfWindow, RfBool32) -> RfResult
+fn rfSetWindowMaximized(RfWindow, RfBool32) -> RfResult
+fn rfSetPreventQuit(RfApp, RfBool32) -> RfResult
+fn rfOpenSavedState(RfApp, const RfSavedStateInfo*) -> RfResult
+fn rfGetSavedValue(RfApp, const char*, size_t, const char**, size_t*) -> RfResult
+fn rfSetSavedValue(RfApp, const char*, size_t, const char*, size_t) -> RfResult
+fn rfSaveState(RfApp) -> RfResult
 fn rfSetWindowMaterial(RfWindow, RfWindowMaterial) -> RfResult
 fn rfSetClipboardText(RfWindow, const char*, size_t) -> RfResult
 fn rfRequestClipboardText(RfWindow) -> RfResult

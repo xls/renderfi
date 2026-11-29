@@ -43,6 +43,9 @@ pub const LEAVE_NOTIFY: c_int = 8;
 pub const FOCUS_IN: c_int = 9;
 pub const FOCUS_OUT: c_int = 10;
 pub const EXPOSE: c_int = 12;
+pub const VISIBILITY_NOTIFY: c_int = 15;
+pub const UNMAP_NOTIFY: c_int = 18;
+pub const MAP_NOTIFY: c_int = 19;
 pub const CONFIGURE_NOTIFY: c_int = 22;
 pub const PROPERTY_NOTIFY: c_int = 28;
 pub const SELECTION_CLEAR: c_int = 29;
@@ -62,6 +65,9 @@ pub const ENTER_WINDOW_MASK: c_long = 1 << 4;
 pub const LEAVE_WINDOW_MASK: c_long = 1 << 5;
 pub const POINTER_MOTION_MASK: c_long = 1 << 6;
 pub const EXPOSURE_MASK: c_long = 1 << 15;
+pub const VISIBILITY_CHANGE_MASK: c_long = 1 << 16;
+/// `VisibilityFullyObscured` of a `VisibilityNotify`.
+pub const VISIBILITY_FULLY_OBSCURED: c_int = 2;
 pub const STRUCTURE_NOTIFY_MASK: c_long = 1 << 17;
 pub const FOCUS_CHANGE_MASK: c_long = 1 << 21;
 pub const PROPERTY_CHANGE_MASK: c_long = 1 << 22;
@@ -344,7 +350,19 @@ pub union XEvent {
     pub selection_clear: XSelectionClearEvent,
     pub selection_request: XSelectionRequestEvent,
     pub selection: XSelectionEvent,
+    pub visibility: XVisibilityEvent,
     pub pad: [c_long; 24],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct XVisibilityEvent {
+    pub type_: c_int,
+    pub serial: c_ulong,
+    pub send_event: c_int,
+    pub display: *mut Display,
+    pub window: XID,
+    pub state: c_int,
 }
 
 #[repr(C)]

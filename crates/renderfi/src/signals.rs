@@ -325,6 +325,9 @@ pub const ENV_SIGNALS: &[(&str, &str)] = &[
     ("env.language", "the code of the language table the UI shows, like \"de\"; \"\" for none"),
     ("env.width", "the width of the UI in pixels"),
     ("env.height", "the height of the UI in pixels"),
+    ("env.visible", "true while the window can be seen (document.visibilityState == \"visible\"; Ui::set_page_state)"),
+    ("env.focused", "true while the window has the keyboard focus (document.hasFocus())"),
+    ("env.online", "true while the network can be reached (navigator.onLine)"),
 ];
 
 impl Signals {
@@ -1608,6 +1611,9 @@ impl Ui {
             ("env.language", Value::from(self.language().unwrap_or(""))),
             ("env.width", Value::Float(width as f64)),
             ("env.height", Value::Float(height as f64)),
+            ("env.visible", Value::Bool(self.page.visible)),
+            ("env.focused", Value::Bool(self.page.focused)),
+            ("env.online", Value::Bool(self.page.online)),
         ];
         let before = self.signals.logging.then(|| std::mem::replace(&mut self.signals.source, tools::WriteSource::Renderfi));
         for (path, v) in values {

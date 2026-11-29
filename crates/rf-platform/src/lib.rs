@@ -73,6 +73,18 @@
 //!   second. (On every platform rf-app's frame clock caps the frames of
 //!   animations with it.)
 //!
+//! # The app's life
+//!
+//! [`Event::Lifecycle`] says when a window is shown or hidden (minimized,
+//! covered, another virtual desktop) and when the app as a whole is
+//! frozen by a system sleep, resumed, asked to quit, goes on or off line
+//! or is low on memory ([`Lifecycle`]; app-wide changes come with
+//! [`WindowId::APP`]). [`Platform::set_prevent_quit`] refuses the
+//! system's quit while the app has unsaved work, where the system allows
+//! it. [`Platform::monitors`] lists the screens, to check a saved window
+//! place. Each backend says what its system tells: see
+//! `docs/guide/app-lifecycle.md` and the platform notes.
+//!
 //! # Pointer lock
 //!
 //! [`Window::set_pointer_lock`] hides the cursor, holds it in place and
@@ -103,7 +115,7 @@ pub use data::{DataItem, DragAction, DragIcon, MimeData, Selection, mime, same_m
 /// never lets a program wait, see `backend/web/mod.rs`) and the console.
 #[cfg(target_arch = "wasm32")]
 pub mod web {
-    pub use crate::backend::web::{log, set_driver, set_timeout};
+    pub use crate::backend::web::{log, set_driver, set_timeout, storage_get, storage_set};
 }
 
 use backend::clipboard::Want;
@@ -111,6 +123,87 @@ use backend::{BackendImpl, WakeImpl, WindowImpl};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WindowId(pub u64);
+
+impl WindowId {
+    /// The window of events for the app as a whole
+    /// ([`Event::Lifecycle`] with an app-wide [`Lifecycle`]). No real
+    /// window has this id, so code that hands events to the window they
+    /// name passes them by.
+    pub const APP: WindowId = WindowId(0);
+}
+
+/// What happens to the app or to one of its windows: the web's Page
+/// Visibility and Page Lifecycle APIs for a native app. Comes as
+/// [`Event::Lifecycle`]. See `docs/guide/app-lifecycle.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lifecycle {
+    /// The window can be seen again (`visibilitychange` to `visible`).
+    Shown,
+    /// The window cannot be seen: it is minimized, fully covered by other
+    /// windows (where the window system tells), on another virtual
+    /// desktop, or the tab of the page is in the background
+    /// (`visibilitychange` to `hidden`). Draw nothing until `Shown`.
+    Hidden,
+    /// The app as a whole: the system goes to sleep, or the browser
+    /// freezes the page (`freeze`). Timers stop. Save what must not get
+    /// lost.
+    Freeze,
+    /// The app as a whole: the system woke up, or the browser thaws the
+    /// page (`resume`). Times jumped: check timers and connections.
+    Resume,
+    /// The app as a whole: the system is low on memory. Drop caches.
+    LowMemory,
+    /// The app as a whole: the system or the user asks the app to quit
+    /// (log out, shut down, Cmd+Q, the tab or the browser closes:
+    /// `beforeunload` and `pagehide`). Save now. When
+    /// [`Platform::set_prevent_quit`] is on, the platform refuses the quit
+    /// where the system allows it; the app then asks the user and quits
+    /// by itself.
+    QuitRequested,
+    /// The app as a whole: the network can be reached again (`online`).
+    Online,
+    /// The app as a whole: the network cannot be reached (`offline`).
+    Offline,
+}
+
+impl Lifecycle {
+    /// True for the changes of one window (`Shown`, `Hidden`); the others
+    /// are for the whole app and come with [`WindowId::APP`].
+    pub fn is_window(self) -> bool {
+        matches!(self, Lifecycle::Shown | Lifecycle::Hidden)
+    }
+}
+
+/// A screen of the system, for placing windows: see
+/// [`Platform::monitors`]. The units are those of [`Window::position`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Monitor {
+    /// The system's name of the screen ("DP-1", `\\.\DISPLAY1`, "Built-in
+    /// Retina Display"): stays the same while the screen is plugged in.
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    /// The size in logical pixels (the units of [`WindowDesc::width`]).
+    pub logical_size: (u32, u32),
+    /// Device pixels per logical pixel.
+    pub scale: f32,
+    /// The main screen (where new windows open).
+    pub primary: bool,
+}
+
+impl Monitor {
+    /// True when this screen shows at least a corner of `min` units of the
+    /// rectangle (`x`, `y`, `width`, `height`) in both directions: enough
+    /// to grab a window there.
+    pub fn shows(&self, x: i32, y: i32, width: u32, height: u32, min: u32) -> bool {
+        let (x0, y0) = (x.max(self.x) as i64, y.max(self.y) as i64);
+        let x1 = (x as i64 + width as i64).min(self.x as i64 + self.width as i64);
+        let y1 = (y as i64 + height as i64).min(self.y as i64 + self.height as i64);
+        x1 - x0 >= (min.min(width)) as i64 && y1 - y0 >= (min.min(height)) as i64
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct WindowDesc {
@@ -466,6 +559,11 @@ pub enum Event {
     /// [`Window::frame_count`] had right after the frame was shown. For
     /// measuring; window systems that do not tell send nothing.
     Presented { window: WindowId, time: rf_util::time::Instant, frame: u64 },
+    /// The window was shown or hidden, or the app as a whole was frozen,
+    /// resumed, asked to quit, went on or off line, or is low on memory.
+    /// `window` is [`WindowId::APP`] for the app-wide changes (see
+    /// [`Lifecycle::is_window`]).
+    Lifecycle { window: WindowId, change: Lifecycle },
 }
 
 /// What drives a window's frame events.
@@ -541,7 +639,8 @@ impl Event {
             | Event::PointerDelta { window, .. }
             | Event::PointerLockChanged { window, .. }
             | Event::Frame { window, .. }
-            | Event::Presented { window, .. } => *window,
+            | Event::Presented { window, .. }
+            | Event::Lifecycle { window, .. } => *window,
         }
     }
 }
@@ -671,6 +770,14 @@ impl fmt::Debug for Waker {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("Waker")
     }
+}
+
+/// [`Platform::set_prevent_quit`]: read by the backends inside the
+/// system's quit request (one value per process, as there is one app).
+static PREVENT_QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn quit_prevented() -> bool {
+    PREVENT_QUIT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// True when `RF_PLATFORM_LOG` is set: crates on top of the platform
@@ -846,6 +953,55 @@ impl Platform {
     pub fn advance_clock(&mut self, by: std::time::Duration) {
         self.imp().advance_clock(by);
     }
+    /// The screens of the system, to check that a saved window place is
+    /// still on one (a screen can be unplugged). The units are those of
+    /// [`Window::position`]. Empty where the system does not tell or a
+    /// client cannot place windows (Wayland, the web).
+    pub fn monitors(&self) -> Vec<Monitor> {
+        self.imp().monitors()
+    }
+    /// Headless only: the pretend system has these screens from now on
+    /// ([`Platform::monitors`]). At first it has one of 1920x1080 at
+    /// (0, 0), named `headless`.
+    /// Real backends ignore the call.
+    pub fn inject_monitors(&mut self, monitors: Vec<Monitor>) {
+        self.imp().inject_monitors(monitors);
+    }
+    /// True when the network can be reached, as far as the system tells
+    /// cheaply (Linux: a default route; macOS and Windows: not known, so
+    /// true; the web: `navigator.onLine`). A change comes as
+    /// [`Lifecycle::Online`] or [`Lifecycle::Offline`].
+    pub fn online(&self) -> bool {
+        self.imp().online()
+    }
+    /// The app has work that is not saved: when the system asks the app
+    /// to quit ([`Lifecycle::QuitRequested`]), refuse where the system
+    /// allows it (Windows: log off and shut down wait and show the reason;
+    /// macOS: Cmd+Q and log out are cancelled; the web: the browser asks
+    /// the user before the page goes, `beforeunload`). The app gets the
+    /// event either way, asks the user or saves, and then quits by itself.
+    /// Off at first. Linux has no such request without the session bus.
+    pub fn set_prevent_quit(&self, prevent: bool) {
+        PREVENT_QUIT.store(prevent, std::sync::atomic::Ordering::Relaxed);
+        self.imp().set_prevent_quit(prevent);
+    }
+    /// What [`Platform::set_prevent_quit`] set last.
+    pub fn prevent_quit(&self) -> bool {
+        quit_prevented()
+    }
+    /// Headless only: the system asks the app to quit (a log out). Queues
+    /// [`Lifecycle::QuitRequested`] and returns what the system would do:
+    /// true when it quits, false when the app refused
+    /// ([`Platform::set_prevent_quit`]). Real backends return true and
+    /// queue nothing.
+    pub fn inject_system_quit(&mut self) -> bool {
+        let refuse = self.prevent_quit();
+        if self.backend() != Backend::Headless {
+            return true;
+        }
+        self.inject(Event::Lifecycle { window: WindowId::APP, change: Lifecycle::QuitRequested });
+        !refuse
+    }
     /// A handle that other threads can use to wake `wait_events`.
     pub fn waker(&self) -> Waker {
         Waker { imp: self.imp().waker() }
@@ -990,6 +1146,17 @@ impl Window {
     /// user, when the window system tells).
     pub fn is_fullscreen(&self) -> bool {
         self.imp.is_fullscreen()
+    }
+    /// Make the window as large as the screen allows, with its frame, or
+    /// go back to its normal size. A `Resized` event follows. The web
+    /// ignores it.
+    pub fn set_maximized(&mut self, maximized: bool) {
+        self.imp.set_maximized(maximized);
+    }
+    /// True while the window is maximized (asked for or done by the user,
+    /// when the window system tells).
+    pub fn is_maximized(&self) -> bool {
+        self.imp.is_maximized()
     }
     /// Where the window's top left corner is on the screen, in device
     /// pixels: X11 only (a round trip to the server). Wayland does not
