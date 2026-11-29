@@ -607,6 +607,8 @@ impl Agent {
         }
         match *input {
             Input::PointerMove { x, y } => {
+                // (the app does not see the move; its wheel scrolls what is under the pointer now)
+                ui.note_pointer(Some((x, y)));
                 // the deepest node or part under the pointer
                 self.held.clear();
                 let (node, part) = self.pick_at(ui, x, y);

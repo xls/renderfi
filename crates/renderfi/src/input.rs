@@ -805,6 +805,14 @@ impl Ui {
         self.input.pointer
     }
 
+    /// Tell the UI where the pointer is without a move event: no handler,
+    /// hover state or gesture sees it. For a tool that takes the app's
+    /// pointer moves (the layout editor, a pick) while the wheel stays the
+    /// app's: the wheel then scrolls what is under the pointer now.
+    pub fn note_pointer(&mut self, at: Option<(f32, f32)>) {
+        self.input.pointer = at;
+    }
+
     /// Give `node` the keyboard focus (None clears it). An input starts
     /// editing with its whole text selected, a textarea with the caret at
     /// its start.
