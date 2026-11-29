@@ -1,6 +1,6 @@
 # renderfi developer guide
 
-renderfi is a UI library for Rust, with a stable C API. It draws fast UI on the GPU (Vulkan) or on the CPU, and it can be used instead of Electron to build desktop apps: panels, forms, lists, menus, docking, rich text, vector graphics and 3D views.
+renderfi is a UI library for Rust, with a stable C API. It draws fast UI on the GPU (Vulkan, Direct3D 12, Metal, WebGPU) or on the CPU. It runs on Linux, Windows, macOS and the web, and it can be used instead of Electron to build desktop apps: panels, forms, lists, menus, docking, rich text, vector graphics and 3D views.
 
 You write the UI as **markup and CSS** (an HTML and CSS subset). Your app logic stays in your own language. The UI has no scripts and never calls your code: **input goes in, named actions come out**.
 
@@ -28,8 +28,8 @@ sh scripts/bootstrap.sh                # fatmap, the CPU renderer (Windows cmd: 
 renderfi = { path = "path/to/renderfi/crates/renderfi" }
 rf-widgets = { path = "path/to/renderfi/crates/rf-widgets" }   # forms, menus, docking (optional)
 rf-platform = { path = "path/to/renderfi/crates/rf-platform" } # a window (optional)
-rf-vulkan = { path = "path/to/renderfi/crates/rf-vulkan" }     # the GPU renderer (optional)
-rf-app = { path = "path/to/renderfi/crates/rf-app" }           # window glue: Vulkan or CPU renderer, key and button mapping (optional)
+rf-vulkan = { path = "path/to/renderfi/crates/rf-vulkan" }     # the GPU renderer on Linux (optional; rf-app brings the one of each system)
+rf-app = { path = "path/to/renderfi/crates/rf-app" }           # window glue: the GPU renderer of the system or the CPU one, key and button mapping (optional)
 rf-app-kit = { path = "path/to/renderfi/crates/rf-app-kit" }   # undo and redo, form validation (optional)
 ```
 
@@ -74,7 +74,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello`. It writes `out/
 
 ### 2. A window
 
-The app loop is yours. The window is `rf-platform`. This one uses the CPU renderer. [The app loop](app-loop.md) adds Vulkan, widgets, the clipboard and input methods.
+The app loop is yours. The window is `rf-platform`. This one uses the CPU renderer. [The app loop](app-loop.md) adds the GPU renderers, widgets, the clipboard and input methods.
 
 ```rust
 // from: crates/renderfi/examples/guide_hello.rs#window
@@ -200,7 +200,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [charts-and-markdown.md](charts-and-markdown.md) | `rf-charts` (line, area, bar, scatter, pie and sparkline charts, a million points) and `rf-markdown` (a Markdown viewer) |
 | [math.md](math.md) | `rf-math`: formulas from MathML or TeX, in a line of text or on their own, laid out with the font's MATH table |
 | [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion, scroll bars (drag, page, jump, hover) and their look |
-| [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, pointer lock, IME, threads |
+| [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, the GPU renderers and the CPU one, clipboard, pointer lock, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [skinning.md](skinning.md) | skins: a whole look for every widget as one CSS file (macOS-inspired, Windows-11-inspired, flat), parts, icons, metrics, how to write a skin |
 | [app-kit.md](app-kit.md) | `rf-app-kit`: undo and redo, form validation; numbers and dates in the user's language |
@@ -230,7 +230,7 @@ More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and
 2. **Update before input.** `ui.update(w, h)` makes the layout that input hits. Set images and register SVGs before the first update.
 3. **One root.** Markup has exactly one root element. Wrap in a `<box>`.
 4. **Use `widgets.input`** when you use widgets, and route actions to `dock.handle` first.
-5. **CSS is a subset.** No `border` shorthand, no `em`, no `flex: 1` (silently ignored), no `matrix` or `skew` in `transform`. Read [what is not supported](css.md#what-is-not-supported).
+5. **CSS is modern CSS without the legacy parts.** No `float`, no table layout, no `border-image`, no `::first-letter`. Read [what is not supported](css.md#what-is-not-supported).
 6. **`var()` only in stylesheets**, not in `style="..."`.
 7. **Row keys are path-safe**: letters, digits, `_`, `-`.
 8. **Keep the truth in the app.** The UI shows state; actions tell the app what the user did. Setting a property from code never sends an action.
@@ -250,9 +250,11 @@ scripts/check_guide.sh                              # build and run the C, C++ a
 
 ## Coming soon
 
-Other work is in progress. These are **not** in this guide because they do not exist yet:
+These are **not** in this guide because they do not exist yet (`docs/ROADMAP.md` has the full list):
 
-- Native widgets (platform controls behind the same node API).
-- Colour emoji.
-- A timeline crate (tracks, keyframes, curves).
-- Later: D3D12 and Metal renderers, accessibility bridges for Windows and macOS (Linux has one: see [screen readers](app-loop.md#screen-readers)), Windows/macOS/iOS/Android platform layers, a script host, and `em`/`rem`/`vw`/`vh` units.
+- iOS and Android platform layers.
+- Video playback and PDF viewing.
+- A rich text editor (styled spans, lists, links).
+- Tray icons, printing, spell checking.
+- More script languages (the first one, AngelScript, is in [scripting.md](scripting.md)).
+- Animation control from code and events when an animation ends.
