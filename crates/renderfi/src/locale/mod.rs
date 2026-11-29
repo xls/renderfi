@@ -82,8 +82,11 @@ pub struct Locale<'a> {
     pub first_day: Weekday,
     months: &'a str,
     months_short: &'a str,
+    months_alone: &'a str,
+    months_alone_short: &'a str,
     days: &'a str,
     days_short: &'a str,
+    days_min: &'a str,
     am: &'a str,
     pm: &'a str,
 }
@@ -109,8 +112,11 @@ impl<'a> Locale<'a> {
         first_day: Weekday::Mon,
         months: "January, February, March, April, May, June, July, August, September, October, November, December",
         months_short: "Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec",
+        months_alone: "January, February, March, April, May, June, July, August, September, October, November, December",
+        months_alone_short: "Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec",
         days: "Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday",
         days_short: "Mon, Tue, Wed, Thu, Fri, Sat, Sun",
+        days_min: "Mon, Tue, Wed, Thu, Fri, Sat, Sun",
         am: "AM",
         pm: "PM",
     };
@@ -140,16 +146,36 @@ impl<'a> Locale<'a> {
             first_day: Weekday::from_number(num("locale.first-day", 1) as u32),
             months: get("locale.months", e.months),
             months_short: get("locale.months-short", e.months_short),
+            // (a table that has only the names inside a date uses them alone too)
+            months_alone: get("locale.months-standalone", get("locale.months", e.months_alone)),
+            months_alone_short: get("locale.months-standalone-short", get("locale.months-short", e.months_alone_short)),
             days: get("locale.days", e.days),
             days_short: get("locale.days-short", e.days_short),
+            days_min: get("locale.days-min", get("locale.days-short", e.days_min)),
             am: get("locale.am", e.am),
             pm: get("locale.pm", e.pm),
         }
     }
 
-    /// The name of a month (1 to 12), from `locale.months` or `locale.months-short`.
+    /// The name of a month (1 to 12) inside a date, from `locale.months`
+    /// or `locale.months-short`.
     pub fn month_name(&self, month: u32, short: bool) -> &'a str {
         nth(if short { self.months_short } else { self.months }, month.max(1) as usize - 1)
+    }
+
+    /// The name of a month that stands alone (a calendar's title), from
+    /// `locale.months-standalone` or `locale.months-standalone-short`.
+    /// Most languages write it like [`Locale::month_name`]; Russian or
+    /// Polish do not (`ноябрь`, but `5 ноября`).
+    pub fn month_name_alone(&self, month: u32, short: bool) -> &'a str {
+        nth(if short { self.months_alone_short } else { self.months_alone }, month.max(1) as usize - 1)
+    }
+
+    /// The shortest name of a week day that still tells the days apart
+    /// (the head of a calendar's column: `Mo`, Arabic `إثنين`), from
+    /// `locale.days-min`, else `locale.days-short`.
+    pub fn day_name_min(&self, day: Weekday) -> &'a str {
+        nth(self.days_min, day.number() as usize - 1)
     }
 
     /// The name of a week day, from `locale.days` or `locale.days-short`
@@ -247,8 +273,10 @@ impl<'a> Locale<'a> {
     /// |---|---|
     /// | `yyyy`, `yy` | year (`2026`, `26`) |
     /// | `M`, `MM`, `MMM`, `MMMM` | month (`3`, `03`, `Mar`, `March`) |
+    /// | `LLL`, `LLLL` | the month's name when it stands alone (a calendar's title) |
     /// | `d`, `dd` | day of the month |
     /// | `EEE`, `EEEE` | day of the week (`Thu`, `Thursday`) |
+    /// | `EEEEEE` | the shortest name of the day (`Th`, a calendar's column) |
     /// | `H`, `HH` | hour, 0 to 23 |
     /// | `h`, `hh` | hour, 1 to 12 |
     /// | `m`, `mm`, `s`, `ss` | minute, second |
@@ -275,7 +303,7 @@ impl<'a> Locale<'a> {
                 }
                 continue;
             }
-            if !matches!(c, 'y' | 'M' | 'd' | 'E' | 'H' | 'h' | 'm' | 's' | 'a') {
+            if !matches!(c, 'y' | 'M' | 'L' | 'd' | 'E' | 'H' | 'h' | 'm' | 's' | 'a') {
                 out.push(c);
                 continue;
             }
@@ -295,7 +323,10 @@ impl<'a> Locale<'a> {
                 'M' if n >= 4 => out.push_str(self.month_name(d.month, false)),
                 'M' if n == 3 => out.push_str(self.month_name(d.month, true)),
                 'M' => num(&mut out, i64::from(d.month), n),
+                'L' if n >= 3 => out.push_str(self.month_name_alone(d.month, n == 3)),
+                'L' => num(&mut out, i64::from(d.month), n),
                 'd' => num(&mut out, i64::from(d.day), n.min(2)),
+                'E' if n >= 6 => out.push_str(self.day_name_min(d.weekday())),
                 'E' if n >= 4 => out.push_str(self.day_name(d.weekday(), false)),
                 'E' => out.push_str(self.day_name(d.weekday(), true)),
                 'H' => num(&mut out, i64::from(t.hour), n.min(2)),

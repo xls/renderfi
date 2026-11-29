@@ -13,8 +13,9 @@
 //! Keys in the calendar: arrows move a day or a week, Page Up / Page Down
 //! a month (with Shift a year), Home / End to the start or end of the
 //! week, Enter or Space choose, Escape closes. Month and day names come
-//! from the language keys `locale.months` and `locale.days-short`, the
-//! same as `{d:date}` placeholders use (see [`crate::LANG_EN`]).
+//! from the language keys `locale.months-standalone` and `locale.days-min`
+//! (rf-intl's CLDR names of the language), the same as `{d:date}`
+//! placeholders use (see [`crate::LANGUAGES`]).
 //!
 //! Parts: `date-input` and `date-button`. The popup has the class
 //! `calendar-popup`, with `.calendar-header` (`calendar-nav` buttons and a
@@ -46,7 +47,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     add_type(ctx, "date-input", "input", "The text field of a date-picker. Made by the widget.",
         &[("on-submit", action::DATE_INPUT), ("on-change", action::DATE_INPUT), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
     add_type(ctx, "date-button", "svg", "The button of a date-picker that opens the calendar. Made by the widget.",
-        &[("on-click", action::DATE_BUTTON), ("focusable", "false"), ("cursor", "pointer"), ("role", "button"), ("label", "Calendar")], vec![])?;
+        &[("on-click", action::DATE_BUTTON), ("focusable", "false"), ("cursor", "pointer"), ("role", "button"), ("label", "Calendar"), ("label-key", "rf.calendar")], vec![])?;
     let cell = [("on-click", action::CALENDAR), ("focusable", "false"), ("cursor", "pointer"), ("text-align", "center")];
     add_type(ctx, "calendar-day", "text", "A day in the calendar of a date-picker. Made by the widget.", &cell, vec![])?;
     add_type(ctx, "calendar-nav", "svg", "The previous / next month buttons of the calendar. Made by the widget.",
@@ -152,7 +153,7 @@ impl Calendar {
                 ui.set(w, atoms::TEXT, thu.iso_week().1.to_string())?;
             }
         }
-        lang::set_date_text(ui, self.title_month, "MMMM", self.month)?;
+        lang::set_date_text(ui, self.title_month, "LLLL", self.month)?;
         ui.set(self.title_year, atoms::TEXT, self.month.year.to_string())?;
         let first = self.month;
         let last = self.month.add_months(1).add_days(-1);
@@ -173,6 +174,7 @@ impl Widgets {
         let anchor = Anchor::Below(screen_rect(ui, picker).ok_or(Error::InvalidHandle { node: picker })?);
         let popup = self.new_popup(ui, picker, "calendar-popup", "dialog", anchor)?;
         ui.set(popup, atoms::LABEL, "Calendar")?;
+        ui.set(popup, atoms::LABEL_KEY, "rf.calendar")?;
         let header = ui.add(Some(popup), "box", "flex-direction: row; align-items: center")?;
         ui.set(header, atoms::CLASS, "calendar-header")?;
         let prev = ui.add(Some(header), "calendar-nav", "")?;
@@ -199,7 +201,7 @@ impl Widgets {
         for i in 0..7 {
             let h = ui.add(Some(grid), "text", "")?;
             ui.set(h, atoms::CLASS, "calendar-weekday")?;
-            lang::set_date_text(ui, h, "EEE", monday.add_days(i64::from(week_start.number()) - 1 + i))?;
+            lang::set_date_text(ui, h, "EEEEEE", monday.add_days(i64::from(week_start.number()) - 1 + i))?;
         }
         let (mut days, mut weeks) = (Vec::with_capacity(42), Vec::new());
         for i in 0..42 {

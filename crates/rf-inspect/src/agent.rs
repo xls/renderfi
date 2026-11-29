@@ -68,8 +68,18 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Renderfi.setProperty", "nodeId, name, value, thisNode?", "Set a property through reflection (null resets it). A text property with a language key changes the key's text, like DOM.setAttributeValue."),
     ("Renderfi.snapshot", "nodeId?, all?", "A text snapshot of the UI for AI agents: one line per element with role, name, state and a ref (the node id), indented as a tree. all: also unnamed groups."),
     ("Renderfi.dumpTree", "", "The laid-out node tree as text: type, id, classes, rect and set properties per node."),
-    ("Renderfi.getSignals", "nodeId?, prefix?", "The signals (the state by name): path, kind (value, list or computed), value, expression of a computed signal, stale, rows of a list, and readers: who reads the signal (a property of a node with its nodeId and expression, a computed signal, a watch). It shows why something did or did not update. nodeId: only the signals that node reads. prefix: only paths that start with it. The fields of the rows of lists are left out unless a prefix names them."),
+    ("Renderfi.getSignals", "nodeId?, prefix?, search?, path?", "The signals (the state by name): path, kind (value, list or computed), value, rows of a list, and readers: who reads the signal (a property of a node with its nodeId, description and expression, a computed signal, a watch). A computed signal has expression, stale, reads (the paths it reads), runs (how often it was computed) and computedAt (the UI time of the last time). It shows why something did or did not update. nodeId: only the signals that node reads. prefix: only paths that start with it. search: only paths that have this text (any case). path: only this signal (a list then has items: its rows as objects with key and fields). The fields of the rows of lists are left out unless prefix, search or path names them."),
     ("Renderfi.dumpSignals", "", "The signals as text: one line per signal with its value, and under it who reads it."),
+    ("Signals.getBindings", "nodeId", "The data bindings of a node in the order of its markup. bindings: property, kind (path, two-way, expression, text, style, variable), expression (the text between the braces; a text with bindings is the whole text), value (now), reads (signal paths), writes (the path of a two-way binding), error (its last value could not be used: a type an operator cannot take, a value the property cannot take), file, line, column (with source positions: debug and editor mode). handlers: the on-* handlers that write a signal, with property, expression, reads, writes and place."),
+    ("Signals.getReaders", "path", "Who reads a signal: nodes (property readers with nodeId, type, description, property, expression) and others (computed signals, watches)."),
+    ("Signals.setValue", "path, value or json", "Write a signal through the normal write path, as one step: its readers follow at once. value: text, a number, a boolean or null; an object writes each field below the path (a record); an array of objects replaces a list (the key of a row is its key or id field, else its index). json: the same as JSON text. The write is named as coming from a tool in the change log. Returns written and undo (the steps Signals.undo can take back)."),
+    ("Signals.undo", "", "Take the newest Signals.setValue back: the old values are written again. done false: there was none."),
+    ("Signals.enable", "capacity?", "Start the change log: each write of a signal is kept with its time, path, old and new value and source. It keeps the newest capacity writes (default 1000). While it is off a write costs one branch. Returns the log's state: enabled, paused, capacity, next, dropped, count, undo."),
+    ("Signals.disable", "", "Stop the change log and forget its writes."),
+    ("Signals.pauseLog", "paused?", "Stop recording writes (paused true, the default) and keep what is there, or record again (false)."),
+    ("Signals.clearLog", "", "Forget the writes in the change log."),
+    ("Signals.getLog", "since?, path?, limit?", "The writes in the change log with a seq of since or more, oldest first: seq, time (the UI time), path, old and new (a list has list: what changed in its rows), and source: kind (code, c-api, thread, handler, two-way, tool, renderfi), and for a handler nodeId, description, expression, property and its file, line and column; for a two-way binding nodeId and property. path: only that signal and the paths below it. limit: the newest ones (default 500). Also the log's state as Signals.enable returns it."),
+    ("Overlay.highlightNodes", "nodeIds", "Mark these nodes in the app's picture with a green outline, beside the highlight of Overlay.highlightNode: the readers of a signal. An empty list takes the marks away."),
     ("Renderfi.getBlockedActions", "", "The actions that sandboxed documents sent and their policies dropped (the latest 256 the app did not take yet): document (the container's node id), nodeId, name, event, reason."),
     ("Renderfi.find", "<locator> or x, y", "Elements by selector, role (with name or nameContains), text, textContains, id or nodeId; filters hasText, visible, enabled; nth. Returns nodes with nodeId, role, name, bounds, visible, enabled. A selector with >> finds parts: 'timeline >> key[time=12]' (nodeId is then a part id, with partId, kind and heldNodeIds: the real nodes the part holds). With x and y: the deepest node or part at that point, as DOM.getNodeForLocation picks it."),
     ("Renderfi.click", "<locator> or x, y; button?, count?, modifiers?", "Click an element as a user would: it is scrolled into view, and the call fails when it is hidden, disabled or covered. count 2 is a double click. A selector with >> or a partId clicks the middle of a part."),
@@ -113,7 +123,7 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Memory.snapshot", "details?", "Take a snapshot: the usage with details (nodes by type, images by name, widgets by type). Returns snapshotId, time, total and the number of details; details true adds the whole snapshot. The latest 16 are kept."),
     ("Memory.getSnapshots", "", "The snapshots kept: snapshotId, time, total, details."),
     ("Memory.diff", "from?, to?, limit?", "What changed from snapshot from (default: the latest) to snapshot to (default: now): changes (category, key, bytesBefore, bytesAfter, bytes, countBefore, countAfter, count), the largest growth first, at most limit (default 100); total is the change of all categories."),
-    ("Inspector.getVersions", "", "What changed, as numbers that grow (tree, props, style, pick, edit, parts, log), with root, picked (nodeId, 0 for none), pickedPart, pickMode and editing: a remote tool asks this to know when to ask again."),
+    ("Inspector.getVersions", "", "What changed, as numbers that grow (tree, props, style, pick, edit, parts, log, signals), with root, picked (nodeId, 0 for none), pickedPart, pickMode and editing: a remote tool asks this to know when to ask again."),
     ("Renderfi.getAncestors", "nodeId", "The node and the nodes above it up to the root: nodes (nodeId, and partId when a part of a native widget holds the node), attached (false: the node is out of the tree)."),
     ("Page.captureFrame", "scale?, since?", "The UI as pixels for a remote tool: the box that changed since the frame 'since' (the frame number of an earlier answer), or unchanged true (then nothing is drawn). Returns frame, width, height, x, y, w, h, full, encoding (runs) and data (base64). scale: 0.05 to 4 (default 1)."),
     ("Animation.getAnimations", "nodeId?, subtree?, finished?", "The transitions and keyframe animations there are: id, nodeId, description, kind (transition or animation), name, properties, from, to, startTime, delay, duration, easing, curve, iterations (null: infinite), iteration, progress, currentTime, direction, fill, playState (running, paused, finished), source (styleId, selector, sourceURL, line of the rule that gives it), keyframesLine; and the clock: time, playbackRate, paused. nodeId: only that node's (subtree true: and the nodes inside it); finished false: leave finished ones out."),
@@ -220,6 +230,8 @@ pub struct Versions {
     pub parts: u64,
     /// A log line came (the number of the newest one, `logs::version`).
     pub log: u64,
+    /// A signal changed (`Ui::signal_version`).
+    pub signals: u64,
 }
 
 /// The protocol's state for one [`Ui`].
@@ -252,6 +264,9 @@ pub struct Agent {
     pub(crate) memory: crate::memory::MemoryState,
     /// The picture last sent to a remote tool (`Page.captureFrame`, frames.rs).
     pub(crate) sent: crate::frames::Sent,
+    /// The edits of signals `Signals.undo` takes back: each the writes
+    /// that put the old values back (signals.rs).
+    pub(crate) signal_undo: Vec<Vec<renderfi::SignalOp>>,
 }
 
 /// Reads the parameters of one call.
@@ -357,7 +372,7 @@ pub(crate) fn rect_json(r: Rect) -> Json {
 }
 
 /// A property value as JSON: text for colors, lengths and keywords.
-fn value_json(ui: &Ui, v: &Value) -> Json {
+pub(crate) fn value_json(ui: &Ui, v: &Value) -> Json {
     match v {
         Value::Null => Json::Null,
         Value::Bool(b) => Json::Bool(*b),
@@ -381,7 +396,7 @@ fn json_value(v: &Json) -> Result<Value, Error> {
     })
 }
 
-fn type_name(ui: &Ui, node: NodeId) -> String {
+pub(crate) fn type_name(ui: &Ui, node: NodeId) -> String {
     let ctx = ui.context();
     ctx.type_info(node).and_then(|t| ctx.atom_name(t.name)).map(|s| s.to_string()).unwrap_or_default()
 }
@@ -543,12 +558,12 @@ fn snapshot(a: &AccessNode, depth: usize, all: bool, out: &mut String) {
 
 impl Agent {
     pub fn new(app: &str) -> Agent {
-        Agent { app: app.to_string(), inputs: Vec::new(), pick: false, hover: None, picked: None, pick_seq: 0, swallow_release: false, fresh: (0, 0, 0), edit: Default::default(), picked_part: None, hover_part: None, asked: Vec::new(), reuse_parts: false, held: Default::default(), sent: Default::default(), memory: Default::default() }
+        Agent { app: app.to_string(), inputs: Vec::new(), pick: false, hover: None, picked: None, pick_seq: 0, swallow_release: false, fresh: (0, 0, 0), edit: Default::default(), picked_part: None, hover_part: None, asked: Vec::new(), reuse_parts: false, held: Default::default(), sent: Default::default(), memory: Default::default(), signal_undo: Vec::new() }
     }
 
     /// What tools watch for changes (four numbers to compare).
     pub fn versions(&self, ui: &Ui) -> Versions {
-        Versions { tree: ui.context().structure_version(), props: ui.context().paint_version(), style: ui.style_version(), pick: self.pick_seq, edit: self.edit_version(), parts: ui.regions_version(), log: crate::logs::version() }
+        Versions { tree: ui.context().structure_version(), props: ui.context().paint_version(), style: ui.style_version(), pick: self.pick_seq, edit: self.edit_version(), parts: ui.regions_version(), log: crate::logs::version(), signals: ui.signal_version() }
     }
 
     /// Input that methods queued (`Input.*`, `Renderfi.click`...): feed it
@@ -694,6 +709,10 @@ impl Agent {
         }
         // memory usage, snapshots and diffs (memory.rs)
         if let Some(done) = self.memory_call(ui, method, params) {
+            return done;
+        }
+        // the signals: bindings, edits, the change log (signals.rs)
+        if let Some(done) = self.signals_call(ui, method, params) {
             return done;
         }
         // the animations and their clock (anim.rs), the log (logs.rs)
@@ -984,6 +1003,7 @@ impl Agent {
                     ("edit", v.edit.into()),
                     ("parts", v.parts.into()),
                     ("log", v.log.into()),
+                    ("signals", v.signals.into()),
                     ("root", node_id(ui.context().root().unwrap_or(NodeId(0)))),
                     ("picked", node_id(self.picked.unwrap_or(NodeId(0)))),
                     ("pickMode", self.pick.into()),
@@ -1083,39 +1103,6 @@ impl Agent {
             }
             "Renderfi.dumpTree" => done(Ok(Json::obj([("text", ui.dump_tree().into())]))),
             "Renderfi.dumpSignals" => done(Ok(Json::obj([("text", ui.dump_signals().into())]))),
-            "Renderfi.getSignals" => {
-                let node = p.opt_node(ui)?;
-                let prefix = p.opt_str("prefix").unwrap_or("");
-                let infos = ui.signal_infos();
-                let lists: Vec<String> = infos.iter().filter(|i| matches!(i.kind, renderfi::SignalKind::List(_))).map(|i| format!("{}.", i.path)).collect();
-                let reader = |r: &renderfi::SignalReader| match r {
-                    renderfi::SignalReader::Property { node, property, expression } => {
-                        let mut o = Json::obj([("kind", "property".into()), ("nodeId", node_id(*node)), ("type", type_name(ui, *node).into()), ("property", property.as_str().into())]);
-                        if let Some(e) = expression {
-                            o.set("expression", e.as_str());
-                        }
-                        o
-                    }
-                    renderfi::SignalReader::Computed(path) => Json::obj([("kind", "computed".into()), ("path", path.as_str().into())]),
-                    renderfi::SignalReader::Watch(e) => Json::obj([("kind", "watch".into()), ("expression", e.as_str().into())]),
-                };
-                let mut out = Vec::new();
-                for i in &infos {
-                    let reads = |n: NodeId| i.readers.iter().any(|r| matches!(r, renderfi::SignalReader::Property { node, .. } if *node == n));
-                    let row_field = prefix.is_empty() && node.is_none() && lists.iter().any(|l| i.path.starts_with(l.as_str()));
-                    if !i.path.starts_with(prefix) || node.is_some_and(|n| !reads(n)) || row_field {
-                        continue;
-                    }
-                    let mut o = Json::obj([("path", i.path.as_str().into()), ("value", value_json(ui, &i.value)), ("readers", Json::arr(i.readers.iter().map(reader)))]);
-                    match &i.kind {
-                        renderfi::SignalKind::Value => o.set("kind", "value"),
-                        renderfi::SignalKind::List(rows) => o.set("kind", "list").set("rows", *rows as u64),
-                        renderfi::SignalKind::Computed(e) => o.set("kind", "computed").set("expression", e.as_str()).set("stale", i.stale),
-                    };
-                    out.push(o);
-                }
-                done(Ok(Json::obj([("signals", Json::Arr(out))])))
-            }
             "Renderfi.getBlockedActions" => {
                 let one = |b: &renderfi::BlockedAction| Json::obj([("document", Json::Int(b.document.0 as i64)), ("nodeId", Json::Int(b.node.0 as i64)), ("name", b.name.as_str().into()), ("event", b.event.into()), ("reason", b.reason.as_str().into())]);
                 done(Ok(Json::obj([("actions", Json::Arr(ui.blocked_actions().iter().map(one).collect()))])))

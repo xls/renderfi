@@ -192,6 +192,10 @@ pub(crate) fn attrs(snap: &Snapshot, item: &Item) -> Vec<(&'static str, String)>
     if item.level > 0 {
         a.push(("aria-level", item.level.to_string()));
     }
+    if item.set_size > 0 && item.pos_in_set > 0 {
+        a.push(("aria-setsize", item.set_size.to_string()));
+        a.push(("aria-posinset", item.pos_in_set.to_string()));
+    }
     if let Some(r) = item.range {
         if tag == Tag::Range {
             // the input's own value: screen readers read and change it
@@ -784,6 +788,8 @@ mod tests {
             selected: false,
             multiline: false,
             level: 0,
+            set_size: 0,
+            pos_in_set: 0,
             actions: Vec::new(),
             relations: Vec::new(),
             caret: None,

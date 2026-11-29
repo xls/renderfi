@@ -228,6 +228,7 @@ fn context_menus_toasts_and_languages() {
         let markup = r#"<box id="root" style="width: 600; height: 400">
             <context-menu id="menu"><menu-item id="item" on-click="view.frame">Frame</menu-item></context-menu>
             <text id="hello" text-key="hello">-</text>
+            <text id="cancel" text-key="rf.cancel">Cancel</text>
           </box>"#;
         let (ctx, _) = setup(markup);
         let menu = node(ctx, "menu");
@@ -257,6 +258,11 @@ fn context_menus_toasts_and_languages() {
         let (mut p, mut n) = (std::ptr::null(), 0usize);
         assert_eq!(rfGetText(ctx, node(ctx, "hello"), &mut p, &mut n), RF_SUCCESS);
         assert_eq!(text_of(p, n), "Hello");
+        // the widgets' words follow the app's language: nothing to call
+        assert_eq!(rfUseLanguage(ctx, de, del), RF_SUCCESS);
+        assert_eq!(rfUpdate(ctx, 600.0, 400.0), RF_SUCCESS);
+        assert_eq!(rfGetText(ctx, node(ctx, "cancel"), &mut p, &mut n), RF_SUCCESS);
+        assert_eq!(text_of(p, n), "Abbrechen");
         let (fr, frl) = s("fr");
         assert_eq!(rfUseLanguage(ctx, fr, frl), RF_ERROR_INVALID_ARGUMENT);
         rfDestroyContext(ctx);

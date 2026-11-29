@@ -138,6 +138,16 @@ impl Prepared {
     /// `volatile`: the app updates this drawing often, so backends should
     /// not keep its shapes (see `Path::set_volatile`).
     pub(crate) fn new(d: &Drawing, volatile: bool) -> Prepared {
+        Prepared::replacing(d, volatile, None)
+    }
+
+    /// Like [`Prepared::new`], for a drawing that takes the place of `old`:
+    /// a path with the same points as the path at its place in `old` (the
+    /// grid of a live chart, an axis) is that path again. So its sprites,
+    /// and its GPU instances, stay what they were.
+    pub(crate) fn replacing(d: &Drawing, volatile: bool, old: Option<&Prepared>) -> Prepared {
+        let mut before = old.map(|o| o.items.iter().filter_map(|i| if let Item::Path(p, ..) = i { Some(p) } else { None })).into_iter().flatten();
+        let mut last_old: Option<&Arc<Path>> = None;
         let mut items = Vec::new();
         let mut verbs: Vec<PathVerb> = Vec::new();
         let mut path: Option<Arc<Path>> = None;
@@ -156,9 +166,22 @@ impl Prepared {
                     // the path made since the last fill/stroke; a fill then a
                     // stroke of the same path share it
                     if !verbs.is_empty() {
-                        let mut p = Path::new(std::mem::take(&mut verbs));
-                        p.set_volatile(volatile);
-                        path = Some(Arc::new(p));
+                        // the next path of the old drawing (one shared by a fill and a stroke counts once)
+                        let mut same = None;
+                        for o in before.by_ref() {
+                            if last_old.is_some_and(|l| Arc::ptr_eq(l, o)) {
+                                continue;
+                            }
+                            last_old = Some(o);
+                            same = (o.verbs == verbs).then(|| o.clone());
+                            break;
+                        }
+                        path = Some(same.unwrap_or_else(|| {
+                            let mut p = Path::new(std::mem::take(&mut verbs));
+                            p.set_volatile(volatile);
+                            Arc::new(p)
+                        }));
+                        verbs.clear();
                     }
                     if let Some(p) = &path {
                         items.push(match *c {
@@ -254,5 +277,27 @@ mod tests {
         p.draw(&mut dl, Rect::new(10.0, 20.0, 100.0, 100.0), 1.0);
         // the drawing is one nested list in the frame: look inside it
         assert!(dl.flatten().cmds.iter().any(|c| matches!(c, rf_render::Cmd::Rect { rect, .. } if *rect == Rect::new(11.0, 22.0, 3.0, 4.0))));
+    }
+
+    #[test]
+    fn a_new_drawing_keeps_the_paths_that_did_not_change() {
+        let grid = |d: &mut Drawing| {
+            d.move_to(0.0, 10.0).line_to(100.0, 10.0).stroke(0xFF33_3333, 1.0);
+        };
+        let mut a = Drawing::new();
+        grid(&mut a);
+        a.polyline(&[(0.0, 0.0), (5.0, 5.0)]).stroke(0xFFFF_0000, 2.0);
+        let mut b = Drawing::new();
+        grid(&mut b);
+        b.polyline(&[(0.0, 1.0), (5.0, 6.0)]).stroke(0xFFFF_0000, 2.0);
+        let old = Prepared::new(&a, true);
+        let new = Prepared::replacing(&b, true, Some(&old));
+        let path = |p: &Prepared, i: usize| match &p.items[i] {
+            Item::Path(path, ..) => path.clone(),
+            Item::Rect(..) => panic!("item {i} is a box"),
+        };
+        assert!(Arc::ptr_eq(&path(&old, 0), &path(&new, 0)), "the grid line is the same path");
+        assert!(!Arc::ptr_eq(&path(&old, 1), &path(&new, 1)), "the line that moved is new");
+        assert_eq!(path(&new, 1).verbs[0], PathVerb::MoveTo(0.0, 1.0));
     }
 }

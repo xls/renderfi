@@ -66,8 +66,8 @@ pub mod widgets;
 
 #[cfg(feature = "basic")]
 pub use widgets::{
-    ACTION_PREFIX, Anchor, Composite, CompositeCx, LANG_DE, LANG_EN, ListSpec, STYLE, Syncer, TOOLTIP_DELAY, Widgets, accordion, icon_names, breadcrumbs, check, combo, dialog, drawer, menu, number,
-    password, progress, radio, ruler, search, select, shortcut, slider, snap, tabs, toast, toolbar,
+    ACTION_PREFIX, Anchor, Composite, CompositeCx, LANGUAGE_LAYER, LANGUAGES, ListSpec, STYLE, Syncer, TOOLTIP_DELAY, Widgets, accordion, icon_names, breadcrumbs, check, combo, dialog, drawer, menu, number,
+    english_text, language_text, password, progress, radio, ruler, search, select, shortcut, slider, snap, tabs, toast, toolbar,
 };
 #[cfg(feature = "pickers")]
 pub use widgets::{color, date, date_picker, time_picker};
@@ -143,6 +143,11 @@ pub fn install(ui: &mut renderfi::Ui, info: &WidgetsInfo) -> Result<(), renderfi
         dock::register(ui)?;
     }
     missing::explain(ui);
+    // the widgets' words, under the app's language tables
+    #[cfg(feature = "basic")]
+    if !ui.language_layers().iter().any(|l| l.name == LANGUAGE_LAYER.name) {
+        ui.add_language_layer(&LANGUAGE_LAYER);
+    }
     #[cfg(feature = "basic")]
     if info.style && !ui.stylesheet_names().any(|n| n == skin::STYLE_SHEET) {
         ui.set_stylesheet(skin::STYLE_SHEET, STYLE).map_err(|_| renderfi::Error::InvalidArgument("the default widget stylesheet does not parse"))?;

@@ -125,3 +125,33 @@ fn uniform_blocks_samplers_and_derivatives_in_every_language() {
     assert!(wgsl.contains("@group(0) @binding(6) var map_sampler: sampler;"), "{wgsl}");
     assert!(wgsl.contains("textureSample(map, map_sampler, v_uv)") && wgsl.contains("dpdx(v_uv)") && wgsl.contains("@builtin(front_facing) front_facing: bool,"), "{wgsl}");
 }
+
+/// A push block with a mat4, as the 3D vertex shader (mesh3d.vert) has it:
+/// `mat4 * vec4` is the one thing a matrix does, and only WGSL gets it.
+const MATRIX: &str = "#version 450
+layout(push_constant) uniform Push {
+    mat4 mvp;
+    vec4 tint;
+} push;
+layout(location = 0) in vec4 v_a;
+layout(location = 0) out vec4 o;
+
+void main() {
+    o = push.mvp * v_a + push.tint;
+}
+";
+
+#[test]
+fn a_matrix_turns_a_vector_in_wgsl_only() {
+    let wgsl = emit(MATRIX, Target::Wgsl).unwrap();
+    assert!(wgsl.contains("    mvp: mat4x4f,"), "{wgsl}");
+    assert!(wgsl.contains("o = push.mvp * v_a + push.tint;"), "{wgsl}");
+    for t in [Target::Hlsl, Target::Msl] {
+        assert!(emit(MATRIX, t).unwrap_err().contains("only translated to WGSL"), "{t:?}");
+    }
+    // nothing else of a matrix
+    for body in ["o = push.tint * push.mvp;", "o = vec4(push.mvp + push.mvp);"] {
+        let source = MATRIX.replace("o = push.mvp * v_a + push.tint;", body);
+        assert!(emit(&source, Target::Wgsl).unwrap_err().contains("only for mat4 * vec4"), "{body}");
+    }
+}

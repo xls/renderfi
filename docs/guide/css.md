@@ -377,6 +377,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 |---|---|---|
 | `scroll-behavior` | `auto`, `smooth` (programmatic scrolls glide) | `auto` |
 | `overscroll-behavior` | `auto`, `contain`, `none` (chaining to the parent and the rubber band) | `auto` |
+| `overflow-anchor` | `auto`, `none`. `auto`: when rows of a [virtual list](virtual-lists.md) above the view change their size or come and go, the scroll offset moves with them, so the view stays on what it showed (scroll anchoring) | `auto` |
 | `scroll-snap-type` | `none`, or `x`, `y`, `both`, then `mandatory` or `proximity` | `none` |
 | `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
 | `scroll-padding` | edges: 1 to 4 numbers | `0` |
@@ -767,7 +768,7 @@ Not supported: `@container` inside `@container`, `not`, `or`, style queries, and
 When to use it:
 
 - You rarely need `contain` for speed. The layout stops by itself at the first box that keeps its size when something inside it changes: a label with a new text of the same height, a row of a list. See [What the layout costs](troubleshooting.md#what-the-layout-costs). `contain: strict` on a box with a set size saves the check of that size.
-- Use `content-visibility: auto` for a long list or a long page whose rows are real nodes. Rows out of view then cost one box each. A list from data is cheaper still with `repeat` and `row-height`, which makes nodes only for the rows in view.
+- Use `content-visibility: auto` for a long list or a long page whose rows are real nodes. Rows out of view then cost one box each. A list from data is cheaper still as a [virtual list](virtual-lists.md) (`repeat` with `item-size` or `virtual`), which makes nodes only for the rows in view.
 
 What differs from a browser: a node inside skipped content is found by `ui.find` but has no box, so `ui.layout(node)` gives none. A text selection inside does not keep the content shown. `contain-intrinsic-width`, `contain-intrinsic-height` and the event `contentvisibilityautostatechange` are not there. On a `text`, `image` or `svg` node and on a native widget `content-visibility` has no effect.
 
@@ -1742,7 +1743,8 @@ A name that is on a node before and after the change morphs that node: a card th
 
 - `::view-transition-group(name)`, `::view-transition-image-pair(name)`, `::view-transition-old(name)` and `::view-transition-new(name)` select the parts; `*` selects all. `::view-transition` is the part around them. `:root` or `html` in front changes nothing; other conditions in front (`.dark::view-transition-old(root)`) must hold for the root.
 - The default: every part takes 0.25 s with `ease`. The pictures and the pair take the group's time, easing and delay (`inherit`), so `::view-transition-group(*) { animation-duration: 1s }` slows all of it. A group moves with keyframes made for it (`-ua-view-transition-group-anim-...`); another `animation-name` replaces them.
-- The pictures keep their shape: they are as wide as the group, and as high as their width says.
+- The pictures keep their shape: they are as wide as the group, and as high as their width says. The old and the new picture of a name fade into each other so that their opacities add up, as `plus-lighter` does on the web: the box stays fully covered.
+- The groups are drawn in the paint order of the old state, the lowest first (`z-index` counts); names that only the new state has come after them, on top. As on the web, lift a group that must be on top with `z-index`: `:has(.card.open)::view-transition-group(card) { z-index: 1 }`. The group `root` is always at the bottom. Nodes without a name are part of the picture of `root` and never scale.
 - `ui.skip_view_transition()` (C: `rfSkipViewTransition`) ends it at once. A transition that starts while one runs ends the running one first. `ui.view_transition_active()` tells if one runs.
 - When the user asked for less motion, the change shows at once, with no transition.
 - The rest of the window (`root`) is drawn live under its old picture: `::view-transition-new(root)` styles nothing that shows. Only one document takes part: there is no `@view-transition` for pages.

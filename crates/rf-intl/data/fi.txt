@@ -1,0 +1,302 @@
+
+
+,| |%|+|−|E|∞|epäluku|‰|||~
+
+
+
+
+#,##0 %
+
+#,##0.00 ¤
+^
+
+#,##0.00 ¤
+^
+3:other=0 t'.'|4:other=00 t'.'|5:other=000 t'.'|6:other=0 milj'.'|7:other=00 milj'.'|8:other=000 milj'.'|9:other=0 mrd'.'|10:other=00 mrd'.'|11:other=000 mrd'.'|12:other=0 bilj'.'|13:other=00 bilj'.'|14:other=000 bilj'.'
+3:one=0 tuhat|3:other=0 tuhatta|4:other=00 tuhatta|5:other=000 tuhatta|6:one=0 miljoona|6:other=0 miljoonaa|7:other=00 miljoonaa|8:other=000 miljoonaa|9:one=0 miljardi|9:other=0 miljardia|10:other=00 miljardia|11:other=000 miljardia|12:one=0 biljoona|12:other=0 biljoonaa|13:other=00 biljoonaa|14:other=000 biljoonaa
+3:other=0 t'.' ¤|4:other=00 t'.' ¤|5:other=000 t'.' ¤|6:other=0 milj'.' ¤|7:other=00 milj'.' ¤|8:other=000 milj'.' ¤|9:other=0 mrd'.' ¤|10:other=00 mrd'.' ¤|11:other=000 mrd'.' ¤|12:other=0 bilj'.' ¤|13:other=00 bilj'.' ¤|14:other=000 bilj'.' ¤
+
+
+tammi|helmi|maalis|huhti|touko|kesä|heinä|elo|syys|loka|marras|joulu
+tammikuuta|helmikuuta|maaliskuuta|huhtikuuta|toukokuuta|kesäkuuta|heinäkuuta|elokuuta|syyskuuta|lokakuuta|marraskuuta|joulukuuta
+T|H|M|H|T|K|H|E|S|L|M|J
+su|ma|ti|ke|to|pe|la
+sunnuntaina|maanantaina|tiistaina|keskiviikkona|torstaina|perjantaina|lauantaina
+S|M|T|K|T|P|L
+su|ma|ti|ke|to|pe|la
+tammi|helmi|maalis|huhti|touko|kesä|heinä|elo|syys|loka|marras|joulu
+tammikuu|helmikuu|maaliskuu|huhtikuu|toukokuu|kesäkuu|heinäkuu|elokuu|syyskuu|lokakuu|marraskuu|joulukuu
+T|H|M|H|T|K|H|E|S|L|M|J
+su|ma|ti|ke|to|pe|la
+sunnuntai|maanantai|tiistai|keskiviikko|torstai|perjantai|lauantai
+S|M|T|K|T|P|L
+su|ma|ti|ke|to|pe|la
+ap.|ip.
+^
+^
+eKr.|jKr.
+ennen Kristuksen syntymää|jälkeen Kristuksen syntymän
+eKr|jKr
+cccc d. MMMM y
+d. MMMM y
+d.M.y
+^
+H.mm.ss zzzz
+H.mm.ss z
+H.mm.ss
+H.mm
+{1} {0}
+^
+^
+^
+{1} 'klo' {0}
+^
+^
+^
+d=d|E=ccc|Ed=E d.|Eh=E h a|Ehm=E h.mm a|EHm=E H.mm|Ehms=E h.mm.ss a|EHms=E H.mm.ss|Gy=y G|GyM=M.y G|GyMd=M.d.y G|GyMEd=E d.M.y G|GyMMM=LLL y G|GyMMMd=d.M.y G|GyMMMEd=E d.M.y G|GyMMMMd=d. MMMM y G|GyMMMMEd=E d. MMMM y G|h=h a|H=H|hm=h.mm a|Hm=H.mm|hms=h.mm.ss a|Hms=H.mm.ss|hmsv=h.mm.ss a v|Hmsv=H.mm.ss v|hmv=h.mm a v|Hmv=H.mm v|hv=h a v|Hv=H 'h' v|M=L|Md=d.M.|MEd=E d.M.|MMM=LLL|MMMd=d.M.|MMMEd=ccc d.M.|MMMMd=d. MMMM|MMMMEd=ccc d. MMMM|ms=m.ss|y=y|yM=L.y|yMd=d.M.y|yMEd=E d.M.y|yMM=M.y|yMMM=LLL y|yMMMd=d.M.y|yMMMEd=E d.M.y|yMMMM=LLLL y|yMMMMccccd=cccc d. MMMM y|yMMMMd=d. MMMM y|yMMMMEd=E d. MMMM y|yQQQ=QQQ y|yQQQQ=QQQQ y
+d:d=d.–d.|h:a=h a – h a|h:h=h–h a|H:H=H–H|hm:a=h.mm a – h.mm a|hm:h=h.mm–h.mm a|hm:m=h.mm–h.mm a|Hm:H=H.mm–H.mm|Hm:m=H.mm–H.mm|hmv:a=h.mm a – h.mm a v|hmv:h=h.mm–h.mm a v|hmv:m=h.mm–h.mm a v|Hmv:H=H.mm–H.mm v|Hmv:m=H.mm–H.mm v|M:M=L.–L.|Md:d=d.–d.M.|Md:M=d.M.–d.M.|MEd:d=E d. – E d.M.|MEd:M=E d.M. – E d.M.|MMM:M=LLL–LLLL|MMMd:d=d.–d. MMMM|MMMd:M=d. MMMM – d. MMMM|MMMEd:d=E d. – E d. MMMM|MMMEd:M=E d. MMMM – E d. MMMM|MMMMd:d=d.–d. MMMM|MMMMd:M=d. MMMM – d. MMMM|y:y=y–y|yM:M=LLL–LLLL y|yM:y=LLLL y – LLLL y|yMd:d=d.–d.M.y|yMd:M=d.M.–d.M.y|yMd:y=d.M.y–d.M.y|yMEd:d=E d.M.y – E d.M.y|yMEd:M=E d.M.y – E d.M.y|yMEd:y=E d.M.y – E d.M.y|yMMM:M=LLL–LLLL y|yMMM:y=LLLL y – LLLL y|yMMMd:d=d.–d. MMMM y|yMMMd:M=d. MMMM – d. MMMM y|yMMMd:y=d. MMMM y – d. MMMM y|yMMMEd:d=E d. – E d. MMMM y|yMMMEd:M=E d. MMMM – E d. MMMM y|yMMMEd:y=E d. MMMM y – E d. MMMM y|yMMMM:M=LLL–LLLL y|yMMMM:y=LLLL y – LLLL y|yMMMMd:d=d.–d. MMMM y|yMMMMd:M=d. MMMM – d. MMMM y|yMMMMd:y=d. MMMM y – d. MMMM y
+{0}–{1}
+UTC{0}
+UTC
++H.mm;-H.mm
+UTC-yleisaika|||UTC||
+|Britannian kesäaika||||
+|Irlannin kesäaika||||
+{0}, {1}|{0}, {1}|{0} ja {1}|{0} ja {1}
+^
+^
+{0}, {1}|{0}, {1}|{0} tai {1}|{0} tai {1}
+^
+^
+{0}, {1}|{0}, {1}|{0} ja {1}|{0} ja {1}
+
+
+{0}/{1}|{0}/{1}|{0}/{1}
+symbol=$|name=Yhdysvaltain dollari|one=Yhdysvaltain dollari|other=Yhdysvaltain dollaria
+symbol=€|name=euro|one=euro|other=euroa
+symbol=£|name=Englannin punta|one=Englannin punta|other=Englannin puntaa
+symbol=¥|name=Japanin jeni|one=Japanin jeni|other=Japanin jeniä
+name=Kiinan juan|one=Kiinan juan|other=Kiinan juania
+name=Sveitsin frangi|one=Sveitsin frangi|other=Sveitsin frangia
+name=Kanadan dollari|one=Kanadan dollari|other=Kanadan dollaria
+name=Australian dollari|one=Australian dollari|other=Australian dollaria
+name=Uuden-Seelannin dollari|one=Uuden-Seelannin dollari|other=Uuden-Seelannin dollaria
+narrow=SEK|name=Ruotsin kruunu|one=Ruotsin kruunu|other=Ruotsin kruunua
+narrow=NOK|name=Norjan kruunu|one=Norjan kruunu|other=Norjan kruunua
+narrow=DKK|name=Tanskan kruunu|one=Tanskan kruunu|other=Tanskan kruunua
+narrow=PLN|name=Puolan złoty|one=Puolan złoty|other=Puolan złotya
+narrow=CZK|name=Tšekin koruna|one=Tšekin koruna|other=Tšekin korunaa
+narrow=HUF|name=Unkarin forintti|one=Unkarin forintti|other=Unkarin forinttia
+narrow=TRY|name=Turkin liira|one=Turkin liira|other=Turkin liiraa
+narrow=₽|name=Venäjän rupla|one=Venäjän rupla|other=Venäjän ruplaa
+narrow=UAH|name=Ukrainan hryvnia|one=Ukrainan hryvnia|other=Ukrainan hryvniaa
+name=Intian rupia|one=Intian rupia|other=Intian rupiaa
+name=Israelin uusi sekeli|one=Israelin uusi sekeli|other=Israelin uutta sekeliä
+name=Iranin rial|one=Iranin rial|other=Iranin rialia
+name=Saudi-Arabian rial|one=Saudi-Arabian rial|other=Saudi-Arabian rialia
+name=Arabiemiirikuntien dirhami|one=Arabiemiirikuntien dirhami|other=Arabiemiirikuntien dirhamia
+narrow=EGP|name=Egyptin punta|one=Egyptin punta|other=Egyptin puntaa
+name=Etelä-Korean won|one=Etelä-Korean won|other=Etelä-Korean wonia
+name=Brasilian real|one=Brasilian real|other=Brasilian realia
+name=Meksikon peso|one=Meksikon peso|other=Meksikon pesoa
+name=Hongkongin dollari|one=Hongkongin dollari|other=Hongkongin dollaria
+name=Taiwanin uusi dollari|one=Taiwanin uusi dollari|other=Taiwanin uutta dollaria
+narrow=SGD|name=Singaporen dollari|one=Singaporen dollari|other=Singaporen dollaria
+narrow=ZAR|name=Etelä-Afrikan randi|one=Etelä-Afrikan randi|other=Etelä-Afrikan randia
+narrow=THB|name=Thaimaan baht|one=Thaimaan baht|other=Thaimaan bahtia
+one={0} eekkeri|other={0} eekkeriä
+
+
+one={0} bitti|other={0} bittiä
+other={0} b
+other={0}b
+one={0} tavu|other={0} tavua
+other={0} t
+other={0}t
+one={0} celsiusaste|other={0} celsiusastetta
+other={0} °C
+other={0}°
+one={0} senttimetri|other={0} senttimetriä|per={0} / senttimetri
+
+
+one={0} päivä|other={0} päivää|per={0} / päivä
+other={0} pv|per={0}/pv
+other={0}pv|per={0}/pv
+one={0} aste|other={0} astetta
+other={0}°
+
+one={0} fahrenheitaste|other={0} fahrenheitastetta
+other={0} °F
+other={0}°F
+one={0} nesteunssi|other={0} nesteunssia
+
+
+one={0} jalka|other={0} jalkaa|per={0} / jalka
+
+other={0}′|per={0}/′
+one={0} am. gallona|other={0} am. gallonaa|per={0} / am. gallona
+other={0} am. gal|per={0}/am. gal
+other={0}am.gal|per={0}/am.gal
+one={0} gigabitti|other={0} gigabittiä
+
+
+one={0} gigatavu|other={0} gigatavua
+other={0} Gt
+other={0}Gt
+one={0} gramma|other={0} grammaa|per={0} / gramma
+
+
+one={0} hehtaari|other={0} hehtaaria
+
+
+one={0} tunti|other={0} tuntia|per={0} / tunti
+other={0} t|per={0}/t
+other={0}t|per={0}/t
+one={0} tuuma|other={0} tuumaa|per={0} / tuuma
+
+other={0}″|per={0}/″
+one={0} kilobitti|other={0} kilobittiä
+
+
+one={0} kilotavu|other={0} kilotavua
+other={0} kt
+other={0}kt
+one={0} kilogramma|other={0} kilogrammaa|per={0} / kilogramma
+
+
+one={0} kilometri|other={0} kilometriä|per={0} / kilometri
+
+
+one={0} litra|other={0} litraa|per={0} / litra
+other={0} l|per={0}/l
+other={0}l|per={0}/l
+one={0} megabitti|other={0} megabittiä
+
+
+one={0} megatavu|other={0} megatavua
+other={0} Mt
+other={0}Mt
+one={0} metri|other={0} metriä|per={0} / metri
+
+
+one={0} mikrosekunti|other={0} mikrosekuntia
+
+
+one={0} maili|other={0} mailia
+
+
+one={0} peninkulma|other={0} peninkulmaa
+other={0} pnk
+other={0}pnk
+one={0} millilitra|other={0} millilitraa
+other={0} ml
+other={0}ml
+one={0} millimetri|other={0} millimetriä
+
+
+one={0} millisekunti|other={0} millisekuntia
+
+
+one={0} minuutti|other={0} minuuttia|per={0} / minuutti
+
+other={0}min|per={0}/min
+one={0} kuukausi|other={0} kuukautta|per={0} / kuukausi
+other={0} kk|per={0}/kk
+other={0}kk|per={0}/kk
+one={0} nanosekunti|other={0} nanosekuntia
+
+
+one={0} unssi|other={0} unssia|per={0} / unssi
+
+
+one={0} prosentti|other={0} prosenttia
+other={0} %
+^
+one={0} petatavu|other={0} petatavua
+other={0} Pt
+other={0}Pt
+one={0} pauna|other={0} paunaa|per={0} / pauna
+
+other={0}lb|per={0}/lb
+one={0} sekunti|other={0} sekuntia|per={0} / sekunti
+other={0} s|per={0}/s
+
+one={0} stone|other={0} stonea
+
+
+one={0} terabitti|other={0} terabittiä
+
+
+one={0} teratavu|other={0} teratavua
+other={0} Tt
+other={0}Tt
+one={0} viikko|other={0} viikkoa|per={0} / viikko
+other={0} vk|per={0}/vk
+other={0}vk|per={0}/vk
+one={0} jaardi|other={0} jaardia
+
+
+one={0} vuosi|other={0} vuotta|per={0} / vuosi
+other={0} v|per={0}/v
+other={0}v|per={0}/v
+one={0} kilometri tunnissa|other={0} kilometriä tunnissa
+
+
+one={0} maili tunnissa|other={0} mailia tunnissa
+other={0} mi/h
+other={0}mi/h
+one={0} metri sekunnissa|other={0} metriä sekunnissa
+
+
+-1=viime vuonna|0=tänä vuonna|1=ensi vuonna|f.other={0} vuoden päästä|p.one={0} vuosi sitten|p.other={0} vuotta sitten
+-1=viime v|0=tänä v|1=ensi v|f.other={0} v päästä|p.other={0} v sitten
+^
+-1=viime neljännesvuonna|0=tänä neljännesvuonna|1=ensi neljännesvuonna|f.other={0} neljännesvuoden päästä|p.one={0} neljännesvuosi sitten|p.other={0} neljännesvuotta sitten
+-1=viime neljänneksenä|0=tänä neljänneksenä|1=ensi neljänneksenä|f.other={0} neljänneksen päästä|p.one={0} neljännes sitten|p.other={0} neljännestä sitten
+-1=viime nelj.|0=tänä nelj.|1=ensi nelj.|f.other={0} nelj. päästä|p.other={0} nelj. sitten
+-1=viime kuussa|0=tässä kuussa|1=ensi kuussa|f.other={0} kuukauden päästä|p.one={0} kuukausi sitten|p.other={0} kuukautta sitten
+-1=viime kk|0=tässä kk|1=ensi kk|f.other={0} kk päästä|p.other={0} kk sitten
+^
+-1=viime viikolla|0=tällä viikolla|1=ensi viikolla|f.other={0} viikon päästä|p.one={0} viikko sitten|p.other={0} viikkoa sitten
+-1=viime vk|0=tällä vk|1=ensi vk|f.other={0} vk päästä|p.other={0} vk sitten
+^
+-2=toissa päivänä|-1=eilen|0=tänään|1=huomenna|2=ylihuomenna|f.other={0} päivän päästä|p.one={0} päivä sitten|p.other={0} päivää sitten
+-2=toissap.|-1=eilen|0=tänään|1=huom.|2=ylihuom.|f.other={0} pv päästä|p.other={0} pv sitten
+^
+0=tämän tunnin aikana|f.other={0} tunnin päästä|p.one={0} tunti sitten|p.other={0} tuntia sitten
+0=tunnin sisällä|f.other={0} t päästä|p.other={0} t sitten
+^
+0=tämän minuutin aikana|f.other={0} minuutin päästä|p.one={0} minuutti sitten|p.other={0} minuuttia sitten
+0=minuutin sisällä|f.other={0} min päästä|p.other={0} min sitten
+^
+0=nyt|f.other={0} sekunnin päästä|p.one={0} sekunti sitten|p.other={0} sekuntia sitten
+0=nyt|f.other={0} s päästä|p.other={0} s sitten
+^
+Greenwichin normaaliaika|||||
+Keski-Euroopan normaaliaika|Keski-Euroopan kesäaika|Keski-Euroopan aika|||
+Itä-Euroopan normaaliaika|Itä-Euroopan kesäaika|Itä-Euroopan aika|||
+Länsi-Euroopan normaaliaika|Länsi-Euroopan kesäaika|Länsi-Euroopan aika|||
+Yhdysvaltain itäinen normaaliaika|Yhdysvaltain itäinen kesäaika|Yhdysvaltain itäinen aika|||
+Yhdysvaltain keskinen normaaliaika|Yhdysvaltain keskinen kesäaika|Yhdysvaltain keskinen aika|||
+Kalliovuorten normaaliaika|Kalliovuorten kesäaika|Kalliovuorten aika|||
+Yhdysvaltain Tyynenmeren normaaliaika|Yhdysvaltain Tyynenmeren kesäaika|Yhdysvaltain Tyynenmeren aika|||
+Alaskan normaaliaika|Alaskan kesäaika|Alaskan aika|||
+Havaijin-Aleuttien normaaliaika|Havaijin-Aleuttien kesäaika|Havaijin-Aleuttien aika|||
+Kanadan Atlantin normaaliaika|Kanadan Atlantin kesäaika|Kanadan Atlantin aika|||
+Brasilian normaaliaika|Brasilian kesäaika|Brasilian aika|||
+Japanin normaaliaika|Japanin kesäaika|Japanin aika|||
+Kiinan normaaliaika|Kiinan kesäaika|Kiinan aika|||
+Korean normaaliaika|Korean kesäaika|Korean aika|||
+Intian aika|||||
+Itä-Australian normaaliaika|Itä-Australian kesäaika|Itä-Australian aika|||
+Keski-Australian normaaliaika|Keski-Australian kesäaika|Keski-Australian aika|||
+Länsi-Australian normaaliaika|Länsi-Australian kesäaika|Länsi-Australian aika|||
+Uuden-Seelannin normaaliaika|Uuden-Seelannin kesäaika|Uuden-Seelannin aika|||
+Moskovan normaaliaika|Moskovan kesäaika|Moskovan aika|||
+Israelin normaaliaika|Israelin kesäaika|Israelin aika|||
+Iranin normaaliaika|Iranin kesäaika|Iranin aika|||
+Saudi-Arabian normaaliaika|Saudi-Arabian kesäaika|Saudi-Arabian aika|||
+Arabiemiirikuntien normaaliaika|||||
+Keski-Afrikan aika|||||
+Itä-Afrikan aika|||||
+Etelä-Afrikan aika|||||

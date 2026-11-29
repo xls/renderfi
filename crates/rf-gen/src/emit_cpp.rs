@@ -202,6 +202,10 @@ pub fn header(spec: &Spec) -> String {
     if spec.funcs().any(|f| f.name == "rfWriteSignals") && spec.funcs().any(|f| f.name == "rfCreateWatch") {
         o.push_str(include_str!("signals.hpp"));
     }
+    // Intl: rf::formatNumber(ui, x, options) (plain C++)
+    if spec.funcs().any(|f| f.name == "rfFormat") {
+        o.push_str(include_str!("intl.hpp"));
+    }
     if spec.structs().any(|s| s.name == "RfNativeWidgetInfo") {
         o.push_str(NATIVE_WIDGET);
     }
