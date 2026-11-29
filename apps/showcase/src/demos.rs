@@ -81,7 +81,7 @@ pub const DEMOS: &[Demo] = &[
     live("keyframes/shake", "Shake and friends", "error shake, earthquake, wobble, rubber band, tada, and a button that runs away"),
     live("keyframes/typewriter", "Typewriter", "steps(): one jump per letter"),
     live("keyframes/marquee", "Marquee", "a ticker through a clipping box"),
-    live("keyframes/stagger", "Staggered entrance", "the same animation with growing delays"),
+    live("keyframes/stagger", "Staggered entrance", "photos, avatars and cards, with growing delays"),
     live("keyframes/iterations", "Iterations", "infinite, alternate, a count, forwards"),
     live("keyframes/chain", "A chain", "three animations, one after another"),
     live("interaction/buttons", "Buttons", "lift, press, ripple, focus rings"),

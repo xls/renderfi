@@ -1,11 +1,28 @@
 <box class="demo k-stagger">
-  <text class="hint">Six rows slide in one after another (80 ms apart). Press Replay to see it again.</text>
-  <box class="list">
-    <box class="item"><text>Inbox</text></box>
-    <box class="item"><text>Starred</text></box>
-    <box class="item"><text>Sent</text></box>
-    <box class="item"><text>Drafts</text></box>
-    <box class="item"><text>Archive</text></box>
-    <box class="item"><text>Trash</text></box>
+  <text class="hint">One animation, a longer delay for each item: photos, avatars and cards come in one after another.</text>
+  <button class="play try" on-click="app.replay"><svg/><text>Play again</text></button>
+  <box class="row">
+    <box class="photos">
+      <box class="photo dusk"/>
+      <box class="photo sea" style="animation-delay: 60ms"/>
+      <box class="photo leaf" style="animation-delay: 120ms"/>
+      <box class="photo sand" style="animation-delay: 180ms"/>
+      <box class="photo berry" style="animation-delay: 240ms"/>
+      <box class="photo ice" style="animation-delay: 300ms"/>
+      <box class="photo fire" style="animation-delay: 360ms"/>
+      <box class="photo night" style="animation-delay: 420ms"/>
+    </box>
+    <box class="side">
+      <box class="faces">
+        <box class="face a" style="animation-delay: 300ms"><text>AL</text></box>
+        <box class="face b" style="animation-delay: 380ms"><text>GH</text></box>
+        <box class="face c" style="animation-delay: 460ms"><text>KJ</text></box>
+        <box class="face d" style="animation-delay: 540ms"><text>LT</text></box>
+        <box class="face e" style="animation-delay: 620ms"><text>+8</text></box>
+      </box>
+      <box class="card" style="animation-delay: 500ms"><box class="dot"/><box class="lines"><text class="t">Build finished</text><text class="s">all 412 tests passed</text></box></box>
+      <box class="card" style="animation-delay: 580ms"><box class="dot b"/><box class="lines"><text class="t">New comment</text><text class="s">Grace: nice work on the shader</text></box></box>
+      <box class="card" style="animation-delay: 660ms"><box class="dot c"/><box class="lines"><text class="t">Release planned</text><text class="s">Friday, 10:00</text></box></box>
+    </box>
   </box>
 </box>
