@@ -10,6 +10,14 @@
 //! inside the window. Their look is CSS, and the owner's
 //! `::part(popup)`, `::part(popup-row)`, ... reach them.
 //!
+//! A list is a scroll container with at most a few rows in view (CSS sets
+//! how many: `max-height` of `native-popup-list`), with the normal scroll
+//! bar; the selected row is kept in view. A popup can have a companion
+//! window, `details`: a doc beside it (right of it, else left, else below)
+//! with its own size limits and scrolling, so the popup never changes size
+//! because of the doc. `doc` and `details` are Markdown-like text: code
+//! spans, bold, italic, lists, links, code blocks and paragraphs.
+//!
 //! The widget keeps the keyboard: the popups never take the focus. A
 //! click on a row calls the source's `pick`.
 //!
@@ -40,8 +48,15 @@ pub struct OverlaySpec {
     pub selected: Option<usize>,
     /// Text pieces in a line; a piece with a class gets it (`active`).
     pub text: Vec<(String, &'static str)>,
-    /// More text under the line or beside the list (a doc).
+    /// More text under the line (a doc), Markdown-like.
     pub doc: String,
+    /// The companion window beside the popup (the doc of the selected
+    /// item), Markdown-like. Empty: none.
+    pub details: String,
+    /// The width of the popup in pixels (0: as wide as its content). Give
+    /// a list one width for all its items, so it stays the same while
+    /// the user types and scrolls.
+    pub width: f32,
     /// A picture: an image or SVG name the UI has, and its size.
     pub picture: Option<OverlayPicture>,
     /// More classes for the popup node (`code` for a code font).
