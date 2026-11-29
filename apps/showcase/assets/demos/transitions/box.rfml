@@ -1,6 +1,6 @@
 <box class="demo t-box">
-  <text class="hint">Hover a tile, or press the button: padding, border-radius, border-width and opacity transition.</text>
-  <button class="switch try" on-click="toggle"><text>All of them</text></button>
+  <text class="hint">Hover a tile, or press play: padding, border-radius, border-width and opacity transition.</text>
+  <button class="play switch try" on-click="toggle"><svg/><text>Play all four</text></button>
   <box class="row">
     <box class="tile pad"><box class="inner"><text>padding</text></box></box>
     <box class="tile round"><box class="inner"><text>radius</text></box></box>

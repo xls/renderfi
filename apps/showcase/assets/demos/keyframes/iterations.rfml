@@ -1,5 +1,6 @@
 <box class="demo k-iter">
-  <text class="hint">Press Replay to run the counted ones again.</text>
+  <text class="hint">The same keyframes four ways. Press play to run the counted ones again.</text>
+  <button class="play try" on-click="app.replay"><svg/><text>Play again</text></button>
   <box class="lane"><text class="name">infinite</text><box class="track"><box class="block a"/></box></box>
   <box class="lane"><text class="name">infinite alternate</text><box class="track"><box class="block b"/></box></box>
   <box class="lane"><text class="name">2 forwards</text><box class="track"><box class="block c"/></box></box>

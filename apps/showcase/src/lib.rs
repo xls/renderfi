@@ -12,6 +12,7 @@
 //! | `toggle` | toggles the class `on` on the node; the demo's CSS follows it (`.x.on`, `:has(.x.on)`, `.x.on + .y`) |
 //! | `pick` | the class `on` on the node and off on its siblings |
 //! | `scroll:SELECTOR` | glides the first node that matches in the same copy of the demo into view (`Ui::scroll_into_view`) |
+//! | `app.replay` | builds the demo again: one-shot animations run again (the Replay button, and the play buttons of such demos) |
 //! | `open:ID` | opens another demo (`open:layout/tree`) |
 //!
 //! The Widgets demos have a few more (toasts, dialogs, context menus), in
