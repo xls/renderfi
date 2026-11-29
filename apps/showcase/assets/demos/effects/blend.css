@@ -1,15 +1,22 @@
-/* mix-blend-mode: how a node mixes with what is under it. The discs move
-   over the gradient, so each mode shows on every color. */
-.e-blend .grid { flex-direction: row; gap: 14; flex-wrap: wrap }
-.e-blend .cell { flex-direction: column; gap: 4; align-items: center }
-.e-blend .base { width: 120; height: 100; border-radius: 8; background-image: linear-gradient(#4a8cff, #ffc371) }
-.e-blend .disc { position: absolute; left: 30; top: 20; width: 60; height: 60; border-radius: 30; background-color: #e5534b;
-                 animation: e-blend-slide 3s ease-in-out infinite alternate }
-@keyframes e-blend-slide { from { left: 6 } to { left: 54 } }
+/* mix-blend-mode: how a node mixes with what is under it. The disc moves
+   over a warm-to-cool picture that is darker at the bottom, so each mode
+   shows on light, dark and coloured parts. */
+.e-blend .grid { flex-direction: row; gap: 16; flex-wrap: wrap }
+.e-blend .cell { flex-direction: column; gap: 6; align-items: center }
+.e-blend .base { width: 130; height: 100; border-radius: 10; overflow: hidden;
+  background-image: linear-gradient(#00000000 35%, #1a103380),
+                    linear-gradient(100deg, #ffd56b, #ff7a8a 40%, #9b6bff 72%, #3fc8ff) }
+.e-blend .disc { position: absolute; left: 35; top: 20; width: 60; height: 60; border-radius: 30;
+  background-image: linear-gradient(135deg, #43e97b, #38f9d7 45%, #6a82fb);
+  animation: e-blend-slide 3s ease-in-out infinite alternate }
+@keyframes e-blend-slide { from { left: 6 } to { left: 64 } }
 .e-blend .multiply .disc { mix-blend-mode: multiply }
 .e-blend .screen .disc { mix-blend-mode: screen }
 .e-blend .overlay .disc { mix-blend-mode: overlay }
+.e-blend .soft-light .disc { mix-blend-mode: soft-light }
+.e-blend .color-dodge .disc { mix-blend-mode: color-dodge }
 .e-blend .difference .disc { mix-blend-mode: difference }
+.e-blend .exclusion .disc { mix-blend-mode: exclusion }
 /* isolation: isolate makes a group: the disc mixes only with the group,
-   which is empty, so it shows its own color */
+   which is empty, so it shows its own colour */
 .e-blend .group { width: 100%; height: 100%; isolation: isolate }

@@ -3,7 +3,10 @@
     <box class="cell multiply"><box class="base"><box class="disc"/></box><text class="label">multiply</text></box>
     <box class="cell screen"><box class="base"><box class="disc"/></box><text class="label">screen</text></box>
     <box class="cell overlay"><box class="base"><box class="disc"/></box><text class="label">overlay</text></box>
+    <box class="cell soft-light"><box class="base"><box class="disc"/></box><text class="label">soft-light</text></box>
+    <box class="cell color-dodge"><box class="base"><box class="disc"/></box><text class="label">color-dodge</text></box>
     <box class="cell difference"><box class="base"><box class="disc"/></box><text class="label">difference</text></box>
-    <box class="cell multiply"><box class="base"><box class="group"><box class="disc"/></box></box><text class="label">multiply, in isolation: isolate</text></box>
+    <box class="cell exclusion"><box class="base"><box class="disc"/></box><text class="label">exclusion</text></box>
+    <box class="cell multiply"><box class="base"><box class="group"><box class="disc"/></box></box><text class="label">multiply, isolation: isolate</text></box>
   </box>
 </box>
