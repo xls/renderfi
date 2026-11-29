@@ -3820,3 +3820,138 @@ fn a_press_sets_the_press_point_in_the_nodes_own_box() {
     press(&mut ui, 80.5, 48.0);
     assert_eq!((ui.css_var(d, "--press-x"), ui.css_var(d, "--press-y")), (Some("65.5px"), Some("8px")));
 }
+
+/// The widest word of a plain text is measured with one layout for all
+/// its words (`frame::words_together`). The number must be the one that a
+/// layout per word gives, to the bit: layouts depend on it.
+#[test]
+fn the_widest_word_from_one_layout_is_the_number_of_a_layout_per_word() {
+    use crate::frame::{Piece, words_alone, words_together};
+    use std::borrow::Cow;
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box><text id="t">x</text></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let base = ui.layout(ui.find("t").unwrap()).unwrap().style.text;
+    let set = ui.font_set().unwrap();
+    // words with kerning pairs, ligatures, digits and marks around them
+    let words = ["a", "Row", "number", "17", "AVATAR", "To", "fi", "office", "WAVE,", "(x)", "1,234.50", "it's", "Type-ahead", "T.", "ffl", "--", "Yo!", "Ty", "LT", "waffle;", "a\u{1f}b"];
+    let gaps = [" ", " ", "  ", "\t", "\n", " \r\n", ""];
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    let mut together = 0;
+    for case in 0..500 {
+        let texts: Vec<String> = (0..1 + next(4))
+            .map(|_| {
+                let mut t = String::from(gaps[next(gaps.len())]);
+                for _ in 0..next(6) {
+                    t.push_str(words[next(words.len())]);
+                    t.push_str(gaps[next(gaps.len())]);
+                }
+                t
+            })
+            .collect();
+        let pieces: Vec<Piece> = texts
+            .iter()
+            .map(|t| {
+                let style = rf_core::style::TextStyle {
+                    font_size: [9.0, 12.0, 13.5, 20.0][next(4)],
+                    weight: [400, 700][next(2)],
+                    italic: next(4) == 0,
+                    letter_spacing: [0.0, 0.0, 1.5][next(3)],
+                    bits: if next(4) == 0 { rf_core::style::TextStyle::TABULAR } else { 0 },
+                    ..base
+                };
+                Piece { text: Cow::Borrowed(t.as_str()), style, node: NodeId::NULL }
+            })
+            .collect();
+        let para = rf_core::style::TextStyle { align: [rf_core::style::TextAlign::Start, rf_core::style::TextAlign::Center, rf_core::style::TextAlign::End][next(3)], ..base };
+        let alone = words_alone(ui.fonts(), &set, &pieces, &para);
+        if let Some(w) = words_together(ui.fonts(), &set, &pieces, &para) {
+            together += 1;
+            assert_eq!(w.to_bits(), alone.to_bits(), "case {case}: {texts:?}: {w} and {alone}");
+        }
+    }
+    assert!(together > 300, "most cases have two words or more ({together})");
+    // not plain: text that is not ASCII, and text from right to left
+    let piece = |t: &'static str| [Piece { text: Cow::Borrowed(t), style: base, node: NodeId::NULL }];
+    assert!(words_together(ui.fonts(), &set, &piece("caf\u{e9} au lait"), &base).is_none());
+    assert!(words_together(ui.fonts(), &set, &piece("one two"), &rf_core::style::TextStyle { rtl: true, ..base }).is_none());
+}
+
+/// Setting stylesheets does not make the style index: the next update
+/// makes it, once. The same sheet set again changes nothing.
+#[test]
+fn the_style_index_is_made_once_for_many_sheets() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box class="a"><box id="b" class="b"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let made = ui.style_version();
+    ui.set_stylesheet("one", ".a { padding: 4 }").unwrap();
+    ui.set_stylesheet("two", ".b { width: 30; height: 10 }").unwrap();
+    ui.set_stylesheet("three", ".b { width: 50 }").unwrap();
+    assert_eq!(ui.style_version(), made, "no index before the update");
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.style_version(), made + 1, "one index for three sheets");
+    let b = ui.find("b").unwrap();
+    assert_eq!(ui.layout(b).unwrap().rect.width, 50.0);
+    // the same text again: the same sheet, nothing to do
+    ui.set_stylesheet("three", ".b { width: 50 }").unwrap();
+    assert_eq!(ui.update(200.0, 100.0).styled, 0);
+    assert_eq!(ui.style_version(), made + 1);
+    // another text: a new index, and the nodes are styled again
+    ui.set_stylesheet("three", ".b { width: 70 }").unwrap();
+    ui.update(200.0, 100.0);
+    assert_eq!((ui.style_version(), ui.layout(b).unwrap().rect.width), (made + 2, 70.0));
+    ui.remove_stylesheet("three");
+    ui.update(200.0, 100.0);
+    assert_eq!((ui.style_version(), ui.layout(b).unwrap().rect.width), (made + 3, 30.0));
+    // a second UI with the same text shares the parsed sheet
+    let mut other = Ui::with_threads(1);
+    other.set_stylesheet("two", ".b { width: 30; height: 10 }").unwrap();
+    assert!(std::sync::Arc::ptr_eq(&ui.sheets[1].1, &other.sheets[0].1));
+}
+
+/// `needs_render` and then `prepare_frame` are one frame: the UI is
+/// updated once, and a running animation takes one step. A change in
+/// between is still seen.
+#[test]
+fn a_frame_is_one_update() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", ".b { width: 100; height: 20; transition: width 1s linear } .wide { width: 300 }").unwrap();
+    let root = ui.load_markup(r#"<box><box id="b" class="b"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(400.0, 100.0);
+    let b = ui.find("b").unwrap();
+    ui.set(b, "class", "b wide").unwrap();
+    ui.update(400.0, 100.0);
+    ui.set_time(0.25);
+    assert!(ui.needs_render(400.0, 100.0));
+    assert!(ui.is_animating());
+    let (state, width) = (ui.frame.paint_state(&ui.ctx), ui.layout(b).unwrap().rect.width);
+    assert_eq!(width, 150.0);
+    ui.prepare_frame(400.0, 100.0);
+    assert_eq!(ui.frame.paint_state(&ui.ctx), state, "the frame of an update is not updated again");
+    // without `needs_render` before it, `prepare_frame` updates
+    ui.set_time(0.5);
+    ui.prepare_frame(400.0, 100.0);
+    assert_eq!(ui.layout(b).unwrap().rect.width, 200.0);
+    // a change after `needs_render` is in the frame
+    ui.set_time(0.75);
+    assert!(ui.needs_render(400.0, 100.0));
+    let root_box = ui.context().root().unwrap();
+    let new = ui.add(Some(root_box), "box", "width: 10; height: 10").unwrap();
+    ui.prepare_frame(400.0, 100.0);
+    assert!(ui.layout(new).is_some(), "the node added after needs_render is laid out");
+    // a new time after `needs_render` too
+    assert!(ui.needs_render(400.0, 100.0));
+    ui.set_time(1.0);
+    ui.prepare_frame(400.0, 100.0);
+    assert_eq!(ui.layout(b).unwrap().rect.width, 300.0);
+}

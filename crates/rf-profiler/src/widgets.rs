@@ -1,5 +1,6 @@
-//! The native widgets of the viewer: frame bars, the flame chart, the
-//! zone table, the counter graphs and the memory pane. Each paints from the shared
+//! The native widgets of the viewer: the gap graph, frame bars, the flame
+//! chart, the zone table, the counter graphs, the memory pane and the list
+//! of the slowest frames. Each paints from the shared
 //! [`Model`] and changes it on input; the [`Profiler`](crate::Profiler)
 //! repaints the others when the model's version moved.
 //!
@@ -7,6 +8,7 @@
 //! it does not count as the app's.
 
 use crate::flame::{self, FlameBox, FlameColors, FlameSource, Marks, fit_text};
+use crate::history::{self, FrameRec, Part};
 use crate::memory::MemoryView;
 use crate::model::{Column, Hit, Model, ZoneStat, duration_text, value_text};
 use renderfi::mem::{bytes_text, change_text};
@@ -44,6 +46,8 @@ pub const FLAME: &str = "profiler-flame";
 pub const TABLE: &str = "profiler-table";
 pub const COUNTERS: &str = "profiler-counters";
 pub const MEMORY: &str = "profiler-memory";
+pub const HISTORY: &str = "profiler-history";
+pub const SLOWEST: &str = "profiler-slowest";
 
 /// Register the widget types of a profiler.
 pub fn register(ui: &mut Ui, shared: &Arc<Shared>) -> Result<(), Error> {
@@ -60,6 +64,10 @@ pub fn register(ui: &mut Ui, shared: &Arc<Shared>) -> Result<(), Error> {
     ui.register_native(COUNTERS, "box", vec![], &focusable, move |_| Box::new(Counters { shared: s.clone(), scroll: 0.0, content: 0.0, pointer: None }))?;
     let s = shared.clone();
     ui.register_native(MEMORY, "box", vec![], &focusable, move |_| Box::new(Memory { shared: s.clone(), scroll: 0.0 }))?;
+    let s = shared.clone();
+    ui.register_native(HISTORY, "box", vec![], &focusable, move |_| Box::new(Gaps { shared: s.clone(), hover: None }))?;
+    let s = shared.clone();
+    ui.register_native(SLOWEST, "box", vec![], &focusable, move |_| Box::new(Slowest { shared: s.clone(), hover: None }))?;
     Ok(())
 }
 
@@ -119,6 +127,202 @@ fn text_right(p: &mut Painter, text: &str, style: &TextStyle, right: f32, y: f32
 fn text_fit(p: &mut Painter, text: &str, style: &TextStyle, width: f32, x: f32, y: f32) {
     if let Some(layout) = fit_text(p, text, style, width) {
         p.draw_text(&layout, x, y, style.color);
+    }
+}
+
+// ---- frame gaps -----------------------------------------------------------------
+
+/// The width of a column of the gap graph.
+pub const GAP_COLUMN: f32 = 2.0;
+/// The height of the text line at the top of the gap graph.
+const GAP_TEXT: f32 = 16.0;
+/// The parts of a column from the bottom up. The wait is on top: it is
+/// what a gap too long for the graph loses.
+const STACK: [Part; 8] = [Part::Input, Part::Update, Part::Build, Part::Present, Part::Other, Part::Tools, Part::Untraced, Part::Wait];
+
+/// The color of a part of a frame's gap. The stylesheet has the same
+/// colors for the legend.
+fn part_color(c: &Colors, part: Part) -> u32 {
+    match part {
+        Part::Wait => alpha(c.muted, 0x70),
+        Part::Input => c.accent,
+        Part::Update => c.ok,
+        Part::Build => c.warn,
+        Part::Present => c.gpu,
+        Part::Other => alpha(c.fg, 0xB0),
+        Part::Tools => alpha(c.accent, 0x60),
+        Part::Untraced => c.bad,
+    }
+}
+
+/// The frame history as a graph: one column of [`GAP_COLUMN`] pixels per
+/// frame, or per run of frames when there are more frames than columns
+/// (then the frame with the longest gap of the run, so that no slow frame
+/// is lost). A column is the gap split into its parts. The scale is
+/// `history::scale`: a gap longer than the top is cut there and gets a
+/// mark. The text line tells the numbers of the column under the pointer,
+/// else of the newest frame. A click selects the frame while its zones are
+/// still in the capture.
+pub struct Gaps {
+    shared: Arc<Shared>,
+    /// The column under the pointer.
+    hover: Option<usize>,
+}
+
+impl Gaps {
+    fn columns(m: &Model, width: f32) -> Vec<Option<FrameRec>> {
+        m.history.columns((width / GAP_COLUMN) as usize)
+    }
+}
+
+impl NativeWidget for Gaps {
+    fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+        tool_scope!(self.shared, "profiler.paint.history");
+        let m = self.shared.model();
+        let (c, size) = (Colors::of(cx), cx.size());
+        p.rect(Rect::new(0.0, 0.0, size.width, size.height), c.bg);
+        let columns = Gaps::columns(&m, size.width);
+        let top = history::scale(&columns) as f32;
+        let (chart_top, chart_bottom) = (GAP_TEXT + 3.0, size.height - 1.0);
+        let height = (chart_bottom - chart_top).max(1.0);
+        let selected = |index: u64| m.selection.is_some_and(|(a, b)| index >= a && index <= b);
+        for (i, r) in columns.iter().enumerate() {
+            let Some(r) = r else { continue };
+            let x = i as f32 * GAP_COLUMN;
+            if selected(r.index) {
+                p.rect(Rect::new(x, chart_top - 3.0, GAP_COLUMN, height + 3.0), alpha(c.accent, 0x50));
+            } else if self.hover == Some(i) {
+                p.rect(Rect::new(x, chart_top - 3.0, GAP_COLUMN, height + 3.0), alpha(c.fg, 0x30));
+            }
+            let mut y = chart_bottom;
+            for part in STACK {
+                let to = (y - r.part(part) as f32 / top * height).max(chart_top);
+                // (a part under a third of a pixel is not worth a rectangle)
+                if y - to >= 0.3 {
+                    p.rect(Rect::new(x, to, GAP_COLUMN, y - to), part_color(&c, part));
+                }
+                y = to;
+            }
+            if r.interval as f32 > top {
+                // cut at the top: the gap is longer than the graph shows
+                p.rect(Rect::new(x, chart_top - 3.0, GAP_COLUMN, 2.0), c.fg);
+            }
+        }
+        let (fg, muted) = (mono(cx, c.fg), mono(cx, c.muted));
+        let frame = self.hover.and_then(|i| columns.get(i).copied().flatten()).or(m.history.last().copied());
+        match frame {
+            Some(r) => {
+                let x = 6.0 + p.text(&format!("frame {}", r.index), &fg, 6.0, 2.0) + 14.0;
+                text_fit(p, &r.text(), &fg, size.width - x - 110.0, x, 2.0);
+                text_right(p, &format!("top {}", duration_text(top as u64)), &muted, size.width - 6.0, 2.0);
+            }
+            None => drop(p.text("no frames yet", &muted, 6.0, 2.0)),
+        }
+    }
+
+    fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
+        tool_scope!(self.shared, "profiler.event.history");
+        match *event {
+            Event::PointerDown { x, button: PointerButton::Primary, .. } => {
+                let mut m = self.shared.model();
+                let column = Gaps::columns(&m, cx.size().width).get((x.max(0.0) / GAP_COLUMN) as usize).copied().flatten();
+                let Some(r) = column else { return Handled::No };
+                m.select_frame(r.index);
+                cx.request_repaint();
+                Handled::Yes
+            }
+            Event::PointerMove { x, .. } => {
+                let at = Some((x.max(0.0) / GAP_COLUMN) as usize);
+                if at != self.hover {
+                    self.hover = at;
+                    cx.request_repaint();
+                }
+                Handled::No
+            }
+            Event::PointerLeave => {
+                self.hover = None;
+                cx.request_repaint();
+                Handled::No
+            }
+            _ => Handled::No,
+        }
+    }
+
+    fn cursor(&self, _x: f32, _y: f32) -> Option<&str> {
+        Some("pointer")
+    }
+}
+
+// ---- the slowest frames ---------------------------------------------------------
+
+/// The frames with the longest gaps since the last Clear, the longest
+/// first, each with its parts. A click selects the frame while its zones
+/// are still in the capture.
+pub struct Slowest {
+    shared: Arc<Shared>,
+    /// The line under the pointer.
+    hover: Option<usize>,
+}
+
+impl Slowest {
+    fn line_at(m: &Model, y: f32) -> Option<usize> {
+        let i = (y / TABLE_ROW).floor();
+        (i >= 0.0 && (i as usize) < m.history.slowest().len()).then_some(i as usize)
+    }
+}
+
+impl NativeWidget for Slowest {
+    fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+        tool_scope!(self.shared, "profiler.paint.slowest");
+        let m = self.shared.model();
+        let (c, size) = (Colors::of(cx), cx.size());
+        p.rect(Rect::new(0.0, 0.0, size.width, size.height), c.bg);
+        let (fg, muted) = (mono(cx, c.fg), mono(cx, c.muted));
+        if m.history.slowest().is_empty() {
+            p.text("no frames since the last Clear", &muted, 8.0, 6.0);
+        }
+        for (i, r) in m.history.slowest().iter().enumerate() {
+            let y = i as f32 * TABLE_ROW;
+            if m.selection == Some((r.index, r.index)) {
+                p.rect(Rect::new(0.0, y, size.width, TABLE_ROW), alpha(c.accent, 0x40));
+            } else if self.hover == Some(i) {
+                p.rect(Rect::new(0.0, y, size.width, TABLE_ROW), alpha(c.fg, 0x14));
+            }
+            // a frame whose zones are gone from the capture is muted: a click cannot show it
+            let style = if m.bar(r.index).is_some() { &fg } else { &muted };
+            text_fit(p, &format!("{:>2}  frame {}   {}", i + 1, r.index, r.text()), style, size.width - 16.0, 8.0, y + 3.0);
+        }
+    }
+
+    fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
+        tool_scope!(self.shared, "profiler.event.slowest");
+        let mut m = self.shared.model();
+        match *event {
+            Event::PointerDown { y, button: PointerButton::Primary, .. } => {
+                let Some(r) = Slowest::line_at(&m, y).map(|i| m.history.slowest()[i]) else { return Handled::No };
+                m.select_frame(r.index);
+                cx.request_repaint();
+                Handled::Yes
+            }
+            Event::PointerMove { y, .. } => {
+                let at = Slowest::line_at(&m, y);
+                if at != self.hover {
+                    self.hover = at;
+                    cx.request_repaint();
+                }
+                Handled::No
+            }
+            Event::PointerLeave => {
+                self.hover = None;
+                cx.request_repaint();
+                Handled::No
+            }
+            _ => Handled::No,
+        }
+    }
+
+    fn cursor(&self, _x: f32, _y: f32) -> Option<&str> {
+        Some("pointer")
     }
 }
 
@@ -209,7 +413,14 @@ impl NativeWidget for Bars {
             x += p.text(&format!("CPU {}", duration_text(f.cpu)), &fg, x, 2.0) + 14.0;
             p.rect(Rect::new(x, 6.0, 7.0, 7.0), c.gpu);
             x += 11.0;
-            x += p.text(&format!("GPU {}", duration_text(f.gpu)), &fg, x, 2.0) + 18.0;
+            x += p.text(&format!("GPU {}", duration_text(f.gpu)), &fg, x, 2.0) + 14.0;
+            // the whole time to the next frame, and how much of it no zone explains
+            if let Some(r) = m.history.get(f.index) {
+                p.rect(Rect::new(x, 6.0, 7.0, 7.0), c.bad);
+                x += 11.0;
+                x += p.text(&format!("gap {}   untraced {}", duration_text(r.interval as u64), duration_text(r.untraced() as u64)), &fg, x, 2.0) + 14.0;
+            }
+            x += 4.0;
             if !shown.is_empty() {
                 let mean = shown.iter().map(|f| f.cpu).sum::<u64>() / shown.len() as u64;
                 p.text(&format!("{} frames   mean CPU {}   worst {}", shown.len(), duration_text(mean), duration_text(peak as u64)), &muted, x, 2.0);

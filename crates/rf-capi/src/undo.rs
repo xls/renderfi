@@ -112,13 +112,26 @@ unsafe fn undo<'a>(context: RfContext) -> Result<(&'a CContext, &'a mut Undo), R
     Ok((c, u))
 }
 
-/// Run `f` (which may call the app's callbacks) with the stack marked running.
+impl Undo {
+    /// A callback of the stack runs now: the context is in use.
+    pub(crate) fn is_running(&self) -> bool {
+        self.running.get()
+    }
+}
+
+/// Run `f` (which may call the app's callbacks) with the stack marked
+/// running. The mark is taken off on every way out, also a panic.
 fn run<R>(c: &CContext, u: &mut Undo, f: impl FnOnce(&mut UndoStack<CUndo>, &mut &CContext) -> R) -> R {
+    struct Running<'a>(&'a Cell<bool>);
+    impl Drop for Running<'_> {
+        fn drop(&mut self) {
+            self.0.set(false);
+        }
+    }
     u.running.set(true);
+    let _running = Running(&u.running);
     let mut cx = c;
-    let r = f(&mut u.stack, &mut cx);
-    u.running.set(false);
-    r
+    f(&mut u.stack, &mut cx)
 }
 
 #[unsafe(no_mangle)]
@@ -197,7 +210,8 @@ pub unsafe extern "C" fn rfUndoEndGroup(context: RfContext, cancel: RfBool32) ->
             if cancel != 0 {
                 run(c, u, |stack, cx| stack.cancel(cx));
             } else {
-                u.stack.commit();
+                // the free callbacks of dropped redo steps run here: app code too
+                run(c, u, |stack, _| stack.commit());
             }
             RF_SUCCESS
         }

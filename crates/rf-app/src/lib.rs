@@ -92,7 +92,7 @@ pub use add_in::{AddIn, Claims, FrameContext, add_in, add_in_names, claim_add_in
 pub use clipboard::{ClipboardHost, clipboard_actions};
 pub use frame_clock::{FrameClock, FrameStats};
 pub use html_files::{FILE_ACTION, HtmlFiles, accept_patterns, dialog_for};
-pub use run::{App, Flow, run, run_on};
+pub use run::{App, Flow, run, run_on, turn};
 #[cfg(feature = "tools")]
 pub use rf_inspect;
 pub use rf_render::gpu::PresentMode;
@@ -304,13 +304,18 @@ pub struct AppOptions {
     /// [`AppOptions::from_env`] takes it from `RF_PRESENT_MODE`
     /// (`low-latency`, `vsync` or `immediate`).
     pub present_mode: Option<PresentMode>,
+    /// At most this many frames per second while only an animation asks
+    /// for frames; input still gets every display frame
+    /// ([`FrameClock::set_max_fps`]). `None`: `RF_MAX_FPS`, else every
+    /// frame the display has.
+    pub max_animation_fps: Option<u32>,
 }
 
 impl Default for AppOptions {
     /// No render thread and the default present mode. This reads no
     /// environment variable: see [`AppOptions::from_env`].
     fn default() -> AppOptions {
-        AppOptions { render_thread: false, present_mode: None }
+        AppOptions { render_thread: false, present_mode: None, max_animation_fps: None }
     }
 }
 
@@ -320,7 +325,7 @@ impl AppOptions {
     /// it, so the variables work in every app that does not set options
     /// of its own.
     pub fn from_env() -> AppOptions {
-        AppOptions { render_thread: rf_util::env::on("RF_RENDER_THREAD"), present_mode: rf_util::env::parsed("RF_PRESENT_MODE", PresentMode::parse) }
+        AppOptions { render_thread: rf_util::env::on("RF_RENDER_THREAD"), present_mode: rf_util::env::parsed("RF_PRESENT_MODE", PresentMode::parse), max_animation_fps: None }
     }
 
     /// The present mode to use: the one set, else low latency (the frame
@@ -347,7 +352,11 @@ impl<U: WindowUi> AppWindow<U> {
             None => Renderer::new(&window),
         };
         let renderer = renderer.with_options(platform, ui.ui().render_threads(), options);
-        Ok(AppWindow::assemble(platform, window, renderer, desc, ui))
+        let mut opened = AppWindow::assemble(platform, window, renderer, desc, ui);
+        if options.max_animation_fps.is_some() {
+            opened.clock.set_max_fps(options.max_animation_fps);
+        }
+        Ok(opened)
     }
 
     /// [`AppWindow::open`] for a window the caller made, with the renderer
@@ -444,7 +453,10 @@ impl<U: WindowUi> AppWindow<U> {
         // before asking the UI: a window moved to another screen draws again
         follow_screen(ui, &self.window);
         let mut changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
-        changed |= self.ui.after_update();
+        {
+            rf_trace::zone!("app.after_update");
+            changed |= self.ui.after_update();
+        }
         let drew = changed || self.force;
         if drew {
             self.force = false;
@@ -452,6 +464,7 @@ impl<U: WindowUi> AppWindow<U> {
             if let Err(e) = self.renderer.draw(ui, &mut self.window, pw, ph, scale) {
                 note!("render failed: {e}");
             }
+            rf_trace::zone!("app.follow");
             follow_ui(ui, &mut self.window, &mut self.last_cursor);
         }
         self.clock.end(&mut self.window, &mut self.renderer, self.ui.ui(), drew);
@@ -459,6 +472,12 @@ impl<U: WindowUi> AppWindow<U> {
         // one that left new pictures for later (its upload budget)
         self.force |= self.renderer.take_skipped() || self.renderer.images_waiting();
         drew
+    }
+
+    /// At most `fps` frames per second while only an animation asks for
+    /// frames ([`FrameClock::set_max_fps`]); `None`: every display frame.
+    pub fn set_max_animation_fps(&mut self, fps: Option<u32>) {
+        self.clock.set_max_fps(fps);
     }
 
     /// How long the loop may sleep for this window: until the next frame
@@ -480,6 +499,7 @@ impl<U: WindowUi> AppWindow<U> {
     /// as actions: handle them like those of [`AppWindow::event`]. Its
     /// copy, cut and paste are done here, through the window's clipboard.
     pub fn access_actions(&mut self, access: &mut rf_access::Bridge) -> Vec<Action> {
+        rf_trace::zone!("app.access");
         let asked = access.window(self.access_key()).actions(self.ui.ui_mut());
         let actions = clipboard_actions(self.ui.ui_mut(), asked);
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
@@ -491,6 +511,7 @@ impl<U: WindowUi> AppWindow<U> {
     /// bridge, where it is one frame. Costs nothing while no screen reader
     /// runs.
     pub fn update_access(&self, access: &mut rf_access::Bridge, drew: bool) {
+        rf_trace::zone!("app.access");
         let active = access.is_active();
         let mut w = access.window(self.access_key());
         w.set_window(&self.title, self.focused);
@@ -1130,6 +1151,7 @@ impl Renderer {
                 Ok(())
             }
             Renderer::Cpu(cpu) => {
+                check_cpu_size(pw, ph)?;
                 cpu.surface_for(pw, ph);
                 #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
                 if let CpuTarget { surface: Some(s), damage, .. } = cpu {
@@ -1146,6 +1168,7 @@ impl Renderer {
                     None
                 } else {
                     // their pixels are images of the UI: they stay here
+                    check_cpu_size(pw, ph)?;
                     #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
                     ui.fill_cpu_targets();
                     cpu.surface_for(pw, ph);
@@ -1305,6 +1328,17 @@ fn log_present(window: &pf::Window, took: std::time::Duration) {
         );
         cell.set((None, 0, 0, Duration::ZERO));
     });
+}
+
+/// The CPU renderer draws into one surface, and a surface is at most
+/// 32767 pixels wide and high (`Surface::new`). A larger window gets an
+/// error for each frame, not a panic.
+fn check_cpu_size(pw: u32, ph: u32) -> Result<(), String> {
+    const MAX_SIDE: u32 = 32767;
+    if pw > MAX_SIDE || ph > MAX_SIDE {
+        return Err(format!("the window is {pw} x {ph} pixels: the CPU renderer draws at most {MAX_SIDE} x {MAX_SIDE}"));
+    }
+    Ok(())
 }
 
 fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarget, redo: &mut Redo, overlays: Vec<OverlayFrame>, window: &mut pf::Window, scale: f32) {
@@ -1597,6 +1631,7 @@ pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
 }
 
 pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
+    rf_trace::zone!("app.access");
     access.set_native(native_window(window));
     if access.is_active() {
         access.set_geometry(window.screen_position(), window.scale());

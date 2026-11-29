@@ -298,6 +298,71 @@ struct Conn {
     x: Xlib,
 }
 
+/// Inside `Conn::trap`: an X error is expected and only noted.
+static TRAPPING: AtomicBool = AtomicBool::new(false);
+/// An X error came inside `Conn::trap`.
+static TRAP_ERROR: AtomicBool = AtomicBool::new(false);
+/// X errors outside `Conn::trap` since the start.
+static X_ERRORS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Only the first errors are printed: a broken app must not flood the log.
+const X_ERRORS_PRINTED: u32 = 16;
+
+/// The error handler of the process for X protocol errors. Xlib's own
+/// handler prints the error and calls `exit(1)`. But most protocol errors
+/// are harmless races: a window of another app (the requestor of a
+/// selection, a drag source) is gone before the answer arrives. So an
+/// error is logged and the app goes on. Installed once, in `connect`.
+unsafe extern "C" fn on_x_error(_: *mut Display, event: *mut std::ffi::c_void) -> c_int {
+    if TRAPPING.load(Ordering::Relaxed) {
+        TRAP_ERROR.store(true, Ordering::Relaxed);
+        return 0;
+    }
+    let n = X_ERRORS.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: Xlib passes a valid XErrorEvent (NULL is checked).
+    if let (true, Some(e)) = (n < X_ERRORS_PRINTED, unsafe { (event as *const XErrorEvent).as_ref() }) {
+        eprintln!("[rf-platform] X error {} ({}) in request {}.{} for resource {:#x}; the app goes on", e.error_code, x_error_name(e.error_code), e.request_code, e.minor_code, e.resourceid);
+        if n + 1 == X_ERRORS_PRINTED {
+            eprintln!("[rf-platform] more X errors are not printed");
+        }
+    }
+    0 // (Xlib ignores the value)
+}
+
+/// The name of a core X error code.
+fn x_error_name(code: u8) -> &'static str {
+    const NAMES: [&str; 18] = [
+        "Success", "BadRequest", "BadValue", "BadWindow", "BadPixmap", "BadAtom", "BadCursor", "BadFont", "BadMatch", "BadDrawable", "BadAccess", "BadAlloc", "BadColor", "BadGC", "BadIDChoice", "BadName",
+        "BadLength", "BadImplementation",
+    ];
+    NAMES.get(code as usize).copied().unwrap_or("an extension's error")
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+
+    /// The handler returns (it does not end the process), counts the error,
+    /// and inside a trap it only sets the trap's flag.
+    #[test]
+    fn an_x_error_is_noted_and_the_process_goes_on() {
+        let mut e = XErrorEvent { type_: 0, display: ptr::null_mut(), resourceid: 0x1234, serial: 1, error_code: 3, request_code: 18, minor_code: 0 };
+        let p = &mut e as *mut XErrorEvent as *mut std::ffi::c_void;
+        let before = X_ERRORS.load(Ordering::Relaxed);
+        // SAFETY: a valid event; the display is not used.
+        assert_eq!(unsafe { on_x_error(ptr::null_mut(), p) }, 0);
+        assert_eq!(X_ERRORS.load(Ordering::Relaxed), before + 1);
+        TRAPPING.store(true, Ordering::Relaxed);
+        TRAP_ERROR.store(false, Ordering::Relaxed);
+        // SAFETY: as above.
+        unsafe { on_x_error(ptr::null_mut(), p) };
+        TRAPPING.store(false, Ordering::Relaxed);
+        assert!(TRAP_ERROR.load(Ordering::Relaxed));
+        assert_eq!(X_ERRORS.load(Ordering::Relaxed), before + 1, "a trapped error is not counted");
+        assert_eq!(x_error_name(3), "BadWindow");
+        assert_eq!(x_error_name(200), "an extension's error");
+    }
+}
+
 impl Conn {
     fn win_index(&self, id: WindowId) -> Option<usize> {
         self.windows.iter().position(|w| w.id == id)
@@ -312,25 +377,20 @@ impl Conn {
         unsafe { (self.x.XFlush)(self.display) };
     }
 
-    /// Runs `f`, catching X errors instead of letting Xlib end the
-    /// process. For calls on other apps' windows, which can go away at any
-    /// time. `None` when an error came. Costs two round trips.
+    /// Runs `f` and tells if an X error came from it. For calls on other
+    /// apps' windows, which can go away at any time: there an error is
+    /// normal, so it is not logged. `None` when an error came. Costs two
+    /// round trips.
     fn trap<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
-        static ERROR: AtomicBool = AtomicBool::new(false);
-        unsafe extern "C" fn note(_: *mut Display, _: *mut std::ffi::c_void) -> c_int {
-            ERROR.store(true, Ordering::Relaxed);
-            0
-        }
-        // SAFETY: open display. Xlib is used from this thread only, so the
-        // handler is ours until it is put back.
+        // SAFETY: open display. Xlib is used from this thread only.
         unsafe {
-            (self.x.XSync)(self.display, 0);
-            ERROR.store(false, Ordering::Relaxed);
-            let old = (self.x.XSetErrorHandler)(Some(note));
+            (self.x.XSync)(self.display, 0); // errors of earlier calls are not ours
+            TRAP_ERROR.store(false, Ordering::Relaxed);
+            TRAPPING.store(true, Ordering::Relaxed);
             let value = f();
             (self.x.XSync)(self.display, 0);
-            (self.x.XSetErrorHandler)(old);
-            (!ERROR.load(Ordering::Relaxed)).then_some(value)
+            TRAPPING.store(false, Ordering::Relaxed);
+            (!TRAP_ERROR.load(Ordering::Relaxed)).then_some(value)
         }
     }
 
@@ -1286,6 +1346,9 @@ impl X11Backend {
                 let name = std::env::var("DISPLAY").unwrap_or_default();
                 return Err(Error(format!("cannot open the X display {name:?}")));
             }
+            // Xlib's default handler ends the process on any protocol
+            // error. Ours logs the error and goes on (see `on_x_error`).
+            (x.XSetErrorHandler)(Some(on_x_error));
             let screen = (x.XDefaultScreen)(display);
             let root = (x.XRootWindow)(display, screen);
             // Prefer a 32-bit visual: it keeps the alpha channel.

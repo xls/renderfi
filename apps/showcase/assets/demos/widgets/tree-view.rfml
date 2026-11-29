@@ -3,7 +3,7 @@
   <box class="row top">
     <box class="widget-card">
       <text class="label">Plain: one label per row</text>
-      <tree-view class="plain try" row-height="22" indent="14"/>
+      <tree-view class="plain try" row-height="22" indent="14" on-load="tree.load"/>
     </box>
     <box class="widget-card">
       <text class="label">tree-columns, tree-column and a tree-template of tree-cells</text>

@@ -32,6 +32,7 @@ rf-widgets = { path = "../../crates/rf-widgets" }
 rf-app = { path = "../../crates/rf-app" }
 rf-charts = { path = "../../crates/rf-charts" }
 rf-markdown = { path = "../../crates/rf-markdown" }
+rf-math = { path = "../../crates/rf-math" }
 
 [dev-dependencies]
 rf-testkit = { path = "../../crates/rf-testkit" }

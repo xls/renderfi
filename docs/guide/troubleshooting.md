@@ -394,7 +394,7 @@ To find which, run the app with `RF_PLATFORM_LOG=1` and let an animation run wit
 
 - **macOS:** look for `display link: ... callbacks/s, ... frame events/s` and `waits ended per second: ...`. The full list of lines is in [the macOS page](../platforms/macos.md) (section "Frame pacing"). Low callbacks/s: the system runs the link slowly (check the line `frame rate range`, and Low Power Mode). Callbacks at the screen's rate but few frame events: the loop does not wake up for them; report it with the log.
 - **Windows:** look for `waits ended per second: N by a swapchain's frame ...`. Without a GPU swapchain (the CPU renderer), a timer drives the clock, and `by the timer` counts the frames.
-- **Everywhere:** `RF_FRAME_CLOCK=timer` paces frames with a timer instead of the display. If that fixes it, the display's events are the problem. `RF_MAX_FPS=n` (macOS) caps the rate, to test a slower screen.
+- **Everywhere:** `RF_FRAME_CLOCK=timer` paces frames with a timer instead of the display. If that fixes it, the display's events are the problem. `RF_MAX_FPS=n` caps the rate of animations (on macOS also the display link's rate), to test a slower screen.
 
 The test `display_frames_wake_the_loop_without_input` (in `crates/rf-platform/src/backend/headless.rs`) checks the rule for all backends: a display that ticks on another thread wakes a loop that sleeps with no timeout, and no input event is needed.
 

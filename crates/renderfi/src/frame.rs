@@ -375,6 +375,19 @@ const NO_INK: Bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NE
 /// smoothed, boxes snapped to pixels).
 const CULL_MARGIN: f32 = 4.0;
 
+/// The kept ink bounds (`FrameState::ink_of`).
+#[derive(Default)]
+struct Ink {
+    /// By node index: (stamp, bounds). The bounds hold when the stamp is
+    /// `INK_VALID`.
+    at: Vec<(u32, Bounds)>,
+    /// Counts the calls of `ink_sync` that dropped bounds.
+    round: u32,
+}
+
+/// The stamp of ink bounds that hold.
+const INK_VALID: u32 = u32::MAX;
+
 fn bounds_of(r: Rect) -> Bounds {
     [r.x, r.y, r.x + r.width, r.y + r.height]
 }
@@ -385,21 +398,6 @@ fn union(a: Bounds, b: Bounds) -> Bounds {
 
 fn intersection(a: Bounds, b: Bounds) -> Bounds {
     [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
-}
-
-/// The style of `id` changed, or how it is drawn: the kept ink of the node
-/// and of the nodes above it does not hold (see `FrameState::ink_epoch`).
-fn ink_stale(ink: &mut [(u32, Bounds)], ctx: &Context, id: NodeId) {
-    if ink.is_empty() {
-        return;
-    }
-    let mut cur = Some(id);
-    while let Some(n) = cur {
-        if let Some(e) = n.index().and_then(|i| ink.get_mut(i)) {
-            e.0 = u32::MAX;
-        }
-        cur = ctx.node(n).and_then(|x| x.parent);
-    }
 }
 
 /// True when `ink` (layout coordinates), moved by `off`, is all outside `clip`.
@@ -682,15 +680,11 @@ pub(crate) struct FrameState {
     /// planes stay the same: (node, planes, order). See
     /// `FrameState::depth_order`.
     pub(crate) space_orders: RefCell<Vec<crate::space3d::KeptOrder>>,
-    /// What each subtree can draw, for culling (see `ink_of`): (`ink_epoch`
-    /// when it was found, bounds).
-    ink: Vec<(u32, Bounds)>,
-    /// Goes up when the kept `ink` no longer holds as a whole: a new
-    /// layout, nodes that glide. A node styled to other values makes only
-    /// its own entry and those above it stale (`ink_stale`). So a frame
-    /// that changes a color does not find the ink of every culled subtree
-    /// again.
-    ink_epoch: u32,
+    /// What each subtree can draw, for culling and hit tests (see `ink_of`).
+    ink: RefCell<Ink>,
+    /// The hit test visits every node, as it would without ink bounds.
+    #[cfg(test)]
+    pub(crate) hit_all: bool,
     warnings: Vec<String>,
     warned: HashSet<String>,
     /// `svg` and `image` nodes laid out without their image: (node, src,
@@ -1571,6 +1565,59 @@ fn rare_layout(fonts: &FontCollection, spans: &mut [Span], boxes: &[InlineBox], 
     tl
 }
 
+/// The width of the widest word of `pieces`: one layout per word.
+pub(crate) fn words_alone(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &TextStyle) -> f32 {
+    pieces
+        .iter()
+        .flat_map(|p| p.text.split_whitespace().map(move |word| (word, p)))
+        .map(|(word, p)| {
+            let one = [Piece { text: Cow::Borrowed(word), style: p.style, node: p.node }];
+            text_layout(fonts, set, &one, &[], para, Widths::default()).width
+        })
+        .fold(0.0f32, f32::max)
+}
+
+/// `words_alone` with one layout for all words: each word is a paragraph
+/// of its own, in a piece of its own, so it gets the glyphs, the kerning
+/// and the width it has alone, and the widest line is the widest word.
+/// Only for plain text, where that is sure: ASCII (no marks, no clusters
+/// of characters, nothing right to left), left to right, without rare
+/// paragraph values (an indent, a line clamp). `None`: not such a text.
+pub(crate) fn words_together(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &TextStyle) -> Option<f32> {
+    if para.rare != 0 || para.rtl || pieces.len() > 16 || !pieces.iter().all(|p| p.text.is_ascii()) {
+        return None;
+    }
+    // "word\nword\nword": every word with the line end after it
+    let mut text = String::new();
+    let mut ends: Vec<(usize, usize)> = Vec::new();
+    for (i, p) in pieces.iter().enumerate() {
+        for word in p.text.split_whitespace() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            // (the line end belongs to the piece of the word before it)
+            if let Some(last) = ends.last_mut() {
+                last.0 = text.len();
+            }
+            text.push_str(word);
+            ends.push((text.len(), i));
+        }
+    }
+    if ends.len() < 2 {
+        return None;
+    }
+    let mut start = 0;
+    let words: Vec<Piece> = ends
+        .iter()
+        .map(|&(end, i)| {
+            let piece = Piece { text: Cow::Borrowed(&text[start..end]), style: pieces[i].style, node: pieces[i].node };
+            start = end;
+            piece
+        })
+        .collect();
+    Some(text_layout(fonts, set, &words, &[], para, Widths::default()).width)
+}
+
 /// Whether one-line text of this style depends on the width it is aligned
 /// in: not when it starts at the left.
 fn needs_width(para: &TextStyle) -> bool {
@@ -1781,7 +1828,8 @@ impl TextCache {
 
     /// The width of the widest word of `pieces`, each word laid out alone
     /// as `para`: the min-content width of a text without boxes. One
-    /// number is kept per text, not a layout per word.
+    /// number is kept per text, not a layout per word. Plain text is
+    /// measured with one layout for all its words (`words_together`).
     fn widest_word(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &TextStyle) -> f32 {
         use std::hash::Hasher as _;
         let (mut sig, _) = self.sign(fonts, set, pieces, &[], para, Widths::default());
@@ -1794,14 +1842,7 @@ impl TextCache {
             self.key = sig;
             return w;
         }
-        let w = pieces
-            .iter()
-            .flat_map(|p| p.text.split_whitespace().map(move |word| (word, p)))
-            .map(|(word, p)| {
-                let one = [Piece { text: Cow::Borrowed(word), style: p.style, node: p.node }];
-                text_layout(fonts, set, &one, &[], para, Widths::default()).width
-            })
-            .fold(0.0f32, f32::max);
+        let w = words_together(fonts, set, pieces, para).unwrap_or_else(|| words_alone(fonts, set, pieces, para));
         self.young.words.entry(hash).or_default().push((sig.as_slice().into(), w));
         self.added(sig.len() + size_of::<WordWidth>());
         self.key = sig;
@@ -3125,6 +3166,12 @@ impl FrameState {
         self.sheet_cache_len = 0;
         self.memo.clear();
         self.computed.clear();
+    }
+
+    /// True when no change waits for the next update: only the tree, the
+    /// window size and the clock can give it work (`update_once`).
+    pub(crate) fn settled(&self) -> bool {
+        !self.force && !self.restyle && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty()
     }
 
     /// Recompute the styles of these nodes and their subtrees only.
@@ -4515,7 +4562,6 @@ impl FrameState {
                 l.pointer = pointer;
                 l.edges = edges;
                 (l.inert, l.modal) = (inert, modal);
-                let drawn_same = equal && l.transform_animating == transform_animating && l.layout_animating == layout_animating;
                 l.transform_animating = transform_animating;
                 l.layout_animating = layout_animating;
                 // (what can be seen where: a transform, a clip, `visibility`, the paint order)
@@ -4534,14 +4580,10 @@ impl FrameState {
                         None => l.style = cs,
                     }
                 }
-                if !drawn_same {
-                    ink_stale(&mut self.ink, ctx, id);
-                }
                 Some(same)
             }
             slot => {
                 self.kept.touch(id);
-                ink_stale(&mut self.ink, ctx, id);
                 self.count += slot.is_none() as usize;
                 repin(slot.as_ref().map_or((0, 0), |old| old.style.text.handles()), cs.text.handles());
                 let zero = Rect::new(0.0, 0.0, 0.0, 0.0);
@@ -4925,9 +4967,6 @@ impl FrameState {
                 self.build_layers(ctx, root);
             }
             self.step_glides(inputs.now);
-            if !self.glides.is_empty() {
-                self.ink_epoch = self.ink_epoch.wrapping_add(1) % u32::MAX; // (nodes that glide draw somewhere else)
-            }
             ctx.clear_dirty();
             self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, memo_hits, ..Default::default() };
             return self.stats;
@@ -5102,7 +5141,6 @@ impl FrameState {
             self.build_layers(ctx, root);
         }
         self.step_glides(inputs.now);
-        self.ink_epoch = self.ink_epoch.wrapping_add(1) % u32::MAX; // (a new layout: no kept ink holds)
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
         if rf_trace::startup::on() {
@@ -5757,7 +5795,12 @@ impl FrameState {
         let (frame_list, stats, key) = (std::mem::take(&mut self.display_list), self.stats, self.paint_key);
         let was = std::mem::replace(&mut self.flat, true);
         self.paint_key = (0, 0, 0);
+        // (with ink bounds made from nothing too: the kept ones are checked
+        // by this list, not used for it)
+        self.ink_sync(ctx);
+        let ink = std::mem::take(self.ink.get_mut());
         self.display_list(ctx, scroll, edit, images, drawings, native);
+        *self.ink.get_mut() = ink;
         self.flat = was;
         (self.stats, self.paint_key) = (stats, key);
         std::mem::replace(&mut self.display_list, frame_list)
@@ -5787,9 +5830,14 @@ impl FrameState {
     /// tree order (`z-index`, fixed, sticky) or placed by a widget, and
     /// everywhere when a 3D space is in the tree.
     pub(crate) fn unseen(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId) -> bool {
-        let mut ink = std::mem::take(&mut self.ink);
+        // (the tree changed since the last update: not known)
+        if !self.tree_fresh(ctx) {
+            return false;
+        }
+        self.ink_sync(ctx);
+        let mut ink = std::mem::take(&mut self.ink.get_mut().at);
         let unseen = self.unseen_with(ctx, scroll, &mut ink, id);
-        self.ink = ink;
+        self.ink.get_mut().at = ink;
         unseen
     }
 
@@ -5867,7 +5915,8 @@ impl FrameState {
         if self.asleep.is_empty() && self.animator.is_idle() {
             return false;
         }
-        let mut ink = std::mem::take(&mut self.ink);
+        self.ink_sync(ctx);
+        let mut ink = std::mem::take(&mut self.ink.get_mut().at);
         let mut woke = false;
         let mut asleep = std::mem::take(&mut self.asleep);
         asleep.retain(|&id| {
@@ -5896,7 +5945,7 @@ impl FrameState {
         }
         self.asleep = asleep;
         self.asleep_changes += 1;
-        self.ink = ink;
+        self.ink.get_mut().at = ink;
         if woke {
             // (the next update styles the nodes that woke)
             self.animating = true;
@@ -5964,10 +6013,10 @@ impl FrameState {
     /// What the subtree of `id` can draw, in layout coordinates
     /// (scrolling not applied): its boxes and its text. `ALL` when that is
     /// not known (a transform, a shadow, an effect inside). Kept in `ink`
-    /// while it holds (`ink_epoch`, `ink_stale`).
+    /// from update to update: `ink_sync` drops the bounds of the nodes
+    /// that changed and of the nodes above them.
     fn ink_of(&self, ctx: &Context, ink: &mut Vec<(u32, Bounds)>, id: NodeId) -> Bounds {
-        let epoch = self.ink_epoch;
-        let get = |ink: &Vec<(u32, Bounds)>, n: NodeId| n.index().and_then(|i| ink.get(i)).filter(|e| e.0 == epoch).map(|e| e.1);
+        let get = |ink: &Vec<(u32, Bounds)>, n: NodeId| n.index().and_then(|i| ink.get(i)).filter(|e| e.0 == INK_VALID).map(|e| e.1);
         if let Some(b) = get(ink, id) {
             return b;
         }
@@ -5981,8 +6030,9 @@ impl FrameState {
             }
             let l = self.layout(n);
             // (a clipping node's children draw inside its box; a piece of
-            // text draws nothing itself, but a box inside it does)
-            let below = l.is_some_and(|l| l.style.layout.display != L::Display::None && !l.style.paint.clip);
+            // text draws nothing itself, but a box inside it does, also
+            // when the piece has `overflow`: it has no box to clip with)
+            let below = l.is_some_and(|l| l.style.layout.display != L::Display::None && (!l.style.paint.clip || l.is_span));
             let children = ctx.node(n).map_or(&[][..], |x| &x.children);
             if !done && below && children.iter().any(|&c| get(ink, c).is_none()) {
                 todo.push((n, true));
@@ -6000,11 +6050,84 @@ impl FrameState {
                 }
             }
             if ink.len() <= i {
-                ink.resize(i + 1, (u32::MAX, NO_INK));
+                ink.resize(i + 1, (0, NO_INK));
             }
-            ink[i] = (epoch, b);
+            ink[i] = (INK_VALID, b);
         }
         get(ink, id).unwrap_or(ALL)
+    }
+
+    /// Bring the kept ink bounds (`ink_of`) up to date: drop the bounds of
+    /// every node that changed since the last call (`Kept::touch`) and of
+    /// the nodes above it. Costs the changed nodes and their paths to the
+    /// root, not the tree.
+    fn ink_sync(&mut self, ctx: &Context) {
+        let ink = self.ink.get_mut();
+        let (all, changed) = self.kept.ink_changes();
+        if std::mem::take(all) || changed.len() > ctx.tree().len() {
+            ink.at.clear();
+            changed.clear();
+            return;
+        }
+        if changed.is_empty() {
+            return;
+        }
+        // an entry's stamp: `INK_VALID`, or the round that dropped it
+        // together with every node above it
+        ink.round += 1;
+        if ink.round == INK_VALID {
+            ink.at.iter_mut().filter(|e| e.0 != INK_VALID).for_each(|e| e.0 = 0);
+            ink.round = 1;
+        }
+        let round = ink.round;
+        for &node in changed.iter() {
+            let mut at = Some(node);
+            while let Some(n) = at {
+                let Some(i) = n.index() else { break };
+                match ink.at.get_mut(i) {
+                    // done in this round, with every node above
+                    Some(e) if e.0 == round => break,
+                    Some(e) => e.0 = round,
+                    // (no bounds yet; a node above may have some)
+                    None => {}
+                }
+                at = ctx.node(n).and_then(|n| n.parent);
+            }
+        }
+        changed.clear();
+    }
+
+    /// True when the tree is the one the last update saw: the layouts and
+    /// the ink bounds stand for it.
+    #[inline]
+    fn tree_fresh(&self, ctx: &Context) -> bool {
+        ctx.paint_version() == self.styled_paint && ctx.layout_version() == self.layout_key.0
+    }
+
+    /// For tests: every kept ink bound is equal to one made from nothing.
+    #[cfg(test)]
+    pub(crate) fn ink_check(&mut self, ctx: &Context, what: &str) {
+        if !self.tree_fresh(ctx) {
+            return;
+        }
+        self.ink_sync(ctx);
+        let kept = self.ink.get_mut().at.clone();
+        let mut fresh = Vec::new();
+        for n in ctx.tree().iter() {
+            let Some(e) = n.id.index().and_then(|i| kept.get(i)).filter(|e| e.0 == INK_VALID) else { continue };
+            let b = self.ink_of(ctx, &mut fresh, n.id);
+            assert!(e.1 == b, "{what}: the kept ink bounds of {:?} are {:?}, made new they are {b:?}", n.id, e.1);
+        }
+    }
+
+    /// False in a test that wants the hit test to visit every node.
+    #[inline]
+    fn hit_prunes(&self) -> bool {
+        #[cfg(test)]
+        let all = self.hit_all;
+        #[cfg(not(test))]
+        let all = false;
+        !all
     }
 
     /// What node `id` itself can draw (see `ink_of`).
@@ -6033,6 +6156,10 @@ impl FrameState {
             let m = l.style.text.font_size * 0.5;
             let (ex, ey) = ((t.width - c.width).max(0.0) + m, (t.height - c.height).max(0.0) + m);
             b = union(b, [c.x - ex, c.y - ey, c.x + c.width + ex, c.y + c.height + ey]);
+            // a text broken across columns: its other pieces are moved
+            for p in &t.pieces {
+                b = union(b, [c.x + p.dx - ex, c.y + p.dy.min(0.0) - ey, c.x + p.dx + c.width + ex, c.y + c.height + p.dy.max(0.0) + ey]);
+            }
         }
         b
     }
@@ -6073,10 +6200,16 @@ impl FrameState {
         // The frame's list is built from kept pieces (kept.rs); the list of
         // a subtree (a render target) is not.
         let mut keep = self.paint_root.is_none() && !self.flat;
+        let fresh = self.tree_fresh(ctx);
+        // (before the kept pieces are taken out: they hold the changed nodes)
+        self.ink_sync(ctx);
         let mut kept = std::mem::take(&mut self.kept);
-        let mut ink = std::mem::take(&mut self.ink);
+        let mut ink = std::mem::take(&mut self.ink.get_mut().at);
+        if !fresh {
+            // the tree changed after the last update: nothing says where
+            ink.clear();
+        }
         if keep {
-            let fresh = ctx.paint_version() == self.styled_paint && ctx.layout_version() == self.layout_key.0;
             // Recorded for every list: the edited field and the container
             // whose scroll bar the pointer is on (their looks are not in the
             // tree), and sticky nodes (where one is drawn follows the
@@ -6465,7 +6598,7 @@ impl FrameState {
                 }
             }
         }
-        self.ink = ink;
+        self.ink.get_mut().at = ink;
         for overlay in [&self.debug, &self.highlight] {
             if let Some((node, look, font_set, fonts)) = overlay.as_ref().and_then(|d| Some((d.node?, d.look, d.font_set?, d.fonts.clone()?))) {
                 let label = overlay.as_ref().and_then(|d| d.label.as_deref());
@@ -6882,7 +7015,19 @@ impl FrameState {
         // Children that cross in 3D have no one order: under the pointer
         // the one nearest to the eye is hit (after the ones painted over them).
         let crossing = ordered.as_ref().filter(|o| o.crossing()).map_or(0, |o| o.sorted);
+        // A child whose subtree draws nowhere near the point is not
+        // visited (the ink bounds are in layout coordinates). Not with
+        // nodes drawn out of tree order or 3D, as in the display list, and
+        // not while a change waits for `ink_sync`.
+        let prune = !layered && !self.spaces && self.kept.ink_clean() && self.tree_fresh(ctx) && self.hit_prunes();
+        let at = (x + child_off.0, y + child_off.1);
         for &c in children[crossing..].iter().rev() {
+            if prune && {
+                let b = self.ink_of(ctx, &mut self.ink.borrow_mut().at, c);
+                at.0 < b[0] - CULL_MARGIN || at.0 > b[2] + CULL_MARGIN || at.1 < b[1] - CULL_MARGIN || at.1 > b[3] + CULL_MARGIN
+            } {
+                continue;
+            }
             if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, Visit::Tree, inner.as_ref()) {
                 return Some(h);
             }

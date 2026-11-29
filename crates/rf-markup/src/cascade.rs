@@ -108,7 +108,7 @@ fn layer_key(name: &str, sheet: usize) -> String {
 /// The place of every `@layer` of `sheets` in the cascade (0 is the
 /// weakest). Layers are ordered as they are first named; the layers
 /// inside a layer come before that layer's own rules.
-fn layer_ranks(sheets: &[Stylesheet]) -> FxMap<String, u64> {
+fn layer_ranks(sheets: &[&Stylesheet]) -> FxMap<String, u64> {
     fn add(name: &str, names: &mut Vec<String>) {
         if let Some((parent, _)) = name.rsplit_once('.') {
             add(parent, names);
@@ -303,7 +303,7 @@ fn layer(sel: &Selector) -> u64 {
 }
 
 impl Index {
-    pub(crate) fn new(sheets: &[Stylesheet], env: crate::MediaEnv, supports: &dyn Fn(&str, &str) -> bool) -> Index {
+    pub(crate) fn new(sheets: &[&Stylesheet], env: crate::MediaEnv, supports: &dyn Fn(&str, &str) -> bool) -> Index {
         let mut ix = Index::default();
         // (a later rule for the same name wins)
         for rule in sheets.iter().flat_map(|s| &s.properties) {

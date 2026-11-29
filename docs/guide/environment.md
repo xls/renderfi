@@ -43,7 +43,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_CPU_CACHE_MB` | a number | 96 | `rf_util::env::set` | The most megabytes of clip masks that the CPU renderer keeps from one frame for the next. |
 | `RF_CPU_THREADS` | a number | one per CPU core | `Renderer::with_options` (`cpu_threads`) | The threads of the CPU renderer when the app asks for the default. `1` renders on the calling thread. |
 | `RF_FRAME_CLOCK` | `timer`, `early`, `off` | the display's frame events | `rf_util::env::set` | `timer`: a timer at the refresh rate in place of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing. |
-| `RF_MAX_FPS` | a number | the display's rate | `rf_util::env::set` | The most frames per second the frame clock asks for (1 to 1000). |
+| `RF_MAX_FPS` | a number | the display's rate | `AppOptions::max_animation_fps` | The most frames per second for animations (1 to 1000). Input still gets every display frame. On macOS it also caps the display's frame events. |
 | `RF_MODE` | `release`, `debug`, `editor` | debug in a debug build, else release | `Ui::set_mode` | The mode the UI starts in. Debug mode turns the developer tools on. |
 | `RF_PLATFORM` | `auto`, `headless`, `wayland`, `x11`, `macos`, `windows`, `ios`, `web` | auto | `Platform::headless`, `rf_app::run_on` | The window system to use. `headless` opens no window: for tests and servers. |
 | `RF_PRESENT_MODE` | `low-latency`, `vsync`, `immediate` | low-latency | `AppOptions::present_mode` | How frames go to the display. |

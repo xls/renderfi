@@ -97,7 +97,7 @@ impl App {
 }
 
 fn options(render_thread: bool) -> AppOptions {
-    AppOptions { render_thread, present_mode: Some(PresentMode::LowLatency) }
+    AppOptions { render_thread, present_mode: Some(PresentMode::LowLatency), max_animation_fps: None }
 }
 
 #[test]
@@ -397,4 +397,34 @@ fn the_profiler_gets_the_frames_and_their_numbers() {
         assert!(c.counters.iter().any(|t| c.name(t.name) == counter && !t.samples.is_empty()), "the counter {counter}");
     }
     assert!(c.events.iter().any(|e| c.name(e.name) == "frames missed" && e.value == 2.0), "the missed frames are an event");
+}
+
+/// A frame rate cap (`AppOptions::max_animation_fps`, `RF_MAX_FPS`): the
+/// frames that only an animation asks for wait for the cap's time; a
+/// frame after input does not.
+#[test]
+fn a_frame_rate_cap_holds_the_frames_of_an_animation_but_not_input() {
+    // (no virtual clock: the cap is in real time. 5 frames a second.)
+    let mut app = App::open(AppOptions { max_animation_fps: Some(5), ..options(false) }, false);
+    assert_eq!(app.win.clock.max_fps(), Some(5));
+    app.set_wide(true);
+    assert_eq!(app.turn(), (0, true), "the first frame of the animation is drawn at once");
+    assert!(app.win.ui.is_animating());
+    // the next one waits: a timer wakes the loop when it may start
+    assert_eq!(app.turn(), (0, false));
+    let wait = app.win.timeout().expect("a timer for the next frame");
+    assert!(wait <= Duration::from_millis(200), "{wait:?}");
+    // input does not wait for the cap
+    let window = app.win.id();
+    app.win.event(&pf::Event::PointerMoved { window, x: 20.0, y: 20.0 });
+    assert_eq!(app.turn(), (0, true), "a frame after input starts at once");
+    assert_eq!(app.turn(), (0, false), "and the animation waits again");
+    // when the time has come the animation goes on
+    std::thread::sleep(Duration::from_millis(210));
+    assert_eq!(app.turn(), (0, true));
+    assert_eq!(app.win.clock.stats().missed, 0, "frames left out by the cap are not missed frames");
+    // without a cap every turn draws again
+    app.win.set_max_animation_fps(None);
+    assert_eq!(app.turn(), (0, true));
+    assert_eq!(app.turn(), (0, true));
 }

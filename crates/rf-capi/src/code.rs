@@ -33,10 +33,18 @@ pub(crate) fn with_editor(context: RfContext, node: RfNode, f: impl FnOnce(&mut 
         };
         let n = NodeId(node);
         if code::with_doc(ui, n, |_| ()).is_none() {
+            // (the node may be a destroyed editor: nothing is kept for it)
+            QUEUES.with(|q| q.borrow_mut().remove(&(context as usize, node)));
             return fail(RF_ERROR_INVALID_HANDLE, "not a code-editor node");
         }
         f(ui, n)
     })
+}
+
+/// rfDestroyContext: what was kept for the context's editors goes. A later
+/// context at the same address must not get the events of this one.
+pub(crate) fn forget(context: RfContext) {
+    let _ = QUEUES.try_with(|q| q.borrow_mut().retain(|(c, _), _| *c != context as usize));
 }
 
 unsafe fn slice<'a, T>(p: *const T, n: u32) -> &'a [T] {

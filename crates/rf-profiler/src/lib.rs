@@ -54,11 +54,28 @@
 //!
 //! # What it shows
 //!
+//! - **Frame gaps**: the time from each frame to the next (the gap) for
+//!   the last 30 seconds ([`Options::history_seconds`]), one thin column
+//!   per frame, split into parts by color: wait (the loop slept), input,
+//!   update, build, present, other zones, the profiler's own work, and
+//!   untraced (time in no zone at all). So a frame that came late shows
+//!   also when its zones were fast. With more frames than columns a column
+//!   shows the slowest of its frames: no slow frame is lost. A gap much
+//!   longer than the work on show is cut at the top and marked. The text
+//!   line gives the numbers of the column under the pointer, else of the
+//!   newest frame; the title line gives the frame count, the shortest,
+//!   mean and longest gap, the longest work (gap less wait) and the most
+//!   untraced time since the last **Clear**. A click selects the frame
+//!   while its zones are still in the capture. See [`history`].
+//! - **Pause over (ms)**: the viewer pauses by itself at the first frame
+//!   with a longer gap and selects it, so the zones of the seconds before
+//!   it can be looked at ([`Profiler::set_pause_over`]).
 //! - **Frame bars**: the last frames as bars of CPU time (colored by the
 //!   120 and 60 fps budgets) and GPU time. A click selects a frame, a drag
 //!   a range. A click on the one selected frame follows the newest again.
 //!   GPU time is the GPU work each frame submitted, also when it ran during
-//!   a later frame (vsync).
+//!   a later frame (vsync). The numbers of a frame also tell its gap and
+//!   its untraced time.
 //! - **Flame chart** of the selected frames: one lane per thread, the GPU
 //!   lane, and the viewer's own lanes. Ctrl+wheel zooms at the pointer, a
 //!   drag pans, the wheel scrolls the lanes, Shift+wheel pans. Hover shows
@@ -78,6 +95,9 @@
 //!   the frames on show (rf-trace's feature `alloc`, with its counting
 //!   allocator installed). The memory is sampled twice a second while the
 //!   viewer is open and not paused; nothing is counted while it is closed.
+//! - **Slowest**: the ten frames with the longest gaps since the last
+//!   Clear, each with its parts. They stay when their zones are gone from
+//!   the capture; a click selects a frame that is still there.
 //! - **Pause**, **Capture** (freeze the last seconds), **Save** and
 //!   **Load** (binary captures), **Export JSON** (Chrome trace events, for
 //!   Perfetto). Records the collector could not read in time are counted
@@ -97,14 +117,19 @@
 //! - [`flame`]: the flame chart drawing and hit testing over any
 //!   [`flame::FlameSource`] and an `rf_timeline::TimeAxis`. Reusable.
 //! - [`model`]: frames, selection, table rows. No UI.
-//! - `widgets`: the four native widgets (`profiler-bars`, `profiler-flame`,
-//!   `profiler-table`, `profiler-counters`).
+//! - [`history`]: the gap of every frame split into parts, the numbers
+//!   since the last clear, the slowest frames. No UI.
+//! - `widgets`: the native widgets (`profiler-history`, `profiler-bars`,
+//!   `profiler-flame`, `profiler-table`, `profiler-counters`,
+//!   `profiler-memory`, `profiler-slowest`).
 
 pub mod flame;
+pub mod history;
 pub mod memory;
 pub mod model;
 mod widgets;
 
+pub use history::{FrameRec, HistoryStats, Part};
 pub use model::{Column, FrameStat, Hit, ZoneStat};
 
 /// Where the frame bars are: the index of the first bar on show and the
@@ -150,6 +175,8 @@ const MARKUP: &str = r##"
       <text class="pf-lost"></text>
       <button class="pf-btn pf-pause" on-click="rf-profiler:pause"><text class="pf-pause-text">Pause</text></button>
       <button class="pf-btn" on-click="rf-profiler:capture"><text>Capture</text></button>
+      <button class="pf-btn pf-clear" on-click="rf-profiler:clear"><text>Clear</text></button>
+      <input class="pf-field pf-spike" placeholder="Pause over (ms)" on-change="rf-profiler:spike"/>
       <box class="pf-sep"/>
       <input class="pf-field pf-path" text="capture.rftrace"/>
       <button class="pf-btn" on-click="rf-profiler:save"><text>Save</text></button>
@@ -161,6 +188,22 @@ const MARKUP: &str = r##"
       <button class="pf-btn pf-detach" on-click="rf-profiler:detach"><text class="pf-detach-text">Detach</text></button>
       <button class="pf-btn pf-close" on-click="rf-profiler:close"><text>×</text></button>
     </box>
+    <box class="pf-label">
+      <text class="pf-name">Frame gaps</text>
+      <text class="pf-history-stats"></text>
+      <box class="pf-grow"/>
+      <box class="pf-legend">
+        <box class="pf-key pf-key-wait"/><text>wait</text>
+        <box class="pf-key pf-key-input"/><text>input</text>
+        <box class="pf-key pf-key-update"/><text>update</text>
+        <box class="pf-key pf-key-build"/><text>build</text>
+        <box class="pf-key pf-key-present"/><text>present</text>
+        <box class="pf-key pf-key-other"/><text>other</text>
+        <box class="pf-key pf-key-tools"/><text>profiler</text>
+        <box class="pf-key pf-key-untraced"/><text>untraced</text>
+      </box>
+    </box>
+    <profiler-history class="pf-history"/>
     <box class="pf-label"><text class="pf-name">Frames</text><text>CPU and GPU time per frame; click to select, drag for a range</text></box>
     <profiler-bars class="pf-bars"/>
     <box class="pf-rule"/>
@@ -177,7 +220,9 @@ const MARKUP: &str = r##"
         <box class="pf-label">
           <button class="pf-btn pf-tab pf-show-counters primary" on-click="rf-profiler:show-counters"><text>Counters</text></button>
           <button class="pf-btn pf-tab pf-show-memory" on-click="rf-profiler:show-memory"><text>Memory</text></button>
+          <button class="pf-btn pf-tab pf-show-slowest" on-click="rf-profiler:show-slowest"><text>Slowest</text></button>
           <text class="pf-counters-note">over the frames above; hover for a value</text>
+          <text class="pf-slowest-note">longest gaps since Clear; click to select</text>
           <box class="pf-grow"/>
           <box class="pf-mem-buttons">
             <button class="pf-btn pf-tab pf-mem-table" on-click="rf-profiler:mem-table"><text>Table</text></button>
@@ -188,6 +233,7 @@ const MARKUP: &str = r##"
         </box>
         <profiler-counters class="pf-counters"/>
         <profiler-memory class="pf-memory"/>
+        <profiler-slowest class="pf-slowest"/>
       </box>
     </box>
   </box>
@@ -205,6 +251,9 @@ pub struct Options {
     pub hotkey: Option<Hotkey>,
     /// Seconds of trace to keep.
     pub keep_seconds: f64,
+    /// Seconds of frame history to keep (the gap graph): one small record
+    /// per frame, so it can be much longer than the trace. Default: 30.
+    pub history_seconds: f64,
     /// Record also while the viewer is closed, so that opening it shows
     /// what just happened. Costs about 15 ns per zone all the time.
     /// Default: only when the environment variable `RF_PROFILE` is set
@@ -238,6 +287,7 @@ impl Default for Options {
         Options {
             hotkey: Some(Hotkey::ctrl_shift('p')),
             keep_seconds: 10.0,
+            history_seconds: history::KEEP_SECONDS,
             background: matches!(env, "1" | "open" | "window" | "panel"),
             path: "capture.rftrace".into(),
             open_at_start: matches!(env, "open" | "window" | "panel"),
@@ -288,10 +338,39 @@ struct Nodes {
     filter: NodeId,
     memory: NodeId,
     mem_tabs: [NodeId; 3],
-    /// The Counters and Memory tabs, the note of the counters and the memory buttons.
-    pane_tabs: [NodeId; 2],
+    /// The Counters, Memory and Slowest tabs, the notes of the counters
+    /// and of the slowest frames, and the memory buttons.
+    pane_tabs: [NodeId; 3],
     counters_note: NodeId,
+    slowest_note: NodeId,
     mem_buttons: NodeId,
+    slowest: NodeId,
+    /// The gap graph, the text with its numbers, and the "Pause over" field.
+    history: NodeId,
+    history_stats: NodeId,
+    spike: NodeId,
+}
+
+/// What the right bottom pane shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pane {
+    Counters,
+    Memory,
+    Slowest,
+}
+
+impl Nodes {
+    /// The parts of the right bottom pane, and whether `pane` shows each.
+    fn pane_parts(&self, pane: Pane) -> [(NodeId, bool); 6] {
+        [
+            (self.counters, pane == Pane::Counters),
+            (self.counters_note, pane == Pane::Counters),
+            (self.memory, pane == Pane::Memory),
+            (self.mem_buttons, pane == Pane::Memory),
+            (self.slowest, pane == Pane::Slowest),
+            (self.slowest_note, pane == Pane::Slowest),
+        ]
+    }
 }
 
 /// A memory button that needs the app's `Ui`: done at the next `Profiler::frame`.
@@ -337,8 +416,10 @@ struct View {
     theme: rf_tool::Theme,
     file_request: Option<FileRequest>,
     memory_request: Option<MemoryRequest>,
-    /// The right pane shows the memory instead of the counters.
-    memory_shown: bool,
+    /// What the right bottom pane shows.
+    pane: Pane,
+    /// The "Pause over" field must show the limit again (it was set in code).
+    spike_changed: bool,
 }
 
 impl Profiler {
@@ -349,7 +430,9 @@ impl Profiler {
     }
 
     pub fn with_options(_ui: &mut Ui, options: Options) -> Result<Profiler, Error> {
-        let shared = Arc::new(Shared { model: Mutex::new(Model::new(options.keep_seconds)), lane: Mutex::new(Lane::new("profiler", LaneKind::Tool)) });
+        let mut model = Model::new(options.keep_seconds);
+        model.history.set_keep(options.history_seconds);
+        let shared = Arc::new(Shared { model: Mutex::new(model), lane: Mutex::new(Lane::new("profiler", LaneKind::Tool)) });
         if options.background {
             rf_trace::set_enabled(true);
         }
@@ -370,7 +453,8 @@ impl Profiler {
             theme: rf_tool::Theme::default(),
             file_request: None,
             memory_request: None,
-            memory_shown: false,
+            pane: Pane::Counters,
+            spike_changed: false,
         };
         Ok(Profiler { own: None, view })
     }
@@ -830,8 +914,73 @@ impl Profiler {
     /// Show the memory (`true`) or the counters in the right pane (the
     /// Memory and Counters tabs).
     pub fn show_memory(&mut self, on: bool) {
-        self.view.memory_shown = on;
+        self.view.pane = if on { Pane::Memory } else { Pane::Counters };
         self.view.shared.model().touch();
+    }
+
+    /// Show the slowest frames (`true`) or the counters in the right pane
+    /// (the Slowest and Counters tabs).
+    pub fn show_slowest(&mut self, on: bool) {
+        self.view.pane = if on { Pane::Slowest } else { Pane::Counters };
+        self.view.shared.model().touch();
+    }
+
+    // ---- the frame history ---------------------------------------------------------
+
+    /// The frame history: the gap of every frame of the last seconds
+    /// ([`Options::history_seconds`]) with its parts, oldest first.
+    pub fn frame_history(&self) -> Vec<FrameRec> {
+        self.view.shared.model().history.records().iter().copied().collect()
+    }
+
+    /// The numbers over all frames since the last clear: the frame count,
+    /// the shortest, the longest and the sum of the gaps, the longest work
+    /// and the most untraced time.
+    pub fn history_stats(&self) -> HistoryStats {
+        self.view.shared.model().history.stats()
+    }
+
+    /// The ten frames with the longest gaps since the last clear, the
+    /// longest first. They stay when the capture has dropped their zones.
+    pub fn slowest(&self) -> Vec<FrameRec> {
+        self.view.shared.model().history.slowest().to_vec()
+    }
+
+    /// Forget the frame history, its numbers and the slowest frames (the
+    /// Clear button). The capture stays.
+    pub fn clear_history(&mut self) {
+        self.view.clear_history();
+    }
+
+    /// Keep this many seconds of frame history from now on
+    /// ([`Options::history_seconds`]).
+    pub fn set_history_seconds(&mut self, seconds: f64) {
+        self.view.options.history_seconds = seconds;
+        let mut m = self.view.shared.model();
+        m.history.set_keep(seconds);
+        m.touch();
+    }
+
+    /// Pause by itself at the first frame whose gap (the time to the next
+    /// frame) is longer than `limit`, and select that frame: the capture
+    /// then holds the zones of the seconds before it. `None`: never (the
+    /// default). The same as the toolbar's "Pause over (ms)" field. Only
+    /// an open viewer pauses.
+    pub fn set_pause_over(&mut self, limit: Option<Duration>) {
+        let mut m = self.view.shared.model();
+        m.history.pause_over = limit.map(|d| d.as_nanos().min(u64::MAX as u128) as u64);
+        m.touch();
+        self.view.spike_changed = true;
+    }
+
+    /// The limit of [`Profiler::set_pause_over`].
+    pub fn pause_over(&self) -> Option<Duration> {
+        self.view.shared.model().history.pause_over.map(Duration::from_nanos)
+    }
+
+    /// The toolbar's status text: what the last action did.
+    pub fn status(&self) -> String {
+        self.view.status.clone()
     }
 
     /// Show a view of the memory pane.
@@ -870,10 +1019,11 @@ impl Profiler {
         self.view.nodes.map(|n| (text(n.state), text(n.lost))).unwrap_or_default()
     }
 
-    /// A part of the viewer, once it was opened: `"bars"`, `"flame"`,
-    /// `"table"`, `"counters"`, `"ruler"`, `"path"`, `"panel"` (the box with
-    /// all parts in it), or `"window"` for all
-    /// of it. Over the app the node is in [`Profiler::ui`], docked in the app's UI.
+    /// A part of the viewer, once it was opened: `"history"` (the gap
+    /// graph), `"bars"`, `"flame"`, `"table"`, `"counters"`, `"memory"`,
+    /// `"slowest"`, `"ruler"`, `"path"`, `"spike"` (the "Pause over"
+    /// field), `"panel"` (the box with all parts in it), or `"window"` for
+    /// all of it. Over the app the node is in [`Profiler::ui`], docked in the app's UI.
     pub fn node(&self, part: &str) -> Option<NodeId> {
         let n = self.view.nodes?;
         Some(match part {
@@ -884,6 +1034,9 @@ impl Profiler {
             "ruler" => n.ruler,
             "path" => n.path,
             "memory" => n.memory,
+            "history" => n.history,
+            "slowest" => n.slowest,
+            "spike" => n.spike,
             "window" => n.outer,
             "panel" => n.panel,
             _ => return None,
@@ -938,17 +1091,25 @@ impl View {
             filter: part("pf-filter")?,
             memory: part("pf-memory")?,
             mem_tabs: [part("pf-mem-table")?, part("pf-mem-diff")?, part("pf-mem-allocs")?],
-            pane_tabs: [part("pf-show-counters")?, part("pf-show-memory")?],
+            pane_tabs: [part("pf-show-counters")?, part("pf-show-memory")?, part("pf-show-slowest")?],
             counters_note: part("pf-counters-note")?,
+            slowest_note: part("pf-slowest-note")?,
             mem_buttons: part("pf-mem-buttons")?,
+            slowest: part("pf-slowest")?,
+            history: part("pf-history")?,
+            history_stats: part("pf-history-stats")?,
+            spike: part("pf-spike")?,
         };
         ui.set(nodes.path, atoms::TEXT, self.options.path.as_str())?;
+        // (made again in another UI: the limit stays)
+        self.spike_changed = true;
         // made again in another UI (out of a panel and back): the filter stays
         let filter = self.shared.model().filter.clone();
         ui.set(nodes.filter, atoms::TEXT, filter)?;
         show(ui, nodes.path, !self.options.ask_for_files)?;
-        // the counters or the memory (made again in another UI: what was on show stays)
-        for (node, on) in [(nodes.counters, !self.memory_shown), (nodes.counters_note, !self.memory_shown), (nodes.memory, self.memory_shown), (nodes.mem_buttons, self.memory_shown)] {
+        // the counters, the memory or the slowest frames (made again in
+        // another UI: what was on show stays)
+        for (node, on) in nodes.pane_parts(self.pane) {
             show(ui, node, on)?;
         }
         let ruler_sync = Syncer::new(ui)?;
@@ -1015,12 +1176,53 @@ impl View {
         self.checked = now;
         let mut m = self.shared.model();
         let new = m.collector.collect() > 0;
+        // every frame goes into the history, also between two refreshes
+        let model = &mut *m;
+        let slow = model.history.record(model.collector.capture());
+        if let (Some(index), true) = (slow, self.place.open) {
+            drop(m);
+            self.pause_at(index);
+            return;
+        }
         // (a clock set back by a test counts as time passed)
         if self.place.open && new && (now - self.refreshed >= REFRESH || now < self.refreshed) {
             rf_trace::zone!("profiler.refresh");
             self.refreshed = now;
             m.refresh(false);
         }
+    }
+
+    /// Frame `index` took longer than the limit ([`Profiler::set_pause_over`]):
+    /// pause as the Pause button does, so that the capture keeps the zones
+    /// of the last seconds, and select the frame.
+    fn pause_at(&mut self, index: u64) {
+        self.set_paused(true);
+        let mut m = self.shared.model();
+        m.select_frame(index);
+        m.note = None;
+        let gap = m.history.get(index).map_or(0, |r| r.interval as u64);
+        let limit = m.history.pause_over.unwrap_or(0);
+        self.status = format!("paused: frame {index} took {} (the limit is {})", model::duration_text(gap), model::duration_text(limit));
+        m.touch();
+    }
+
+    /// The Clear button: forget the frame history.
+    fn clear_history(&mut self) {
+        let mut m = self.shared.model();
+        m.history.clear();
+        m.touch();
+        self.status = "frame history cleared".into();
+    }
+
+    /// The "Pause over (ms)" field: a number of milliseconds, or nothing
+    /// (or no number) for no limit.
+    fn set_spike(&mut self, text: &str) {
+        let ms = text.trim().parse::<f64>().ok().filter(|ms| ms.is_finite() && *ms > 0.0);
+        self.shared.model().history.pause_over = ms.map(|ms| (ms * 1e6) as u64);
+        self.status = match ms {
+            Some(ms) => format!("pauses at the first frame that takes over {ms} ms"),
+            None => "no pause at slow frames".into(),
+        };
     }
 
     /// Run one of the viewer's own actions.
@@ -1057,8 +1259,14 @@ impl View {
             }
             ("filter", _) => self.shared.model().set_filter(&text(ui, a.node)),
             ("close", "click") => self.close(ui),
-            ("show-counters", "click") => self.memory_shown = false,
-            ("show-memory", "click") => self.memory_shown = true,
+            ("clear", "click") => self.clear_history(),
+            ("spike", _) => {
+                let limit = self.nodes.map(|n| text(ui, n.spike)).unwrap_or_default();
+                self.set_spike(&limit);
+            }
+            ("show-counters", "click") => self.pane = Pane::Counters,
+            ("show-memory", "click") => self.pane = Pane::Memory,
+            ("show-slowest", "click") => self.pane = Pane::Slowest,
             ("mem-table", "click") => self.shared.model().memory.view = memory::MemoryView::Table,
             ("mem-allocs", "click") => self.shared.model().memory.view = memory::MemoryView::Allocs,
             ("mem-snapshot", "click") => self.memory_request = Some(MemoryRequest::Snapshot),
@@ -1097,6 +1305,10 @@ impl View {
     fn sync(&mut self, ui: &mut Ui) -> bool {
         let Some(n) = self.nodes else { return false };
         let mut m = self.shared.model();
+        // what a widget has to tell (it bumped the version too)
+        if let Some(note) = m.note.take() {
+            self.status = note;
+        }
         // the flame chart's grid follows the ruler's labels (after a resize too)
         if let Some(grid) = rf_widgets::ruler::steps(ui, n.ruler)
             && grid != m.grid
@@ -1119,6 +1331,9 @@ impl View {
         let (start, end) = m.axis.view();
         let origin = m.origin;
         let memory_view = m.memory.view;
+        let history_stats = m.history.stats().text();
+        // the limit as the field shows it, when it was set in code
+        let spike = std::mem::take(&mut self.spike_changed).then(|| m.history.pause_over.map_or(String::new(), |ns| format!("{}", ns as f64 / 1e6)));
         let state = if !self.paused {
             "live".to_string()
         } else {
@@ -1147,13 +1362,16 @@ impl View {
             for (tab, view) in n.mem_tabs.iter().zip([memory::MemoryView::Table, memory::MemoryView::Diff, memory::MemoryView::Allocs]) {
                 ui.set_class(*tab, "primary", view == memory_view)?;
             }
-            let mem = self.memory_shown;
-            ui.set_class(n.pane_tabs[0], "primary", !mem)?;
-            ui.set_class(n.pane_tabs[1], "primary", mem)?;
-            show(ui, n.counters_note, !mem)?;
-            show(ui, n.counters, !mem)?;
-            show(ui, n.mem_buttons, mem)?;
-            show(ui, n.memory, mem)?;
+            for (tab, pane) in n.pane_tabs.iter().zip([Pane::Counters, Pane::Memory, Pane::Slowest]) {
+                ui.set_class(*tab, "primary", pane == self.pane)?;
+            }
+            for (node, on) in n.pane_parts(self.pane) {
+                show(ui, node, on)?;
+            }
+            ui.set(n.history_stats, atoms::TEXT, history_stats)?;
+            if let Some(spike) = spike {
+                ui.set(n.spike, atoms::TEXT, spike)?;
+            }
             ui.set(n.status, atoms::TEXT, self.status.as_str())
         })();
         debug_assert!(set.is_ok(), "profiler: {set:?}");
@@ -1166,6 +1384,8 @@ impl View {
         ui.with_native::<widgets::Table, _>(n.table, |_, cx| cx.request_repaint());
         ui.with_native::<widgets::Counters, _>(n.counters, |_, cx| cx.request_repaint());
         ui.with_native::<widgets::Memory, _>(n.memory, |_, cx| cx.request_repaint());
+        ui.with_native::<widgets::Gaps, _>(n.history, |_, cx| cx.request_repaint());
+        ui.with_native::<widgets::Slowest, _>(n.slowest, |_, cx| cx.request_repaint());
         true
     }
 
@@ -1178,17 +1398,24 @@ impl View {
         let mut m = self.shared.model();
         if paused {
             m.collector.collect();
+            // the frozen capture's frames are in the history too
+            let model = &mut *m;
+            model.history.record(model.collector.capture());
             let capture = m.collector.capture().clone();
             m.freeze(capture);
         } else {
             m.collector.skip(); // what the app did while paused is not shown
+            // (the first frame after it began before the pause: not a gap of the app)
+            m.history.skip_before(rf_trace::now_ns());
             m.unfreeze();
         }
     }
 
     fn load_capture(&mut self, capture: Capture) {
         self.paused = true;
-        self.shared.model().freeze(capture);
+        let mut m = self.shared.model();
+        m.history.fill(&capture);
+        m.freeze(capture);
     }
 }
 

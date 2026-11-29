@@ -339,7 +339,10 @@ impl CWidget {
 
 impl Drop for CWidget {
     fn drop(&mut self) {
-        let table = self.table.get();
+        // The newest table of the type, not the copy of this instance: when
+        // the type was registered again (hot reload), the functions and the
+        // user data of the old table may be gone (the old code unloaded).
+        let table = *self.cell.table.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(f) = table.0.destroy {
             let _busy = Busy::enter(&self.busy);
             unsafe { f(table.0.userData, self.instance) };
