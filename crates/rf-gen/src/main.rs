@@ -136,8 +136,8 @@ fn plugin_mode(root: &Path, spec: &spec::Spec, args: &[String]) -> Result<Option
             }
             let script = emit_angelscript::generate(&merged);
             Ok(Some(vec![
-                (dir.join("renderfi.h"), emit_c::header(&merged)),
-                (dir.join("renderfi.hpp"), emit_cpp::header(&merged)),
+                (dir.join("renderfi/renderfi.h"), emit_c::header(&merged)),
+                (dir.join("renderfi/renderfi.hpp"), emit_cpp::header(&merged)),
                 (dir.join("renderfi.py"), emit_python::binding(&merged)),
                 (dir.join("RenderFi.swift"), emit_swift::binding(&merged)),
                 (dir.join("renderfi_as.h"), script.header),

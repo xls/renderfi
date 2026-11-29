@@ -93,7 +93,7 @@ unsafe extern "C" fn decode(_user: *mut c_void, pData: *const u8, dataLength: us
         return RF_ERROR_PARSE;
     }
     PIXELS.with_borrow_mut(|px| {
-        *px = data[6..].iter().map(|&g| 0xFF00_0000 | (g as u32) * 0x01_0101).collect();
+        *px = data[6..].iter().map(|&g| 0xFF00_0000 | ((g as u32) * 0x01_0101)).collect();
         unsafe { *pImage = RfImageData { width: w, height: h, pPixels: px.as_ptr(), pixelCount: px.len() } };
     });
     RF_SUCCESS

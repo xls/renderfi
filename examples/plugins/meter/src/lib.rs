@@ -64,6 +64,11 @@ fn register_meter(p: &Plugin) -> Result<(), RfResult> {
 /// Set the peak and the width of a meter (meter.rfspec). An `extern "C"`
 /// function: C apps that link the plugin in call it by its name, and the
 /// registry gives it to script hosts.
+///
+/// # Safety
+///
+/// `context` is a live context, on its owner thread, and the plugin is
+/// installed in it (its entry loaded `rf_plugin::api()`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfMeterSetPeak(context: RfContext, node: RfNode, peak: f32) -> RfResult {
     let api = rf_plugin::api();

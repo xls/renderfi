@@ -213,7 +213,7 @@ writes the plugin's C header (`examples/plugins/gauge/gauge.h`; `--c FILE` names
 cargo run -p rf-gen -- --merge examples/plugins/gauge/gauge.rfspec --out out/merged
 ```
 
-writes `renderfi.h`, `renderfi.hpp`, `renderfi.py`, `RenderFi.swift` and the AngelScript glue for the core and the plugins together. An app that links its plugins in uses this set: a plugin function is then a method like the core's (`ctx.gaugeSetLevel(node, 0.5)` in C++). Build the plugins' own code against their own headers, not against the merged one.
+writes `renderfi/renderfi.h`, `renderfi/renderfi.hpp`, `renderfi.py`, `RenderFi.swift` and the AngelScript glue (`renderfi_as.h`, `renderfi_as.cpp`, `as.predefined`) for the core and the plugins together, laid out like `include` and `bindings`: compile with `-I out/merged`. An app that links its plugins in uses this set: a plugin function is then a method like the core's (`ctx.gaugeSetLevel(node, 0.5)` in C++). Build the plugins' own code against their own headers, not against the merged one.
 
 ### Dynamic mode: the function registry
 
