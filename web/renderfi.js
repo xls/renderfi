@@ -604,6 +604,18 @@ export function domHost(canvas, gpu, options = {}) {
       };
       watchScale();
 
+      // the page's own env(safe-area-inset-*): the padding of a hidden element
+      const probe = document.createElement("div");
+      probe.style.cssText = "position: fixed; visibility: hidden; pointer-events: none; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px)";
+      document.body.appendChild(probe);
+      const safeArea = () => {
+        const s = getComputedStyle(probe);
+        x.rf_web_safe_area(...["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"].map((p) => parseFloat(s[p]) || 0));
+      };
+      safeArea();
+      window.addEventListener("resize", safeArea);
+      window.addEventListener("orientationchange", safeArea);
+
       const queries = ["(prefers-color-scheme: dark)", "(prefers-reduced-motion: reduce)", "(prefers-contrast: more)"].map((q) => matchMedia(q));
       const appearance = () => x.rf_web_appearance(...queries.map((q) => (q.matches ? 1 : 0)));
       appearance();

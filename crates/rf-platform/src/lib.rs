@@ -877,6 +877,14 @@ impl Window {
     pub fn scale(&self) -> f32 {
         self.imp.size().2
     }
+    /// The safe area insets: how far a notch, round corners or a home bar
+    /// cover the window from its top, right, bottom and left edge, in
+    /// logical pixels (CSS `env(safe-area-inset-top)` ...). The web
+    /// backend reads the browser's own `env()` values; a desktop window
+    /// has none (all 0). A `Resized` event comes when they change.
+    pub fn safe_area(&self) -> [f32; 4] {
+        self.imp.safe_area()
+    }
     /// The stripe layout of the screen the window is on: `RF_SUBPIXEL` when
     /// set, else what the window system reports (Wayland: `wl_output`
     /// geometry; X11: `Xft.rgba`; Windows: the ClearType settings). It can

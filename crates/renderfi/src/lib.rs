@@ -1506,6 +1506,11 @@ impl Ui {
         self.frame.set_css_env(env);
     }
 
+    /// What CSS `env()` reads now (see [`Ui::set_css_env`]).
+    pub fn css_env(&self) -> CssEnv {
+        self.frame.css_env()
+    }
+
     /// How the color stripes of the screen's pixels are laid out; `None`
     /// when unknown or when there are none (the default). With an order,
     /// `font-smooth: auto` draws LCD (subpixel) text at scales below 2. A

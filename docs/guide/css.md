@@ -426,7 +426,7 @@ A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` (in any form) makes a window
 On the web build the canvas has the size of the visible page, so the viewport units measure what a browser calls the dynamic viewport.
 
 `env(name)` and `env(name, fallback)` give a length that the platform reports. `safe-area-inset-top`, `-right`, `-bottom` and `-left` are the parts of the window that a notch, round corners or a home bar cover; they are 0 on a desktop window. `titlebar-area-x`, `-y`, `-width` and `-height` are the title bar area of a window whose content goes under its title bar; while there is none, `env()` gives the fallback (0 without one). A name that renderfi does not know gives the fallback; without a fallback the value is an error. `env()` goes in every length, also inside `calc()`, `min()`, `max()` and `clamp()`.
-The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area })` (C: `rfSetCssEnv` with an `RfCssEnvInfo`). A change styles again only the nodes whose styles read `env()`.
+The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area })` (C: `rfSetCssEnv` with an `RfCssEnvInfo`). rf-app's window sets the safe area from the platform (`Window::safe_area`): the web build reads the browser's own `env(safe-area-inset-*)`, and a desktop window has none. A change styles again only the nodes whose styles read `env()`.
 
 ```css
 .toolbar {

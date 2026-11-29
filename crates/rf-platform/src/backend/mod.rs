@@ -219,6 +219,10 @@ pub trait WindowImpl {
     fn subpixel(&self) -> Subpixel {
         Subpixel::Unknown
     }
+    /// See `Window::safe_area`.
+    fn safe_area(&self) -> [f32; 4] {
+        [0.0; 4]
+    }
     /// Where the window is on the screen (see `Window::position`). X11:
     /// the content's corner, as `screen_position` gives it.
     fn position(&self) -> Option<(i32, i32)> {

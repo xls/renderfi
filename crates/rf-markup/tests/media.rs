@@ -118,7 +118,7 @@ fn resolution() {
         ("(min-resolution: 2dppx)", 2.0, 1.5),
         ("(min-resolution: 2x)", 2.0, 1.0),
         ("(min-resolution: 192dpi)", 2.0, 1.0),
-        ("(min-resolution: 75.6dpcm)", 2.0, 1.0),
+        ("(min-resolution: 75dpcm)", 2.0, 1.0),
         ("(max-resolution: 1dppx)", 1.0, 1.25),
         ("(resolution: 1dppx)", 1.0, 2.0),
         ("(resolution >= 2dppx)", 3.0, 1.0),

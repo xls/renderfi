@@ -1109,6 +1109,10 @@ impl Renderer {
     /// [`Renderer::draw_frame`] without the frame rate line.
     fn draw_layers(&mut self, ui: &mut Ui, overlays: Vec<OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         follow_material(ui, window);
+        // CSS `env(safe-area-inset-*)`: what the platform reports (nothing
+        // is styled again while it stays the same)
+        let env = renderfi::CssEnv { safe_area: window.safe_area(), ..ui.css_env() };
+        ui.set_css_env(env);
         // a transparent window starts from nothing, not from black
         let transparent = window.is_transparent();
         let clear = clear_color(transparent);
