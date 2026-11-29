@@ -27,6 +27,8 @@ twice.
 | `RF_GPU_LINES=0` | The GPU renderers draw strokes of one color into the atlas, as before section "Live charts" (and not as line pieces). |
 | `RF_LAYOUT_CHECKS=0` | The layout does not end a change at the first node that keeps its size: it lays out every node above a change up to a box of a set size (the way before section 7). The layout is the same. |
 | `RF_PAINT_FLAT=1` | Builds every display list in one piece, with no kept pieces (the way before kept pieces). Also tells whether a wrong picture comes from a kept piece. |
+| `RF_PAINT_RUNS=0` | No runs of children as kept pieces (the way before section 8). |
+| `RF_PAINT_MOVES=1` | A run that only moved by whole pixels is used again at an offset (section 8). Off by default: not exact for text. |
 | `RF_STARTUP_TRACE=1` | Prints where the time from the start of `main` to the first frame went (`rf_trace::startup`). |
 | `RF_VULKAN_ALL_DRIVERS=1` | Loads every installed Vulkan driver, also the ones for GPUs that are not in the machine. |
 
@@ -601,6 +603,141 @@ Not done, and why:
 - A translucent line that crosses itself: drawn as a sprite (pieces that
   are not neighbors would both draw the crossing).
 
+### 8. The display list follows the change (2026-11-30)
+
+Commits: "Display list: runs of children are kept pieces ..." and the
+commits after it.
+
+Section 7 left this: in a list of 1,000 rows, a new label cost 3 µs of
+update and 12 µs of display list. Two new counters measure the list:
+`FrameStats::painted` (the nodes a list recorded) and
+`FrameStats::reused` (the kept pieces it used again). `list_bench` got
+new cases: a color, a hover, a node that moves, scrolling and a chart.
+
+The first measurement: every small change recorded **134 nodes**. That
+is all rows on the screen, also for a change in a row out of view. A row
+has an icon and two texts, about 4 commands. A piece needs 12 commands.
+So the list's piece was dropped, and every row in view was recorded
+again. The list allocated 76 times per frame: one glyph list per text,
+and the stack of the walk.
+
+What changed (DESIGN 2.5.1, point 4):
+
+1. **Runs of children.** A node with 16 or more children has them in
+   runs of 4. A run is a kept piece with the rules of a piece. A change
+   records the run of its row. Every other run in view is one command.
+   A run is checked just before it is used: round numbers per node say
+   if it holds. So a change does not search for the place of a child
+   among 10,000 siblings.
+2. **No allocations.** The list uses the stack of the walk, the glyph
+   lists of the last list and the stack of `ink_of` again.
+3. **Ink groups.** The groups of a parent note the place of each child.
+   With that place, `ink_sync` finds the group of a changed child at
+   once. Before, it looked through the children. When every group
+   of a node is dropped, the groups of the node go.
+
+`list_bench`, 1,000 rows (4,007 nodes), 1200 x 800. The table has the
+display list in µs, the nodes recorded and the allocations of the
+display list per frame. Each number is the median of 400 frames and of
+three runs. Master and the branch ran in turns.
+
+| Case | Before | After | Nodes before | after | Allocations before | after |
+|---|---|---|---|---|---|---|
+| the label of one row | 11.0 | 3.2 | 134 | 22 | 76 | 0 |
+| the number of one row | 10.8 | 3.2 | 134 | 22 | 76 | 0 |
+| the color of one icon | 11.4 | 3.3 | 134 | 22 | 76 | 0 |
+| hover from row to row | 11.5 | 4.8 | 134 | 32 | 76 | 2 |
+| an icon moves (`transform`) | 11.8 | 3.3 | 134 | 22 | 76 | 0 |
+| the label of a row out of view (10,000 rows) | 16.2 | 2.5 | 134 | 6 | 75 | 0 |
+| rows with no set height, one label | 10.7 | 2.7 | 129 | 18 | 74 | 0 |
+| the 30 labels in view | 16.9 | 15.4 | 134 | 134 | 135 | 0 |
+| all 1,000 labels | 105.4 | 85.2 | 134 | 134 | 2,075 | 1 |
+| a chart next to the list (a drawing replaced) | 1.0 | 1.1 | 7 | 7 | 6 | 0 |
+| the header label (700 x 500 window) | 1.0 | 1.4 | 6 | 7 | 9 | 0 |
+| the list scrolls 40 px | 13.2 | 12.1 | 136 | 136 | 74 | 0 |
+
+The 22 nodes of one change are the run of the row (4 rows of 4 nodes),
+the list, and 6 nodes of the header. The header is in no piece: the root
+has too few children for runs, and the header is too small for a piece.
+That is the small constant of the work. It does not grow with the list.
+When every run changes, the runs cost a map entry each, and the ink
+groups gain. For 30 rows that is within the noise. For 1,000 rows the
+list is 19% faster.
+
+`interact_bench`, a form in an app shell (1,206 nodes), µs per frame:
+
+| Interaction | display list before | after | GPU builder before | after | allocations per frame before | after |
+|---|---|---|---|---|---|---|
+| hover from row to row | 8.1 | 5.2 | 19.0 | 9.3 | 78 | 25 |
+| one typed character | 2.2 | 1.7 | 7.7 | 6.8 | 63 | 54 |
+| slider drag | 1.8 | 1.6 | 4.8 | 4.8 | 58 | 49 |
+| one element turns | 3.4 | 3.1 | 7.3 | 7.3 | 106 | 91 |
+| window 1 pixel wider | 26.6 | 27.6 | 23.2 | 23.3 | 2,611 | 2,542 |
+
+The GPU builder gains as much as the list. A run that is kept is a list
+the builder saw before, so it copies the instances of the run. In the
+hover frame, the display list now makes 4.6 allocations (57 before). The
+other allocations are the update's. A turning element records a layer
+picture in every frame (23 allocations, layers.rs). That is not part of
+this work.
+
+`tree_bench` (tree view, 100,000 items), in µs: a click on a plain box
+went from 41 to 20, and a click that selects from 44 to 25. Scroll steps
+and fling frames stay the same within the noise. The widget of the tree
+view places its rows, and it moves them in every frame. `label_bench`
+(the frame rate label of `apps/showcase`) went from 3.2 to 3.4 µs.
+`load_bench` (the first display list of a form of 2,385 nodes) went from
+57 to 53 µs. Both are the same within the noise.
+
+`virtual_bench` (100,000 rows, a scroll step of 7 px, update and
+display list): `item-size` went from 0.020 to 0.018 ms, `virtual` from
+0.015 to 0.014 ms, and `content-visibility` from 11.4 to 8.2 ms. In the
+last one, many steps made the ink groups of 100,000 children again.
+
+The bench in `bench/`: renderfi with `BENCH_PARTS=1` against egui, vsync
+off, frame p50 in ms. renderfi is one binary with `RF_PAINT_RUNS=0` and
+with the default, three runs each, in turns.
+
+| Scenario | runs off | runs on | egui |
+|---|---|---|---|
+| dashboard | 0.101 | 0.101 | 0.158 |
+| form | 0.064 | 0.039 | 0.336 |
+| app | 0.068 | 0.048 | 0.741 |
+| list | 0.192 | 0.192 | 0.291 |
+| hello | | 0.025 | 0.133 |
+| editor | | 0.250 | 38.8 |
+| cards | | 0.988 | 1.39 |
+
+The dashboard stays at 0.10 ms. Its nodes have few children, so it
+gains only the allocations. Form and app lose a third of their frame.
+The list scenario is a virtual list that makes its rows new as they
+scroll in. No run holds there, and the frame is the same within the
+noise.
+
+Correctness: these tests ran on 10 seeds: `kept_tests`,
+`random_changes_match_a_full_update`, `random_motion_matches_a_full_update`
+and the bug hunts. `random_changes` also ran with `RF_CASES=3000`. The
+kept test now also has runs of two or three children, and runs moved by
+an offset in half of its cases. The random test found one fault on the
+way: a transform inside a run that was moved. Three bug hunts fail on
+master with the same seeds: `bughunt_moving_styles_match_a_full_update`
+(seeds 3 and 10) and
+`bughunt_changes_drawn_equal_everything_drawn_while_moving` (seed 4).
+They are about the styles of a transition and a pixel of a moving node,
+not the display list. A new test is `a_change_in_a_long_list_records_one_run`. It counts the
+nodes recorded for a change in view and out of view, and for a scroll
+with moves on.
+
+Tried, and off by default: **a run that only moved**
+(`RF_PAINT_MOVES=1`). A run whose children are all in view, moved by
+whole pixels, is used again with an offset. The 40 px scroll step of
+`list_bench` then goes from 13.3 to 4.1 µs (26 nodes instead of 138).
+It is not exact. Glyph positions moved by an offset differ from a new
+recording in their last bits. The CPU renderer then draws one pixel at
+the edge of a glyph in another way (`tree_pictures`, seed 5: `0A0A0A`
+against `060606`). Exact moves need glyph runs with an origin on the
+pixel grid. That is a change of `Cmd::Glyphs` in every backend.
+
 ## Tried, and what came of it
 
 | What | Result |
@@ -610,6 +747,8 @@ Not done, and why:
 | Building the list in one piece when half of the nodes changed | no gain for scrolling, and the timeline's zoom lost its gain; reverted (it is done when more than twice as many marks as nodes came in) |
 | A texture for each region (dock area, panel, scroll container), put over the window when the region scrolls or moves | not built: it is not the same picture in every case (blending in other steps, no LCD text in a picture that is not opaque, other edge pixels at another place on the pixel grid), and the damage already leaves the regions that did not change alone, with no memory. See DESIGN 4.4 |
 | Matching the instances between two changes one by one for a list that scrolls | every search fails there and cost 50 µs a frame; the search stops after 16 instances in a row without a match (section 6) |
+| A run of rows that only scrolled, used again with an offset (`RF_PAINT_MOVES=1`) | a scroll step of `list_bench` from 13.3 to 4.1 µs, but glyph positions differ from a new recording in their last bits, and the CPU renderer draws a pixel of a glyph's edge otherwise; off by default (section 8) |
+| Runs of 8 children instead of 4 | one changed label recorded 38 nodes instead of 22 (4.0 against 3.5 µs); 4 kept (section 8) |
 | Looking for hello's memory in renderfi | of 39 MB resident, 26 MB are the Vulkan driver and libLLVM; the trace rings (3 MB of address space) were never resident |
 
 ## What costs the most now (measured shares)
@@ -618,7 +757,7 @@ Not done, and why:
 |---|---|---|
 | Start of hello, 23.9 ms | Vulkan driver 17 ms (71%) | the device could be made on a second thread while the window and the UI are made: about 6 ms less for an app shell |
 | Start of the app shell, 32 ms | Vulkan 17 ms (53%), first update 3.1 ms (10%: layout 1.7, text 0.8, styles 0.6), first frame 2.5 ms, window system 3.1 ms, markup 1.0 ms, style index 0.8 ms (built twice: once per stylesheet) | |
-| One label changes in a list of 1,000 rows, 15 µs | display list 12 µs (80%), update 3 µs (shaping the new text is 1.9 µs of it) | the display list part does not follow the change in a long list yet (section 7) |
+| One label changes in a list of 1,000 rows, 6 µs | update 3 µs (shaping the new text is 1.9 µs of it), display list 3 µs | the list records the run of the row and 6 nodes of the header (section 8) |
 | Timeline scrub, 167 µs | layout 83 µs (50%), display list 19 µs, the rest is the app's own work and the native widgets' painting | |
 | Timeline zoom, 202 µs | layout 108 µs (53%) | |
 | Terminal, all rows change (50 colors per row), 3.6 ms of UI work | layout 1.96 ms (54%: styles 0.85 of it), sync of the nodes 1.03 ms (29%), display list 0.46 ms (13%) | the CPU render of that frame is 5.7 ms |

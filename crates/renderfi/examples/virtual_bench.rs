@@ -7,7 +7,9 @@
 //!   cargo run --release -p renderfi --example virtual_bench -- 20000 plain
 //!
 //! For each form it prints: the first frame (set_list, update, display
-//! list), a scroll step of 7 px and a jump of 20 000 px (update and
+//! list), a scroll step of 7 px (with the time of the call that makes its
+//! display list, which also brings the update up to date when a row came
+//! into view, and the nodes the list recorded) and a jump of 20 000 px (update and
 //! display list), one row put in the middle of the list (splice_list),
 //! one row taken out of it, the nodes in the tree and the live heap.
 //! Nothing draws and no window opens.
@@ -91,13 +93,18 @@ fn bench(form: &str, n: usize) {
     }
     // small scroll steps
     let steps = 300;
+    let (mut list_ms, mut painted) = (0.0, 0);
     let t = Instant::now();
     for i in 0..steps {
         ui.set_scroll_offset(scroller, 0.0, 50_000.0 + i as f32 * 7.0);
         ui.update(W, H);
+        let tl = Instant::now();
         ui.display_list();
+        list_ms += ms(tl);
+        painted += ui.stats().painted;
     }
     let step = ms(t) / steps as f64;
+    let (list_us, painted) = (list_ms * 1000.0 / steps as f64, painted as f64 / steps as f64);
     // jumps
     let jumps = 50;
     let t = Instant::now();
@@ -120,7 +127,7 @@ fn bench(form: &str, n: usize) {
     let remove = ms(t);
     let nodes = ui.context().tree().len();
     let heap = LIVE.load(Ordering::Relaxed).saturating_sub(heap0);
-    println!("| {form} | {first:.1} ms | {step:.3} ms | {jump:.2} ms | {insert:.2} ms | {remove:.2} ms | {nodes} | {:.1} MB |", heap as f64 / 1_048_576.0);
+    println!("| {form} | {first:.1} ms | {step:.3} ms ({list_us:.1} µs, {painted:.0} nodes) | {jump:.2} ms | {insert:.2} ms | {remove:.2} ms | {nodes} | {:.1} MB |", heap as f64 / 1_048_576.0);
     drop(ui);
 }
 
@@ -132,7 +139,7 @@ fn main() {
         forms.push("plain");
     }
     println!("{n} rows, a view of 700 px, release; per step: update and display list\n");
-    println!("| form | first frame | scroll step 7 px | jump 20 000 px | insert in the middle | remove in the middle | nodes | heap |");
+    println!("| form | first frame | scroll step 7 px (`display_list()`, nodes recorded) | jump 20 000 px | insert in the middle | remove in the middle | nodes | heap |");
     println!("|---|---|---|---|---|---|---|---|");
     for f in forms {
         bench(f, n);

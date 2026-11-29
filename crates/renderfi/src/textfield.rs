@@ -574,7 +574,9 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
     if l.spans().is_empty() && !colored {
         // one style: its current color (no new layout needed when it changes)
         let color = with_opacity(l.style.text.color, op);
-        dl.glyphs_with(color, glyphs.iter().map(glyph).collect(), frame.text_render(&l.style.text, color, moving));
+        let mut run = frame.spare_glyphs();
+        run.extend(glyphs.iter().map(glyph));
+        dl.glyphs_with(color, run, frame.text_render(&l.style.text, color, moving));
         return;
     }
     let color_at = |g: &PositionedGlyph| {
