@@ -9,34 +9,11 @@ The port was not compared with a real browser. The expected values below come fr
 | item | port as | status |
 |---|---|---|
 | screen: the task list | one markup file with the HTML preset | done |
-| component TaskItem | `<component name="task-item">` | done, with the two notes below |
+| component TaskItem | `<component name="task-item">` | done |
 | state: tasks, draft | the struct `Tasks`; the draft is the text of the field | done |
 | `localStorage` "tasks" | text for `rf_net::Storage` (`to_text`, `from_text`) | done |
 | CSS: variables, flex, `rem`, `color-mix()`, `transition`, `@media` | the web's file, as it is | done |
 | CSS: rules that reach inside TaskItem | moved to the component's scoped style | done (by design) |
-
-## A widget's on-change cannot be an action of its component
-
-- Where: TaskItem, the checkbox
-- Parity matrix: no row
-- Status in renderfi: missing
-- What happens: `on-change="@toggle"` on a checkbox inside a component template gives the app an action with the name `@toggle` and the checkbox as its node. A click handler (`on-click="@remove"` on a button) is routed to the instance as it should be.
-- Workaround in the port: the checkbox sends `task.toggle`, and the app finds the task with `ui.component_host(action.node)` and the instance's prop `key`.
-- What the user loses: nothing
-
-Minimal example:
-
-```text
-<box>
-  <component name="pick" actions="toggle">
-    <checkbox on-change="@toggle">Pick</checkbox>
-  </component>
-  <pick on-toggle="picked"/>
-</box>
-
-Expected: a click on the checkbox gives the action "picked" with the instance as its node.
-Actual: the action's name is "@toggle" and its node is the checkbox.
-```
 
 ## The background of body does not fill the window
 
