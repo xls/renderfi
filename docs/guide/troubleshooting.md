@@ -243,8 +243,8 @@ Row keys become parts of data paths, so they must be letters, digits, `_` and `-
 pub fn stylesheet_errors_change_nothing() {
     let mut ui = Ui::new();
     ui.set_stylesheet("theme", ".a { color: #ff0000 }").unwrap();
-    let problems = ui.set_stylesheet("theme", ".a::first-line { color: blue }").unwrap_err();
-    assert_eq!(problems[0].to_string(), "1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped");
+    let problems = ui.set_stylesheet("theme", ".a::spelling-error { color: blue }").unwrap_err();
+    assert_eq!(problems[0].to_string(), "1:3: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped");
     assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme"]); // the old sheet is still in place
 }
 ```

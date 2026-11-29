@@ -55,6 +55,7 @@ mod frame;
 mod kept;
 mod match_memo;
 mod generated;
+mod first_line;
 mod counters;
 mod html;
 mod hook;
@@ -1837,6 +1838,8 @@ mod html_elements_tests;
 mod fontvariant_tests;
 #[cfg(test)]
 mod web_tests;
+#[cfg(test)]
+mod first_line_tests;
 #[cfg(test)]
 mod cascade_tests;
 #[cfg(test)]

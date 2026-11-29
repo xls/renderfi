@@ -19,6 +19,7 @@ const EXTRA_CSS: &str = "
     @keyframes grow { from { width: 20px; opacity: 0.2 } 50% { height: 60px } to { width: 120px; opacity: 1 } }
     @keyframes tint { from { background-color: #ff0000; color: #00ff00 } to { background-color: #0000ff; color: #ffffff } }
     @keyframes pad { from { padding: 0; margin-left: 0 } to { padding: 12px; margin-left: 30px } }
+    .t-layout::first-line { text-decoration: underline; word-spacing: 3px }
     .t-all { transition: all 0.3s }
     .t-size { transition: width 0.2s linear, height 0.4s ease-in 0.1s }
     .t-paint { transition: opacity 0.25s, transform 0.25s, background-color 0.5s, color 0.1s }
@@ -263,6 +264,7 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
         assert_eq!(la.content_size, lb.content_size, "{name}: content size");
         assert_eq!(la.spans(), lb.spans(), "{name}: spans");
         assert_eq!(la.decorations, lb.decorations, "{name}: text decorations");
+        assert_eq!(la.first(), lb.first(), "{name}: first line and letter");
         assert_eq!(la.text.as_deref().map(text_shape), lb.text.as_deref().map(text_shape), "{name}: text");
     }
     // (the boxes of nodes asleep are in the dump)

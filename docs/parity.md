@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 79 | 20 | 32 | 3 |
+| 1. CSS | 80 | 21 | 31 | 3 |
 | 2. DOM and platform APIs | 33 | 21 | 5 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -47,7 +47,7 @@ The largest missing parts for a port of a React app:
 - **No touch events**: a touch screen comes in as one pointer and as finger scrolls, so there is no multi-touch of your own; pinches and turns come as one gesture event (from the platform on macOS only for now). Gestures, `touch-action`, pointer capture and drag and drop inside the app are there.
 - **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
 - **No video.** Rich text editing (`contenteditable`) keeps a model of blocks with styled text: images, tables and other nodes inside editable content are not kept.
-- **CSS**: no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no `@counter-style`, no logical sizes (`inline-size`), no `-webkit-` spellings past a few aliases.
+- **CSS**: no anchor positioning, no `writing-mode`, no `border-image`, no `@counter-style`, no logical sizes (`inline-size`), no `-webkit-` spellings past a few aliases.
 
 ## 1. CSS
 
@@ -160,7 +160,8 @@ The largest missing parts for a port of a React app:
 | the pseudo-class for visited links | it never matches: an app has no history of visits. Use a class | missing | | |
 | `.a::before { content: "x" }`, `.a::after { content: attr(data-x) }` | they make real child nodes. `content` takes strings, `attr()`, `counter()` and `counters()`; `url()` and quotes (`open-quote`) are missing: [::before and ::after](guide/css.md#before-and-after) | partial | `crates/renderfi/src/web_tests.rs`, `crates/renderfi/src/counters_tests.rs` | `modern/pseudo` |
 | `li::marker { color: red }`, `.a::placeholder { color: red }`, `.a::selection { color: red }` | the same: [More pseudo-elements and pseudo-classes](guide/css.md#more-pseudo-elements-and-pseudo-classes) | done | `crates/renderfi/src/html_tests.rs`, `crates/renderfi/src/web_tests.rs`, `crates/rf-markup/tests/css.rs` | `input/selection` |
-| `.a::first-line { color: red }`, `.a::first-letter { color: red }` | a real child node | missing | | |
+| `.a::first-line { color: red }` | the same: the first line as it is broken, in a text node or the first text in the flow of a block; the font, color, background color and text properties; spans keep what they set. Transitions do not run on it: [::first-line and ::first-letter](guide/css.md#first-line-and-first-letter) | done | `crates/renderfi/src/first_line_tests.rs`, `crates/rf-markup/tests/selectors.rs`, `crates/rf-render/tests/gpu/boxes.rs` | |
+| `.a::first-letter { color: red }` | the first letter with its punctuation, with the same properties as `::first-line`. Its margin, padding and border are not drawn (as for a span); `float` and `initial-letter` are missing: [::first-line and ::first-letter](guide/css.md#first-line-and-first-letter) | partial | `crates/renderfi/src/first_line_tests.rs`, `crates/rf-render/tests/gpu/boxes.rs` | |
 | `.a::backdrop { color: red }` | the `backdrop` node around a modal dialog or drawer (rf-widgets makes it; markup can write one), styled by CSS and animated like any node. The popups of the widgets have none: [More pseudo-elements and pseudo-classes](guide/css.md#more-pseudo-elements-and-pseudo-classes) | partial | `crates/renderfi/src/web_tests.rs`, `crates/rf-markup/tests/selectors.rs`, `crates/rf-render/tests/gpu/effects.rs` | `modern/backdrop` |
 | `:host { color: red }`, `:host(.wide) .title { color: red }`, `my-card::part(title) { color: red }` | components with scoped style: [Scoped style](guide/components.md#scoped-style) | done | `crates/renderfi/src/component_tests.rs`, `crates/renderfi/tests/remote_ui.rs` | `components/card`, `skinning/parts` |
 | `::slotted(.a) { color: red }` | a rule outside the component styles the light children | missing | | |

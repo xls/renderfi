@@ -127,11 +127,13 @@ struct Rare {
     clip: Option<Rect>,
     placing: Option<Box<crate::native::Placing>>,
     child_space: Option<Box<crate::native::ChildSpace>>,
+    /// How the first line and letter of the text are drawn (first_line.rs).
+    first: Option<Arc<crate::first_line::FirstPaint>>,
 }
 
 impl Default for Rare {
     fn default() -> Self {
-        Rare { image: None, icon: None, bar: ScrollbarStyle::DEFAULT, spans: Vec::new(), inlines: Vec::new(), clip: None, placing: None, child_space: None }
+        Rare { image: None, icon: None, bar: ScrollbarStyle::DEFAULT, spans: Vec::new(), inlines: Vec::new(), clip: None, placing: None, child_space: None, first: None }
     }
 }
 
@@ -186,6 +188,12 @@ impl NodeLayout {
         self.rare.as_ref().map_or(ScrollbarStyle::DEFAULT, |r| r.bar)
     }
 
+    /// How the first line and the first letter of the text are drawn
+    /// (`::first-line`, `::first-letter`; first_line.rs).
+    pub(crate) fn first(&self) -> Option<&crate::first_line::FirstPaint> {
+        self.rare.as_ref()?.first.as_deref()
+    }
+
     /// The boxes that flow in this node's text, in the order of `text.inlines`.
     pub(crate) fn inlines(&self) -> &[NodeId] {
         self.rare.as_ref().map_or(&[], |r| &r.inlines)
@@ -214,12 +222,15 @@ pub(crate) struct Decoration {
     /// A wavy line: its shape, made with the layout so backends keep it
     /// rasterized (paths are cached by id).
     pub wave: Option<Arc<rf_render::Path>>,
+    /// The color of a line of the first line or letter (first_line.rs),
+    /// which `node` does not give; 0: `node`'s color.
+    pub color: u32,
 }
 
 impl PartialEq for Decoration {
     fn eq(&self, o: &Decoration) -> bool {
         // (two waves of one shape are equal, whatever their ids)
-        (self.rect, self.style, self.node) == (o.rect, o.style, o.node) && self.wave.as_ref().map(|w| &w.verbs) == o.wave.as_ref().map(|w| &w.verbs)
+        (self.rect, self.style, self.node, self.color) == (o.rect, o.style, o.node, o.color) && self.wave.as_ref().map(|w| &w.verbs) == o.wave.as_ref().map(|w| &w.verbs)
     }
 }
 
@@ -273,7 +284,9 @@ fn wave_path(r: Rect) -> rf_render::Path {
 
 /// The decoration lines of a laid-out text: one per text line and piece
 /// that has a `text-decoration-line`. `pieces`: (end byte, node, style).
-fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &[(usize, NodeId, TextStyle)]) -> Vec<Decoration> {
+/// The pieces before byte `first` are styled by `::first-line` or
+/// `::first-letter`: their lines keep the color of the piece's style.
+fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &[(usize, NodeId, TextStyle)], first: usize) -> Vec<Decoration> {
     let mut out = Vec::new();
     let mut start = 0;
     for &(end, node, st) in pieces {
@@ -300,6 +313,10 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
         };
         let through = if m.strikeout_thickness > 0.0 { m.strikeout_position * k } else { st.font_size * 0.3 };
         let over = if m.units_per_em > 0 { m.ascender * k } else { st.font_size * 0.9 };
+        let color = match from < first {
+            true => Some(rare.decoration_color).filter(|c| c >> 24 != 0).unwrap_or(st.color),
+            false => 0,
+        };
         for (li, line) in tl.lines.iter().enumerate() {
             let (a, z) = (from.max(line.start), end.min(line.end));
             if a >= z {
@@ -311,7 +328,7 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
                         let y = (line.baseline - st.rise - up).round();
                         let (rect, style) = (Rect::new(x0, y, x1 - x0, thick), st.decoration_style() as u8);
                         let wave = (style == DECORATION_WAVY).then(|| Arc::new(wave_path(rect)));
-                        out.push(Decoration { rect, style, node, wave });
+                        out.push(Decoration { rect, style, node, wave, color });
                     }
                 }
             });
@@ -322,7 +339,7 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
 
 /// The letters `text-transform` shows for `text` (`how`: the transform
 /// bits of a text style, not 0).
-fn transform_text(text: Cow<'_, str>, how: u32) -> Cow<'_, str> {
+pub(crate) fn transform_text(text: Cow<'_, str>, how: u32) -> Cow<'_, str> {
     match how >> TextStyle::TRANSFORM_SHIFT {
         1 => Cow::Owned(text.to_uppercase()),
         2 => Cow::Owned(text.to_lowercase()),
@@ -748,6 +765,8 @@ pub(crate) struct FrameState {
     pub(crate) last_changed: usize,
     /// The type number of `pseudo-before` (see `ElEnv::generated`).
     pub(crate) generated: u32,
+    /// `::first-line` and `::first-letter` (first_line.rs).
+    pub(crate) first: crate::first_line::FirstLines,
     /// Keep the nodes each update styles in `styled_nodes` (generated.rs).
     pub(crate) keep_styled: bool,
     pub(crate) styled_nodes: Vec<NodeId>,
@@ -3215,6 +3234,8 @@ struct Adapter<'a> {
     /// The nodes whose content is skipped (`content-visibility`): the
     /// layout sees each as a leaf of a given content size.
     skips: &'a crate::skip::Skips,
+    /// `::first-line` and `::first-letter` (first_line.rs).
+    first: &'a crate::first_line::FirstLines,
 }
 
 impl<'a> Adapter<'a> {
@@ -3236,6 +3257,7 @@ impl<'a> Adapter<'a> {
         scratch: &'a RefCell<Vec<L::LayoutCache<NodeId>>>,
         window: (f32, f32),
         skips: &'a crate::skip::Skips,
+        first: &'a crate::first_line::FirstLines,
     ) -> Adapter<'a> {
         Adapter {
             ctx,
@@ -3258,6 +3280,7 @@ impl<'a> Adapter<'a> {
             native: inputs.native.map(|store| crate::native::LayoutHook::new(store, vars, sheets, scale, inputs.now, inputs.focused)),
             window: L::Size { width: window.0, height: window.1 },
             skips,
+            first,
         }
     }
 
@@ -3295,10 +3318,14 @@ impl<'a> Adapter<'a> {
         pieces(self.ctx, node, self.ime, self.language, self.types, &|n| self.computed(n).and_then(piece_style))
     }
 
-    /// The text of `node` laid out for a wrap width, with its boxes.
-    fn paragraph(&self, set: &FontSet, p: &Pieces, text: &TextStyle, w: Widths) -> Arc<TextLayout> {
+    /// The text of `node` laid out for a wrap width, with its boxes (and
+    /// its `::first-line` and `::first-letter`).
+    fn paragraph(&self, node: NodeId, set: &FontSet, p: &Pieces, text: &TextStyle, w: Widths) -> Arc<TextLayout> {
         let boxes = boxes_at(&p.inlines, |c| Some(self.inline_child(c, w.wrap, text.font_size).bx));
-        self.text_cache.borrow_mut().layout(self.fonts, set, &p.list, &boxes, text, w)
+        match self.first.of(node) {
+            Some(parts) => crate::first_line::lay_parts(&mut self.text_cache.borrow_mut(), self.fonts, set, &p.list, &boxes, text, w, parts).layout,
+            None => self.text_cache.borrow_mut().layout(self.fonts, set, &p.list, &boxes, text, w),
+        }
     }
 
     /// The text of a text node as it is in its laid-out box: the top of its
@@ -3308,7 +3335,7 @@ impl<'a> Adapter<'a> {
         let (set, cs, r) = (self.font_set?, self.computed(node)?, self.rect(node)?);
         let content = content_box(Rect::new(r.x, r.y, r.width, r.height), &cs.layout);
         let w = final_widths(self.ctx, node, self.types, &cs.text, content.width);
-        Some((content.y - r.y, self.paragraph(&set, &self.pieces(node), &cs.text, w)))
+        Some((content.y - r.y, self.paragraph(node, &set, &self.pieces(node), &cs.text, w)))
     }
 
     /// A child of a text node as a box in the text: laid out on its own, as
@@ -3603,7 +3630,7 @@ impl Adapter<'_> {
             // an input does not grow with its text either (it scrolls), as
             // in CSS: 10 em wide whatever is typed, one line high. Else a
             // field in a row grows and shrinks while one types in it.
-            let h = self.paragraph(&set, &p, ts, Widths::wrap(None)).height;
+            let h = self.paragraph(node, &set, &p, ts, Widths::wrap(None)).height;
             return Some(L::Size { width: known.width.unwrap_or((ts.font_size * 10.0).ceil()), height: known.height.unwrap_or(h.ceil()) });
         }
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
@@ -3616,13 +3643,18 @@ impl Adapter<'_> {
             (None, L::AvailableSpace::MaxContent) => None,
             (None, L::AvailableSpace::MinContent) => {
                 // min-content: the widest word or box
-                let words = self.text_cache.borrow_mut().widest_word(self.fonts, &set, &p.list, ts);
+                let mut words = self.text_cache.borrow_mut().widest_word(self.fonts, &set, &p.list, ts);
+                // (a word of the first line may be wider in its style)
+                if let Some(parts) = self.first.of(node) {
+                    let all = crate::first_line::all_styled(&p.list, parts);
+                    words = words.max(self.text_cache.borrow_mut().widest_word(self.fonts, &set, &all, ts));
+                }
                 let w = p.inlines.iter().map(|&(_, c)| self.inline_child(c, None, ts.font_size).bx.width).fold(words, f32::max);
-                let h = self.paragraph(&set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
+                let h = self.paragraph(node, &set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
                 return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
             }
         };
-        let tl = self.paragraph(&set, &p, ts, Widths::wrap(max_width));
+        let tl = self.paragraph(node, &set, &p, ts, Widths::wrap(max_width));
         // round up so rounding never forces an extra line break
         let (w, h) = (tl.width.ceil(), tl.height.ceil());
         Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
@@ -3744,7 +3776,7 @@ impl L::LayoutTree for &Adapter<'_> {
         let ts = &self.computed(node)?.text;
         let p = self.pieces(node);
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
-        let tl = self.paragraph(&set, &p, ts, Widths::wrap((!one_line).then_some(size.width)));
+        let tl = self.paragraph(node, &set, &p, ts, Widths::wrap((!one_line).then_some(size.width)));
         Some(tl.lines.first()?.baseline)
     }
     /// The lines of a text node as it is drawn (`final_text`), so a box
@@ -3756,7 +3788,7 @@ impl L::LayoutTree for &Adapter<'_> {
         let (set, ts) = (self.font_set?, &self.computed(node)?.text);
         let w = final_widths(self.ctx, node, self.types, ts, width);
         w.wrap?;
-        let tl = self.paragraph(&set, &self.pieces(node), ts, w);
+        let tl = self.paragraph(node, &set, &self.pieces(node), ts, w);
         Some(tl.lines.iter().map(|l| l.top + l.height).collect())
     }
     fn set_fragments(&mut self, node: NodeId, fragments: &[L::Fragment]) {
@@ -4202,6 +4234,7 @@ impl FrameState {
         self.count = 0;
         self.glides.clear();
         self.poses.clear();
+        self.first = Default::default();
         self.kept.drop_all();
     }
 
@@ -4833,6 +4866,177 @@ impl FrameState {
         let mut env = self.len_env(0.0, rem, pass.viewport);
         env.dark = pass.inputs.dark;
         Some(style::compute_layered_split(ctx, node, &parent.text, &values, important, &env, &mut pass.warnings, &mut |_, _| {}))
+    }
+
+    /// `::first-line` and `::first-letter` (first_line.rs): the parts of
+    /// the nodes styled in this update, then the text node each node with
+    /// parts styles. A text node whose parts changed is laid out again.
+    fn sync_first_lines(&mut self, ctx: &Context, inputs: &StyleInputs, restyled: &[(NodeId, Option<bool>)], types: TextTypes, viewport: (f32, f32)) {
+        use crate::first_line::{HostParts, TextPart};
+        use rf_markup::Generated;
+        let mut changed = false;
+        match inputs.index.filter(|i| i.has_text_pseudo()) {
+            None => {
+                changed = true;
+                self.first.hosts.clear();
+            }
+            Some(index) => {
+                // 1. the rules that fit each styled node
+                // (node, its ::first-line rules, its ::first-letter rules)
+                type Found = (NodeId, [Vec<(u64, u32)>; 2]);
+                let mut found: Vec<Found> = Vec::new();
+                {
+                    let names = self.names(ctx);
+                    let env = ElEnv { type_names: &names.types, atom_names: &names.atoms, states: inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: NodeId::NULL };
+                    for &(host, _) in restyled {
+                        if ctx.node(host).is_none() {
+                            continue;
+                        }
+                        let el = El { ctx, id: host, env: &env };
+                        let mut both: [Vec<(u64, u32)>; 2] = Default::default();
+                        for (k, which) in [Generated::FirstLine, Generated::FirstLetter].into_iter().enumerate() {
+                            index.text_pseudo_matched(el, which, viewport, &mut both[k]);
+                        }
+                        if both.iter().any(|m| !m.is_empty()) || self.first.hosts.contains_key(&host) {
+                            found.push((host, both));
+                        }
+                    }
+                }
+                // 2. their styles: as the style of a child of the node
+                let mut warnings = Vec::new();
+                let mut decls = Vec::new();
+                for (host, both) in found {
+                    let base = match self.layout_style(host) {
+                        Some(cs) if both.iter().any(|m| !m.is_empty()) => cs.text,
+                        _ => {
+                            changed |= self.first.hosts.remove(&host).is_some();
+                            continue;
+                        }
+                    };
+                    let ty = ctx.node(host).map_or(TypeId(0), |n| n.ty);
+                    let vars = self.vars_of(host).cloned().unwrap_or_default();
+                    let mut env = self.len_env(base.font_size, self.root_font, viewport);
+                    env.dark = inputs.dark;
+                    let mut part = |frame: &mut FrameState, matched: &[(u64, u32)], parent: &TextStyle| {
+                        if matched.is_empty() {
+                            return None;
+                        }
+                        let (_, important, vals, _) = frame.cascade_values(ctx, index, matched, &[], &vars, host, ty, &mut warnings, &mut decls);
+                        let cs = style::compute_layered_split(ctx, NodeId::NULL, parent, &vals, important, &env, &mut warnings, &mut |_, _| {});
+                        Some(TextPart { text: cs.text, background: cs.paint.background })
+                    };
+                    let line = part(self, &both[0], &base);
+                    // (the first letter is inside the first line)
+                    let letter = part(self, &both[1], line.as_ref().map_or(&base, |l| &l.text));
+                    let parts = HostParts { base, line, letter };
+                    if self.first.hosts.get(&host).is_none_or(|old| **old != parts) {
+                        self.first.hosts.insert(host, Arc::new(parts));
+                        changed = true;
+                    }
+                }
+                for w in warnings {
+                    self.warn(w);
+                }
+            }
+        }
+        // 3. the text node of each: found again when the tree or a style changed
+        let version = ctx.structure_version();
+        if !changed && version == self.first.structure && restyled.is_empty() {
+            return;
+        }
+        self.first.structure = version;
+        self.first.hosts.retain(|&h, _| ctx.node(h).is_some());
+        let mut hosts: Vec<NodeId> = self.first.hosts.keys().copied().collect();
+        // (outer nodes first: their parts apply first)
+        hosts.sort_by_key(|&h| std::iter::successors(Some(h), |&n| ctx.node(n)?.parent).count());
+        let mut targets: FastMap<NodeId, Vec<Arc<crate::first_line::HostParts>>> = FastMap::default();
+        for h in hosts {
+            if let Some(t) = self.first_text(ctx, types, h) {
+                targets.entry(t).or_default().push(self.first.hosts[&h].clone());
+            }
+        }
+        let same = |a: Option<&Vec<Arc<HostParts>>>, b: Option<&Vec<Arc<HostParts>>>| match (a, b) {
+            (Some(a), Some(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| Arc::ptr_eq(x, y)),
+            (None, None) => true,
+            _ => false,
+        };
+        let old = std::mem::take(&mut self.first.targets);
+        for (&t, parts) in &targets {
+            if !same(old.get(&t), Some(parts)) {
+                self.layout_dirty.push(t);
+            }
+        }
+        for &t in old.keys() {
+            if !targets.contains_key(&t) && ctx.node(t).is_some() {
+                self.layout_dirty.push(t);
+            }
+        }
+        self.first.targets = targets;
+        // a text with a first line, or a span in it, that was styled: the
+        // colors of the first line are made with the text (a new color
+        // alone does not lay a text out again)
+        for &(n, _) in restyled {
+            let mut at = n;
+            for _ in 0..16 {
+                if self.first.targets.contains_key(&at) {
+                    self.layout_dirty.push(at);
+                    break;
+                }
+                match ctx.node(at).and_then(|x| x.parent) {
+                    Some(p) if self.layout_style(at).is_some_and(|s| s.inline) || is_kind(ctx, at, types.span) => at = p,
+                    _ => break,
+                }
+            }
+        }
+    }
+
+    /// The text node whose first line is the first formatted line of
+    /// `host`: `host` itself when it is a text node (not a field, not a
+    /// piece of a text), else the first text in its flow, through boxes
+    /// with `display: block` (as in CSS). None when the flow starts with
+    /// something else (a picture, a flex box).
+    fn first_text(&self, ctx: &Context, types: TextTypes, host: NodeId) -> Option<NodeId> {
+        let cs = self.layout_style(host)?;
+        if cs.layout.display == L::Display::None || cs.inline {
+            return None;
+        }
+        if is_kind(ctx, host, types.text) {
+            return (!is_kind(ctx, host, types.input) && !is_kind(ctx, host, types.span)).then_some(host);
+        }
+        if cs.layout.display != L::Display::Block {
+            return None;
+        }
+        /// What the flow of a block starts with.
+        enum Start {
+            Text(NodeId),
+            /// No line: look at the next child.
+            Empty,
+            /// Not a line of text.
+            Other,
+        }
+        fn walk(frame: &FrameState, ctx: &Context, types: TextTypes, node: NodeId, depth: u32) -> Start {
+            for &c in ctx.node(node).map_or(&[][..], |n| n.children.as_slice()) {
+                let Some(cs) = frame.layout_style(c) else { continue };
+                if cs.layout.display == L::Display::None || cs.layout.position.out_of_flow() {
+                    continue;
+                }
+                if is_kind(ctx, c, types.text) {
+                    return if is_kind(ctx, c, types.input) { Start::Other } else { Start::Text(c) };
+                }
+                if cs.layout.display != L::Display::Block || depth > 32 {
+                    return Start::Other;
+                }
+                match walk(frame, ctx, types, c, depth + 1) {
+                    Start::Empty => {}
+                    other => return other,
+                }
+            }
+            Start::Empty
+        }
+        match walk(self, ctx, types, host, 0) {
+            Start::Text(t) => Some(t),
+            _ => None,
+        }
     }
 
     /// One declaration the cascade gave `node` (of type `ty`), converted to
@@ -6097,6 +6301,10 @@ impl FrameState {
             }
         }
         self.top_joined.clear();
+        // ::first-line and ::first-letter: their styles, and the text they style
+        if !self.first.hosts.is_empty() || inputs.index.is_some_and(|i| i.has_text_pseudo()) {
+            self.sync_first_lines(ctx, inputs, &restyled, types, (width, height));
+        }
         // the focus scopes, in tree order
         if !self.modal_set.is_empty() || !self.modals.is_empty() {
             let mut modals = tree_order(ctx, self.modal_set.iter().copied());
@@ -6162,7 +6370,7 @@ impl FrameState {
                 }
             }
             let side = RefCell::new(Local::default());
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch, (width, height), &self.skips);
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch, (width, height), &self.skips, &self.first);
             adapter.side(|cache| L::compute_layout_cached(&mut &adapter, root, viewport, cache));
             for t in by_depth(ctx, self.boxed.iter().copied()) {
                 adapter.final_text(t);
@@ -6218,7 +6426,7 @@ impl FrameState {
         let laid_out;
         let shaped_before = self.text_cache.borrow().stats.shaped;
         {
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height), &self.skips);
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height), &self.skips, &self.first);
             // (a node listed in both ways has another style: marked last)
             for (&n, _) in relaid.iter().zip(&new_style).filter(|e| !*e.1) {
                 self.cache.mark_content(n.index().unwrap(), n);
@@ -6650,6 +6858,7 @@ impl FrameState {
             let mut field = None;
             let mut decorated: Vec<(usize, NodeId, TextStyle)> = Vec::new();
             let mut decorations = None;
+            let mut first = None;
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
@@ -6661,15 +6870,24 @@ impl FrameState {
                         end += p.text.len();
                         spans.push((end, p.node));
                     }
+                    let w = final_widths(ctx, id, types, &own, content.width);
+                    // ::first-line and ::first-letter (first_line.rs): the
+                    // text laid out with their styles
+                    let parts = if is_kind(ctx, id, types.input) { None } else { self.first.of(id) };
+                    let boxes = boxes_at(&p.inlines, |c| self.inline.get(&c).map(|b| b.bx));
+                    let laid = parts.map(|parts| crate::first_line::lay_parts(&mut self.text_cache.borrow_mut(), fonts, &set, &p.list, &boxes, &own, w, parts));
+                    if let (Some(l), Some(parts)) = (&laid, parts) {
+                        first = Some(Arc::new(crate::first_line::paint_of(l, parts)));
+                    }
+                    let list = laid.as_ref().map_or(&p.list[..], |l| &l.pieces[..]);
                     // (end byte, node, style) of the pieces with a text-decoration
-                    if p.list.iter().any(|p| p.style.bits & TextStyle::DECORATION != 0) {
+                    if list.iter().any(|p| p.style.bits & TextStyle::DECORATION != 0) {
                         let mut end = 0;
-                        for p in &p.list {
+                        for p in list {
                             end += p.text.len();
                             decorated.push((end, p.node, p.style));
                         }
                     }
-                    let w = final_widths(ctx, id, types, &own, content.width);
                     if is_kind(ctx, id, types.textarea) {
                         let ime = inputs.ime.filter(|i| i.0 == id).map(|i| (i.1, i.2));
                         // drop the old block first: the field then changes it in place
@@ -6681,14 +6899,16 @@ impl FrameState {
                         }
                         None
                     } else {
-                        let boxes = boxes_at(&p.inlines, |c| self.inline.get(&c).map(|b| b.bx));
-                        let mut tl = self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &own, w);
+                        let mut tl = match &laid {
+                            Some(l) => l.layout.clone(),
+                            None => self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &own, w),
+                        };
                         if is_kind(ctx, id, types.input) {
                             field = Some(Arc::new(rf_text::TextBlock::single(tl.clone())));
                         } else {
                             // text-overflow: ellipsis, for one line that is cut at the box
                             if own.bits & TextStyle::ELLIPSIS != 0 && w.wrap.is_none() && nl.style.paint.clip
-                                && let Some(cut) = self.text_cache.borrow_mut().ellipsized(fonts, &set, &p.list, &boxes, &own, w, &tl, content.width)
+                                && let Some(cut) = self.text_cache.borrow_mut().ellipsized(fonts, &set, list, &boxes, &own, w, &tl, content.width)
                             {
                                 tl = cut;
                             }
@@ -6697,7 +6917,7 @@ impl FrameState {
                                 tl = Arc::new(tl.fragmented(&pieces));
                             }
                             if !decorated.is_empty() {
-                                decorations = Some(self::decorations(fonts, &set, &tl, &decorated).into_boxed_slice()).filter(|d| !d.is_empty());
+                                decorations = Some(self::decorations(fonts, &set, &tl, &decorated, first.as_ref().map_or(0, |f| f.end)).into_boxed_slice()).filter(|d| !d.is_empty());
                             }
                         }
                         inlines = p.inlines.iter().map(|&(_, c)| c).collect();
@@ -6743,7 +6963,7 @@ impl FrameState {
                 None => (l.content_size.width, l.content_size.height),
             };
             (nl.text, nl.placeholder, nl.field) = (text, placeholder, field);
-            nl.edit_rare(image.is_none() && spans.is_empty() && inlines.is_empty(), |r| (r.image, r.spans, r.inlines) = (image, spans, inlines));
+            nl.edit_rare(image.is_none() && spans.is_empty() && inlines.is_empty() && first.is_none(), |r| (r.image, r.spans, r.inlines, r.first) = (image, spans, inlines, first));
             nl.decorations = decorations;
         }
         if is_text {
@@ -6758,6 +6978,7 @@ impl FrameState {
                         r.image = None;
                         r.spans.clear();
                         r.inlines.clear();
+                        r.first = None;
                         r.clip = None;
                     });
                 }

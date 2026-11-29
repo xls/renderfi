@@ -205,6 +205,35 @@ How it works, and what differs from the web:
 
 What it costs: nothing when no sheet has a `::before` or `::after` rule. With one, each update looks at the nodes it styled and asks the `::before` and `::after` rules what each should have. When a generated node is made, changed or removed, the update runs once more (at most four times in a row).
 
+### ::first-line and ::first-letter
+
+`x::first-line` styles the first line of the text of `x`, as it is broken for the width of the box. `x::first-letter` styles its first letter. The old form with one colon (`:first-line`) works too.
+
+```css
+.article p::first-line { font-variant-caps: small-caps; letter-spacing: 0.05em }
+.intro::first-line { color: #ffffff; font-size: 18px; background-color: #303a50 }
+.story::first-letter { font-size: 2.5em; color: #e5484d; font-weight: bold }
+.card:hover .title::first-line { text-decoration: underline }
+```
+
+What they style:
+
+- In a **text node**, its own first line. In a box with `display: block`, the first line of the first text in its flow: through the blocks inside it (an empty block is passed over), as on the web. A flex box or a grid has no first line, as on the web. A text field has none.
+- The **first letter** is the first letter, digit or mark after the spaces at the start, with the punctuation before it and right after it: in `“Hello,”` it is `“H`. It is in the first line, so the `::first-line` rule styles it too, and its own rule wins. A box in the text before it (a picture, a `::before` node) means there is no first letter.
+- The properties are the ones the web allows: the font (`font-size`, `font-weight`, `font-family`, `font-variant-*` and the others), `color`, `background-color`, `text-decoration`, `text-shadow`, `text-transform`, `letter-spacing`, `word-spacing`, `line-height`, `vertical-align` and custom properties. Other properties are left out with a warning. Of `background` only the color is drawn.
+- `em`, `inherit` and `var()` read the node the rule fits. The first letter's style is made in the first line's style.
+- **Spans** keep what they set themselves: a span with its own `color` keeps it on the first line, a span that takes its color from the text takes the color of the first line.
+
+The first line breaks where its own style puts the break: a bigger font on the first line makes it hold fewer words. A new text, a new width or another rule (a class, `:hover` on the node or above it) lays the text out again with the right first line.
+
+Where this differs from the web:
+
+- Transitions and animations do not run on them: a new value shows at once.
+- The `margin`, `padding` and `border` of `::first-letter` are not drawn (as for a span). `float` and `initial-letter` (drop caps) are missing: use a box for a drop cap.
+- `::first-letter` does not reach into `::before` text, and a `text-transform` of the first line is used only where it keeps the length of the text (most Latin text).
+
+What it costs: nothing when no sheet has such a rule. With one, each update asks the rules of the nodes it styled, and a text with a first line is laid out twice: once to find where the first line ends in its style, once with that line. Both layouts are kept in the text cache.
+
 ### Counters
 
 CSS counters number things in the order of the tree, as on the web (CSS Lists 3). The properties are `counter-reset`, `counter-increment` and `counter-set`:
@@ -249,16 +278,16 @@ Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the m
 
 `::placeholder` and `::selection` rules become rules for the node itself, so they cost what a plain rule costs. A rule that mixes them with other selectors in one list is an error.
 
-**Not supported** (the rule is skipped and reported): `::first-line`, `::first-letter` and other pseudo-elements, `@scope` without a selector.
+**Not supported** (the rule is skipped and reported): `::spelling-error`, `::grammar-error`, `::highlight()` and other pseudo-elements, `@scope` without a selector.
 
 ```css bad
-.a::first-line { color: #ff0000 }
+.a::grammar-error { color: #ff0000 }
 @import url(theme.css);
 @page { margin: 1cm }
 ```
 
 ```text
-1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+1:3: the pseudo-element '::grammar-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
 3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; there is no printing: leave it out
 ```
 
@@ -1243,6 +1272,7 @@ pre { tab-size: 4 }
 
 **`text-underline-offset`** moves the underline: a length or a percentage of the font size below the baseline (negative values move it up). **`text-underline-position: under`** puts it below the descenders, where it does not cross letters like g and p; an offset then counts from there. `auto` and `from-font` are where the font puts the line. A percentage of **`text-decoration-thickness`** or **`text-underline-offset`** is of the font size of each piece of text, so a child with another font size gets its own. Both can be animated and transitioned (in px; `auto` moves like 0). The lines are rectangles in the display list, so every renderer draws them the same.
 
+
 **`text-decoration`** is the shorthand of the four `text-decoration-*` properties (lines, style, color, thickness, in any order).
 The lines are drawn per text line, at the place and with the thickness the font asks for (else a tenth and a fifteenth of the font size).
 Every style is drawn as such, and its pattern grows with the thickness: `double` is two lines with a gap of one line, `dotted` round dots one dot apart, `dashed` dashes three times as long as the line is thick, `wavy` a wave three times as high as the thickness.
@@ -2028,7 +2058,7 @@ Each row says what you write, what happens, and what to use.
 
 | you write | what happens | use instead |
 |---|---|---|
-| `::first-line`, `::first-letter` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::marker`, `::placeholder`, `::selection`, `::backdrop`, `::part(name)` or a real child |
+| `::spelling-error`, `::highlight()` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::first-line`, `::first-letter`, `::marker`, `::placeholder`, `::selection`, `::backdrop`, `::part(name)` or a real child |
 | `:visited` | never matches | a class |
 | `content: url()`, `open-quote`, `close-quote` | no generated node | strings (`"\201C"`), `attr()`, `counter()` |
 | `@counter-style`, `symbols()` | the rule is skipped with an error / decimal | the [counter styles](#counters) renderfi has, or strings |
@@ -2068,13 +2098,13 @@ grid-template-columns: subgrid is not supported; give the tracks again (the same
 Selectors and at-rules that are not supported are errors when the sheet is parsed:
 
 ```css bad
-.card::first-letter { color: red }
+.card::spelling-error { color: red }
 @namespace svg url(http://www.w3.org/2000/svg);
 @media (dynamic-range: high) { .card { color: white } }
 ```
 
 ```text
-1:6: the pseudo-element '::first-letter' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
 2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; renderfi has no XML namespaces: leave it out
 3:8: unsupported media feature '(dynamic-range)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
 ```
