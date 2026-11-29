@@ -116,7 +116,7 @@ impl Ui {
             }
         }
 
-        let (data, values) = self.data.memory();
+        let (data, values) = self.signals.memory();
         out.usage.add("data/bindings", data, values);
 
         out.usage.add_counters();

@@ -24,6 +24,7 @@ twice.
 | Switch | What it does |
 |---|---|
 | `RF_GPU_RETAIN=0` | The GPU renderers keep nothing from frame to frame: every frame is built, written and drawn in full (the way before section 6). Also tells whether a wrong picture comes from something kept. |
+| `RF_LAYOUT_CHECKS=0` | The layout does not end a change at the first node that keeps its size: it lays out every node above a change up to a box of a set size (the way before section 7). The layout is the same. |
 | `RF_PAINT_FLAT=1` | Builds every display list in one piece, with no kept pieces (the way before kept pieces). Also tells whether a wrong picture comes from a kept piece. |
 | `RF_STARTUP_TRACE=1` | Prints where the time from the start of `main` to the first frame went (`rf_trace::startup`). |
 | `RF_VULKAN_ALL_DRIVERS=1` | Loads every installed Vulkan driver, also the ones for GPUs that are not in the machine. |
@@ -378,6 +379,147 @@ update, display list), 200 frames each:
   Pointer moves without a button grow the same way (the hit test looks
   at the rows of the list). Both were there before this work.
 
+### 7. Layout and text follow the change (2026-11-29)
+
+Commits: "Layout: a change ends at the first node that keeps its size",
+"Text is shaped once", "CSS contain, content-visibility and
+contain-intrinsic-size".
+
+Before, a change was laid out up to the next box of a set size. Most
+boxes are no such box: a row has the height of its label, and a list asks
+each row for its smallest height. So one new label in a list of 1,000
+rows laid out the list. Text was shaped again for every new width.
+DESIGN 2.5.1 and 5 have what is done now:
+
+- A node above a change is checked: the sizes it gave are worked out
+  again and compared. The change ends at the first node that keeps them.
+- Text is shaped once. A new width breaks the lines of the shaped text, a
+  line aligned in another width is moved, a line cut with "…" is kept.
+- `contain` and `content-visibility: auto` are there for what the author
+  knows and the engine cannot see.
+
+The bench is `list_bench`:
+`cargo run --release -p renderfi --example list_bench`. It has a list of
+1,000 rows in an app shell with a header: 4,007 nodes. A row has an icon,
+a label that grows and a number of fixed width. Each frame changes text
+and nothing else. Times are in microseconds: the median of 400 frames,
+and of five runs of the old and the new build in turns. "Before" is the
+build before these commits. `RF_LAYOUT_CHECKS=0` gives the numbers of
+"before" for the layout part.
+
+| Case | Update before | Update after | Laid out after | Shaped after | Display list |
+|---|---|---|---|---|---|
+| the frame counter in the header (a fixed width, next to a tagline that is cut) | 5.0 | 3.1 | 1 | 1 | 1.1 |
+| the label of one row | 139 | 3.2 | 1 | 1 | 12 |
+| the number of one row (a text of fixed width) | 148 | 2.2 | 1 | 1 | 12 |
+| the labels of the 30 rows in view | 242 | 75 | 30 | 30 | 18 |
+| the labels of all 1,000 rows | 3,503 | 2,582 | 1,020 | 1,000 | 123 |
+| the 30 labels in view, between two texts that were shown before | 191 | 29 | 30 | 0 | 19 |
+| the label of one row, in a list whose rows have no set height | 191 | 3.4 | 1 | 1 | 12 |
+
+What the table says:
+
+- One changed label costs 3 µs of update, whatever the list is. Most of
+  it is shaping the new text (about 1.9 µs for 28 characters).
+- 30 labels cost 30 times one label. With text that was shown before
+  (the cache has it), each one costs 1 µs.
+- When every row changes, the list is laid out as before. The gain there
+  (26%) is the text: each label was shaped twice before (measured, then
+  laid out in its box), and once now.
+- The display list is now the larger part of such a frame: 12 µs for one
+  label in a list of 1,000 rows. It is not part of this work.
+
+The app in `apps/showcase`
+(`cargo run --release -p showcase --example label_bench`): the frame
+rate label gets a new text in every frame.
+
+| Window | Update before | Update after | Display list |
+|---|---|---|---|
+| 700 x 450 (the tagline is cut) | 8.2 | 5.7 | 3.3 |
+| 1600 x 1000 | 8.0 | 5.7 | 3.5 |
+
+The update there is the app's frame, the data binding of the label, the
+styles, the layout and the text. The label is laid out alone (1 node),
+and the tagline keeps its cut line.
+
+`interact_bench` (a form in an app shell), the update part of a frame:
+
+| Interaction | 1,206 nodes before | after | 11,636 nodes before | after |
+|---|---|---|---|---|
+| one typed character | 6.7 | 5.5 | 6.9 | 5.2 |
+| slider drag | 3.8 | 3.9 | 3.9 | 4.1 |
+| one element turns | 2.5 | 2.5 | 2.4 | 2.3 |
+| hover from row to row | 2.6 | 2.7 | 2.7 | 2.7 |
+| window 1 pixel wider | 496 | 428 | 7,887 | 7,027 |
+
+These frames were cheap before: the rows of that form have a set height,
+so they were boundaries already. A resize lays out every node, as it
+must. It gains what the text gains.
+
+`load_bench` (the first update of a view, warm) and `tree_bench`:
+
+| Case | Before | After |
+|---|---|---|
+| form from markup, first update | 3.41 ms | 3.51 ms |
+| form from code, first update | 3.89 ms | 3.78 ms |
+| 500 cards, first update | 12.5 ms | 10.9 ms |
+| tree view, scroll step | 54 µs | 55 µs |
+| tree view with row templates, scroll step | 149 µs | 153 µs |
+
+All but the cards are inside the noise of the machine. The rows of the
+tree view are placed by a native widget, with layouts of their own that
+this work does not reach.
+
+`content-visibility: auto` (`list_bench skip`): a list of 10,000 rows,
+40,007 nodes.
+
+| | Plain rows | Rows with `content-visibility: auto; contain-intrinsic-size: auto 24px` |
+|---|---|---|
+| first update | 72 ms | 15 ms |
+| first display list | 1.7 ms | 0.4 ms |
+| a frame that scrolls by 40 pixels (update) | 0.1 µs | 57 µs: 2 rows show, 2 are skipped, 6 nodes laid out |
+| a label changes in a row out of view | 4.1 µs, 1 text shaped | 4.0 µs, none shaped |
+
+So it pays where the rows are many and the first frame matters. It costs
+a little in every scroll step, because rows are laid out as they come
+into view. The first update with it is the styles of all nodes: they are
+not skipped.
+
+Memory: text that wraps keeps its shaped form next to its layouts. That
+is about as many bytes again as one layout of it. In `load_bench` the
+text cache of the form grew from 1,264 KB (1,300 entries) to 1,818 KB
+(1,916 entries). The memory of that view grew from 3.7 to 4.3 MB, and
+the memory of 500 cards from 14.7 to 16.2 MB. The cache keeps to its
+budget (16 MB), and `Ui::text_stats` counts what it holds and drops.
+
+Correctness: the random tests compare every number with a layout or a
+text layout made from nothing.
+
+- `rf-layout`: `random_edits_match_a_full_layout`, 14 seeds of 3,000 to
+  4,000 cases each.
+- `rf-text` `tests/shaped.rs` and `renderfi` `cache_tests`: 6 seeds of
+  4,000 cases each.
+- `renderfi`: `contain_matches_a_full_update`, and the tests of whole
+  UIs (`incremental_tests`, `kept_tests`, `glide_tests`).
+
+For three rules of DESIGN 2.5.1 the rule was taken out, to see the test
+fail that it is there for: columns, the shape of a node, fixed nodes
+under `contain`. No golden changed.
+
+Not done, and why:
+
+- The layouts that a native widget makes for its children (tree view,
+  data grid, dock) and the boxes in a text use caches of their own, which
+  are made new in each update. A change there is laid out as before.
+- A node measured in more than four ways (a window that was resized many
+  times) is not checked until its results are dropped once.
+- The widest word of a text (its min-content width) is still measured
+  with a layout of its own. Taking it from the shaped text gives other
+  bits in the last place.
+- An item of shaped text is 32 bytes. A text offset of 4 bytes makes it
+  24 bytes: that changes the type of a field that the whole layout code
+  reads, so it was left.
+
 ## Tried, and what came of it
 
 | What | Result |
@@ -395,9 +537,44 @@ update, display list), 200 frames each:
 |---|---|---|
 | Start of hello, 23.9 ms | Vulkan driver 17 ms (71%) | the device could be made on a second thread while the window and the UI are made: about 6 ms less for an app shell |
 | Start of the app shell, 32 ms | Vulkan 17 ms (53%), first update 3.1 ms (10%: layout 1.7, text 0.8, styles 0.6), first frame 2.5 ms, window system 3.1 ms, markup 1.0 ms, style index 0.8 ms (built twice: once per stylesheet) | |
+| One label changes in a list of 1,000 rows, 15 µs | display list 12 µs (80%), update 3 µs (shaping the new text is 1.9 µs of it) | the display list part does not follow the change in a long list yet (section 7) |
 | Timeline scrub, 167 µs | layout 83 µs (50%), display list 19 µs, the rest is the app's own work and the native widgets' painting | |
 | Timeline zoom, 202 µs | layout 108 µs (53%) | |
 | Terminal, all rows change (50 colors per row), 3.6 ms of UI work | layout 1.96 ms (54%: styles 0.85 of it), sync of the nodes 1.03 ms (29%), display list 0.46 ms (13%) | the CPU render of that frame is 5.7 ms |
 | Tree view with template rows, wheel step, 218 µs | style and layout of the row nodes that come into view | |
 | Live charts on the GPU, 0.92 ms per frame (`bench/`) | each of the 4 drawings is a new path of 200 points per frame; a path that is replaced is drawn into a sprite as big as its box on the CPU and uploaded, every frame | not done here. A stroked line of many points as short pieces (sprites that hug the line) or as line instances in the shader would cut it; the second needs new shaders for the three GPU backends |
 | A display list command is 200 bytes (`size_of::<Cmd>()`; a paint is 64, a stroke style 32) | every pass over a list (GPU builder, damage, CPU renderer) reads it | `Cmd::Path` holds two paints and a stroke style inline and sets the size of every command; a box for them would make all commands much smaller. It changes the shape of a public enum that five crates match on, so it was left for a time when no other work is in those files |
+
+## Signals: what a write costs (2026-11-29)
+
+The state of the UI is in signals (docs/guide/state.md, docs/design/reactive-state.md). A write stores the value and puts the signal on a dirty list. The flush at the start of `Ui::update` goes to the readers of the written signals and to nothing else.
+
+`cargo run --release -p renderfi --example signal_bench`: a UI with 100,000 bindings on 79,804 signals. The load takes 116 ms and the first flush of all signals 12 ms. Then one signal is written and flushed, 200 times; the table has the median.
+
+| Case | Time | What the flush did |
+|---|---|---|
+| Idle flush (nothing written) | 20 ns | one check |
+| An equal write, and the flush | 50 ns | nothing |
+| 1 reader (an expression) | 230 ns | 1 expression, 1 property set |
+| 1 reader, through a typed handle (`Signal<T>`) | 200 ns | no lookup of the path |
+| 100 readers (plain paths) | 10 µs | 100 property sets |
+| 100 readers (expressions) | 15 µs | 100 expressions, 100 property sets |
+| 10,000 readers (plain paths) | 0.94 ms | 10,000 property sets |
+| 10,000 readers (expressions) | 1.46 ms | 10,000 expressions, 10,000 property sets |
+| 100 writes of one signal with 100 readers, one flush | 17 µs | 100 expressions, 100 property sets |
+| A write, then a read of a computed signal | 110 ns | computed once, at the read |
+| One field of a row; `count(rows, "done")` over 10,000 rows reads the list | 423 µs | 1 expression, 1 property set |
+
+What the numbers say:
+
+- The time follows the readers of the written signal: about 95 ns for a plain path and 150 ns for an expression, with 1, 100 or 10,000 readers. The other 90,000 bindings of the UI cost nothing.
+- A frame with no write pays 20 ns. A UI with no signals has empty tables.
+- A signal that is written 100 times before the update sets its properties once.
+- A list function (`count`, `sum`, `min`, `max`, `any`, `all`) walks the rows when the list or a field of a row changed: 42 ns per row here. It runs only then, and only once per flush. A list function over a very long list that changes in every frame is the case for a number that the app keeps itself, or for an rf-store query.
+
+The tests keep these properties with exact counters (`Ui::signal_stats`): an idle update runs no flush; a write with N readers sets N properties; a diamond of computed signals runs each one once; an equal write does nothing (crates/renderfi/src/signal_tests.rs). A random test compares the flush with a UI built from nothing, for 5 seeds.
+
+Not done, and why:
+
+- A list function reads the whole list, not one field of it: a change of a field that the function does not name runs it again (the last row of the table costs the same for `title`). The result is the same, so no property is set. Following single fields needs a reader list per field of a list; it waits for a case that needs it.
+- A property in a hidden subtree (`display: none`) is still set. The pipeline skips its layout and paint, as for every hidden node. What is not built (rows of a virtual list out of view, the children of a false `<show>`) has no readers.

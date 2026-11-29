@@ -299,7 +299,8 @@ pub(crate) fn ink_check(ui: &mut Ui, what: &str) {
 
 #[test]
 fn kept_pieces_match_a_list_made_from_nothing() {
-    let mut r = Rng::new(0x51ED_270B_1C0F_FEE5);
+    // (`RF_SEED`: other cases)
+    let mut r = Rng::new(rf_util::env::number("RF_SEED").unwrap_or(0x51ED_270B_1C0F_FEE5));
     let (mut pieces, mut lists) = (0usize, 0usize);
     for case in 0..90 {
         let mut ui = ui();

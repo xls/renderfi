@@ -315,7 +315,7 @@ impl<T: Tool + 'static> AddIn for ToolAddIn<T> {
     }
 
     fn claims(&self) -> Claims {
-        Claims { keys: self.tool.hotkeys().into_iter().map(|h| (h.key, h.mods)).collect(), keyboard: self.tool.takes_keys(), pointer: self.tool.holds_pointer(), areas: self.area.clone() }
+        Claims { keys: self.tool.hotkeys().into_iter().map(|h| (h.key, h.mods)).collect(), keyboard: self.tool.takes_keys(), pointer: self.tool.holds_pointer(), wheel: self.tool.holds_wheel(), areas: self.area.clone() }
     }
 
     fn windows(&self, out: &mut Vec<pf::WindowId>) {

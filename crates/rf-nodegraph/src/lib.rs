@@ -56,6 +56,7 @@ pub use renderfi::native::{LinkShape, Side, Viewport};
 use renderfi::native::prop;
 use renderfi::{Error, Kind, NodeId, PropDesc, Ui, Value, flags};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// The default look, as CSS. [`install`] adds it as the stylesheet
@@ -71,6 +72,9 @@ pub(crate) struct Shared {
     pub dirty: AtomicBool,
     /// The `node-graph` nodes that are alive.
     pub graphs: Mutex<Vec<NodeId>>,
+    /// The places (x, y) of nodes that a drag moves now: their `x` and `y`
+    /// are written on the drop. A minimap draws them here meanwhile.
+    pub live: Mutex<HashMap<NodeId, (f32, f32)>>,
 }
 
 /// A property that the graph must hear about: a change marks the child as
@@ -130,7 +134,7 @@ pub fn install(ui: &mut Ui) -> Result<(), Error> {
     ctx.add_type("node-toolbar", "box", "A toolbar over a graph-node, shown while the node is hovered or selected.", &[("role", Value::from("toolbar"))], vec![])?;
     ctx.add_type("node-resizer", "box", "A grip in a graph-node: drag it to change the node's w and h.", &[], vec![])?;
     graph::register(ui, &shared)?;
-    minimap::register(ui)?;
+    minimap::register(ui, &shared)?;
     ui.load_components(
         r#"<component name="graph-controls" base="graph-panel" doc="Zoom buttons for a node-graph.">
   <graph-button do="zoom-in" label="Zoom in"><text>+</text></graph-button>

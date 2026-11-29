@@ -111,6 +111,9 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO 74
   RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO 75
   RF_STRUCTURE_TYPE_WIDGET_PROBLEM 76
+  RF_STRUCTURE_TYPE_SIGNAL_WRITE 77
+  RF_STRUCTURE_TYPE_WATCH_INFO 78
+  RF_STRUCTURE_TYPE_SIGNAL_CHANGE 79
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -787,7 +790,7 @@ enum RfDocumentSourceType
   RF_DOCUMENT_SOURCE_MARKUP 0
   RF_DOCUMENT_SOURCE_FILE 1
   RF_DOCUMENT_SOURCE_BUNDLE 2
-struct RfDocumentPolicy size=216 align=8
+struct RfDocumentPolicy size=232 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   flags offset=16 size=4
@@ -797,27 +800,29 @@ struct RfDocumentPolicy size=216 align=8
   actionsLength offset=48 size=8
   dataPaths offset=56 size=8
   dataPathsLength offset=64 size=8
-  origins offset=72 size=8
-  originsLength offset=80 size=8
-  schemes offset=88 size=8
-  schemesLength offset=96 size=8
-  badge offset=104 size=8
-  badgeLength offset=112 size=8
-  capabilities offset=120 size=8
-  capabilitiesLength offset=128 size=8
-  scripts offset=136 size=8
-  scriptsLength offset=144 size=8
-  pSignerKey offset=152 size=8
-  maxMarkupBytes offset=160 size=8
-  maxStylesheetBytes offset=168 size=8
-  maxImagePixels offset=176 size=8
-  maxDecodedBytes offset=184 size=8
-  maxNodes offset=192 size=4
-  maxDepth offset=196 size=4
-  maxIncludes offset=200 size=4
-  maxIncludeDepth offset=204 size=4
-  maxSelectorParts offset=208 size=4
-  reserved offset=212 size=4
+  writePaths offset=72 size=8
+  writePathsLength offset=80 size=8
+  origins offset=88 size=8
+  originsLength offset=96 size=8
+  schemes offset=104 size=8
+  schemesLength offset=112 size=8
+  badge offset=120 size=8
+  badgeLength offset=128 size=8
+  capabilities offset=136 size=8
+  capabilitiesLength offset=144 size=8
+  scripts offset=152 size=8
+  scriptsLength offset=160 size=8
+  pSignerKey offset=168 size=8
+  maxMarkupBytes offset=176 size=8
+  maxStylesheetBytes offset=184 size=8
+  maxImagePixels offset=192 size=8
+  maxDecodedBytes offset=200 size=8
+  maxNodes offset=208 size=4
+  maxDepth offset=212 size=4
+  maxIncludes offset=216 size=4
+  maxIncludeDepth offset=220 size=4
+  maxSelectorParts offset=224 size=4
+  reserved offset=228 size=4
 struct RfDocumentInfo size=64 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -848,10 +853,56 @@ fn rfDestroyTarget(RfContext, const char*, size_t) -> RfResult
 fn rfRenderNodeToTarget(RfContext, const char*, size_t, RfNode, float, uint32_t) -> RfResult
 fn rfLoadImage(RfContext, const char*, size_t, const uint8_t*, size_t) -> RfResult
 fn rfSetDrawing(RfContext, const char*, size_t, const RfDrawCommand*, size_t) -> RfResult
-fn rfSetData(RfContext, const char*, size_t, const RfValue*) -> RfResult
-fn rfSetList(RfContext, const char*, size_t, const RfRow*, uint32_t) -> RfResult
+enum RfSignalOp
+  RF_SIGNAL_OP_SET 0
+  RF_SIGNAL_OP_SET_RECORD 1
+  RF_SIGNAL_OP_SET_LIST 2
+  RF_SIGNAL_OP_SPLICE_LIST 3
+  RF_SIGNAL_OP_MOVE_ROW 4
+  RF_SIGNAL_OP_PATCH_ROW 5
+  RF_SIGNAL_OP_DEFINE_COMPUTED 6
+struct RfSignalWrite size=144 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  op offset=16 size=4
+  path offset=24 size=8
+  pathLength offset=32 size=8
+  value offset=40 size=64
+  pFields offset=104 size=8
+  fieldCount offset=112 size=4
+  pRows offset=120 size=8
+  rowCount offset=128 size=4
+  index offset=132 size=4
+  removeCount offset=136 size=4
+  toIndex offset=140 size=4
+fn rfWriteSignals(RfContext, const RfSignalWrite*, uint32_t) -> RfResult
+fn rfGetSignal(RfContext, const char*, size_t, RfValue*) -> RfResult
+fn rfBindProperty(RfContext, RfNode, RfAtom, const char*, size_t) -> RfResult
+enum RfWatchKind
+  RF_WATCH_KIND_PATH 0
+  RF_WATCH_KIND_PREFIX 1
+  RF_WATCH_KIND_EXPRESSION 2
+struct RfWatchInfo size=40 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  kind offset=16 size=4
+  text offset=24 size=8
+  textLength offset=32 size=8
+handle RfWatch uint64_t
+struct RfSignalChange size=112 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  watch offset=16 size=8
+  path offset=24 size=8
+  pathLength offset=32 size=8
+  value offset=40 size=64
+  list offset=104 size=4
+callback RfWatchFn(void*, const RfSignalChange*) -> void
+fn rfCreateWatch(RfContext, const RfWatchInfo*, RfWatchFn, void*, RfWatch*) -> RfResult
+fn rfDestroyWatch(RfContext, RfWatch) -> RfResult
+fn rfNextSignalChange(RfContext, RfSignalChange*) -> RfResult
+fn rfDumpSignals(RfContext, const char**, size_t*) -> RfResult
 fn rfSetPropertySchema(RfContext, const char*, size_t, const RfPropertyField*, uint32_t) -> RfResult
-fn rfBind(RfContext, RfNode, RfAtom, const char*, size_t) -> RfResult
 fn rfInput(RfContext, const RfInputEvent*) -> RfResult
 fn rfScrollTo(RfContext, RfNode, const RfScrollToInfo*) -> RfResult
 fn rfScrollIntoView(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult
@@ -2043,6 +2094,7 @@ enum RfStoreViewKind
   RF_STORE_VIEW_LIST 0
   RF_STORE_VIEW_DATA_GRID 1
   RF_STORE_VIEW_TREE_VIEW 2
+  RF_STORE_VIEW_RECORD 3
 struct RfStoreInfo size=40 align=8
   sType offset=0 size=4
   pNext offset=8 size=8

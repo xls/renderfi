@@ -100,6 +100,7 @@ impl Expander<'_> {
             return;
         }
         let new = self.push(kind, node.pos, parent);
+        self.out.nodes[new].dynamic = node.dynamic;
         self.depth += 1;
         // the byte spans follow the node (they are spans of its own file)
         if let (Some(from), Some(to)) = (&doc.spans, &mut self.out.spans) {
@@ -123,7 +124,7 @@ impl Expander<'_> {
 
     fn push(&mut self, kind: NodeKind, pos: rf_markup::Pos, parent: Option<usize>) -> usize {
         let i = self.out.nodes.len();
-        self.out.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos });
+        self.out.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos, dynamic: false });
         if let Some(spans) = &mut self.out.spans {
             spans.nodes.push(rf_markup::NodeSpan { first_attr: spans.attrs.len() as u32, ..Default::default() });
         }

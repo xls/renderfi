@@ -17,6 +17,7 @@
 //! | `rating.changed` | the action of the app's own widget (`dot-rating`) |
 //! | `store.add`, `store.clear`, `store.toggle:KEY` | write to the store of the rf-store demo |
 //! | `net.get:PATH` | a GET request through rf-net to the in-process server (`MockTransport`) |
+//! | `state.add`, `state.remove:KEY` | add the task of the signal `demo.draft` to the list signal `demo.todos`, take a task out |
 
 use crate::in_copy;
 use renderfi::{AccessNode, Action, DocumentPolicy, DocumentSource, NodeId, PayloadKind, Ui};
@@ -131,6 +132,16 @@ fn say(ui: &mut Ui, from: NodeId, text: &str) {
     }
 }
 
+/// The signals demo: add a task to the list signal `demo.todos`. The
+/// rows' `done` is written by the checkboxes (`checked={bind item.done}`).
+fn state_add(ui: &mut Ui, title: &str) {
+    let next = ui.data("demo.next").and_then(|v| v.as_f32()).unwrap_or(1.0) as i64;
+    ui.set_data("demo.next", next + 1);
+    let row = renderfi::Row::new(format!("t{next}")).with("title", title).with("done", false).with("remove", format!("state.remove:t{next}"));
+    let end = ui.list_keys("demo.todos").len();
+    ui.splice_list("demo.todos", end, 0, vec![row]);
+}
+
 /// The text of a text field.
 fn text_of(ui: &Ui, node: NodeId) -> String {
     ui.get(node, "text").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
@@ -155,6 +166,13 @@ impl FeatureDemo {
                 let _ = ui.set(src, "text", UNTRUSTED);
             }
             self.load_sandbox(ui, container, UNTRUSTED);
+        }
+        // the signals demo: its list starts with three tasks
+        if !with_class(ui, root, "a-state").is_empty() && ui.list_keys("demo.todos").is_empty() {
+            for title in ["Read about signals", "Write an expression", "Bind an input"] {
+                state_add(ui, title);
+            }
+            ui.patch_row("demo.todos", "t1", vec![("done".into(), true.into())]);
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -200,6 +218,21 @@ impl FeatureDemo {
         }
         if let Some(code) = name.strip_prefix("lang:") {
             self.set_language(ui, a.node, code);
+            return true;
+        }
+        if let Some(key) = name.strip_prefix("state.remove:") {
+            if let Some(at) = ui.list_keys("demo.todos").iter().position(|k| k == key) {
+                ui.splice_list("demo.todos", at, 1, Vec::new());
+            }
+            return true;
+        }
+        if name == "state.add" {
+            // the draft is a signal: the input writes it (text={bind demo.draft})
+            let title = ui.data("demo.draft").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if !title.is_empty() {
+                state_add(ui, &title);
+                ui.set_data("demo.draft", "");
+            }
             return true;
         }
         #[cfg(not(target_arch = "wasm32"))]

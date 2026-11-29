@@ -124,22 +124,25 @@ A binding is `attr={data.path}`. Braces in text content are plain text. `item` w
 ```
 
 ```text
-1:12: {item.name}: item.* only works inside <repeat each={...}>
-1:36: text={a b}: a binding is a data path like {scene.selected}
+1:12: text={item.name}: item.* only works inside <repeat each={...}>
+1:36: text={a b}: two values with no operator between them (at character 3)
 1:48: <repeat> needs each={list.path} (a data path)
 ```
 
 ```rust
 // from: crates/renderfi/examples/guide_trouble.rs#trouble-braces
-/// A binding is an attribute value: `text={path}`. In text content, braces are just characters.
-pub fn braces_in_text_are_text() {
+/// Braces in text content are bindings, as in JSX. A brace that is text is written `&#123;` and `&#125;`.
+pub fn braces_in_text_are_bindings() {
     let mut ui = Ui::new();
-    let root = ui.load_markup(r#"<box><text>{greeting}</text><text text={greeting}/></box>"#).unwrap();
+    let root = ui.load_markup(r#"<box><text>{greeting}, Ada</text><text>fn main() &#123;&#125;</text></box>"#).unwrap();
     ui.set_root(root).unwrap();
     ui.set_data("greeting", "Hello");
     ui.update(200.0, 100.0);
     let dump = ui.dump_tree();
-    assert!(dump.contains(r#"text="{greeting}""#) && dump.contains(r#"text="Hello""#), "{dump}");
+    assert!(dump.contains(r#"text="Hello, Ada""#) && dump.contains(r#"text="fn main() {}""#), "{dump}");
+    // a brace that is not closed, or text that is no expression, is a load error that says so
+    let e = ui.load_markup("<box><text>fn main() {}</text></box>").unwrap_err();
+    assert_eq!(e[0].to_string(), "1:6: fn main() {}: empty braces in a text: put an expression between them, or write &#123;&#125; for braces as text (at character 1)");
 }
 ```
 
@@ -218,7 +221,7 @@ animation: no @keyframes named 'spin'
 
 ```rust
 // from: crates/renderfi/examples/guide_trouble.rs#trouble-row-key
-/// Row keys become parts of data paths (`people.p1.name`): letters, digits, `_` and `-` only.
+/// Row keys become parts of signal paths (`people.p1.name`): letters, digits, `_` and `-` only.
 pub fn row_key_with_a_space() {
     let mut ui = Ui::new();
     let root = ui.load_markup("<box><repeat each={people}><text text={item.name}/></repeat></box>").unwrap();
@@ -226,7 +229,7 @@ pub fn row_key_with_a_space() {
     ui.set_list("people", vec![Row::new("Ada Lovelace").with("name", "Ada")]);
     ui.update(200.0, 100.0);
     let warnings = ui.take_warnings();
-    assert_eq!(warnings, ["repeat people: 1:34: attribute 'text': invalid argument: data path must be dotted names, like scene.selected"]);
+    assert_eq!(warnings, ["list people: the row key 'Ada Lovelace' is not a name (letters, digits, '_' and '-'): its fields are 'people.<key>.<field>' signals, and no expression or set_data can name these"]);
 }
 ```
 
@@ -342,6 +345,17 @@ rf_app::tools::install(&mut ui);
 
 - **`vulkan: load, instance, device` is most of it.** That is the driver. renderfi does not load the Vulkan drivers of GPU makers that have no device in the machine (on Linux on x86: it looks at the PCI bus and sets the loader's `VK_LOADER_DRIVERS_DISABLE`), because one such driver can take 150 ms. If you set one of the loader's driver variables yourself (`VK_LOADER_DRIVERS_SELECT`, `VK_LOADER_DRIVERS_DISABLE`, `VK_DRIVER_FILES`, `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`), renderfi leaves the choice to you. `RF_VULKAN_ALL_DRIVERS=1` loads all of them, as the loader does by itself.
 - **Your own work before the first frame** (loading a document, a scene) is not in the trace unless you time it: `let _span = rf_trace::startup::span("load the scene");`.
+
+### what the layout costs
+
+A change costs the nodes it changes, not the tree. You do not have to set anything for that. This is how it works, so that you can read the numbers:
+
+- **Layout.** A changed node is laid out again, then the node above it, and so on, until one of them has the size it had before. Nothing above that node is looked at. So a label with a new text of the same height costs the label, and a taller label in a row of a list costs the label, the row and the list (the rows after it move, but nothing inside them is laid out). A box with a set width and height, or with `contain: strict`, ends a change with no check at all.
+- **Where a change does not end.** A row lines its items up by their baselines (`align-items: baseline`): a new text moves the baseline. A box with columns breaks the text of its children. A size that comes from the content (`width: max-content`, `fit-content`) follows the content. These are laid out as far as the change goes.
+- **Text.** A text is shaped once (its glyphs are chosen, joined and kerned). After that a new width only breaks its lines again, a new alignment moves the line, and a line cut with `text-overflow: ellipsis` is kept. Only a text with new characters, a new font or a new size is shaped again. The cache of shaped text holds 16 MB at most and drops the text that was not used for the longest time.
+- **The numbers.** `ui.update()` returns `FrameStats`: `laid_out` is the number of nodes laid out in the update, `shaped` the number of texts shaped, `styled` the nodes styled. `ui.text_stats()` gives the text cache: entries, bytes, texts shaped, layouts made from shaped text, layouts taken from the cache, entries dropped. A label that changes in every frame should give `laid_out` 1 or 2 and `shaped` 1.
+- **A long list with rows that are real nodes**: `content-visibility: auto` on the rows skips the rows out of view (see [Containment](css.md#containment)).
+- `RF_LAYOUT_CHECKS=0` turns the first point off: a change is then laid out up to the next box of a set size. The layout is the same. Use it to measure, or to tell whether a wrong layout comes from there (please report it with the steps).
 
 ### a wrong picture after a change
 

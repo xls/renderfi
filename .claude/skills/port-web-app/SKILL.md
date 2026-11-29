@@ -5,9 +5,9 @@ description: The procedure to port an HTML/CSS or React web app to a native rend
 
 # Port a web app to renderfi
 
-renderfi follows modern HTML and CSS. A port keeps the markup structure and most of the CSS, and it replaces JavaScript with actions and code in Rust (or C, C++, Python, Swift). Legacy web features (tables layout, floats, quirks) are not there on purpose.
+renderfi follows modern HTML and CSS. A port keeps the markup structure and most of the CSS. The state moves into signals that the markup reads and writes, and what is left of the JavaScript becomes actions and code in Rust (or C, C++, Python, Swift). Legacy web features (tables layout, floats, quirks) are not there on purpose.
 
-Read first: [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md) and the parity matrix [docs/parity.md](../../../docs/parity.md). The matrix is checked by a test, so its statuses are true for the code you have.
+Read first: [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md), [state.md](../../../docs/guide/state.md) and the parity matrix [docs/parity.md](../../../docs/parity.md). The matrix is checked by a test, so its statuses are true for the code you have.
 
 ## The procedure
 
@@ -15,9 +15,9 @@ Read first: [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.m
 2. **Mark each item** `done`, `partial` or `missing` with the parity matrix. For a CSS feature that the matrix does not name, try it: load a small stylesheet and read `ui.take_warnings()`.
 3. **Decide** with the user what to do about each `missing` item: a workaround, a smaller feature, or a gap that renderfi must close first. Write each one to `PORTING_GAPS.md` now (step 9).
 4. **Make the project.** Path dependencies on the crates, `sh scripts/bootstrap.sh` once. See the skill `build-renderfi-app`.
-5. **Port the markup, one screen at a time.** Start with the HTML preset: `<link rel="preset" href="html">` as the first line. Keep the web's CSS file as it is and load it. Remove scripts. Turn each handler into an action.
-6. **Port the components.** A React component that only shows props is a markup `<component>`. Its props are props, its callbacks are actions, its children are slots.
-7. **Port the state and the logic.** `useState` and stores are fields of your own struct. A render is `show`: it sets data and lists. Handlers are one `match` over the actions.
+5. **Port the markup, one screen at a time.** Start with the HTML preset: `<link rel="preset" href="html">` as the first line. Keep the web's CSS file as it is and load it. Remove scripts. JSX expressions stay expressions: `{a ? b : c}`, `{list.length}`, `className={...}`.
+6. **Port the components.** A React component is a markup `<component>`. Its props are props, its callbacks are actions, its children are slots, its `useState` is `state=`.
+7. **Port the state** with [react-state.md](react-state.md): every hook and what it becomes. State is in signals; derived values are expressions; only what happens to the state on an event is code (one `match` over the actions).
 8. **Port the platform calls** with [mapping.md](mapping.md): `fetch` and axios to rf-net, `localStorage` to rf-net's `Storage`, WebSocket and EventSource to rf-net.
 9. **Compare each screen with the browser** at the same size, fix the differences, and record every gap in `PORTING_GAPS.md` with the template [PORTING_GAPS.template.md](PORTING_GAPS.template.md).
 
@@ -74,94 +74,87 @@ export default function App() {
 }
 ```
 
-The markup of the port is `examples/port/tasks.rfml`. `TaskItem` became a component, `tasks.map` became a `repeat`, and the handlers became action names:
+The markup of the port is `examples/port/tasks.rfml`. `TaskItem` became a component, `tasks.map` became a `repeat` over the list signal `tasks`, the two `useState` became the signals `tasks` and `draft`, and the count at the bottom is an expression:
 
 ```html
 <link rel="preset" href="html">
 <body>
-  <component name="task-item" props="key title done:bool=false" actions="remove toggle" role="listitem">
+  <component name="task-item" props="title done:bind" actions="remove" role="listitem">
     <style scoped>
       label { flex: 1; display: flex; align-items: center; gap: 0.5rem }
       :host(.done) .title { text-decoration: line-through; color: var(--muted, #6b7385) }
     </style>
     <label>
-      <input type="checkbox" checked={done} on-change="@toggle">
+      <input type="checkbox" checked={bind done}>
       <span class="title">{title}</span>
     </label>
     <button class="remove" aria-label="Remove" on-click="@remove">×</button>
   </component>
+  <form class="add" on-submit="task.add">
+    <input type="text" placeholder="A new task" text={bind draft}>
+    <button>Add</button>
+  </form>
   <repeat class="tasks" role="list" each={tasks}>
-    <task-item class={item.class} title={item.title} done={item.done} key={item.id} on-remove={item.remove} on-toggle={item.toggle}/>
+    <task-item class={item.done ? "task done" : "task"} title={item.title} done={bind item.done} on-remove={item.remove}/>
   </repeat>
+  <p class="count">{count(tasks, "done")} of {len(tasks)} done</p>
 </body>
 ```
 
-`onRemove` and `onToggle` are actions of the component: the button sends `@remove` and the checkbox sends `@toggle` (its `on-change`). They come out as the instance's `on-remove` and `on-toggle`. Each row has these action names with its id, so the app needs no lookup through the instance.
+- `done` is a prop of kind `bind`: the row's signal, read and written through. The checkbox needs no handler, and `onToggle` is gone.
+- `onRemove` is an action of the component: the button sends `@remove`, and it comes out as the instance's `on-remove`.
+- `className={task.done ? "task done" : "task"}` is the same expression. `tasks.filter((t) => t.done).length` is `count(tasks, "done")`.
+- The field writes the signal `draft` (`setDraft` is gone); the app reads it in `task.add`.
 
 A rule from outside stops at a component, as at a shadow root on the web. So the rules of `app.css` that style the inside of a task (`.task label`, `.task.done .title`) are the component's scoped style, with `:host(.done)` for the state. The gaps that this port found are in `examples/port/PORTING_GAPS.md`.
 
-The state and the handlers, in Rust. The stylesheet is the web's file, not changed:
+What is left for code, in Rust: the two things that happen to the list. The stylesheet is the web's file, not changed:
 
 ```rust
 // from: crates/renderfi/examples/guide_port.rs#state
-/// React's `useState` values are fields of a plain struct. The UI holds no
-/// state of the app: it shows what `show` gives it.
+/// React's `useState` values are signals: `tasks` (a list) and `draft`. The
+/// markup reads and writes them; the checkbox of a row writes the row's
+/// `done` itself. What is left for code is what the event handlers of the
+/// React component did to the list: add a task, remove a task.
 #[derive(Default)]
 pub struct Tasks {
-    tasks: Vec<Task>,
     next_id: u32,
 }
 
-pub struct Task {
-    id: u32,
-    title: String,
-    done: bool,
-}
-
 impl Tasks {
-    /// What a React render does: show the state. Rows are matched by key
-    /// (React's `key`), so only the rows and properties that changed are touched.
-    pub fn show(&self, ui: &mut Ui) {
-        let rows = self.tasks.iter().map(|t| {
-            Row::new(t.id.to_string())
-                .with("title", t.title.as_str())
-                .with("done", t.done)
-                .with("class", if t.done { "task done" } else { "task" })
-                .with("id", t.id.to_string())
-                .with("remove", format!("task.remove:{}", t.id))
-                .with("toggle", format!("task.toggle:{}", t.id))
-        });
-        ui.set_list("tasks", rows.collect());
-        let done = self.tasks.iter().filter(|t| t.done).count();
-        ui.set_data("count", format!("{done} of {} done", self.tasks.len()));
+    /// A row of the list signal: the key is React's `key`.
+    fn row(id: u32, title: &str, done: bool) -> Row {
+        Row::new(id.to_string()).with("title", title).with("done", done).with("remove", format!("task.remove:{id}"))
     }
 
     /// The event handlers of the React components are one `match` over the
-    /// actions that `ui.input` returns. True: the state changed.
+    /// actions that `ui.input` returns. True: it was an action of the tasks.
     pub fn action(&mut self, ui: &mut Ui, a: &Action) -> bool {
         let (name, id) = a.name.split_once(':').unwrap_or((&a.name, ""));
-        // a row's action has the id in its name
-        let id: u32 = id.parse().unwrap_or(0);
         match name {
             "task.add" => {
-                let Some(draft) = ui.find("draft") else { return false };
-                let title = ui.get(draft, "text").ok().and_then(|v| v.as_str().map(|s| s.trim().to_string())).unwrap_or_default();
+                // the draft is a signal that the field writes (text={bind draft})
+                let title = ui.data("draft").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
                 if title.is_empty() {
                     return false;
                 }
                 self.next_id += 1;
-                self.tasks.push(Task { id: self.next_id, title, done: false });
-                ui.set(draft, "text", "").ok(); // setDraft("")
+                let end = ui.list_keys("tasks").len();
+                ui.splice_list("tasks", end, 0, vec![Tasks::row(self.next_id, &title, false)]); // setTasks([...tasks, task])
+                ui.set_data("draft", ""); // setDraft("")
             }
-            "task.toggle" => self.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.done = !t.done),
-            "task.remove" => self.tasks.retain(|t| t.id != id),
+            "task.remove" => {
+                let Some(at) = ui.list_keys("tasks").iter().position(|k| k == id) else { return false };
+                ui.splice_list("tasks", at, 1, Vec::new()); // setTasks(tasks.filter(...))
+            }
             _ => return false,
         }
-        self.show(ui);
         true
     }
 }
 ```
+
+The `useEffect` that saves to `localStorage` is a watch: see [react-state.md](react-state.md#an-effect-that-saves).
 
 Run the port (it is also a test of the guide):
 

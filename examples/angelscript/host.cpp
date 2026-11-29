@@ -1586,6 +1586,31 @@ static void testHello(Test& t, const std::string& dir, const std::string& work) 
     t.check(text(h, "count-label") == "Clicks: 4", "the old code keeps running when the new one does not build");
 }
 
+static void testSignals(Test& t, const std::string& dir, const std::string& work) {
+    std::printf("-- signals.as: typed signals, a computed signal, a watch\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "host starts");
+    Plugin* p = h.load(copyScript(dir, work, "signals.as"));
+    t.check(p != nullptr, "signals.as loads");
+    if (!p) return;
+    h.frame();
+    t.check(text(h, "cart-count") == "0 items", "the markup reads the signal (got '" + text(h, "cart-count") + "')");
+    t.check(text(h, "cart-total") == "Total: 0", "a computed signal shows (got '" + text(h, "cart-total") + "')");
+    click(h, "cart-add");
+    h.frame();
+    t.check(text(h, "cart-count") == "1 item", "a typed signal written by the script (got '" + text(h, "cart-count") + "')");
+    t.check(text(h, "cart-total") == "Total: 7.5", "the computed signal follows (got '" + text(h, "cart-total") + "')");
+    t.check(text(h, "cart-note") == "some", "ui.setSignal writes a text (got '" + text(h, "cart-note") + "')");
+    click(h, "cart-add");
+    click(h, "cart-add");
+    h.frame();
+    t.check(text(h, "cart-total") == "Total: 22.5" && text(h, "cart-note") == "full", "three items (got '" + text(h, "cart-total") + "', '" + text(h, "cart-note") + "')");
+    t.check(globalInt(h.plugins[0].get(), "saves") >= 2, "the watch ran when the total changed (saves: " + std::to_string(globalInt(h.plugins[0].get(), "saves")) + ")");
+    std::string e = errors(h);
+    t.check(e.empty(), "no errors" + (e.empty() ? std::string() : ": " + e));
+}
+
 static void testWidget(Test& t, const std::string& dir, const std::string& work) {
     std::printf("-- widget.as: a native widget class in script, a forced exception, reload\n");
     Host h;
@@ -2457,6 +2482,7 @@ static int runTest(const std::string& dir, const std::string& work) {
     Test t;
     testNativePlugins(t, work);
     testHello(t, dir, work);
+    testSignals(t, dir, work);
     testWidget(t, dir, work);
     testEditor(t, dir, work);
     testDocumentScript(t);

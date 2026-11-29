@@ -492,3 +492,54 @@ fn a_group_moves_its_child_and_a_grip_resizes_a_node() {
     t.undo("undo the group");
     assert_eq!((t.place("group"), t.place("kid")), ((20.0, 200.0), (40.0, 240.0)));
 }
+
+/// The boxes a minimap draws (inside its screen box), sorted.
+fn minimap(t: &mut T) -> Vec<[i32; 4]> {
+    let map = t.ui.screen_rect(t.ui.find("map").unwrap()).unwrap();
+    let flat = t.ui.display_list().flatten();
+    let mut out: Vec<[i32; 4]> = flat
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Rect { rect: r, .. } if r.x >= map.x && r.y >= map.y && r.x + r.width <= map.x + map.width && r.y + r.height <= map.y + map.height => Some([r.x, r.y, r.width, r.height].map(|v| (v * 4.0).round() as i32)),
+            _ => None,
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+#[test]
+fn the_minimap_follows_a_drag_frame_by_frame() {
+    let mut t = setup_with(&PAGE.replace("</node-graph>", "<graph-minimap id=\"map\" place=\"top-right\"/></node-graph>"));
+    let from = t.title("noise");
+    t.input(Input::PointerMove { x: from.0, y: from.1 });
+    t.input(Input::PointerDown { x: from.0, y: from.1, button: PointerButton::Primary, mods: NONE });
+    t.frame("press");
+    let start = minimap(&mut t);
+    assert!(start.len() >= 4, "the nodes and the view: {start:?}");
+    let mut last = start.clone();
+    for i in 1..=6 {
+        t.input(Input::PointerMove { x: from.0 + 15.0 * i as f32, y: from.1 + 25.0 * i as f32 });
+        t.frame(&format!("move {i}"));
+        let now = minimap(&mut t);
+        assert_ne!(now, last, "move {i}: the minimap shows the node where it was");
+        last = now;
+    }
+    t.input(Input::PointerUp { x: from.0 + 90.0, y: from.1 + 150.0, button: PointerButton::Primary });
+    t.frame("release");
+    // the drop writes x and y: the minimap shows what it showed in the last move
+    assert_eq!(minimap(&mut t), last, "the minimap of the last move is the minimap after the drop");
+    assert_eq!(t.place("noise"), (130.0, 190.0));
+    // Escape in a drag: the minimap shows the node back at its place
+    let from = t.title("noise");
+    t.input(Input::PointerMove { x: from.0, y: from.1 });
+    t.input(Input::PointerDown { x: from.0, y: from.1, button: PointerButton::Primary, mods: NONE });
+    t.frame("press again");
+    let before = minimap(&mut t);
+    t.input(Input::PointerMove { x: from.0 + 60.0, y: from.1 + 10.0 });
+    t.frame("move again");
+    assert_ne!(minimap(&mut t), before);
+    t.key("escape", Key::Escape, NONE);
+    assert_eq!(minimap(&mut t), before, "after Escape the minimap shows the node at its place");
+}

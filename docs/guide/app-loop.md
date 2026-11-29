@@ -1041,7 +1041,7 @@ The modeler uses it: File > Open… and File > Save show the system's dialogs, a
 - **The owner thread** is the thread that made the `Ui`. Keep the `Ui`, the platform and the renderer there. Reads (`get`, `layout`, `find`) are on this thread only.
 - **Other threads** change the UI through queues. Changes are applied in order, at the next `ui.update` (a frame boundary).
   - `ui.remote()` gives a `Remote` (`Clone + Send + Sync`). `remote.transaction()` makes a `Transaction`: `create`, `set`, `append_child`, `insert_child`, `detach`, `destroy`, `set_root`. `commit()` queues all of it as one unit, so no frame shows half a panel. A node's handle is valid as soon as `create` returns, even before it exists. A `Remote` sees every type registered so far, also those registered at runtime (`remote.find_type(name)`, `remote.registry()`); registering is for the owner thread.
-  - `ui.data_sender()` gives a `DataSender` (`Clone + Send`) with `set(path, value)` and `set_list(path, rows)`.
+  - `ui.signal_sender()` gives a `SignalSender` (`Clone + Send`) with `set(path, value)`, `set_list(path, rows)` and `write(ops)` for several writes as one step. It wakes the loop itself when the app's loop is rf-app's (`ui.set_signal_waker` for a loop of your own). See [state](state.md#threads).
   - A queued change that fails is reported later: `ui.take_errors()`.
 - **Wake the loop.** A sleeping `wait_events(None)` does not know a thread queued something. Call `platform.waker().wake()` after you send.
 - **In C**: functions marked `any` in the spec can be called from any thread. Use `rfBeginTransaction` and `rfCommitTransaction` (the result is `RF_QUEUED`). A call to an `owner` function from another thread returns `RF_ERROR_WRONG_THREAD`. See [C and bindings](c-and-bindings.md).
@@ -1057,11 +1057,11 @@ const JOBS: &str = r##"
 </box>"##;
 
 /// Work on another thread. Nothing here touches the `Ui` directly:
-/// `DataSender` and `Remote` queue their changes, and the next `Ui::update`
+/// `SignalSender` and `Remote` queue their changes, and the next `Ui::update`
 /// on the UI thread applies them in order. `wake` makes a sleeping event
 /// loop run that update (with rf-platform: `platform.waker()`).
 pub fn spawn_worker(ui: &Ui, log: NodeId, wake: impl Fn() + Send + 'static) -> std::thread::JoinHandle<()> {
-    let data = ui.data_sender();
+    let data = ui.signal_sender();
     let remote = ui.remote();
     std::thread::spawn(move || {
         for step in 1..=4 {

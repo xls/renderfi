@@ -419,4 +419,10 @@ pub trait Tool {
     fn holds_pointer(&self) -> bool {
         false
     }
+
+    /// The tool has the wheel of the app's window too while it holds the
+    /// pointer. Default: yes. (A pick leaves the wheel to the app.)
+    fn holds_wheel(&self) -> bool {
+        self.holds_pointer()
+    }
 }

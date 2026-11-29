@@ -128,6 +128,9 @@ public enum StructureType: Int32 {
     case compileScriptsInfo = 74
     case widgetCheckInfo = 75
     case widgetProblem = 76
+    case signalWrite = 77
+    case watchInfo = 78
+    case signalChange = 79
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -726,6 +729,42 @@ public enum DocumentSourceType: Int32 {
     public var c: RfDocumentSourceType { RfDocumentSourceType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfDocumentSourceType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What one RfSignalWrite does.
+public enum SignalOp: Int32 {
+    /// Set the signal at path to value. A value of RF_VALUE_TYPE_NULL takes the value away.
+    case set = 0
+    /// Set the fields pFields below path ('user' and the field 'name' is 'user.name'). Other fields stay.
+    case setRecord = 1
+    /// Replace the list at path with pRows, matched by key: a row that stays keeps its nodes. The fields of a row are the signals '<path>.<key>.<field>'.
+    case setList = 2
+    /// In the list at path, at index: take out removeCount rows and put in pRows.
+    case spliceList = 3
+    /// Move the row at index of the list at path to toIndex (counted after the row was taken out).
+    case moveRow = 4
+    /// Set the fields pFields of the row of the list at path whose key is value (a string). Other fields and rows stay.
+    case patchRow = 5
+    /// Make path a computed signal: value is its expression as text ('cart.price * cart.qty'). It is computed when it is read and stale, never else.
+    case defineComputed = 6
+    /// The C value, for the C functions.
+    public var c: RfSignalOp { RfSignalOp(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfSignalOp) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What a watch looks at.
+public enum WatchKind: Int32 {
+    /// One signal: 'cart.count'.
+    case path = 0
+    /// Every signal below a path: 'form' hears 'form.name' and 'form.agree'.
+    case prefix = 1
+    /// The value of an expression: 'cart.total > 100'. It is told when the value is another one.
+    case expression = 2
+    /// The C value, for the C functions.
+    public var c: RfWatchKind { RfWatchKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfWatchKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// What one RfCommand does.
@@ -1582,12 +1621,14 @@ public enum StoreChangeKind: Int32 {
 
 /// What rfBindStoreQuery shows a query in.
 public enum StoreViewKind: Int32 {
-    /// The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field.
+    /// The list signal path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. An insert is a splice of one row, an update writes the fields that changed.
     case list = 0
     /// A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query.
     case dataGrid = 1
     /// A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets.
     case treeView = 2
+    /// The record signal path: the fields of the first row of the query are the signals '<path>.<field>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value.
+    case record = 3
     /// The C value, for the C functions.
     public var c: RfStoreViewKind { RfStoreViewKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1916,6 +1957,20 @@ public struct RenderToImageInfo {
     }
 }
 
+/// What rfCreateWatch watches. (the Swift form of RfWatchInfo: sType is set by the functions that take it)
+public struct WatchInfo {
+    public var pNext: UnsafeRawPointer?
+    public var kind: WatchKind
+    /// The path, the prefix or the expression.
+    public var text: String
+
+    public init(pNext: UnsafeRawPointer? = nil, kind: WatchKind = .path, text: String = "") {
+        self.pNext = pNext
+        self.kind = kind
+        self.text = text
+    }
+}
+
 /// Parameters for rfCreateApp. (the Swift form of RfAppCreateInfo: sType is set by the functions that take it)
 public struct AppCreateInfo {
     public var pNext: UnsafeRawPointer?
@@ -2144,6 +2199,9 @@ public struct StoreViewInfo {
         self.fields = fields
     }
 }
+
+/// A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited]
+public typealias WatchHandler = (UnsafePointer<RfSignalChange>?) -> Void
 
 /// Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call. [thread: owner, reenter: limited]
 public typealias NodesDestroyedHandler = (UnsafePointer<RfDestroyedNode>?, UInt32) -> Void
@@ -2556,32 +2614,75 @@ public final class Context {
         return res__
     }
 
-    /// Set a data value; every property bound to the path ({path} in markup) updates.
-    @discardableResult public func setData(_ path: String, _ pValue: RfValue) throws -> Int32 {
-        let path_ = Array(path.utf8CString)
-        var pValue_ = pValue
-        let res__ = try check(rfSetData(handle, path_, path_.count - 1, &pValue_), "rfSetData")
+    /// Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which.
+    @discardableResult public func writeSignals(_ pWrites: [RfSignalWrite]) throws -> Int32 {
+        let res__ = try check(rfWriteSignals(handle, pWrites, UInt32(truncatingIfNeeded: pWrites.count)), "rfWriteSignals")
         return res__
     }
 
-    /// Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes).
-    @discardableResult public func setList(_ path: String, _ pRows: [RfRow]) throws -> Int32 {
+    /// Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes.
+    public func getSignal(_ path: String) throws -> RfValue? {
         let path_ = Array(path.utf8CString)
-        let res__ = try check(rfSetList(handle, path_, path_.count - 1, pRows, UInt32(truncatingIfNeeded: pRows.count)), "rfSetList")
+        var pValue_ = RfValue()
+        let res__ = try check(rfGetSignal(handle, path_, path_.count - 1, &pValue_), "rfGetSignal")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pValue_
+    }
+
+    /// Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations.
+    @discardableResult public func bindProperty(_ node: Node, _ property: RfAtom, _ binding: String) throws -> Int32 {
+        let binding_ = Array(binding.utf8CString)
+        let res__ = try check(rfBindProperty(handle, node.handle, property, binding_, binding_.count - 1), "rfBindProperty")
         return res__
+    }
+
+    /// Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse.
+    public func createWatch(_ pInfo: WatchInfo, _ callback: WatchHandler?) throws -> Watch {
+        var pInfo_ = RfWatchInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.kind = pInfo.kind.c
+        let pInfo_text_ = copyString(pInfo.text)
+        defer { pInfo_text_.0.deallocate() }
+        pInfo_.text = UnsafePointer(pInfo_text_.0)
+        pInfo_.textLength = pInfo_text_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_WATCH_INFO
+        let callback_box = callback.map { CallbackBox($0) }
+        let callback_c: RfWatchFn = { u, a0 in Unmanaged<CallbackBox<WatchHandler>>.fromOpaque(u!).takeUnretainedValue().fn(a0) }
+        var pWatch_ = RfWatch()
+        let res__ = try check(rfCreateWatch(handle, &pInfo_, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }, &pWatch_), "rfCreateWatch")
+        callbacks["rfCreateWatch#\(pWatch_)"] = callback_box
+        _ = res__
+        return Watch(pWatch_, context: self)
+    }
+
+    /// End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there.
+    @discardableResult public func destroyWatch(_ watch: RfWatch) throws -> Int32 {
+        let res__ = try check(rfDestroyWatch(handle, watch), "rfDestroyWatch")
+        return res__
+    }
+
+    /// Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange.
+    public func nextSignalChange() throws -> RfSignalChange? {
+        var pChange_ = RfSignalChange()
+        pChange_.sType = RF_STRUCTURE_TYPE_SIGNAL_CHANGE
+        let res__ = try check(rfNextSignalChange(handle, &pChange_), "rfNextSignalChange")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pChange_
+    }
+
+    /// The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call.
+    public func dumpSignals() throws -> String {
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try check(rfDumpSignals(handle, &pText_, &pText_n), "rfDumpSignals")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
     }
 
     /// Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.
     @discardableResult public func setPropertySchema(_ name: String, _ pFields: [RfPropertyField]) throws -> Int32 {
         let name_ = Array(name.utf8CString)
         let res__ = try check(rfSetPropertySchema(handle, name_, name_.count - 1, pFields, UInt32(truncatingIfNeeded: pFields.count)), "rfSetPropertySchema")
-        return res__
-    }
-
-    /// Bind a node property to a data path.
-    @discardableResult public func bind(_ node: Node, _ property: RfAtom, _ path: String) throws -> Int32 {
-        let path_ = Array(path.utf8CString)
-        let res__ = try check(rfBind(handle, node.handle, property, path_, path_.count - 1), "rfBind")
         return res__
     }
 
@@ -3892,6 +3993,22 @@ public final class Context {
 
 }
 
+/// A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch.
+/// Owns the handle: rfDestroyWatch frees it when this goes (the context stays alive until then).
+public final class Watch {
+    public let handle: RfWatch
+    public let context: Context
+
+    init(_ handle: RfWatch, context: Context) {
+        self.handle = handle
+        self.context = context
+    }
+
+    deinit {
+        rfDestroyWatch(context.handle, handle)
+    }
+}
+
 /// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed.
 /// Owns the handle: rfDestroyOwner frees it when this goes (the context stays alive until then).
 public final class Owner {
@@ -4288,6 +4405,209 @@ public final class StoreQuery {
         return Array(buf__.prefix(Int(pCount_)))
     }
 
+}
+
+// ---- signals: a property wrapper and a model class (written by hand, on rfWriteSignals, rfGetSignal and rfCreateWatch) ----
+
+/// A type that a signal can hold: Bool, Int, Double, String.
+public protocol SignalValue {
+    /// The C value. `keep` holds the bytes of a string while the value is used.
+    func signalValue(_ keep: inout [UnsafeMutablePointer<CChar>]) -> RfValue
+    /// The Swift value of a C value; nil for a value of another kind.
+    static func fromSignal(_ v: RfValue) -> Self?
+}
+
+private func signalNumber(_ v: RfValue) -> Double? {
+    if v.type == RF_VALUE_TYPE_FLOAT { return v.number.0 }
+    if v.type == RF_VALUE_TYPE_INT || v.type == RF_VALUE_TYPE_BOOL { return Double(v.integer) }
+    return nil
+}
+
+extension Bool: SignalValue {
+    public func signalValue(_ keep: inout [UnsafeMutablePointer<CChar>]) -> RfValue {
+        var v = RfValue()
+        v.type = RF_VALUE_TYPE_BOOL
+        v.integer = self ? 1 : 0
+        return v
+    }
+    public static func fromSignal(_ v: RfValue) -> Bool? { signalNumber(v).map { $0 != 0 } }
+}
+
+extension Int: SignalValue {
+    public func signalValue(_ keep: inout [UnsafeMutablePointer<CChar>]) -> RfValue {
+        var v = RfValue()
+        v.type = RF_VALUE_TYPE_INT
+        v.integer = Int64(self)
+        return v
+    }
+    public static func fromSignal(_ v: RfValue) -> Int? { signalNumber(v).map { Int($0) } }
+}
+
+extension Double: SignalValue {
+    public func signalValue(_ keep: inout [UnsafeMutablePointer<CChar>]) -> RfValue {
+        var v = RfValue()
+        v.type = RF_VALUE_TYPE_FLOAT
+        v.number.0 = self
+        return v
+    }
+    public static func fromSignal(_ v: RfValue) -> Double? { signalNumber(v) }
+}
+
+extension String: SignalValue {
+    public func signalValue(_ keep: inout [UnsafeMutablePointer<CChar>]) -> RfValue {
+        let (p, n) = copyString(self)
+        keep.append(p)
+        var v = RfValue()
+        v.type = RF_VALUE_TYPE_STRING
+        v.string = UnsafePointer(p)
+        v.stringLength = n
+        return v
+    }
+    public static func fromSignal(_ v: RfValue) -> String? {
+        guard v.type == RF_VALUE_TYPE_STRING else { return nil }
+        return String(decoding: UnsafeRawBufferPointer(start: v.string, count: v.stringLength), as: UTF8.self)
+    }
+}
+
+extension Context {
+    /// Write one signal by its path: `try ui.setSignal("user.name", "Ada")`.
+    /// Its readers follow at the next update.
+    public func setSignal<T: SignalValue>(_ path: String, _ value: T) throws {
+        try writeSignal(path, RF_SIGNAL_OP_SET, value)
+    }
+
+    /// The value of a signal, also of a computed one. nil: no value, or a value of another kind.
+    public func signal<T: SignalValue>(_ path: String, as type: T.Type = T.self) -> T? {
+        guard let v = try? getSignal(path) else { return nil }
+        return T.fromSignal(v)
+    }
+
+    /// Make `path` a computed signal of an expression ("cart.price * cart.qty").
+    /// It finds what it reads by itself, and it is computed only when it is read and stale.
+    public func setComputed(_ path: String, _ expression: String) throws {
+        try writeSignal(path, RF_SIGNAL_OP_DEFINE_COMPUTED, expression)
+    }
+
+    private func writeSignal<T: SignalValue>(_ path: String, _ op: RfSignalOp, _ value: T) throws {
+        var keep: [UnsafeMutablePointer<CChar>] = []
+        defer { keep.forEach { $0.deallocate() } }
+        let (p, n) = copyString(path)
+        keep.append(p)
+        var w = RfSignalWrite()
+        w.sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE
+        w.op = op
+        w.path = UnsafePointer(p)
+        w.pathLength = n
+        w.value = value.signalValue(&keep)
+        _ = try check(rfWriteSignals(handle, &w, 1), "rfWriteSignals")
+    }
+
+    /// Run a closure when a signal changed: in the update, once per frame at
+    /// most for one signal, after the UI followed the change. The watch ends
+    /// when the object that comes back goes. Use it for work outside the UI
+    /// (save a file, send a request); state that follows from other state is
+    /// a computed signal (setComputed).
+    public func watch<T: SignalValue>(_ path: String, _ change: @escaping (T) -> Void) throws -> SignalWatch {
+        try SignalWatch(self, path) { v in
+            if let value = T.fromSignal(v) { change(value) }
+        }
+    }
+}
+
+/// A watch on one signal with a Swift closure. It ends in deinit.
+public final class SignalWatch {
+    let context: Context
+    var handle: RfWatch = 0
+    let call: (RfValue) -> Void
+
+    init(_ context: Context, _ path: String, _ call: @escaping (RfValue) -> Void) throws {
+        self.context = context
+        self.call = call
+        let (p, n) = copyString(path)
+        defer { p.deallocate() }
+        var info = RfWatchInfo()
+        info.sType = RF_STRUCTURE_TYPE_WATCH_INFO
+        info.kind = RF_WATCH_KIND_PATH
+        info.text = UnsafePointer(p)
+        info.textLength = n
+        let fn: RfWatchFn = { user, change in
+            guard let user = user, let change = change else { return }
+            Unmanaged<SignalWatch>.fromOpaque(user).takeUnretainedValue().call(change.pointee.value)
+        }
+        _ = try context.check(rfCreateWatch(context.handle, &info, fn, Unmanaged.passUnretained(self).toOpaque(), &handle), "rfCreateWatch")
+    }
+
+    deinit {
+        if handle != 0 { rfDestroyWatch(context.handle, handle) }
+    }
+}
+
+/// The base of a class whose properties are signals:
+///
+///     final class SignUp: SignalModel {
+///         @Signal("form.name") var name = ""
+///         @Signal("form.agree") var agree = false
+///     }
+///     let model = SignUp(ui)
+///     model.name = "Ada"                                   // one write
+///     model.onChange("form.name") { (name: String) in draft.save(name) }
+///
+/// A signal that has a value keeps it; one with no value gets the value the
+/// property starts with.
+open class SignalModel {
+    public let context: Context
+    var watches: [SignalWatch] = []
+
+    public init(_ context: Context) {
+        self.context = context
+        // the properties that start with a value write it, when the signal has none
+        for child in Mirror(reflecting: self).children {
+            (child.value as? SignalStart)?.start(context)
+        }
+    }
+
+    /// Run a closure when the signal `path` changed (see Context.watch). The
+    /// watch lives as long as the model.
+    public func onChange<T: SignalValue>(_ path: String, _ change: @escaping (T) -> Void) {
+        if let w = try? context.watch(path, change) { watches.append(w) }
+    }
+}
+
+protocol SignalStart {
+    func start(_ context: Context)
+}
+
+/// A property of a SignalModel that is a signal: reading it reads the
+/// signal, setting it writes the signal.
+@propertyWrapper
+public struct Signal<Value: SignalValue>: SignalStart {
+    public let path: String
+    let initial: Value
+
+    public init(wrappedValue: Value, _ path: String) {
+        self.path = path
+        self.initial = wrappedValue
+    }
+
+    @available(*, unavailable, message: "@Signal works on the properties of a SignalModel class")
+    public var wrappedValue: Value {
+        get { fatalError() }
+        set { fatalError() }
+    }
+
+    public static subscript<Model: SignalModel>(_enclosingInstance model: Model, wrapped wrappedKeyPath: ReferenceWritableKeyPath<Model, Value>, storage storageKeyPath: ReferenceWritableKeyPath<Model, Signal<Value>>) -> Value {
+        get {
+            let s = model[keyPath: storageKeyPath]
+            return model.context.signal(s.path) ?? s.initial
+        }
+        set {
+            try? model.context.setSignal(model[keyPath: storageKeyPath].path, newValue)
+        }
+    }
+
+    func start(_ context: Context) {
+        if (try? context.getSignal(path)) == nil { try? context.setSignal(path, initial) }
+    }
 }
 
 /// The functions that take no handle.

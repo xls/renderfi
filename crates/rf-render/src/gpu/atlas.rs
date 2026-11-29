@@ -141,6 +141,11 @@ impl Atlas {
         self.page_size
     }
 
+    /// What the regions of page `page` are for (`None`: no such page).
+    pub fn pool(&self, page: u32) -> Option<Pool> {
+        self.pages.get(page as usize).map(|p| p.pool)
+    }
+
     pub fn pages(&self) -> &[Page] {
         &self.pages
     }
