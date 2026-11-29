@@ -95,6 +95,10 @@ public enum StructureType: Int32 {
     case propertyValue = 41
     case nodeCreateInfo = 42
     case toolsInfo = 43
+    case fetchInfo = 44
+    case fetchEvent = 45
+    case socketInfo = 46
+    case socketEvent = 47
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -259,6 +263,8 @@ public enum ActionEvent: Int32 {
     case error = 19
     /// A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it)
     case timer = 20
+    /// A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it)
+    case net = 21
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -641,6 +647,7 @@ public struct FeatureFlags: OptionSet {
     public static let hdr = FeatureFlags(rawValue: 8388608)
     public static let dds = FeatureFlags(rawValue: 16777216)
     public static let cpuRenderer = FeatureFlags(rawValue: 33554432)
+    public static let net = FeatureFlags(rawValue: 67108864)
 }
 
 /// Which renderer the windows of an app use.
@@ -1080,6 +1087,149 @@ public enum GpuApi: Int32 {
     public init?(_ c: RfGpuApi) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// The method of an HTTP request.
+public enum HttpMethod: Int32 {
+    case get = 0
+    case head = 1
+    case post = 2
+    case put = 3
+    case patch = 4
+    case delete = 5
+    case options = 6
+    /// RfFetchInfo.customMethod names it.
+    case custom = 7
+    /// The C value, for the C functions.
+    public var c: RfHttpMethod { RfHttpMethod(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfHttpMethod) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What the body of an RfFetchInfo is.
+public enum FetchBodyKind: Int32 {
+    /// No body.
+    case none = 0
+    /// pBody as it is; contentType says what it is.
+    case bytes = 1
+    /// pBody is UTF-8 text: text/plain unless contentType says otherwise.
+    case text = 2
+    /// pBody is JSON text: application/json unless contentType says otherwise.
+    case json = 3
+    /// pFields as an HTML form (application/x-www-form-urlencoded).
+    case form = 4
+    /// pFields as multipart/form-data: a field with a fileName is a file.
+    case multipart = 5
+    /// The C value, for the C functions.
+    public var c: RfFetchBodyKind { RfFetchBodyKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfFetchBodyKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Options of a request or a socket.
+public struct FetchFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let stream = FetchFlags(rawValue: 1)
+    public static let noRedirects = FetchFlags(rawValue: 2)
+    public static let noCookies = FetchFlags(rawValue: 4)
+    public static let acceptInvalidCerts = FetchFlags(rawValue: 8)
+}
+
+/// Why a request or a socket failed.
+public enum NetError: Int32 {
+    /// No error.
+    case ok = 0
+    /// The URL does not parse, or its scheme is not http(s) or ws(s).
+    case errorInvalidUrl = 1
+    /// A header with a line break, a bad method or a bad close code.
+    case errorInvalidRequest = 2
+    /// The connection failed: no such host, refused, reset.
+    case errorIo = 3
+    /// TLS failed, for example a certificate that is not valid.
+    case errorTls = 4
+    /// The time limit passed.
+    case errorTimeout = 5
+    /// rfFetchCancel.
+    case errorCancelled = 6
+    /// The body is larger than maxBytes.
+    case errorTooLarge = 7
+    /// More redirects than maxRedirects.
+    case errorTooManyRedirects = 8
+    /// The server broke the HTTP or WebSocket rules.
+    case errorProtocol = 9
+    /// The policy of the node's sandboxed document refused a URL or an address.
+    case errorBlocked = 10
+    /// No network stack can do this here (https on Linux without libcurl).
+    case errorUnsupported = 11
+    /// The socket is closed.
+    case errorClosed = 12
+    /// The C value, for the C functions.
+    public var c: RfNetError { RfNetError(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfNetError) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What happened to a request.
+public enum FetchEventType: Int32 {
+    /// Bytes were sent or received; the counts say how many.
+    case progress = 0
+    /// The status and the headers are there (rfFetchGetHeader).
+    case head = 1
+    /// RF_FETCH_STREAM_BIT: a piece of the body is there (rfFetchGetData).
+    case data = 2
+    /// The request ended: the body is there (rfFetchGetBody), or error says why it failed. The last event.
+    case done = 3
+    /// The C value, for the C functions.
+    public var c: RfFetchEventType { RfFetchEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfFetchEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What rfSocketOpen opens.
+public enum SocketKind: Int32 {
+    /// A WebSocket (ws:// or wss://).
+    case websocket = 0
+    /// Server-Sent Events (an http:// or https:// text/event-stream), like EventSource. It connects again after an error.
+    case eventSource = 1
+    /// The C value, for the C functions.
+    public var c: RfSocketKind { RfSocketKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfSocketKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Where a socket is.
+public enum SocketState: Int32 {
+    case connecting = 0
+    case open = 1
+    case closing = 2
+    case closed = 3
+    /// The C value, for the C functions.
+    public var c: RfSocketState { RfSocketState(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfSocketState) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What a socket says.
+public enum SocketEventType: Int32 {
+    /// Connected (again, for an event source); text is the WebSocket's subprotocol.
+    case open = 0
+    /// A WebSocket text message in text.
+    case text = 1
+    /// A WebSocket binary message (rfSocketGetData).
+    case binary = 2
+    /// The answer to rfSocketPing.
+    case pong = 3
+    /// An event-stream event: name is its type ('message' when the server gave none), text its data, id its id.
+    case message = 4
+    /// Something failed (error, text). A WebSocket closes after it; an event source connects again unless it is closed.
+    case error = 5
+    /// The last event: code and the reason in text. clean: both sides sent a close frame. Code 1006: the connection broke.
+    case close = 6
+    /// The C value, for the C functions.
+    public var c: RfSocketEventType { RfSocketEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfSocketEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// A failed call: the RfResult code and the message of rfGetLastError.
 public struct RenderFiError: Error, CustomStringConvertible {
     public let code: Int32
@@ -1495,6 +1645,12 @@ public typealias UndoHandler = (RfBool32) -> RfResult
 /// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it. [thread: worker, reenter: none]
 public typealias TargetRenderHandler = @Sendable (UnsafePointer<RfTargetPass>?) -> Void
 
+/// Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfFetchRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited]
+public typealias FetchHandler = (RfFetch, UnsafePointer<RfFetchEvent>?) -> Void
+
+/// An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited]
+public typealias SocketHandler = (RfSocket, UnsafePointer<RfSocketEvent>?) -> Void
+
 /// One UI runtime (an RfContext). Made on the thread that owns it.
 public final class Context {
     public let handle: OpaquePointer
@@ -1558,7 +1714,7 @@ public final class Context {
         return Array(buf__.prefix(Int(pCount_)))
     }
 
-    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget.
+    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT.
     public func registerType(_ pCreateInfo: RfTypeCreateInfo) throws -> RfTypeId {
         var pCreateInfo_ = pCreateInfo
         pCreateInfo_.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO
@@ -2823,6 +2979,139 @@ public final class Context {
         return res__
     }
 
+    // rfFetch: not wrapped by the rules, call the C function.
+    /// Where a request is now: type is DONE once it ended.
+    public func fetchGetState(_ fetch: RfFetch) throws -> RfFetchEvent {
+        var pState_ = RfFetchEvent()
+        pState_.sType = RF_STRUCTURE_TYPE_FETCH_EVENT
+        let res__ = try check(rfFetchGetState(handle, fetch, &pState_), "rfFetchGetState")
+        _ = res__
+        return pState_
+    }
+
+    /// A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function.
+    public func fetchGetHeader(_ fetch: RfFetch, _ name: String) throws -> String {
+        let name_ = Array(name.utf8CString)
+        var pValue_: UnsafePointer<CChar>? = nil
+        var pValue_n = 0
+        let res__ = try check(rfFetchGetHeader(handle, fetch, name_, name_.count - 1, &pValue_, &pValue_n), "rfFetchGetHeader")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pValue_, count: pValue_n), as: UTF8.self)
+    }
+
+    // rfFetchGetBody: not wrapped by the rules, call the C function.
+    // rfFetchGetData: not wrapped by the rules, call the C function.
+    /// Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is).
+    @discardableResult public func fetchCancel(_ fetch: RfFetch) throws -> Int32 {
+        let res__ = try check(rfFetchCancel(handle, fetch), "rfFetchCancel")
+        return res__
+    }
+
+    /// Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid.
+    @discardableResult public func fetchRelease(_ fetch: RfFetch) throws -> Int32 {
+        let res__ = try check(rfFetchRelease(handle, fetch), "rfFetchRelease")
+        return res__
+    }
+
+    // rfSocketOpen: not wrapped by the rules, call the C function.
+    /// Take the next event of a socket that has no callback. RF_EMPTY when there is none.
+    public func socketNextEvent(_ socket: RfSocket) throws -> RfSocketEvent? {
+        var pEvent_ = RfSocketEvent()
+        pEvent_.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT
+        let res__ = try check(rfSocketNextEvent(handle, socket, &pEvent_), "rfSocketNextEvent")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pEvent_
+    }
+
+    // rfSocketGetData: not wrapped by the rules, call the C function.
+    /// Where a socket is.
+    public func socketGetState(_ socket: RfSocket) throws -> RfSocketState {
+        var pState_ = RfSocketState(rawValue: 0)
+        let res__ = try check(rfSocketGetState(handle, socket, &pState_), "rfSocketGetState")
+        _ = res__
+        return pState_
+    }
+
+    /// Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed.
+    @discardableResult public func socketSend(_ socket: RfSocket, _ pData: [UInt8], _ binary: RfBool32) throws -> Int32 {
+        let res__ = try check(rfSocketSend(handle, socket, pData, pData.count, binary), "rfSocketSend")
+        return res__
+    }
+
+    /// Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows.
+    @discardableResult public func socketPing(_ socket: RfSocket, _ pData: [UInt8]) throws -> Int32 {
+        let res__ = try check(rfSocketPing(handle, socket, pData, pData.count), "rfSocketPing")
+        return res__
+    }
+
+    /// Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once.
+    @discardableResult public func socketClose(_ socket: RfSocket, _ code: UInt32, _ reason: String) throws -> Int32 {
+        let reason_ = Array(reason.utf8CString)
+        let res__ = try check(rfSocketClose(handle, socket, code, reason_, reason_.count - 1), "rfSocketClose")
+        return res__
+    }
+
+    /// Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid.
+    @discardableResult public func socketRelease(_ socket: RfSocket) throws -> Int32 {
+        let res__ = try check(rfSocketRelease(handle, socket), "rfSocketRelease")
+        return res__
+    }
+
+    /// Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read.
+    @discardableResult public func storageOpen(_ appName: String) throws -> Int32 {
+        let appName_ = Array(appName.utf8CString)
+        let res__ = try check(rfStorageOpen(handle, appName_, appName_.count - 1), "rfStorageOpen")
+        return res__
+    }
+
+    /// The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen.
+    public func storageGetItem(_ key: String) throws -> String {
+        let key_ = Array(key.utf8CString)
+        var pValue_: UnsafePointer<CChar>? = nil
+        var pValue_n = 0
+        let res__ = try check(rfStorageGetItem(handle, key_, key_.count - 1, &pValue_, &pValue_n), "rfStorageGetItem")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pValue_, count: pValue_n), as: UTF8.self)
+    }
+
+    /// Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB.
+    @discardableResult public func storageSetItem(_ key: String, _ value: String) throws -> Int32 {
+        let key_ = Array(key.utf8CString)
+        let value_ = Array(value.utf8CString)
+        let res__ = try check(rfStorageSetItem(handle, key_, key_.count - 1, value_, value_.count - 1), "rfStorageSetItem")
+        return res__
+    }
+
+    /// Remove a key. RF_EMPTY when it was not there.
+    @discardableResult public func storageRemoveItem(_ key: String) throws -> Int32 {
+        let key_ = Array(key.utf8CString)
+        let res__ = try check(rfStorageRemoveItem(handle, key_, key_.count - 1), "rfStorageRemoveItem")
+        return res__
+    }
+
+    /// Remove every key.
+    @discardableResult public func storageClear() throws -> Int32 {
+        let res__ = try check(rfStorageClear(handle), "rfStorageClear")
+        return res__
+    }
+
+    /// The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function.
+    public func storageGetKey(_ index: UInt32) throws -> String {
+        var pKey_: UnsafePointer<CChar>? = nil
+        var pKey_n = 0
+        let res__ = try check(rfStorageGetKey(handle, index, &pKey_, &pKey_n), "rfStorageGetKey")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pKey_, count: pKey_n), as: UTF8.self)
+    }
+
+    /// How many keys the store has.
+    public func storageGetCount() throws -> UInt32 {
+        var pCount_ = UInt32()
+        let res__ = try check(rfStorageGetCount(handle, &pCount_), "rfStorageGetCount")
+        _ = res__
+        return pCount_
+    }
+
 }
 
 /// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed.
@@ -2838,6 +3127,38 @@ public final class Owner {
 
     deinit {
         rfDestroyOwner(context.handle, handle)
+    }
+}
+
+/// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed.
+/// Owns the handle: rfFetchRelease frees it when this goes (the context stays alive until then).
+public final class Fetch {
+    public let handle: RfFetch
+    public let context: Context
+
+    init(_ handle: RfFetch, context: Context) {
+        self.handle = handle
+        self.context = context
+    }
+
+    deinit {
+        rfFetchRelease(context.handle, handle)
+    }
+}
+
+/// A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed.
+/// Owns the handle: rfSocketRelease frees it when this goes (the context stays alive until then).
+public final class Socket {
+    public let handle: RfSocket
+    public let context: Context
+
+    init(_ handle: RfSocket, context: Context) {
+        self.handle = handle
+        self.context = context
+    }
+
+    deinit {
+        rfSocketRelease(context.handle, handle)
     }
 }
 

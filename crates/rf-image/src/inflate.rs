@@ -12,6 +12,39 @@ fn bad(msg: &str) -> Error {
     Error::Corrupt(format!("{FORMAT}: {msg}"))
 }
 
+/// Decode a gzip file (RFC 1952): its header, then deflate data (the CRC
+/// and the size after it are not checked). At most `limit` bytes are
+/// produced. Only the first member is read.
+pub fn gzip(data: &[u8], size_hint: usize, limit: usize) -> Result<Vec<u8>> {
+    let body = gzip_body(data).ok_or_else(|| Error::Corrupt("gzip: bad header".into()))?;
+    deflate(body, size_hint, limit)
+}
+
+/// The deflate data of a gzip file: the bytes after its header. `None`
+/// when the header is broken or the data is not gzip.
+pub fn gzip_body(d: &[u8]) -> Option<&[u8]> {
+    // magic 1F 8B, method 8 (deflate)
+    if d.get(..3)? != [0x1F, 0x8B, 8] {
+        return None;
+    }
+    let flags = *d.get(3)?;
+    let mut at = 10;
+    if flags & 4 != 0 {
+        // FEXTRA: a length, then that many bytes
+        at += 2 + u16::from_le_bytes([*d.get(at)?, *d.get(at + 1)?]) as usize;
+    }
+    for bit in [8, 16] {
+        // FNAME, FCOMMENT: text that ends with a zero byte
+        if flags & bit != 0 {
+            at += d.get(at..)?.iter().position(|&b| b == 0)? + 1;
+        }
+    }
+    if flags & 2 != 0 {
+        at += 2; // FHCRC
+    }
+    d.get(at..)
+}
+
 /// Decode a zlib stream (2-byte header, deflate data, Adler-32). At most
 /// `limit` bytes are produced; more data is ignored. The checksum is not
 /// checked.

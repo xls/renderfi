@@ -833,6 +833,13 @@ impl Ui {
         }
     }
 
+    /// The callback of [`Ui::set_wake_callback`], for other code whose
+    /// work ends on other threads and is shown at the next update (the
+    /// network requests of the C API).
+    pub fn wake_callback(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        self.loader.notify.clone()
+    }
+
     /// Load a file from the asset source (a path, or a URL with a URL
     /// source) without blocking: it is read on a thread (or by the async
     /// source) and arrives as `AssetEvent::File` from `asset_events` at a

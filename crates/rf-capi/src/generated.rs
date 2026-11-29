@@ -164,6 +164,10 @@ pub const RF_STRUCTURE_TYPE_GRID_COLUMN: RfStructureType = 40;
 pub const RF_STRUCTURE_TYPE_PROPERTY_VALUE: RfStructureType = 41;
 pub const RF_STRUCTURE_TYPE_NODE_CREATE_INFO: RfStructureType = 42;
 pub const RF_STRUCTURE_TYPE_TOOLS_INFO: RfStructureType = 43;
+pub const RF_STRUCTURE_TYPE_FETCH_INFO: RfStructureType = 44;
+pub const RF_STRUCTURE_TYPE_FETCH_EVENT: RfStructureType = 45;
+pub const RF_STRUCTURE_TYPE_SOCKET_INFO: RfStructureType = 46;
+pub const RF_STRUCTURE_TYPE_SOCKET_EVENT: RfStructureType = 47;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -301,6 +305,8 @@ pub const RF_ACTION_LOAD: RfActionEvent = 18;
 pub const RF_ACTION_ERROR: RfActionEvent = 19;
 /// A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it)
 pub const RF_ACTION_TIMER: RfActionEvent = 20;
+/// A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it)
+pub const RF_ACTION_NET: RfActionEvent = 21;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;
@@ -587,7 +593,7 @@ pub struct RfAction {
     pub sType: RfStructureType,
     pub pNext: *const c_void,
     pub event: RfActionEvent,
-    /// The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate.
+    /// The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it.
     pub name: *const c_char,
     pub nameLength: usize,
     /// The node with the handler.
@@ -1394,6 +1400,8 @@ pub const RF_FEATURE_HDR_BIT: RfFeatureFlags = 8388608;
 pub const RF_FEATURE_DDS_BIT: RfFeatureFlags = 16777216;
 /// The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail.
 pub const RF_FEATURE_CPU_RENDERER_BIT: RfFeatureFlags = 33554432;
+/// The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions.
+pub const RF_FEATURE_NET_BIT: RfFeatureFlags = 67108864;
 
 /// Which renderer the windows of an app use.
 pub type RfRendererPreference = i32;
@@ -2200,6 +2208,280 @@ pub struct RfTargetPass {
 /// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it. [thread: worker, reenter: none]
 pub type RfTargetRenderFn = Option<unsafe extern "C" fn(*mut c_void, *const RfTargetPass)>;
 
+/// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease]
+pub type RfFetch = u64;
+
+/// A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed. [own: caller, destroy: rfSocketRelease]
+pub type RfSocket = u64;
+
+/// The method of an HTTP request.
+pub type RfHttpMethod = i32;
+pub const RF_HTTP_METHOD_GET: RfHttpMethod = 0;
+pub const RF_HTTP_METHOD_HEAD: RfHttpMethod = 1;
+pub const RF_HTTP_METHOD_POST: RfHttpMethod = 2;
+pub const RF_HTTP_METHOD_PUT: RfHttpMethod = 3;
+pub const RF_HTTP_METHOD_PATCH: RfHttpMethod = 4;
+pub const RF_HTTP_METHOD_DELETE: RfHttpMethod = 5;
+pub const RF_HTTP_METHOD_OPTIONS: RfHttpMethod = 6;
+/// RfFetchInfo.customMethod names it.
+pub const RF_HTTP_METHOD_CUSTOM: RfHttpMethod = 7;
+
+/// What the body of an RfFetchInfo is.
+pub type RfFetchBodyKind = i32;
+/// No body.
+pub const RF_FETCH_BODY_NONE: RfFetchBodyKind = 0;
+/// pBody as it is; contentType says what it is.
+pub const RF_FETCH_BODY_BYTES: RfFetchBodyKind = 1;
+/// pBody is UTF-8 text: text/plain unless contentType says otherwise.
+pub const RF_FETCH_BODY_TEXT: RfFetchBodyKind = 2;
+/// pBody is JSON text: application/json unless contentType says otherwise.
+pub const RF_FETCH_BODY_JSON: RfFetchBodyKind = 3;
+/// pFields as an HTML form (application/x-www-form-urlencoded).
+pub const RF_FETCH_BODY_FORM: RfFetchBodyKind = 4;
+/// pFields as multipart/form-data: a field with a fileName is a file.
+pub const RF_FETCH_BODY_MULTIPART: RfFetchBodyKind = 5;
+
+/// Options of a request or a socket.
+pub type RfFetchFlags = u32;
+/// The body comes in pieces (RF_FETCH_EVENT_DATA, rfFetchGetData) and is not kept.
+pub const RF_FETCH_STREAM_BIT: RfFetchFlags = 1;
+/// Do not follow redirects: the 3xx response is the answer.
+pub const RF_FETCH_NO_REDIRECTS_BIT: RfFetchFlags = 2;
+/// Neither send nor store cookies. Without it the context keeps a cookie jar (not on the web, where the browser keeps them).
+pub const RF_FETCH_NO_COOKIES_BIT: RfFetchFlags = 4;
+/// Do not check the TLS certificate. Only for a test server with a certificate of its own.
+pub const RF_FETCH_ACCEPT_INVALID_CERTS_BIT: RfFetchFlags = 8;
+
+/// Why a request or a socket failed.
+pub type RfNetError = i32;
+/// No error.
+pub const RF_NET_OK: RfNetError = 0;
+/// The URL does not parse, or its scheme is not http(s) or ws(s).
+pub const RF_NET_ERROR_INVALID_URL: RfNetError = 1;
+/// A header with a line break, a bad method or a bad close code.
+pub const RF_NET_ERROR_INVALID_REQUEST: RfNetError = 2;
+/// The connection failed: no such host, refused, reset.
+pub const RF_NET_ERROR_IO: RfNetError = 3;
+/// TLS failed, for example a certificate that is not valid.
+pub const RF_NET_ERROR_TLS: RfNetError = 4;
+/// The time limit passed.
+pub const RF_NET_ERROR_TIMEOUT: RfNetError = 5;
+/// rfFetchCancel.
+pub const RF_NET_ERROR_CANCELLED: RfNetError = 6;
+/// The body is larger than maxBytes.
+pub const RF_NET_ERROR_TOO_LARGE: RfNetError = 7;
+/// More redirects than maxRedirects.
+pub const RF_NET_ERROR_TOO_MANY_REDIRECTS: RfNetError = 8;
+/// The server broke the HTTP or WebSocket rules.
+pub const RF_NET_ERROR_PROTOCOL: RfNetError = 9;
+/// The policy of the node's sandboxed document refused a URL or an address.
+pub const RF_NET_ERROR_BLOCKED: RfNetError = 10;
+/// No network stack can do this here (https on Linux without libcurl).
+pub const RF_NET_ERROR_UNSUPPORTED: RfNetError = 11;
+/// The socket is closed.
+pub const RF_NET_ERROR_CLOSED: RfNetError = 12;
+
+/// One HTTP header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfHttpHeader {
+    pub name: *const c_char,
+    pub nameLength: usize,
+    pub value: *const c_char,
+    pub valueLength: usize,
+}
+
+/// One field of a form body (RF_FETCH_BODY_FORM, RF_FETCH_BODY_MULTIPART).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfFormField {
+    pub name: *const c_char,
+    pub nameLength: usize,
+    /// The text, or the bytes of a file.
+    pub value: *const c_char,
+    pub valueLength: usize,
+    /// MULTIPART: the name of a file field. NULL: a text field.
+    pub fileName: *const c_char,
+    pub fileNameLength: usize,
+    /// MULTIPART: the type of a file, or NULL (application/octet-stream).
+    pub contentType: *const c_char,
+    pub contentTypeLength: usize,
+}
+
+/// What rfFetch sends. Zero it, set sType and the url; zero means the default for the rest.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfFetchInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// An absolute http:// or https:// URL.
+    pub url: *const c_char,
+    pub urlLength: usize,
+    pub method: RfHttpMethod,
+    /// RF_HTTP_METHOD_CUSTOM: the method, like 'PURGE'. Else NULL.
+    pub customMethod: *const c_char,
+    pub customMethodLength: usize,
+    pub pHeaders: *const RfHttpHeader,
+    pub headerCount: u32,
+    pub bodyKind: RfFetchBodyKind,
+    /// BYTES, TEXT, JSON.
+    pub pBody: *const u8,
+    pub bodyLength: usize,
+    /// FORM, MULTIPART.
+    pub pFields: *const RfFormField,
+    pub fieldCount: u32,
+    /// The Content-Type of the body, or NULL for the kind's own.
+    pub contentType: *const c_char,
+    pub contentTypeLength: usize,
+    /// Authorization: Bearer with this token, or NULL. It is never logged.
+    pub bearerToken: *const c_char,
+    pub bearerTokenLength: usize,
+    /// Authorization: Basic with this user and password, or NULL. Never logged.
+    pub userName: *const c_char,
+    pub userNameLength: usize,
+    /// The password of userName, or NULL for an empty one.
+    pub password: *const c_char,
+    pub passwordLength: usize,
+    /// Limit for the whole request. 0: 30 seconds; 0xFFFFFFFF: none.
+    pub timeoutMs: u32,
+    /// 0: 20.
+    pub maxRedirects: u32,
+    /// Largest body. 0: 256 MiB.
+    pub maxBytes: u64,
+    pub flags: RfFetchFlags,
+    /// A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app.
+    pub node: RfNode,
+    /// Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none.
+    pub actionName: *const c_char,
+    pub actionNameLength: usize,
+}
+
+/// What happened to a request.
+pub type RfFetchEventType = i32;
+/// Bytes were sent or received; the counts say how many.
+pub const RF_FETCH_EVENT_PROGRESS: RfFetchEventType = 0;
+/// The status and the headers are there (rfFetchGetHeader).
+pub const RF_FETCH_EVENT_HEAD: RfFetchEventType = 1;
+/// RF_FETCH_STREAM_BIT: a piece of the body is there (rfFetchGetData).
+pub const RF_FETCH_EVENT_DATA: RfFetchEventType = 2;
+/// The request ended: the body is there (rfFetchGetBody), or error says why it failed. The last event.
+pub const RF_FETCH_EVENT_DONE: RfFetchEventType = 3;
+
+/// What happened to a request (the callback), or where it is (rfFetchGetState).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfFetchEvent {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub r#type: RfFetchEventType,
+    /// The HTTP status, 0 before the head. A 404 is a response, not an error.
+    pub status: u32,
+    /// DONE: RF_NET_OK, or why it failed.
+    pub error: RfNetError,
+    /// Why it failed, as text. Valid until the next event of this request.
+    pub message: *const c_char,
+    pub messageLength: usize,
+    pub bytesSent: u64,
+    /// 0: not known.
+    pub bytesToSend: u64,
+    pub bytesReceived: u64,
+    /// 0: not known.
+    pub bytesToReceive: u64,
+}
+
+/// Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfFetchRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited]
+pub type RfFetchFn = Option<unsafe extern "C" fn(*mut c_void, RfFetch, *const RfFetchEvent)>;
+
+/// The request or socket was released (or its context destroyed): free userData. Do not call the library from it. [thread: owner, reenter: none]
+pub type RfNetFreeFn = Option<unsafe extern "C" fn(*mut c_void)>;
+
+/// What rfSocketOpen opens.
+pub type RfSocketKind = i32;
+/// A WebSocket (ws:// or wss://).
+pub const RF_SOCKET_WEBSOCKET: RfSocketKind = 0;
+/// Server-Sent Events (an http:// or https:// text/event-stream), like EventSource. It connects again after an error.
+pub const RF_SOCKET_EVENT_SOURCE: RfSocketKind = 1;
+
+/// Where a socket is.
+pub type RfSocketState = i32;
+pub const RF_SOCKET_CONNECTING: RfSocketState = 0;
+pub const RF_SOCKET_OPEN: RfSocketState = 1;
+pub const RF_SOCKET_CLOSING: RfSocketState = 2;
+pub const RF_SOCKET_CLOSED: RfSocketState = 3;
+
+/// What rfSocketOpen opens. Zero it, set sType, the url and the kind.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfSocketInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub url: *const c_char,
+    pub urlLength: usize,
+    pub kind: RfSocketKind,
+    /// WEBSOCKET: the subprotocols to offer, separated by commas, or NULL.
+    pub protocols: *const c_char,
+    pub protocolsLength: usize,
+    /// More headers for the opening request (not on the web).
+    pub pHeaders: *const RfHttpHeader,
+    pub headerCount: u32,
+    /// Authorization: Bearer with this token, or NULL.
+    pub bearerToken: *const c_char,
+    pub bearerTokenLength: usize,
+    /// WEBSOCKET: the limit for connecting. 0: 30 seconds.
+    pub timeoutMs: u32,
+    /// RF_FETCH_NO_COOKIES_BIT and RF_FETCH_ACCEPT_INVALID_CERTS_BIT.
+    pub flags: RfFetchFlags,
+    /// A node in a sandboxed document: the socket follows the document's origin policy. 0: the app's.
+    pub node: RfNode,
+    /// Also queue an RF_ACTION_NET action of this name for every event; payload: the RfSocket (an int). NULL: none.
+    pub actionName: *const c_char,
+    pub actionNameLength: usize,
+}
+
+/// What a socket says.
+pub type RfSocketEventType = i32;
+/// Connected (again, for an event source); text is the WebSocket's subprotocol.
+pub const RF_SOCKET_EVENT_OPEN: RfSocketEventType = 0;
+/// A WebSocket text message in text.
+pub const RF_SOCKET_EVENT_TEXT: RfSocketEventType = 1;
+/// A WebSocket binary message (rfSocketGetData).
+pub const RF_SOCKET_EVENT_BINARY: RfSocketEventType = 2;
+/// The answer to rfSocketPing.
+pub const RF_SOCKET_EVENT_PONG: RfSocketEventType = 3;
+/// An event-stream event: name is its type ('message' when the server gave none), text its data, id its id.
+pub const RF_SOCKET_EVENT_MESSAGE: RfSocketEventType = 4;
+/// Something failed (error, text). A WebSocket closes after it; an event source connects again unless it is closed.
+pub const RF_SOCKET_EVENT_ERROR: RfSocketEventType = 5;
+/// The last event: code and the reason in text. clean: both sides sent a close frame. Code 1006: the connection broke.
+pub const RF_SOCKET_EVENT_CLOSE: RfSocketEventType = 6;
+
+/// One event of a socket. The texts are valid until the next event of this socket.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfSocketEvent {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub r#type: RfSocketEventType,
+    /// See the event type.
+    pub text: *const c_char,
+    pub textLength: usize,
+    /// MESSAGE: the event type.
+    pub name: *const c_char,
+    pub nameLength: usize,
+    /// MESSAGE: the event id.
+    pub id: *const c_char,
+    pub idLength: usize,
+    /// CLOSE: the close code.
+    pub code: u32,
+    /// CLOSE: both sides sent a close frame.
+    pub clean: RfBool32,
+    /// ERROR: why.
+    pub error: RfNetError,
+}
+
+/// An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited]
+pub type RfSocketFn = Option<unsafe extern "C" fn(*mut c_void, RfSocket, *const RfSocketEvent)>;
+
 pub type PFN_rfGetApiVersion = unsafe extern "C" fn() -> u32;
 pub type PFN_rfCreateContext = unsafe extern "C" fn(*const RfContextCreateInfo, *mut RfContext) -> RfResult;
 pub type PFN_rfDestroyContext = unsafe extern "C" fn(RfContext);
@@ -2461,6 +2743,28 @@ pub type PFN_rfDestroyMesh = unsafe extern "C" fn(RfContext, *const c_char, usiz
 pub type PFN_rfSetTargetScene = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfScene3d, *const RfDraw3d, u32) -> RfResult;
 pub type PFN_rfSetTargetRenderer = unsafe extern "C" fn(RfContext, *const c_char, usize, RfTargetRenderFn, *mut c_void) -> RfResult;
 pub type PFN_rfMarkTargetDirty = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfFetch = unsafe extern "C" fn(RfContext, *const RfFetchInfo, RfFetchFn, *mut c_void, RfNetFreeFn, *mut RfFetch) -> RfResult;
+pub type PFN_rfFetchGetState = unsafe extern "C" fn(RfContext, RfFetch, *mut RfFetchEvent) -> RfResult;
+pub type PFN_rfFetchGetHeader = unsafe extern "C" fn(RfContext, RfFetch, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfFetchGetBody = unsafe extern "C" fn(RfContext, RfFetch, *mut *const u8, *mut usize) -> RfResult;
+pub type PFN_rfFetchGetData = unsafe extern "C" fn(RfContext, RfFetch, *mut *const u8, *mut usize) -> RfResult;
+pub type PFN_rfFetchCancel = unsafe extern "C" fn(RfContext, RfFetch) -> RfResult;
+pub type PFN_rfFetchRelease = unsafe extern "C" fn(RfContext, RfFetch) -> RfResult;
+pub type PFN_rfSocketOpen = unsafe extern "C" fn(RfContext, *const RfSocketInfo, RfSocketFn, *mut c_void, RfNetFreeFn, *mut RfSocket) -> RfResult;
+pub type PFN_rfSocketNextEvent = unsafe extern "C" fn(RfContext, RfSocket, *mut RfSocketEvent) -> RfResult;
+pub type PFN_rfSocketGetData = unsafe extern "C" fn(RfContext, RfSocket, *mut *const u8, *mut usize) -> RfResult;
+pub type PFN_rfSocketGetState = unsafe extern "C" fn(RfContext, RfSocket, *mut RfSocketState) -> RfResult;
+pub type PFN_rfSocketSend = unsafe extern "C" fn(RfContext, RfSocket, *const u8, usize, RfBool32) -> RfResult;
+pub type PFN_rfSocketPing = unsafe extern "C" fn(RfContext, RfSocket, *const u8, usize) -> RfResult;
+pub type PFN_rfSocketClose = unsafe extern "C" fn(RfContext, RfSocket, u32, *const c_char, usize) -> RfResult;
+pub type PFN_rfSocketRelease = unsafe extern "C" fn(RfContext, RfSocket) -> RfResult;
+pub type PFN_rfStorageOpen = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfStorageGetItem = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfStorageSetItem = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfStorageRemoveItem = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfStorageClear = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfStorageGetKey = unsafe extern "C" fn(RfContext, u32, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfStorageGetCount = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
 
 // ---- functions of rf-capi features that are off ----
 
@@ -2877,6 +3181,160 @@ pub unsafe extern "C" fn rfDataGridPaste(_: RfContext, _: RfNode, _: *const c_ch
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFetch(_: RfContext, _: *const RfFetchInfo, _: RfFetchFn, _: *mut c_void, _: RfNetFreeFn, _: *mut RfFetch) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFetchGetState(_: RfContext, _: RfFetch, _: *mut RfFetchEvent) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFetchGetHeader(_: RfContext, _: RfFetch, _: *const c_char, _: usize, _: *mut *const c_char, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFetchGetBody(_: RfContext, _: RfFetch, _: *mut *const u8, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFetchGetData(_: RfContext, _: RfFetch, _: *mut *const u8, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFetchCancel(_: RfContext, _: RfFetch) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFetchRelease(_: RfContext, _: RfFetch) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSocketOpen(_: RfContext, _: *const RfSocketInfo, _: RfSocketFn, _: *mut c_void, _: RfNetFreeFn, _: *mut RfSocket) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSocketNextEvent(_: RfContext, _: RfSocket, _: *mut RfSocketEvent) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSocketGetData(_: RfContext, _: RfSocket, _: *mut *const u8, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSocketGetState(_: RfContext, _: RfSocket, _: *mut RfSocketState) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSocketSend(_: RfContext, _: RfSocket, _: *const u8, _: usize, _: RfBool32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSocketPing(_: RfContext, _: RfSocket, _: *const u8, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSocketClose(_: RfContext, _: RfSocket, _: u32, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSocketRelease(_: RfContext, _: RfSocket) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfStorageOpen(_: RfContext, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfStorageGetItem(_: RfContext, _: *const c_char, _: usize, _: *mut *const c_char, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfStorageSetItem(_: RfContext, _: *const c_char, _: usize, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfStorageRemoveItem(_: RfContext, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfStorageClear(_: RfContext) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfStorageGetKey(_: RfContext, _: u32, _: *mut *const c_char, _: *mut usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `net` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "net"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfStorageGetCount(_: RfContext, _: *mut u32) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
 /// Compile-time check that every exported function matches the spec exactly.
 /// Invoke once in the crate that defines the `#[unsafe(no_mangle)] extern "C"` functions.
 #[macro_export]
@@ -3143,6 +3601,28 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetTargetScene = rfSetTargetScene;
         const _: $crate::generated::PFN_rfSetTargetRenderer = rfSetTargetRenderer;
         const _: $crate::generated::PFN_rfMarkTargetDirty = rfMarkTargetDirty;
+        const _: $crate::generated::PFN_rfFetch = rfFetch;
+        const _: $crate::generated::PFN_rfFetchGetState = rfFetchGetState;
+        const _: $crate::generated::PFN_rfFetchGetHeader = rfFetchGetHeader;
+        const _: $crate::generated::PFN_rfFetchGetBody = rfFetchGetBody;
+        const _: $crate::generated::PFN_rfFetchGetData = rfFetchGetData;
+        const _: $crate::generated::PFN_rfFetchCancel = rfFetchCancel;
+        const _: $crate::generated::PFN_rfFetchRelease = rfFetchRelease;
+        const _: $crate::generated::PFN_rfSocketOpen = rfSocketOpen;
+        const _: $crate::generated::PFN_rfSocketNextEvent = rfSocketNextEvent;
+        const _: $crate::generated::PFN_rfSocketGetData = rfSocketGetData;
+        const _: $crate::generated::PFN_rfSocketGetState = rfSocketGetState;
+        const _: $crate::generated::PFN_rfSocketSend = rfSocketSend;
+        const _: $crate::generated::PFN_rfSocketPing = rfSocketPing;
+        const _: $crate::generated::PFN_rfSocketClose = rfSocketClose;
+        const _: $crate::generated::PFN_rfSocketRelease = rfSocketRelease;
+        const _: $crate::generated::PFN_rfStorageOpen = rfStorageOpen;
+        const _: $crate::generated::PFN_rfStorageGetItem = rfStorageGetItem;
+        const _: $crate::generated::PFN_rfStorageSetItem = rfStorageSetItem;
+        const _: $crate::generated::PFN_rfStorageRemoveItem = rfStorageRemoveItem;
+        const _: $crate::generated::PFN_rfStorageClear = rfStorageClear;
+        const _: $crate::generated::PFN_rfStorageGetKey = rfStorageGetKey;
+        const _: $crate::generated::PFN_rfStorageGetCount = rfStorageGetCount;
     };
 }
 
@@ -3226,6 +3706,13 @@ macro_rules! rf_proc_table {
             ("rfEnumerateComponents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateComponents, unsafe extern "C" fn()>(rfEnumerateComponents) })),
             ("rfEnumerateExtensions", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateExtensions, unsafe extern "C" fn()>(rfEnumerateExtensions) })),
             ("rfEnumerateTypes", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateTypes, unsafe extern "C" fn()>(rfEnumerateTypes) })),
+            ("rfFetch", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetch, unsafe extern "C" fn()>(rfFetch) })),
+            ("rfFetchCancel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchCancel, unsafe extern "C" fn()>(rfFetchCancel) })),
+            ("rfFetchGetBody", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchGetBody, unsafe extern "C" fn()>(rfFetchGetBody) })),
+            ("rfFetchGetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchGetData, unsafe extern "C" fn()>(rfFetchGetData) })),
+            ("rfFetchGetHeader", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchGetHeader, unsafe extern "C" fn()>(rfFetchGetHeader) })),
+            ("rfFetchGetState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchGetState, unsafe extern "C" fn()>(rfFetchGetState) })),
+            ("rfFetchRelease", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchRelease, unsafe extern "C" fn()>(rfFetchRelease) })),
             ("rfFindType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFindType, unsafe extern "C" fn()>(rfFindType) })),
             ("rfFocus", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFocus, unsafe extern "C" fn()>(rfFocus) })),
             ("rfFocusWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFocusWindow, unsafe extern "C" fn()>(rfFocusWindow) })),
@@ -3360,6 +3847,21 @@ macro_rules! rf_proc_table {
             ("rfSetWindowVisible", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowVisible, unsafe extern "C" fn()>(rfSetWindowVisible) })),
             ("rfShowFileDialog", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowFileDialog, unsafe extern "C" fn()>(rfShowFileDialog) })),
             ("rfShowToast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowToast, unsafe extern "C" fn()>(rfShowToast) })),
+            ("rfSocketClose", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketClose, unsafe extern "C" fn()>(rfSocketClose) })),
+            ("rfSocketGetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketGetData, unsafe extern "C" fn()>(rfSocketGetData) })),
+            ("rfSocketGetState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketGetState, unsafe extern "C" fn()>(rfSocketGetState) })),
+            ("rfSocketNextEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketNextEvent, unsafe extern "C" fn()>(rfSocketNextEvent) })),
+            ("rfSocketOpen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketOpen, unsafe extern "C" fn()>(rfSocketOpen) })),
+            ("rfSocketPing", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketPing, unsafe extern "C" fn()>(rfSocketPing) })),
+            ("rfSocketRelease", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketRelease, unsafe extern "C" fn()>(rfSocketRelease) })),
+            ("rfSocketSend", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketSend, unsafe extern "C" fn()>(rfSocketSend) })),
+            ("rfStorageClear", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageClear, unsafe extern "C" fn()>(rfStorageClear) })),
+            ("rfStorageGetCount", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageGetCount, unsafe extern "C" fn()>(rfStorageGetCount) })),
+            ("rfStorageGetItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageGetItem, unsafe extern "C" fn()>(rfStorageGetItem) })),
+            ("rfStorageGetKey", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageGetKey, unsafe extern "C" fn()>(rfStorageGetKey) })),
+            ("rfStorageOpen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageOpen, unsafe extern "C" fn()>(rfStorageOpen) })),
+            ("rfStorageRemoveItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageRemoveItem, unsafe extern "C" fn()>(rfStorageRemoveItem) })),
+            ("rfStorageSetItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageSetItem, unsafe extern "C" fn()>(rfStorageSetItem) })),
             ("rfTextLayoutGetCaret", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetCaret, unsafe extern "C" fn()>(rfTextLayoutGetCaret) })),
             ("rfTextLayoutGetLine", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetLine, unsafe extern "C" fn()>(rfTextLayoutGetLine) })),
             ("rfTextLayoutGetMetrics", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTextLayoutGetMetrics, unsafe extern "C" fn()>(rfTextLayoutGetMetrics) })),
@@ -3681,6 +4183,28 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetTargetScene", "owner"),
     ("rfSetTargetRenderer", "owner"),
     ("rfMarkTargetDirty", "owner"),
+    ("rfFetch", "owner"),
+    ("rfFetchGetState", "owner"),
+    ("rfFetchGetHeader", "owner"),
+    ("rfFetchGetBody", "owner"),
+    ("rfFetchGetData", "owner"),
+    ("rfFetchCancel", "owner"),
+    ("rfFetchRelease", "owner"),
+    ("rfSocketOpen", "owner"),
+    ("rfSocketNextEvent", "owner"),
+    ("rfSocketGetData", "owner"),
+    ("rfSocketGetState", "owner"),
+    ("rfSocketSend", "owner"),
+    ("rfSocketPing", "owner"),
+    ("rfSocketClose", "owner"),
+    ("rfSocketRelease", "owner"),
+    ("rfStorageOpen", "owner"),
+    ("rfStorageGetItem", "owner"),
+    ("rfStorageSetItem", "owner"),
+    ("rfStorageRemoveItem", "owner"),
+    ("rfStorageClear", "owner"),
+    ("rfStorageGetKey", "owner"),
+    ("rfStorageGetCount", "owner"),
 ];
 
 /// The struct layouts of spec/renderfi.abi, checked at compile time.
@@ -4301,4 +4825,90 @@ const _: () = {
     assert!(offset_of!(RfTargetPass, height) == 100);
     assert!(offset_of!(RfTargetPass, frameIndex) == 104);
     assert!(offset_of!(RfTargetPass, framesInFlight) == 108);
+    assert!(size_of::<RfHttpHeader>() == 32 && align_of::<RfHttpHeader>() == 8);
+    assert!(offset_of!(RfHttpHeader, name) == 0);
+    assert!(offset_of!(RfHttpHeader, nameLength) == 8);
+    assert!(offset_of!(RfHttpHeader, value) == 16);
+    assert!(offset_of!(RfHttpHeader, valueLength) == 24);
+    assert!(size_of::<RfFormField>() == 64 && align_of::<RfFormField>() == 8);
+    assert!(offset_of!(RfFormField, name) == 0);
+    assert!(offset_of!(RfFormField, nameLength) == 8);
+    assert!(offset_of!(RfFormField, value) == 16);
+    assert!(offset_of!(RfFormField, valueLength) == 24);
+    assert!(offset_of!(RfFormField, fileName) == 32);
+    assert!(offset_of!(RfFormField, fileNameLength) == 40);
+    assert!(offset_of!(RfFormField, contentType) == 48);
+    assert!(offset_of!(RfFormField, contentTypeLength) == 56);
+    assert!(size_of::<RfFetchInfo>() == 216 && align_of::<RfFetchInfo>() == 8);
+    assert!(offset_of!(RfFetchInfo, sType) == 0);
+    assert!(offset_of!(RfFetchInfo, pNext) == 8);
+    assert!(offset_of!(RfFetchInfo, url) == 16);
+    assert!(offset_of!(RfFetchInfo, urlLength) == 24);
+    assert!(offset_of!(RfFetchInfo, method) == 32);
+    assert!(offset_of!(RfFetchInfo, customMethod) == 40);
+    assert!(offset_of!(RfFetchInfo, customMethodLength) == 48);
+    assert!(offset_of!(RfFetchInfo, pHeaders) == 56);
+    assert!(offset_of!(RfFetchInfo, headerCount) == 64);
+    assert!(offset_of!(RfFetchInfo, bodyKind) == 68);
+    assert!(offset_of!(RfFetchInfo, pBody) == 72);
+    assert!(offset_of!(RfFetchInfo, bodyLength) == 80);
+    assert!(offset_of!(RfFetchInfo, pFields) == 88);
+    assert!(offset_of!(RfFetchInfo, fieldCount) == 96);
+    assert!(offset_of!(RfFetchInfo, contentType) == 104);
+    assert!(offset_of!(RfFetchInfo, contentTypeLength) == 112);
+    assert!(offset_of!(RfFetchInfo, bearerToken) == 120);
+    assert!(offset_of!(RfFetchInfo, bearerTokenLength) == 128);
+    assert!(offset_of!(RfFetchInfo, userName) == 136);
+    assert!(offset_of!(RfFetchInfo, userNameLength) == 144);
+    assert!(offset_of!(RfFetchInfo, password) == 152);
+    assert!(offset_of!(RfFetchInfo, passwordLength) == 160);
+    assert!(offset_of!(RfFetchInfo, timeoutMs) == 168);
+    assert!(offset_of!(RfFetchInfo, maxRedirects) == 172);
+    assert!(offset_of!(RfFetchInfo, maxBytes) == 176);
+    assert!(offset_of!(RfFetchInfo, flags) == 184);
+    assert!(offset_of!(RfFetchInfo, node) == 192);
+    assert!(offset_of!(RfFetchInfo, actionName) == 200);
+    assert!(offset_of!(RfFetchInfo, actionNameLength) == 208);
+    assert!(size_of::<RfFetchEvent>() == 80 && align_of::<RfFetchEvent>() == 8);
+    assert!(offset_of!(RfFetchEvent, sType) == 0);
+    assert!(offset_of!(RfFetchEvent, pNext) == 8);
+    assert!(offset_of!(RfFetchEvent, r#type) == 16);
+    assert!(offset_of!(RfFetchEvent, status) == 20);
+    assert!(offset_of!(RfFetchEvent, error) == 24);
+    assert!(offset_of!(RfFetchEvent, message) == 32);
+    assert!(offset_of!(RfFetchEvent, messageLength) == 40);
+    assert!(offset_of!(RfFetchEvent, bytesSent) == 48);
+    assert!(offset_of!(RfFetchEvent, bytesToSend) == 56);
+    assert!(offset_of!(RfFetchEvent, bytesReceived) == 64);
+    assert!(offset_of!(RfFetchEvent, bytesToReceive) == 72);
+    assert!(size_of::<RfSocketInfo>() == 120 && align_of::<RfSocketInfo>() == 8);
+    assert!(offset_of!(RfSocketInfo, sType) == 0);
+    assert!(offset_of!(RfSocketInfo, pNext) == 8);
+    assert!(offset_of!(RfSocketInfo, url) == 16);
+    assert!(offset_of!(RfSocketInfo, urlLength) == 24);
+    assert!(offset_of!(RfSocketInfo, kind) == 32);
+    assert!(offset_of!(RfSocketInfo, protocols) == 40);
+    assert!(offset_of!(RfSocketInfo, protocolsLength) == 48);
+    assert!(offset_of!(RfSocketInfo, pHeaders) == 56);
+    assert!(offset_of!(RfSocketInfo, headerCount) == 64);
+    assert!(offset_of!(RfSocketInfo, bearerToken) == 72);
+    assert!(offset_of!(RfSocketInfo, bearerTokenLength) == 80);
+    assert!(offset_of!(RfSocketInfo, timeoutMs) == 88);
+    assert!(offset_of!(RfSocketInfo, flags) == 92);
+    assert!(offset_of!(RfSocketInfo, node) == 96);
+    assert!(offset_of!(RfSocketInfo, actionName) == 104);
+    assert!(offset_of!(RfSocketInfo, actionNameLength) == 112);
+    assert!(size_of::<RfSocketEvent>() == 88 && align_of::<RfSocketEvent>() == 8);
+    assert!(offset_of!(RfSocketEvent, sType) == 0);
+    assert!(offset_of!(RfSocketEvent, pNext) == 8);
+    assert!(offset_of!(RfSocketEvent, r#type) == 16);
+    assert!(offset_of!(RfSocketEvent, text) == 24);
+    assert!(offset_of!(RfSocketEvent, textLength) == 32);
+    assert!(offset_of!(RfSocketEvent, name) == 40);
+    assert!(offset_of!(RfSocketEvent, nameLength) == 48);
+    assert!(offset_of!(RfSocketEvent, id) == 56);
+    assert!(offset_of!(RfSocketEvent, idLength) == 64);
+    assert!(offset_of!(RfSocketEvent, code) == 72);
+    assert!(offset_of!(RfSocketEvent, clean) == 76);
+    assert!(offset_of!(RfSocketEvent, error) == 80);
 };
