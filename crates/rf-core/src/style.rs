@@ -1243,6 +1243,9 @@ pub struct ColumnRule {
     pub width: f32,
     /// Straight alpha 0xAARRGGBB.
     pub color: u32,
+    /// `column-rule-style`: solid, dashed, dotted and double are drawn as
+    /// such; groove, ridge, inset and outset as solid lines.
+    pub line: Line,
 }
 
 impl ComputedStyle {
@@ -2306,7 +2309,7 @@ struct Late<'v> {
     gap_set: bool,
     /// `column-rule-width` (default 3), `-style` is a line, `-color`
     /// (default: the text color).
-    rule: (Option<f32>, bool, Option<u32>),
+    rule: (Option<f32>, Line, Option<u32>),
     /// `grid-row-start`, `grid-row-end`, `grid-column-start` and
     /// `grid-column-end`, where set: they win over `grid-row` and
     /// `grid-column`.
@@ -2432,6 +2435,18 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::COLUMN_FILL => s.columns.fill_auto = atom(v()) == a::AUTO,
         a::COLUMN_SPAN => s.column_span = atom(v()) == a::ALL,
         a::BREAK_INSIDE => s.break_avoid = atom(v()) != a::AUTO,
+        a::BREAK_BEFORE | a::BREAK_AFTER => {
+            let b = match atom(v()) {
+                a::COLUMN | a::ALWAYS | a::ALL => L::Break::Column,
+                a::AVOID | a::AVOID_COLUMN | a::AVOID_PAGE => L::Break::Avoid,
+                _ => L::Break::Auto,
+            };
+            if name == a::BREAK_BEFORE {
+                s.break_before = b;
+            } else {
+                s.break_after = b;
+            }
+        }
         // (`container-type` and `contain` each have their own bits of
         // `contain`, so one does not undo the other)
         a::CONTAINER_TYPE => {
@@ -2456,7 +2471,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
         }
         a::COLUMN_RULE_WIDTH => late.rule.0 = num(value, env),
-        a::COLUMN_RULE_STYLE => late.rule.1 = !matches!(atom(v()), a::NONE | a::HIDDEN),
+        a::COLUMN_RULE_STYLE => late.rule.1 = ctx.atom_name(atom(v())).and_then(|n| Line::parse(&n)).unwrap_or(Line::None),
         a::COLUMN_RULE_COLOR => late.rule.2 = Some(color(value, current)),
         a::MARGIN_INLINE_START | a::MARGIN_INLINE_END | a::PADDING_INLINE_START | a::PADDING_INLINE_END | a::INSET_INLINE_START | a::INSET_INLINE_END => {
             // (auto: not set; a later value that is auto takes an earlier one back)
@@ -3158,8 +3173,8 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
             s.gap.width = cs.text.font_size;
         }
         let width = late.rule.0.unwrap_or(3.0);
-        if late.rule.1 && width > 0.0 {
-            cs.column_rule = Some(Box::new(ColumnRule { width, color: late.rule.2.unwrap_or(cs.text.color) }));
+        if late.rule.1 != Line::None && width > 0.0 {
+            cs.column_rule = Some(Box::new(ColumnRule { width, color: late.rule.2.unwrap_or(cs.text.color), line: late.rule.1 }));
         }
     }
     // nearly no node has a transform; the origin only matters with one

@@ -8097,7 +8097,7 @@ impl FrameState {
                         None => plain_box(&mut dl, ps, r, op),
                     }
                     if let Some(rule) = &l.style.column_rule {
-                        self.column_rules(&mut dl, ctx, id, l, off, with_opacity(rule.color, op), rule.width);
+                        self.column_rules(&mut dl, ctx, id, l, off, with_opacity(rule.color, op), rule.width, rule.line);
                     }
                     // text, and the selection, composition and caret of the edited field
                     crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, crate::textfield::TextAt { at: (l.content.x, l.content.y), off }, op, !snapping);
@@ -8363,7 +8363,8 @@ impl FrameState {
     /// both sides, as tall as the row of columns. Where the columns are is
     /// read from the places of the children.
     #[allow(clippy::too_many_arguments)]
-    fn column_rules(&self, dl: &mut DisplayList, ctx: &Context, id: NodeId, l: &NodeLayout, off: (f32, f32), color: u32, width: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn column_rules(&self, dl: &mut DisplayList, ctx: &Context, id: NodeId, l: &NodeLayout, off: (f32, f32), color: u32, width: f32, line: rf_core::deco::Line) {
         let s = &l.style.layout;
         let gap = s.gap.width;
         let (_, col_w) = s.columns.resolve(l.content.width, gap);
@@ -8384,7 +8385,7 @@ impl FrameState {
                 // the middle of the gap before column k (from the right with rtl)
                 let middle = k as f32 * step - gap * 0.5;
                 let x = if s.rtl { l.content.x + l.content.width - middle } else { l.content.x + middle };
-                dl.rect(Rect::new(x - width * 0.5 - off.0, top - off.1, width, bottom - top), 0.0, Fill::Solid(color));
+                column_rule(dl, x - width * 0.5 - off.0, top - off.1, width, bottom - top, color, line);
             }
         };
         for &c in ctx.node(id).map_or(&[][..], |n| &n.children) {
@@ -8944,5 +8945,40 @@ impl Badge {
         dl.rect(bg, 0.0, Fill::Solid(COLOR));
         let glyphs = self.glyphs.iter().map(|g| GlyphInstance { x: bg.x + 5.0 + g.x, y: bg.y + 2.0 + g.y, ..*g }).collect();
         dl.glyphs(0xFFFF_FFFF, glyphs);
+    }
+}
+
+/// One line between two columns: a rect `w` wide at `x`, from `y` down
+/// `h`, in the style `line`. Dashes are 3 widths long with gaps of 2
+/// widths, dots are round with a gap of one width, a double line is two
+/// lines of a third of the width. A line of more than 4000 pieces is solid.
+fn column_rule(dl: &mut DisplayList, x: f32, y: f32, w: f32, h: f32, color: u32, line: rf_core::deco::Line) {
+    use rf_core::deco::Line;
+    let pieces = |len: f32, gap: f32| {
+        let step = len + gap;
+        // as many as fit, spread so the line starts and ends with a piece
+        let n = ((h + gap) / step).floor().max(1.0);
+        let gap = if n > 1.0 { (h - n * len) / (n - 1.0) } else { 0.0 };
+        (n as usize, len.min(h), gap.max(0.0))
+    };
+    match line {
+        Line::Double if w >= 3.0 => {
+            let third = w / 3.0;
+            dl.rect(Rect::new(x, y, third, h), 0.0, Fill::Solid(color));
+            dl.rect(Rect::new(x + w - third, y, third, h), 0.0, Fill::Solid(color));
+        }
+        Line::Dashed | Line::Dotted => {
+            let dotted = line == Line::Dotted;
+            let (n, len, gap) = if dotted { pieces(w, w) } else { pieces(w * 3.0, w * 2.0) };
+            if n > 4000 {
+                dl.rect(Rect::new(x, y, w, h), 0.0, Fill::Solid(color));
+                return;
+            }
+            for k in 0..n {
+                let at = y + k as f32 * (len + gap);
+                dl.rect(Rect::new(x, at, w, len), if dotted { w * 0.5 } else { 0.0 }, Fill::Solid(color));
+            }
+        }
+        _ => dl.rect(Rect::new(x, y, w, h), 0.0, Fill::Solid(color)),
     }
 }

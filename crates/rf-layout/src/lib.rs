@@ -395,6 +395,9 @@ pub struct Style {
     /// collapses through its top or bottom edge, and its own margins do
     /// not collapse through it when it is empty.
     pub flow_root: bool,
+    /// `break-before` and `break-after` of a child of a multi-column box.
+    pub break_before: Break,
+    pub break_after: Break,
     /// Containment (CSS `contain`, `container-type`), as bits:
     /// [`Style::CONTAIN_WIDTH`], [`Style::CONTAIN_HEIGHT`] and
     /// [`Style::CONTAIN_LAYOUT`]. The other bits are the caller's.
@@ -487,6 +490,17 @@ impl Style {
     }
 }
 
+/// `break-before` or `break-after` in a multi-column box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Break {
+    #[default]
+    Auto,
+    /// No column break here when the child before can move with the one after.
+    Avoid,
+    /// A new column starts here.
+    Column,
+}
+
 /// The multi-column properties of a block container.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Columns {
@@ -550,6 +564,8 @@ impl Default for Style {
             column_span: false,
             break_avoid: false,
             flow_root: false,
+            break_before: Break::Auto,
+            break_after: Break::Auto,
             contain: 0,
             contain_size: Size { width: 0.0, height: 0.0 },
             grid: None,

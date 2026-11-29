@@ -685,3 +685,34 @@ fn contents_boxes_and_list_markers_on_the_cpu_and_the_gpu() {
         }
     }
 }
+
+/// Dashed, dotted and double column rules: on the CPU the column of the
+/// dashed line has gaps, the double line has a gap in its middle; the GPU
+/// draws what the CPU draws.
+#[test]
+fn column_rule_styles_on_the_cpu_and_the_gpu() {
+    let mut gpu = renderer();
+    let markup = r#"<box style="width: 300; height: 120; background-color: #ffffff; flex-direction: column">
+      <box style="display: block; columns: 2; column-gap: 20; column-rule: 4px dashed #ff0000; width: 300"><box style="height: 50"/><box style="height: 50"/></box>
+      <box style="display: block; columns: 2; column-gap: 20; column-rule: 6px double #0000ff; width: 300"><box style="height: 50"/><box style="height: 50"/></box>
+    </box>"#;
+    let mut ui = renderfi::Ui::with_threads(1);
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 120.0);
+    let (dl, fonts) = ui.prepare_frame(300.0, 120.0);
+    for scale in [1.0, 2.0] {
+        let (w, h) = ((300.0 * scale) as u32, (120.0 * scale) as u32);
+        let mut cpu = Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, scale, 0xFF00_0000);
+        let at = |x: f32, y: f32| cpu.pixel((x * scale) as u32, (y * scale) as u32) & 0xFF_FFFF;
+        // the middle of the gap is x = 150: red dashes with white between
+        let column: Vec<u32> = (0..50).map(|y| at(150.0, y as f32 + 0.5)).collect();
+        assert!(column.contains(&0xFF_0000) && column.contains(&0xFF_FFFF), "scale {scale}: {column:x?}");
+        // the double line: blue, white, blue across its 6 px
+        assert_eq!((at(148.5, 75.0), at(150.0, 75.0), at(151.5, 75.0)), (0x00_00FF, 0xFF_FFFF, 0x00_00FF), "scale {scale}");
+        if let Some(gpu) = gpu.as_mut() {
+            compare(gpu, &format!("column-rules-{scale}"), dl, fonts, w, h, scale, SHAPES);
+        }
+    }
+}

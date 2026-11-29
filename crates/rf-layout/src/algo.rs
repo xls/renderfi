@@ -26,7 +26,7 @@ mod multicol;
 pub use cache::{LayoutCache, LayoutCounters};
 
 use crate::{
-    AlignContent, AlignItems, AlignSelf, AvailableSpace, Dimension, Display, Edges, FlexDirection, FlexWrap, Fragment,
+    AlignContent, AlignItems, AlignSelf, AvailableSpace, Break, Dimension, Display, Edges, FlexDirection, FlexWrap, Fragment,
     JustifyContent, Layout, LayoutTree, Overflow, Position, Rect, Size, Style,
 };
 use AvailableSpace::{Definite, MaxContent, MinContent};

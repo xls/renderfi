@@ -200,6 +200,10 @@ fn style(r: &mut Rng) -> Style {
     // a block that is a formatting context of its own (`display: flow-root`)
     s.flow_root = s.display == Display::Block && r.one_in(4);
     s.column_span = r.one_in(8);
+    if r.one_in(5) {
+        s.break_before = *r.pick(&[Break::Auto, Break::Avoid, Break::Column]);
+        s.break_after = *r.pick(&[Break::Auto, Break::Avoid, Break::Column]);
+    }
     s.break_avoid = r.one_in(6);
     if r.one_in(6) {
         // size containment of one axis or both, layout containment, and both

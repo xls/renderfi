@@ -44,6 +44,12 @@ struct Piece<N> {
     left: f32,
     right: f32,
     span: bool,
+    /// A column starts before it (`break-before: column`, or
+    /// `break-after: column` on the piece before).
+    force: bool,
+    /// No break before it when the piece before can go with it
+    /// (`break-before: avoid`, or `break-after: avoid` on the piece before).
+    keep: bool,
     /// A leaf that may break between lines: the bottom of each line, from
     /// the top of its border box. Empty: it stays whole.
     lines: Vec<f32>,
@@ -95,8 +101,14 @@ impl<N> Piece<N> {
 fn fill<N>(run: &mut [Piece<N>], limit: f32) -> (usize, f32, f32) {
     let (mut column, mut y, mut tallest, mut next) = (0, 0.0f32, 0.0f32, f32::INFINITY);
     let mut before: Option<f32> = None; // the bottom margin of the piece above, in this column
-    for p in run {
+    for i in 0..run.len() {
+        let (done, rest) = run.split_at_mut(i);
+        let p = &mut rest[0];
         p.rest.clear();
+        // a forced break: a new column
+        if p.force && before.is_some() {
+            (column, before) = (column + 1, None);
+        }
         let mut top = match before {
             Some(b) => y + Collapse::of(b).join(Collapse::of(p.margin_top)).value(),
             None => 0.0,
@@ -129,6 +141,18 @@ fn fill<N>(run: &mut [Piece<N>], limit: f32) -> (usize, f32, f32) {
             let first = if p.lines.is_empty() { h } else { p.lines[(from + KEEP).min(p.lines.len()) - 1] - p.line_top(from) };
             next = next.min(top + if top + first > limit + EPS { first } else { h });
             (column, top, at_top) = (column + 1, 0.0, true);
+            // `break-before: avoid`: the whole piece before goes with it
+            if p.keep
+                && from == 0
+                && let Some(q) = done.last_mut()
+                && q.rest.is_empty()
+                && q.column + 1 == column
+                && q.y > 0.0
+            {
+                (q.column, q.y) = (column, 0.0);
+                top = q.height + Collapse::of(q.margin_bottom).join(Collapse::of(p.margin_top)).value();
+                at_top = false;
+            }
         }
         if from == 0 {
             (p.column, p.y) = (column, top);
@@ -235,7 +259,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let child = Inputs { baseline: inp.baseline && i == 0, ..Inputs::measure(known, cb, avail) };
             let out = self.compute(c, child);
             let lines = if span || cs.break_avoid || self.tree.child_count(c) != 0 { Vec::new() } else { self.lines(c, cs, cb.width, width, out.size.height) };
-            pieces.push(Piece { node: c, inp: child, height: out.size.height, margin_top: m.v.top, margin_bottom: m.v.bottom, left, right, span, lines, column: 0, y: 0.0, rest: Vec::new() });
+            let after = pieces.last().map_or(Break::Auto, |p: &Piece<T::NodeId>| self.tree.style(p.node).break_after);
+            let force = cs.break_before == Break::Column || after == Break::Column;
+            let keep = !force && (cs.break_before == Break::Avoid || after == Break::Avoid);
+            pieces.push(Piece { node: c, inp: child, height: out.size.height, margin_top: m.v.top, margin_bottom: m.v.bottom, left, right, span, force, keep, lines, column: 0, y: 0.0, rest: Vec::new() });
         }
 
         // --- Rows: a run of children in columns, or one spanning child ----------

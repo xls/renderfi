@@ -825,6 +825,36 @@ fn a_set_height_makes_more_columns_to_the_side() {
     assert_eq!(ui.frame.max_scroll(k[0]).0, 200.0, "the columns that do not fit can be scrolled to");
 }
 
+/// `break-before: column` and `break-after: column` start a new column;
+/// `break-before: avoid` keeps a child with the one before it. Dashed,
+/// dotted and double rules are drawn as such.
+#[test]
+fn column_breaks_and_rule_styles() {
+    const RED: u32 = 0xFFFF_0000;
+    let (mut ui, _, k) = page(
+        ".cols { display: block; columns: 3; column-gap: 20px; column-rule: 2px dashed red; width: 340px } .cols box { height: 30px }
+         .new { break-before: column } .end { break-after: column }
+         .fill { display: block; columns: 2; column-fill: auto; height: 60px; width: 200px; column-gap: 0; column-rule: 6px double blue } .fill box { height: 30px } .keep { break-before: avoid }",
+        "display: block",
+        &[("box", "class: cols"), ("box", "class: fill")],
+    );
+    let a: Vec<NodeId> = ["", "class: new", "", "class: end", "", ""].iter().map(|s| ui.add(Some(k[0]), "box", s).unwrap()).collect();
+    ui.update(400.0, 300.0);
+    let at = |ui: &Ui, n: NodeId| (rect(ui, n).0, rect(ui, n).1);
+    assert_eq!(a.iter().map(|&n| at(&ui, n)).collect::<Vec<_>>(), [(0.0, 0.0), (120.0, 0.0), (120.0, 30.0), (120.0, 60.0), (240.0, 0.0), (240.0, 30.0)]);
+    // dashes 6 long with gaps of about 4, down the 90 px of the row
+    let dashes = rects_of(&mut ui, RED);
+    assert!(dashes.len() >= 2 * 8 && dashes.iter().all(|d| d.2 == 2.0 && d.3 == 6.0), "{dashes:?}");
+    // column-fill: auto with 60 px: a, b | c; with `break-before: avoid` on c: a | b, c
+    let b: Vec<NodeId> = ["", "", "class: keep"].iter().map(|s| ui.add(Some(k[1]), "box", s).unwrap()).collect();
+    ui.update(400.0, 300.0);
+    let x0 = rect(&ui, k[1]).0;
+    assert_eq!(b.iter().map(|&n| at(&ui, n)).collect::<Vec<_>>(), [(x0, 0.0), (x0 + 100.0, 0.0), (x0 + 100.0, 30.0)].map(|(x, y)| (x, y + rect(&ui, k[1]).1)));
+    // a double rule: two lines of 2 px
+    let blue = rects_of(&mut ui, 0xFF00_00FF);
+    assert_eq!(blue.iter().map(|r| r.2).collect::<Vec<_>>(), [2.0, 2.0]);
+}
+
 #[test]
 fn column_rules_are_drawn_between_columns_with_content() {
     const RED: u32 = 0xFFFF_0000;
@@ -857,7 +887,7 @@ fn column_rules_are_drawn_between_columns_with_content() {
     assert_eq!(rect(&ui, span), (0.0, 10.0, 340.0, 10.0));
     assert_eq!(rects_of(&mut ui, RED), vec![(109.0, 0.0, 2.0, 10.0), (109.0, 20.0, 2.0, 10.0)]);
     let rule = ui.layout(k[0]).unwrap().style.column_rule.as_deref().copied();
-    assert_eq!(rule, Some(rf_core::style::ColumnRule { width: 2.0, color: RED }));
+    assert_eq!(rule, Some(rf_core::style::ColumnRule { width: 2.0, color: RED, line: rf_core::deco::Line::Solid }));
     assert_eq!(ui.layout(k[1]).unwrap().style.column_rule, None, "style none: no line");
 }
 

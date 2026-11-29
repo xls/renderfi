@@ -1,4 +1,3 @@
-`break-before` and `break-after` are not supported.
 # CSS
 
 renderfi follows current CSS and supports a documented subset. If you know CSS, write what you know and check this page for what is missing.
@@ -1047,6 +1046,7 @@ A block box (`display: block`) with `column-count` or `column-width` lays its ch
 | `column-fill` | `balance`, `auto` | `balance` |
 | `column-span` | `none`, `all` (on a child) | `none` |
 | `break-inside` | `auto`, `avoid` (also `avoid-column`, `avoid-page`; on a child) | `auto` |
+| `break-before`, `break-after` | `auto`, `column` (also `always`, `all`), `avoid` (also `avoid-column`, `avoid-page`); `page`, `left`, `right`, `recto`, `verso` do nothing (on a child) | `auto` |
 | `column-rule-width` | a length, `thin`, `medium`, `thick` | `medium` (3 px) |
 | `column-rule-style` | `none`, `solid` and the other border styles | `none` |
 | `column-rule-color` | a color | `currentColor` |
@@ -1055,7 +1055,9 @@ A block box (`display: block`) with `column-count` or `column-width` lays its ch
 With a `column-width`, the box has as many columns of at least that width as fit, and at most `column-count` of them. The columns share the width of the box evenly.
 The columns are balanced: they get the same height, as small as the content allows (the least height at which everything fits in the columns). The same content always gets the same columns, and a small change of the width gives a small change of the columns. With a set `height` (or `max-height`) no column is taller than the box, and the columns that do not fit go on to the right and overflow (`overflow: auto` scrolls to them). `column-fill: auto` with a set height fills each column to the bottom before the next one starts.
 A child with `column-span: all` takes the whole width; the columns end above it and start again below it.
-`column-rule` draws a line in the middle of each gap between two columns that have content. It takes no space. Every style but `none` and `hidden` is a solid line.
+`column-rule` draws a line in the middle of each gap between two columns that have content. It takes no space. `solid`, `dashed`, `dotted` and `double` are drawn as such; `groove`, `ridge`, `inset` and `outset` are solid lines.
+
+`break-before: column` on a child starts a new column before it, `break-after: column` after it. `break-before: avoid` (or `break-after: avoid` on the child before) keeps a child in the column of the child before it: when it moves to the next column, the child before goes with it (when that child is whole and not at the top of its column).
 
 **Text flows from column to column.** A column break comes between two children of the box, or between two lines of a `text` node that is a child of the box: one long paragraph fills the first column and goes on at the top of the next. A break keeps at least two lines on each side (the web's default `orphans: 2` and `widows: 2`), so a paragraph of three lines stays whole; a paragraph at the top of a column that is still too tall breaks anyway.
 `break-inside: avoid` on a child keeps it whole: it moves to the next column when it does not fit.
@@ -2051,7 +2053,7 @@ Each row says what you write, what happens, and what to use.
 | `float`, `clear` | unknown property | flex or grid or an inline box in a `text` node for a picture in text |
 | `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid` or the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid or the data-grid widget for big tables |
 | `subgrid`, `span name`, `masonry` | warning (the track list is not used) / `span 1` | give the tracks again or `span` with a number |
-| `break-before`, `break-after` or a box with children that flows across columns | unknown property or only `text` nodes break across columns | one node per paragraph (see [columns](#columns)) |
+| a box with children that flows across columns | only `text` nodes break across columns; the box stays whole | one node per paragraph (see [columns](#columns)) |
 | `writing-mode` | unknown property | `direction` or the logical properties (`margin-inline`, `padding-inline`, `inset-inline`) follow it |
 | `position: fixed` under a `filter` | placed against the window (a `transform`, `contain: layout` and `contain: paint` do hold it) | see [position and stacking](#position-and-stacking) |
 | `z-index` on a positioned node with `auto` | stays in tree order | `z-index: 0` lifts it |
