@@ -106,6 +106,7 @@ pub const DEMOS: &[Demo] = &[
     still("text/languages", "Languages", "text-key translations that switch while the app runs, and right to left"),
     live("modern/has", "The :has() selector", "parents that follow their children"),
     live("modern/pseudo", "::before and ::after", "text and marks from CSS"),
+    still("modern/counters", "Counters", "numbers from counter-reset and counter-increment, nested with counters()"),
     live("modern/container", "Container queries", "cards that follow their container"),
     live("modern/clamp", "clamp(), min(), max()", "fluid sizes"),
     live("modern/aspect", "aspect-ratio", "boxes that keep their shape"),
