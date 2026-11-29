@@ -727,7 +727,7 @@ fn light_material(n: Vec3, base: Vec3, metallic: f32, roughness: f32, ambient: V
     let key = brdf(n, [-light[0], -light[1], -light[2]], nv, diffuse, f0, a2);
     let fill = brdf(n, [FILL_X, FILL_Y, FILL_Z], nv, diffuse, f0, a2);
     // the light from all around: how much of it the specular lobe reflects
-    let r = [-1.0 * roughness + 1.0, -0.0275 * roughness + 0.0425, -0.572 * roughness + 1.04, 0.022 * roughness - 0.04];
+    let r = [1.0 - roughness, -0.0275 * roughness + 0.0425, -0.572 * roughness + 1.04, 0.022 * roughness - 0.04];
     let a004 = (r[0] * r[0]).min((-9.28 * nv).exp2()) * r[0] + r[1];
     let ab = [-1.04 * a004 + r[2], 1.04 * a004 + r[3]];
     // the reflected direction r = reflect(-v, n) points up as far as
