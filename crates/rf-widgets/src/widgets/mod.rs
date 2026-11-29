@@ -317,6 +317,15 @@ impl Widgets {
         ui.with_hook(|attached: &mut Attached, ui| f(&mut attached.0, ui))
     }
 
+    /// True when a `Widgets` runs for `ui`: one that lives in it
+    /// ([`Widgets::attach`]) or one that the app keeps ([`Widgets::new`]).
+    /// Without one, the parts that the widgets make at run time are
+    /// missing: popups of selects and menus, tooltips, the code editor's
+    /// completion list, signature help, hover and find bar.
+    pub fn running(ui: &Ui) -> bool {
+        ui.has_hook::<Watch>()
+    }
+
     /// Take the widgets out of the UI again ([`Widgets::attach`]).
     pub fn detach(ui: &mut Ui) -> Option<Widgets> {
         let hook: Box<dyn std::any::Any> = ui.take_hook::<Attached>()?;

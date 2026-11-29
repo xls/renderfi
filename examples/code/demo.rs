@@ -164,7 +164,11 @@ impl AssetSource for FileUrls {
 
 /// The markup, the theme and an empty demo.
 fn build(ui: &mut Ui, prefix: &str) -> Demo {
-    rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled()).expect("widget types");
+    // the widgets live in the UI: they make the editor's popups (the
+    // completion list, its doc, signature help, hover) and its edit menu
+    if !rf_widgets::Widgets::running(ui) {
+        rf_widgets::Widgets::install(ui, &rf_widgets::WidgetsInfo::default()).expect("widgets").attach(ui);
+    }
     let markup = match ui.read_asset("code.rfml") {
         Some(bytes) => String::from_utf8(bytes).expect("code.rfml is UTF-8"),
         None => include_str!("code.rfml").to_string(),
@@ -369,7 +373,7 @@ impl Demo {
         ui.set(x, "text", "x").unwrap();
         let editor = ui.add(Some(editors), "code-editor", "").unwrap();
         let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
-        // (this app has its own find bar and no `Widgets`: the built-in bar is off)
+        // (this app has its own find bar: the built-in bar is off)
         for (prop, v) in [("on-change", "ed.change"), ("on-cursor", "ed.cursor"), ("on-save", "ed.save"), ("on-clipboard", "ed.clip"), ("on-find", "ed.find"), ("on-request", "ed.ask"), ("on-gutter", "ed.gutter"), ("find-bar", "none")] {
             ui.set(editor, prop, v).unwrap();
         }

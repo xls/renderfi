@@ -13,7 +13,7 @@ It is a [native widget](native-widgets.md) in `rf-widgets` (`rf_widgets::code`).
 </box>
 ```
 
-`Widgets::install` adds the type. Size the editor with CSS. Its font is `mono` unless CSS says otherwise.
+`Widgets::install` adds the type. The editor needs a running `Widgets` in the UI: call `Widgets::install` and then `attach` (or give the input to `Widgets::input`). The `Widgets` makes the popups (the completion list, its doc window, signature help, hover), the find bar and the edit menu. `rf_widgets::install` alone adds only the type. Then the editor works, but no popup shows, and `set_completions`, `set_signature` and `set_hover` put a warning in `Ui::take_warnings` (rf-app prints it). Size the editor with CSS. Its font is `mono` unless CSS says otherwise.
 
 | attribute | default | meaning |
 |---|---|---|
