@@ -6,6 +6,6 @@
     <button class="head" on-click="toggle"><svg class="arrow"/><text>Do transitions cost code?</text></button>
     <box class="body"><text>No. The core runs every transition and animation. No script runs per frame, and an idle UI does no work at all.</text></box>
     <button class="head" on-click="toggle"><svg class="arrow"/><text>Why does the padding not jump?</text></button>
-    <box class="body"><text>The end height is measured with the end values of all transitions that start together, so the padding and the height arrive at the same time.</text></box>
+    <box class="body"><text>The end height is measured with the end values of the body's own transitions, so the padding and the height arrive at the same time.</text></box>
   </box>
 </box>

@@ -303,13 +303,13 @@ fn checker(width: u32, height: u32, a: u32, b: u32, fade: bool) -> Arc<Texture3d
     Arc::new(Texture3d::new(width, height, (0..height).flat_map(|y| (0..width).map(move |x| texel(x, y))).collect()))
 }
 
+/// The backend draws a scene with `samples: 1` with one sample (Vulkan).
+/// Direct3D 12 and Metal draw every scene with four.
+const EXACT_SCENES: bool = matches!(NAME.as_bytes(), b"Vulkan");
+
 #[test]
 fn textures_match_the_cpu() {
     let Some(mut gpu) = renderer() else { return };
-    if crate::backend::NAME != "Vulkan" {
-        eprintln!("SKIPPED: {NAME} draws meshes without their textures for now");
-        return;
-    }
     let cube = Arc::new(Mesh::cube(1.0));
     let ball = Arc::new(Mesh::sphere(1.0, 24));
     // a square on the ground; the texture is on it three times each way,
@@ -323,6 +323,9 @@ fn textures_match_the_cpu() {
     });
     let (wood, tiles, glass) = (checker(4, 4, 0xC09060, 0x805030, false), checker(8, 4, 0xE0E0E0, 0x4060A0, false), checker(4, 4, 0xFFFFFF, 0x80C0FF, true));
     for (name, ortho, samples) in [("style-textures", false, 4), ("style-textures-ortho", true, 4), ("style-textures-exact", false, 1)] {
+        if samples == 1 && !EXACT_SCENES {
+            continue;
+        }
         let mut scene = camera(ortho);
         scene.samples = samples;
         scene.ambient = 0x0030_3030;
@@ -386,10 +389,6 @@ fn bumps(size: u32, cells: u32) -> Arc<Texture3d> {
 #[test]
 fn materials_match_the_cpu() {
     let Some(mut gpu) = renderer() else { return };
-    if crate::backend::NAME != "Vulkan" {
-        eprintln!("SKIPPED: {NAME} draws materials in their plain color for now");
-        return;
-    }
     let cube = Arc::new(Mesh::cube(0.8));
     let ball = Arc::new(Mesh::sphere(0.9, 32));
     let ground = Arc::new(Mesh {
@@ -420,6 +419,9 @@ fn materials_match_the_cpu() {
     let glass = Arc::new(Material3d { base_color: [0.6, 0.8, 1.0, 0.5], roughness: 0.2, alpha: AlphaMode3d::Blend, ..Material3d::default() });
     let floor = Arc::new(Material3d { base_map: Some(tiles_clamped.clone()), roughness: 0.9, ..Material3d::default() });
     for (name, ortho, samples) in [("style-materials", false, 4), ("style-materials-ortho", true, 4), ("style-materials-exact", false, 1)] {
+        if samples == 1 && !EXACT_SCENES {
+            continue;
+        }
         let mut scene = camera(ortho);
         scene.samples = samples;
         scene.ambient = 0x0040_4850;

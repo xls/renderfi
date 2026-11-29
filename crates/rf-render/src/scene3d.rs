@@ -211,10 +211,10 @@ pub enum AlphaMode3d {
 /// `linear_to_srgb` are the exact sRGB curves. This is a preview, not a full
 /// physically based renderer: there is no environment light and no shadow.
 ///
-/// The CPU (`Soft3d`) and Vulkan draw it with the same maths. Direct3D 12
-/// and Metal do not draw materials yet: they draw the mesh with
-/// `Shade::Studio` in the base color factor ([`Material3d::plain_color`]),
-/// without the maps.
+/// The CPU (`Soft3d`), Vulkan, Direct3D 12 and Metal draw it with the same
+/// maths. A renderer that cannot make a material's textures (too large,
+/// out of memory) prints a warning and draws the mesh in the base color
+/// factor ([`Material3d::plain_color`]). WebGPU draws no 3D scenes yet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Material3d {
     /// Linear r g b and alpha.
@@ -268,7 +268,7 @@ impl Default for Material3d {
 
 impl Material3d {
     /// The base color factor as straight alpha 0xAARRGGBB with sRGB
-    /// channels. Renderers that do not draw materials draw this color.
+    /// channels. A renderer that cannot draw the material draws this color.
     pub fn plain_color(&self) -> u32 {
         let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
         let [r, g, b, a] = self.base_color;
@@ -313,8 +313,7 @@ pub struct Draw3d {
     /// and finds it again by pointer. Triangles only (not lines, points or
     /// inflated outlines), and the mesh needs `uvs`.
     ///
-    /// The CPU and Vulkan draw it. Direct3D 12 and Metal do not yet: they
-    /// draw the mesh without the texture.
+    /// The CPU, Vulkan, Direct3D 12 and Metal draw it.
     pub texture: Option<Arc<Texture3d>>,
     /// A material lit per pixel ([`Material3d`]). For triangles that are
     /// not inflated it takes the place of `color`, `texture`,

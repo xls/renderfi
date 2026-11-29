@@ -1267,8 +1267,12 @@ without old quirks such as floats or table layout.
   `width`/`height` transitions to and from `auto` (as with CSS
   `interpolate-size: allow-keywords`, always on): `auto` at the start is
   the last laid-out size, `auto` at the end is measured with one extra
-  layout when the transition starts, and the value goes back to `auto` when
-  it ends. The modeler's property sections slide open and shut this way.
+  layout when the transition starts (and again in a frame in which
+  something inside the node got a new layout, so the slide follows its
+  content), and the value goes back to `auto` when it ends. A transition
+  that turns back is shorter, by the reversing shortening factor of CSS
+  Transitions. The modeler's property sections slide open and shut this
+  way.
 - **Also now:** `transition` (§2.4.2); `@keyframes` + `animation` (count,
   `infinite`, `alternate`, `forwards`, delay, easing; run by the core, never
   by scripts); `display: block` and `display: grid`; `box-shadow`;
@@ -2433,12 +2437,12 @@ so the UI does not care where the pixels come from.
   fm3d texture. Vulkan has a second fragment shader (`mesh3d.frag` with
   `TEXTURED`), pipeline and layout with one set for the texture, all made
   when a scene first has a texture: a draw without a texture uses the
-  pipeline it always used and binds nothing. **Direct3D 12 and Metal do
-  not draw textures yet**: they draw the mesh in its plain color. Their
-  shaders have the textured variant (the HLSL one is tested through
-  Vulkan), but the code that uploads and binds a texture is not written,
-  because nobody could run it. Vulkan has one sampler for each way to
-  read a texture (18), made when first needed.
+  pipeline it always used and binds nothing. Direct3D 12 and Metal use
+  the textured variant of their hand-written pixel shader (`mesh3d.ps.hlsl`
+  with `TEXTURED`, `mesh3d_fragment_textured`). Every backend has one
+  sampler for each way to read a texture (18, `rf_render::gpu::sampler_kind`).
+  The texture cache belongs to the renderer, not to a target, so the four
+  views of the modeler upload a picture once.
 - **Materials lit per pixel.** `Draw3d::material` is an `Arc<Material3d>`,
   a glTF metallic-roughness material: factors, five maps (base color,
   metallic-roughness, normal, occlusion, emissive) on the mesh's one set of
@@ -2467,9 +2471,27 @@ so the UI does not care where the pixels come from.
   map the material does not have. The maps are ordinary textures of the
   texture cache, so a texture used as a base color texture and as a map
   is uploaded once. The sync test checks that the GLSL and the Rust pixel
-  shader have the same functions and constants. **Direct3D 12 and Metal
-  do not draw materials yet**: they draw the mesh with `Shade::Studio` in
-  the base color factor (`Material3d::plain_color`).
+  shader have the same functions and constants. The pixel shader is
+  written once, in GLSL: rf-shadergen makes the HLSL (Direct3D 12), the
+  MSL (Metal) and the WGSL from it. For this it knows uniform blocks,
+  `texture()` with a sampler per texture, `dFdx`, `dFdy` and
+  `gl_FrontFacing`. The vertex stages stay hand-written; they have a
+  `MATERIAL` variant (`mesh3d.vs.hlsl` with `MATERIAL`,
+  `mesh3d_vertex_material` in `mesh3d.metal`) whose outputs have the
+  names and the order of the pixel shader's inputs (Direct3D links them
+  by order and semantic, Metal by name). Direct3D 12: one root signature
+  for all 3D draws (b0 the push constants, b1 the material as a root
+  constant buffer, t0 to t4 and s0 to s4 one table each, so a material
+  needs no contiguous range of descriptors), a heap of texture views and
+  a heap of the 18 samplers that belong to the 3D pipeline. Metal: the
+  material goes with `setFragmentBytes`, the texels with `replaceRegion`
+  when the texture is made. When a texture or a material cannot be made
+  (too large, out of memory, no room for a view) the backend prints one
+  warning and draws the mesh in its plain color
+  (`Material3d::plain_color`). `scripts/check_hlsl_on_vulkan.sh --run`
+  draws the material test pictures with the HLSL shaders on Vulkan; the
+  MSL and the real Direct3D 12 code are only type-checked here.
+  WebGPU has no 3D pipeline yet: the WGSL file waits for it.
 - **The end of a target.** `Ui::destroy_target` queues a job like a
   drawing does; `run_target_job` frees the backend's texture. The app
   calls nothing else.

@@ -396,7 +396,7 @@ pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, 
 |---|---|
 | Wireframe | the edges as lines. With "hidden line": first the faces in the background color, so they hide the edges behind them |
 | Solid | the faces in one neutral color with `Shade::Studio` (or `Shade::Matcap`), then the back faces in a tint, so the inside of an open mesh shows |
-| Material | the object's glTF material as an `rf_render::scene3d::Material3d` (`draw_material`): lit per pixel in linear light with the base color, metallic-roughness, normal, occlusion and emissive maps, their samplers, alpha mask or blend and double-sided. See-through objects are drawn after the others. The scene's light is fixed in the world. The CPU and Vulkan draw the maps; Direct3D 12 and Metal draw the base color factor only |
+| Material | the object's glTF material as an `rf_render::scene3d::Material3d` (`draw_material`): lit per pixel in linear light with the base color, metallic-roughness, normal, occlusion and emissive maps, their samplers, alpha mask or blend and double-sided. See-through objects are drawn after the others. The scene's light is fixed in the world. The CPU, Vulkan, Direct3D 12 and Metal draw the maps |
 | X-ray | the faces see-through (both sides, no depth write), then all edges with the depth test off |
 | a selected or hovered object (Solid, Material) | first the outline: the outline mesh with `Cull::Front`, `inflate` of 2 pixels and one flat color |
 | edit mode | the selected faces, the edges, the face normals and one dot per vertex, over the object |

@@ -302,14 +302,15 @@ impl Parser {
             self.expect(";")?;
             ItemKind::Texture { set: need("set")?, binding: need("binding")?, name }
         } else if q("uniform") {
-            if !has("push_constant") {
-                return self.err("only push constants are supported as uniform blocks");
-            }
             let block = self.ident()?;
             let fields = self.fields()?;
             let name = self.ident()?;
             self.expect(";")?;
-            ItemKind::Push { block, name, fields }
+            if has("push_constant") {
+                ItemKind::Push { block, name, fields }
+            } else {
+                ItemKind::Uniform { set: need("set")?, binding: need("binding")?, block, name, fields }
+            }
         } else if q("buffer") {
             if !q("readonly") || !has("std430") {
                 return self.err("only readonly std430 buffers are supported");

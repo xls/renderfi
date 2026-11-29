@@ -43,7 +43,10 @@ $shaders = @(
     @("ui.effects.ps",    "ui.ps.hlsl",     "ps_5_0", @("EFFECTS")),
     @("ui.lcd.ps",        "ui.ps.hlsl",     "ps_5_0", @("LCD")),
     @("mesh3d.vs",        "mesh3d.vs.hlsl", "vs_5_0", @()),
-    @("mesh3d.ps",        "mesh3d.ps.hlsl", "ps_5_0", @())
+    @("mesh3d.ps",        "mesh3d.ps.hlsl", "ps_5_0", @()),
+    @("mesh3d.textured.ps", "mesh3d.ps.hlsl", "ps_5_0", @("TEXTURED")),
+    @("mesh3d.material.vs", "mesh3d.vs.hlsl", "vs_5_0", @("MATERIAL")),
+    @("mesh3d.material.ps", "mesh3d.material.ps.hlsl", "ps_5_0", @())
 )
 
 foreach ($shader in $shaders) {
