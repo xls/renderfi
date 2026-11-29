@@ -49,6 +49,7 @@ struct Compiler {
     threads: Mutex<Vec<std::thread::ThreadId>>,
 }
 
+// region: compiler
 impl ScriptCompiler for Compiler {
     fn version(&self) -> String {
         "steps 1".into()
@@ -73,6 +74,7 @@ impl ScriptCompiler for Compiler {
         Some(Box::new(Program(parse(std::str::from_utf8(bytes).ok()?).ok()?)))
     }
 }
+// endregion
 
 #[derive(Default)]
 struct Host {
@@ -102,6 +104,7 @@ impl ScriptHost for Host {
         }
         true
     }
+    // region: start
     fn compiler(&self) -> Option<Arc<dyn ScriptCompiler>> {
         Some(self.compiler.clone())
     }
@@ -111,6 +114,7 @@ impl ScriptHost for Host {
         self.started.lock().unwrap().push(s.index);
         Ok(())
     }
+    // endregion
 
     // editor help: the functions of the text, `self.` gives the props
     fn extensions(&self) -> Vec<String> {

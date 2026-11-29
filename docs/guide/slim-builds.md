@@ -159,7 +159,7 @@ widgets use the same ones.
 The C library has the same names: `cpu-renderer`, `widgets`,
 `code-editor`, `lsp`, `tools`, `accessibility`, `sandbox`, `components`,
 and renderfi's features, and `store` (the local database rf-store, the
-`rfCreateStore` functions; see [data-store.md](data-store.md)). Without `cpu-renderer`, `rfRenderToImage` returns
+`rfCreateStore` functions; see [data-store.md](data-store.md)). `code-editor` also has the glue between an editor and the editor help of script hosts (`rfCodeEditorAttachScript`, rf-complete), and `tools` has the checklist of native widgets (`rfCheckNativeWidgets`, rf-contract). Without `cpu-renderer`, `rfRenderToImage` returns
 `RF_ERROR_FEATURE_NOT_PRESENT`, so does `rfCreateApp` with
 `RF_RENDERER_PREFERENCE_CPU`, and `rfSetTargetScene` when no GPU draws the
 window. A slim `librenderfi_c`:

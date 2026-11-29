@@ -498,8 +498,13 @@ fn an_editor_with_script_code_asks_the_script_host() {
     t.ui.register_script_host(&["text/x-members"], std::sync::Arc::new(Members)).unwrap();
     // a section to show: its host answers for the editor
     t.ui.load_markup(r#"<box><script type="text/x-members">ui.get</script></box>"#).unwrap();
+    // region: attach-script
+    // the editor shows the code of a script section (or a script file of a
+    // host: ScriptTarget::File); the host of the code answers its requests,
+    // as `assist.handle` gets them
     let id = t.ui.scripts()[0].id;
     t.app.assist.attach_script(&mut t.ui, css, renderfi::ScriptTarget::Section(id));
+    // endregion
     assert_eq!(t.ui.get(css, "completion-triggers").ok().as_ref().and_then(renderfi::Value::as_str), Some(".:"));
     start(&mut t, css, "void f() { ui");
     t.type_text(".");
