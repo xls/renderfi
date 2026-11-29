@@ -7221,10 +7221,12 @@ impl FrameState {
             // (the glyph lists of the last list, for the text of this one, in
             // the order they were made: the same text takes the same list)
             let spare = self.spare_glyphs.get_mut();
-            for c in dl.cmds.drain(..).rev() {
-                if let rf_render::Cmd::Glyphs { mut glyphs, .. } = c
-                    && spare.len() < SPARE_GLYPHS
-                {
+            for c in dl.cmds.iter_mut().rev() {
+                if spare.len() >= SPARE_GLYPHS {
+                    break;
+                }
+                if let rf_render::Cmd::Glyphs { glyphs, .. } = c {
+                    let mut glyphs = std::mem::take(glyphs);
                     glyphs.clear();
                     spare.push(glyphs);
                 }
