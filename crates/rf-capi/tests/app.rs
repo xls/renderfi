@@ -69,6 +69,8 @@ fn window_info(ctx: RfContext, title: &str) -> RfWindowCreateInfo {
         parent: std::ptr::null_mut(),
         anchor: RfRect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
         grab: 0,
+        stateKey: std::ptr::null(),
+        stateKeyLength: 0,
     }
 }
 
@@ -408,4 +410,123 @@ fn installed_tools_work_in_the_c_run_loop() {
         rfDestroyContext(ctx);
         rfDestroyApp(app);
     }
+}
+
+unsafe fn lifecycle_events(app: RfApp) -> Vec<(RfLifecycle, bool)> {
+    let mut out = Vec::new();
+    let mut e: RfAppEvent = unsafe { std::mem::zeroed() };
+    while unsafe { rfNextAppEvent(app, &mut e) } == RF_SUCCESS {
+        if e.r#type == RF_APP_EVENT_LIFECYCLE {
+            out.push((e.lifecycle, e.window.is_null()));
+        }
+    }
+    out
+}
+
+#[test]
+fn lifecycle_events_reach_the_app_and_hidden_windows_stop_drawing() {
+    unsafe {
+        let app = app();
+        let ctx = context(MARKUP);
+        let mut win: RfWindow = std::ptr::null_mut();
+        assert_eq!(rfCreateWindow(app, &window_info(ctx, "Life"), &mut win), RF_SUCCESS);
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        assert_eq!(rfRenderWindow(win), RF_SUCCESS);
+        // minimized: the window is told, draws nothing, and says it is not shown
+        test_inject(app, win, pf::Event::Lifecycle { window: pf::WindowId(0), change: pf::Lifecycle::Hidden });
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        assert_eq!(lifecycle_events(app), [(RF_LIFECYCLE_HIDDEN, false)]);
+        let mut state: RfWindowState = std::mem::zeroed();
+        assert_eq!(rfGetWindowState(win, &mut state), RF_SUCCESS);
+        assert_eq!(state.shown, 0);
+        let (t, n) = s("2");
+        let v = RfValue { r#type: RF_VALUE_TYPE_STRING, unit: RF_LENGTH_UNIT_PX, integer: 0, number: [0.0; 4], string: t, stringLength: n };
+        let (prop, pn) = s("text");
+        assert_eq!(rfSetProperty(ctx, by_id(ctx, "count"), rfIntern(ctx, prop, pn), &v), RF_SUCCESS);
+        assert_eq!(rfRenderWindow(win), RF_EMPTY, "a hidden window drew");
+        // the app as a whole: no window named
+        test_inject(app, win, pf::Event::Lifecycle { window: pf::WindowId(0), change: pf::Lifecycle::Offline });
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        assert_eq!(lifecycle_events(app), [(RF_LIFECYCLE_OFFLINE, true)]);
+        // shown again: one catch-up frame
+        test_inject(app, win, pf::Event::Lifecycle { window: pf::WindowId(0), change: pf::Lifecycle::Shown });
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        assert_eq!(rfRenderWindow(win), RF_SUCCESS);
+        // a quit with unsaved work is refused, and the app hears of it
+        assert_eq!(rfSetPreventQuit(app, 1), RF_SUCCESS);
+        assert!(!test_system_quit(app));
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        assert_eq!(lifecycle_events(app), [(RF_LIFECYCLE_SHOWN, false), (RF_LIFECYCLE_QUIT_REQUESTED, true)]);
+        assert_eq!(rfSetPreventQuit(app, 0), RF_SUCCESS);
+        rfDestroyWindow(win);
+        rfDestroyContext(ctx);
+        rfDestroyApp(app);
+    }
+}
+
+#[test]
+fn windows_with_a_state_key_come_back_where_they_were() {
+    let dir = std::env::temp_dir().join(format!("rf-capi-saved-{}", std::process::id()));
+    let path = dir.join("saved-state.txt").to_string_lossy().into_owned();
+    let open_state = |app: RfApp| {
+        let (p, n) = s(&path);
+        let info = RfSavedStateInfo { sType: RF_STRUCTURE_TYPE_SAVED_STATE_INFO, pNext: std::ptr::null(), folder: std::ptr::null(), folderLength: 0, path: p, pathLength: n, autosaveMs: 0 };
+        assert_eq!(unsafe { rfOpenSavedState(app, &info) }, RF_SUCCESS);
+    };
+    let screens = vec![
+        pf::Monitor { name: "left".into(), x: 0, y: 0, width: 1920, height: 1080, logical_size: (1920, 1080), scale: 1.0, primary: true },
+        pf::Monitor { name: "right".into(), x: 1920, y: 0, width: 1920, height: 1080, logical_size: (1920, 1080), scale: 1.0, primary: false },
+    ];
+    unsafe {
+        let app = app();
+        test_inject_monitors(app, screens.clone());
+        // no saved state yet: values cannot be kept
+        let (k, kn) = s("dock.main");
+        let (v, vn) = s("row([a] [b])");
+        assert_eq!(rfSetSavedValue(app, k, kn, v, vn), RF_ERROR_INVALID_ARGUMENT);
+        open_state(app);
+        let ctx = context(MARKUP);
+        let (key, keyn) = s("main");
+        let info = RfWindowCreateInfo { stateKey: key, stateKeyLength: keyn, ..window_info(ctx, "Kept") };
+        let mut win: RfWindow = std::ptr::null_mut();
+        assert_eq!(rfCreateWindow(app, &info, &mut win), RF_SUCCESS);
+        assert_eq!(rfSetWindowSize(win, 500, 400), RF_SUCCESS);
+        assert_eq!(rfSetWindowPosition(win, 2100, 50), RF_SUCCESS);
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        assert_eq!(rfSetWindowMaximized(win, 1), RF_SUCCESS);
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        assert_eq!(rfSetSavedValue(app, k, kn, v, vn), RF_SUCCESS);
+        assert_eq!(rfSaveState(app), RF_SUCCESS);
+        let (mut p, mut n) = (std::ptr::null(), 0);
+        assert_eq!(rfGetSavedValue(app, key, keyn, &mut p, &mut n), RF_EMPTY, "window places are under window.<key>");
+        let (wk, wkn) = s("window.main");
+        assert_eq!(rfGetSavedValue(app, wk, wkn, &mut p, &mut n), RF_SUCCESS);
+        let text = String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, n)).into_owned();
+        assert_eq!(text, "500x400 at 2100,50 maximized on right");
+        rfDestroyWindow(win);
+        rfDestroyContext(ctx);
+        rfDestroyApp(app);
+    }
+    unsafe {
+        // the next start, with the right screen unplugged
+        let app = app();
+        test_inject_monitors(app, screens[..1].to_vec());
+        open_state(app);
+        let ctx = context(MARKUP);
+        let (key, keyn) = s("main");
+        let info = RfWindowCreateInfo { stateKey: key, stateKeyLength: keyn, ..window_info(ctx, "Kept") };
+        let mut win: RfWindow = std::ptr::null_mut();
+        assert_eq!(rfCreateWindow(app, &info, &mut win), RF_SUCCESS);
+        let mut state: RfWindowState = std::mem::zeroed();
+        assert_eq!(rfGetWindowState(win, &mut state), RF_SUCCESS);
+        assert_eq!((state.x, state.y, state.maximized), ((1920 - 500) / 2, (1080 - 400) / 2, 1));
+        let (k, kn) = s("dock.main");
+        let (mut p, mut n) = (std::ptr::null(), 0);
+        assert_eq!(rfGetSavedValue(app, k, kn, &mut p, &mut n), RF_SUCCESS);
+        assert_eq!(std::slice::from_raw_parts(p as *const u8, n), b"row([a] [b])");
+        rfDestroyWindow(win);
+        rfDestroyContext(ctx);
+        rfDestroyApp(app);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

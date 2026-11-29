@@ -33,6 +33,7 @@ The list in code is `outputs()` in `crates/rf-gen/src/main.rs`.
    - `Model::fields(s)` does the same for struct fields.
 2. **Write `emit_<language>.rs`** in `crates/rf-gen/src` with a `generate(spec)` that returns the files. Walk `Model::args(f)` and decide for each shape what the language makes of it.
 3. **Use the marks for what they say.** See [marks.md](marks.md).
+   - **Sort the functions into objects by their group**, not by their first parameter. `Model::members(path)` gives the methods of a group with their names and how each passes its receiver (`Recv`: the handle, the context and a node, node 0 for an `also=` function, none). `Model::children(path)` gives the parts. The group `ui` is the context class, `node` a class of a node handle and its context, a part (`ui.styles`, `node.tree`) a view that holds only the handles, a group without a handle a namespace. See [Objects](../../../docs/guide/c-and-bindings.md#objects).
 4. **Keep a skip list with reasons**, and a coverage test like `every_function_is_bound_or_skipped` in `crates/rf-gen/src/emit_angelscript.rs`: a spec function that is neither bound, nor left out by a rule on its marks, nor on the skip list fails the test.
 5. **Add the files to `outputs()`** in `crates/rf-gen/src/main.rs`, so `--check` covers them.
 6. **Add the language to `crates/rf-gen/src/snapshots.rs`**: it shows what each emitter writes for a small spec that uses every mark.
@@ -63,7 +64,8 @@ scripts/check_guide.sh             # builds and runs the C, C++ and Python guide
 | the binding rules | the parser, `crates/rf-gen/src/spec.rs` | the spec language has no way to write unions, varargs, bitfields or structs by value; a line that does not fit is an error with its line number |
 | the feature tags | `crates/rf-gen/src/main.rs` | a `feature=` name that is no Cargo feature of rf-capi or has no bit in `RfFeatureFlags` |
 | the outputs are current | the test `outputs_are_current` in `crates/rf-gen/src/main.rs` | a generated file that was edited by hand or not written new |
-| coverage | `every_function_is_bound_or_skipped` | a new function that a binding silently does not have |
+| coverage | `every_function_is_bound_or_skipped` (AngelScript), `every_function_of_an_object_is_a_method_or_raw` (Python) | a new function that a binding silently does not have |
+| the groups | `crates/rf-gen/src/marks.rs` (`check_groups`, `require_groups`), the test `every_function_has_a_group_and_the_guide_lists_them` | a function without a group, a group that is too large, two methods of one name, a group that the guide does not list |
 | the ABI | `spec/renderfi.abi`, `crates/rf-capi/tests/abi_check.c` | a layout that differs between C and Rust |
 
 Nothing is released yet. The API and the ABI change freely: no version bumps, no ABI notes and no compatibility shims before 1.0.
@@ -73,4 +75,5 @@ Nothing is released yet. The API and the ABI change freely: no version bumps, no
 - Change the spec, run rf-gen, commit the spec and the outputs together.
 - When an emitter must guess (from a name or a doc text), stop: add a mark to the spec and a check to `crates/rf-gen/src/marks.rs` instead.
 - An emitter has no table per function. A new function in the spec reaches every language after `cargo run -p rf-gen`.
+- Every function of the spec has `group=<path>`; a new group has a `group` line with its doc and words. Keep a group at about 10 to 25 methods (rf-gen refuses more than 30), and give a method `as=<name>` when the rule gives a poor name or a keyword of a language. Add a new group to the table in [c-and-bindings.md](../../../docs/guide/c-and-bindings.md#objects): a test checks that it is there.
 - No dependencies from crates.io, in rf-gen and in the library.

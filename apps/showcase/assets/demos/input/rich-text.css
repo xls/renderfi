@@ -10,6 +10,8 @@
 .i-rich .tb .u { text-decoration: underline }
 .i-rich .tb .s { text-decoration: line-through }
 .i-rich .tb .c { font-family: mono }
+.i-rich .pick { align-items: center; gap: 4; font-size: 12; color: var(--muted) }
+.i-rich .size { width: 80 }
 .i-rich .sep { width: 1; height: 20; background-color: var(--line); margin: 0 4 }
 .i-rich .doc { display: block; min-height: 240; max-width: 720; padding: 14 18; border-width: 1; border-color: var(--line); border-radius: 8;
   background-color: var(--field); line-height: 1.5; position: relative }

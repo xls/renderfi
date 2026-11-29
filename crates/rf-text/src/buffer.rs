@@ -28,6 +28,15 @@ pub struct Attrs {
     pub color: Option<u32>,
     /// The target of a link.
     pub link: Option<Arc<str>>,
+    /// The color behind the text (a highlight, rich text editing), straight
+    /// alpha 0xAARRGGBB. None: no background.
+    pub background: Option<u32>,
+    /// The font size in hundredths of a CSS pixel (1800 is 18px; rich text
+    /// editing). None: the size of the block.
+    pub font_size: Option<u32>,
+    /// The CSS `font-family` list, such as `Georgia, serif` (rich text
+    /// editing). None: the font of the block.
+    pub font_family: Option<Arc<str>>,
 }
 
 impl Attrs {
@@ -63,7 +72,7 @@ impl RichText {
 
     /// Each run as (byte range, style); plain text is one plain run.
     pub fn spans(&self) -> impl Iterator<Item = (Range<usize>, &Attrs)> {
-        static PLAIN: Attrs = Attrs { bold: false, italic: false, underline: false, strike: false, code: false, color: None, link: None };
+        static PLAIN: Attrs = Attrs { bold: false, italic: false, underline: false, strike: false, code: false, color: None, link: None, background: None, font_size: None, font_family: None };
         let plain = (self.runs.is_empty() && !self.text.is_empty()).then_some((self.text.len(), &PLAIN));
         let mut at = 0;
         self.runs.iter().map(|(e, a)| (*e, a)).chain(plain).map(move |(end, a)| {

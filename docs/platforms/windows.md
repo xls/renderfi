@@ -355,6 +355,19 @@ offer `CF_DIBV5` (not "PNG") cannot be pasted; a text field inside a popup
 gets no input method pre-edit; no pen and touch input (`WM_POINTER`); no
 window icon.
 
+### The app lifecycle
+
+What Windows tells about the app's life (`rf_platform::Lifecycle`, see [the guide](../guide/app-lifecycle.md)):
+
+| change | from |
+|---|---|
+| `Hidden`, `Shown` | `WM_SIZE` with `SIZE_MINIMIZED` and back, and `set_visible`. Windows does not tell an app that its window is covered or on another virtual desktop. |
+| `Freeze`, `Resume` | `WM_POWERBROADCAST`: `PBT_APMSUSPEND`, `PBT_APMRESUMEAUTOMATIC` (once per change, not once per window) |
+| `QuitRequested` | `WM_QUERYENDSESSION` (log off, shut down), once until the session ends or the end is cancelled. With `Platform::set_prevent_quit(true)` the window answers FALSE and `ShutdownBlockReasonCreate` shows "Unsaved work". |
+| `LowMemory`, `Online`, `Offline` | not sent yet (the memory resource notification and the network list manager need a wait of their own) |
+
+Maximize is `ShowWindow` with `SW_MAXIMIZE` and `SW_RESTORE`, read with `IsZoomed`. `Platform::monitors` gives every monitor of `EnumDisplayMonitors` with its device name (`\\.\DISPLAY1`), its rectangle in device pixels and its DPI from `GetDpiForMonitor`.
+
 ### Manual test checklist
 
 Run `cargo run --release -p rf-platform --example window` for the input

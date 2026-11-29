@@ -39,6 +39,9 @@ mod guide_app;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_appkit.rs"]
 mod guide_appkit;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_lifecycle.rs"]
+mod guide_lifecycle;
 #[path = "../examples/guide_assets.rs"]
 mod guide_assets;
 #[path = "../examples/guide_composite.rs"]
@@ -135,6 +138,10 @@ fn example_app() {
 #[test]
 fn example_appkit() {
     guide_appkit::main();
+}
+#[test]
+fn example_lifecycle() {
+    guide_lifecycle::main();
 }
 #[test]
 fn example_forms() {

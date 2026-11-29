@@ -52,7 +52,7 @@ fn named_sizes(spec: &Spec) -> HashMap<String, (usize, usize)> {
                 let l = struct_layout(s, &m);
                 m.insert(s.name.clone(), (l.size, l.align));
             }
-            Item::Fn(_) | Item::Type(_) => {}
+            Item::Fn(_) | Item::Type(_) | Item::Group(_) => {}
         }
     }
     m
@@ -123,7 +123,7 @@ pub fn manifest(spec: &Spec) -> String {
             Item::Fn(f) => {
                 let _ = writeln!(o, "{}", signature(f, "fn"));
             }
-            Item::Type(_) => {}
+            Item::Type(_) | Item::Group(_) => {}
         }
     }
     o

@@ -1699,6 +1699,11 @@ fn triangle(p: &mut Painter, cx: f32, cy: f32, size: f32, dir: u8, color: u32) {
 }
 
 impl NativeWidget for DataGrid {
+    /// Typing starts an edit of the active cell.
+    fn takes_text(&self) -> bool {
+        true
+    }
+
     fn places_children(&self) -> bool {
         true
     }

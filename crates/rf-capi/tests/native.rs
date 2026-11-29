@@ -234,6 +234,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
             propsChanged: Some(props_changed),
             access: Some(access),
             layout: None,
+            takesText: 0,
         };
         let (name, nn) = s("meter");
         let (base, bn) = s("box");
@@ -520,6 +521,7 @@ fn a_c_widget_describes_its_parts_and_takes_changes() {
             propsChanged: None,
             access: None,
             layout: None,
+            takesText: 0,
         };
         register(ctx, "levels", &table);
         // a widget written for an older version: no inspect struct, only access

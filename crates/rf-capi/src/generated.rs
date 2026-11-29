@@ -993,6 +993,12 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetWindowVisible = rfSetWindowVisible;
         const _: $crate::generated::PFN_rfFocusWindow = rfFocusWindow;
         const _: $crate::generated::PFN_rfSetWindowFullscreen = rfSetWindowFullscreen;
+        const _: $crate::generated::PFN_rfSetWindowMaximized = rfSetWindowMaximized;
+        const _: $crate::generated::PFN_rfSetPreventQuit = rfSetPreventQuit;
+        const _: $crate::generated::PFN_rfOpenSavedState = rfOpenSavedState;
+        const _: $crate::generated::PFN_rfGetSavedValue = rfGetSavedValue;
+        const _: $crate::generated::PFN_rfSetSavedValue = rfSetSavedValue;
+        const _: $crate::generated::PFN_rfSaveState = rfSaveState;
         const _: $crate::generated::PFN_rfSetWindowMaterial = rfSetWindowMaterial;
         const _: $crate::generated::PFN_rfSetClipboardText = rfSetClipboardText;
         const _: $crate::generated::PFN_rfRequestClipboardText = rfRequestClipboardText;
@@ -1280,6 +1286,7 @@ macro_rules! rf_proc_table {
             ("rfGetPropertyInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetPropertyInfo, unsafe extern "C" fn()>(rfGetPropertyInfo) })),
             ("rfGetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetRoot, unsafe extern "C" fn()>(rfGetRoot) })),
             ("rfGetRoute", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetRoute, unsafe extern "C" fn()>(rfGetRoute) })),
+            ("rfGetSavedValue", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetSavedValue, unsafe extern "C" fn()>(rfGetSavedValue) })),
             ("rfGetSchemaJson", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetSchemaJson, unsafe extern "C" fn()>(rfGetSchemaJson) })),
             ("rfGetScriptDiagnostics", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetScriptDiagnostics, unsafe extern "C" fn()>(rfGetScriptDiagnostics) })),
             ("rfGetScriptInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetScriptInfo, unsafe extern "C" fn()>(rfGetScriptInfo) })),
@@ -1329,6 +1336,7 @@ macro_rules! rf_proc_table {
             ("rfNodeGraphSetView", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNodeGraphSetView, unsafe extern "C" fn()>(rfNodeGraphSetView) })),
             ("rfObserve", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfObserve, unsafe extern "C" fn()>(rfObserve) })),
             ("rfOpenContextMenu", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfOpenContextMenu, unsafe extern "C" fn()>(rfOpenContextMenu) })),
+            ("rfOpenSavedState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfOpenSavedState, unsafe extern "C" fn()>(rfOpenSavedState) })),
             ("rfOpenUrl", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfOpenUrl, unsafe extern "C" fn()>(rfOpenUrl) })),
             ("rfPaintBorder", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintBorder, unsafe extern "C" fn()>(rfPaintBorder) })),
             ("rfPaintGradient", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintGradient, unsafe extern "C" fn()>(rfPaintGradient) })),
@@ -1364,6 +1372,7 @@ macro_rules! rf_proc_table {
             ("rfResizeTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfResizeTarget, unsafe extern "C" fn()>(rfResizeTarget) })),
             ("rfRun", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRun, unsafe extern "C" fn()>(rfRun) })),
             ("rfRunLanguageServer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRunLanguageServer, unsafe extern "C" fn()>(rfRunLanguageServer) })),
+            ("rfSaveState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSaveState, unsafe extern "C" fn()>(rfSaveState) })),
             ("rfScrollIntoView", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollIntoView, unsafe extern "C" fn()>(rfScrollIntoView) })),
             ("rfScrollTo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollTo, unsafe extern "C" fn()>(rfScrollTo) })),
             ("rfScrollToIndex", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfScrollToIndex, unsafe extern "C" fn()>(rfScrollToIndex) })),
@@ -1389,11 +1398,13 @@ macro_rules! rf_proc_table {
             ("rfSetOwnerBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetOwnerBudget, unsafe extern "C" fn()>(rfSetOwnerBudget) })),
             ("rfSetPointerCapture", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPointerCapture, unsafe extern "C" fn()>(rfSetPointerCapture) })),
             ("rfSetPreferredColorScheme", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPreferredColorScheme, unsafe extern "C" fn()>(rfSetPreferredColorScheme) })),
+            ("rfSetPreventQuit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPreventQuit, unsafe extern "C" fn()>(rfSetPreventQuit) })),
             ("rfSetProperties", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperties, unsafe extern "C" fn()>(rfSetProperties) })),
             ("rfSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetProperty, unsafe extern "C" fn()>(rfSetProperty) })),
             ("rfSetPropertySchema", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetPropertySchema, unsafe extern "C" fn()>(rfSetPropertySchema) })),
             ("rfSetRegionProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetRegionProperty, unsafe extern "C" fn()>(rfSetRegionProperty) })),
             ("rfSetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetRoot, unsafe extern "C" fn()>(rfSetRoot) })),
+            ("rfSetSavedValue", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSavedValue, unsafe extern "C" fn()>(rfSetSavedValue) })),
             ("rfSetScriptCacheDirectory", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetScriptCacheDirectory, unsafe extern "C" fn()>(rfSetScriptCacheDirectory) })),
             ("rfSetSkin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkin, unsafe extern "C" fn()>(rfSetSkin) })),
             ("rfSetSkinCss", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetSkinCss, unsafe extern "C" fn()>(rfSetSkinCss) })),
@@ -1409,6 +1420,7 @@ macro_rules! rf_proc_table {
             ("rfSetTimer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTimer, unsafe extern "C" fn()>(rfSetTimer) })),
             ("rfSetWindowFullscreen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowFullscreen, unsafe extern "C" fn()>(rfSetWindowFullscreen) })),
             ("rfSetWindowMaterial", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowMaterial, unsafe extern "C" fn()>(rfSetWindowMaterial) })),
+            ("rfSetWindowMaximized", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowMaximized, unsafe extern "C" fn()>(rfSetWindowMaximized) })),
             ("rfSetWindowMinSize", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowMinSize, unsafe extern "C" fn()>(rfSetWindowMinSize) })),
             ("rfSetWindowPosition", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowPosition, unsafe extern "C" fn()>(rfSetWindowPosition) })),
             ("rfSetWindowSize", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowSize, unsafe extern "C" fn()>(rfSetWindowSize) })),
@@ -1725,6 +1737,12 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetWindowVisible", "owner"),
     ("rfFocusWindow", "owner"),
     ("rfSetWindowFullscreen", "owner"),
+    ("rfSetWindowMaximized", "owner"),
+    ("rfSetPreventQuit", "owner"),
+    ("rfOpenSavedState", "owner"),
+    ("rfGetSavedValue", "owner"),
+    ("rfSetSavedValue", "owner"),
+    ("rfSaveState", "owner"),
     ("rfSetWindowMaterial", "owner"),
     ("rfSetClipboardText", "owner"),
     ("rfRequestClipboardText", "owner"),
@@ -2087,7 +2105,7 @@ const _: () = {
     assert!(offset_of!(RfTextLine, height) == 36);
     assert!(offset_of!(RfTextLine, baseline) == 40);
     assert!(offset_of!(RfTextLine, width) == 44);
-    assert!(size_of::<RfNativeWidgetInfo>() == 96 && align_of::<RfNativeWidgetInfo>() == 8);
+    assert!(size_of::<RfNativeWidgetInfo>() == 104 && align_of::<RfNativeWidgetInfo>() == 8);
     assert!(offset_of!(RfNativeWidgetInfo, sType) == 0);
     assert!(offset_of!(RfNativeWidgetInfo, pNext) == 8);
     assert!(offset_of!(RfNativeWidgetInfo, userData) == 16);
@@ -2100,6 +2118,7 @@ const _: () = {
     assert!(offset_of!(RfNativeWidgetInfo, propsChanged) == 72);
     assert!(offset_of!(RfNativeWidgetInfo, access) == 80);
     assert!(offset_of!(RfNativeWidgetInfo, layout) == 88);
+    assert!(offset_of!(RfNativeWidgetInfo, takesText) == 96);
     assert!(size_of::<RfNativeWidgetInspectInfo>() == 32 && align_of::<RfNativeWidgetInspectInfo>() == 8);
     assert!(offset_of!(RfNativeWidgetInspectInfo, sType) == 0);
     assert!(offset_of!(RfNativeWidgetInspectInfo, pNext) == 8);
@@ -2334,7 +2353,7 @@ const _: () = {
     assert!(offset_of!(RfAppCreateInfo, version) == 56);
     assert!(offset_of!(RfAppCreateInfo, renderer) == 60);
     assert!(offset_of!(RfAppCreateInfo, flags) == 64);
-    assert!(size_of::<RfWindowCreateInfo>() == 112 && align_of::<RfWindowCreateInfo>() == 8);
+    assert!(size_of::<RfWindowCreateInfo>() == 128 && align_of::<RfWindowCreateInfo>() == 8);
     assert!(offset_of!(RfWindowCreateInfo, sType) == 0);
     assert!(offset_of!(RfWindowCreateInfo, pNext) == 8);
     assert!(offset_of!(RfWindowCreateInfo, context) == 16);
@@ -2353,7 +2372,9 @@ const _: () = {
     assert!(offset_of!(RfWindowCreateInfo, parent) == 80);
     assert!(offset_of!(RfWindowCreateInfo, anchor) == 88);
     assert!(offset_of!(RfWindowCreateInfo, grab) == 104);
-    assert!(size_of::<RfWindowState>() == 64 && align_of::<RfWindowState>() == 8);
+    assert!(offset_of!(RfWindowCreateInfo, stateKey) == 112);
+    assert!(offset_of!(RfWindowCreateInfo, stateKeyLength) == 120);
+    assert!(size_of::<RfWindowState>() == 72 && align_of::<RfWindowState>() == 8);
     assert!(offset_of!(RfWindowState, sType) == 0);
     assert!(offset_of!(RfWindowState, pNext) == 8);
     assert!(offset_of!(RfWindowState, width) == 16);
@@ -2368,7 +2389,9 @@ const _: () = {
     assert!(offset_of!(RfWindowState, gpu) == 52);
     assert!(offset_of!(RfWindowState, transparent) == 56);
     assert!(offset_of!(RfWindowState, material) == 60);
-    assert!(size_of::<RfAppEvent>() == 96 && align_of::<RfAppEvent>() == 8);
+    assert!(offset_of!(RfWindowState, maximized) == 64);
+    assert!(offset_of!(RfWindowState, shown) == 68);
+    assert!(size_of::<RfAppEvent>() == 104 && align_of::<RfAppEvent>() == 8);
     assert!(offset_of!(RfAppEvent, sType) == 0);
     assert!(offset_of!(RfAppEvent, pNext) == 8);
     assert!(offset_of!(RfAppEvent, r#type) == 16);
@@ -2386,6 +2409,15 @@ const _: () = {
     assert!(offset_of!(RfAppEvent, request) == 72);
     assert!(offset_of!(RfAppEvent, text) == 80);
     assert!(offset_of!(RfAppEvent, textLength) == 88);
+    assert!(offset_of!(RfAppEvent, lifecycle) == 96);
+    assert!(size_of::<RfSavedStateInfo>() == 56 && align_of::<RfSavedStateInfo>() == 8);
+    assert!(offset_of!(RfSavedStateInfo, sType) == 0);
+    assert!(offset_of!(RfSavedStateInfo, pNext) == 8);
+    assert!(offset_of!(RfSavedStateInfo, folder) == 16);
+    assert!(offset_of!(RfSavedStateInfo, folderLength) == 24);
+    assert!(offset_of!(RfSavedStateInfo, path) == 32);
+    assert!(offset_of!(RfSavedStateInfo, pathLength) == 40);
+    assert!(offset_of!(RfSavedStateInfo, autosaveMs) == 48);
     assert!(size_of::<RfFileDialogInfo>() == 112 && align_of::<RfFileDialogInfo>() == 8);
     assert!(offset_of!(RfFileDialogInfo, sType) == 0);
     assert!(offset_of!(RfFileDialogInfo, pNext) == 8);
@@ -3076,16 +3108,20 @@ const _: () = {
     assert!(offset_of!(RfTextEditInfo, pText) == 32);
     assert!(offset_of!(RfTextEditInfo, pTextLength) == 40);
     assert!(offset_of!(RfTextEditInfo, level) == 48);
-    assert!(size_of::<RfTextFormat>() == 48 && align_of::<RfTextFormat>() == 8);
+    assert!(size_of::<RfTextFormat>() == 64 && align_of::<RfTextFormat>() == 8);
     assert!(offset_of!(RfTextFormat, sType) == 0);
     assert!(offset_of!(RfTextFormat, pNext) == 8);
     assert!(offset_of!(RfTextFormat, marks) == 16);
-    assert!(offset_of!(RfTextFormat, block) == 20);
-    assert!(offset_of!(RfTextFormat, level) == 24);
-    assert!(offset_of!(RfTextFormat, indent) == 28);
-    assert!(offset_of!(RfTextFormat, align) == 32);
-    assert!(offset_of!(RfTextFormat, canUndo) == 36);
-    assert!(offset_of!(RfTextFormat, canRedo) == 40);
+    assert!(offset_of!(RfTextFormat, mixed) == 20);
+    assert!(offset_of!(RfTextFormat, color) == 24);
+    assert!(offset_of!(RfTextFormat, highlight) == 28);
+    assert!(offset_of!(RfTextFormat, fontSize) == 32);
+    assert!(offset_of!(RfTextFormat, block) == 36);
+    assert!(offset_of!(RfTextFormat, level) == 40);
+    assert!(offset_of!(RfTextFormat, indent) == 44);
+    assert!(offset_of!(RfTextFormat, align) == 48);
+    assert!(offset_of!(RfTextFormat, canUndo) == 52);
+    assert!(offset_of!(RfTextFormat, canRedo) == 56);
     assert!(size_of::<RfTextSelection>() == 56 && align_of::<RfTextSelection>() == 8);
     assert!(offset_of!(RfTextSelection, sType) == 0);
     assert!(offset_of!(RfTextSelection, pNext) == 8);

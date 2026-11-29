@@ -6,9 +6,28 @@ All bindings sit on one C library, `rf-capi`. The API is described by `spec/rend
 |---|---|---|---|
 | C | `include/renderfi/renderfi.h` | `examples/c/hello.c` (a PNG), `examples/c/window.c` (a window) | `scripts/build_c_example.sh`, `scripts/build_c_example.sh window` |
 | C++ | `include/renderfi/renderfi.hpp` (C++17, RAII classes) | `examples/cpp/hello.cpp`, `examples/cpp/window.cpp` | `scripts/build_cpp_example.sh` |
-| Python | `bindings/python/renderfi.py` (ctypes) | `examples/python/hello.py`, `examples/python/window.py` | `python3 examples/python/hello.py` after the C library is built |
+| Python | `bindings/python/renderfi.py` (ctypes, with objects) | `examples/python/hello.py`, `examples/python/window.py` | `python3 examples/python/hello.py` after the C library is built |
 | Swift | `examples/swift/Sources/RenderFi/RenderFi.swift` | `examples/swift/Sources/Demo/main.swift` | `scripts/build_swift_example.sh` |
 | AngelScript (scripts in a host) | `bindings/angelscript/renderfi_as.h` | `examples/angelscript/host.cpp` | `scripts/build_angelscript_example.sh` (see the skill `add-script-language`) |
+
+## Find a function: the objects
+
+C is flat (`rfSetStylesheet`). The other bindings sort the API into objects, as a browser does (`document`, `Element`, `localStorage`). Look in the object first:
+
+| you want | object | example (C++; Python is snake_case) |
+|---|---|---|
+| load markup, find nodes, run frames, input, actions, timers | the context `ui` (like `document`) | `ui.loadMarkup(text)`, `ui.querySelector("#save")`, `ui.update(w, h)`, `ui.nextAction()` |
+| one node: properties, style, layout, children, text, focus | `Node` (like `Element`) | `node.set("text", rf::value("Hi"))`, `node.layout()`, `node.appendChild(child)` |
+| a part of a widget node | `node.tree`, `node.dataGrid`, `node.dock`, `node.codeEditor`, `node.scroll` | `node.tree().addItem(...)` (C++), `node.tree.add_item(...)` (Python) |
+| stylesheets, skins, dark and light | `ui.styles` | `ui.styles.set("app", css)` |
+| signals (the data the markup shows) | `ui.data` | `ui.data.write(...)`; Python: `ui.data.set_list(...)` |
+| files, images, SVGs, components | `ui.assets` | `ui.assets.setDirectory("assets")` |
+| fetch, sockets, local storage, the router | `ui.net`, `ui.storage`, `ui.router` | `ui.storage.setItem(key, value)` |
+| types, plugins, script hosts | `ui.engine.types`, `ui.engine.plugins`, `ui.engine.scripts` | `ui.engine.plugins.reload(name)` |
+| the inspector, dumps, checks | `ui.tools` | `ui.tools.install()`, `ui.tools.dumpTree()` |
+| the app and its windows | `App`, `Window` | `app.createWindow(info)`, `window.setTitle(...)` |
+
+The full table is in [c-and-bindings.md](../../../docs/guide/c-and-bindings.md#objects); `docs/api.json` has the `group` and the `method` of every function.
 
 ## Build the C library
 

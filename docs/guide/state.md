@@ -34,7 +34,7 @@ Three rules keep it simple:
 - **In an attribute**: `attr={expression}`. **In text**: braces inside the text, as in JSX. A brace that is text is written `&#123;` and `&#125;`.
 - A plain path (`text={user.name}`) is the fast form: the property takes the value as it is, and no expression runs.
 - A path is dotted names: letters, digits, `_` and `$`. A name starts with a letter.
-- In a text, a value that is null, true or false shows as nothing (as in JSX). So `{cond && "text"}` shows the text or nothing.
+- In a text, a value that is null, true or false shows as nothing (as in JSX). So `{cond && "text"}` shows the text or nothing. To show a bool, write `{String(env.visible)}` or `{env.visible ? "yes" : "no"}`.
 
 Code writes signals by their path:
 
@@ -119,6 +119,7 @@ The expression language is a **strict subset of JavaScript**: an expression that
 | `min(a, b, ...)`, `max(a, b, ...)`, `abs(x)`, `round(x)`, `floor(x)`, `ceil(x)`, `clamp(x, low, high)` | numbers |
 | `fixed(x, digits)` | a number as text with that many decimals |
 | `upper(text)`, `lower(text)`, `trim(text)`, `contains(text, part)` | text |
+| `String(x)` | any value as text, as JavaScript does it: `"true"`, `"false"`, `"null"`, `"2.5"` |
 | `plural(n)`, `plural(n, {one: "# item", other: "# items"})`, `plural(n, "item", "items")` | the plural form of n in the locale, the text of that form, or the first text when n is 1 |
 | `formatNumber(x, {...})`, `formatDate(d, {...})`, `formatDateRange(a, b, {...})`, `relativeTime(v, "day", {...})`, `formatList(list, "field", {...})` | Intl's formats in `env.locale`, with Intl's options: [Locale formatting](locale-formatting.md) |
 
@@ -133,6 +134,36 @@ The expression language is a **strict subset of JavaScript**: an expression that
 ```
 
 - The result is converted like the text of an attribute: `pct + "%"` is a width.
+
+### How a value becomes text
+
+Where the value goes decides the rule. Text content follows JSX. Everything else follows JavaScript's `String(x)` and template strings.
+
+| value | text content `<text>{x}</text>` (JSX) | `+` with a text, `String(x)`, a string attribute (JavaScript) |
+|---|---|---|
+| `true`, `false` | nothing | `"true"`, `"false"` |
+| `null` (no value) | nothing | `"null"` |
+| `""` | nothing | `""` |
+| `0`, `-0` | `0` | `"0"` |
+| `0.5`, `1e20` | `0.5`, `100000000000000000000` | the same |
+| `1e21`, `1e-7` | `1e+21`, `1e-7` | the same (exponent form, as in JavaScript) |
+| `0.1 + 0.2` | `0.30000000000000004` | the same |
+| `NaN`, `Infinity` | `NaN`, `Infinity` | the same |
+| a text | itself | itself |
+
+More places:
+
+| place | rule |
+|---|---|
+| class list `["a", x && "b", n]` | texts and numbers other than 0 stay; `true`, `false`, `null`, `""` and `0` are dropped, as `clsx` does. The rest is joined with a space |
+| `style={x}` | a text is CSS; `null`, `true` and `false` mean no style (as in React) |
+| `--name={x}` | `null`, `true` and `false` take the custom property away; any other value is its text |
+| `attr={x}` for a property that holds text | the value as `String(x)`: `true` is `"true"`. A property of another type takes the value as it is |
+| `text-args` | plain text, read by the placeholder: [App kit](app-kit.md) |
+
+There are no arrays or objects as values, so `[object Object]` and `a,b` do not come up. Only `formatNumber` and its kin take an options object.
+
+To show a bool, use `String(x)` or a ternary: `{String(env.visible)}`, `{env.visible ? "visible" : "hidden"}`.
 - A signal with no value is `null`. In arithmetic `null` is 0; `??` gives a value for it: `{count ?? 0}`.
 - A value of a wrong type (`"abc" * 2`) gives `null` and one warning. It never stops the app. A division by zero gives `null` with no warning.
 - An expression has at most 256 steps and makes at most 64 KB of text. A longer one does not load: compute that value in code.
@@ -349,7 +380,7 @@ pub fn component_state() {
 
 ## The environment
 
-The core writes six signals. Use them in expressions; CSS media queries stay the way for styles. Only `env.language` and `env.locale` can be written (a handler, `set_data`): that is the app's choice of [the locale](locale-formatting.md#the-locale-of-the-ui), and `"system"` goes back to the system's.
+The core writes these signals. Use them in expressions; CSS media queries stay the way for styles. Only `env.language` and `env.locale` can be written (a handler, `set_data`): that is the app's choice of [the locale](locale-formatting.md#the-locale-of-the-ui), and `"system"` goes back to the system's.
 
 | signal | value |
 |---|---|
@@ -358,6 +389,9 @@ The core writes six signals. Use them in expressions; CSS media queries stay the
 | `env.locale` | the locale of numbers and dates, like `"de-AT"` (the system's regional format, or the app's choice) |
 | `env.language` | the code of the language table the UI shows, like `"de"`; `""` for none |
 | `env.width`, `env.height` | the size of the UI in pixels |
+| `env.visible` | true while the window can be seen (`document.visibilityState`); see [the app lifecycle](app-lifecycle.md) |
+| `env.focused` | true while the window has the keyboard focus (`document.hasFocus()`) |
+| `env.online` | true while the network can be reached (`navigator.onLine`) |
 
 ```html
 <box>

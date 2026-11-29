@@ -373,3 +373,36 @@ fn tools_see_the_parts_and_edit_lines() {
     assert_eq!(labels, ["push", "pop", "len"]);
     assert_eq!(t.ui.get(rows[0], "selected").unwrap(), Value::Bool(true));
 }
+
+/// A native widget that does not take text, like a 3D viewport.
+struct Viewport;
+
+impl renderfi::native::NativeWidget for Viewport {
+    fn paint(&mut self, _cx: &mut renderfi::native::WidgetCx, _p: &mut renderfi::native::Painter) {}
+}
+
+#[test]
+fn a_code_editor_takes_text_and_a_viewport_leaves_keys_to_the_app() {
+    let mut ui = Test::widgets_ui();
+    ui.register_native("view-3d", "box", Vec::new(), &[("focusable", Value::Bool(true))], |_| Box::new(Viewport)).unwrap();
+    let markup = r#"<box style="flex-direction: column; width: 800; height: 600">
+      <view-3d id="view" style="height: 200"/>
+      <code-editor id="ed" language="rust" style="flex-grow: 1"/>
+    </box>"#;
+    let mut t = Test::with_widgets(ui, markup, (800.0, 600.0));
+    let (view, ed) = (t.by_id("view"), t.by_id("ed"));
+    let none = Modifiers::default();
+    // the focused viewport: letters and digits stay shortcuts of the app
+    t.ui.focus(Some(view));
+    t.frame();
+    assert!(t.ui.native_focused());
+    assert!(!t.ui.takes_text(), "a viewport does not take typed text");
+    for c in ['g', 'x', '1'] {
+        assert!(!t.app.wants_key(&t.ui, &Key::Char(c), none), "'{c}' stays a shortcut");
+    }
+    // the focused code editor: typed text goes into the code
+    t.ui.focus(Some(ed));
+    t.frame();
+    assert!(t.ui.takes_text(), "a code editor takes typed text");
+    assert!(t.app.wants_key(&t.ui, &Key::Char('g'), none), "the app must not take a letter typed into code");
+}

@@ -1242,6 +1242,40 @@ measured sizes during one update.
    - The pieces are the very commands a list in one piece has, so the
      picture is the same bit for bit (`DisplayList::flatten`).
      `RF_PAINT_FLAT=1` builds every list in one piece.
+   - **Runs of children** (2026-11-30). A row of a list is mostly too
+     small for a piece of its own, so before, a change in one row recorded
+     every row on the screen again (134 nodes in a list of 1,000 rows),
+     and so did a change in a row out of view. Now the children of a node
+     with 16 or more children are in runs of 4, and a run is a piece with
+     the same rules. A change records the run of its row, and each other
+     run in view is one command. A run is not dropped when something in it
+     changes (that needs the place of the child among the children): it is
+     checked when it is about to be used. `Kept::begin` notes per node the
+     round of the last change in its subtree and the round of the last
+     change of the node itself (its list of children too); a run holds
+     while no child and not the parent have a later round than the run.
+   - **A run that moved** (`RF_PAINT_MOVES=1`, off by default). A run
+     whose children were all in view when it was recorded and are all in
+     view now, and that only moved by a whole number of pixels (a list
+     that scrolls), is used again with an offset (`Cmd::List::offset`).
+     Not when something in it is drawn in a transform, a layer, a backdrop
+     or at a fixed place (`Kept::unmovable`): their numbers do not follow
+     an offset. A scroll step then records the rows that come into view and
+     the runs at the edges, not every row (list_bench: 13.3 to 4.1 µs). It
+     is off because it is not exact: boxes snapped to pixels land on the
+     same pixels, but glyph positions can differ from a new recording in
+     their last bits, and the CPU renderer then draws a pixel at the edge
+     of a glyph otherwise (rf-widgets `tree_pictures`, seed 5). Exact
+     moves need text positions that an offset cannot change (an origin per
+     glyph run on the pixel grid); that is a change of `Cmd::Glyphs` for
+     every backend.
+   - What else a list costs is kept small: the walk's stack and the glyph
+     lists of the last list are used again (a list that records the same
+     text again allocates nothing), and the ink bounds note each child's
+     place among its parent's children, so a changed row does not cost a
+     search through 10,000 siblings. `FrameStats::painted` and
+     `FrameStats::reused` count the nodes a list recorded and the pieces it
+     used again. `RF_PAINT_RUNS=0` turns the runs off.
    - Code: `crates/renderfi/src/kept.rs`.
 
 Checked by tests: `rf-layout` lays out random trees (flex, block with
@@ -2292,7 +2326,7 @@ regenerates:
 | `include/renderfi/renderfi_plugin.h` | the header of plugins written in C: one source builds static or as a shared library that calls the API through `getProcAddress` |
 | `crates/rf-core/src/builtin.rs` | built-in types, properties and stable atoms |
 | `docs/api.json` | schema for tools, AI and dynamic bindings (`rfGetSchemaJson`) |
-| `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
+| `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) and objects (`Context`, `Node`, the parts) |
 | `examples/swift/Sources/RenderFi/RenderFi.swift` | Swift wrapper made by rules: enums, `Node`, `throws`, closures |
 | `spec/renderfi.abi`, `crates/rf-capi/tests/abi_check.c` | the ABI manifest and the C file that checks the header against it |
 | `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle (owning ones for `RfApp` and `RfWindow`), `rf::NativeWidget` |
@@ -2359,6 +2393,49 @@ The C compiler (`crates/rf-capi/tests/abi.rs`) and the Rust compiler
 (asserts in `generated.rs`) check the header and the FFI types against it,
 and rf-gen refuses a changed manifest without a new version and a note in
 `spec/ABI-CHANGES.md`. Loaders find functions by name with `rfGetProcAddress`.
+
+### 3.0.1 Objects in the bindings (2026-11-30)
+
+A flat list of 350 functions is hard to read in a completion list: plugin
+functions sat next to `setProperty`. The bindings now sort the functions into
+objects, as a browser sorts its API (`document`, `Element`, `Intl`,
+`localStorage`). Every function of the spec has `group=<path>`; a `group` line
+says what the group holds and which words its method names drop. C stays flat.
+
+- `ui` is the context class; its parts (`ui.styles`, `ui.data`, `ui.assets`,
+  `ui.net`, `ui.engine.plugins`, `ui.tools`, ...) are views that hold only the
+  context handle: a member in C++, a computed property that gives a struct in
+  Swift, an attribute made once in Python, the context pointer as a type of
+  its own in AngelScript. No call through a part allocates.
+- `node` is a node handle and its context (16 bytes) with the methods of one
+  node; its parts (`node.tree`, `node.scroll`) are views of the same two
+  handles. A node function marked `also=ui` is a method of the document too,
+  with node 0 (`ui.querySelector`).
+- The other handles (`App`, `Window`, `Widget`, `Painter`) are classes as
+  before; a group without a handle (`trace`, `library`) is a namespace.
+- rf-gen checks every function has a group, no group has more than 30 methods,
+  no method name is a keyword of a binding language, and the guide's table
+  names every group (docs/guide/c-and-bindings.md#objects).
+
+**The plan for Rust** (not done yet; the Rust `Ui` has about 900 public
+functions in `crates/renderfi`). The same grouping fits Rust without a cost:
+
+1. Views that borrow the `Ui`: `ui.styles()` gives `Styles<'_>(&mut Ui)`,
+   `ui.assets()`, `ui.net()`, `ui.tools()`, `ui.engine().plugins()`, with
+   `#[inline]` methods that call what `Ui` does today. A view is a pointer on
+   the stack; the compiler removes it.
+2. `ui.node(id)` gives `NodeMut<'_> { ui: &mut Ui, id: NodeId }` and
+   `ui.node_ref(id)` a `NodeRef<'_>` over `&Ui` for reads: `set`, `get`,
+   `layout`, `parent`, `children`, `append_child`, `query_selector`. The
+   flat `ui.set(node, ...)` stays the hot path that the views call.
+3. Move one group at a time, in the order of the table: the engine groups
+   first (plugins, scripts, types, owners, tools), as they crowd the list most
+   and have the fewest callers; then styles, assets, data; the node methods
+   last. Each step changes the examples, the guide and the skills with it (no
+   compatibility shims: nothing is released).
+4. Use the spec's groups as the list: a test in crates/renderfi can read
+   docs/api.json and check that each group has its Rust view, so the C and
+   the Rust shapes stay the same.
 
 ### 3.1 Plugins
 
@@ -3657,14 +3734,25 @@ example of each step.
    gives the exact size (Windows).
    `raw_handle` gives the GPU backend what it needs; `rf-app` maps it to a
    renderer in one place (`RendererKind::order` and `Renderer::on_window`).
-10. **The other crates with OS code.** `rf-term` (pty), `rf-access` (the
+10. **The app's life.** `Event::Lifecycle`: `Hidden` and `Shown` for a
+    window that nobody can see (minimized at least; covered and other
+    desktops where the system says so), and for the whole app
+    (`WindowId::APP`) what the system tells without polling: `Freeze`
+    and `Resume` for sleep, `QuitRequested` (refused while
+    `crate::quit_prevented()` where the system allows it), `LowMemory`,
+    `Online` and `Offline` (`BackendImpl::online`). Tell each change
+    once, not once per window. Also `set_maximized` and
+    `BackendImpl::monitors` in the units of `Window::position`. The
+    table in `docs/platforms/<os>.md` says what is sent
+    (`docs/guide/app-lifecycle.md`).
+11. **The other crates with OS code.** `rf-term` (pty), `rf-access` (the
     screen reader bridge, one module per OS in `backend/`), `fatmap-sys`
     (the C build). Each has one gated module or branch per OS.
-11. **Check it without the OS.** `RF_CHECK_ONLY=1` skips the C build, so
+12. **Check it without the OS.** `RF_CHECK_ONLY=1` skips the C build, so
     `cargo check --target <triple>` type-checks the backend on any machine
     (`scripts/check-apple.sh` does it for macOS, `scripts/check_windows.sh`
     for Windows). Keep clippy clean for the target too.
-12. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
+13. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
     done, and a manual test list for things a machine cannot check (IME,
     screens with different scales, the look of the system).
 

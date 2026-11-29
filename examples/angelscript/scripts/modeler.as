@@ -3,7 +3,7 @@
 // panel (property-grid) for the selected object. The scene is plain script
 // data; the UI shows it. Everything here goes through the generated C API
 // bindings, so the path to a full modeler is more of the same: more panels,
-// more tools, undo steps (ui.undoPush), plugins (see plugin.as).
+// more tools, undo steps (ui.undo.push), plugins (see plugin.as).
 //   out/angelscript/rf_as_host --window examples/angelscript/scripts/modeler.as examples/angelscript/scripts/plugin.as
 
 class SceneObject {
@@ -21,7 +21,7 @@ int viewportRenders = 0; // read by the test
 const uint NO_ITEM = 0xFFFFFFFF;
 
 // The app's own look, on top of the widgets' skin (rfEnableWidgets loads
-// the default skin; ui.setSkin(RF_SKIN_HARBOR) would pick another). The
+// the default skin; ui.styles.setSkin(RF_SKIN_HARBOR) would pick another). The
 // colors are the skin's theme variables, so a skin or a light scheme changes
 // them too. It belongs to this plugin's owner, like everything in load().
 const string STYLE = """
@@ -37,7 +37,7 @@ const string STYLE = """
 """;
 
 void load() {
-    ui.setStylesheet("modeler", STYLE);
+    ui.styles.set("modeler", STYLE);
     if (ui.getNodeById("modeler").isNull()) {
         Node shell = ui.loadMarkup("""
             <box id="modeler">
@@ -70,12 +70,12 @@ void load() {
               </dock>
               <box class="statusbar"><text>AngelScript modeler</text></box>
             </box>""");
-        ui.appendChild(ui.getNodeById("host-main"), shell);
-        ui.dockAttach(ui.getNodeById("dock"));
+        ui.getNodeById("host-main").appendChild(shell);
+        ui.getNodeById("dock").dock.attach();
     }
     defineSchema();
     makeCube();
-    ui.createTarget("viewport", 640, 400);
+    ui.targets.create("viewport", 640, 400);
     if (objects.length() == 0) {
         add("Cube", 0, 0, 0, 1, 0xFFB0B8C0);
         add("Pillar", -2.2, 0.5, 0, 0.6, 0xFF7FA8D8);
@@ -111,7 +111,7 @@ void defineSchema() {
     size.step = 0.1;
     fields.insertLast(size);
     fields.insertLast(field("color", "Color", RF_PROPERTY_FIELD_COLOR, "Look"));
-    ui.setPropertySchema("object", fields);
+    ui.data.setPropertySchema("object", fields);
 }
 
 PropertyField field(const string &in id, const string &in label, PropertyFieldKind kind, const string &in category) {
@@ -125,10 +125,10 @@ PropertyField field(const string &in id, const string &in label, PropertyFieldKi
 }
 
 void rebuildOutliner() {
-    Node tree = ui.getNodeById("outliner");
-    ui.treeClear(tree, 0);
+    Node outliner = ui.getNodeById("outliner");
+    outliner.tree.clear(0);
     items.resize(0);
-    for (uint i = 0; i < objects.length(); i++) items.insertLast(ui.treeAddItem(tree, NO_ITEM, objects[i].name));
+    for (uint i = 0; i < objects.length(); i++) items.insertLast(outliner.tree.addItem(NO_ITEM, objects[i].name));
 }
 
 void select(int i) {
@@ -142,21 +142,21 @@ void showProperties() {
     Node grid = ui.getNodeById("props");
     SceneObject@ o = objects[selected];
     array<Value> v = {Value(o.name)};
-    ui.propertyGridSetValues(grid, "name", v);
+    grid.propertyGrid.setValues("name", v);
     Value pos;
     pos.type = RF_VALUE_TYPE_EDGES;
     pos.number[0] = o.x;
     pos.number[1] = o.y;
     pos.number[2] = o.z;
     v[0] = pos;
-    ui.propertyGridSetValues(grid, "position", v);
+    grid.propertyGrid.setValues("position", v);
     v[0] = Value(double(o.size));
-    ui.propertyGridSetValues(grid, "size", v);
+    grid.propertyGrid.setValues("size", v);
     Value c;
     c.type = RF_VALUE_TYPE_COLOR;
     c.integer = o.color;
     v[0] = c;
-    ui.propertyGridSetValues(grid, "color", v);
+    grid.propertyGrid.setValues("color", v);
 }
 
 // ---- the viewport: one cube mesh, drawn once per object ----
@@ -187,7 +187,7 @@ void makeCube() {
         array<uint> quad = {base, base + 1, base + 2, base, base + 2, base + 3};
         for (uint q = 0; q < 6; q++) idx.insertLast(quad[q]);
     }
-    ui.createMesh("cube", vs, idx);
+    ui.targets.createMesh("cube", vs, idx);
 }
 
 void renderViewport() {
@@ -232,7 +232,7 @@ void renderViewport() {
             draws.insertLast(outline);
         }
     }
-    ui.setTargetScene("viewport", scene, draws);
+    ui.targets.setScene("viewport", scene, draws);
     viewportRenders++;
 }
 
@@ -268,11 +268,11 @@ void onAction(const Action &in a) {
     if (a.name == "modeler.show") {
         select(selected);
     } else if (a.name == "outliner.select") {
-        array<uint>@ sel = ui.treeGetSelection(ui.getNodeById("outliner"));
+        array<uint>@ sel = ui.getNodeById("outliner").tree.getSelection();
         if (sel.length() > 0) select(items.find(sel[0]));
     } else if (a.name == "props") {
         PropertyEvent e;
-        while (ui.propertyGridNextEvent(ui.getNodeById("props"), e)) {
+        while (ui.getNodeById("props").propertyGrid.nextEvent(e)) {
             if (e.type == RF_PROPERTY_EVENT_CHANGE) apply(e);
         }
     } else if (a.name == "modeler.add") {

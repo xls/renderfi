@@ -293,6 +293,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `set_region(cx, path, name, value) -> Result` | a tool changes a part's property | change the data as a user's edit does; `Err` says why not |
 | `places_children() -> bool` | once, when the instance is made | `true`: the widget places its child nodes in `layout` (see [Children](#children)) |
 | `layout(cx, size, children)` | the widget's layout is computed again | give each child a rectangle |
+| `takes_text() -> bool` | once, when the instance is made | `true`: the widget takes typed text (a code editor, a terminal). While it has the focus, `ui.takes_text()` is true: the app loop passes typed text to it, turns the input method on, and keys are not app shortcuts. Default `false`: a viewport, a graph or a chart, whose letter keys stay shortcuts |
 | `baseline() -> Option<f32>` | the widget is a box inside a `text`, after `measure` | how far below the top of the content box the text's baseline goes (a formula, a chip with a label). `None`: the bottom of the box sits on the baseline, or what `vertical-align` says |
 | `Drop` | the node was destroyed | |
 
@@ -360,7 +361,7 @@ Moving and scaling through the painter cost nothing extra: rectangles and text a
 
 A widget that takes no input (`disabled`, `inert`, outside an open modal) gets none of the pointer, wheel, key, text and drop events. A release (`PointerUp`), `PointerLeave` and `FocusOut` still come, so a drag that was running ends.
 
-Turn the input method on while a native widget has the focus: `window.set_ime_allowed(ui.editing().is_some() || ui.native_focused())`.
+Turn the input method on while the focus takes text: `window.set_ime_allowed(ui.takes_text())`. It is true for an edited text field, a focused `contenteditable` node and a focused native widget whose `takes_text()` is `true`. A widget that types text must say so, else the app loop drops the typed text.
 
 ### From the app
 
@@ -669,6 +670,11 @@ impl NameTag {
 }
 
 impl NativeWidget for NameTag {
+    // typed text comes here: the app loop passes it on, keys are not shortcuts
+    fn takes_text(&self) -> bool {
+        true
+    }
+
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         let text = self.shape(cx);
         let (a, z) = (self.anchor.min(self.caret), self.anchor.max(self.caret));
@@ -858,6 +864,7 @@ In C a native widget is a table of callbacks, `RfNativeWidgetInfo`, chained to `
 | `propsChanged(instance, widget, pChanged, changedCount)` | |
 | `access(instance, widget, builder)` | |
 | `layout(instance, widget, width, height, children)` | place the child nodes. Not NULL: the widget places its children itself. |
+| `takesText` (a field, not a callback) | 1: the widget takes typed text (a code editor, a terminal). While it has the focus, the app loop passes typed text to it and turns the input method on, and keys are not app shortcuts. 0: letters stay shortcuts (a viewport, a chart) |
 
 The callbacks for tools (the inspector, `rf-inspect`, tests) are in a second struct, `RfNativeWidgetInspectInfo`, chained to `RfNativeWidgetInfo.pNext` (since 0.2.10):
 
@@ -1029,7 +1036,7 @@ public:
     rf::Context ui;
     rf::registerNativeWidget<Scope>(ui, "scope", "box", {number_property("frequency", 2.0), number_property("gain", 1.0)});
 
-    RfNode root = ui.loadMarkup(R"(
+    rf::Node root = ui.loadMarkup(R"(
         <box style="flex-direction: column; padding: 20; gap: 12; background-color: #101214; color: #c8ccd2">
           <text style="font-size: 18">Oscilloscope: a native widget in C++</text>
           <box style="flex-direction: row; gap: 12">
@@ -1115,7 +1122,7 @@ class BarChart(rf.NativeWidget):
 
 ```python
 # from: examples/python/widget.py#py-register
-    rf.register_native_widget(lib, ctx, "bar-chart", BarChart, properties={"values": "", "labels": "", "selected": -1}, defaults={"focusable": "true"})
+    rf.register_native_widget(lib, ui.handle, "bar-chart", BarChart, properties={"values": "", "labels": "", "selected": -1}, defaults={"focusable": "true"})
 
     markup = """
     <box style="flex-direction: column; padding: 20; gap: 12; background-color: #101214; color: #d8dbe0">
@@ -1124,12 +1131,8 @@ class BarChart(rf.NativeWidget):
       <bar-chart id="chart" values="3 7 4 9 6" labels="Mon Tue Wed Thu Fri" selected="1" style="height: 180; font-size: 12"/>
     </box>
     """
-    p, n = rf.utf8(markup)
-    root = rf.RfNode()
-    if lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root)) != rf.RF_SUCCESS:
-        sys.exit("markup error: " + rf.last_error(lib, ctx))
-    lib.rfSetRoot(ctx, root)
-    lib.rfUpdate(ctx, 480.0, 280.0)
+    ui.set_root(ui.load_markup(markup))
+    ui.update(480.0, 280.0)
 ```
 
 | | |
@@ -1144,6 +1147,19 @@ class BarChart(rf.NativeWidget):
 | `rf.to_value(v)`, `rf.from_value(v)`, `rf.text_style(color, size, bold, monospace)` | Python values to and from `RfValue`; a text style |
 
 An exception in a method is printed and the call does nothing: it never crosses into the engine. The wrapper objects are valid only during the call. Run the example with `python3 examples/python/widget.py` (writes `out/widget_python.png`); `scripts/check_guide.sh` runs it too. A callback in Python costs some microseconds: fine for a chart or a control, since paint is cached; write widgets with many thousands of shapes in Rust, C or C++.
+
+## Typed text in the bindings
+
+A native widget that takes typed text (a code editor, a terminal) must say so. While it has the focus, the app loop passes typed text to it, turns the input method on, and keys are not app shortcuts. Without it, the letters stay shortcuts of the app. Every binding sets the field `RfNativeWidgetInfo.takesText`:
+
+| language | how |
+|---|---|
+| Rust | `fn takes_text(&self) -> bool { true }` in `NativeWidget` |
+| C | `info.takesText = 1;` |
+| C++ | `static constexpr bool takesText = true;` in the class |
+| Python | `takes_text = True` as a class attribute |
+| AngelScript | `bool takesText() { return true; }` in the script class. It is read once, when `registerWidget` runs, from a temporary object of the class. Not there, or it throws: false. A hot reload reads it again |
+| Swift | there is no helper class yet: fill the field of the struct, `info.takesText = 1` |
 
 ## How fast
 

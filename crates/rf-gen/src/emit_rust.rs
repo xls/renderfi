@@ -86,7 +86,7 @@ pub fn items(o: &mut String, items: &[Item]) {
                 let ret = if f.ret.is_void() { String::new() } else { format!(" -> {}", rust_ty(&f.ret)) };
                 let _ = writeln!(o, "pub type {} = Option<unsafe extern \"C\" fn({}){ret}>;\n", f.name, params.join(", "));
             }
-            Item::Fn(_) | Item::Type(_) => {}
+            Item::Fn(_) | Item::Type(_) | Item::Group(_) => {}
         }
     }
     for item in items {

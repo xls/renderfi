@@ -186,26 +186,20 @@ ROUTES = """<box>
   </routes>
 </box>"""
 
-def navigate(ctx, kind, url="", delta=0):
-    info = rf.RfNavigateInfo(kind=kind, url=url, delta=delta)
-    return rf._ok(lib, ctx, lib.rfNavigate(ctx, ctypes.byref(info)), "rfNavigate")
+def navigate(ui, kind, url="", delta=0):
+    return ui.router.navigate(rf.RfNavigateInfo(kind=kind, url=url, delta=delta))
 
-def router(ctx):
-    root = rf.RfNode()
-    p, n = rf.utf8(ROUTES)
-    rf._ok(lib, ctx, lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root)), "rfLoadMarkup")
-    rf._ok(lib, ctx, lib.rfSetRoot(ctx, root), "rfSetRoot")
-    navigate(ctx, rf.RF_NAVIGATE_START, "/")
-    navigate(ctx, rf.RF_NAVIGATE_PUSH, "/users/ann")
-    r = rf.RfRouteInfo()
-    rf._ok(lib, ctx, lib.rfGetRoute(ctx, ctypes.byref(r)), "rfGetRoute")
+def router(ui):
+    ui.set_root(ui.load_markup(ROUTES))
+    navigate(ui, rf.RF_NAVIGATE_START, "/")
+    navigate(ui, rf.RF_NAVIGATE_PUSH, "/users/ann")
+    r = ui.router.get_route()
     assert ctypes.string_at(r.pattern, r.patternLength) == b"/users/:id"
     assert r.canGoBack
-    assert navigate(ctx, rf.RF_NAVIGATE_GO, delta=-1) == rf.RF_SUCCESS
-    assert navigate(ctx, rf.RF_NAVIGATE_GO, delta=-1) == rf.RF_EMPTY  # nothing before the first page
+    assert navigate(ui, rf.RF_NAVIGATE_GO, delta=-1) == rf.RF_SUCCESS
+    assert navigate(ui, rf.RF_NAVIGATE_GO, delta=-1) == rf.RF_EMPTY  # nothing before the first page
     names = []
-    a = rf.RfAction()
-    while lib.rfNextAction(ctx, ctypes.byref(a)) == rf.RF_SUCCESS:
+    while (a := ui.next_action()) is not None:
         if a.event == rf.RF_ACTION_NAVIGATE:
             names.append(ctypes.string_at(a.name, a.nameLength).decode())
     assert names == ["/", "/users/ann", "/"], names

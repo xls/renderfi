@@ -22,8 +22,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, FrameTime, ImeState, MimeData, RawHandle, Selection,
-    Subpixel, WindowDesc, WindowId,
+    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, FrameTime, ImeState, MimeData, Monitor, RawHandle,
+    Selection, Subpixel, WindowDesc, WindowId,
 };
 use clipboard::Want;
 
@@ -41,6 +41,8 @@ pub mod headless;
 
 #[cfg(target_os = "linux")]
 mod linux_appearance;
+#[cfg(target_os = "linux")]
+mod linux_life;
 #[cfg(target_os = "linux")]
 mod linux_sys;
 #[cfg(target_os = "linux")]
@@ -206,6 +208,19 @@ pub trait BackendImpl {
     fn set_app_handler(&self, handler: Box<dyn Fn(AppEvent)>) {
         drop(handler);
     }
+    /// See `Platform::monitors`.
+    fn monitors(&self) -> Vec<Monitor> {
+        Vec::new()
+    }
+    /// See `Platform::inject_monitors`. Only the headless backend takes it.
+    fn inject_monitors(&mut self, _monitors: Vec<Monitor>) {}
+    /// See `Platform::online`. Must be cheap.
+    fn online(&self) -> bool {
+        true
+    }
+    /// See `Platform::set_prevent_quit` (`crate::quit_prevented` has the
+    /// value): for backends that must tell the system at once (the web).
+    fn set_prevent_quit(&self, _prevent: bool) {}
 }
 
 /// One window. Dropping it closes the window. It must stay safe to use
@@ -260,6 +275,11 @@ pub trait WindowImpl {
     /// See `Window::set_fullscreen`.
     fn set_fullscreen(&mut self, _fullscreen: bool) {}
     fn is_fullscreen(&self) -> bool {
+        false
+    }
+    /// See `Window::set_maximized`.
+    fn set_maximized(&mut self, _maximized: bool) {}
+    fn is_maximized(&self) -> bool {
         false
     }
     /// The top left corner on the screen in device pixels, when the

@@ -22,9 +22,22 @@
 //!   of touching a dead handle.
 //! - `u64` handles (`RfNode`, `RfOwner`) are value types with `uint64 id`,
 //!   `==` and `isNull()`. A stale node gives an error, never a crash.
-//! - A function whose first parameter is a handle is a method of that type,
-//!   named as in the C++ wrapper (`rfSetProperty(ctx, ...)` ->
-//!   `ctx.setProperty(...)`). Other functions are global (`traceBegin`).
+//! - The functions are sorted into the objects of the spec's groups, with
+//!   the model's method names, as in the C++ wrapper. The group `ui` is
+//!   `Context`; each part of it (`ui.styles`) is a type of its own
+//!   (`UiStyles@`, no reference counting) that a property of its parent
+//!   gives: `ui.styles.set(...)`, `ui.engine.plugins.load(...)`. The object
+//!   is the context handle itself, so a part costs nothing.
+//! - `Node` (a value type, the node handle) has the methods of the group
+//!   `node` (`node.set("text", Value("Hi"))`, `node.layout()`) and its
+//!   parts as properties that give value types (`node.tree.addItem(...)`).
+//!   A Node method acts on the context the host gave with
+//!   `rfas::setContext` (where its variable is); without one it throws a
+//!   script exception.
+//! - The functions of a group without a handle are global functions in a
+//!   namespace of the group's name: `trace::begin(...)`,
+//!   `library::getFeatures()`. Other handles' groups are methods of their
+//!   type (`window.setTitle(...)`).
 //! - Strings in are `const string &in`; strings out are returned as `string`,
 //!   copied at once, so no library pointer reaches a script. Bytes out
 //!   (`const uint8_t**` + a length) are returned as `array<uint8>@`, copied
@@ -53,7 +66,7 @@
 //!   script exception becomes an rfReportDiagnostic error. A callback with a
 //!   free callback (rfUndoPush) is released by the library; others are kept
 //!   per function and handle until set again.
-//! - Native widgets: `ctx.registerWidget(info, "ClassName")` registers a
+//! - Native widgets: `ui.engine.types.registerWidget(info, "ClassName")` registers a
 //!   script class as a node type. Its methods are the callbacks of
 //!   `RfNativeWidgetInfo` (and the structs chained to it) by field name:
 //!   `void paint(Widget@, Painter@)`, `bool event(Widget@, const
@@ -66,8 +79,8 @@
 //!   out by [`ruled_out`]. What else cannot be bound is in SKIP with the
 //!   reason; a test fails when a spec function is neither bound nor skipped.
 
-use crate::emit_cpp::{common_prefix, member_name, method_name};
-use crate::model::{FieldShape, Model, Shape, Ty};
+use crate::emit_cpp::method_name;
+use crate::model::{FieldShape, Model, Recv, Shape, Ty, group_class};
 use crate::spec::{Dir, Field, Func, Param, Spec, Struct};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -516,11 +529,48 @@ pub fn generate(spec: &Spec) -> Output {
         mirror(spec, s, &mut mirrors, &mut glue, &mut regs);
     }
 
-    // functions
+    // the parts of the context and of nodes: types, and the properties that give them
     let model = Model::new(spec);
+    let mut func_glue = String::new();
+    for g in spec.groups() {
+        let Some(root) = model.root_of(&g.path) else { continue };
+        let ty = as_owner(&model, &g.path);
+        if g.parent().is_some() {
+            match root.handle.as_deref() {
+                Some("RfContext") => regs.ref_types.push((ty.clone(), one_line(&g.doc))),
+                Some("RfNode") => {
+                    regs.value_types.push((ty.clone(), "RfNode".into(), "asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE".into(), one_line(&g.doc)));
+                }
+                _ => {}
+            }
+        }
+        for c in model.children(&g.path) {
+            let child = as_owner(&model, &c.path);
+            let gname = format!("g_part_{}", c.path.replace('.', "_"));
+            match root.handle.as_deref() {
+                Some("RfContext") => {
+                    let _ = writeln!(func_glue, "void {gname}(asIScriptGeneric* gen) {{
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}}
+");
+                    regs.methods.push((ty.clone(), format!("{child}@ get_{}() property", c.leaf()), gname, one_line(&c.doc)));
+                }
+                Some("RfNode") => {
+                    let _ = writeln!(func_glue, "void {gname}(asIScriptGeneric* gen) {{
+    RfNode n = *static_cast<RfNode*>(gen->GetObject());
+    gen->SetReturnObject(&n);
+}}
+");
+                    regs.methods.push((ty.clone(), format!("{child} get_{}() const property", c.leaf()), gname, one_line(&c.doc)));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // functions
     let skip: HashMap<&str, &str> = SKIP.iter().copied().collect();
     let mut used_callbacks: Vec<String> = Vec::new();
-    let mut func_glue = String::new();
     let mut ruled = Vec::new();
     for f in spec.funcs() {
         if skip.contains_key(f.name.as_str()) {
@@ -577,7 +627,7 @@ pub fn generate(spec: &Spec) -> Output {
     let mut widgets = widget_glue(spec, &mut regs);
     // typed signals (the sugar on rfWriteSignals and rfGetSignal)
     if spec.funcs().any(|f| f.name == "rfWriteSignals") && spec.funcs().any(|f| f.name == "rfGetSignal") {
-        widgets.push_str(&signal_glue(&mut regs));
+        widgets.push_str(&signal_glue(spec, &mut regs));
     }
 
     let source = source(spec, &regs, &mirrors, &glue, &tramp, &func_glue, &widgets);
@@ -753,13 +803,13 @@ impl It<'_> {
     }
 }
 
-fn classify<'a>(spec: &'a Spec, f: &'a Func, method: bool) -> Result<Vec<It<'a>>, String> {
+fn classify<'a>(spec: &'a Spec, f: &'a Func, skip: usize) -> Result<Vec<It<'a>>, String> {
     let m = Model::new(spec);
     let args = m.args(f);
     let mut items = Vec::new();
     for (i, a) in args.iter().enumerate() {
         let p = a.p;
-        if i == 0 && method {
+        if i < skip {
             items.push(It::Self_);
             continue;
         }
@@ -825,35 +875,89 @@ struct Variant {
     glue: String,
 }
 
-fn bind_fn(spec: &Spec, f: &Func, used_callbacks: &mut Vec<String>) -> Result<Vec<Variant>, String> {
-    let owner = f.params.first().filter(|p| p.ty.ptr == 0).and_then(|p| match kind(spec, &p.ty.base) {
+/// The script type (or `::namespace` for free functions) of a group.
+fn as_owner(m: &Model, path: &str) -> String {
+    match m.group_handle(path) {
+        Some("RfContext") if path == "ui" => "Context".into(),
+        Some("RfNode") if path == "node" => "Node".into(),
+        Some("RfContext" | "RfNode") => group_class(path),
+        Some(h) => sname(h),
+        None => format!("::{path}"),
+    }
+}
+
+/// What a bound function is a method of.
+struct Owner {
+    /// The script type, or `::ns` for a function in a namespace, or "" for a global.
+    script: String,
+    /// The C handle the object is (`RfContext` for a part of the context).
+    handle: Option<(String, bool)>,
+    recv: Recv,
+}
+
+/// The objects a function is a method of: its group, and the context group
+/// of an `also=` mark (node 0).
+fn owners(spec: &Spec, f: &Func) -> Vec<Owner> {
+    let m = Model::new(spec);
+    let handle_of = |base: &str| match kind(spec, base) {
         Kind::Handle { c, scoped } => Some((c, scoped)),
         _ => None,
-    });
-    let items = classify(spec, f, owner.is_some())?;
+    };
+    let mut out = Vec::new();
+    match m.group_of(f) {
+        Some(g) => {
+            let member = m.members(&g.path).into_iter().find(|x| x.f.name == f.name && x.recv != Recv::NullNode);
+            let recv = member.map_or(Recv::Free, |x| x.recv);
+            let handle = match recv {
+                Recv::Handle => f.params.first().and_then(|p| handle_of(&p.ty.base)),
+                Recv::Node | Recv::NullNode => Some(("RfContext".to_string(), false)),
+                _ => None,
+            };
+            out.push(Owner { script: as_owner(&m, &g.path), handle, recv });
+        }
+        None => {
+            let handle = f.params.first().filter(|p| p.ty.ptr == 0).and_then(|p| handle_of(&p.ty.base));
+            let recv = if handle.is_some() { Recv::Handle } else { Recv::Free };
+            out.push(Owner { script: handle.as_ref().map(|(h, _)| sname(h)).unwrap_or_default(), handle, recv });
+        }
+    }
+    if let Some(also) = &f.also {
+        out.push(Owner { script: as_owner(&m, also), handle: Some(("RfContext".to_string(), false)), recv: Recv::NullNode });
+    }
+    out
+}
+
+fn bind_fn(spec: &Spec, f: &Func, used_callbacks: &mut Vec<String>) -> Result<Vec<Variant>, String> {
     if !(f.ret.is_void() || (f.ret.ptr == 0 && (f.ret.base == "RfResult" || kind(spec, &f.ret.base).is_scalar()))) {
         return Err(format!("returns {}", f.ret.c()));
     }
-    let name = match &owner {
-        Some((h, _)) => member_name(&Model::new(spec), Some(h), f, &common_prefix(spec, h)),
+    let name = match Model::new(spec).group_of(f) {
+        Some(_) => Model::new(spec).method(f),
         None => method_name(f, "rf"),
     };
-    let has_opt = items.iter().any(|i| matches!(i, It::StructIn { p, .. } if p.optional));
-    let has_atom = owner.as_ref().is_some_and(|(h, _)| h == "RfContext") && items.iter().any(|i| matches!(i, It::Scalar { p, .. } if p.ty.base == "RfAtom"));
-    let mut opts = vec![(false, false)];
-    if has_opt {
-        opts.push((true, false));
-    }
-    if has_atom {
-        opts.push((false, true));
-        if has_opt {
-            opts.push((true, true));
-        }
-    }
     let mut out = Vec::new();
-    for (n, (omit, atoms)) in opts.into_iter().enumerate() {
-        let gname = if n == 0 { format!("g_{}", f.name) } else { format!("g_{}_{n}", f.name) };
-        out.push(render(spec, f, &items, owner.as_ref(), &name, &gname, omit, atoms, used_callbacks)?);
+    for (k, owner) in owners(spec, f).iter().enumerate() {
+        let items = classify(spec, f, Model::recv_params(owner.recv))?;
+        let has_opt = items.iter().any(|i| matches!(i, It::StructIn { p, .. } if p.optional));
+        let has_atom = owner.handle.as_ref().is_some_and(|(h, _)| h == "RfContext") && items.iter().any(|i| matches!(i, It::Scalar { p, .. } if p.ty.base == "RfAtom"));
+        let mut opts = vec![(false, false)];
+        if has_opt {
+            opts.push((true, false));
+        }
+        if has_atom {
+            opts.push((false, true));
+            if has_opt {
+                opts.push((true, true));
+            }
+        }
+        for (n, (omit, atoms)) in opts.into_iter().enumerate() {
+            let gname = match (k, n) {
+                (0, 0) => format!("g_{}", f.name),
+                (0, n) => format!("g_{}_{n}", f.name),
+                (k, n) => format!("g_{}_also{k}_{n}", f.name),
+            };
+            out.push(render(spec, f, &items, owner, &name, &gname, omit, atoms, used_callbacks)?);
+        }
     }
     Ok(out)
 }
@@ -874,13 +978,14 @@ fn render(
     spec: &Spec,
     f: &Func,
     items: &[It],
-    owner: Option<&(String, bool)>,
+    full: &Owner,
     name: &str,
     gname: &str,
     omit: bool,
     atoms: bool,
     used_callbacks: &mut Vec<String>,
 ) -> Result<Variant, String> {
+    let owner = full.handle.as_ref();
     let outs: Vec<usize> = items.iter().enumerate().filter(|(_, i)| i.is_out()).map(|(n, _)| n).collect();
     let returns_result = f.ret.base == "RfResult" && f.ret.ptr == 0;
     let ret = if !returns_result && !f.ret.is_void() {
@@ -929,7 +1034,13 @@ fn render(
     for (idx, it) in items.iter().enumerate() {
         match it {
             It::Self_ => {
-                args.insert(f.params[0].name.clone(), "self".into());
+                // the context (or the handle), then for a node method the node
+                let v = match (idx, full.recv) {
+                    (0, _) => "self",
+                    (_, Recv::NullNode) => "0",
+                    _ => "node",
+                };
+                args.insert(f.params[idx].name.clone(), v.into());
             }
             It::Hidden => {}
             It::StrIn { p, len } => {
@@ -1121,11 +1232,17 @@ fn render(
     if owner.is_none() && f.params.is_empty() && matches!(ret, Ret::Void) {
         g.push_str("    (void)gen;\n");
     }
-    if let Some((h, scoped)) = owner {
-        let _ = writeln!(g, "    {h} self = static_cast<{h}>(gen->GetObject());");
-        if *scoped {
-            let _ = writeln!(g, "    if (!checkLive(self, \"{}\")) return;", sname(h));
+    match (full.recv, owner) {
+        (Recv::Node, _) => {
+            let _ = writeln!(g, "    RfNode node = *static_cast<RfNode*>(gen->GetObject());\n    RfContext self = nodeContext(gen->GetEngine());\n    if (!self) return;");
         }
+        (_, Some((h, scoped))) => {
+            let _ = writeln!(g, "    {h} self = static_cast<{h}>(gen->GetObject());");
+            if *scoped {
+                let _ = writeln!(g, "    if (!checkLive(self, \"{}\")) return;", sname(h));
+            }
+        }
+        _ => {}
     }
     if scratch {
         g.push_str("    Scratch s;\n");
@@ -1154,7 +1271,7 @@ fn render(
         g.push_str("    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);\n");
     }
     g.push_str("}\n\n");
-    Ok(Variant { owner: owner.map(|(h, _)| sname(h)).unwrap_or_default(), decl, gname: gname.to_string(), glue: g })
+    Ok(Variant { owner: full.script.clone(), decl, gname: gname.to_string(), glue: g })
 }
 
 /// C++ statements that make the script array `out` from `n` C values at `src`.
@@ -1264,6 +1381,7 @@ fn widget_glue(spec: &Spec, regs: &mut Regs) -> String {
     let mut o = String::new();
     let mut decls = Vec::new();
     let mut fill = String::new();
+    fill.push_str(WIDGET_FLAG_READER);
     let tables: Vec<&Struct> = std::iter::once(main).chain(chained.iter().copied()).collect();
     let _ = writeln!(fill, "inline void fillWidgetTables(WidgetTables& t, TypeSlot* slot) {{");
     let mut idx = 0usize;
@@ -1315,6 +1433,20 @@ fn widget_glue(spec: &Spec, regs: &mut Regs) -> String {
         let _ = writeln!(fill, "    if ({}) {{ *next = &t.c{ti}; next = &t.c{ti}.pNext; }}", set.join(" || "));
     }
     fill.push_str("    (void)next;\n}\n\n");
+    // A flag field of the main struct (RfBool32, as takesText) is read once, at
+    // registration, from an optional `bool name()` method of the class: the
+    // answer of a temporary object. No method or a failed call: 0.
+    let _ = writeln!(fill, "inline void fillWidgetFlags(WidgetTables& t, TypeSlot* slot) {{\n    (void)t;\n    (void)slot;");
+    for f in main.fields.iter().filter(|f| f.ty.base == "RfBool32" && f.ty.ptr == 0 && !is_cb(spec, f)) {
+        regs.methods.push((
+            "NativeWidget".into(),
+            format!("bool {}()", f.name),
+            String::new(),
+            one_line(&format!("Optional, read once when the type is registered (from a temporary object of the class). {}", f.doc)),
+        ));
+        let _ = writeln!(fill, "    t.main.{n} = readWidgetFlag(slot->type, \"bool {n}()\");\n    slot->flags[\"{n}\"] = t.main.{n} != 0;", n = f.name);
+    }
+    fill.push_str("}\n\n");
     let mut head = String::new();
     let _ = writeln!(head, "// ---- native widgets written in script ----\n\nconstexpr size_t kWidgetMethodCount = {idx};\nconst char* const kWidgetMethods[kWidgetMethodCount] = {{");
     for d in &decls {
@@ -1325,8 +1457,10 @@ fn widget_glue(spec: &Spec, regs: &mut Regs) -> String {
         let _ = writeln!(head, "    {} {};", s.name, if ti == 0 { "main".to_string() } else { format!("c{ti}") });
     }
     head.push_str("};\n\n");
+    // a method of the types of the engine (or of Context, for a spec without that group)
+    let owner = if spec.group("ui.engine.types").is_some() { "UiEngineTypes" } else { "Context" };
     regs.methods.push((
-        "Context".into(),
+        owner.into(),
         "TypeId registerWidget(const TypeCreateInfo &in info, const string &in className)".into(),
         "g_registerWidget".into(),
         "Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields.".into(),
@@ -1337,11 +1471,13 @@ fn widget_glue(spec: &Spec, regs: &mut Regs) -> String {
 /// The sugar for signals: `ui.setSignal`, `ui.signal`, and the typed
 /// classes IntSignal, FloatSignal, BoolSignal and StringSignal. They are
 /// written by hand (SIGNALS) on the two C functions every binding uses.
-fn signal_glue(regs: &mut Regs) -> String {
+fn signal_glue(spec: &Spec, regs: &mut Regs) -> String {
     let m = |ty: &str, decl: &str, f: &str, doc: &str| (ty.to_string(), decl.to_string(), f.to_string(), doc.to_string());
-    regs.methods.push(m("Context", "void setSignal(const string &in path, const Value &in value)", "g_setSignal", "Write one signal: the short form of writeSignals with one RF_SIGNAL_OP_SET. Its readers follow at the next update."));
-    regs.methods.push(m("Context", "Value signal(const string &in path)", "g_signal", "The value of a signal (also a computed one). A signal with no value gives a Value of type VALUE_TYPE_NULL."));
-    regs.methods.push(m("Context", "void setComputed(const string &in path, const string &in expression)", "g_setComputed", "Make path a computed signal of an expression ('cart.price * cart.qty'). It finds what it reads by itself, and it is computed only when it is read and stale."));
+    // methods of the data of the context (`ui.data.set(...)`); of Context for a spec without that group
+    let (owner, set) = if spec.group("ui.data").is_some() { ("UiData", "set") } else { ("Context", "setSignal") };
+    regs.methods.push(m(owner, &format!("void {set}(const string &in path, const Value &in value)"), "g_setSignal", "Write one signal: the short form of write with one RF_SIGNAL_OP_SET. Its readers follow at the next update."));
+    regs.methods.push(m(owner, "Value signal(const string &in path)", "g_signal", "The value of a signal (also a computed one). A signal with no value gives a Value of type VALUE_TYPE_NULL."));
+    regs.methods.push(m(owner, "void setComputed(const string &in path, const string &in expression)", "g_setComputed", "Make path a computed signal of an expression ('cart.price * cart.qty'). It finds what it reads by itself, and it is computed only when it is read and stale."));
     for (class, script, cpp) in [("IntSignal", "int64", "Int"), ("FloatSignal", "double", "Float"), ("BoolSignal", "bool", "Bool"), ("StringSignal", "string", "String")] {
         let arg = if script == "string" { "const string &in".to_string() } else { script.to_string() };
         let zero = match script {
@@ -1452,16 +1588,21 @@ fn source(spec: &Spec, regs: &Regs, mirrors: &str, glue: &str, tramp: &str, func
     }
     o.push_str("    };\n    for (const Property& p : kProperties)\n        if ((r = e->RegisterObjectProperty(p.type, p.decl, p.offset)) < 0) return bad(r, p.decl);\n");
     // `feature`: the RfFeatureFlags bit the C function needs, 0 for none
-    o.push_str("    struct Method { const char* type; const char* decl; asGENFUNC_t fn; RfFeatureFlags feature; };\n    static const Method kMethods[] = {\n");
+    // `type` nullptr: a global function, in the namespace `ns` when it has one
+    o.push_str("    struct Method { const char* type; const char* ns; const char* decl; asGENFUNC_t fn; RfFeatureFlags feature; };\n    static const Method kMethods[] = {\n");
     for (t, d, f, _) in &regs.methods {
         if f.is_empty() {
             continue; // declared for editors only (NativeWidget methods)
         }
-        let ty = if t.is_empty() { "nullptr".to_string() } else { format!("\"{t}\"") };
+        let (ty, ns) = match t.strip_prefix("::") {
+            Some(ns) => ("nullptr".to_string(), format!("\"{ns}\"")),
+            None if t.is_empty() => ("nullptr".to_string(), "nullptr".to_string()),
+            None => (format!("\"{t}\""), "nullptr".to_string()),
+        };
         let feature = regs.features.get(f).map_or("0", String::as_str);
-        let _ = writeln!(o, "        {{{ty}, {}, {f}, {feature}}},", cstr(d));
+        let _ = writeln!(o, "        {{{ty}, {ns}, {}, {f}, {feature}}},", cstr(d));
     }
-    o.push_str("    };\n    for (const Method& m : kMethods) {\n        // a function of a part the library leaves out (RF_ERROR_FEATURE_NOT_PRESENT) is not registered\n        if (m.feature && !(features & m.feature)) continue;\n        r = m.type ? e->RegisterObjectMethod(m.type, m.decl, asFUNCTION(m.fn), asCALL_GENERIC)\n                   : e->RegisterGlobalFunction(m.decl, asFUNCTION(m.fn), asCALL_GENERIC);\n        if (r < 0) return bad(r, m.decl);\n    }\n");
+    o.push_str("    };\n    for (const Method& m : kMethods) {\n        // a function of a part the library leaves out (RF_ERROR_FEATURE_NOT_PRESENT) is not registered\n        if (m.feature && !(features & m.feature)) continue;\n        if (m.ns) e->SetDefaultNamespace(m.ns);\n        r = m.type ? e->RegisterObjectMethod(m.type, m.decl, asFUNCTION(m.fn), asCALL_GENERIC)\n                   : e->RegisterGlobalFunction(m.decl, asFUNCTION(m.fn), asCALL_GENERIC);\n        if (m.ns) e->SetDefaultNamespace(\"\");\n        if (r < 0) return bad(r, m.decl);\n    }\n");
     o.push_str("    return registerValueExtras(e);\n}\n\n");
     // C structs to script arguments, for hosts
     o.push_str("} // namespace\n\nnamespace rfas {\n\n");
@@ -1515,13 +1656,13 @@ fn docs_table(regs: &Regs) -> String {
     }
     for (t, decl, _, d) in &regs.methods {
         let name = declared_name(decl);
-        add(if t.is_empty() { name.to_string() } else { format!("{t}::{name}") }, d);
+        add(if t.is_empty() { name.to_string() } else { format!("{}::{name}", t.trim_start_matches("::")) }, d);
     }
     for (n, d) in &regs.value_docs {
         add(n.clone(), d);
     }
     if regs.methods.iter().any(|(t, ..)| t == "NativeWidget") {
-        add("NativeWidget".into(), "The methods a native widget class may have (see Context.registerWidget). All are optional.");
+        add("NativeWidget".into(), "The methods a native widget class may have (see registerWidget of ui.engine.types). All are optional.");
     }
     let mut o = String::from("// ---- docs of the API, for editors ----
 
@@ -1573,6 +1714,15 @@ const DocEntry kDocs[] = {
     return k;
 }
 
+bool widgetFlag(asIScriptEngine* engine, RfContext context, const std::string& type, const std::string& flag) {
+    Runtime* rt = static_cast<Runtime*>(engine->GetUserData(kUserData));
+    if (!rt) return false;
+    auto t = rt->widgetTypes.find({context, type});
+    if (t == rt->widgetTypes.end()) return false;
+    auto f = t->second->flags.find(flag);
+    return f != t->second->flags.end() && f->second;
+}
+
 ");
     o
 }
@@ -1607,6 +1757,11 @@ struct WidgetMethod {
 /// The methods of a native widget class (`create` and the callbacks of the
 /// spec), for editors: what a widget class can implement.
 const WidgetMethod* widgetMethods(size_t* count);
+
+/// A flag of the native widget info that the script class set with a method
+/// (`takesText`), as it was read when `registerWidget` ran for `type` in
+/// `context`. False for an unknown type or flag.
+bool widgetFlag(asIScriptEngine* engine, RfContext context, const std::string& type, const std::string& flag);
 "#;
 
 fn predefined(regs: &Regs) -> String {
@@ -1635,7 +1790,7 @@ fn predefined(regs: &Regs) -> String {
     let mut types: Vec<(String, String, bool)> = regs.ref_types.iter().map(|(n, d)| (n.clone(), d.clone(), false)).collect();
     types.extend(regs.value_types.iter().map(|(n, _, _, d)| (n.clone(), d.clone(), true)));
     if regs.methods.iter().any(|(t, ..)| t == "NativeWidget") {
-        types.push(("NativeWidget".into(), "The methods a native widget class may have (see Context.registerWidget). All are optional.".into(), false));
+        types.push(("NativeWidget".into(), "The methods a native widget class may have (see registerWidget of ui.engine.types). All are optional.".into(), false));
     }
     for (t, doc, _) in &types {
         if !doc.is_empty() {
@@ -1674,6 +1829,27 @@ fn predefined(regs: &Regs) -> String {
             let _ = writeln!(o, "{d};");
         }
     }
+    // the functions of a namespace (a group without a handle)
+    let mut spaces: Vec<&str> = Vec::new();
+    for (mt, ..) in &regs.methods {
+        if let Some(ns) = mt.strip_prefix("::")
+            && !spaces.contains(&ns)
+        {
+            spaces.push(ns);
+        }
+    }
+    for ns in spaces {
+        let _ = writeln!(o, "\nnamespace {ns} {{");
+        for (mt, d, _, mdoc) in &regs.methods {
+            if mt.strip_prefix("::") == Some(ns) {
+                if !mdoc.is_empty() {
+                    let _ = writeln!(o, "    // {mdoc}");
+                }
+                let _ = writeln!(o, "    {d};");
+            }
+        }
+        o.push_str("}\n");
+    }
     o
 }
 
@@ -1710,6 +1886,12 @@ enum class Features {
 /// first. Returns a negative AngelScript code when a registration failed
 /// (the engine's message callback says which).
 int registerApi(asIScriptEngine* engine, Features features = Features::Present);
+
+/// Where the context is that the methods of Node act on (`node.set(...)`):
+/// the variable the host registers as `Context@ ui`, read at each call, so
+/// a host that changes the variable changes the context of Node too. Set
+/// it before scripts run; a Node method without one throws a script exception.
+void setContext(asIScriptEngine* engine, RfContext* context);
 
 /// Release what the bindings keep for an engine: the callbacks given to the
 /// library and the classes of script widgets. Call it after the contexts
@@ -1792,6 +1974,8 @@ struct TypeSlot {
     asITypeInfo* type = nullptr;
     asIScriptFunction* create = nullptr;
     std::vector<asIScriptFunction*> methods;
+    // the flag fields of the widget info (takesText), as the class answered
+    std::map<std::string, bool> flags;
     uint32_t generation = 0;
 };
 
@@ -1803,6 +1987,8 @@ struct WidgetBox {
 };
 
 struct Runtime {
+    // where the context the methods of Node act on is (rfas::setContext)
+    RfContext* nodeContext = nullptr;
     std::unordered_map<std::string, asITypeInfo*> arrays;
     std::map<std::pair<std::string, const void*>, Callback*> slots;
     std::map<std::pair<RfContext, std::string>, TypeSlot*> widgetTypes;
@@ -1871,6 +2057,14 @@ const char* resultName(RfResult r);
 
 void setException(const std::string& msg) {
     if (asIScriptContext* c = asGetActiveContext()) c->SetException(msg.c_str());
+}
+
+// The context of the methods of Node (rfas::setContext), or a script exception.
+RfContext nodeContext(asIScriptEngine* e) {
+    RfContext* where = runtime(e)->nodeContext;
+    RfContext c = where ? *where : nullptr;
+    if (!c) setException("a Node method needs the context: the host calls rfas::setContext(engine, &context)");
+    return c;
 }
 
 // A C function failed: a script exception with the library's message.
@@ -2248,6 +2442,26 @@ void g_setComputed(asIScriptGeneric* gen) {
 
 "#;
 
+// Reads a `bool name()` method of a widget class on a temporary object.
+const WIDGET_FLAG_READER: &str = r#"inline RfBool32 readWidgetFlag(asITypeInfo* type, const char* decl) {
+    asIScriptFunction* fn = type ? type->GetMethodByDecl(decl) : nullptr;
+    if (!fn) return 0;
+    asIScriptObject* obj = static_cast<asIScriptObject*>(type->GetEngine()->CreateScriptObject(type));
+    if (!obj) return 0;
+    RfBool32 out = 0;
+    {
+        ScriptCall call(fn);
+        if (call.ctx) {
+            call.ctx->SetObject(obj);
+            if (call.run()) out = call.ctx->GetReturnByte() ? 1 : 0;
+        }
+    }
+    obj->Release();
+    return out;
+}
+
+"#;
+
 const REGISTER_WIDGET: &str = r#"// Context.registerWidget(const TypeCreateInfo &in info, const string &in className)
 void g_registerWidget(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
@@ -2277,6 +2491,7 @@ void g_registerWidget(asIScriptGeneric* gen) {
     for (size_t i = 0; i < kWidgetMethodCount; i++) slot->methods[i] = type->GetMethodByDecl(kWidgetMethods[i]);
     WidgetTables tables;
     fillWidgetTables(tables, slot);
+    fillWidgetFlags(tables, slot);
     Scratch s;
     RfTypeCreateInfo c{};
     toC(info, c, s);
@@ -2302,6 +2517,8 @@ int registerApi(asIScriptEngine* engine, Features which) {
     if (which == Features::Present && rfGetFeatures(&features) != RF_SUCCESS) features = 0;
     return registerAll(engine, features);
 }
+
+void setContext(asIScriptEngine* engine, RfContext* context) { runtime(engine)->nodeContext = context; }
 
 void shutdown(asIScriptEngine* engine) {
     Runtime* rt = static_cast<Runtime*>(engine->GetUserData(kUserData));
@@ -2379,13 +2596,26 @@ mod tests {
     /// A function with `feature=` is registered only when rfGetFeatures
     /// has its bit (or the host asks for all); the others always.
     #[test]
+    fn a_widget_class_may_say_it_takes_text() {
+        let root = crate::workspace_root();
+        let spec = crate::load_spec(&root).unwrap();
+        let out = generate(&spec);
+        assert!(out.source.contains("t.main.takesText = readWidgetFlag(slot->type, \"bool takesText()\");"), "the flag is read from the class");
+        assert!(out.source.contains("{\"takesText\", \"bool takesText()\","), "editors list it as an optional method");
+        assert!(out.predefined.contains("bool takesText();"), "as.predefined declares it");
+        // it is a flag read once, not a callback slot
+        assert!(!out.source.contains("w_takesText"));
+    }
+
+    #[test]
     fn functions_of_features_are_registered_when_present() {
         let root = crate::workspace_root();
         let spec = crate::load_spec(&root).unwrap();
         let out = generate(&spec);
         let line = |decl: &str| out.source.lines().find(|l| l.contains(decl) && l.contains("{\"")).unwrap_or_else(|| panic!("no registration of {decl}")).to_string();
         assert!(line("enableWidgets(").trim_end().ends_with("RF_FEATURE_WIDGETS_BIT},"), "{}", line("enableWidgets("));
-        assert!(line("loadDocument(").trim_end().ends_with("RF_FEATURE_SANDBOX_BIT},"), "{}", line("loadDocument("));
+        let documents = out.source.lines().find(|l| l.contains("{\"UiDocuments\"") && l.contains(" load(")).expect("the registration of ui.documents.load");
+        assert!(documents.trim_end().ends_with("RF_FEATURE_SANDBOX_BIT},"), "{documents}");
         assert!(line("setRoot(").trim_end().ends_with(", 0},"), "{}", line("setRoot("));
         assert!(out.source.contains("if (m.feature && !(features & m.feature)) continue;"));
         assert!(out.source.contains("if (which == Features::Present && rfGetFeatures(&features) != RF_SUCCESS)"));

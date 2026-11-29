@@ -19,6 +19,36 @@ pub enum Item {
     /// A function pointer type the app implements (same shape as a function; no thread).
     Callback(Func),
     Type(NodeType),
+    /// An object of the bindings that holds functions (`group` line).
+    Group(Group),
+}
+
+/// A `group` line: an object of the bindings. A root (`ui`, `node`,
+/// `window`, `trace`) wraps a handle or holds free functions; a path with
+/// a dot (`ui.styles`, `node.tree`) is a part of its parent
+/// (`ui.styles.set(...)`). Functions name their group with `group=`.
+#[derive(Debug, Clone)]
+pub struct Group {
+    /// `ui`, `ui.engine.plugins`, `node.tree`.
+    pub path: String,
+    /// Roots only: the handle the object wraps. `RfNode` means the
+    /// functions take the context and then the node. None: free functions.
+    pub handle: Option<String>,
+    /// The words a method name drops, tried in order (`words=Plugins,Plugin`:
+    /// rfLoadPlugins in the group is `load`).
+    pub words: Vec<String>,
+    pub doc: String,
+}
+
+impl Group {
+    /// The last part of the path: `plugins` of `ui.engine.plugins`.
+    pub fn leaf(&self) -> &str {
+        self.path.rsplit('.').next().unwrap_or(&self.path)
+    }
+    /// The parent path, None for a root.
+    pub fn parent(&self) -> Option<&str> {
+        self.path.rsplit_once('.').map(|(p, _)| p)
+    }
 }
 
 /// Who frees a handle (the `own=` mark of a `handle` line).
@@ -239,6 +269,15 @@ pub struct Func {
     pub asyncop: Option<Async>,
     /// Callbacks only (`reenter=`): may it call the library.
     pub reenter: Option<Reenter>,
+    /// `group=<path>`: the object of the bindings it is a method of.
+    pub group: Option<String>,
+    /// `as=<name>`: its method name in the group, when the rule (the name
+    /// without `rf` and the group's words) does not give a good one.
+    pub alias: Option<String>,
+    /// `also=<path>`: a function of a `node` group that is also a method
+    /// of a context group, with node 0 (`ui.querySelector(...)` searches
+    /// the whole tree, `node.querySelector(...)` below the node).
+    pub also: Option<String>,
     pub doc: String,
     pub params: Vec<Param>,
 }
@@ -599,8 +638,12 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                 let thread = t[thread_pos]["thread=".len()..].to_string();
                 let (mut read, mut feature, mut empty) = (false, None, false);
                 let (mut channel, mut done, mut fail, mut key) = (None, None, None, None);
+                let (mut group, mut alias, mut also) = (None, None, None);
                 for extra in &t[thread_pos + 1..] {
                     match extra.split_once('=') {
+                        Some(("group", v)) => group = Some(v.to_string()),
+                        Some(("as", v)) => alias = Some(v.to_string()),
+                        Some(("also", v)) => also = Some(v.to_string()),
                         None if extra == "read" => read = true,
                         None if extra == "empty" => empty = true,
                         Some(("feature", v)) => feature = Some(v.to_string()),
@@ -624,7 +667,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                     }
                     _ => return Err(err("an async function says async=app-event|action|callback, key=<param>:<event field>, and done=<event> and/or fail=<event>".into())),
                 };
-                open = Some(Item::Fn(Func { name: t[1].clone(), ret, thread, read, feature, empty, ret_nullable, asyncop, reenter: None, doc, params: Vec::new() }));
+                open = Some(Item::Fn(Func { name: t[1].clone(), ret, thread, read, feature, empty, ret_nullable, asyncop, reenter: None, group, alias, also, doc, params: Vec::new() }));
             }
             "callback" => {
                 let doc = take_doc(&mut t, 4);
@@ -660,9 +703,27 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                     ret_nullable,
                     asyncop: None,
                     reenter: Some(reenter),
+                    group: None,
+                    alias: None,
+                    also: None,
                     doc,
                     params: Vec::new(),
                 }));
+            }
+            "group" => {
+                let doc = take_doc(&mut t, 2);
+                if t.len() < 2 {
+                    return Err(err("expected group <path> [handle=<Handle>] [words=<Word>,...] \"doc\"".into()));
+                }
+                let (mut handle, mut words) = (None, Vec::new());
+                for extra in &t[2..] {
+                    match extra.split_once('=') {
+                        Some(("handle", v)) => handle = Some(v.to_string()),
+                        Some(("words", v)) => words = v.split(',').filter(|w| !w.is_empty()).map(str::to_string).collect(),
+                        _ => return Err(err(format!("unexpected token {extra} (handle=<Handle>, words=<Word>,...)"))),
+                    }
+                }
+                spec.items.push(Item::Group(Group { path: t[1].clone(), handle, words, doc }));
             }
             "type" => {
                 let doc = take_doc(&mut t, 2);
@@ -720,6 +781,8 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
 
     for item in &spec.items {
         match item {
+            // checked with the functions in marks.rs
+            Item::Group(_) => {}
             Item::Typedef { name, ty, .. } => {
                 def(name)?;
                 if ty.ptr > 0 || !PRIMITIVES.contains(&ty.base.as_str()) {
@@ -941,6 +1004,12 @@ impl Spec {
     }
     pub fn handle(&self, name: &str) -> Option<&Handle> {
         self.handles().find(|h| h.name == name)
+    }
+    pub fn groups(&self) -> impl Iterator<Item = &Group> {
+        self.items.iter().filter_map(|i| if let Item::Group(g) = i { Some(g) } else { None })
+    }
+    pub fn group(&self, path: &str) -> Option<&Group> {
+        self.groups().find(|g| g.path == path)
     }
     /// For `async=callback`: the callback type of the key param, the
     /// struct its events come in (its `const X*` param) and the name of

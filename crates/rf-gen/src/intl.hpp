@@ -14,7 +14,7 @@ inline std::string intl(Context& ui, RfFormatKind kind, double value, double val
     i.itemCount = count;
     i.options = options;
     i.locale = locale;
-    return std::string(ui.format(i));
+    return std::string(ui.locale.format(i));
 }
 } // namespace detail
 

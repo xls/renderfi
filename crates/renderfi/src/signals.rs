@@ -325,6 +325,9 @@ pub const ENV_SIGNALS: &[(&str, &str)] = &[
     ("env.language", "the code of the language table the UI shows, like \"de\"; \"\" for none"),
     ("env.width", "the width of the UI in pixels"),
     ("env.height", "the height of the UI in pixels"),
+    ("env.visible", "true while the window can be seen (document.visibilityState == \"visible\"; Ui::set_page_state)"),
+    ("env.focused", "true while the window has the keyboard focus (document.hasFocus())"),
+    ("env.online", "true while the network can be reached (navigator.onLine)"),
 ];
 
 impl Signals {
@@ -1204,7 +1207,9 @@ impl Ui {
             }
             Target::Style(node) => {
                 self.signals.stats.property_sets += 1;
-                if let Err(e) = self.set_style(node, &expr::text(&v)) {
+                // (as in React: no value or a bool is no style; a text is CSS)
+                let css = if matches!(v, Value::Null | Value::Bool(_)) { String::new() } else { expr::text(&v) };
+                if let Err(e) = self.set_style(node, &css) {
                     let src = self.signals.bindings[i as usize].as_ref().map(|b| b.expr.source.to_string()).unwrap_or_default();
                     error = Some(e.to_string().into());
                     self.frame.warn(format!("style={{{src}}}: {e}"));
@@ -1213,8 +1218,8 @@ impl Ui {
             Target::Var(node, name) => {
                 self.signals.stats.property_sets += 1;
                 let name = self.ctx.atom_name(name).unwrap_or_default();
-                // (no value: the property is taken away, and the sheets' value shows)
-                let text = (v != Value::Null).then(|| expr::text(&v));
+                // (no value or a bool: the property is taken away, and the sheets' value shows)
+                let text = (!matches!(v, Value::Null | Value::Bool(_))).then(|| expr::text(&v));
                 let _ = self.set_css_var(node, &name, text.as_deref());
             }
             Target::Watch(w) => self.watch_value(w, v),
@@ -1608,6 +1613,9 @@ impl Ui {
             ("env.language", Value::from(self.language().unwrap_or(""))),
             ("env.width", Value::Float(width as f64)),
             ("env.height", Value::Float(height as f64)),
+            ("env.visible", Value::Bool(self.page.visible)),
+            ("env.focused", Value::Bool(self.page.focused)),
+            ("env.online", Value::Bool(self.page.online)),
         ];
         let before = self.signals.logging.then(|| std::mem::replace(&mut self.signals.source, tools::WriteSource::Renderfi));
         for (path, v) in values {

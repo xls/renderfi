@@ -32,6 +32,12 @@ enum class Features {
 /// (the engine's message callback says which).
 int registerApi(asIScriptEngine* engine, Features features = Features::Present);
 
+/// Where the context is that the methods of Node act on (`node.set(...)`):
+/// the variable the host registers as `Context@ ui`, read at each call, so
+/// a host that changes the variable changes the context of Node too. Set
+/// it before scripts run; a Node method without one throws a script exception.
+void setContext(asIScriptEngine* engine, RfContext* context);
+
 /// Release what the bindings keep for an engine: the callbacks given to the
 /// library and the classes of script widgets. Call it after the contexts
 /// that scripts used are destroyed and before the engine is shut down.
@@ -123,6 +129,7 @@ int setArg(asIScriptContext* context, asUINT arg, const RfAppCreateInfo& value, 
 int setArg(asIScriptContext* context, asUINT arg, const RfWindowCreateInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfWindowState& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfAppEvent& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfSavedStateInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfFileDialogInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfNodeGraphViewInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfNodeGraphView& value, Holder& holder);
@@ -206,5 +213,10 @@ struct WidgetMethod {
 /// The methods of a native widget class (`create` and the callbacks of the
 /// spec), for editors: what a widget class can implement.
 const WidgetMethod* widgetMethods(size_t* count);
+
+/// A flag of the native widget info that the script class set with a method
+/// (`takesText`), as it was read when `registerWidget` ran for `type` in
+/// `context`. False for an unknown type or flag.
+bool widgetFlag(asIScriptEngine* engine, RfContext context, const std::string& type, const std::string& flag);
 
 } // namespace rfas

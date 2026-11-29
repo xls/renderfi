@@ -36,9 +36,10 @@ every other output. The rules live at the top of
 | C (spec) | AngelScript |
 |---|---|
 | `RfContext`, `RfWindow`, `RfApp` | reference types `Context@`, ... owned by the host |
+| the groups of the spec (`group=`) | the objects of [c-and-bindings.md](c-and-bindings.md#objects): `Context@` has the methods of `ui`, a part is a property that gives a type of its own (`ui.styles.set(...)`, `ui.engine.plugins.reload(...)`), a group without a handle is a namespace (`trace::begin(id)`) |
 | `RfWidget`, `RfPainter`, `RfTextLayout`, the handles marked `own=callback` | reference types that are valid only during the callback that gave them. The glue checks every use and throws a script exception for a stale one, so a script that keeps a `Painter@` cannot crash the host |
-| `RfNode`, `RfOwner` (u64 handles) | value types `Node`, `Owner` with `uint64 id`, `==` and `isNull()` |
-| `rfSetProperty(ctx, node, atom, &value)` | `ctx.setProperty(node, atom, value)`, and `ctx.setProperty(node, "text", value)`: every `RfAtom` parameter of a Context method also takes a string |
+| `RfNode`, `RfOwner` (u64 handles) | value types `Node`, `Owner` with `uint64 id`, `==` and `isNull()`. `Node` has the methods of the group `node` (`node.set(...)`, `node.layout()`, `node.tree.addItem(...)`); they act on the context the host gave with `rfas::setContext(engine, &ui)` |
+| `rfSetProperty(ctx, node, atom, &value)` | `node.set(atom, value)`, and `node.set("text", value)`: every `RfAtom` parameter of a method of the context, its parts or a node also takes a string |
 | `const char* s` + `size_t sLength` | `const string &in s` |
 | `out const char** p` + `out size_t* n` | a returned `string` (copied at once) |
 | `const T* p len=n` + `n` | `const array<T>@ p`; `len=6` (a fixed count) is checked |
@@ -76,8 +77,8 @@ runs, and `void*` and C function pointers (`rfSetNodeUserData`,
 `rfGetNodeUserData`, `rfGetProcAddress`): scripts keep their own maps; and
 the script host itself (`rfRegisterScriptHost`, `rfUnregisterScriptHost`): the
 host is the script host. Scripts do get the functions around sections
-(`ui.enumerateScripts()`, `ui.getScriptInfo`, `ui.reloadScript`,
-`ui.getScriptDiagnostics`), so an editor for scripts can be a script. A test
+(`ui.engine.scripts.enumerate()`, `ui.engine.scripts.getInfo`, `ui.engine.scripts.reload`,
+`ui.engine.scripts.getDiagnostics`), so an editor for scripts can be a script. A test
 (`every_function_is_bound_or_skipped`) fails when a spec function is neither
 bound, nor left out by a rule, nor in `SKIP`. So a new function that the
 rules cannot bind (a `void*` parameter, a pointer without `len=`) stops CI
@@ -178,8 +179,8 @@ Markup can hold script code, in a document and in a component:
   <component name="counter" props="count:int=0">
     <script type="text/angelscript">
       void inc(Node self) {
-          int n = int(ui.getProperty(self, "count").integer);
-          ui.setProperty(self, "count", Value(int64(n + 1)));
+          int n = int(self.get("count").integer);
+          self.set("count", Value(int64(n + 1)));
       }
     </script>
     <text>{count}</text>
@@ -813,8 +814,8 @@ depends on a host.
 - builds a shell with a box `host-main` for the scripts' UI. `rfEnableWidgets`
   gives it the same look as the Rust apps (the default skin, its theme
   colors, the dock's tabs and drag preview); a script picks another skin
-  with `ui.setSkin(RF_SKIN_HARBOR)` and the light side with
-  `ui.setSkinScheme(RF_SKIN_SCHEME_LIGHT)`. Scripts style their own UI with
+  with `ui.styles.setSkin(RF_SKIN_HARBOR)` and the light side with
+  `ui.styles.setSkinScheme(RF_SKIN_SCHEME_LIGHT)`. Scripts style their own UI with
   the theme variables (`var(--panel)`, `var(--accent)`, ...), as
   `modeler.as` does;
 - loads each script file as a **plugin**: an owner (`rfCreateOwner`), a
@@ -877,7 +878,7 @@ and more) come from rustc's `--print native-static-libs`.
 | script | what it shows |
 |---|---|
 | `hello.as` | markup, a button and a counter; `onAction`; a script error (the Crash button) becomes a diagnostic and the host goes on |
-| `widget.as` | a native widget class (`class Meter : NativeWidget`) with `measure`, `paint`, `event` and `access`, registered with `ui.registerWidget(info, "Meter")`; it throws when its `fail` property is set |
+| `widget.as` | a native widget class (`class Meter : NativeWidget`) with `measure`, `paint`, `event` and `access`, registered with `ui.engine.types.registerWidget(info, "Meter")`; it throws when its `fail` property is set |
 | `plugin.as` | an editor plugin: a dock panel (a new area under the editor's properties, so it adds to the editor and hides nothing), a menu item and a property grid for a type the script defines; unloading removes all of it |
 | `modeler.as` | the start of a modeler: a dock with an outliner (tree-view), a 3D viewport (a render target with a scene: one cube mesh drawn per object, the selection outlined) and a property panel; selecting in the outliner shows the object, edits in the panel change the scene |
 
@@ -943,7 +944,7 @@ class Meter : NativeWidget {
 TypeCreateInfo info;
 info.name = "level-meter";
 info.base = "box";
-ui.registerWidget(info, "Meter");
+ui.engine.types.registerWidget(info, "Meter");
 ```
 
 The methods are the callback fields of `RfNativeWidgetInfo` and
@@ -954,6 +955,13 @@ optional: a missing method is a NULL callback, so only a class with
 `layout` places its children itself. `void create(Widget@)` runs once for
 each new node. The glue makes one object of the class per node and releases
 it with the node.
+
+`bool takesText()` is not a callback. Return `true` from it when the widget
+takes typed text (a code editor, a terminal): the app loop then passes typed
+text to the focused widget, turns the input method on, and keys are not app
+shortcuts. The glue calls it once, on a temporary object, when
+`registerWidget` runs, and sets `RfNativeWidgetInfo.takesText`. No method, or
+a method that throws: `false`.
 
 A widget method that keeps its `Painter@` (or `Widget@`) and uses it after
 the callback gets a script exception, not a crash (the test checks it).

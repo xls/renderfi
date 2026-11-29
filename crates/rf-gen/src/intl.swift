@@ -31,7 +31,7 @@ extension Context {
         return try array.withUnsafeMutableBufferPointer { buf in
             info.pItems = UnsafePointer(buf.baseAddress)
             info.itemCount = UInt32(buf.count)
-            return try format(info)
+            return try self.locale.format(info)
         }
     }
 

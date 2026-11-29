@@ -149,6 +149,19 @@ Three more things differ from native code:
 | Pointer lock, full screen | the browser's (it only gives them after a click) |
 | Screen readers | a hidden copy of the accessibility tree in the page, with ARIA roles (see below) |
 
+### The page's life
+
+The page tells the app about its life (`rf_platform::Lifecycle`, see [the guide](../guide/app-lifecycle.md)) through events of the document and the window, which the loader `web/renderfi.js` passes on:
+
+| change | from |
+|---|---|
+| `Hidden`, `Shown` | `visibilitychange` (and a page that starts hidden) |
+| `Freeze`, `Resume` | `freeze` and `resume`; `pagehide` into the back-forward cache and `pageshow` out of it |
+| `QuitRequested` | `beforeunload`, or `pagehide` when no `beforeunload` came (phones). With `Platform::set_prevent_quit(true)`, `beforeunload` calls `preventDefault`: the browser asks the user. |
+| `Online`, `Offline` | `online` and `offline`; `Platform::online` reads `navigator.onLine` |
+
+The app's turn runs inside the page's event, so a save on `QuitRequested` (to `localStorage`) is done before the page goes. `rf_app::SavedState` keeps its values in `localStorage` under `renderfi.saved-state.<app>`.
+
 ## Limits
 
 - **WebGPU only.** There is no CPU renderer in the web build (fatmap is

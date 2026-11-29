@@ -167,19 +167,19 @@ pub fn in_rust() {
 
 ```python
 # from: examples/python/intl.py#intl
-def show_formats(ctx):
+def show_formats(ui):
     """Intl's options are keyword arguments; the locale is the context's (env.locale)."""
-    assert rf.format_number(lib, ctx, 1234.5, style="currency", currency="EUR") == "€1,234.50"
-    assert rf.format_number(lib, ctx, 1234567, notation="compact", locale="de") == "1,2 Mio."
+    assert ui.locale.format_number(1234.5, style="currency", currency="EUR") == "€1,234.50"
+    assert ui.locale.format_number(1234567, notation="compact", locale="de") == "1,2 Mio."
     t = datetime.datetime(2026, 3, 5, 14, 7, tzinfo=datetime.timezone.utc)
-    assert rf.format_date(lib, ctx, t, dateStyle="long", timeZone="UTC") == "March 5, 2026"
-    assert rf.relative_time(lib, ctx, -1, "day", numeric="auto") == "yesterday"
-    assert rf.plural(lib, ctx, 2, type="ordinal") == "two"
-    assert rf.format_list(lib, ctx, ["Anna", "Ben", "Carla"]) == "Anna, Ben, and Carla"
+    assert ui.locale.format_date(t, dateStyle="long", timeZone="UTC") == "March 5, 2026"
+    assert ui.locale.relative_time(-1, "day", numeric="auto") == "yesterday"
+    assert ui.locale.plural(2, type="ordinal") == "two"
+    assert ui.locale.format_list(["Anna", "Ben", "Carla"]) == "Anna, Ben, and Carla"
     # numbers and dates in French from now on (the texts keep their language)
-    rf.set_locale(lib, ctx, format="fr-FR")
-    assert rf.format_number(lib, ctx, 0.5, style="percent") == "50 %"
-    rf.set_locale(lib, ctx, format="system")
+    ui.locale.set(rf.RfLocaleInfo(format="fr-FR"))
+    assert ui.locale.format_number(0.5, style="percent") == "50 %"
+    ui.locale.set(rf.RfLocaleInfo(format="system"))
 ```
 
 C++ has `rf::formatNumber(ui, 1234.5, "{style: 'currency', currency: 'EUR'}")`, `rf::formatDate`, `rf::formatDateRange`, `rf::relativeTime`, `rf::plural` and `rf::formatList`; Swift has the same as methods of `Context` (`try ui.formatNumber(x, options: "...")`, times in seconds since 1970). Without the `intl` feature `rfFormat` returns `RF_ERROR_FEATURE_NOT_PRESENT` (`RF_FEATURE_INTL_BIT`).

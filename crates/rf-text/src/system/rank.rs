@@ -65,6 +65,13 @@ const MONO: &[&str] = &[
     "freemono",
 ];
 
+/// The UI font of the system first: on macOS the system font (its file
+/// names it ".SF NS" or "System Font"), on Windows Segoe UI.
+#[cfg(target_os = "macos")]
+const SYSTEM_UI: &[&str] = &[".sf ns", "system font", "sf pro text", "sf pro", "helvetica neue", "inter"];
+#[cfg(windows)]
+const SYSTEM_UI: &[&str] = &["segoe ui variable", "segoe ui", "inter"];
+#[cfg(not(any(target_os = "macos", windows)))]
 const SYSTEM_UI: &[&str] = &["inter", "adwaita sans", "cantarell", "segoe ui", "sf pro text", "roboto", "ubuntu"];
 
 /// The families to try for a CSS generic family name (lowercase), best

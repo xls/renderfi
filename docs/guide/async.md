@@ -124,31 +124,30 @@ The router gives the same per route: `router.signal()` (see [routes and history]
 - `rfCreateCancelGroup` with an `RfCancelGroupInfo`: a `parent` group, a `node` (the group ends with `RF_CANCEL_REASON_GONE` when the node is destroyed) and `timeoutMs`. `rfCancel` ends it, `rfGetCancelReason` reads it, `rfDestroyCancelGroup` forgets the handle.
 - `RfFetchInfo.cancelGroup`: the request stops with `RF_NET_ERROR_CANCELLED` (or `RF_NET_ERROR_TIMEOUT`) when the group ends. A request that ended before keeps its answer.
 - `rfFetch` gives a handle at once; its callback gets the events in `rfUpdate`, on the owner thread, and the last one is `RF_FETCH_EVENT_DONE`. `rfFetchCancel` stops one request.
-- The spec marks `rfFetch` with `async=callback key=callback:type done=RF_FETCH_EVENT_DONE`, so the bindings make an awaitable call of it: `fetch_async(lib, ctx, info)` in Python (an asyncio future inside a running loop, else a `concurrent.futures.Future`), `rf::fetchAsync(ctx, &info)` in C++ (a `std::future<rf::FetchEventAnswer>`), `context.fetchAsync(&info)` in Swift (`async throws`). The answer holds the handle (read the body with `rfFetchGetBody`, then `rfFetchRelease` it), a copy of the last event and its message.
+- The spec marks `rfFetch` with `async=callback key=callback:type done=RF_FETCH_EVENT_DONE`, so the bindings make an awaitable call of it: `ui.net.fetch_async(info)` in Python (an asyncio future inside a running loop, else a `concurrent.futures.Future`), `rf::fetchAsync(ctx, &info)` in C++ (a `std::future<rf::FetchEventAnswer>`), `ui.net.fetchAsync(&info)` in Swift (`async throws`). The answer holds the handle (read the body with `rfFetchGetBody`, `ui.net.fetchGetBody` in the bindings, then release it), a copy of the last event and its message.
 
 ```python
 # from: examples/python/async_fetch.py#py-async
-async def pump(ctx, *futures):
-    """The event loop of the app: rfUpdate delivers the requests' events (on
+async def pump(ui, *futures):
+    """The event loop of the app: update delivers the requests' events (on
     this thread); asyncio runs the code that awaits them."""
     while not all(f.done() for f in futures):
-        rf._ok(lib, ctx, lib.rfUpdate(ctx, 300.0, 200.0), "rfUpdate")
+        ui.update(300.0, 200.0)
         await asyncio.sleep(0.005)
 
 
-async def load_items(ctx, url, group):
+async def load_items(ui, url, group):
     """useEffect(() => { fetch(url, { signal }) ... }) without the effect:
     the request is started by the code that needs it and stops with its group."""
-    info = rf.RfFetchInfo(url=url, cancelGroup=group)
-    done = rf.fetch_async(lib, ctx, info)
-    await pump(ctx, done)
+    done = ui.net.fetch_async(rf.RfFetchInfo(url=url, cancelGroup=group))
+    await pump(ui, done)
     answer = await done
     try:
         if answer.event.error != rf.RF_NET_OK:
             return "error: " + answer.texts["message"]
-        return body(ctx, answer.handle)
+        return ui.net.fetch_get_body(answer.handle).decode()  # the bytes, copied
     finally:
-        lib.rfFetchRelease(ctx, answer.handle)
+        ui.net.fetch_release(answer.handle)
 ```
 
 ## Porting React data fetching

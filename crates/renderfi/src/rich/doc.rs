@@ -8,7 +8,8 @@
 //!
 //! The markup of the content (`to_markup`, `from_markup`) is a small part
 //! of HTML: p, h1 to h6, blockquote, ul, ol, li, strong, em, u, s, code,
-//! a and br. `from_markup` also reads the HTML of other apps (the
+//! a, br, and spans with a `style` of color, background-color,
+//! font-size and font-family. `from_markup` also reads the HTML of other apps (the
 //! clipboard): it keeps what it knows and drops the rest.
 
 use rf_text::{Attrs, RichText, grapheme};
@@ -283,13 +284,19 @@ impl Doc {
     /// the character before `a`). A link counts when all of it has the
     /// same target.
     pub fn marks(&self, a: Pos, b: Pos) -> Attrs {
+        self.marks_mixed(a, b).0
+    }
+
+    /// [`Doc::marks`], and which value styles (color, background, font
+    /// size, font family) differ over the range: those are None in the
+    /// marks then.
+    pub fn marks_mixed(&self, a: Pos, b: Pos) -> (Attrs, MixedStyles) {
         let (a, b) = (self.clamp(a.min(b)), self.clamp(a.max(b)));
         if a == b {
-            let mut m = self.blocks[a.block].text.attrs_at(a.offset);
-            m.color = None;
-            return m;
+            return (self.blocks[a.block].text.attrs_at(a.offset), MixedStyles::default());
         }
         let mut all: Option<Attrs> = None;
+        let mut mixed = MixedStyles::default();
         for i in a.block..=b.block {
             let t = &self.blocks[i].text;
             let from = if i == a.block { a.offset } else { 0 };
@@ -304,21 +311,40 @@ impl Doc {
                     continue;
                 }
                 all = Some(match all {
-                    None => Attrs { color: None, ..at.clone() },
-                    Some(m) => Attrs {
-                        bold: m.bold && at.bold,
-                        italic: m.italic && at.italic,
-                        underline: m.underline && at.underline,
-                        strike: m.strike && at.strike,
-                        code: m.code && at.code,
-                        color: None,
-                        link: if m.link == at.link { m.link } else { None },
-                    },
+                    None => at.clone(),
+                    Some(m) => {
+                        mixed.color |= m.color != at.color;
+                        mixed.background |= m.background != at.background;
+                        mixed.font_size |= m.font_size != at.font_size;
+                        mixed.font_family |= m.font_family != at.font_family;
+                        Attrs {
+                            bold: m.bold && at.bold,
+                            italic: m.italic && at.italic,
+                            underline: m.underline && at.underline,
+                            strike: m.strike && at.strike,
+                            code: m.code && at.code,
+                            color: if mixed.color { None } else { m.color },
+                            link: if m.link == at.link { m.link } else { None },
+                            background: if mixed.background { None } else { m.background },
+                            font_size: if mixed.font_size { None } else { m.font_size },
+                            font_family: if mixed.font_family { None } else { m.font_family },
+                        }
+                    }
                 });
             }
         }
-        all.unwrap_or_default()
+        (all.unwrap_or_default(), mixed)
     }
+}
+
+/// Which value styles differ over a selection ([`Doc::marks_mixed`],
+/// `TextFormat::mixed`): a toolbar shows them as mixed, not as unset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MixedStyles {
+    pub color: bool,
+    pub background: bool,
+    pub font_size: bool,
+    pub font_family: bool,
 }
 
 impl Doc {
@@ -428,6 +454,13 @@ pub(crate) fn inline_markup(t: &RichText, out: &mut String) {
             out.push_str("\">");
             close.push("</a>");
         }
+        let style = span_style(a);
+        if !style.is_empty() {
+            out.push_str("<span style=\"");
+            escape(&style, out);
+            out.push_str("\">");
+            close.push("</span>");
+        }
         for (on, tag) in [(a.bold, "strong"), (a.italic, "em"), (a.underline, "u"), (a.strike, "s"), (a.code, "code")] {
             if on {
                 out.push('<');
@@ -457,6 +490,71 @@ pub(crate) fn inline_markup(t: &RichText, out: &mut String) {
             out.push_str(c);
         }
     }
+}
+
+/// A color as CSS: `#rrggbb`, or `#rrggbbaa` when it is not opaque.
+pub(crate) fn css_color(c: u32) -> String {
+    let (a, r, g, b) = (c >> 24, (c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff);
+    if a == 0xff { format!("#{r:02x}{g:02x}{b:02x}") } else { format!("#{r:02x}{g:02x}{b:02x}{a:02x}") }
+}
+
+/// A font size of [`Attrs::font_size`] (hundredths of a pixel) as CSS.
+pub(crate) fn css_size(hundredths: u32) -> String {
+    if hundredths.is_multiple_of(100) { format!("{}px", hundredths / 100) } else { format!("{}px", hundredths as f32 / 100.0) }
+}
+
+/// The CSS of the value styles of a run (color, background, font size and
+/// family), such as `color: #e5534b; font-size: 18px`. Empty when it has
+/// none.
+pub(crate) fn span_style(a: &Attrs) -> String {
+    let mut parts = Vec::new();
+    if let Some(c) = a.color {
+        parts.push(format!("color: {}", css_color(c)));
+    }
+    if let Some(c) = a.background {
+        parts.push(format!("background-color: {}", css_color(c)));
+    }
+    if let Some(s) = a.font_size {
+        parts.push(format!("font-size: {}", css_size(s)));
+    }
+    if let Some(f) = &a.font_family {
+        parts.push(format!("font-family: {f}"));
+    }
+    parts.join("; ")
+}
+
+/// A CSS font size in hundredths of a pixel: `px`, `pt`, `rem` (16 px),
+/// a number, or a keyword (`small` ... `xx-large`). Sizes relative to the
+/// parent (`em`, `%`, `smaller`) give None.
+pub(crate) fn parse_font_size(v: &str) -> Option<u32> {
+    let v = v.trim().to_ascii_lowercase();
+    let px = match v.as_str() {
+        "xx-small" => 9.0,
+        "x-small" => 10.0,
+        "small" => 13.0,
+        "medium" => 16.0,
+        "large" => 18.0,
+        "x-large" => 24.0,
+        "xx-large" => 32.0,
+        "xxx-large" => 48.0,
+        _ => {
+            let (num, unit) = v.split_at(v.find(|c: char| c.is_ascii_alphabetic() || c == '%').unwrap_or(v.len()));
+            let n: f32 = num.trim().parse().ok()?;
+            match unit {
+                "" | "px" => n,
+                "pt" => n * 4.0 / 3.0,
+                "rem" => n * 16.0,
+                _ => return None,
+            }
+        }
+    };
+    (px > 0.0 && px <= 2000.0).then(|| (px * 100.0).round() as u32)
+}
+
+/// A CSS `font-family` list, cleaned: None when empty or `inherit`.
+pub(crate) fn parse_font_family(v: &str) -> Option<Arc<str>> {
+    let v = v.trim();
+    (!v.is_empty() && !matches!(v.to_ascii_lowercase().as_str(), "inherit" | "initial" | "unset")).then(|| Arc::from(v))
 }
 
 /// The `style` attribute of a block (empty for the defaults).
@@ -640,9 +738,22 @@ fn parse_style(style: &str, attrs: &mut Attrs, align: Option<&mut Align>, indent
     let mut align = align;
     let mut indent = indent;
     for decl in style.split(';') {
-        let Some((k, v)) = decl.split_once(':') else { continue };
-        let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().to_ascii_lowercase());
+        let Some((k, raw)) = decl.split_once(':') else { continue };
+        let (k, v) = (k.trim().to_ascii_lowercase(), raw.trim().to_ascii_lowercase());
         match k.as_str() {
+            "color" => attrs.color = rf_core::value::parse_color(&v).or(attrs.color),
+            // (a background that is an image or a gradient is not a highlight)
+            "background-color" | "background" => {
+                if let Some(c) = rf_core::value::parse_color(&v) {
+                    attrs.background = (c >> 24 != 0).then_some(c);
+                }
+            }
+            "font-size" => attrs.font_size = parse_font_size(&v).or(attrs.font_size),
+            "font-family" => {
+                if let Some(f) = parse_font_family(raw) {
+                    attrs.font_family = Some(f);
+                }
+            }
             "font-weight" if v == "bold" || v == "bolder" || v.parse::<u32>().is_ok_and(|w| w >= 600) => attrs.bold = true,
             "font-style" if v == "italic" || v == "oblique" => attrs.italic = true,
             "text-decoration" | "text-decoration-line" => {
@@ -739,6 +850,13 @@ impl Parser {
             a.code |= m.code;
             if m.link.is_some() {
                 a.link = m.link.clone();
+            }
+            // (an inner element's value wins)
+            a.color = m.color.or(a.color);
+            a.background = m.background.or(a.background);
+            a.font_size = m.font_size.or(a.font_size);
+            if m.font_family.is_some() {
+                a.font_family = m.font_family.clone();
             }
         }
         a
@@ -945,6 +1063,16 @@ impl Parser {
                     "s" | "del" | "strike" => a.strike = true,
                     "code" | "kbd" | "samp" | "tt" => a.code = true,
                     "a" => a.link = attr(body, "href").or_else(|| attr(body, "data-href")).map(Arc::from),
+                    // a highlight (TipTap's Highlight: the color in data-color or the style)
+                    "mark" => {
+                        let c = attr(body, "data-color").and_then(|c| rf_core::value::parse_color(&c));
+                        a.background = a.background.or(c).or(Some(0xFFFF_FF00));
+                    }
+                    // the old font element of word processors
+                    "font" => {
+                        a.color = a.color.or_else(|| attr(body, "color").and_then(|c| rf_core::value::parse_color(&c)));
+                        a.font_family = a.font_family.or_else(|| attr(body, "face").and_then(|f| parse_font_family(&f)));
+                    }
                     "span" => {
                         // the classes the view gives spans without the HTML preset
                         if let Some(class) = attr(body, "class") {

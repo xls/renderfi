@@ -216,6 +216,7 @@ pub const RF_STRUCTURE_TYPE_TEXT_EDIT_INFO: RfStructureType = 89;
 pub const RF_STRUCTURE_TYPE_TEXT_FORMAT: RfStructureType = 90;
 pub const RF_STRUCTURE_TYPE_TEXT_SELECTION: RfStructureType = 91;
 pub const RF_STRUCTURE_TYPE_BEFORE_INPUT: RfStructureType = 92;
+pub const RF_STRUCTURE_TYPE_SAVED_STATE_INFO: RfStructureType = 93;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1129,6 +1130,8 @@ pub struct RfNativeWidgetInfo {
     pub access: RfWidgetAccessFn,
     /// NULL: child nodes are laid out by the node's display (flex, grid, block).
     pub layout: RfWidgetLayoutFn,
+    /// 1: the widget takes typed text (a code editor, a terminal). While it has the focus, the app loop passes typed text to it and turns the input method on, and keys are not app shortcuts. 0: letters stay shortcuts (a viewport, a chart).
+    pub takesText: RfBool32,
 }
 
 /// Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. [thread: owner, reenter: limited]
@@ -1878,6 +1881,9 @@ pub struct RfWindowCreateInfo {
     pub anchor: RfRect,
     /// Popups: take the keyboard and the pointer while open (menus).
     pub grab: RfBool32,
+    /// With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept.
+    pub stateKey: *const c_char,
+    pub stateKeyLength: usize,
 }
 
 /// What rfGetWindowState tells about a window.
@@ -1906,6 +1912,9 @@ pub struct RfWindowState {
     pub transparent: RfBool32,
     /// The material the window shows now: what the window system gave. It can be another one than the app asked for, or none.
     pub material: RfWindowMaterial,
+    pub maximized: RfBool32,
+    /// It can be seen and draws: not minimized, not covered or on another virtual desktop (where the system tells), and the app is not frozen. env.visible in markup.
+    pub shown: RfBool32,
 }
 
 /// What an RfAppEvent says.
@@ -1932,6 +1941,27 @@ pub const RF_APP_EVENT_CLIPBOARD_TEXT: RfAppEventType = 8;
 pub const RF_APP_EVENT_FILES_CHOSEN: RfAppEventType = 9;
 /// request, text: a file dialog or rfOpenUrl failed, and why.
 pub const RF_APP_EVENT_REQUEST_FAILED: RfAppEventType = 10;
+/// window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle).
+pub const RF_APP_EVENT_LIFECYCLE: RfAppEventType = 11;
+
+/// What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.
+pub type RfLifecycle = i32;
+/// The window can be seen again (visibilitychange to visible). It draws one frame at once.
+pub const RF_LIFECYCLE_SHOWN: RfLifecycle = 0;
+/// The window cannot be seen: minimized, fully covered (where the system tells), on another virtual desktop, a hidden tab. It draws nothing and asks for no frames until SHOWN.
+pub const RF_LIFECYCLE_HIDDEN: RfLifecycle = 1;
+/// The system goes to sleep, or the browser freezes the page. Save what must not get lost. No window draws until RESUME.
+pub const RF_LIFECYCLE_FREEZE: RfLifecycle = 2;
+/// The system woke up, or the page was thawed. Times jumped: check timers and connections.
+pub const RF_LIFECYCLE_RESUME: RfLifecycle = 3;
+/// The system is low on memory: drop caches.
+pub const RF_LIFECYCLE_LOW_MEMORY: RfLifecycle = 4;
+/// The system or the user asks the app to quit (log out, shut down, Cmd+Q, the page closes: beforeunload, pagehide). Save now. With rfSetPreventQuit the system's quit is refused where it can be; quit by yourself after asking the user.
+pub const RF_LIFECYCLE_QUIT_REQUESTED: RfLifecycle = 5;
+/// The network can be reached again.
+pub const RF_LIFECYCLE_ONLINE: RfLifecycle = 6;
+/// The network cannot be reached.
+pub const RF_LIFECYCLE_OFFLINE: RfLifecycle = 7;
 
 /// Something that happened to the app or a window. Fields not used by the type are 0.
 #[repr(C)]
@@ -1957,6 +1987,24 @@ pub struct RfAppEvent {
     /// UTF-8, valid until the next rfNextAppEvent.
     pub text: *const c_char,
     pub textLength: usize,
+    /// RF_APP_EVENT_LIFECYCLE: what happened.
+    pub lifecycle: RfLifecycle,
+}
+
+/// Parameters for rfOpenSavedState.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfSavedStateInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The app's folder in the user's settings folder ($XDG_CONFIG_HOME on Linux, %APPDATA% on Windows, ~/Library/Application Support on macOS; localStorage on the web). Empty: the id of rfCreateApp.
+    pub folder: *const c_char,
+    pub folderLength: usize,
+    /// A file to use instead of the settings folder (tests, portable apps). Empty: the settings folder.
+    pub path: *const c_char,
+    pub pathLength: usize,
+    /// 0: written only by rfSaveState. Else written this many milliseconds after the last change (a drag of a window edge writes once), and at once when a kept window is asked to close or the app is asked to quit or is frozen.
+    pub autosaveMs: u32,
 }
 
 /// What a file dialog asks for.
@@ -4036,6 +4084,14 @@ pub const RF_TEXT_COMMAND_PASTE: RfTextCommand = 28;
 pub const RF_TEXT_COMMAND_PASTE_PLAIN: RfTextCommand = 29;
 /// Replace all the content with the markup in pText, as one undo step.
 pub const RF_TEXT_COMMAND_SET_MARKUP: RfTextCommand = 30;
+/// The color of the selected text: pText is a CSS color (#e5534b, rgb(), a name). An empty pText takes the color away. With only a caret: for the next typed text.
+pub const RF_TEXT_COMMAND_TEXT_COLOR: RfTextCommand = 31;
+/// A highlight (background-color) on the selected text: pText is a CSS color. When all the selection has that highlight already, or pText is empty, the highlight goes.
+pub const RF_TEXT_COMMAND_HIGHLIGHT: RfTextCommand = 32;
+/// The font size of the selected text: pText is a CSS size (18px, 12pt, 1.5rem, large). An empty pText takes it away.
+pub const RF_TEXT_COMMAND_FONT_SIZE: RfTextCommand = 33;
+/// The font of the selected text: pText is a CSS font-family list (Georgia, serif). An empty pText takes it away.
+pub const RF_TEXT_COMMAND_FONT_FAMILY: RfTextCommand = 34;
 
 /// The inline styles of text in editable content.
 pub type RfTextMarkFlags = u32;
@@ -4051,6 +4107,14 @@ pub const RF_TEXT_MARK_STRIKETHROUGH_BIT: RfTextMarkFlags = 8;
 pub const RF_TEXT_MARK_CODE_BIT: RfTextMarkFlags = 16;
 /// a with href.
 pub const RF_TEXT_MARK_LINK_BIT: RfTextMarkFlags = 32;
+/// A text color (RfTextFormat.color).
+pub const RF_TEXT_MARK_COLOR_BIT: RfTextMarkFlags = 64;
+/// A highlight (RfTextFormat.highlight).
+pub const RF_TEXT_MARK_HIGHLIGHT_BIT: RfTextMarkFlags = 128;
+/// A font size (RfTextFormat.fontSize).
+pub const RF_TEXT_MARK_FONT_SIZE_BIT: RfTextMarkFlags = 256;
+/// A font (font-family; read it from the markup).
+pub const RF_TEXT_MARK_FONT_FAMILY_BIT: RfTextMarkFlags = 512;
 
 /// What a block of editable content is.
 pub type RfTextBlockKind = i32;
@@ -4136,6 +4200,14 @@ pub const RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER: RfEditInputType = 28;
 pub const RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT: RfEditInputType = 29;
 /// formatJustifyFull
 pub const RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL: RfEditInputType = 30;
+/// formatFontColor
+pub const RF_EDIT_INPUT_FORMAT_FONT_COLOR: RfEditInputType = 31;
+/// formatBackColor: a highlight
+pub const RF_EDIT_INPUT_FORMAT_BACK_COLOR: RfEditInputType = 32;
+/// formatFontName
+pub const RF_EDIT_INPUT_FORMAT_FONT_NAME: RfEditInputType = 33;
+/// formatFontSize (not in the web's list)
+pub const RF_EDIT_INPUT_FORMAT_FONT_SIZE: RfEditInputType = 34;
 
 /// What rfTextEdit does, and where.
 #[repr(C)]
@@ -4146,7 +4218,7 @@ pub struct RfTextEditInfo {
     /// The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus.
     pub node: RfNode,
     pub command: RfTextCommand,
-    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL.
+    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup; RF_TEXT_COMMAND_TEXT_COLOR and RF_TEXT_COMMAND_HIGHLIGHT: a CSS color; RF_TEXT_COMMAND_FONT_SIZE: a CSS size; RF_TEXT_COMMAND_FONT_FAMILY: a font-family list. Else NULL.
     pub pText: *const c_char,
     pub pTextLength: usize,
     /// RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0.
@@ -4159,8 +4231,16 @@ pub struct RfTextEditInfo {
 pub struct RfTextFormat {
     pub sType: RfStructureType,
     pub pNext: *const c_void,
-    /// The styles all of the selected text has; with only a caret, what typing there gives.
+    /// The styles all of the selected text has; with only a caret, what typing there gives. RF_TEXT_MARK_COLOR_BIT and the other value bits: all of it has the same value.
     pub marks: RfTextMarkFlags,
+    /// The value styles (RF_TEXT_MARK_COLOR_BIT, RF_TEXT_MARK_HIGHLIGHT_BIT, RF_TEXT_MARK_FONT_SIZE_BIT, RF_TEXT_MARK_FONT_FAMILY_BIT) that differ over the selection: a toolbar shows them as mixed.
+    pub mixed: RfTextMarkFlags,
+    /// The text color (0xAARRGGBB, straight alpha) when marks has RF_TEXT_MARK_COLOR_BIT, else 0.
+    pub color: u32,
+    /// The highlight color (0xAARRGGBB) when marks has RF_TEXT_MARK_HIGHLIGHT_BIT, else 0.
+    pub highlight: u32,
+    /// The font size in CSS pixels when marks has RF_TEXT_MARK_FONT_SIZE_BIT, else 0.
+    pub fontSize: f32,
     /// The kind of the block of the selection's focus.
     pub block: RfTextBlockKind,
     /// Its heading level (1 to 6), else 0.
@@ -4430,6 +4510,12 @@ pub type PFN_rfSetWindowPosition = unsafe extern "C" fn(RfWindow, i32, i32) -> R
 pub type PFN_rfSetWindowVisible = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfFocusWindow = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfSetWindowFullscreen = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
+pub type PFN_rfSetWindowMaximized = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
+pub type PFN_rfSetPreventQuit = unsafe extern "C" fn(RfApp, RfBool32) -> RfResult;
+pub type PFN_rfOpenSavedState = unsafe extern "C" fn(RfApp, *const RfSavedStateInfo) -> RfResult;
+pub type PFN_rfGetSavedValue = unsafe extern "C" fn(RfApp, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfSetSavedValue = unsafe extern "C" fn(RfApp, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfSaveState = unsafe extern "C" fn(RfApp) -> RfResult;
 pub type PFN_rfSetWindowMaterial = unsafe extern "C" fn(RfWindow, RfWindowMaterial) -> RfResult;
 pub type PFN_rfSetClipboardText = unsafe extern "C" fn(RfWindow, *const c_char, usize) -> RfResult;
 pub type PFN_rfRequestClipboardText = unsafe extern "C" fn(RfWindow) -> RfResult;
@@ -4792,6 +4878,12 @@ pub struct Api {
     pub rfSetWindowVisible: PFN_rfSetWindowVisible,
     pub rfFocusWindow: PFN_rfFocusWindow,
     pub rfSetWindowFullscreen: PFN_rfSetWindowFullscreen,
+    pub rfSetWindowMaximized: PFN_rfSetWindowMaximized,
+    pub rfSetPreventQuit: PFN_rfSetPreventQuit,
+    pub rfOpenSavedState: PFN_rfOpenSavedState,
+    pub rfGetSavedValue: PFN_rfGetSavedValue,
+    pub rfSetSavedValue: PFN_rfSetSavedValue,
+    pub rfSaveState: PFN_rfSaveState,
     pub rfSetWindowMaterial: PFN_rfSetWindowMaterial,
     pub rfSetClipboardText: PFN_rfSetClipboardText,
     pub rfRequestClipboardText: PFN_rfRequestClipboardText,
@@ -5164,6 +5256,12 @@ impl Api {
             rfSetWindowVisible: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowVisible>(f("rfSetWindowVisible")?) },
             rfFocusWindow: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFocusWindow>(f("rfFocusWindow")?) },
             rfSetWindowFullscreen: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowFullscreen>(f("rfSetWindowFullscreen")?) },
+            rfSetWindowMaximized: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowMaximized>(f("rfSetWindowMaximized")?) },
+            rfSetPreventQuit: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreventQuit>(f("rfSetPreventQuit")?) },
+            rfOpenSavedState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfOpenSavedState>(f("rfOpenSavedState")?) },
+            rfGetSavedValue: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetSavedValue>(f("rfGetSavedValue")?) },
+            rfSetSavedValue: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetSavedValue>(f("rfSetSavedValue")?) },
+            rfSaveState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSaveState>(f("rfSaveState")?) },
             rfSetWindowMaterial: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowMaterial>(f("rfSetWindowMaterial")?) },
             rfSetClipboardText: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetClipboardText>(f("rfSetClipboardText")?) },
             rfRequestClipboardText: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRequestClipboardText>(f("rfRequestClipboardText")?) },
