@@ -870,6 +870,9 @@ pub(crate) struct FrameState {
     pub(crate) debug: Option<DebugOverlay>,
     /// The inspector's highlight (`Ui::set_highlight`): drawn the same way.
     pub(crate) highlight: Option<DebugOverlay>,
+    /// More nodes a tool marks with an outline (`Ui::set_highlight_nodes`):
+    /// the readers of a signal. Empty in apps without tools.
+    pub(crate) highlight_nodes: Vec<NodeId>,
     /// Shapes a tool draws over the frame (`Ui::set_marks`), and the fonts
     /// for their labels.
     pub(crate) marks: Vec<Mark>,
@@ -6356,6 +6359,24 @@ impl FrameState {
         }
     }
 
+    /// `node` tinted and outlined where it is drawn: scrolled, and turned
+    /// and scaled by the transforms at and above it. Nothing for a node
+    /// that is not laid out.
+    fn node_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, scroll: &HashMap<NodeId, (f32, f32)>, tint: u32, line: u32) {
+        let Some(l) = self.layout(node) else { return };
+        let m = self.node_to_screen(ctx, scroll, node);
+        let shape = if rf_render::only_moves(&m) { rf_render::map_rect(&m, &l.rect) } else { l.rect };
+        let turned = !rf_render::only_moves(&m);
+        if turned {
+            dl.push_transform(m, false);
+        }
+        dl.rect(shape, 0.0, Fill::Solid(tint));
+        dl.border(shape, 0.0, 1.0, line);
+        if turned {
+            dl.pop_transform();
+        }
+    }
+
     /// The debug overlay and the inspector's highlight: `node` marked
     /// where it is on screen, and a label with its type, id, classes and size.
     #[allow(clippy::too_many_arguments)]
@@ -6380,21 +6401,7 @@ impl FrameState {
                 }
                 dl.rect(bm.content, 0.0, Fill::Solid(0xA86F_A8DC));
             }
-            _ => {
-                // The outline is the node's box as it is drawn: scrolled, and
-                // turned and scaled by the transforms at and above it.
-                let m = self.node_to_screen(ctx, scroll, node);
-                let shape = if rf_render::only_moves(&m) { rf_render::map_rect(&m, &l.rect) } else { l.rect };
-                let turned = !rf_render::only_moves(&m);
-                if turned {
-                    dl.push_transform(m, false);
-                }
-                dl.rect(shape, 0.0, Fill::Solid(0x224A_8CFF));
-                dl.border(shape, 0.0, 1.0, 0xFF4A_8CFF);
-                if turned {
-                    dl.pop_transform();
-                }
-            }
+            _ => self.node_outline(dl, ctx, node, scroll, 0x224A_8CFF, 0xFF4A_8CFF),
         }
         if look.is_some_and(|h| h.layout) && matches!(l.style.layout.display, L::Display::Flex | L::Display::Grid) {
             self.layout_overlay(dl, ctx, node, bm.content, scroll);
@@ -7610,6 +7617,9 @@ impl FrameState {
                 let label = overlay.as_ref().and_then(|d| d.label.as_deref());
                 self.debug_outline(&mut dl, ctx, node, look, label, font_set, &fonts, scroll);
             }
+        }
+        for &node in &self.highlight_nodes {
+            self.node_outline(&mut dl, ctx, node, scroll, 0x3367_C23A, 0xFF67_C23A);
         }
         // Forget the pictures of nodes that are layers no more. (A layer
         // inside a kept piece that was used again was not visited: its
