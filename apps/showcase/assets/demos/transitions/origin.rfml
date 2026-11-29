@@ -1,6 +1,6 @@
 <box class="demo t-origin">
-  <text class="hint">The same rotate(60deg) around four different points. Press the button or hover a cell.</text>
-  <button class="switch try" on-click="toggle"><text>Rotate</text></button>
+  <text class="hint">The same rotate(60deg) around four different points. Press play or hover a cell.</text>
+  <button class="play switch try" on-click="toggle"><svg/><text>Play</text></button>
   <box class="row">
     <box class="cell"><box class="shape tl"/><text class="label">top left</text></box>
     <box class="cell"><box class="shape c"/><text class="label">center</text></box>

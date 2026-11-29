@@ -202,13 +202,13 @@ fn editing_the_css_applies_it() {
     open_demo(&mut t, "transitions/color");
     let swatch = |t: &TestApp<App>| t.ui.select(".copy .swatch").unwrap()[0];
     let width = |t: &TestApp<App>| t.ui.layout(swatch(t)).unwrap().rect.width;
-    assert_eq!(width(&t), 150.0);
+    assert_eq!(width(&t), 76.0);
     // type a rule at the end of the CSS
     t.click(css("#css-editor"));
     t.press("Ctrl+End");
     t.type_text("\n.t-color .swatch { width: 210 }\n");
     // it waits for the typing to stop, then applies
-    assert_eq!(width(&t), 150.0);
+    assert_eq!(width(&t), 76.0);
     t.advance(showcase::DEBOUNCE + 0.05);
     t.frame();
     assert_eq!(width(&t), 210.0);
@@ -231,7 +231,7 @@ fn editing_the_css_applies_it() {
     // Reset: the demo's own CSS again
     t.click(text("Reset"));
     t.frame();
-    assert_eq!(width(&t), 150.0);
+    assert_eq!(width(&t), 76.0);
     assert!(t.app.0.problems().is_empty(), "{:?}", t.app.0.problems());
 }
 

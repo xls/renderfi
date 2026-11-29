@@ -1,14 +1,50 @@
-/* Glass: backdrop-filter blurs what is behind a panel, over shapes that
-   move. */
-.e-glass .scene { width: 520; height: 260; border-radius: 12; overflow: hidden; background-color: #1b1f3a }
-.e-glass .blob { position: absolute; width: 140; height: 140; border-radius: 70 }
-.e-glass .a { left: 40; top: 30; background-color: #ff5f6d; animation: e-glass-a 6s ease-in-out infinite alternate }
-.e-glass .b { left: 300; top: 90; background-color: #4a8cff; animation: e-glass-b 7s ease-in-out infinite alternate }
-.e-glass .c { left: 180; top: 140; background-color: #47e891; animation: e-glass-b 5s ease-in-out infinite alternate }
-.e-glass .pane { position: absolute; left: 110; top: 60; width: 300; height: 140; border-radius: 16;
-                 padding: 16; flex-direction: column; gap: 6;
-                 background-color: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.3);
-                 backdrop-filter: blur(18px) saturate(1.4) }
+/* Glass: backdrop-filter blurs what is behind a panel. The art behind it
+   is CSS only: an aurora of blurred lights, a ring from a conic
+   gradient and a mask, glossy orbs that move, a bar and a grid of dots
+   with sharp edges, so the blur shows well. */
+.e-glass .scene { width: 620; height: 300; border-radius: 18; overflow: hidden;
+  background-image: linear-gradient(135deg, #120d2e, #2a2060 55%, #10263f) }
+/* the aurora: three big soft lights */
+.e-glass .glow { position: absolute; border-radius: 50%; filter: blur(50px); opacity: 0.75 }
+.e-glass .g1 { left: -60; top: -60; width: 280; height: 220; background-color: #ff6ec4 }
+.e-glass .g2 { left: 420; top: -80; width: 300; height: 240; background-color: #7873f5 }
+.e-glass .g3 { left: 180; top: 220; width: 320; height: 180; background-color: #2dd4bf }
+.e-glass .ring { position: absolute; left: 380; top: 40; width: 190; height: 190; border-radius: 50%;
+  background-image: conic-gradient(#ff9a8b, #ff6a88, #c471f5, #12c2e9, #ffd56b, #ff9a8b);
+  mask-image: radial-gradient(circle, #00000000 54%, #000000 55%);
+  animation: e-glass-turn 14s linear infinite }
+.e-glass .orb { position: absolute; border-radius: 50% }
+.e-glass .gold { left: 70; top: 40; width: 120; height: 120; animation: e-glass-a 7s ease-in-out infinite alternate;
+  background-image: radial-gradient(circle at 35% 30%, #fff7d6, #fbbf24 35%, #f97316 75%, #c2410c) }
+.e-glass .cyan { left: 300; top: 170; width: 90; height: 90; animation: e-glass-b 6s ease-in-out infinite alternate;
+  background-image: radial-gradient(circle at 35% 30%, #e0fbff, #22d3ee 40%, #0e7490) }
+.e-glass .pink { left: 210; top: 10; width: 46; height: 46; animation: e-glass-b 5s ease-in-out infinite alternate-reverse;
+  background-image: radial-gradient(circle at 35% 30%, #ffe4f1, #f472b6 45%, #be185d) }
+.e-glass .bar { position: absolute; left: 150; top: 200; width: 260; height: 30; border-radius: 15; transform: rotate(-14deg);
+  background-image: linear-gradient(90deg, #f472b6, #fb923c, #facc15) }
+.e-glass .dots { position: absolute; left: 20; top: 190; width: 150; height: 100;
+  background-image: radial-gradient(circle, #ffffffcc 1.6px, #ffffff00 2.2px); background-size: 16px 16px }
+
+/* the glass: a light tint, a blur, more colour, a bright edge */
+.e-glass .pane { position: absolute; left: 130; top: 70; width: 320; height: 160; flex-direction: column; padding: 20; gap: 8; border-radius: 20;
+  background-color: #ffffff1f; border: 1px solid #ffffff59;
+  box-shadow: inset 0 1px 0 #ffffff66, 0 24px 48px #0000004d;
+  backdrop-filter: blur(20px) saturate(1.6) }
 .e-glass .pane text { color: #ffffff }
-@keyframes e-glass-a { from { transform: translate(0px, 0px) } to { transform: translate(160px, 40px) } }
-@keyframes e-glass-b { from { transform: translate(0px, 0px) } to { transform: translate(-200px, -50px) } }
+.e-glass .title { font-size: 20; font-weight: bold }
+.e-glass .code { font-family: mono; font-size: 12; opacity: 0.85 }
+.e-glass .player { flex-direction: row; align-items: center; gap: 12; margin-top: 14 }
+.e-glass .play { width: 38; height: 38; border-radius: 19; align-items: center; justify-content: center;
+  background-color: #ffffff; color: #2a2060 }
+.e-glass .play svg { width: 16; height: 16; margin-left: 3 }
+.e-glass .track { flex-grow: 1; height: 5; border-radius: 3; background-color: #ffffff40 }
+.e-glass .done { width: 62%; height: 5; border-radius: 3; background-image: linear-gradient(90deg, #ffffff, #c4b5fd) }
+.e-glass .time { font-size: 12; font-variant-numeric: tabular-nums }
+/* a thin glass: little blur, the shapes stay sharp */
+.e-glass .chip { position: absolute; left: 430; top: 206; padding: 8 14; border-radius: 16; border: 1px solid #ffffff59;
+  background-color: #ffffff1a; backdrop-filter: blur(4px) }
+.e-glass .chip text { color: #ffffff; font-size: 12 }
+
+@keyframes e-glass-a { from { transform: translate(0px, 0px) } to { transform: translate(120px, 50px) } }
+@keyframes e-glass-b { from { transform: translate(0px, 0px) } to { transform: translate(-140px, -40px) } }
+@keyframes e-glass-turn { to { transform: rotate(360deg) } }

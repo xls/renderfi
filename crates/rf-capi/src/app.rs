@@ -543,6 +543,7 @@ pub unsafe extern "C" fn rfSetSkin(context: RfContext, skin: RfSkin) -> RfResult
             RF_SKIN_MONO => Skin::Mono,
             RF_SKIN_SLATE => Skin::Slate,
             RF_SKIN_PLATFORM => Skin::platform(),
+            RF_SKIN_TOKYO => Skin::Tokyo,
             _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkin: unknown skin"),
         };
         skin_result("rfSetSkin", rf_widgets::skin::set(ui, skin))

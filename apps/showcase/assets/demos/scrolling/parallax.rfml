@@ -1,9 +1,17 @@
 <box class="demo s-parallax">
-  <text class="hint">Three layers at three speeds give depth. Speed and stress them with the controls above.</text>
+  <text class="hint">Layers that move at different speeds give depth: stars, a shooting star, a glowing moon, three mountain ranges, fog and fireflies. Only transforms and opacity change: the pictures of the layers are kept and moved.</text>
   <box class="view">
+    <box class="layer stars"><box/><box/></box>
     <box class="moon"/>
-    <box class="layer far"><box/><box/><box/><box/><box/><box/><box/><box/></box>
-    <box class="layer mid"><box/><box/><box/><box/><box/><box/><box/><box/></box>
-    <box class="layer near"><box/><box/><box/><box/><box/><box/><box/><box/></box>
+    <box class="comet"/>
+    <box class="layer far"><box/><box/></box>
+    <box class="layer mid"><box/><box/></box>
+    <box class="layer fog"><box/><box/></box>
+    <box class="layer near"><box/><box/></box>
+    <box class="flies">
+      <box style="left: 120; top: 210"/><box style="left: 260; top: 240; animation-delay: -1.2s"/><box style="left: 420; top: 200; animation-delay: -2.5s"/>
+      <box style="left: 590; top: 250; animation-delay: -0.6s"/><box style="left: 700; top: 215; animation-delay: -3.1s"/><box style="left: 820; top: 235; animation-delay: -1.8s"/>
+    </box>
+    <box class="glow"/>
   </box>
 </box>

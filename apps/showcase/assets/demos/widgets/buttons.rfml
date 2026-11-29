@@ -1,41 +1,70 @@
 <box class="demo w-buttons">
-  <text class="hint">Hover and press them. Tab moves the focus ring. The skin switch at the top right restyles them all.</text>
-  <box class="widget-states">
-    <box class="widget-state">
-      <text class="label">Normal</text>
-      <button on-click="toast:success" tooltip="A plain button"><text>Save</text></button>
-    </box>
-    <box class="widget-state">
-      <text class="label">Primary (class="primary")</text>
-      <button class="primary try" on-click="toast:success"><text>Publish</text></button>
-    </box>
-    <box class="widget-state">
-      <text class="label">Disabled</text>
-      <button disabled><text>Export</text></button>
-    </box>
-    <box class="widget-state">
-      <text class="label">With an icon</text>
-      <button on-click="toast:info"><svg src="rf-search"/><text>Find</text></button>
-    </box>
-    <box class="widget-state">
-      <text class="label">Icon only</text>
-      <button class="icon" on-click="toast:info" tooltip="Settings" label="Settings"><svg src="rf-more"/></button>
-    </box>
-  </box>
+  <text class="hint">Hover and press them. Tab moves the focus ring, Space and Enter press. The skin switch at the top right restyles the plain ones.</text>
+
   <box class="widget-card">
-    <text class="label">A group: buttons with the same group in a toolbar are exclusive (:checked)</text>
-    <toolbar label="Align">
-      <button group="align" checked><text>Left</text></button>
-      <button group="align"><text>Center</text></button>
-      <button group="align"><text>Right</text></button>
-    </toolbar>
-  </box>
-  <box class="widget-card">
-    <text class="label">Your own variant: a class and a few rules (see the CSS tab)</text>
+    <text class="label">Variants: a class and a few rules each (see the CSS tab)</text>
     <box class="row">
-      <button class="danger" on-click="toast:error"><text>Delete</text></button>
-      <button class="pill" on-click="toast:info"><text>Follow</text></button>
-      <button class="link" on-click="toast:info"><text>Learn more</text></button>
+      <button class="primary try" on-click="toast:success"><text>Primary</text></button>
+      <button on-click="toast:info"><text>Secondary</text></button>
+      <button class="outline" on-click="toast:info"><text>Outline</text></button>
+      <button class="ghost" on-click="toast:info"><text>Ghost</text></button>
+      <button class="danger" on-click="toast:error"><svg src="icons/trash.svg"/><text>Delete</text></button>
+      <button disabled><text>Disabled</text></button>
+    </box>
+    <box class="art">
+      <box class="blob b1"/><box class="blob b2"/><box class="blob b3"/>
+      <button class="gradient" on-click="toast:success"><svg src="icons/sparkle.svg"/><text>Gradient</text></button>
+      <button class="glass" on-click="toast:info"><svg src="icons/play.svg"/><text>Glass</text></button>
+      <button class="glass round" on-click="toast:info" tooltip="Like" label="Like"><svg src="icons/heart.svg"/></button>
+    </box>
+  </box>
+
+  <box class="widget-card">
+    <text class="label">Icons: before the text, after it, or alone (an icon alone needs a label)</text>
+    <box class="row">
+      <button on-click="toast:info"><svg src="icons/download.svg"/><text>Download</text></button>
+      <button class="primary" on-click="toast:success"><text>Send</text><svg src="icons/send.svg"/></button>
+      <button class="icon" on-click="toast:info" tooltip="Edit" label="Edit"><svg src="icons/pencil.svg"/></button>
+      <button class="icon" on-click="toast:info" tooltip="Share" label="Share"><svg src="icons/share.svg"/></button>
+      <button class="icon ghost" on-click="toast:info" tooltip="More" label="More"><svg src="icons/dots.svg"/></button>
+    </box>
+  </box>
+
+  <box class="widget-card shapes">
+    <text class="label">Shapes and sizes, and a floating action button</text>
+    <box class="row">
+      <button class="pill sm" on-click="toast:info"><text>Small</text></button>
+      <button class="pill" on-click="toast:info"><text>Medium</text></button>
+      <button class="pill lg primary" on-click="toast:info"><text>Large</text></button>
+      <button class="icon square" on-click="toast:info" tooltip="Add" label="Add"><svg src="icons/plus.svg"/></button>
+      <button class="icon circle" on-click="toast:info" tooltip="Like" label="Like"><svg src="icons/heart.svg"/></button>
+    </box>
+    <button class="fab" on-click="toast:success" tooltip="New item" label="New item"><svg src="icons/plus.svg"/></button>
+  </box>
+
+  <box class="widget-card">
+    <text class="label">Groups: a split button, joined buttons, toggle buttons and a loading state</text>
+    <box class="row">
+      <box class="split">
+        <button class="primary" on-click="toast:success"><text>Save</text></button>
+        <button class="primary more" on-click="menu:.save-menu" tooltip="More ways to save" label="More ways to save"><svg src="icons/chevron-down.svg"/></button>
+      </box>
+      <context-menu class="save-menu">
+        <menu-item on-click="toast:success">Save as...</menu-item>
+        <menu-item on-click="toast:success">Save a copy</menu-item>
+      </context-menu>
+      <box class="joined">
+        <button on-click="toast:info" tooltip="Back" label="Back"><svg src="rf-left"/></button>
+        <button on-click="toast:info"><text>Today</text></button>
+        <button on-click="toast:info" tooltip="Next" label="Next"><svg src="rf-right"/></button>
+      </box>
+      <box class="joined">
+        <button class="press" on-click="toggle" tooltip="Bold" label="Bold"><svg src="icons/bold.svg"/></button>
+        <button class="press" on-click="toggle" tooltip="Italic" label="Italic"><svg src="icons/italic.svg"/></button>
+        <button class="press" on-click="toggle" tooltip="Underline" label="Underline"><svg src="icons/underline.svg"/></button>
+      </box>
+      <button class="follow press" on-click="toggle"><svg src="icons/heart.svg"/><text class="off">Follow</text><text class="when-on">Following</text></button>
+      <button class="load" on-click="toggle"><spinner class="when-on"/><svg class="off" src="icons/download.svg"/><text class="off">Upload</text><text class="when-on">Uploading</text></button>
     </box>
   </box>
 </box>

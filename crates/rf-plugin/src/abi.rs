@@ -2060,6 +2060,8 @@ pub const RF_SKIN_MONO: RfSkin = 2;
 pub const RF_SKIN_SLATE: RfSkin = 3;
 /// The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default.
 pub const RF_SKIN_PLATFORM: RfSkin = 4;
+/// The colors of the Tokyo Night theme: deep navy with soft blue, purple and cyan.
+pub const RF_SKIN_TOKYO: RfSkin = 5;
 
 /// The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)
 pub type RfSkinScheme = i32;

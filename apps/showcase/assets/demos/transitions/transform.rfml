@@ -1,6 +1,6 @@
 <box class="demo t-transform">
-  <text class="hint">Press the button: translate, rotate, scale, and all three. The springy curve is a cubic-bezier with y above 1.</text>
-  <button class="switch try" on-click="toggle"><text>Transform</text></button>
+  <text class="hint">Press play (again to play it back): translate, rotate, scale, and all three. The springy curve is a cubic-bezier with y above 1.</text>
+  <button class="play switch try" on-click="toggle"><svg/><text>Play</text></button>
   <box class="row">
     <box class="cell"><box class="shape move"/><text class="label">translate</text></box>
     <box class="cell"><box class="shape turn"/><text class="label">rotate</text></box>
