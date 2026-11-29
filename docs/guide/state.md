@@ -224,6 +224,7 @@ pub fn derived_values() {
 - What is not built reads nothing and costs nothing.
 - The children are built again each time, so state inside them starts again (as in React and SwiftUI). To keep it, hide the part with a class: `class={["panel", !open && "hidden"]}` and `.hidden { display: none }`.
 - Inside a component template, the children of a `<show>` are made with the instance and are hidden while false, so a `<slot>` can be inside it.
+- The children come in with their `@starting-style` and leave with their `:exiting` motion, as with Framer Motion's `AnimatePresence` (see [Exit motion](css.md#exit-motion-of-removed-nodes)). Rows of a `<repeat>` do the same.
 
 ## Lists
 
@@ -621,6 +622,7 @@ The numbers are in [docs/perf-log.md](../perf-log.md) (`cargo run --release -p r
 | a dependency array | nothing: expressions track what they read |
 | `useEffect` that sets state from other state | delete it. Make that state a derived value |
 | `useEffect` that does I/O | a watch, or the action that caused the change |
+| `useInView`, `useMeasure`, a `ResizeObserver` in an effect | `in-view={bind path}`, `content-width={bind path}` ([observers](observers.md)) |
 | `useReducer` | actions to app code, which writes signals |
 | `useContext` | a shared path, or a bind prop; themes are CSS variables; the system is `env.*` |
 | props | props |

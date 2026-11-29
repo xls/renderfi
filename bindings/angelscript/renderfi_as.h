@@ -156,6 +156,8 @@ int setArg(asIScriptContext* context, asUINT arg, const RfDraw3d& value, Holder&
 int setArg(asIScriptContext* context, asUINT arg, const RfScene3d& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTargetPass& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfCancelGroupInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfObserverInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfObserverEntry& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfHttpHeader& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfFormField& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfFetchInfo& value, Holder& holder);

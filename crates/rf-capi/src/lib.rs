@@ -35,6 +35,7 @@ mod net;
 mod net;
 mod cancel;
 mod intl;
+mod observe;
 #[cfg(feature = "router")]
 mod router;
 #[cfg(not(feature = "router"))]
@@ -1114,6 +1115,8 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
         "rotate" => RF_ACTION_ROTATE,
         "rotate-end" => RF_ACTION_ROTATE_END,
         "motion-end" => RF_ACTION_MOTION_END,
+        "resize" => RF_ACTION_RESIZE,
+        "intersect" => RF_ACTION_INTERSECT,
         _ => RF_ACTION_EMIT,
     }
 }
@@ -2482,6 +2485,43 @@ pub unsafe extern "C" fn rfScrollIntoView(context: RfContext, node: RfNode, bloc
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfStartViewTransition(context: RfContext) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        ui.capture_view_transition();
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSkipViewTransition(context: RfContext) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if ui.skip_view_transition() { RF_SUCCESS } else { RF_EMPTY }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfRemoveNode(context: RfContext, node: RfNode) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        match ui.remove(NodeId(node)) {
+            Ok(()) => RF_SUCCESS,
+            Err(_) => RF_ERROR_INVALID_HANDLE,
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFinishTransitions(context: RfContext, node: RfNode) -> RfResult {
     guard(|| {
         let (_, ui) = match unsafe { owner_ui(context) } {
@@ -2737,6 +2777,7 @@ pub use cancel::{rfCancel, rfCreateCancelGroup, rfDestroyCancelGroup, rfGetCance
 pub use intl::rfSetLocale;
 #[cfg(feature = "intl")]
 pub use intl::rfFormat;
+pub use observe::{rfCreateObserver, rfDestroyObserver, rfDisconnectObserver, rfNextObserverEntry, rfObserve, rfUnobserve};
 #[cfg(feature = "router")]
 pub use router::{rfGetRoute, rfNavigate};
 #[cfg(feature = "lsp")]

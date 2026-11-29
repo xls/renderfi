@@ -807,6 +807,9 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCommitTransaction = rfCommitTransaction;
         const _: $crate::generated::PFN_rfCreateNode = rfCreateNode;
         const _: $crate::generated::PFN_rfDestroyNode = rfDestroyNode;
+        const _: $crate::generated::PFN_rfRemoveNode = rfRemoveNode;
+        const _: $crate::generated::PFN_rfStartViewTransition = rfStartViewTransition;
+        const _: $crate::generated::PFN_rfSkipViewTransition = rfSkipViewTransition;
         const _: $crate::generated::PFN_rfAppendChild = rfAppendChild;
         const _: $crate::generated::PFN_rfInsertChild = rfInsertChild;
         const _: $crate::generated::PFN_rfDetachNode = rfDetachNode;
@@ -1038,6 +1041,12 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCancel = rfCancel;
         const _: $crate::generated::PFN_rfGetCancelReason = rfGetCancelReason;
         const _: $crate::generated::PFN_rfDestroyCancelGroup = rfDestroyCancelGroup;
+        const _: $crate::generated::PFN_rfCreateObserver = rfCreateObserver;
+        const _: $crate::generated::PFN_rfObserve = rfObserve;
+        const _: $crate::generated::PFN_rfUnobserve = rfUnobserve;
+        const _: $crate::generated::PFN_rfDisconnectObserver = rfDisconnectObserver;
+        const _: $crate::generated::PFN_rfDestroyObserver = rfDestroyObserver;
+        const _: $crate::generated::PFN_rfNextObserverEntry = rfNextObserverEntry;
         const _: $crate::generated::PFN_rfFetch = rfFetch;
         const _: $crate::generated::PFN_rfFetchGetState = rfFetchGetState;
         const _: $crate::generated::PFN_rfFetchGetHeader = rfFetchGetHeader;
@@ -1134,6 +1143,7 @@ macro_rules! rf_proc_table {
             ("rfCreateContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateContext, unsafe extern "C" fn()>(rfCreateContext) })),
             ("rfCreateMesh", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateMesh, unsafe extern "C" fn()>(rfCreateMesh) })),
             ("rfCreateNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateNode, unsafe extern "C" fn()>(rfCreateNode) })),
+            ("rfCreateObserver", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateObserver, unsafe extern "C" fn()>(rfCreateObserver) })),
             ("rfCreateOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateOwner, unsafe extern "C" fn()>(rfCreateOwner) })),
             ("rfCreateStore", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateStore, unsafe extern "C" fn()>(rfCreateStore) })),
             ("rfCreateStoreQuery", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateStoreQuery, unsafe extern "C" fn()>(rfCreateStoreQuery) })),
@@ -1154,6 +1164,7 @@ macro_rules! rf_proc_table {
             ("rfDestroyContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyContext, unsafe extern "C" fn()>(rfDestroyContext) })),
             ("rfDestroyMesh", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyMesh, unsafe extern "C" fn()>(rfDestroyMesh) })),
             ("rfDestroyNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyNode, unsafe extern "C" fn()>(rfDestroyNode) })),
+            ("rfDestroyObserver", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyObserver, unsafe extern "C" fn()>(rfDestroyObserver) })),
             ("rfDestroyOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyOwner, unsafe extern "C" fn()>(rfDestroyOwner) })),
             ("rfDestroyStore", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyStore, unsafe extern "C" fn()>(rfDestroyStore) })),
             ("rfDestroyStoreQuery", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyStoreQuery, unsafe extern "C" fn()>(rfDestroyStoreQuery) })),
@@ -1161,6 +1172,7 @@ macro_rules! rf_proc_table {
             ("rfDestroyWatch", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyWatch, unsafe extern "C" fn()>(rfDestroyWatch) })),
             ("rfDestroyWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyWindow, unsafe extern "C" fn()>(rfDestroyWindow) })),
             ("rfDetachNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDetachNode, unsafe extern "C" fn()>(rfDetachNode) })),
+            ("rfDisconnectObserver", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDisconnectObserver, unsafe extern "C" fn()>(rfDisconnectObserver) })),
             ("rfDismissToast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDismissToast, unsafe extern "C" fn()>(rfDismissToast) })),
             ("rfDockActivatePanel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockActivatePanel, unsafe extern "C" fn()>(rfDockActivatePanel) })),
             ("rfDockAttach", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDockAttach, unsafe extern "C" fn()>(rfDockAttach) })),
@@ -1264,10 +1276,12 @@ macro_rules! rf_proc_table {
             ("rfNextAction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAction, unsafe extern "C" fn()>(rfNextAction) })),
             ("rfNextAppEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAppEvent, unsafe extern "C" fn()>(rfNextAppEvent) })),
             ("rfNextDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextDiagnostic, unsafe extern "C" fn()>(rfNextDiagnostic) })),
+            ("rfNextObserverEntry", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextObserverEntry, unsafe extern "C" fn()>(rfNextObserverEntry) })),
             ("rfNextSignalChange", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextSignalChange, unsafe extern "C" fn()>(rfNextSignalChange) })),
             ("rfNodeGraphConvertPoint", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNodeGraphConvertPoint, unsafe extern "C" fn()>(rfNodeGraphConvertPoint) })),
             ("rfNodeGraphGetView", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNodeGraphGetView, unsafe extern "C" fn()>(rfNodeGraphGetView) })),
             ("rfNodeGraphSetView", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNodeGraphSetView, unsafe extern "C" fn()>(rfNodeGraphSetView) })),
+            ("rfObserve", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfObserve, unsafe extern "C" fn()>(rfObserve) })),
             ("rfOpenContextMenu", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfOpenContextMenu, unsafe extern "C" fn()>(rfOpenContextMenu) })),
             ("rfOpenUrl", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfOpenUrl, unsafe extern "C" fn()>(rfOpenUrl) })),
             ("rfPaintBorder", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintBorder, unsafe extern "C" fn()>(rfPaintBorder) })),
@@ -1294,6 +1308,7 @@ macro_rules! rf_proc_table {
             ("rfRegisterType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterType, unsafe extern "C" fn()>(rfRegisterType) })),
             ("rfReloadPlugin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReloadPlugin, unsafe extern "C" fn()>(rfReloadPlugin) })),
             ("rfReloadScript", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReloadScript, unsafe extern "C" fn()>(rfReloadScript) })),
+            ("rfRemoveNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRemoveNode, unsafe extern "C" fn()>(rfRemoveNode) })),
             ("rfRenderNodeToTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderNodeToTarget, unsafe extern "C" fn()>(rfRenderNodeToTarget) })),
             ("rfRenderToImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderToImage, unsafe extern "C" fn()>(rfRenderToImage) })),
             ("rfRenderWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderWindow, unsafe extern "C" fn()>(rfRenderWindow) })),
@@ -1351,6 +1366,7 @@ macro_rules! rf_proc_table {
             ("rfSetWindowVisible", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowVisible, unsafe extern "C" fn()>(rfSetWindowVisible) })),
             ("rfShowFileDialog", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowFileDialog, unsafe extern "C" fn()>(rfShowFileDialog) })),
             ("rfShowToast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowToast, unsafe extern "C" fn()>(rfShowToast) })),
+            ("rfSkipViewTransition", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSkipViewTransition, unsafe extern "C" fn()>(rfSkipViewTransition) })),
             ("rfSocketClose", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketClose, unsafe extern "C" fn()>(rfSocketClose) })),
             ("rfSocketGetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketGetData, unsafe extern "C" fn()>(rfSocketGetData) })),
             ("rfSocketGetState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketGetState, unsafe extern "C" fn()>(rfSocketGetState) })),
@@ -1359,6 +1375,7 @@ macro_rules! rf_proc_table {
             ("rfSocketPing", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketPing, unsafe extern "C" fn()>(rfSocketPing) })),
             ("rfSocketRelease", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketRelease, unsafe extern "C" fn()>(rfSocketRelease) })),
             ("rfSocketSend", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketSend, unsafe extern "C" fn()>(rfSocketSend) })),
+            ("rfStartViewTransition", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStartViewTransition, unsafe extern "C" fn()>(rfStartViewTransition) })),
             ("rfStorageClear", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageClear, unsafe extern "C" fn()>(rfStorageClear) })),
             ("rfStorageGetCount", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageGetCount, unsafe extern "C" fn()>(rfStorageGetCount) })),
             ("rfStorageGetItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageGetItem, unsafe extern "C" fn()>(rfStorageGetItem) })),
@@ -1397,6 +1414,7 @@ macro_rules! rf_proc_table {
             ("rfUndoSetClean", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoSetClean, unsafe extern "C" fn()>(rfUndoSetClean) })),
             ("rfUnloadDocument", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnloadDocument, unsafe extern "C" fn()>(rfUnloadDocument) })),
             ("rfUnloadPlugin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnloadPlugin, unsafe extern "C" fn()>(rfUnloadPlugin) })),
+            ("rfUnobserve", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnobserve, unsafe extern "C" fn()>(rfUnobserve) })),
             ("rfUnregisterScriptHost", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnregisterScriptHost, unsafe extern "C" fn()>(rfUnregisterScriptHost) })),
             ("rfUpdate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUpdate, unsafe extern "C" fn()>(rfUpdate) })),
             ("rfUseLanguage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUseLanguage, unsafe extern "C" fn()>(rfUseLanguage) })),
@@ -1505,6 +1523,9 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCommitTransaction", "any"),
     ("rfCreateNode", "any"),
     ("rfDestroyNode", "any"),
+    ("rfRemoveNode", "owner"),
+    ("rfStartViewTransition", "owner"),
+    ("rfSkipViewTransition", "owner"),
     ("rfAppendChild", "any"),
     ("rfInsertChild", "any"),
     ("rfDetachNode", "any"),
@@ -1736,6 +1757,12 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCancel", "owner"),
     ("rfGetCancelReason", "owner"),
     ("rfDestroyCancelGroup", "owner"),
+    ("rfCreateObserver", "owner"),
+    ("rfObserve", "owner"),
+    ("rfUnobserve", "owner"),
+    ("rfDisconnectObserver", "owner"),
+    ("rfDestroyObserver", "owner"),
+    ("rfNextObserverEntry", "owner"),
     ("rfFetch", "owner"),
     ("rfFetchGetState", "owner"),
     ("rfFetchGetHeader", "owner"),
@@ -2714,6 +2741,34 @@ const _: () = {
     assert!(offset_of!(RfCancelGroupInfo, parent) == 16);
     assert!(offset_of!(RfCancelGroupInfo, node) == 24);
     assert!(offset_of!(RfCancelGroupInfo, timeoutMs) == 32);
+    assert!(size_of::<RfObserverInfo>() == 88 && align_of::<RfObserverInfo>() == 8);
+    assert!(offset_of!(RfObserverInfo, sType) == 0);
+    assert!(offset_of!(RfObserverInfo, pNext) == 8);
+    assert!(offset_of!(RfObserverInfo, kind) == 16);
+    assert!(offset_of!(RfObserverInfo, resizeBox) == 20);
+    assert!(offset_of!(RfObserverInfo, root) == 24);
+    assert!(offset_of!(RfObserverInfo, rootMargin) == 32);
+    assert!(offset_of!(RfObserverInfo, rootMarginLength) == 40);
+    assert!(offset_of!(RfObserverInfo, pThresholds) == 48);
+    assert!(offset_of!(RfObserverInfo, thresholdCount) == 56);
+    assert!(offset_of!(RfObserverInfo, scrollMargin) == 64);
+    assert!(offset_of!(RfObserverInfo, scrollMarginLength) == 72);
+    assert!(offset_of!(RfObserverInfo, owner) == 80);
+    assert!(size_of::<RfObserverEntry>() == 128 && align_of::<RfObserverEntry>() == 8);
+    assert!(offset_of!(RfObserverEntry, sType) == 0);
+    assert!(offset_of!(RfObserverEntry, pNext) == 8);
+    assert!(offset_of!(RfObserverEntry, observer) == 16);
+    assert!(offset_of!(RfObserverEntry, node) == 24);
+    assert!(offset_of!(RfObserverEntry, kind) == 32);
+    assert!(offset_of!(RfObserverEntry, time) == 40);
+    assert!(offset_of!(RfObserverEntry, contentBox) == 48);
+    assert!(offset_of!(RfObserverEntry, borderBox) == 56);
+    assert!(offset_of!(RfObserverEntry, devicePixelContentBox) == 64);
+    assert!(offset_of!(RfObserverEntry, boundingRect) == 72);
+    assert!(offset_of!(RfObserverEntry, intersectionRect) == 88);
+    assert!(offset_of!(RfObserverEntry, rootBounds) == 104);
+    assert!(offset_of!(RfObserverEntry, intersectionRatio) == 120);
+    assert!(offset_of!(RfObserverEntry, isIntersecting) == 124);
     assert!(size_of::<RfHttpHeader>() == 32 && align_of::<RfHttpHeader>() == 8);
     assert!(offset_of!(RfHttpHeader, name) == 0);
     assert!(offset_of!(RfHttpHeader, nameLength) == 8);

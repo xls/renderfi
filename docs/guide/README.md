@@ -200,6 +200,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, the `property-grid` inspector, and docking |
 | [charts-and-markdown.md](charts-and-markdown.md) | `rf-charts` (line, area, bar, scatter, pie and sparkline charts, a million points) and `rf-markdown` (a Markdown viewer) |
 | [math.md](math.md) | `rf-math`: formulas from MathML or TeX, in a line of text or on their own, laid out with the font's MATH table |
+| [observers.md](observers.md) | reacting to layout: resize and intersection observers (`ResizeObserver`, `IntersectionObserver`), `in-view` and `content-width` bound to signals, `on-resize` and `on-intersect`, lazy rows and `loading="lazy"`, the loop rule, what it costs |
 | [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion, scroll bars (drag, page, jump, hover) and their look |
 | [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, the GPU renderers and the CPU one, clipboard, pointer lock, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |

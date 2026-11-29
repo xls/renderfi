@@ -6,7 +6,7 @@ use std::fmt;
 use crate::cursor::{Cursor, diag};
 use crate::{Generated, AttrMatch, AttrOp, Combinator, Compound, Diagnostic, Element, Nth, Pos, PseudoClass, Relative, Selector, state};
 
-const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :read-only, :read-write, :checked, :placeholder-shown, :drop-target, :dragging, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :dir(), :lang(), :link, :any-link, :visited, :target, :loading, :broken, :host";
+const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :read-only, :read-write, :checked, :placeholder-shown, :drop-target, :dragging, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :dir(), :lang(), :link, :any-link, :visited, :target, :exiting, :loading, :broken, :host";
 
 /// The most compound selectors (the parts between combinators) of one selector.
 const MAX_PARTS: usize = 256;
@@ -259,6 +259,23 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
             Some(':') if c.rest().starts_with("::") => {
                 c.advance_to(c.i + 2);
                 let save = c.clone();
+                // the parts of a view transition: `::view-transition-group(card)`
+                if let Some(mut vt) = view_transition_part(c, pos)? {
+                    // The parts belong to the root: `html` and `:root` say
+                    // nothing more. Other conditions (`.dark::view-transition-old(root)`)
+                    // must hold for the node the parts are in.
+                    comp.pseudo.retain(|p| *p != PseudoClass::Root);
+                    if comp.tag.as_deref() == Some("html") {
+                        comp.tag = None;
+                    }
+                    if comp != Compound::default() {
+                        let parts = vec![comp, Compound { tag: vt.tag.clone(), attrs: vt.attrs.clone(), ..Compound::default() }];
+                        let specificity = specificity(&parts[..1]);
+                        vt.pseudo.push(PseudoClass::Is(vec![Selector { parts, combinators: vec![Combinator::Descendant], specificity }]));
+                    }
+                    return Ok(Some(vt));
+                }
+                *c = save.clone();
                 match read_ident(c).as_deref().and_then(generated) {
                     Some(g) => comp.generated = Some(g),
                     None => {
@@ -298,6 +315,35 @@ fn parse_compound(c: &mut Cursor) -> Result<Option<Compound>, Diagnostic> {
     Ok(any.then_some(comp))
 }
 
+/// The parts of a view transition, after the `::`: `view-transition`,
+/// and `view-transition-group`, `-image-pair`, `-old` and `-new` with a
+/// name or `*`. The engine makes them as nodes of the type of that name
+/// with the property `view-transition-name`. None (and the cursor moved):
+/// another pseudo-element.
+fn view_transition_part(c: &mut Cursor, pos: Pos) -> Result<Option<Compound>, Diagnostic> {
+    let Some(name) = read_ident(c) else { return Ok(None) };
+    let name = name.to_ascii_lowercase();
+    let tag = match name.as_str() {
+        "view-transition" => return Ok(Some(Compound { tag: Some(name), ..Compound::default() })),
+        "view-transition-group" | "view-transition-image-pair" | "view-transition-old" | "view-transition-new" => name,
+        _ => return Ok(None),
+    };
+    if !c.eat("(") {
+        return Err(diag(pos, format!("::{tag} needs a name or *: ::{tag}(card)")));
+    }
+    skip_ws_comments(c)?;
+    let arg = if c.eat("*") { None } else { Some(expect_ident(c, "a view transition name or *")?.to_string()) };
+    skip_ws_comments(c)?;
+    if !c.eat(")") {
+        return Err(diag(c.pos(), format!("expected ')' to close ::{tag}(")));
+    }
+    if matches!(c.peek(), Some('#' | '.' | '[' | ':' | '*')) {
+        return Err(diag(c.pos(), format!("::{tag}() must be the end of a selector")));
+    }
+    let attrs = arg.map(|a| vec![AttrMatch::Equals("view-transition-name".to_string(), a)]).unwrap_or_default();
+    Ok(Some(Compound { tag: Some(tag), attrs, ..Compound::default() }))
+}
+
 /// A pseudo-element by name (`before`, `after`, `marker`, `placeholder`,
 /// `selection`).
 fn generated(name: &str) -> Option<Generated> {
@@ -315,7 +361,7 @@ fn generated(name: &str) -> Option<Generated> {
 fn parse_part(c: &mut Cursor, pos: Pos) -> Result<String, Diagnostic> {
     let name = read_ident(c).unwrap_or_default().to_ascii_lowercase();
     if name != "part" || c.peek() != Some('(') {
-        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name)")));
+        return Err(diag(pos, format!("the pseudo-element '::{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts")));
     }
     c.bump();
     skip_ws_comments(c)?;
@@ -560,9 +606,10 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "link" | "any-link" => PseudoClass::AnyLink,
         "visited" => PseudoClass::Visited,
         "target" => PseudoClass::Target,
+        "exiting" => PseudoClass::Exiting,
         "broken" => PseudoClass::Broken,
         "first-line" | "first-letter" => {
-            return Err(diag(pos, format!("the pseudo-element ':{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name)")));
+            return Err(diag(pos, format!("the pseudo-element ':{name}' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts")));
         }
         _ => {
             return Err(diag(pos, format!("unsupported pseudo-class ':{name}'; supported: {SUPPORTED_PSEUDO}")));
@@ -671,6 +718,9 @@ impl fmt::Display for PseudoClass {
             PseudoClass::AnyLink => ":any-link",
             PseudoClass::Visited => ":visited",
             PseudoClass::Target => ":target",
+            PseudoClass::Exiting => ":exiting",
+            // (the rule is in an `@starting-style` block)
+            PseudoClass::Starting => "",
             PseudoClass::Hover => ":hover",
             PseudoClass::Active => ":active",
             PseudoClass::Focus => ":focus",
@@ -1020,6 +1070,8 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
                 PseudoClass::AnyLink => el.attr("href").is_some_and(|h| !h.is_empty()),
                 PseudoClass::Visited => false,
                 PseudoClass::Target => st & state::TARGET != 0,
+                PseudoClass::Exiting => st & state::EXITING != 0,
+                PseudoClass::Starting => st & state::STARTING != 0,
                 PseudoClass::Nth(n) => nth_matches(n, el, scope),
                 PseudoClass::Not(list) => !any_matches(list, el, scope),
                 PseudoClass::Is(list) | PseudoClass::Where(list) => any_matches(list, el, scope),

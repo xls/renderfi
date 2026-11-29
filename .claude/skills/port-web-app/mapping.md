@@ -19,12 +19,17 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | `list.map(item => <Row key=.. />)` | `<repeat each={list}>` with `Row::new(key)` | [state.md](../../../docs/guide/state.md#lists) |
 | a controlled input (`value`, `onChange`) | `text={bind path}` | [state.md](../../../docs/guide/state.md#two-way-binding) |
 | `className={clsx(...)}`, `style={{'--x': v}}` | `class={["a", cond && "b"]}`, `--x={v}` | [state.md](../../../docs/guide/state.md#expressions) |
+| `useInView` (react-intersection-observer), `<InView>`, `triggerOnce`, `rootMargin` | `in-view={bind path}` on the node, with `intersect-once`, `intersect-margin`, `intersect-root`; `on-intersect="name"` for an action | [observers.md](../../../docs/guide/observers.md) |
+| `useMeasure` (react-use-measure), `useResizeObserver`, a `ResizeObserver` in an effect | `content-width={bind path}`, `content-height={bind path}`; `on-resize="name"` for an action. The value is in the signal in the same frame | [observers.md](../../../docs/guide/observers.md#a-layout-by-the-nodes-own-width) |
+| infinite scroll with a sentinel | `on-intersect="feed.more"` on a node after the `repeat`; the app adds rows | [observers.md](../../../docs/guide/observers.md#porting-from-react) |
 | a long list (react-window) | `<repeat row-height="..">` in a scroll box, or the data-grid | [cookbook.md](../../../docs/guide/cookbook.md#a-very-long-list) |
 | `onClick={() => ...}` | `on-click="name"`; the app handles the action | [markup.md](../../../docs/guide/markup.md#events-and-actions) |
 | `useEffect` that loads data (with an `AbortController` that aborts at unmount) | no effects with dependency lists: start the request where its reason happens (an action, `router.take_navigations()`), give it `router.signal()` or `ui.scope(node)`, and write loading, error and data signals from the task's message (or start it from a watch) | [async.md](../../../docs/guide/async.md#porting-react-data-fetching) |
 | React Query, SWR (loading, error, retry, stale data) | the same pattern with three signals; a retry loop in the task; keep the old data while it reloads. No shared cache: write a gap when the app needs one | [async.md](../../../docs/guide/async.md#porting-react-data-fetching) |
 | `useRef` to a DOM node | `ui.find(id)` gives the node | [markup.md](../../../docs/guide/markup.md#the-same-tree-in-code) |
 | a conditional (`cond && <X/>`) | `<show when={cond}>` | [state.md](../../../docs/guide/state.md#parts-that-are-there-or-not) |
+| a node that animates in when it mounts | `@starting-style` with a `transition` | [css.md](../../../docs/guide/css.md#starting-style) |
+| a node that animates out before it unmounts | `:exiting` rules; `<show>` and `<repeat>` remove their nodes this way, code uses `ui.remove(node)` | [css.md](../../../docs/guide/css.md#exit-motion-of-removed-nodes) |
 | a context | a shared signal path or a prop of kind `bind`; `env.dark`, `env.width`, `env.locale`, `env.language` for the system | [state.md](../../../docs/guide/state.md#the-environment) |
 | a context for the theme | CSS variables on `:root`, one stylesheet per theme | [themes-and-languages.md](../../../docs/guide/themes-and-languages.md) |
 | a portal for a dialog or a menu | the `dialog`, menu and tooltip widgets | [widgets.md](../../../docs/guide/widgets.md#dialog) |
@@ -34,6 +39,20 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | `<ScrollRestoration/>`, focus after a navigation | built into the router | [navigation.md](../../../docs/guide/navigation.md#scroll-and-focus) |
 | react-hook-form, validation | rf-app-kit forms | [app-kit.md](../../../docs/guide/app-kit.md#form-validation) |
 | a UI kit (Radix, MUI) | rf-widgets | [widgets.md](../../../docs/guide/widgets.md) |
+
+## Motion libraries
+
+| web | renderfi | read |
+|---|---|---|
+| Framer Motion `initial` / `animate` on mount | `@starting-style { .x { opacity: 0 } }` and `.x { transition: opacity 200ms }` | [css.md](../../../docs/guide/css.md#starting-style) |
+| Framer Motion `<AnimatePresence>` with `exit={{ opacity: 0 }}` | `ui.remove(node)`; `.x:exiting { opacity: 0 }` with a transition, or an `animation` that ends | [css.md](../../../docs/guide/css.md#exit-motion-of-removed-nodes) |
+| `AnimatePresence mode="popLayout"` | `.x:exiting { position: absolute }`, and `transition: layout` on the others | [css.md](../../../docs/guide/css.md#exit-motion-of-removed-nodes) |
+| Framer Motion `layout` on list items | `transition: layout 300ms ease` (the box glides; its size does not scale) | [css.md](../../../docs/guide/css.md#layout-glides) |
+| Framer Motion `layoutId` (a shared element that morphs) | the same `view-transition-name` before and after, and the change inside `ui.start_view_transition` | [css.md](../../../docs/guide/css.md#view-transitions) |
+| React Transition Group `CSSTransition` (`-enter`, `-enter-active`, `-exit-active`) | enter: `@starting-style`; exit: `:exiting`; the `timeout` is the transition's duration | [css.md](../../../docs/guide/css.md#transitions) |
+| `display: none` with `transition-behavior: allow-discrete`, popovers with `overlay` | the same | [css.md](../../../docs/guide/css.md#exit-with-allow-discrete) |
+| `document.startViewTransition(() => update())`, `::view-transition-old(root)` | `ui.start_view_transition(\|ui\| update(ui))`, the same pseudo-elements | [css.md](../../../docs/guide/css.md#view-transitions) |
+| `useReducedMotion`, `@media (prefers-reduced-motion)` | `@media (prefers-reduced-motion: reduce)`; view transitions and glides follow the setting by themselves | [css.md](../../../docs/guide/css.md#media) |
 
 ## Platform calls
 
@@ -54,6 +73,8 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | use-gesture, pointer events, `setPointerCapture`, `touch-action` | `on-pan` (with the speed), `on-swipe`, `on-tap`, `on-long-press`, `on-pinch`, `gesture-axis`; `ui.set_pointer_capture`; CSS `touch-action` | [markup.md](../../../docs/guide/markup.md#gestures) |
 | framer-motion and react-spring values (`useSpring`, `animate` with inertia) | `ui.set_motion` with a spring, a decay or a snap of a node's offset, scale, turn or opacity | [markup.md](../../../docs/guide/markup.md#motion-values) |
 | `requestAnimationFrame` | CSS transitions and keyframes first; else the frame clock | [app-loop.md](../../../docs/guide/app-loop.md#the-frame-clock) |
+| `ResizeObserver`, `IntersectionObserver` (root, rootMargin, threshold) | `ui.create_observer(&ObserverInfo { kind, .. })`, `ui.observe`, `ui.take_observer_entries()`; in C `rfCreateObserver`, `rfNextObserverEntry` | [observers.md](../../../docs/guide/observers.md#in-code) |
+| `<img loading="lazy">` | `<image loading="lazy">` (`<img>` with the HTML preset) | [observers.md](../../../docs/guide/observers.md#lazy-content-build-a-row-when-it-comes-near) |
 | `getBoundingClientRect` | `ui.layout(node)` | [scrolling.md](../../../docs/guide/scrolling.md#scrolling-from-code) |
 | `scrollIntoView`, `scrollTo` | `ui.scroll_into_view`, `ui.scroll_to` | [scrolling.md](../../../docs/guide/scrolling.md#scrolling-from-code) |
 | `matchMedia("(prefers-color-scheme: dark)")` | `@media` in CSS; `ui.set_preferred_color_scheme` to choose | [css.md](../../../docs/guide/css.md#media) |

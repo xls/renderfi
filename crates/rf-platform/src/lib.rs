@@ -85,6 +85,7 @@ use std::fmt;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+mod app_mode;
 mod appearance;
 mod backend;
 mod data;
@@ -808,6 +809,14 @@ impl Platform {
     /// (for trying a look).
     pub fn appearance(&self) -> Appearance {
         appearance::with_env(self.imp().appearance())
+    }
+    /// Tells the system which color scheme the app uses: `Some(true)`
+    /// dark, `Some(false)` light, `None` the system's. Windows draws its
+    /// common dialogs and menus in that scheme. At start they already
+    /// follow the system (or `RF_COLOR_SCHEME`), so call this only to
+    /// force a side. Other backends ignore it.
+    pub fn set_preferred_dark(&self, dark: Option<bool>) {
+        self.imp().set_preferred_dark(dark);
     }
     /// Gives `handler` what the OS asks of the app as a whole
     /// ([`AppEvent`]). It is called on the UI thread, from inside

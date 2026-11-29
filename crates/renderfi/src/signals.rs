@@ -301,6 +301,12 @@ pub const ENV_SIGNALS: &[(&str, &str)] = &[
 ];
 
 impl Signals {
+    /// Some of `props` of `node` are bound to a signal (`in-view={bind
+    /// path}`): observers (observe.rs) look for nodes that want them.
+    pub(crate) fn binds_any(&self, node: NodeId, props: &[Atom]) -> bool {
+        !self.bound.is_empty() && self.bound.get(&node).is_some_and(|b| b.props.iter().any(|(p, _, _)| props.contains(p)))
+    }
+
     /// For memory reports: about the bytes, and how many signals there are.
     pub(crate) fn memory(&self) -> (usize, usize) {
         use rf_util::mem::{map_bytes, vec_bytes};
@@ -1227,13 +1233,22 @@ impl Ui {
         }
         // 3. expressions, each once; then plain properties
         for b in binds {
-            if self.signals.bindings.get(b as usize).is_some_and(|x| x.as_ref().is_some_and(|x| x.dirty)) {
+            // (a node that leaves with its exit motion keeps what it shows:
+            // the row it shows may be gone, exit.rs)
+            let leaving = |ui: &Ui, b: u32| match ui.signals.bindings.get(b as usize).and_then(|x| x.as_ref()).map(|x| &x.target) {
+                Some(Target::Prop(n, _) | Target::Style(n) | Target::Var(n, _)) => ui.leaving(*n),
+                _ => false,
+            };
+            if self.signals.bindings.get(b as usize).is_some_and(|x| x.as_ref().is_some_and(|x| x.dirty)) && !(self.exits_pending() && leaving(self, b)) {
                 self.run_binding(b);
             }
         }
         for (node, prop, s) in props {
             if self.ctx.node(node).is_none() {
                 self.note_dead(s);
+                continue;
+            }
+            if self.exits_pending() && self.leaving(node) {
                 continue;
             }
             let v = self.signals.value(s).clone();
@@ -1331,7 +1346,7 @@ impl Ui {
     /// that `on-click={open = !open}` gives its node. The expression is
     /// run with the names of the row (`scope`) and of the component
     /// instance the node is in, and its value is written to the signal.
-    fn run_handler(&mut self, node: NodeId, name: &str) {
+    pub(crate) fn run_handler(&mut self, node: NodeId, name: &str) {
         let Some((source, scope)) = name[1..].rsplit_once("}@") else { return };
         let expr = match self.signals.exprs.get(source, Form::Handler) {
             Ok(e) => e,

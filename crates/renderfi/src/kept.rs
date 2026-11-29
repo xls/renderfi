@@ -237,6 +237,9 @@ impl Kept {
         if let Some(p) = node.index().and_then(|i| self.pieces.get_mut(i)) {
             *p = None;
         }
+        if !self.outside.is_empty() {
+            self.outside.remove(&node);
+        }
         self.changed(node);
     }
 
@@ -256,7 +259,8 @@ impl Kept {
             self.all = false;
             self.pieces.clear();
             self.touched.clear();
-            self.outside.clear();
+            // (`outside` stays: a node inside a layer whose kept picture is
+            // used again is not visited, so it is not noted again)
             self.outside_changed = false;
             self.always = recorded;
             self.always.clear();

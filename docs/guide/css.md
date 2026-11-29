@@ -207,6 +207,7 @@ What it costs: nothing when no sheet has a `::before` or `::after` rule. With on
 | `:link`, `:any-link` | a node with an `href` (the `a` of the HTML preset) |
 | `:visited` | never: an app has no history of visits |
 | `:target` | the node the app named: `ui.set_target(Some(node))` (for a link with `href="#id"`: `ui.set_target(ui.find("id"))`) |
+| `:exiting` | a node removed with `ui.remove(node)` that stays until its exit motion ends (only renderfi has it, see [Exit motion](#exit-motion-of-removed-nodes)) |
 
 `::placeholder` and `::selection` rules become rules for the node itself, so they cost what a plain rule costs. A rule that mixes them with other selectors in one list is an error.
 
@@ -220,9 +221,9 @@ What it costs: nothing when no sheet has a `::before` or `::after` rule. With on
 ```
 
 ```text
-1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name); the rule was skipped
-2:3: the pseudo-element '::backdrop' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name); the rule was skipped
-4:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope; there is no printing: leave it out
+1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+2:3: the pseudo-element '::backdrop' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+4:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; there is no printing: leave it out
 ```
 
 ## Properties
@@ -368,6 +369,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay`, `transition-behavior` | comma lists (see [Transitions](#transitions)) | not set |
 | `animation` | see below | none |
 | `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state` | comma lists (see [Keyframes and animation](#keyframes-and-animation)) | not set |
+| `view-transition-name` | a name, or `none` (see [View transitions](#view-transitions)) | none |
 
 ### Scrolling
 
@@ -1489,7 +1491,7 @@ Things to know:
 
 `transition: property duration [easing] [delay]`, several separated by commas. The property can be `all`. Times are `ms` or `s`. Easings are `linear`, `ease` (default), `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(a, b, c, d)`, `linear(points)` (straight lines between points: `linear(0, 1.1 60%, 1)` overshoots; a point without a place is spread evenly between its neighbours, a point with two places holds its value between them), `steps(n)` (also `steps(n, start)`), `step-start` and `step-end`.
 
-The shorthand is split into `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay` and `transition-behavior`, so a rule can change one of them (`.slow { transition-duration: 1s }`) and the stronger rule wins per longhand. Each longhand is a comma list. There are as many transitions as `transition-property` has items; a shorter list repeats from its start (CSS does the same). `transition-behavior: allow-discrete` is taken, and changes nothing: a value that cannot move switches at the end anyway.
+The shorthand is split into `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay` and `transition-behavior`, so a rule can change one of them (`.slow { transition-duration: 1s }`) and the stronger rule wins per longhand. Each longhand is a comma list. There are as many transitions as `transition-property` has items; a shorter list repeats from its start (CSS does the same). `transition-behavior: allow-discrete` lets `display` and `overlay` take part (see [Exit with allow-discrete](#exit-with-allow-discrete)); other values that cannot move switch at the end anyway.
 
 Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`, `perspective`, `perspective-origin`, `filter`, `backdrop-filter`, `clip-path`, `mask-image`, `mask-position`, `mask-size`, `mix-blend-mode`, `background-image`, `box-shadow`, `text-shadow`, `font-weight`, `font-variation-settings` (axis by axis, when both sides name the same axes), the four corner radii (`border-top-left-radius` and so on), the width and the color of each border side (`border-top-width`, `border-top-color` and so on), `outline-width`, `outline-color` and `outline-offset`.
 
@@ -1525,6 +1527,53 @@ A change during a transition starts the new one from the value shown now: nothin
 A transition starts at the first `update` that sees the change. The core runs it. While it runs, `ui.is_animating()` is true and the app loop should draw again soon.
 
 Some values are a place, not a move: code that reads a layout and then puts an indicator over the chosen tab sets `left` and `width` for the first time, and the indicator must not slide there from the corner. `ui.finish_transitions(node)` ends the transitions of the node (like `finish()` of Web Animations), and the changes made before the node is styled again start none: the node shows its new values at once. The next change after that glides as usual. The thumb of `segmented` and the indicator of `tabs` use it for their first place and after they were hidden. In code: `ui.finish_transitions(indicator)`, then `ui.set(indicator, "left", 120.0)` puts the indicator there at once; a later `ui.set(indicator, "left", 240.0)` slides with the node's transition. From C: `rfFinishTransitions(context, node)`.
+
+#### Starting style
+
+A node that appears has no style before, so its transitions have nothing to start from. `@starting-style` gives that style (CSS Transitions 2). A node appears when it is added, or when it or a node above it was `display: none` and is shown now. Its transitions then start from the values the `@starting-style` rules give it:
+
+```css
+.toast { opacity: 1; transform: translateY(0px); transition: opacity 200ms ease-out, transform 200ms ease-out }
+@starting-style { .toast { opacity: 0; transform: translateY(12px) } }
+.card { transition: opacity 150ms; @starting-style { opacity: 0 } }
+```
+
+- The rules of an `@starting-style` block are used only for the first style of a node that appears. A node that was shown before does not use them, also when it gets a new class.
+- A sheet without `@starting-style` costs nothing. With one, the starting style is made only for a node with a `transition` that appears.
+- A node that a transition keeps shown (`allow-discrete`, below) does not appear when it is shown again: its transitions turn back from where they are.
+
+#### Exit with allow-discrete
+
+`display` and `overlay` cannot move. With `transition-behavior: allow-discrete` a transition of them keeps the node shown until the transition ends, so the other transitions of the node can play as it goes:
+
+```css
+.panel { opacity: 1; transition: opacity 200ms, display 200ms allow-discrete }
+.panel.closed { display: none; opacity: 0 }
+@starting-style { .panel { opacity: 0 } }
+.popup { opacity: 0; transition: opacity 150ms, overlay 150ms allow-discrete }
+.popup.open { opacity: 1; top-layer: true }
+```
+
+- `display`: a node that gets `display: none` keeps the display it had (and its place in the layout) for the delay and the duration of the transition, then goes. A node that is shown again during that time turns back from where it is.
+- `overlay`: a node that leaves the top layer (`top-layer` becomes false) stays in it for the time of the transition. `overlay` names the `top-layer` property.
+- `all` with `allow-discrete` holds both. Without `allow-discrete` the node goes at once.
+
+#### Exit motion of removed nodes
+
+The web cannot keep a removed element on screen; React apps use Framer Motion's `AnimatePresence` or React Transition Group for it. In renderfi, remove the node with `ui.remove(node)` (C: `rfRemoveNode`) and style its exit with the pseudo-class `:exiting`:
+
+```css
+.item { opacity: 1; transition: opacity 200ms ease-in, transform 200ms ease-in }
+.item:exiting { opacity: 0; transform: scale(0.9) }
+.toast:exiting { animation: slide-out 250ms forwards }
+@keyframes slide-out { to { transform: translateX(100%) } }
+```
+
+- When a rule with `:exiting` matches the node, it gets that state and stays where it is until the transitions and animations that start on it and inside it have ended. Then it is destroyed. Without such a rule it is destroyed at once, as with `ui.destroy`.
+- While it leaves, it takes no input and cannot have the focus (like `inert`). `ui.leaving(node)` tells if a node or a node above it is leaving.
+- It keeps its place in the layout. To give the place to the others at once (Framer's `mode="popLayout"`), take it out of the flow: `.item:exiting { position: absolute }`. With `transition: layout` on the others they glide into its place, and the node that leaves stays drawn where it was.
+- A node that leaves and cannot be seen goes at once. An exit animation must end: one that repeats forever keeps the node.
+- `<show when>` removes its children this way, and `<repeat>` lists remove their rows this way; a row that leaves keeps its place among the rows that stay.
 
 #### Layout glides
 
@@ -1563,6 +1612,7 @@ Only animatable properties change. The core runs the animation. No script runs p
 The shorthand is split into `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction` (`normal`, `reverse`, `alternate`, `alternate-reverse`), `animation-fill-mode` (`none`, `forwards`, `backwards`, `both`) and `animation-play-state` (`running`, `paused`). They are comma lists like the transition longhands: `animation-name` says how many animations there are.
 A paused animation keeps its place and goes on from there when it runs again. Any other change of the animations starts them again from the beginning (CSS keeps the ones whose name stays).
 `em` and `rem` in keyframes are measured with the node's font size and the root's (for `font-size` itself: the parent's), as the node has them without the keyframes.
+`var()` in a keyframe reads the node's custom properties, as on the web: `@keyframes in { from { margin-left: var(--from, 0) } }`. A value that names a missing variable without a fallback is left out of that keyframe.
 
 ```css
 @keyframes pulse { from { opacity: 1 } 50% { opacity: 0.4 } to { opacity: 1 } }
@@ -1573,6 +1623,61 @@ A paused animation keeps its place and goes on from there when it runs again. An
 .later { animation: slide 1s ease-out 500ms both; animation-direction: reverse }
 .pulse.stopped { animation-play-state: paused }
 ```
+
+### View transitions
+
+A view transition morphs the whole window from one state to the next, like `document.startViewTransition()` of the web. The app makes its change inside `ui.start_view_transition` (C: `rfStartViewTransition`, then the change):
+
+```rust
+// from: apps/showcase/src/motion_demo.rs#view-transition
+/// A click on a card: it opens into the large view, or closes again. The
+/// change is made inside the view transition, so the card morphs from its
+/// old box to its new one (its `view-transition-name`) and the rest of the
+/// window cross-fades.
+fn open_card(ui: &mut Ui, card: NodeId) {
+    let cards: Vec<NodeId> = ui.context().node(card).and_then(|n| n.parent).and_then(|p| ui.context().node(p)).map(|p| p.children.clone()).unwrap_or_default();
+    ui.start_view_transition(|ui| {
+        let open = !ui.has_class(card, "open");
+        for n in cards {
+            let _ = ui.set_class(n, "open", open && n == card);
+        }
+    });
+}
+```
+
+1. Before the change, the start takes pictures: one of every node that shows and has a `view-transition-name`, and one of the window without them (the group `root`).
+2. The change is made. The next `ui.update` lays out the new state at once.
+3. The parts of the transition are put in the top layer, as nodes that CSS styles:
+
+```text
+view-transition
+  view-transition-group(name)          moves and sizes from the old box to the new one
+    view-transition-image-pair(name)
+      view-transition-old(name)        the old picture: fades out
+      view-transition-new(name)        the node as it is now: fades in
+```
+
+4. When no part moves any more, the parts go. The named nodes are drawn by their parts while the transition runs, not in place.
+
+A name that is on a node before and after the change morphs that node: a card that opens into a page. A name only before fades out where it was; a name only after fades in. The window cross-fades as `root`.
+
+```css
+.card { view-transition-name: card-1 }
+::view-transition-group(*) { animation-duration: 400ms; animation-timing-function: cubic-bezier(0.2, 0, 0, 1) }
+::view-transition-old(root), ::view-transition-new(root) { animation: none }
+@keyframes slide-in { from { transform: translateX(40px) } }
+::view-transition-new(card-1) { animation-name: slide-in }
+.dark::view-transition-old(root) { animation-duration: 600ms }
+```
+
+- `::view-transition-group(name)`, `::view-transition-image-pair(name)`, `::view-transition-old(name)` and `::view-transition-new(name)` select the parts; `*` selects all. `::view-transition` is the part around them. `:root` or `html` in front changes nothing; other conditions in front (`.dark::view-transition-old(root)`) must hold for the root.
+- The default: every part takes 0.25 s with `ease`. The pictures and the pair take the group's time, easing and delay (`inherit`), so `::view-transition-group(*) { animation-duration: 1s }` slows all of it. A group moves with keyframes made for it (`-ua-view-transition-group-anim-...`); another `animation-name` replaces them.
+- The pictures keep their shape: they are as wide as the group, and as high as their width says.
+- `ui.skip_view_transition()` (C: `rfSkipViewTransition`) ends it at once. A transition that starts while one runs ends the running one first. `ui.view_transition_active()` tells if one runs.
+- When the user asked for less motion, the change shows at once, with no transition.
+- The rest of the window (`root`) is drawn live under its old picture: `::view-transition-new(root)` styles nothing that shows. Only one document takes part: there is no `@view-transition` for pages.
+
+Costs. The pictures are display lists. On a GPU each old picture is a layer with a cache key: it is drawn into a texture once and kept while it morphs; the CPU draws the list in each frame. The parts are made once per transition, with a sheet of their rules first in the cascade (the app's rules win). Putting that sheet in styles the window again once. A named node is recorded again in each frame of the transition. Without a transition nothing of this runs.
 
 ## Shorthands
 
@@ -1688,7 +1793,7 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 ```
 
 ```text
-1:6: the pseudo-element '::first-letter' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name); the rule was skipped
-2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope; renderfi has no XML namespaces: leave it out
+1:6: the pseudo-element '::first-letter' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; renderfi has no XML namespaces: leave it out
 3:8: unsupported media feature '(min-resolution)': pictures follow the scale by themselves (image-set and svg); supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
 ```

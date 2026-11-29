@@ -24,6 +24,9 @@ pub struct Transition {
     duration: f64,
     delay: f64,
     easing: Easing,
+    /// `transition-behavior: allow-discrete`: `display` and `overlay`
+    /// (and with `all` these two) keep the shown value until the end.
+    discrete: bool,
 }
 
 /// What a transition moves.
@@ -37,6 +40,17 @@ enum Target {
     /// `layout`: the node glides when the layout moves it (see [`Glides`]).
     /// Not part of `all`: a glide is asked for by name.
     Layout,
+    /// `display` or `overlay` (the `top-layer` of a node): with
+    /// `allow-discrete`, a node that is hidden keeps showing until the
+    /// transition ends (see [`Hold`]).
+    Discrete(Discrete),
+}
+
+/// The discrete properties a transition with `allow-discrete` holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Discrete {
+    Display,
+    Overlay,
 }
 
 impl Target {
@@ -48,8 +62,22 @@ impl Target {
         match self {
             Target::All => true,
             Target::Var(v) => &**v == name,
-            Target::Field(_) | Target::Layout => false,
+            Target::Field(_) | Target::Layout | Target::Discrete(_) => false,
         }
+    }
+}
+
+impl Transition {
+    /// The time this transition holds the shown value of `what` when the
+    /// node is hidden (`display: none`, or out of the top layer): its
+    /// delay plus its duration. None: it does not hold it.
+    fn holds(&self, what: Discrete) -> Option<f64> {
+        let named = match self.target {
+            Target::All => true,
+            Target::Discrete(d) => d == what,
+            _ => false,
+        };
+        (named && self.discrete).then_some(self.delay + self.duration)
     }
 }
 
@@ -287,6 +315,8 @@ pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
             "none" => continue,
             "all" => Target::All,
             "layout" => Target::Layout,
+            "display" => Target::Discrete(Discrete::Display),
+            "overlay" => Target::Discrete(Discrete::Overlay),
             name if name.len() > 2 && name.starts_with("--") => Target::Var(Arc::from(name)),
             name => match FIELDS.iter().position(|f| f.name == name) {
                 Some(f) => Target::Field(f),
@@ -300,8 +330,9 @@ pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
             errors.push(format!("transition: '{}' has a time or an easing that cannot be read", at(0)));
             continue;
         };
+        let discrete = l.get(4).is_some_and(|b| b[i % b.len()] == "allow-discrete");
         if duration > 0.0 {
-            out.push(Transition { target, duration, delay, easing });
+            out.push(Transition { target, duration, delay, easing, discrete });
         }
     }
     out
@@ -1099,6 +1130,8 @@ pub(crate) struct KeyframeEnv<'a> {
     pub node: &'a rf_core::LenEnv,
     /// For `font-size` itself: `em` is the parent's font size.
     pub font_size: &'a rf_core::LenEnv,
+    /// The node's custom properties: `var()` in a keyframe reads them.
+    pub vars: &'a rf_markup::Vars,
 }
 
 /// A keyframe value as text -> a value of the same kind as `like`.
@@ -1185,6 +1218,38 @@ pub(crate) struct Animator {
     var_tracks: HashMap<NodeId, Vec<VarTrack>>,
     /// Counts the nodes that began to move (see [`Animator::started`]).
     started: u64,
+    /// Nodes that were hidden (`display: none`, or taken out of the top
+    /// layer) during a transition with `allow-discrete`: they show until
+    /// then.
+    holds: HashMap<NodeId, Holds>,
+}
+
+/// What a node that was hidden keeps until its transition ends: the
+/// `display` it had (and until when), and its place in the top layer.
+#[derive(Clone, Copy, Debug, Default)]
+struct Holds {
+    display: Option<(rf_layout::Display, f64)>,
+    overlay: Option<f64>,
+}
+
+/// Change the holds of `node` with `f`; forget them when none is left.
+fn drop_hold(holds: &mut HashMap<NodeId, Holds>, node: NodeId, f: impl FnOnce(&mut Holds)) {
+    if let Some(h) = holds.get_mut(&node) {
+        f(h);
+        if h.display.is_none() && h.overlay.is_none() {
+            holds.remove(&node);
+        }
+    }
+}
+
+/// Where the style a transition starts from comes from (see [`Animator::apply`]).
+#[derive(Clone, Copy)]
+pub(crate) enum Before<'a> {
+    /// The node was shown before: from its last style.
+    Last,
+    /// The node appears (it is new, or was `display: none`): from its
+    /// starting style (`@starting-style`), or with no transitions.
+    Starting(Option<&'a ComputedStyle>),
 }
 
 /// Typed custom properties and the target value of each (None: not set).
@@ -1277,9 +1342,33 @@ impl Animator {
     /// `interpolate-size: allow-keywords`): `auto` at the start is the size
     /// of the last layout (`last_size`); `auto` at the end is measured by
     /// the caller with one extra layout (see `take_pending` and `resolve`).
-    pub fn apply(&mut self, node: NodeId, cs: &mut ComputedStyle, specs: &[Transition], now: f64, last_size: Option<(f32, f32)>) -> Running {
+    ///
+    /// `before`: what the transitions start from. A node that appears
+    /// starts from its starting style; a running transition of it is
+    /// dropped (it was hidden).
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply(&mut self, node: NodeId, cs: &mut ComputedStyle, specs: &[Transition], now: f64, last_size: Option<(f32, f32)>, before: Before) -> Running {
         let spec_for = |f: usize| specs.iter().rev().find(|s| s.target.covers_field(f));
-        if let Some(prev) = self.targets.get(&node) {
+        let prev = match before {
+            Before::Last => self.targets.get(&node),
+            Before::Starting(start) => {
+                if !self.tracks.is_empty() {
+                    self.tracks.remove(&node);
+                }
+                start
+            }
+        };
+        // `display: none` with `transition: display ... allow-discrete`:
+        // the node keeps the display it had until the transition ends
+        let hide = prev.is_some_and(|p| p.layout.display != rf_layout::Display::None) && cs.layout.display == rf_layout::Display::None;
+        if hide && let Some(time) = specs.iter().rev().find_map(|s| s.holds(Discrete::Display)) {
+            let shown = prev.map_or(rf_layout::Display::Flex, |p| p.layout.display);
+            self.holds.entry(node).or_default().display = Some((shown, now + time));
+            self.started += 1;
+        } else if cs.layout.display != rf_layout::Display::None && !self.holds.is_empty() {
+            drop_hold(&mut self.holds, node, |h| h.display = None);
+        }
+        if let Some(prev) = prev {
             for (f, field) in FIELDS.iter().enumerate() {
                 let (old, new) = ((field.get)(prev), (field.get)(cs));
                 if old == new || old.is_unknown() || new.is_unknown() {
@@ -1331,6 +1420,16 @@ impl Animator {
         }
 
         let mut running = Running::default();
+        if !self.holds.is_empty()
+            && let Some((shown, until)) = self.holds.get(&node).and_then(|h| h.display)
+        {
+            if now < until {
+                cs.layout.display = shown;
+                running.any = true;
+            } else {
+                self.drop_hold(node, |h| h.display = None);
+            }
+        }
         if let Some(tracks) = self.tracks.get_mut(&node) {
             tracks.retain(|t| {
                 let (v, done) = t.value(now);
@@ -1360,6 +1459,43 @@ impl Animator {
     /// styles from `apply` (they hold `auto` there), then call `resolve`.
     pub fn take_pending(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.pending)
+    }
+
+    fn drop_hold(&mut self, node: NodeId, f: impl FnOnce(&mut Holds)) {
+        drop_hold(&mut self.holds, node, f);
+    }
+
+    /// `overlay` with `allow-discrete`: is the node, which was in the top
+    /// layer and is no more (`was`, `now_top`), still kept there? A
+    /// transition of `overlay` starts the hold; going back into the top
+    /// layer ends it.
+    pub fn hold_overlay(&mut self, node: NodeId, specs: &[Transition], was: bool, now_top: bool, now: f64) -> bool {
+        if now_top {
+            if !self.holds.is_empty() {
+                self.drop_hold(node, |h| h.overlay = None);
+            }
+            return true;
+        }
+        if was && self.holds.get(&node).and_then(|h| h.overlay).is_none()
+            && let Some(time) = specs.iter().rev().find_map(|s| s.holds(Discrete::Overlay))
+        {
+            self.holds.entry(node).or_default().overlay = Some(now + time);
+            self.started += 1;
+        }
+        match self.holds.get(&node).and_then(|h| h.overlay) {
+            Some(until) if now < until => true,
+            Some(_) => {
+                self.drop_hold(node, |h| h.overlay = None);
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// A transition with `allow-discrete` keeps the node shown now (it
+    /// was hidden, see [`Holds`]). Such a node is not one that appears.
+    pub fn is_held(&self, node: NodeId) -> bool {
+        !self.holds.is_empty() && self.holds.contains_key(&node)
     }
 
     /// The nodes with a size that slides to `auto` and was measured. The
@@ -1584,17 +1720,42 @@ impl Animator {
     /// changed: an opacity, transform or filter transition restyles one
     /// node per frame.)
     pub fn active(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.tracks.keys().chain(self.playing.keys()).chain(self.var_tracks.keys()).copied()
+        self.tracks.keys().chain(self.playing.keys()).chain(self.var_tracks.keys()).chain(self.holds.keys()).copied()
+    }
+
+    /// Something of `node` still moves at `now`: a transition, keyframes
+    /// that have not ended, a hold of `allow-discrete`. Unlike
+    /// [`Animator::is_active`], keyframes that keep their end (`forwards`)
+    /// do not count once they are there. Read from the clocks, so a node
+    /// that was not styled in the last update (it sleeps) gives the same
+    /// answer.
+    pub fn moves(&self, node: NodeId, now: f64) -> bool {
+        if self.tracks.get(&node).is_some_and(|ts| ts.iter().any(|t| !t.value(now).1)) || self.var_tracks.get(&node).is_some_and(|ts| ts.iter().any(|t| !t.value(now).1)) {
+            return true;
+        }
+        if self.holds.get(&node).is_some_and(|h| h.display.is_some_and(|d| now < d.1) || h.overlay.is_some_and(|o| now < o)) {
+            return true;
+        }
+        self.playing.get(&node).is_some_and(|p| {
+            p.list.iter().zip(&p.clocks).any(|(a, c)| {
+                !a.paused
+                    && match a.phase(now - c.start) {
+                        Phase::Waiting => true,
+                        Phase::Over => false,
+                        Phase::At { finished, .. } => !finished,
+                    }
+            })
+        })
     }
 
     /// `node` is one of [`Animator::active`].
     pub fn is_active(&self, node: NodeId) -> bool {
-        self.tracks.contains_key(&node) || self.playing.contains_key(&node) || self.var_tracks.contains_key(&node)
+        self.tracks.contains_key(&node) || self.playing.contains_key(&node) || self.var_tracks.contains_key(&node) || self.holds.contains_key(&node)
     }
 
     /// No node moves.
     pub fn is_idle(&self) -> bool {
-        self.tracks.is_empty() && self.playing.is_empty() && self.var_tracks.is_empty()
+        self.tracks.is_empty() && self.playing.is_empty() && self.var_tracks.is_empty() && self.holds.is_empty()
     }
 
     /// A number that changes when a node that did not move begins to (a
@@ -1607,7 +1768,7 @@ impl Animator {
     /// Changes when the set of [`Animator::active`] changes.
     pub fn signature(&self) -> (u64, u64) {
         // (u64: usize has 32 bits on wasm32)
-        (self.started, self.tracks.len() as u64 + ((self.playing.len() as u64) << 20) + ((self.var_tracks.len() as u64) << 40))
+        (self.started, self.tracks.len() as u64 + ((self.playing.len() as u64) << 20) + ((self.var_tracks.len() as u64) << 40) + ((self.holds.len() as u64) << 60))
     }
 
     pub fn stop_animations(&mut self, node: NodeId) {
@@ -1627,13 +1788,16 @@ impl Animator {
         if !self.tracks.is_empty() {
             self.tracks.remove(&node);
         }
+        if !self.holds.is_empty() {
+            self.holds.remove(&node);
+        }
     }
 
     /// End the transitions of a node now, and forget the values it had:
     /// its next style starts no transition. See [`crate::Ui::finish_transitions`].
     /// Returns true if a transition ran.
     pub fn finish(&mut self, node: NodeId) -> bool {
-        let ran = self.tracks.contains_key(&node) || self.var_tracks.contains_key(&node);
+        let ran = self.tracks.contains_key(&node) || self.var_tracks.contains_key(&node) || self.holds.contains_key(&node);
         self.clear(node);
         self.clear_vars(node);
         ran
@@ -1657,6 +1821,7 @@ impl Animator {
             keep
         });
         self.tracks.retain(|n, _| alive(*n));
+        self.holds.retain(|n, _| alive(*n));
         self.playing.retain(|n, _| alive(*n));
         self.var_targets.retain(|n, _| alive(*n));
         self.var_tracks.retain(|n, _| alive(*n));
@@ -1956,10 +2121,16 @@ fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup:
     for f in fields {
         let name = FIELDS[f].name;
         let own = (FIELDS[f].get)(base);
+        let vars = env.vars;
         let env = if name == "font-size" { env.font_size } else { env.node };
+        // (a value with `var()` is read with the node's variables; one that
+        // names a missing variable without a fallback is left out)
+        let read = |text: &str| match rf_markup::substitute_vars(text, vars) {
+            Some(t) => parse_val(&own, &t, env),
+            None => None,
+        };
         // (offset, value) of this property in every frame that sets it
-        let mut points: Vec<(f32, Val)> =
-            kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == name).and_then(|x| parse_val(&own, &x.value, env)).map(|v| (*o, v))).collect();
+        let mut points: Vec<(f32, Val)> = kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == name).and_then(|x| read(&x.value)).map(|v| (*o, v))).collect();
         if points.first().is_none_or(|x| x.0 > 0.0) {
             points.insert(0, (0.0, own.clone()));
         }
@@ -2219,20 +2390,27 @@ impl Glides {
     }
 
     /// Move the running glides on to `now`. `touch` gets each node whose
-    /// drawing changed. True while a glide runs.
+    /// drawing changed, and each node whose glide ends (it is drawn the
+    /// same, but it glides no more: what is known of where it draws holds
+    /// no more). True while a glide runs.
     pub fn step(&mut self, now: f64, mut touch: impl FnMut(NodeId)) -> bool {
         if self.runs.is_empty() {
             return false;
         }
         self.runs.retain(|n, g| {
             let (off, done) = g.at(now);
-            if off != g.now {
+            if off != g.now || done {
                 g.now = off;
                 touch(*n);
             }
             !done
         });
         !self.runs.is_empty()
+    }
+
+    /// The nodes that glide now.
+    pub fn moving(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.runs.keys().copied()
     }
 
     /// How far `node` is drawn from its place in the layout (None: it

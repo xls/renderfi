@@ -1,0 +1,10 @@
+<box class="demo l-presence">
+  <text class="hint">Add, remove and shuffle rows: new rows fade in (@starting-style), removed rows fade out where they are (:exiting with ui.remove), the others glide (transition: layout).</text>
+  <box class="buttons">
+    <button class="try" on-click="presence.add"><text>Add</text></button>
+    <button on-click="presence.shuffle"><text>Shuffle</text></button>
+  </box>
+  <repeat each={presence} class="rows">
+    <box class="row" on-click={item.remove}><text text={item.label}/><text class="x">remove</text></box>
+  </repeat>
+</box>

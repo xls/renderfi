@@ -258,10 +258,16 @@ fn intern(text: &str, math: Math) -> u32 {
 }
 
 /// Parse a length that is a math function or has a unit: `calc(...)`,
-/// `min(...)`, `max(...)`, `clamp(...)`, `2em`, `10vw`.
+/// `min(...)`, `max(...)`, `clamp(...)`, `2em`, `10vw`. Outside a function
+/// a value is one term, as in CSS: `30 / 12` and `10px + 2px` are not
+/// lengths (a slash between two values separates them, as in
+/// `border-radius: 30 / 12`).
 pub(crate) fn parse(s: &str) -> Option<Length> {
+    if s.trim_start().starts_with('(') {
+        return None; // brackets only inside a function
+    }
     let mut p = Parser { s: s.as_bytes(), i: 0, depth: 0, terms: 0 };
-    let (math, number) = p.sum()?;
+    let (math, number) = p.term()?;
     p.ws();
     if p.i != p.s.len() {
         return None;

@@ -2827,6 +2827,90 @@ struct M_RfCancelGroupInfo {
     m.timeoutMs = (uint32_t)(c.timeoutMs);
 }
 
+// How an observer watches. Zero it, set sType and kind; zero means the default for the rest.
+struct M_RfObserverInfo {
+    RfObserverKind kind{};
+    RfResizeBox resizeBox{};
+    RfNode root{};
+    std::string rootMargin;
+    ArrRef pThresholds;
+    std::string scrollMargin;
+    RfNode owner{};
+};
+[[maybe_unused]] inline void toC(const M_RfObserverInfo& m, RfObserverInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_OBSERVER_INFO;
+    c.pNext = nullptr;
+    c.kind = m.kind;
+    c.resizeBox = m.resizeBox;
+    c.root = m.root;
+    c.rootMargin = m.rootMargin.empty() ? nullptr : m.rootMargin.data();
+    c.rootMarginLength = m.rootMargin.size();
+    if (m.pThresholds.p && m.pThresholds.p->GetSize()) {
+        asUINT n = m.pThresholds.p->GetSize();
+        float* p = s.alloc<float>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (float)(*static_cast<const float*>(m.pThresholds.p->At(i)));
+        c.pThresholds = p;
+        c.thresholdCount = (uint32_t)n;
+    }
+    c.scrollMargin = m.scrollMargin.empty() ? nullptr : m.scrollMargin.data();
+    c.scrollMarginLength = m.scrollMargin.size();
+    c.owner = m.owner;
+}
+[[maybe_unused]] inline void fromC(const RfObserverInfo& c, M_RfObserverInfo& m) {
+    m.kind = c.kind;
+    m.resizeBox = c.resizeBox;
+    m.root = c.root;
+    m.rootMargin.assign(c.rootMargin ? c.rootMargin : "", c.rootMargin ? c.rootMarginLength : 0);
+    m.scrollMargin.assign(c.scrollMargin ? c.scrollMargin : "", c.scrollMargin ? c.scrollMarginLength : 0);
+    m.owner = c.owner;
+}
+
+// What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it).
+struct M_RfObserverEntry {
+    RfObserver observer{};
+    RfNode node{};
+    RfObserverKind kind{};
+    double time{};
+    M_RfSize contentBox;
+    M_RfSize borderBox;
+    M_RfSize devicePixelContentBox;
+    M_RfRect boundingRect;
+    M_RfRect intersectionRect;
+    M_RfRect rootBounds;
+    float intersectionRatio{};
+    bool isIntersecting{};
+};
+[[maybe_unused]] inline void toC(const M_RfObserverEntry& m, RfObserverEntry& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY;
+    c.pNext = nullptr;
+    c.observer = m.observer;
+    c.node = m.node;
+    c.kind = m.kind;
+    c.time = (double)(m.time);
+    toC(m.contentBox, c.contentBox, s);
+    toC(m.borderBox, c.borderBox, s);
+    toC(m.devicePixelContentBox, c.devicePixelContentBox, s);
+    toC(m.boundingRect, c.boundingRect, s);
+    toC(m.intersectionRect, c.intersectionRect, s);
+    toC(m.rootBounds, c.rootBounds, s);
+    c.intersectionRatio = (float)(m.intersectionRatio);
+    c.isIntersecting = (RfBool32)((m.isIntersecting) ? 1 : 0);
+}
+[[maybe_unused]] inline void fromC(const RfObserverEntry& c, M_RfObserverEntry& m) {
+    m.observer = c.observer;
+    m.node = c.node;
+    m.kind = c.kind;
+    m.time = (double)(c.time);
+    fromC(c.contentBox, m.contentBox);
+    fromC(c.borderBox, m.borderBox);
+    fromC(c.devicePixelContentBox, m.devicePixelContentBox);
+    fromC(c.boundingRect, m.boundingRect);
+    fromC(c.intersectionRect, m.intersectionRect);
+    fromC(c.rootBounds, m.rootBounds);
+    m.intersectionRatio = (float)(c.intersectionRatio);
+    m.isIntersecting = (c.isIntersecting) != 0;
+}
+
 // One HTTP header.
 struct M_RfHttpHeader {
     std::string name;
@@ -3737,6 +3821,11 @@ void fa_RfScene3d_light_set(asIScriptGeneric* gen) {
     asUINT i = gen->GetArgDWord(0);
     if (i >= 3) { setException("index out of range"); return; }
     m->light[i] = (float)((float)gen->GetArgFloat(1));
+}
+
+void ctor_RfObserverInfo(asIScriptGeneric* gen) {
+    M_RfObserverInfo* m = new (gen->GetObject()) M_RfObserverInfo();
+    m->pThresholds.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<float>"));
 }
 
 void ctor_RfFetchInfo(asIScriptGeneric* gen) {
@@ -4679,6 +4768,26 @@ void g_rfDestroyNode(asIScriptGeneric* gen) {
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
     RfResult r = rfDestroyNode(self, v0);
     if (r < 0) { fail("rfDestroyNode", r); return; }
+}
+
+void g_rfRemoveNode(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfResult r = rfRemoveNode(self, v0);
+    if (r < 0) { fail("rfRemoveNode", r); return; }
+}
+
+void g_rfStartViewTransition(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfResult r = rfStartViewTransition(self);
+    if (r < 0) { fail("rfStartViewTransition", r); return; }
+}
+
+void g_rfSkipViewTransition(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfResult r = rfSkipViewTransition(self);
+    if (r < 0) { fail("rfSkipViewTransition", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfAppendChild(asIScriptGeneric* gen) {
@@ -6686,6 +6795,58 @@ void g_rfDestroyCancelGroup(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfDestroyCancelGroup", r); return; }
 }
 
+void g_rfCreateObserver(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfObserverInfo c0{};
+    toC(*static_cast<const M_RfObserverInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfObserver o2{};
+    RfResult r = rfCreateObserver(self, &c0, &o2);
+    if (r < 0) { fail("rfCreateObserver", r); return; }
+    gen->SetReturnObject((void*)&(o2));
+}
+
+void g_rfObserve(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfObserver v0 = *static_cast<RfObserver*>(gen->GetArgObject(0));
+    RfNode v1 = *static_cast<RfNode*>(gen->GetArgObject(1));
+    RfResult r = rfObserve(self, v0, v1);
+    if (r < 0) { fail("rfObserve", r); return; }
+}
+
+void g_rfUnobserve(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfObserver v0 = *static_cast<RfObserver*>(gen->GetArgObject(0));
+    RfNode v1 = *static_cast<RfNode*>(gen->GetArgObject(1));
+    RfResult r = rfUnobserve(self, v0, v1);
+    if (r < 0) { fail("rfUnobserve", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfDisconnectObserver(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfObserver v0 = *static_cast<RfObserver*>(gen->GetArgObject(0));
+    RfResult r = rfDisconnectObserver(self, v0);
+    if (r < 0) { fail("rfDisconnectObserver", r); return; }
+}
+
+void g_rfDestroyObserver(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfObserver v0 = *static_cast<RfObserver*>(gen->GetArgObject(0));
+    RfResult r = rfDestroyObserver(self, v0);
+    if (r < 0) { fail("rfDestroyObserver", r); return; }
+}
+
+void g_rfNextObserverEntry(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfObserverEntry o1{};
+    o1.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY;
+    RfResult r = rfNextObserverEntry(self, &o1);
+    if (r < 0) { fail("rfNextObserverEntry", r); return; }
+    fromC(o1, *static_cast<M_RfObserverEntry*>(gen->GetArgAddress(0)));
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfFetch(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
@@ -7405,6 +7566,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "Cull",
         "GpuApi",
         "CancelReason",
+        "ObserverKind",
+        "ResizeBox",
         "HttpMethod",
         "FetchBodyKind",
         "NetError",
@@ -7525,8 +7688,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO", 80},
         {"StructureType", "RF_STRUCTURE_TYPE_NAVIGATE_INFO", 81},
         {"StructureType", "RF_STRUCTURE_TYPE_ROUTE_INFO", 82},
-        {"StructureType", "RF_STRUCTURE_TYPE_FORMAT_INFO", 83},
-        {"StructureType", "RF_STRUCTURE_TYPE_LOCALE_INFO", 84},
+        {"StructureType", "RF_STRUCTURE_TYPE_OBSERVER_INFO", 83},
+        {"StructureType", "RF_STRUCTURE_TYPE_OBSERVER_ENTRY", 84},
+        {"StructureType", "RF_STRUCTURE_TYPE_FORMAT_INFO", 85},
+        {"StructureType", "RF_STRUCTURE_TYPE_LOCALE_INFO", 86},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -7612,6 +7777,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ActionEvent", "RF_ACTION_ROTATE_END", 35},
         {"ActionEvent", "RF_ACTION_MOTION_END", 36},
         {"ActionEvent", "RF_ACTION_NAVIGATE", 37},
+        {"ActionEvent", "RF_ACTION_RESIZE", 38},
+        {"ActionEvent", "RF_ACTION_INTERSECT", 39},
         {"MotionKind", "RF_MOTION_KIND_SET", 0},
         {"MotionKind", "RF_MOTION_KIND_SPRING", 1},
         {"MotionKind", "RF_MOTION_KIND_DECAY", 2},
@@ -7904,6 +8071,11 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CancelReason", "RF_CANCEL_REASON_CANCELLED", 1},
         {"CancelReason", "RF_CANCEL_REASON_TIMEOUT", 2},
         {"CancelReason", "RF_CANCEL_REASON_GONE", 3},
+        {"ObserverKind", "RF_OBSERVER_KIND_RESIZE", 0},
+        {"ObserverKind", "RF_OBSERVER_KIND_INTERSECTION", 1},
+        {"ResizeBox", "RF_RESIZE_BOX_CONTENT_BOX", 0},
+        {"ResizeBox", "RF_RESIZE_BOX_BORDER_BOX", 1},
+        {"ResizeBox", "RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX", 2},
         {"HttpMethod", "RF_HTTP_METHOD_GET", 0},
         {"HttpMethod", "RF_HTTP_METHOD_HEAD", 1},
         {"HttpMethod", "RF_HTTP_METHOD_POST", 2},
@@ -8112,6 +8284,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Owner", (int)sizeof(RfOwner), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Script", (int)sizeof(RfScript), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"CancelGroup", (int)sizeof(RfCancelGroup), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"Observer", (int)sizeof(RfObserver), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Fetch", (int)sizeof(RfFetch), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Socket", (int)sizeof(RfSocket), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Value", (int)sizeof(M_RfValue), asOBJ_VALUE | asGetTypeTraits<M_RfValue>()},
@@ -8192,6 +8365,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Scene3d", (int)sizeof(M_RfScene3d), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScene3d>()},
         {"TargetPass", (int)sizeof(M_RfTargetPass), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTargetPass>()},
         {"CancelGroupInfo", (int)sizeof(M_RfCancelGroupInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCancelGroupInfo>()},
+        {"ObserverInfo", (int)sizeof(M_RfObserverInfo), asOBJ_VALUE | asGetTypeTraits<M_RfObserverInfo>()},
+        {"ObserverEntry", (int)sizeof(M_RfObserverEntry), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfObserverEntry>()},
         {"HttpHeader", (int)sizeof(M_RfHttpHeader), asOBJ_VALUE | asGetTypeTraits<M_RfHttpHeader>()},
         {"FormField", (int)sizeof(M_RfFormField), asOBJ_VALUE | asGetTypeTraits<M_RfFormField>()},
         {"FetchInfo", (int)sizeof(M_RfFetchInfo), asOBJ_VALUE | asGetTypeTraits<M_RfFetchInfo>()},
@@ -8245,6 +8420,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Script", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfScript>},
         {"CancelGroup", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfCancelGroup>},
         {"CancelGroup", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfCancelGroup>},
+        {"Observer", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfObserver>},
+        {"Observer", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfObserver>},
         {"Fetch", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfFetch>},
         {"Fetch", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfFetch>},
         {"Socket", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfSocket>},
@@ -8435,6 +8612,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Scene3d", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScene3d>},
         {"TargetPass", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTargetPass>},
         {"CancelGroupInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCancelGroupInfo>},
+        {"ObserverInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfObserverInfo},
+        {"ObserverInfo", asBEHAVE_CONSTRUCT, "void f(const ObserverInfo &in other)", valueCopy<M_RfObserverInfo>},
+        {"ObserverInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfObserverInfo>},
+        {"ObserverEntry", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfObserverEntry>},
         {"HttpHeader", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfHttpHeader>},
         {"HttpHeader", asBEHAVE_CONSTRUCT, "void f(const HttpHeader &in other)", valueCopy<M_RfHttpHeader>},
         {"HttpHeader", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfHttpHeader>},
@@ -8531,6 +8712,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Owner", "uint64 id", 0},
         {"Script", "uint64 id", 0},
         {"CancelGroup", "uint64 id", 0},
+        {"Observer", "uint64 id", 0},
         {"Fetch", "uint64 id", 0},
         {"Socket", "uint64 id", 0},
         {"Value", "ValueType type", asOFFSET(M_RfValue, type)},
@@ -9007,6 +9189,25 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CancelGroupInfo", "CancelGroup parent", asOFFSET(M_RfCancelGroupInfo, parent)},
         {"CancelGroupInfo", "Node node", asOFFSET(M_RfCancelGroupInfo, node)},
         {"CancelGroupInfo", "uint timeoutMs", asOFFSET(M_RfCancelGroupInfo, timeoutMs)},
+        {"ObserverInfo", "ObserverKind kind", asOFFSET(M_RfObserverInfo, kind)},
+        {"ObserverInfo", "ResizeBox resizeBox", asOFFSET(M_RfObserverInfo, resizeBox)},
+        {"ObserverInfo", "Node root", asOFFSET(M_RfObserverInfo, root)},
+        {"ObserverInfo", "string rootMargin", asOFFSET(M_RfObserverInfo, rootMargin)},
+        {"ObserverInfo", "array<float>@ thresholds", asOFFSET(M_RfObserverInfo, pThresholds)},
+        {"ObserverInfo", "string scrollMargin", asOFFSET(M_RfObserverInfo, scrollMargin)},
+        {"ObserverInfo", "Node owner", asOFFSET(M_RfObserverInfo, owner)},
+        {"ObserverEntry", "Observer observer", asOFFSET(M_RfObserverEntry, observer)},
+        {"ObserverEntry", "Node node", asOFFSET(M_RfObserverEntry, node)},
+        {"ObserverEntry", "ObserverKind kind", asOFFSET(M_RfObserverEntry, kind)},
+        {"ObserverEntry", "double time", asOFFSET(M_RfObserverEntry, time)},
+        {"ObserverEntry", "Size contentBox", asOFFSET(M_RfObserverEntry, contentBox)},
+        {"ObserverEntry", "Size borderBox", asOFFSET(M_RfObserverEntry, borderBox)},
+        {"ObserverEntry", "Size devicePixelContentBox", asOFFSET(M_RfObserverEntry, devicePixelContentBox)},
+        {"ObserverEntry", "Rect boundingRect", asOFFSET(M_RfObserverEntry, boundingRect)},
+        {"ObserverEntry", "Rect intersectionRect", asOFFSET(M_RfObserverEntry, intersectionRect)},
+        {"ObserverEntry", "Rect rootBounds", asOFFSET(M_RfObserverEntry, rootBounds)},
+        {"ObserverEntry", "float intersectionRatio", asOFFSET(M_RfObserverEntry, intersectionRatio)},
+        {"ObserverEntry", "bool isIntersecting", asOFFSET(M_RfObserverEntry, isIntersecting)},
         {"HttpHeader", "string name", asOFFSET(M_RfHttpHeader, name)},
         {"HttpHeader", "string value", asOFFSET(M_RfHttpHeader, value)},
         {"FormField", "string name", asOFFSET(M_RfFormField, name)},
@@ -9133,6 +9334,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Script", "bool isNull() const", u64IsNull<RfScript>, 0},
         {"CancelGroup", "bool opEquals(const CancelGroup &in other) const", u64Equals<RfCancelGroup>, 0},
         {"CancelGroup", "bool isNull() const", u64IsNull<RfCancelGroup>, 0},
+        {"Observer", "bool opEquals(const Observer &in other) const", u64Equals<RfObserver>, 0},
+        {"Observer", "bool isNull() const", u64IsNull<RfObserver>, 0},
         {"Fetch", "bool opEquals(const Fetch &in other) const", u64Equals<RfFetch>, 0},
         {"Fetch", "bool isNull() const", u64IsNull<RfFetch>, 0},
         {"Socket", "bool opEquals(const Socket &in other) const", u64Equals<RfSocket>, 0},
@@ -9210,6 +9413,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Scene3d", "void set_projection(uint index, float value) property", fa_RfScene3d_projection_set, 0},
         {"Scene3d", "float get_light(uint index) const property", fa_RfScene3d_light_get, 0},
         {"Scene3d", "void set_light(uint index, float value) property", fa_RfScene3d_light_set, 0},
+        {"ObserverInfo", "ObserverInfo &opAssign(const ObserverInfo &in other)", valueAssign<M_RfObserverInfo>, 0},
         {"HttpHeader", "HttpHeader &opAssign(const HttpHeader &in other)", valueAssign<M_RfHttpHeader>, 0},
         {"FormField", "FormField &opAssign(const FormField &in other)", valueAssign<M_RfFormField>, 0},
         {"FetchInfo", "FetchInfo &opAssign(const FetchInfo &in other)", valueAssign<M_RfFetchInfo>, 0},
@@ -9309,6 +9513,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void commitTransaction()", g_rfCommitTransaction, 0},
         {"Context", "Node createNode(const NodeCreateInfo &in createInfo)", g_rfCreateNode, 0},
         {"Context", "void destroyNode(Node node)", g_rfDestroyNode, 0},
+        {"Context", "void removeNode(Node node)", g_rfRemoveNode, 0},
+        {"Context", "void startViewTransition()", g_rfStartViewTransition, 0},
+        {"Context", "bool skipViewTransition()", g_rfSkipViewTransition, 0},
         {"Context", "void appendChild(Node parent, Node child)", g_rfAppendChild, 0},
         {"Context", "void insertChild(Node parent, uint index, Node child)", g_rfInsertChild, 0},
         {"Context", "void detachNode(Node node)", g_rfDetachNode, 0},
@@ -9522,6 +9729,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void cancel(CancelGroup group)", g_rfCancel, 0},
         {"Context", "CancelReason getCancelReason(CancelGroup group)", g_rfGetCancelReason, 0},
         {"Context", "void destroyCancelGroup(CancelGroup group)", g_rfDestroyCancelGroup, 0},
+        {"Context", "Observer createObserver(const ObserverInfo &in info)", g_rfCreateObserver, 0},
+        {"Context", "void observe(Observer observer, Node node)", g_rfObserve, 0},
+        {"Context", "bool unobserve(Observer observer, Node node)", g_rfUnobserve, 0},
+        {"Context", "void disconnectObserver(Observer observer)", g_rfDisconnectObserver, 0},
+        {"Context", "void destroyObserver(Observer observer)", g_rfDestroyObserver, 0},
+        {"Context", "bool nextObserverEntry(ObserverEntry &out entry)", g_rfNextObserverEntry, 0},
         {"Context", "Fetch fetch(const FetchInfo &in info, FetchFn@+ callback)", g_rfFetch, RF_FEATURE_NET_BIT},
         {"Context", "FetchEvent fetchGetState(Fetch fetch)", g_rfFetchGetState, RF_FEATURE_NET_BIT},
         {"Context", "string fetchGetHeader(Fetch fetch, const string &in name)", g_rfFetchGetHeader, RF_FEATURE_NET_BIT},
@@ -10141,6 +10354,20 @@ int setArg(asIScriptContext* context, asUINT arg, const RfCancelGroupInfo & valu
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfObserverInfo & value, Holder& holder) {
+    M_RfObserverInfo* m = new M_RfObserverInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfObserverInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfObserverEntry & value, Holder& holder) {
+    M_RfObserverEntry* m = new M_RfObserverEntry();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfObserverEntry*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 int setArg(asIScriptContext* context, asUINT arg, const RfHttpHeader & value, Holder& holder) {
     M_RfHttpHeader* m = new M_RfHttpHeader();
     fromC(value, *m);
@@ -10443,6 +10670,7 @@ const DocEntry kDocs[] = {
     {"Context::createCancelGroup", "Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel."},
     {"Context::createMesh", "Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied."},
     {"Context::createNode", "Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame."},
+    {"Context::createObserver", "Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist."},
     {"Context::createOwner", "Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner."},
     {"Context::createTarget", "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content."},
     {"Context::createWatch", "Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse."},
@@ -10457,10 +10685,12 @@ const DocEntry kDocs[] = {
     {"Context::destroyCancelGroup", "Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid."},
     {"Context::destroyMesh", "Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name."},
     {"Context::destroyNode", "Destroy a node and its subtree."},
+    {"Context::destroyObserver", "End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid."},
     {"Context::destroyOwner", "Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid."},
     {"Context::destroyTarget", "Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target."},
     {"Context::destroyWatch", "End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there."},
     {"Context::detachNode", "Remove a node from its parent (it stays alive)."},
+    {"Context::disconnectObserver", "Stop watching all nodes (observer.disconnect). The observer can watch nodes again."},
     {"Context::dismissToast", "Close a toast now."},
     {"Context::dockActivatePanel", "Bring a panel's tab to the front."},
     {"Context::dockAttach", "Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets."},
@@ -10539,10 +10769,12 @@ const DocEntry kDocs[] = {
     {"Context::navigate", "Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move."},
     {"Context::nextAction", "Take the next queued action, or RF_EMPTY."},
     {"Context::nextDiagnostic", "Take the oldest diagnostic, or RF_EMPTY when there is none."},
+    {"Context::nextObserverEntry", "Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order."},
     {"Context::nextSignalChange", "Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange."},
     {"Context::nodeGraphConvertPoint", "Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
     {"Context::nodeGraphGetView", "The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
     {"Context::nodeGraphSetView", "Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust."},
+    {"Context::observe", "Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing."},
     {"Context::openMenu", "Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual."},
     {"Context::propertyGridNextEvent", "Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste')."},
     {"Context::propertyGridPaste", "Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field."},
@@ -10554,6 +10786,7 @@ const DocEntry kDocs[] = {
     {"Context::registerWidget", "Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields."},
     {"Context::reloadPlugin", "Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name."},
     {"Context::reloadScript", "Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why."},
+    {"Context::removeNode", "Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust."},
     {"Context::renderNodeToTarget", "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate."},
     {"Context::renderToImage", "Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why."},
     {"Context::reportDiagnostic", "Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped."},
@@ -10599,6 +10832,7 @@ const DocEntry kDocs[] = {
     {"Context::setTimer", "Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced."},
     {"Context::showToast", "Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName."},
     {"Context::signal", "The value of a signal (also a computed one). A signal with no value gives a Value of type VALUE_TYPE_NULL."},
+    {"Context::skipViewTransition", "End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust."},
     {"Context::socketClose", "Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once."},
     {"Context::socketGetData", "The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event."},
     {"Context::socketGetState", "Where a socket is."},
@@ -10607,6 +10841,7 @@ const DocEntry kDocs[] = {
     {"Context::socketPing", "Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows."},
     {"Context::socketRelease", "Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid."},
     {"Context::socketSend", "Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed."},
+    {"Context::startViewTransition", "Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust."},
     {"Context::storageClear", "Remove every key."},
     {"Context::storageGetCount", "How many keys the store has."},
     {"Context::storageGetItem", "The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen."},
@@ -10633,6 +10868,7 @@ const DocEntry kDocs[] = {
     {"Context::undoSetClean", "The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it."},
     {"Context::unloadDocument", "Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document."},
     {"Context::unloadPlugin", "Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name."},
+    {"Context::unobserve", "Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it."},
     {"Context::update", "Frame boundary: apply queued changes, resolve styles, lay out for a viewport."},
     {"Context::useLanguage", "Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code."},
     {"Context::writeSignals", "Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which."},
@@ -10872,6 +11108,27 @@ const DocEntry kDocs[] = {
     {"NodeGraphViewInfo::zoom", "SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom."},
     {"NodeGraphViewMode", "What rfNodeGraphSetView does with the view of a node-graph."},
     {"NodesDestroyedFn", "Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call."},
+    {"Observer", "A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. [own: caller, destroy: rfDestroyObserver]"},
+    {"Observer::isNull", "True for the null handle (0)."},
+    {"ObserverEntry", "What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it)."},
+    {"ObserverEntry::borderBox", "The size of the border box."},
+    {"ObserverEntry::boundingRect", "INTERSECTION: the border box of the node on screen (boundingClientRect)."},
+    {"ObserverEntry::contentBox", "The size of the content box (0 for a node that is not laid out or is inside display: none)."},
+    {"ObserverEntry::devicePixelContentBox", "The content box in device pixels."},
+    {"ObserverEntry::intersectionRatio", "INTERSECTION: the part of the node that shows, 0 to 1 (by area)."},
+    {"ObserverEntry::intersectionRect", "INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show)."},
+    {"ObserverEntry::isIntersecting", "INTERSECTION: some of the node is in view (also a box of no area that touches the view)."},
+    {"ObserverEntry::node", "The observed node."},
+    {"ObserverEntry::rootBounds", "INTERSECTION: the view of the root, grown by rootMargin."},
+    {"ObserverEntry::time", "The UI clock (seconds) of the frame."},
+    {"ObserverInfo", "How an observer watches. Zero it, set sType and kind; zero means the default for the rest."},
+    {"ObserverInfo::owner", "The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none."},
+    {"ObserverInfo::resizeBox", "RESIZE: the box whose size counts. An entry has all three sizes."},
+    {"ObserverInfo::root", "INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window."},
+    {"ObserverInfo::rootMargin", "INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px."},
+    {"ObserverInfo::scrollMargin", "INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px."},
+    {"ObserverInfo::thresholds", "INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0."},
+    {"ObserverKind", "What an observer watches."},
     {"Owner", "A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. [own: caller, destroy: rfDestroyOwner]"},
     {"Owner::isNull", "True for the null handle (0)."},
     {"Painter", "Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback. [own: callback]"},
@@ -10953,6 +11210,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_EMIT", "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"},
     {"RF_ACTION_ENTER", "on-hover: the pointer entered the node"},
     {"RF_ACTION_ERROR", "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"},
+    {"RF_ACTION_INTERSECT", "on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)"},
     {"RF_ACTION_KEY", "on-key: key and character say which key"},
     {"RF_ACTION_LEAVE", "on-hover: the pointer left the node"},
     {"RF_ACTION_LOAD", "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"},
@@ -10969,6 +11227,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_PINCH_START", "on-pinch: a pinch started; payload the scale (1)"},
     {"RF_ACTION_PRESS", "on-press"},
     {"RF_ACTION_RELEASE", "on-release"},
+    {"RF_ACTION_RESIZE", "on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)"},
     {"RF_ACTION_ROTATE", "on-rotate: payload the angle since the start, in degrees"},
     {"RF_ACTION_ROTATE_END", "on-rotate: the turn ended; payload the last angle"},
     {"RF_ACTION_ROTATE_START", "on-rotate: a two finger turn started; payload the angle (0)"},
@@ -11228,6 +11487,8 @@ const DocEntry kDocs[] = {
     {"RF_NODE_GRAPH_VIEW_MODE_FIT", "Show the whole graph, with padding pixels of room around it."},
     {"RF_NODE_GRAPH_VIEW_MODE_FIT_SELECTION", "Show the selected nodes (the whole graph when nothing is selected), with padding pixels of room."},
     {"RF_NODE_GRAPH_VIEW_MODE_SET", "Use panX, panY and zoom as given."},
+    {"RF_OBSERVER_KIND_INTERSECTION", "How much of the node is in the view of a root (IntersectionObserver)."},
+    {"RF_OBSERVER_KIND_RESIZE", "The size of a box of the node (ResizeObserver)."},
     {"RF_PLUGIN_LOAD_COPY_BIT", "Load a copy of each library file (made in the system's temp folder), so the file can be built again while the app runs. Hot reload on Windows needs it: there a loaded file cannot be written."},
     {"RF_POINTER_BUTTON_BACK", "The back button on the side of a mouse."},
     {"RF_POINTER_BUTTON_FORWARD", "The forward button on the side of a mouse."},
@@ -11273,6 +11534,9 @@ const DocEntry kDocs[] = {
     {"RF_RENDERER_PREFERENCE_AUTO", "The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one."},
     {"RF_RENDERER_PREFERENCE_CPU", "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed. rfCreateApp returns RF_ERROR_FEATURE_NOT_PRESENT when the library has no CPU renderer (RF_FEATURE_CPU_RENDERER_BIT)."},
     {"RF_RENDERER_PREFERENCE_GPU", "The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr)."},
+    {"RF_RESIZE_BOX_BORDER_BOX", "With the padding and the border."},
+    {"RF_RESIZE_BOX_CONTENT_BOX", "Inside the padding (the default, as on the web)."},
+    {"RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX", "The content box in device pixels (times the pixel scale, rounded), for a canvas or a render target that must match the screen."},
     {"RF_SCRIPT_ANSWER_HOVER", "The doc of the thing at the place."},
     {"RF_SCRIPT_ANSWER_ITEM", "One item of a completion list: call rfAnswerScriptQuery once per item."},
     {"RF_SCRIPT_ANSWER_SIGNATURE", "The signature of the call around the place."},
@@ -11417,6 +11681,7 @@ const DocEntry kDocs[] = {
     {"RenderToImageInfo::useBackground", "1: the picture starts from background. 0: from the clear color of the context (opaque black)."},
     {"RenderToImageInfo::width", "Logical width the root is laid out in; also the width of the picture without a node."},
     {"RendererPreference", "Which renderer the windows of an app use."},
+    {"ResizeBox", "Which box of a node a resize observer measures."},
     {"Result", "Result codes. Negative values are errors."},
     {"RouteInfo", "Where the app is."},
     {"RouteInfo::found", "False when no route matched (and there is no '*' route)."},

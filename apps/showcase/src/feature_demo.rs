@@ -114,7 +114,7 @@ pub fn add_images(ui: &mut Ui) {
 }
 
 /// The nodes at `root` and below it that have the class `class`, in tree order.
-fn with_class(ui: &Ui, root: NodeId, class: &str) -> Vec<NodeId> {
+pub(crate) fn with_class(ui: &Ui, root: NodeId, class: &str) -> Vec<NodeId> {
     let ctx = ui.context();
     let mut out = Vec::new();
     let mut stack = vec![root];

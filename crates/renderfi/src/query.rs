@@ -62,7 +62,7 @@ impl Ui {
     }
 
     fn match_any(&self, list: &[Selector], id: NodeId, types: &[std::sync::Arc<str>], names: &[std::sync::Arc<str>]) -> bool {
-        let el = El { ctx: &self.ctx, id, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated } };
+        let el = El { ctx: &self.ctx, id, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated, starting: rf_core::NodeId::NULL } };
         list.iter().any(|s| rf_markup::matches(s, el))
     }
 
@@ -105,7 +105,7 @@ impl Ui {
         let index = self.style_index.as_ref()?;
         let tables = self.frame.names(&self.ctx);
         let (types, names) = (&tables.types, &tables.atoms);
-        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated } };
+        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, generated: self.frame.generated, starting: rf_core::NodeId::NULL } };
         let parent = self.ctx.node(node)?.parent;
         let parent_vars = parent.and_then(|p| self.frame.vars_of(p)).map(|v| (**v).clone()).unwrap_or_default();
         let mut decls = Vec::new();

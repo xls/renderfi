@@ -104,6 +104,8 @@ template <> inline RfDraw3d init<RfDraw3d>() { RfDraw3d v{}; v.sType = RF_STRUCT
 template <> inline RfScene3d init<RfScene3d>() { RfScene3d v{}; v.sType = RF_STRUCTURE_TYPE_SCENE_3D; return v; }
 template <> inline RfTargetPass init<RfTargetPass>() { RfTargetPass v{}; v.sType = RF_STRUCTURE_TYPE_TARGET_PASS; return v; }
 template <> inline RfCancelGroupInfo init<RfCancelGroupInfo>() { RfCancelGroupInfo v{}; v.sType = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO; return v; }
+template <> inline RfObserverInfo init<RfObserverInfo>() { RfObserverInfo v{}; v.sType = RF_STRUCTURE_TYPE_OBSERVER_INFO; return v; }
+template <> inline RfObserverEntry init<RfObserverEntry>() { RfObserverEntry v{}; v.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY; return v; }
 template <> inline RfFetchInfo init<RfFetchInfo>() { RfFetchInfo v{}; v.sType = RF_STRUCTURE_TYPE_FETCH_INFO; return v; }
 template <> inline RfFetchEvent init<RfFetchEvent>() { RfFetchEvent v{}; v.sType = RF_STRUCTURE_TYPE_FETCH_EVENT; return v; }
 template <> inline RfSocketInfo init<RfSocketInfo>() { RfSocketInfo v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_INFO; return v; }
@@ -2723,6 +2725,92 @@ struct CancelGroupInfo {
     operator RfCancelGroupInfo() const { return c(); }
 };
 
+/// How an observer watches. Zero it, set sType and kind; zero means the default for the rest.
+/// The C++ form of RfObserverInfo: `c()` gives the C struct.
+struct ObserverInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_OBSERVER_INFO;
+    const void* pNext = nullptr;
+    RfObserverKind kind{};
+    /// RESIZE: the box whose size counts. An entry has all three sizes.
+    RfResizeBox resizeBox{};
+    /// INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window.
+    RfNode root{};
+    /// INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px.
+    std::string_view rootMargin{};
+    /// INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0.
+    const float* pThresholds = nullptr;
+    uint32_t thresholdCount{};
+    /// INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px.
+    std::string_view scrollMargin{};
+    /// The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none.
+    RfNode owner{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfObserverInfo c() const {
+        RfObserverInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.resizeBox = resizeBox;
+        v.root = root;
+        v.rootMargin = rootMargin.data(); v.rootMarginLength = rootMargin.size();
+        v.pThresholds = pThresholds;
+        v.thresholdCount = thresholdCount;
+        v.scrollMargin = scrollMargin.data(); v.scrollMarginLength = scrollMargin.size();
+        v.owner = owner;
+        return v;
+    }
+    operator RfObserverInfo() const { return c(); }
+};
+
+/// What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it).
+/// The C++ form of RfObserverEntry: `c()` gives the C struct.
+struct ObserverEntry {
+    RfStructureType sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY;
+    const void* pNext = nullptr;
+    RfObserver observer{};
+    /// The observed node.
+    RfNode node{};
+    RfObserverKind kind{};
+    /// The UI clock (seconds) of the frame.
+    double time{};
+    /// The size of the content box (0 for a node that is not laid out or is inside display: none).
+    RfSize contentBox{};
+    /// The size of the border box.
+    RfSize borderBox{};
+    /// The content box in device pixels.
+    RfSize devicePixelContentBox{};
+    /// INTERSECTION: the border box of the node on screen (boundingClientRect).
+    RfRect boundingRect{};
+    /// INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show).
+    RfRect intersectionRect{};
+    /// INTERSECTION: the view of the root, grown by rootMargin.
+    RfRect rootBounds{};
+    /// INTERSECTION: the part of the node that shows, 0 to 1 (by area).
+    float intersectionRatio{};
+    /// INTERSECTION: some of the node is in view (also a box of no area that touches the view).
+    RfBool32 isIntersecting{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfObserverEntry c() const {
+        RfObserverEntry v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.observer = observer;
+        v.node = node;
+        v.kind = kind;
+        v.time = time;
+        v.contentBox = contentBox;
+        v.borderBox = borderBox;
+        v.devicePixelContentBox = devicePixelContentBox;
+        v.boundingRect = boundingRect;
+        v.intersectionRect = intersectionRect;
+        v.rootBounds = rootBounds;
+        v.intersectionRatio = intersectionRatio;
+        v.isIntersecting = isIntersecting;
+        return v;
+    }
+    operator RfObserverEntry() const { return c(); }
+};
+
 /// One HTTP header.
 /// The C++ form of RfHttpHeader: `c()` gives the C struct.
 struct HttpHeader {
@@ -3354,6 +3442,26 @@ private:
     RfCancelGroup h_;
 };
 
+/// A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed.
+/// Owns the handle: rfDestroyObserver frees it when this goes (`release()` keeps it).
+class Observer {
+public:
+    Observer(RfContext parent, RfObserver h) : parent_(parent), h_(h) {}
+    ~Observer() { if (h_) rfDestroyObserver(parent_, h_); }
+    Observer(const Observer&) = delete;
+    Observer& operator=(const Observer&) = delete;
+    Observer(Observer&& o) noexcept : parent_(o.parent_), h_(std::exchange(o.h_, 0)) {}
+    Observer& operator=(Observer&& o) noexcept { std::swap(parent_, o.parent_); std::swap(h_, o.h_); return *this; }
+    RfObserver handle() const { return h_; }
+    operator RfObserver() const { return h_; }
+    /// Give up ownership: the handle is not freed by this object.
+    RfObserver release() { return std::exchange(h_, 0); }
+
+private:
+    RfContext parent_;
+    RfObserver h_;
+};
+
 /// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed.
 /// Owns the handle: rfFetchRelease frees it when this goes (`release()` keeps it).
 class Fetch {
@@ -3443,6 +3551,12 @@ public:
     RfNode createNode(const rf::NodeCreateInfo& pCreateInfo) { RfNodeCreateInfo pCreateInfo_ = pCreateInfo.c(); return createNode(&pCreateInfo_); }
     /// Destroy a node and its subtree.
     RfResult destroyNode(RfNode node) { return check(ctx_, rfDestroyNode(ctx_, node), "rfDestroyNode"); }
+    /// Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust.
+    RfResult removeNode(RfNode node) { return check(ctx_, rfRemoveNode(ctx_, node), "rfRemoveNode"); }
+    /// Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust.
+    RfResult startViewTransition() { return check(ctx_, rfStartViewTransition(ctx_), "rfStartViewTransition"); }
+    /// End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust.
+    RfResult skipViewTransition() { return check(ctx_, rfSkipViewTransition(ctx_), "rfSkipViewTransition"); }
     /// Move `child` to the end of `parent`'s children.
     RfResult appendChild(RfNode parent, RfNode child) { return check(ctx_, rfAppendChild(ctx_, parent, child), "rfAppendChild"); }
     /// Move `child` to position `index` among `parent`'s children (a large index appends).
@@ -3858,6 +3972,19 @@ public:
     RfCancelReason getCancelReason(RfCancelGroup group) { RfCancelReason pReason{}; check(ctx_, rfGetCancelReason(ctx_, group, &pReason), "rfGetCancelReason"); return pReason; }
     /// Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.
     RfResult destroyCancelGroup(RfCancelGroup group) { return check(ctx_, rfDestroyCancelGroup(ctx_, group), "rfDestroyCancelGroup"); }
+    /// Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist. [The result is owned by the caller: free it with rfDestroyObserver.]
+    Observer createObserver(const RfObserverInfo* pInfo) { RfObserver pObserver{}; check(ctx_, rfCreateObserver(ctx_, pInfo, &pObserver), "rfCreateObserver"); return Observer(ctx_, pObserver); }
+    Observer createObserver(const rf::ObserverInfo& pInfo) { RfObserverInfo pInfo_ = pInfo.c(); return createObserver(&pInfo_); }
+    /// Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing.
+    RfResult observe(RfObserver observer, RfNode node) { return check(ctx_, rfObserve(ctx_, observer, node), "rfObserve"); }
+    /// Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it.
+    RfResult unobserve(RfObserver observer, RfNode node) { return check(ctx_, rfUnobserve(ctx_, observer, node), "rfUnobserve"); }
+    /// Stop watching all nodes (observer.disconnect). The observer can watch nodes again.
+    RfResult disconnectObserver(RfObserver observer) { return check(ctx_, rfDisconnectObserver(ctx_, observer), "rfDisconnectObserver"); }
+    /// End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid.
+    RfResult destroyObserver(RfObserver observer) { return check(ctx_, rfDestroyObserver(ctx_, observer), "rfDestroyObserver"); }
+    /// Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order.
+    std::optional<RfObserverEntry> nextObserverEntry() { RfObserverEntry pEntry{}; pEntry.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY; if (check(ctx_, rfNextObserverEntry(ctx_, &pEntry), "rfNextObserverEntry") == RF_EMPTY) return std::nullopt; return pEntry; }
     /// Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. [The result is owned by the caller: free it with rfFetchRelease.]
     Fetch fetch(const RfFetchInfo* pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) { RfFetch pFetch{}; check(ctx_, rfFetch(ctx_, pInfo, callback, userData, freeData, &pFetch), "rfFetch"); return Fetch(ctx_, pFetch); }
     Fetch fetch(const rf::FetchInfo& pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) { RfFetchInfo pInfo_ = pInfo.c(); return fetch(&pInfo_, callback, userData, freeData); }

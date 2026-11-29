@@ -59,6 +59,8 @@ pub mod gesture;
 mod dnd;
 pub use dnd::{AUTO_SCROLL_EDGE, AUTO_SCROLL_SPEED};
 pub mod motion;
+mod observe;
+pub use observe::{ObserverEntry, ObserverId, ObserverInfo, ObserverKind, ObserverStats, ResizeBox};
 mod layers;
 mod placing;
 mod space3d;
@@ -257,6 +259,10 @@ pub struct Ui {
     clear_color: u32,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
     keyframes: HashMap<String, rf_markup::Keyframes>,
+    /// Nodes removed with `Ui::remove` that show their exit motion (exit.rs).
+    exits: exit::Exits,
+    /// View transitions (view_transition.rs).
+    vt: view_transition::ViewTransitions,
     /// `@property` rules of all stylesheets.
     registered: frame::Registered,
     /// Language tables and the active one (lang.rs).
@@ -323,6 +329,8 @@ pub struct Ui {
     motions: motion::Motions,
     /// Cancel tokens of nodes (`Ui::scope`, scope.rs).
     scopes: scope::Scopes,
+    /// Resize and intersection observers (observe.rs).
+    observers: observe::Observers,
 }
 
 /// Code that runs for each new node of a type, at the start of the next
@@ -355,6 +363,8 @@ impl Ui {
             material_wish: rf_util::Material::None,
             clear_color: 0xFF00_0000,
             keyframes: HashMap::new(),
+            exits: exit::Exits::default(),
+            vt: view_transition::ViewTransitions::default(),
             registered: frame::Registered::default(),
             languages: lang::Languages::default(),
             input: input::InputState::default(),
@@ -390,6 +400,7 @@ impl Ui {
             scripts: Default::default(),
             motions: Default::default(),
             scopes: Default::default(),
+            observers: Default::default(),
         };
         ui.load_default_fonts();
         ui
@@ -758,6 +769,15 @@ impl Ui {
         self.vectors.get(src).map(|v| (v.width, v.height))
     }
 
+    /// Put the sheet `name` first in the cascade (or replace it there):
+    /// the rules of the engine's own parts, which the app's rules win
+    /// against (view_transition.rs).
+    pub(crate) fn put_first_stylesheet(&mut self, name: &str, sheet: Arc<rf_markup::Stylesheet>) {
+        self.sheets.retain(|(n, _)| n != name);
+        self.sheets.insert(0, (name.to_string(), sheet));
+        self.rebuild_style_index();
+    }
+
     fn put_stylesheet(&mut self, name: &str, sheet: Arc<rf_markup::Stylesheet>) {
         match self.sheets.iter_mut().find(|(n, _)| n == name) {
             // the very sheet that is there: nothing changes
@@ -1121,6 +1141,8 @@ impl Ui {
             rf_trace::zone!("ui.apply.images");
             self.apply_loaded_images();
         }
+        self.exits_before_update(); // removed nodes whose exit motion is over (exit.rs)
+        self.view_transition_tick(); // a view transition that is over (view_transition.rs)
         self.prune_sources(); // of destroyed nodes (inspect.rs)
         if !self.scopes.is_empty() {
             self.end_scopes(); // work that belonged to destroyed nodes (scope.rs)
@@ -1150,6 +1172,7 @@ impl Ui {
         }
         self.viewport = (width, height);
         self.sync_styles(); // (a sheet from a file that arrived, a component's sheet)
+        self.observe_markup(); // nodes with on-resize, on-intersect, in-view ... (observe.rs)
         let inputs = frame::StyleInputs {
             registered: &self.registered,
             index: self.style_index.as_ref(),
@@ -1163,11 +1186,19 @@ impl Ui {
             native: self.native.get_mut().active().then_some(&self.native),
             focused: self.input.focused,
             reduced_motion: self.reduced_motion(),
+            exiting: self.exits_pending(),
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
+        if self.exits_pending() {
+            self.exits_after_update();
+        }
         // animated images show the frames that are due; with the new layout
         // they know which nodes are on screen (images.rs)
         self.advance_animations();
+        // a view transition whose pictures are taken: its parts, styled in one more pass
+        if self.view_transition_begin() {
+            return self.update(width, height);
+        }
         rf_trace::counter!("nodes", stats.nodes);
         rf_trace::counter!("restyled nodes", if stats.relayout || stats.styled > 0 { stats.styled } else { 0 });
         rf_trace::counter!("relayout", stats.relayout as u8);
@@ -1200,12 +1231,18 @@ impl Ui {
         if self.sync_virtual() {
             return self.update(width, height);
         }
+        // resize and intersection observers: after the layout, before the
+        // frame is drawn; what markup handlers write shows in this frame (observe.rs)
+        if self.observe_pass(stats.relayout) {
+            return self.update(width, height);
+        }
         // signals written while the frame was made (a widget in its layout)
         if self.signals.pending() && self.signal_reruns < 4 {
             self.signal_reruns += 1;
             return self.update(width, height);
         }
         self.signal_reruns = 0;
+        self.observers_frame_done(); // the loop rule starts again next frame
         // the HTML preset: list items have their markers (html.rs)
         if self.html_preset() && self.html_sync(&stats) {
             return self.update(width, height);
@@ -1313,7 +1350,7 @@ impl Ui {
     /// (scroll.rs) or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
         // (a clock a tool paused moves nothing: the loop may sleep)
-        (self.frame.is_animating() && !self.anim_clock.is_some_and(|c| c.paused())) || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling() || self.motions_running() || self.drag_out_scrolling()
+        (self.frame.is_animating() && !self.anim_clock.is_some_and(|c| c.paused())) || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling() || self.motions_running() || self.drag_out_scrolling() || self.exits_pending() || self.view_transition_running() || self.observers.waiting()
     }
 
     /// Layout of a node from the last update (absolute border box, not
@@ -1405,6 +1442,9 @@ impl Ui {
 
     /// Display list of the last update.
     pub fn display_list(&mut self) -> &DisplayList {
+        if self.view_transition_running() {
+            self.view_transition_paint(); // the new pictures of the named nodes
+        }
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
@@ -1479,6 +1519,9 @@ impl Ui {
     pub fn prepare_frame(&mut self, width: f32, height: f32) -> (&DisplayList, &FontCollection) {
         if !self.updated.take().is_some_and(|u| self.same_frame(&u, width, height)) {
             self.update(width, height);
+        }
+        if self.view_transition_running() {
+            self.view_transition_paint(); // the new pictures of the named nodes
         }
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
@@ -1585,6 +1628,8 @@ mod cache_tests;
 #[cfg(test)]
 mod skip_tests;
 #[cfg(test)]
+mod observe_tests;
+#[cfg(test)]
 mod columns_tests;
 #[cfg(test)]
 mod deco_tests;
@@ -1596,8 +1641,14 @@ mod placing_tests;
 mod space3d_tests;
 #[cfg(test)]
 mod kept_tests;
+mod exit;
+mod view_transition;
 #[cfg(test)]
 mod glide_tests;
+#[cfg(test)]
+mod motion_state_tests;
+#[cfg(test)]
+mod view_transition_tests;
 #[cfg(test)]
 mod html_tests;
 #[cfg(test)]

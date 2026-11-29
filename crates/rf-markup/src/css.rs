@@ -398,7 +398,16 @@ impl<'a> CssParser<'a> {
             spans.rules.resize(out.len(), RuleSpan { first_decl: first_decl as u32, ..RuleSpan::default() });
             spans.rules.push(RuleSpan { rule: block, selectors: Span::default(), block, first_decl: first_decl as u32 });
         }
-        out.push(Rule { selectors: selectors.to_vec(), declarations, media: scope.media.clone(), pos, at: scope.at.clone() });
+        let mut selectors = selectors.to_vec();
+        if scope.at.as_ref().is_some_and(|a| a.starting) {
+            // (the subject of each selector matches only in its starting style)
+            for s in &mut selectors {
+                if let Some(last) = s.parts.last_mut().filter(|c| !c.pseudo.contains(&crate::PseudoClass::Starting)) {
+                    last.pseudo.push(crate::PseudoClass::Starting);
+                }
+            }
+        }
+        out.push(Rule { selectors, declarations, media: scope.media.clone(), pos, at: scope.at.clone() });
         out.len() - 1
     }
 
@@ -527,7 +536,10 @@ impl<'a> CssParser<'a> {
                     }
                 }
             }
-            ("supports" | "container" | "property" | "scope", None) => self.error(pos, format!("@{name} needs a '{{ ... }}' block")),
+            // @starting-style { rules }, also inside a rule: the starting
+            // style of a node that appears (CSS Transitions 2)
+            ("starting-style", Some(open)) => self.group_block(&scope.with(|a| a.starting = true), parent, pos, open, out),
+            ("supports" | "container" | "property" | "scope" | "starting-style", None) => self.error(pos, format!("@{name} needs a '{{ ... }}' block")),
             _ => return false,
         }
         true
@@ -592,7 +604,7 @@ impl<'a> CssParser<'a> {
                 "page" => "; there is no printing: leave it out",
                 _ => "",
             };
-            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope{hint}"));
+            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style{hint}"));
             if has_block {
                 self.skip_block(open);
             }
