@@ -116,6 +116,7 @@ dependencies = [
  "rf-app-kit",
  "rf-bundle",
  "rf-charts",
+ "rf-complete",
  "rf-core",
  "rf-http",
  "rf-image",
@@ -233,6 +234,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-complete"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-markup",
+ "rf-testkit",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-core"
 version = "0.1.0"
 dependencies = [
@@ -346,6 +357,8 @@ name = "rf-lsp"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-complete",
+ "rf-lsp",
  "rf-syntax",
  "rf-testkit",
  "rf-util",
@@ -573,6 +586,7 @@ dependencies = [
  "rf-app",
  "rf-bundle",
  "rf-charts",
+ "rf-complete",
  "rf-markdown",
  "rf-math",
  "rf-platform",
