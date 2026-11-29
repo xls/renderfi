@@ -77,14 +77,17 @@ impl LayoutTree for Tree {
         let chars = self.nodes[node].chars;
         (chars > 0).then_some(3.5 + (chars % 7) as f32 * 1.25)
     }
-    /// Lines of 15.5 px (see `measure`).
+    /// Lines of 15.5 px (see `measure`). The lines before the last are a
+    /// little taller or shorter with the content (as lines with other
+    /// letters are): text of the same height can break at other places.
     fn line_bottoms(&self, node: usize, width: f32) -> Option<Vec<f32>> {
         let chars = self.nodes[node].chars;
         if chars == 0 {
             return None;
         }
         let lines = if width > 0.0 { lines(chars as f32 * 7.3, width) } else { 1 };
-        Some((1..=lines).map(|i| i as f32 * 15.5).collect())
+        let uneven = (chars % 3) as f32 * 0.75;
+        Some((1..=lines).map(|i| i as f32 * 15.5 + if i < lines { uneven } else { 0.0 }).collect())
     }
     fn set_fragments(&mut self, node: usize, fragments: &[Fragment]) {
         self.nodes[node].frags = fragments.to_vec();
@@ -254,15 +257,17 @@ impl Tree {
         }
     }
 
-    /// One random change. Returns the nodes to report as changed.
-    fn edit(&mut self, r: &mut Rng, root: usize) -> Vec<usize> {
+    /// One random change. Returns the nodes to report as changed, each
+    /// with whether its style changed or it is new (else only what is
+    /// inside it changed: its content, its list of children).
+    fn edit(&mut self, r: &mut Rng, root: usize) -> Vec<(usize, bool)> {
         let live = self.reachable(root);
         let n = *r.pick(&live);
         match r.below(10) {
             // a whole new style
             0 | 1 => {
                 self.nodes[n].style = style(r);
-                vec![n]
+                vec![(n, true)]
             }
             // one field (the common kinds of change)
             2 | 3 => {
@@ -275,19 +280,19 @@ impl Tree {
                     4 => s.display = *r.pick(&[Display::Flex, Display::None, Display::Contents]),
                     _ => s.flex_grow = *r.pick(&[0.0, 1.0]),
                 }
-                vec![n]
+                vec![(n, true)]
             }
             // new content
             4 | 5 => {
                 self.nodes[n].chars = r.below(60);
-                vec![n]
+                vec![(n, false)]
             }
             // a new child, sometimes with children of its own
             6 | 7 => {
                 let c = self.add(r, Some(n));
-                let mut out = vec![n, c];
+                let mut out = vec![(n, false), (c, true)];
                 for _ in 0..r.below(3) {
-                    out.push(self.add(r, Some(c)));
+                    out.push((self.add(r, Some(c)), true));
                 }
                 out
             }
@@ -296,7 +301,7 @@ impl Tree {
                 let Some(p) = self.nodes[n].parent else { return Vec::new() };
                 self.nodes[p].children.retain(|&c| c != n);
                 self.nodes[n].parent = None;
-                vec![p]
+                vec![(p, false)]
             }
             // move a node: only the two parents are reported
             _ => {
@@ -309,7 +314,7 @@ impl Tree {
                 let at = r.below(self.nodes[to].children.len() + 1);
                 self.nodes[to].children.insert(at, n);
                 self.nodes[n].parent = Some(to);
-                vec![p, to]
+                vec![(p, false), (to, false)]
             }
         }
     }
@@ -363,6 +368,8 @@ fn random_edits_match_a_full_layout() {
     let mut r = Rng::new(env_number("RF_SEED", 0x2545_F491_4F6C_DD1D));
     // (text broken across columns: the test must see some)
     let mut broken = 0;
+    // (checks that ended a change, and ones that did not)
+    let (mut stopped, mut checked) = (0, 0);
     for case in 0..env_number("RF_CASES", 400) {
         let mut t = Tree::default();
         let root = t.add(&mut r, None);
@@ -384,18 +391,33 @@ fn random_edits_match_a_full_layout() {
             if r.one_in(8) {
                 space = avail(&mut r);
             }
-            for &n in &changed {
-                cache.mark(n);
+            // (some cases report every change as a change of the style)
+            let content = |styled: bool| !styled && case % 4 != 0;
+            for &(n, styled) in &changed {
+                if content(styled) {
+                    cache.mark_content(n, n);
+                } else {
+                    cache.mark(n);
+                }
             }
-            for &n in &changed {
+            // (a node listed with both kinds is one whose style changed)
+            for &(n, styled) in &changed {
+                if !content(styled) {
+                    cache.mark(n);
+                }
+            }
+            for &(n, _) in &changed {
                 cache.propagate(&t, n);
             }
             compute_layout_cached(&mut t, root, space, &mut cache);
             assert_same_as_full(&t, root, space, &format!("case {case}, round {round}"));
             broken += t.nodes.iter().filter(|n| !n.frags.is_empty()).count();
         }
+        stopped += cache.counters().stopped;
+        checked += cache.counters().checked;
     }
     assert!(broken > 100, "only {broken} broken texts");
+    assert!(stopped > 500 && checked - stopped > 500, "{stopped} of {checked} checks ended a change");
 }
 
 /// A fixed-size box is a relayout boundary: a change inside it costs the
@@ -428,7 +450,7 @@ fn a_change_under_a_boundary_stays_there() {
     // one cell changes: its row is laid out again, the 99 others are not looked at
     let set = t.set;
     t.nodes[cells[130]].chars = 9;
-    cache.mark(cells[130]);
+    cache.mark_content(cells[130], cells[130]);
     cache.propagate(&t, cells[130]);
     compute_layout_cached(&mut t, root, space, &mut cache);
     assert_same_as_full(&t, root, space, "one cell");
@@ -475,9 +497,14 @@ fn baselines_and_content_sizes_reach_through_fixed_boxes() {
     compute_layout_cached(&mut t, root, space, &mut cache);
     assert_same_as_full(&t, root, space, "first");
     let before = (t.nodes[label].layout.unwrap().rect.y, t.nodes[after].layout.unwrap().rect.x);
-    for (node, chars) in [(text, 6), (word, 9), (text, 2), (word, 1)] {
+    for (k, (node, chars)) in [(text, 6), (word, 9), (text, 2), (word, 1), (text, 6), (word, 9), (text, 2), (word, 1)].into_iter().enumerate() {
         t.nodes[node].chars = chars;
-        cache.mark(node);
+        // (both ways to report it)
+        if k < 4 {
+            cache.mark(node);
+        } else {
+            cache.mark_content(node, node);
+        }
         cache.propagate(&t, node);
         compute_layout_cached(&mut t, root, space, &mut cache);
         assert_same_as_full(&t, root, space, "a text changed");
@@ -522,4 +549,159 @@ fn moving_an_absolute_node_stays_in_its_parent() {
         // the root, the panel, its 10 leaves and the node itself
         assert!(t.set - set <= 13, "{} layouts written for a moved absolute node", t.set - set);
     }
+}
+
+/// A list of rows whose heights come from their labels (no row has a set
+/// size). A label that changes and keeps its height ends the change at its
+/// row; one that gets taller moves the rows after it.
+#[test]
+fn a_change_that_keeps_the_size_stops_at_its_row() {
+    let mut t = Tree::default();
+    let add = Tree::push;
+    let root = add(&mut t, Style { flex_direction: FlexDirection::Column, ..Style::default() }, None, 0);
+    let list = add(&mut t, Style { flex_direction: FlexDirection::Column, ..Style::default() }, Some(root), 0);
+    let mut labels = Vec::new();
+    for _ in 0..200 {
+        let row = add(&mut t, Style::default(), Some(list), 0);
+        add(&mut t, Style { size: Size { width: Px(14.0), height: Px(14.0) }, ..Style::default() }, Some(row), 0);
+        labels.push(add(&mut t, Style { flex_grow: 1.0, ..Style::default() }, Some(row), 8));
+    }
+    let space = Size { width: Definite(400.0), height: Definite(600.0) };
+    let mut cache = LayoutCache::new();
+    compute_layout_cached(&mut t, root, space, &mut cache);
+
+    // a longer label on one line: the label and its row are laid out again
+    let (set, before) = (t.set, cache.counters());
+    t.nodes[labels[70]].chars = 11;
+    cache.mark_content(labels[70], labels[70]);
+    cache.propagate(&t, labels[70]);
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    assert_same_as_full(&t, root, space, "a label of the same height");
+    let now = cache.counters();
+    assert_eq!(now.laid_out - before.laid_out, 2, "the label and its row");
+    assert_eq!((now.checked - before.checked, now.stopped - before.stopped), (2, 1), "the label's width is new, the row's size is not");
+    // (the root, the row's two children, the row's content size)
+    assert!(t.set - set <= 4, "{} layouts written", t.set - set);
+
+    // the same without checks: every row is looked at
+    let mut plain = LayoutCache::new();
+    plain.set_checks(false);
+    let mut u = t.clone();
+    compute_layout_cached(&mut u, root, space, &mut plain);
+    let before = plain.counters();
+    u.nodes[labels[70]].chars = 12;
+    plain.mark_content(labels[70], labels[70]);
+    plain.propagate(&u, labels[70]);
+    compute_layout_cached(&mut u, root, space, &mut plain);
+    assert_same_as_full(&u, root, space, "without checks");
+    assert!(plain.counters().laid_out - before.laid_out >= 4, "the list and the root are laid out too");
+    assert_eq!(plain.counters().checked, 0);
+
+    // a label so long that it wraps: its row gets taller, and the list
+    // and the root are laid out again
+    let (set, before) = (t.set, cache.counters());
+    t.nodes[labels[70]].chars = 120;
+    cache.mark_content(labels[70], labels[70]);
+    cache.propagate(&t, labels[70]);
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    assert_same_as_full(&t, root, space, "a taller label");
+    let now = cache.counters();
+    assert_eq!((now.checked - before.checked, now.stopped - before.stopped), (3, 0), "the label, its row and the list have new sizes");
+    // (the list gives each of its rows its place again; the insides of the rows stay)
+    assert!((200..=206).contains(&(t.set - set)), "{} layouts written", t.set - set);
+    assert_eq!(now.laid_out - before.laid_out, 5, "the label, the box before it (it shrinks), the row, the list and the root");
+
+    // a style change inside a row ends at the row too (the row is checked)
+    let (set, before) = (t.set, cache.counters());
+    t.nodes[labels[20]].style.padding = Edges { left: Px(4.0), ..Edges::all(Px(0.0)) };
+    cache.mark(labels[20]);
+    cache.propagate(&t, labels[20]);
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    assert_same_as_full(&t, root, space, "padding in a label");
+    let now = cache.counters();
+    assert_eq!((now.checked - before.checked, now.stopped - before.stopped), (1, 1));
+    assert!(t.set - set <= 4, "{} layouts written", t.set - set);
+}
+
+/// Cases where a node that keeps its size is still no place to stop: the
+/// node above reads more of it than its size.
+#[test]
+fn unsafe_cases_get_no_boundary() {
+    let add = Tree::push;
+    let space = Size { width: Definite(400.0), height: Definite(600.0) };
+
+    // A box with columns breaks the text of its children between two
+    // lines. Text of the same height with other lines breaks elsewhere.
+    let mut t = Tree::default();
+    let root = add(&mut t, Style { flex_direction: FlexDirection::Column, ..Style::default() }, None, 0);
+    let columns = add(&mut t, Style { display: Display::Block, columns: Columns { count: 2, width: 0.0, fill_auto: false }, size: Size { width: Px(100.0), height: Auto }, ..Style::default() }, Some(root), 0);
+    let text = add(&mut t, Style { display: Display::Block, ..Style::default() }, Some(columns), 60);
+    let mut cache = LayoutCache::new();
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    assert!(!t.nodes[text].frags.is_empty(), "the text is broken across the columns");
+    let (pieces, before) = (t.nodes[text].frags.clone(), cache.counters());
+    t.nodes[text].chars = 61;
+    cache.mark_content(text, text);
+    cache.propagate(&t, text);
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    assert_same_as_full(&t, root, space, "text in columns");
+    // (the text has as many lines as before)
+    assert!(t.nodes[text].frags != pieces, "the text breaks at another place");
+    assert_eq!(cache.counters().stopped, before.stopped, "the change did not end at the text");
+
+    // The children of a box with `display: contents` are laid out by the
+    // node above it: a new child there is a new item of that node.
+    let mut t = Tree::default();
+    let root = add(&mut t, Style { size: Size { width: Px(300.0), height: Px(100.0) }, ..Style::default() }, None, 0);
+    let first = add(&mut t, Style::default(), Some(root), 4);
+    let contents = add(&mut t, Style { display: Display::Contents, ..Style::default() }, Some(root), 0);
+    add(&mut t, Style::default(), Some(contents), 4);
+    let last = add(&mut t, Style::default(), Some(root), 4);
+    let mut cache = LayoutCache::new();
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    let x = t.nodes[last].layout.unwrap().rect.x;
+    let new = add(&mut t, Style::default(), Some(contents), 6);
+    cache.mark_content(contents, contents);
+    cache.mark(new);
+    cache.propagate(&t, contents);
+    cache.propagate(&t, new);
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    assert_same_as_full(&t, root, space, "a new child in a box with display: contents");
+    assert!(t.nodes[last].layout.unwrap().rect.x > x && t.nodes[first].layout.is_some(), "the item after it moved");
+
+    // A leaf that gets its first child is asked in another way (as a
+    // container): what it answered as a leaf is not compared.
+    let mut t = Tree::default();
+    let root = add(&mut t, Style { flex_direction: FlexDirection::Column, ..Style::default() }, None, 0);
+    let holder = add(&mut t, Style { flex_direction: FlexDirection::Column, size: Size { width: Px(200.0), height: Auto }, ..Style::default() }, Some(root), 0);
+    let leaf = add(&mut t, Style { size: Size { width: Auto, height: Percent(50.0) }, ..Style::default() }, Some(holder), 0);
+    let mut cache = LayoutCache::new();
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    let child = add(&mut t, Style { size: Size { width: Px(10.0), height: Percent(100.0) }, ..Style::default() }, Some(leaf), 3);
+    cache.mark_content(leaf, leaf);
+    cache.mark(child);
+    cache.propagate(&t, leaf);
+    cache.propagate(&t, child);
+    let before = cache.counters();
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    assert_same_as_full(&t, root, space, "a leaf with a new child");
+    let now = cache.counters();
+    assert!(now.checked - before.checked > now.stopped - before.stopped, "the leaf itself is not where the change ends: {now:?} after {before:?}");
+
+    // A node measured in more ways than its slots hold is not checked.
+    let mut t = Tree::default();
+    let root = add(&mut t, Style { flex_direction: FlexDirection::Column, ..Style::default() }, None, 0);
+    let row = add(&mut t, Style::default(), Some(root), 0);
+    let text = add(&mut t, Style::default(), Some(row), 30);
+    let mut cache = LayoutCache::new();
+    for w in 0..12 {
+        compute_layout_cached(&mut t, root, Size { width: Definite(100.0 + w as f32 * 10.0), height: Definite(600.0) }, &mut cache);
+    }
+    let before = cache.counters();
+    t.nodes[text].chars = 31;
+    cache.mark_content(text, text);
+    cache.propagate(&t, text);
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    assert_same_as_full(&t, root, space, "a node with many measured sizes");
+    assert_eq!(cache.counters().checked, before.checked, "no check: its old sizes are not all at hand");
 }

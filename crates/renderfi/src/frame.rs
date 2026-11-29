@@ -44,6 +44,12 @@ pub struct FrameStats {
     /// Of the matched nodes, those whose stable rules came from the match
     /// memo: alike nodes matched before (see match_memo.rs).
     pub memo_hits: usize,
+    /// Nodes laid out in the update. The others kept their layout: a
+    /// change ends at the first node above it that keeps its size.
+    pub laid_out: usize,
+    /// Texts shaped in the update: text that was not shaped before, or not
+    /// for a long time. Text that is in the text cache is not shaped again.
+    pub shaped: usize,
 }
 
 /// Layout result of one node.
@@ -3210,6 +3216,7 @@ impl FrameState {
         // (FrameState has a Drop: no struct update syntax)
         let mut frame = FrameState::default();
         frame.flat = rf_util::env::on("RF_PAINT_FLAT");
+        frame.cache.set_checks(rf_util::env::flag("RF_LAYOUT_CHECKS") != Some(false));
         if frame.flat {
             // nothing is kept: no need to note what changed
             frame.kept.drop_all();
@@ -3263,6 +3270,13 @@ impl FrameState {
                 *self.state_changes.entry(id).or_insert(0) |= bits;
             }
         }
+    }
+
+    /// Turn the layout's checks off or on (`RF_LAYOUT_CHECKS`; see
+    /// `rf_layout::LayoutCache::set_checks`). The layout is the same.
+    #[cfg(test)]
+    pub(crate) fn set_layout_checks(&mut self, on: bool) {
+        self.cache.set_checks(on);
     }
 
     // ---- hooks for native widgets (native.rs) ----
@@ -5075,12 +5089,22 @@ impl FrameState {
         // layout can see.
         let mut relaid: Vec<NodeId> = std::mem::take(&mut self.layout_dirty);
         relaid.retain(|&id| self.layout(id).is_some());
+        // The nodes from here on in `relaid` have another layout style or
+        // are new. The ones before, and the ones in `inside`, changed only
+        // in what is in them (a text, a picture, the list of children):
+        // the layout checks whether they kept their sizes (rf-layout).
+        let restyled_from = relaid.len();
+        let mut inside: Vec<NodeId> = Vec::new();
         for &(id, same) in &restyled {
             let Some(n) = ctx.node(id) else { continue };
-            if !(same == Some(true) && n.dirty & rf_core::tree::dirty::LAYOUT == 0) {
+            if same != Some(true) {
                 relaid.push(id);
+            } else if n.dirty & rf_core::tree::dirty::LAYOUT != 0 {
+                inside.push(id);
             }
         }
+        let content_marks = restyled_from + inside.len();
+        relaid.splice(restyled_from..restyled_from, inside);
         let styled = restyled.len();
         if self.keep_styled {
             self.styled_nodes.extend(restyled.iter().map(|r| r.0));
@@ -5111,9 +5135,15 @@ impl FrameState {
         self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
         // text nodes whose boxes were laid out again, parents first
         let mut redo: Vec<NodeId> = Vec::new();
+        let laid_before = self.cache.counters().laid_out;
+        let laid_out;
         {
             let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height));
-            for &n in &relaid {
+            // (a node listed in both ways has another style: marked last)
+            for &n in &relaid[..content_marks] {
+                self.cache.mark_content(n.index().unwrap(), n);
+            }
+            for &n in &relaid[content_marks..] {
                 self.cache.mark(n.index().unwrap());
             }
             // Some nodes lay out what is inside them on the side, not through
@@ -5153,6 +5183,7 @@ impl FrameState {
                 self.cache.propagate(&&adapter, n);
             }
             L::compute_layout_cached(&mut &adapter, root, viewport, &mut self.cache);
+            laid_out = (self.cache.counters().laid_out - laid_before) as usize;
             if any {
                 // Measuring laid the boxes in text out for some width. Now
                 // every text node has its size: lay its boxes out for that.
@@ -5279,7 +5310,7 @@ impl FrameState {
             rf_trace::startup::add("layout", us(total - t_style), us(t_flex - t_style));
             rf_trace::startup::add("text and places", us(total - t_flex), us(total - t_flex));
         }
-        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, ..Default::default() };
+        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, ..Default::default() };
         self.stats
     }
 

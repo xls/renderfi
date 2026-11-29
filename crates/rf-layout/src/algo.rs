@@ -23,7 +23,7 @@ mod cache;
 mod grid;
 mod multicol;
 
-pub use cache::LayoutCache;
+pub use cache::{LayoutCache, LayoutCounters};
 
 use crate::{
     AlignContent, AlignItems, AlignSelf, AvailableSpace, Dimension, Display, Edges, FlexDirection, FlexWrap, Fragment,
@@ -750,8 +750,13 @@ pub(crate) fn compute_root<T: LayoutTree>(
 ) {
     cache.trim();
     cache.set_viewport(Size { width: definite(available.width).unwrap_or(0.0), height: definite(available.height).unwrap_or(0.0) });
-    let roots = std::mem::take(&mut cache.roots);
     run(tree, cache, |ctx| {
+        // first the nodes that may have kept their sizes: where one did,
+        // nothing above it is looked at
+        if !ctx.cache.checks.is_empty() {
+            ctx.checks();
+        }
+        let roots = std::mem::take(&mut ctx.cache.roots);
         ctx.root(root, san_size(available));
         // (a boundary may add its parent: see `Ctx::boundary`)
         let (mut roots, mut i) = (roots, 0);
@@ -841,6 +846,14 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let (inp, old) = self.cache.stale(self.tree.index(node))?;
         let out = self.compute(node, inp);
         debug_assert!(out.size == old.size, "a relayout boundary changed its size");
+        self.relaid(node, out, old)
+    }
+
+    /// `node` was laid out again where it is, with the size it had: `out`
+    /// is the new result, `old` the one before. Gives the node its new
+    /// content size, and returns the parent when it must be laid out again
+    /// too (see `boundary`).
+    fn relaid(&mut self, node: T::NodeId, out: Output, old: Output) -> Option<T::NodeId> {
         // (its rect may be new in `out` already: a parent laid out from the
         // root placed it again; its content size goes on top afterwards)
         self.contents.push((node, content_size(out.content), self.out.len()));
@@ -857,6 +870,89 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             parent = up;
         }
         self.cache.restale(self.tree.index(parent)).then_some(parent)
+    }
+
+    /// Check the nodes that wait for it (see `algo/cache.rs`), the deepest
+    /// first: a node is checked when everything below it has its new sizes.
+    /// A check that finds another size puts the parent on the list.
+    fn checks(&mut self) {
+        let depth = |tree: &T, n: T::NodeId| std::iter::successors(tree.parent(n), |&p| tree.parent(p)).count();
+        // the nodes by depth
+        let mut levels: Vec<Vec<T::NodeId>> = Vec::new();
+        loop {
+            for n in std::mem::take(&mut self.cache.checks) {
+                let d = depth(self.tree, n);
+                if levels.len() <= d {
+                    levels.resize_with(d + 1, Vec::new);
+                }
+                levels[d].push(n);
+            }
+            let Some(node) = levels.iter_mut().rev().find_map(|l| l.pop()) else { break };
+            self.check(node);
+        }
+    }
+
+    /// Work out again every size `node` gave before. All the same: lay it
+    /// out again where it is, and nothing above it changes. Else go on to
+    /// its parent (`LayoutCache::propagate`).
+    fn check(&mut self, node: T::NodeId) {
+        let idx = self.tree.index(node);
+        // (not waiting any more: a change above dropped its results)
+        let Some(old) = self.cache.take_check(idx) else { return };
+        // the root is laid out from its space in any case
+        let Some(mut parent) = self.tree.parent(node) else { return };
+        while self.tree.style(parent).display == Display::Contents
+            && self.tree.child_count(parent) > 0
+            && let Some(up) = self.tree.parent(parent)
+        {
+            parent = up;
+        }
+        self.cache.counters.checked += 1;
+        let style = self.tree.style(node);
+        let children = self.tree.child_count(node);
+        let leaf = children == 0 && style.display != Display::Grid;
+        let shape = cache::shape(leaf, leaf && self.tree.has_content(node));
+        // What the nodes above read of this one is its style and the sizes
+        // it gives, with these exceptions: a box with columns breaks the
+        // text of its children itself; the children of a box with
+        // `display: contents` are laid out by the node above it; a hidden
+        // node has no sizes. A size taken from the content is in the key
+        // as a known size, so its results cannot be asked for again.
+        let ps = self.tree.style(parent);
+        let plain = old.shape == shape
+            && style.display != Display::None
+            && !(style.display == Display::Contents && children > 0)
+            && !(style.size.width.is_intrinsic() || style.size.height.is_intrinsic() || has_content_limits(style))
+            && !(ps.display == Display::Block && ps.columns.any());
+        let same = |a: &Output, b: &Output| {
+            let bits = |o: &Output| [o.size.width, o.size.height, o.top.pos, o.top.neg, o.bottom.pos, o.bottom.neg, o.baseline].map(f32::to_bits);
+            bits(a) == bits(b) && a.through == b.through
+        };
+        let mut kept = plain;
+        for (key, was) in &old.measured[..old.len] {
+            if !kept {
+                break;
+            }
+            let now = self.compute(node, Inputs { mode: Mode::Measure, ..cache::inputs(key) });
+            kept = same(&now, was);
+        }
+        if kept {
+            let (key, was) = old.lay;
+            let out = self.compute(node, cache::inputs(&key));
+            if same(&out, &was) {
+                self.cache.counters.stopped += 1;
+                if old.abs {
+                    self.cache.set_absolute(idx);
+                }
+                // (what sticks out of it changed: the parent's content has that in it)
+                if let Some(parent) = self.relaid(node, out, was) {
+                    self.cache.roots.push(parent);
+                }
+                return;
+            }
+        }
+        // another size: what the nodes above know of it holds no more
+        self.cache.propagate(self.tree, node);
     }
 
     fn set(&mut self, node: T::NodeId, x: f32, y: f32, size: Size<f32>, content: Size<f32>) {
@@ -1055,11 +1151,13 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
 
         // a leaf with no content of its own: a few sums, cheaper than the cache
-        if leaf && inp.mode == Mode::Measure && !self.tree.has_content(node) {
+        let content = leaf && self.tree.has_content(node);
+        if leaf && inp.mode == Mode::Measure && !content {
             return Output { content: Size::default(), ..self.leaf(node, style, inp, false) };
         }
         let idx = self.tree.index(node);
         let key = cache::key(&inp);
+        let shape = cache::shape(leaf, content);
         let hit = match inp.mode {
             Mode::Measure => self.cache.measured(idx, &key),
             // same constraints and nothing changed below: the subtree keeps its layout
@@ -1078,14 +1176,13 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 let again = self.leaf(node, style, inp, true);
                 assert!(again.size == out.size && again.baseline == out.baseline, "at its max-content width: {:?} {} again, {:?} {} before", again.size, again.baseline, out.size, out.baseline);
             }
-            self.cache.set_measured(idx, key, out);
+            self.cache.set_measured(idx, key, out, shape);
             return out;
         }
 
         // (where this node's layouts start in `out`, for `finish`)
         let from = std::mem::replace(&mut self.out_from, self.out.len());
         let mut out = if leaf {
-            let content = self.tree.has_content(node);
             self.leaf(node, style, inp, content)
         } else {
             match style.display {
@@ -1107,12 +1204,12 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             // Content size is only reported in layout mode.
             Mode::Measure => {
                 out.fixed &= !from_content;
-                self.cache.set_measured(idx, key, Output { content: Size::default(), ..out })
+                self.cache.set_measured(idx, key, Output { content: Size::default(), ..out }, shape)
             }
             Mode::Layout => {
                 // with both sizes given (and no margins to pass on) the content has no say
                 let fixed = inp.known.width.is_some() && inp.known.height.is_some() && !inp.collapse && !from_content;
-                self.cache.set_laid_out(idx, key, inp, out, fixed);
+                self.cache.set_laid_out(idx, key, inp, out, fixed, shape);
             }
         }
         out
@@ -1308,8 +1405,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         let growing = diff > 0.0;
         if !growing {
+            // (an item that cannot shrink stays at its size: its minimum is not asked for)
             for it in items.iter_mut() {
-                if it.auto_min_pending {
+                if it.auto_min_pending && it.shrink > 0.0 {
                     it.min_main = self.auto_min(it, fc);
                     it.auto_min_pending = false;
                 }

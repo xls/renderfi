@@ -719,7 +719,7 @@ pub fn compute_layout_cached<T: LayoutTree>(
     algo::compute_root(tree, root, available, cache)
 }
 
-pub use algo::LayoutCache;
+pub use algo::{LayoutCache, LayoutCounters};
 
 /// The border-box size `node` wants in `available` space, without laying it
 /// out: its CSS size where it has one, else the size of its content.

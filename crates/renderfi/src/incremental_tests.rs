@@ -1072,3 +1072,84 @@ fn a_moved_text_leaves_its_column_pieces() {
         Step::Update,
     ]);
 }
+
+/// A list whose rows have no set size: the height of a row comes from its
+/// label. A new text of the same height ends at its row (the layout
+/// checks that the row kept its size); a text that wraps makes the row
+/// taller, so the list is laid out too.
+#[test]
+fn a_new_text_of_the_same_height_ends_at_its_row() {
+    let css = ".list { flex-direction: column } .row { flex-direction: row; gap: 4; padding: 2 } .icon { width: 12; height: 12 } .name { flex-grow: 1; min-width: 0 }
+        .bar { flex-direction: row; align-items: center } .perf { width: 120; white-space: nowrap; overflow: hidden } .tagline { flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }";
+    let build = |checks: bool| {
+        let mut ui = Ui::with_threads(1);
+        ui.frame.set_layout_checks(checks);
+        ui.set_stylesheet("main", css).unwrap();
+        let root = ui.add(None, "box", "flex-direction: column").unwrap();
+        ui.set_root(root).unwrap();
+        let bar = ui.add(Some(root), "box", "").unwrap();
+        ui.set(bar, "class", "bar").unwrap();
+        let tagline = ui.add_text(bar, "A tagline that is too long for the window it is shown in, so it is cut", "").unwrap();
+        ui.set(tagline, "class", "tagline").unwrap();
+        let perf = ui.add_text(bar, "60 fps", "").unwrap();
+        ui.set(perf, "class", "perf").unwrap();
+        let list = ui.add(Some(root), "box", "").unwrap();
+        ui.set(list, "class", "list").unwrap();
+        let mut names = Vec::new();
+        for i in 0..300 {
+            let row = ui.add(Some(list), "box", "").unwrap();
+            ui.set(row, "class", "row").unwrap();
+            let icon = ui.add(Some(row), "box", "").unwrap();
+            ui.set(icon, "class", "icon").unwrap();
+            let name = ui.add_text(row, &format!("Row {i}"), "").unwrap();
+            ui.set(name, "class", "name").unwrap();
+            names.push(name);
+        }
+        ui.update(400.0, 600.0);
+        (ui, names, perf, tagline)
+    };
+    let (mut ui, names, perf, tagline) = build(true);
+    let (mut plain, plain_names, plain_perf, _) = build(false);
+    let same = |ui: &Ui, plain: &Ui, what: &str| {
+        for (a, b) in ui.context().tree().iter().zip(plain.context().tree().iter()) {
+            assert_eq!(ui.layout(a.id).map(|l| l.rect), plain.layout(b.id).map(|l| l.rect), "{what}: node {:?}", a.id);
+        }
+    };
+
+    // a text of the same height: the label and its row, not the list
+    for (k, text) in ["Row 150, changed", "Row 150, changed again", "Row"].into_iter().enumerate() {
+        ui.set(names[150], "text", text).unwrap();
+        plain.set(plain_names[150], "text", text).unwrap();
+        let (st, slow) = (ui.update(400.0, 600.0), plain.update(400.0, 600.0));
+        assert!(st.relayout);
+        assert!(st.laid_out <= 2, "text {k}: {} nodes laid out", st.laid_out);
+        assert!(slow.laid_out >= 4, "without checks the list and the root are laid out too: {}", slow.laid_out);
+        assert_eq!(ui.frame.last_changed, 0, "no box changes");
+        same(&ui, &plain, text);
+    }
+
+    // a frame counter of a set width in a bar whose height comes from its
+    // texts: the counter alone is laid out, the cut tagline next to it is
+    // not looked at
+    let cut = ui.layout(tagline).unwrap().text.clone().unwrap();
+    for k in 0..5 {
+        let text = format!("{} fps", 100 + k * 7);
+        ui.set(perf, "text", text.as_str()).unwrap();
+        plain.set(plain_perf, "text", text.as_str()).unwrap();
+        let (st, slow) = (ui.update(400.0, 600.0), plain.update(400.0, 600.0));
+        assert_eq!(st.laid_out, 1, "the counter");
+        assert!(slow.laid_out >= 3, "{}", slow.laid_out);
+        assert!(Arc::ptr_eq(&cut, ui.layout(tagline).unwrap().text.as_ref().unwrap()), "the tagline keeps its text layout");
+        same(&ui, &plain, &text);
+    }
+
+    // a text that wraps: its row gets taller, the rows after it move
+    let long = "A label so long that it does not fit on one line of a row of this list at all";
+    ui.set(names[150], "text", long).unwrap();
+    plain.set(plain_names[150], "text", long).unwrap();
+    let st = ui.update(400.0, 600.0);
+    plain.update(400.0, 600.0);
+    assert!(st.laid_out >= 4, "the label, the row, the list and the root: {}", st.laid_out);
+    assert!(ui.frame.last_changed > 149, "{} boxes changed", ui.frame.last_changed);
+    same(&ui, &plain, "a text that wraps");
+}
