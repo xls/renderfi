@@ -22,7 +22,7 @@ The list at the left has the demos in groups:
 | Text | decorations, ellipsis, multi-column flow, colour cycling, emoji and right-to-left text |
 | Modern CSS | `:has()`, `::before` and `::after`, container queries with a drag handle, `clamp()`, `aspect-ratio` |
 | Components | a card component with props, scoped style and `::part()` |
-| Effects | glass (`backdrop-filter`), filters, blend modes, masks, `clip-path`, a 3D card flip, a cube, cover flow, a morph, gradients, shadows, borders and outline, text shadows, font weights |
+| Effects | glass (`backdrop-filter`), filters, blend modes, masks, `clip-path`, a 3D card flip, a cube, cover flow, morphs (a button to a pill, a card to its detail panel, icon to icon, a sliding tab indicator, a menu and a search field that open), gradients, shadows, borders and outline, text shadows, font weights |
 | Widgets | one demo per widget family of rf-widgets, with its states (normal, disabled, invalid, mixed) side by side: buttons, checkbox and toggle, radio and segmented, slider, number field, text fields (`input`, `password-field`, `search-field`, `textarea`), rich text, select and combo-box, date, time and colour pickers, progress and spinner, tabs, accordion, breadcrumbs, menus and context menus, toolbar, tooltips, toasts, dialogs, tree view, data grid, property grid, docking, code editor, node graph, time ruler, carousel, splitter and scroll area, and (not in the web build) charts and Markdown |
 | Skinning | theme variables on `:root` (edit `--accent` and the whole app follows), a skin written from nothing in plain CSS, `::part()` rules, new icons with the `icon` property, overrides for one widget or one panel, the dark and the light side next to each other |
 

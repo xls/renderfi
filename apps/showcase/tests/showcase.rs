@@ -1009,3 +1009,69 @@ fn the_carousel_demo_shows_the_css_glide_and_pause_on_hover() {
     frames(&mut t, 0.5);
     assert_eq!(carousel::index(&mut t.ui, quick), Some(1));
 }
+
+/// The morph demo: every example has two shapes, a press goes from one to
+/// the other in steps (a morph, not a jump), and with reduced motion the
+/// change is there at once. Saves pictures of both states for people to
+/// look at (out/showcase; never compared, never committed).
+#[test]
+fn the_morph_demo_morphs_each_example() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = here.join("../../out/showcase");
+    let mut t = open_app();
+    open_demo(&mut t, "effects/morph");
+    assert!(!t.app.0.is_gated(), "the morph demo runs in this build: {:?}", t.app.0.problems());
+    t.advance(0.5);
+    t.save_screenshot(&out.join("effects-morph-closed.png"));
+    // (what to press, what changes its width, about how wide it is closed and open)
+    let cases = [(".copy .follow", ".copy .follow", 132.0, 116.0), (".copy .card", ".copy .card", 150.0, 250.0), (".copy .dots", ".copy .menu", 36.0, 190.0), (".copy .glass", ".copy .search", 38.0, 200.0)];
+    let mut at_rest = Vec::new();
+    for (press, shape, closed, open) in cases {
+        // (from the layout: the last cells are below the fold of the stage)
+        let width = |t: &TestApp<App>| t.ui.layout(t.ui.select(shape).unwrap()[0]).unwrap().rect.width;
+        let start = width(&t);
+        assert!((start - closed).abs() <= 2.0, "{shape} at rest: {start}");
+        at_rest.push(start);
+        t.click(css(press));
+        t.advance(0.1);
+        let mid = width(&t);
+        t.advance(0.8);
+        let end = width(&t);
+        assert!((end - open).abs() <= 2.0, "{shape} open: {end}");
+        assert!((mid - start).abs() > 0.5 && (mid - end).abs() > 0.5, "{shape}: between the two shapes after 100 ms: {start} {mid} {end}");
+    }
+    // the icons: the bars of the menu icon turn, the middle one goes away
+    t.click(css(".copy .burger"));
+    t.click(css(".copy .play"));
+    t.click(css(".copy .plus"));
+    t.advance(0.8);
+    let bar = t.ui.select(".copy .b2").unwrap()[0];
+    assert_eq!(t.ui.layout(bar).unwrap().style.paint.opacity, 0.0, "the middle bar of the cross");
+    // the tab indicator slides to the tab that is pressed and takes its width
+    let thumb = t.ui.select(".copy .mtabs segmented-thumb").unwrap()[0];
+    let before = span_of(&t, thumb);
+    t.click(text("Notes").within(css(".copy .mtabs")));
+    t.advance(0.1);
+    let mid = span_of(&t, thumb);
+    t.advance(0.6);
+    let after = span_of(&t, thumb);
+    let notes = t.ui.select(".copy .mtabs segment").unwrap()[2];
+    assert_eq!(after, span_of(&t, notes), "the indicator is under the pressed tab");
+    assert!(mid.0 > before.0 && mid.0 < after.0, "it slides: {before:?} {mid:?} {after:?}");
+    t.save_screenshot(&out.join("effects-morph-open.png"));
+    assert!(t.app.0.problems().is_empty(), "{:?}", t.app.0.problems());
+    assert_eq!(t.ui.take_warnings(), Vec::<String>::new());
+
+    // reduced motion: a press changes the shape at once
+    t.click(text("Reduced motion"));
+    t.frame();
+    assert!(t.ui.reduced_motion());
+    for ((press, shape, ..), closed) in cases.into_iter().zip(at_rest) {
+        t.click(css(press));
+        t.frame();
+        assert_eq!(t.ui.layout(t.ui.select(shape).unwrap()[0]).unwrap().rect.width, closed, "{shape}: closed at once with reduced motion");
+    }
+    let a = stage_hash(&mut t);
+    t.advance(0.5);
+    assert_eq!(stage_hash(&mut t), a, "nothing moves by itself with reduced motion");
+}

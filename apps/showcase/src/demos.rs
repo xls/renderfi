@@ -106,7 +106,7 @@ pub const DEMOS: &[Demo] = &[
     waits("effects/flip", "Card flip", "perspective and rotateY", EFFECTS),
     waits("effects/cube", "Cube", "preserve-3d and translateZ", EFFECTS),
     waits("effects/coverflow", "Cover flow", "the carousel widget in 3D", EFFECTS),
-    waits("effects/morph", "Morph", "a square that becomes a pill and a blob", EFFECTS),
+    waits("effects/morph", "Morph", "button to pill, card to panel, icon to icon, a menu and a search field that open", EFFECTS),
     waits("effects/gradients", "Gradients", "many stops: linear, radial, conic", EFFECTS),
     waits("effects/shadows", "Shadows", "inset and several shadows", EFFECTS),
     waits("effects/borders", "Borders and outline", "per side, dashed, outline-offset", EFFECTS),
