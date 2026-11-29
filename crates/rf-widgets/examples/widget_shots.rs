@@ -57,7 +57,7 @@ fn shot(theme: &str, lang: &str, name: &str, act: impl FnOnce(&mut Ui, &mut Widg
     // past the popups' fade-in
     ui.set_time(ui.now() + 1.0);
     frame(&mut ui, &mut m.widgets);
-    // the timeline's waveforms and film strip
+    // one more frame: what depends on sizes
     m.frame(&mut ui, W, H);
     let path = format!("out/widgets-{name}-{theme}.png");
     ui.render_to_image(&path, &renderfi::ImageOptions::new(W as u32, H as u32)).unwrap();

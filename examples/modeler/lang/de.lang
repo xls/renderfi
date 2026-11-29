@@ -88,7 +88,7 @@ anim.end = Zum Ende
 dock.maximize = Maximieren
 tip.scrub = Ziehen, um durch die Animation zu fahren
 
-# the timeline panel (rf-timeline)
+# the timeline panel (apps/modeler/crates/timeline)
 timeline.search = Suchen
 timeline.layers = Ebenen
 timeline.graph = Kurven
@@ -115,7 +115,7 @@ timeline.tip.toggle = Spalten Modus und Bewegte Maske ein- oder ausblenden
 timeline.tip.fit = Alle Kurven einpassen
 timeline.tip.zoom = Zoom
 timeline.tip.speed = Geschwindigkeitskurve (aus: Wertkurve)
-# Rückgängig-Schritte der Zeitleiste (rf_timeline::edit::LABELS)
+# Rückgängig-Schritte der Zeitleiste (timeline::edit::LABELS)
 timeline.undo.move-keyframes = Keyframes verschieben
 timeline.undo.change-handle = Tangente ändern
 timeline.undo.linear = Linear

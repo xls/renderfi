@@ -1,14 +1,14 @@
 //! The timeline without a window: pictures of both modes, and timings.
 //! Everything is headless: the input events go only to the `Ui`.
 //!
-//!   cargo run --release -p rf-timeline --example timeline   # -> out/timeline-*.png
+//!   cargo run --release -p modeler-timeline --example timeline   # -> out/timeline-*.png
 
 #[path = "../tests/common/mod.rs"]
 mod common;
 
 use common::{DARK, Harness, LIGHT};
 use renderfi::{Input, Modifiers, PointerButton};
-use rf_timeline::{GraphKind, Mode, demo};
+use timeline::{GraphKind, Mode, demo};
 use std::time::Instant;
 
 const W: f32 = 1600.0;

@@ -83,8 +83,6 @@ rf-http = { path = "../rf-http" }
 [dev-dependencies]
 # The modeler (tests, examples) uses the dock widget.
 rf-widgets = { path = "../rf-widgets" }
-# The modeler's timeline panel.
-rf-timeline = { path = "../rf-timeline" }
 # The guide checks the chart and markdown snippets.
 rf-charts = { path = "../rf-charts" }
 rf-markdown = { path = "../rf-markdown" }

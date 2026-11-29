@@ -56,6 +56,7 @@ name = "modeler"
 version = "0.1.0"
 dependencies = [
  "modeler-mesh",
+ "modeler-timeline",
  "renderfi",
  "rf-app",
  "rf-app-kit",
@@ -65,7 +66,6 @@ dependencies = [
  "rf-render",
  "rf-services",
  "rf-testkit",
- "rf-timeline",
  "rf-trace",
  "rf-util",
  "rf-widgets",
@@ -74,6 +74,15 @@ dependencies = [
 [[package]]
 name = "modeler-mesh"
 version = "0.1.0"
+
+[[package]]
+name = "modeler-timeline"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-charts",
+ "rf-widgets",
+]
 
 [[package]]
 name = "multiwindow"
@@ -130,7 +139,6 @@ dependencies = [
  "rf-syntax",
  "rf-testkit",
  "rf-text",
- "rf-timeline",
  "rf-trace",
  "rf-util",
  "rf-vulkan",
@@ -248,7 +256,6 @@ dependencies = [
  "rf-render",
  "rf-syslib",
  "rf-text",
- "rf-timeline",
  "rf-trace",
  "rf-util",
  "rf-widgets",
@@ -387,7 +394,6 @@ dependencies = [
  "rf-objc",
  "rf-render",
  "rf-text",
- "rf-timeline",
  "rf-trace",
  "rf-util",
  "rf-widgets",
@@ -515,15 +521,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rf-timeline"
-version = "0.1.0"
-dependencies = [
- "renderfi",
- "rf-charts",
- "rf-widgets",
-]
-
-[[package]]
 name = "rf-tool"
 version = "0.1.0"
 dependencies = [
@@ -550,7 +547,6 @@ dependencies = [
  "rf-platform",
  "rf-render",
  "rf-text",
- "rf-timeline",
  "rf-trace",
  "rf-util",
  "rf-widgets",
@@ -574,7 +570,6 @@ dependencies = [
  "rf-render",
  "rf-syntax",
  "rf-testkit",
- "rf-timeline",
  "rf-trace",
  "rf-util",
 ]
@@ -594,7 +589,6 @@ dependencies = [
  "rf-profiler",
  "rf-render",
  "rf-testkit",
- "rf-timeline",
  "rf-trace",
  "rf-util",
  "rf-vulkan",

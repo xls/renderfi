@@ -1,14 +1,15 @@
 //! A smoke test of the modeler, driven like a user: open a menu and choose
 //! an item, type into a number field, drag a panel tab to another area.
 
-mod common;
+#[path = "../src/modeler.rs"]
+mod modeler;
+mod app;
 
-use common::modeler_app;
 use rf_testkit::{css, id, role};
 
 #[test]
 fn menus_fields_and_dock_tabs_work_together() {
-    let mut app = modeler_app::open("dark", "en", (1600.0, 1000.0));
+    let mut app = app::open("dark", "en", (1600.0, 1000.0));
 
     // File > Save
     app.click(role("menuitem").name("File"));

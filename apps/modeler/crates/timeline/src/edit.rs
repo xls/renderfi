@@ -9,7 +9,7 @@
 //! clip, the work area, a marker) is one edit, sent when it ends.
 //!
 //! ```
-//! use rf_timeline::{Edit, Part, Target, demo};
+//! use timeline::{Edit, Part, Target, demo};
 //! let mut model = demo::timeline();
 //! // what the view does around a change
 //! let mut edit = Edit::begin("timeline.undo.work-area", &model, &[Target::Timeline]);
@@ -37,7 +37,7 @@
 //! app (apps/modeler/src/history.rs does this):
 //!
 //! ```text
-//! struct TimelineEdit(rf_timeline::Edit);
+//! struct TimelineEdit(timeline::Edit);
 //! impl Command<App> for TimelineEdit {
 //!     fn apply(&mut self, app: &mut App) { self.0.apply(&mut app.scene); app.resync(); }
 //!     fn revert(&mut self, app: &mut App) { self.0.revert(&mut app.scene); app.resync(); }

@@ -88,7 +88,7 @@ anim.end = إلى النهاية
 dock.maximize = تكبير
 tip.scrub = اسحب للتنقل في الحركة
 
-# the timeline panel (rf-timeline)
+# the timeline panel (apps/modeler/crates/timeline)
 timeline.search = بحث
 timeline.layers = الطبقات
 timeline.graph = محرر المنحنيات
@@ -115,7 +115,7 @@ timeline.tip.toggle = إظهار أو إخفاء عمودي النمط وقنا�
 timeline.tip.fit = ملاءمة كل المنحنيات للعرض
 timeline.tip.zoom = تكبير
 timeline.tip.speed = منحنى السرعة
-# undo steps of the timeline (rf_timeline::edit::LABELS)
+# undo steps of the timeline (timeline::edit::LABELS)
 timeline.undo.move-keyframes = نقل المفاتيح
 timeline.undo.change-handle = تغيير المقبض
 timeline.undo.linear = خطي

@@ -267,14 +267,12 @@ fn blocks(text: &str) -> Vec<Block> {
 fn app_ui() -> Ui {
     let mut ui = Ui::new();
     rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
-    rf_timeline::register(&mut ui).unwrap();
     rf_app_kit::register(&mut ui).unwrap();
     rf_charts::register(&mut ui).unwrap();
     rf_markdown::Markdown::register(&mut ui).unwrap();
     rf_math::register(&mut ui).unwrap();
     guide_native::register(&mut ui);
     ui.register_script_host(&["text/angelscript"], std::sync::Arc::new(QuietScripts)).unwrap();
-    ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
     ui
 }
 
@@ -623,7 +621,6 @@ fn every_type_and_property_is_documented() {
 
     let mut ui = Ui::new();
     rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
-    rf_timeline::register(&mut ui).unwrap();
     rf_app_kit::register(&mut ui).unwrap();
     rf_charts::register(&mut ui).unwrap();
     rf_markdown::Markdown::register(&mut ui).unwrap();

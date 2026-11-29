@@ -3,7 +3,7 @@
 
 #![allow(dead_code)]
 
-#[path = "../../../../crates/renderfi/tests/common/modeler.rs"]
+#[path = "../../src/modeler.rs"]
 pub mod modeler;
 #[path = "../../src/tool_panel.rs"]
 pub mod tool_panel;

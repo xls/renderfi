@@ -5,7 +5,7 @@ mod common;
 
 use common::{DARK, Harness, LIGHT};
 use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, Value};
-use rf_timeline::{BlendMode, Event, GraphKind, Interp, Mode, Switch, Timeline, demo};
+use timeline::{BlendMode, Event, GraphKind, Interp, Mode, Switch, Timeline, demo};
 
 const W: f32 = 1600.0;
 const H: f32 = 560.0;
@@ -472,7 +472,7 @@ fn the_app_can_change_the_model_and_sync() {
     let mut h = demo_view();
     h.model.tracks.remove(1);
     h.model.tracks[0].matte = None;
-    h.model.tracks[0].properties[1].add_key(rf_timeline::Keyframe::new(100.0, &[30.0]));
+    h.model.tracks[0].properties[1].add_key(timeline::Keyframe::new(100.0, &[30.0]));
     h.view.sync(&mut h.ui, &h.widgets, &h.model).unwrap();
     h.settle();
     assert_eq!(h.ui.find_by_class("tl-row").len(), 8);

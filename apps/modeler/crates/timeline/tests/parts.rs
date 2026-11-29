@@ -6,7 +6,7 @@ mod common;
 
 use common::{DARK, Harness};
 use renderfi::{Region, RegionSet, Rect, Value};
-use rf_timeline::{Event, demo};
+use timeline::{Event, demo};
 
 fn inside(outer: Rect, inner: Rect) -> bool {
     inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5 && inner.x + inner.width <= outer.x + outer.width + 0.5 && inner.y + inner.height <= outer.y + outer.height + 0.5
@@ -90,7 +90,7 @@ fn a_tool_moves_a_key_with_one_undo_step() {
     h.events.clear();
     h.frame();
     assert!(h.model.tracks[ti].properties[pi].keys().iter().any(|k| k.time == to), "the key moved");
-    let edits: Vec<rf_timeline::Edit> = h.events.iter().filter_map(|e| if let Event::Edit(e) = e { Some(e.clone()) } else { None }).collect();
+    let edits: Vec<timeline::Edit> = h.events.iter().filter_map(|e| if let Event::Edit(e) = e { Some(e.clone()) } else { None }).collect();
     assert_eq!(edits.len(), 1, "{:?}", h.events);
     assert_eq!(edits[0].key, "timeline.undo.move-keyframes");
     // the app's undo puts it back
@@ -104,14 +104,14 @@ fn a_tool_moves_a_key_with_one_undo_step() {
     assert_eq!(h.ui.set_region_property(root, &format!("layer:{ti}"), "locked", Value::from("true")), Ok(RegionSet::Queued));
     h.frame();
     assert!(h.model.tracks[ti].locked);
-    assert!(h.model.tracks[ti].properties[pi].keys().iter().any(|k| k.interp_out == rf_timeline::Interp::Hold));
+    assert!(h.model.tracks[ti].properties[pi].keys().iter().any(|k| k.interp_out == timeline::Interp::Hold));
     // what is not editable is refused at once
     assert!(h.ui.set_region_property(root, "ruler:0", "fps", Value::Float(30.0)).is_err());
 }
 
 /// The index of the first track that is a layer (not a clip).
 fn first_layer(h: &Harness) -> usize {
-    h.model.tracks.iter().position(|t| matches!(t.kind, rf_timeline::TrackKind::Layer(_))).expect("the demo has a layer")
+    h.model.tracks.iter().position(|t| matches!(t.kind, timeline::TrackKind::Layer(_))).expect("the demo has a layer")
 }
 
 #[test]

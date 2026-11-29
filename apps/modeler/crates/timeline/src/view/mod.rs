@@ -193,7 +193,7 @@ impl TimelineView {
         let id = node.index().unwrap_or(0) as u32;
         // the splitter finds the left side by id
         let markup = SKELETON.replace("{id}", &id.to_string());
-        let inner = ui.load_markup(&markup).map_err(|_| Error::InvalidArgument("the timeline markup does not load: call Widgets::install and rf_timeline::register first"))?;
+        let inner = ui.load_markup(&markup).map_err(|_| Error::InvalidArgument("the timeline markup does not load: call Widgets::install and timeline::register first"))?;
         // the skeleton's root only wraps the parts
         for part in tree::children(ui, inner).to_vec() {
             ui.append_child(node, part)?;

@@ -2,7 +2,7 @@
 //! [`Driver`], called the way apps/modeler's event loop calls them.
 #![allow(dead_code)]
 
-use super::modeler::{self, Modeler};
+use crate::modeler::{self, Modeler};
 use renderfi::{Action, Input, Ui};
 use rf_testkit::{Driver, TestApp};
 use rf_widgets::dock::Dock;

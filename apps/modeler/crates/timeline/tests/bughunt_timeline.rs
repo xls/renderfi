@@ -5,7 +5,7 @@ mod common;
 
 use common::{DARK, Harness};
 use renderfi::{Key, Modifiers};
-use rf_timeline::{Keyframe, LayerKind, Property, TimeAxis, Timeline, Track, demo};
+use timeline::{Keyframe, LayerKind, Property, TimeAxis, Timeline, Track, demo};
 
 const W: f32 = 1600.0;
 const H: f32 = 560.0;

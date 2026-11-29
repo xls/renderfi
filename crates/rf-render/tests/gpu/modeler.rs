@@ -27,17 +27,16 @@ fn modeler_list(theme: &str) -> (renderfi::Ui, DisplayList) {
 fn modeler_list_on(theme: &str, order: Option<renderfi::SubpixelOrder>) -> (renderfi::Ui, DisplayList) {
     let mut ui = renderfi::Ui::with_threads(0);
     ui.set_subpixel_order(order);
-    // the first frames build what depends on sizes: ruler ticks, waveforms and film strips
+    // the first frames build what depends on sizes
     modeler::load_sized(&mut ui, theme, "en", 1600.0, 1000.0);
     ui.update(1600.0, 1000.0);
     let list = ui.display_list().clone();
-    // the comparison covers the timeline: its waveforms (a filled shape with
-    // a point per pixel column) and the pictures of its film strip (what is
-    // outside its clip is not in the list: one waveform shows)
-    let flat = list.flatten();
-    let waves = flat.cmds.iter().filter(|c| matches!(c, Cmd::Path { path, fill: Some(_), .. } if path.verbs.len() > 300)).count();
-    let pictures = flat.cmds.iter().filter(|c| matches!(c, Cmd::Image { .. })).count();
-    assert!(waves >= 1 && pictures >= 8, "{theme}: {waves} waveforms, {pictures} pictures in the list");
+    // the comparison covers the pictures of the four 3D views. (The
+    // timeline panel, with its waveforms and film strips, is app code:
+    // apps/modeler/crates/timeline. Here it is empty; the svg, compare and
+    // effects tests cover filled shapes.)
+    let pictures = list.flatten().cmds.iter().filter(|c| matches!(c, Cmd::Image { .. })).count();
+    assert!(pictures >= 4, "{theme}: {pictures} pictures in the list");
     (ui, list)
 }
 

@@ -1,5 +1,11 @@
-//! Loads the markup modeler (examples/modeler). Shared by the golden test
-//! and the `modeler_markup` example, so there is one copy of this code.
+//! Loads the markup modeler (examples/modeler). Shared by tests, examples
+//! and benchmarks of many crates, and by the modeler app, so there is one
+//! copy of this code.
+//!
+//! The modeler's timeline panel is app code (apps/modeler/crates/timeline).
+//! This loader does not know it: the app gives it as a [`Panel`] (see
+//! apps/modeler/src/modeler.rs). Without one, the `<timeline>` node of the
+//! markup is an empty box.
 #![allow(dead_code)]
 
 use renderfi::{NodeId, Ui};
@@ -7,26 +13,34 @@ use std::path::{Path, PathBuf};
 
 // The dock and the other widgets (crates/rf-widgets).
 use rf_widgets as widgets;
-// The timeline panel (crates/rf-timeline).
-use rf_timeline as timeline;
 
 /// The loaded modeler: its root node, and the parts that take input.
 pub struct Modeler {
     pub root: NodeId,
     pub widgets: widgets::Widgets,
-    /// The timeline panel and the animation it shows.
-    pub timeline: timeline::TimelineView,
-    pub scene: timeline::Timeline,
 }
 
 impl Modeler {
-    /// One frame as an app runs it: lay out, then let the widgets and the
-    /// timeline react (ruler ticks, waveforms and film strips are made
-    /// for the sizes on screen). Returns true if something changed.
+    /// One frame as an app runs it: lay out, then let the widgets react
+    /// (parts that depend on sizes are made). Returns true if something
+    /// changed.
     pub fn frame(&mut self, ui: &mut Ui, width: f32, height: f32) -> bool {
         ui.update(width, height);
-        self.widgets.frame(ui) | self.timeline.frame(ui, &self.widgets, &mut self.scene)
+        self.widgets.frame(ui)
     }
+}
+
+/// A panel that an app adds to the modeler: the modeler app's timeline.
+pub struct Panel {
+    /// The node type of the panel in the markup (`timeline`). It is also
+    /// the name of the panel's stylesheet.
+    pub name: &'static str,
+    /// Its stylesheet. It goes after the widgets' look and before
+    /// modeler.css, so modeler.css can change it.
+    pub style: &'static str,
+    /// Registers its node types. It is called after the widget types are
+    /// registered and before the markup loads.
+    pub register: fn(&mut Ui),
 }
 
 pub fn dir() -> PathBuf {
@@ -60,6 +74,12 @@ pub fn load_sized(ui: &mut Ui, theme: &str, lang: &str, width: f32, height: f32)
 
 /// Build the modeler and give back its parts, for apps that take input.
 pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
+    open_with(ui, theme, lang, None)
+}
+
+/// [`open`] with the app's own panel. The app fills the panel's node after
+/// this returns.
+pub fn open_with(ui: &mut Ui, theme: &str, lang: &str, panel: Option<&Panel>) -> Modeler {
     if !ui.has_assets() {
         ui.set_assets(renderfi::DirAssets::new(dir()));
     }
@@ -72,7 +92,9 @@ pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     }
     // the widgets' default look first, so modeler.css can change it
     ui.set_stylesheet("widgets", widgets::STYLE).unwrap_or_else(|e| panic!("widgets: {e:?}"));
-    ui.set_stylesheet("timeline", timeline::STYLE).unwrap_or_else(|e| panic!("timeline: {e:?}"));
+    if let Some(p) = panel {
+        ui.set_stylesheet(p.name, p.style).unwrap_or_else(|e| panic!("{}: {e:?}", p.name));
+    }
     // from files: with RF_ASSETS_DIR they reload when edited
     ui.set_stylesheet_file("modeler", "modeler.css").unwrap_or_else(|e| panic!("{e}"));
     // every language of lang/ is known with its file (the inspector shows
@@ -97,7 +119,10 @@ pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     register_view_stand_in(ui);
     // the markup uses the dock and widget node types
     rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled()).expect("widget types");
-    timeline::register(ui).expect("timeline types");
+    match panel {
+        Some(p) => (p.register)(ui),
+        None => register_timeline_stand_in(ui),
+    }
     // not load_markup_file: the app keeps node ids, so a changed file needs
     // a restart. The nodes know their file all the same: the inspector
     // shows modeler.rfml:42, and the layout editor (View > Edit Layout)
@@ -111,11 +136,15 @@ pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     let mut widgets = widgets::Widgets::new(ui).unwrap_or_else(|e| panic!("widgets: {e}"));
     fill_outliner(ui, &mut widgets);
     fill_properties(ui, &mut widgets);
-    // the timeline panel shows a demo animation
-    let scene = timeline::demo::timeline();
-    let node = ui.find("timeline").expect("modeler.rfml has a #timeline");
-    let timeline = timeline::TimelineView::new(ui, &widgets, node, &scene).unwrap_or_else(|e| panic!("timeline: {e}"));
-    Modeler { root, widgets, timeline, scene }
+    Modeler { root, widgets }
+}
+
+/// The markup's `<timeline>` is the modeler app's timeline panel. Tests
+/// and examples without it get an empty box in its place.
+fn register_timeline_stand_in(ui: &mut Ui) {
+    if widgets::tree::type_id(ui, "timeline").is_err() {
+        widgets::tree::add_type(ui.context_mut(), "timeline", "box", "A stand-in for the modeler app's timeline panel.", &[], vec![]).expect("timeline stand-in");
+    }
 }
 
 /// A stand-in for the modeler's 3D view widget: it shows the image
