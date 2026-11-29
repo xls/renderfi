@@ -81,6 +81,9 @@ enum StructureType {
     RF_STRUCTURE_TYPE_SCRIPT_INFO = 53,
     RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO = 54,
     RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 55,
+    RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56,
+    RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57,
+    RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58,
 }
 
 // Kind of an RfInputEvent.
@@ -369,6 +372,20 @@ enum Skin {
 enum SkinScheme {
     RF_SKIN_SCHEME_DARK = 0,
     RF_SKIN_SCHEME_LIGHT = 1,
+}
+
+// What rfNodeGraphSetView does with the view of a node-graph.
+enum NodeGraphViewMode {
+    RF_NODE_GRAPH_VIEW_MODE_SET = 0,
+    RF_NODE_GRAPH_VIEW_MODE_FIT = 1,
+    RF_NODE_GRAPH_VIEW_MODE_FIT_SELECTION = 2,
+    RF_NODE_GRAPH_VIEW_MODE_CENTER = 3,
+}
+
+// Which way rfNodeGraphConvertPoint goes.
+enum NodeGraphPointSpace {
+    RF_NODE_GRAPH_POINT_SPACE_GRAPH_TO_WINDOW = 0,
+    RF_NODE_GRAPH_POINT_SPACE_WINDOW_TO_GRAPH = 1,
 }
 
 // What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
@@ -725,6 +742,7 @@ const FeatureFlags RF_FEATURE_DDS_BIT = 16777216;
 const FeatureFlags RF_FEATURE_STORE_BIT = 134217728;
 const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT = 33554432;
 const FeatureFlags RF_FEATURE_NET_BIT = 67108864;
+const FeatureFlags RF_FEATURE_NODE_GRAPH_BIT = 268435456;
 const AppFlags RF_APP_HEADLESS_BIT = 4;
 const ToolFlags RF_TOOL_PROFILER_BIT = 1;
 const ToolFlags RF_TOOL_INSPECTOR_BIT = 2;
@@ -950,12 +968,18 @@ class Context {
     void setNodesDestroyedCallback(NodesDestroyedFn@+ callback);
     // Make many changes with one call: for script hosts and bindings where each call costs (about a microsecond through ctypes). The commands are one transaction. On the owner thread they apply at once and in order; the first one that fails stops the batch, the ones before it stay applied, and rfGetLastError names its index. Off the owner thread they are queued (RF_QUEUED); inside an open transaction they join it. Bad commands (a wrong sType, type, reference or value) are refused before anything changes.
     array<Node>@ applyCommands(const array<Command>@+ commands);
-    // Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
+    // Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
     void enableWidgets();
     // Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets.
     void setSkin(Skin skin);
     // Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets.
     void setSkinCss(const string &in css);
+    // Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust.
+    void nodeGraphSetView(Node node, const NodeGraphViewInfo &in info);
+    // The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph.
+    NodeGraphView nodeGraphGetView(Node node);
+    // Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph.
+    bool nodeGraphConvertPoint(Node node, const NodeGraphPointInfo &in info, float &out x, float &out y);
     // Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
     bool setSkinScheme(SkinScheme scheme);
     // Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read.
@@ -2111,6 +2135,38 @@ class FileDialogInfo {
     FileDialogInfo();
     FileDialogInfo(const FileDialogInfo &in other);
     FileDialogInfo &opAssign(const FileDialogInfo &in other);
+}
+
+// A change of the view of a node-graph, for rfNodeGraphSetView. Zero it, set sType and mode, then the fields the mode uses.
+class NodeGraphViewInfo {
+    NodeGraphViewMode mode;
+    // SET: where the graph's origin is in the widget, in pixels. CENTER: the x of the graph point to show.
+    float panX;
+    // As panX.
+    float panY;
+    // SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom.
+    float zoom;
+    // FIT and FIT_SELECTION: room around the nodes, in pixels.
+    float padding;
+    NodeGraphViewInfo();
+}
+
+// The view of a node-graph, from rfNodeGraphGetView: view = graph * zoom + pan.
+class NodeGraphView {
+    // Where the graph's origin is in the widget's content box, in pixels.
+    float panX;
+    float panY;
+    // Pixels per graph unit.
+    float zoom;
+    NodeGraphView();
+}
+
+// A point to convert, for rfNodeGraphConvertPoint.
+class NodeGraphPointInfo {
+    NodeGraphPointSpace space;
+    float x;
+    float y;
+    NodeGraphPointInfo();
 }
 
 // The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none.

@@ -28,7 +28,7 @@ widgets = ["dep:rf-widgets", "rf-store?/widgets"]
 store = ["dep:rf-store"]
 code-editor = ["widgets", "rf-widgets/code-editor"]
 # The node graph (rf-nodegraph): its node types and rfNodeGraphSetView, rfNodeGraphGetView, rfNodeGraphConvertPoint.
-node-graph = ["dep:rf-nodegraph"]
+node-graph = ["widgets", "dep:rf-nodegraph"]
 # Language servers for the code editor (rf-lsp).
 lsp = ["code-editor", "dep:rf-lsp"]
 # The network layer (rf-net): rfFetch, rfSocketOpen, rfStorage*.

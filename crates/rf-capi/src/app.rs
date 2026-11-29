@@ -437,9 +437,12 @@ pub unsafe extern "C" fn rfEnableWidgets(context: RfContext) -> RfResult {
             return RF_SUCCESS;
         }
         let enable = |ui: &mut Ui| -> Result<rf_widgets::Widgets, renderfi::Error> {
-            // every widget group: docking (rfDockAttach), the node editor and
+            // every widget group: docking (rfDockAttach) and
             // the code editor too (unless rfCodeEditorRegister made it already)
             let widgets = rf_widgets::Widgets::install(ui, &rf_widgets::WidgetsInfo::default())?;
+            // the node graph: its types, its look and the hook that does its edits
+            #[cfg(feature = "node-graph")]
+            rf_nodegraph::install(ui)?;
             // the look Rust apps get: the default look and the default skin
             // (theme colors, the dock's tabs, handles and drag preview)
             rf_widgets::skin::set(ui, rf_widgets::skin::Skin::Default).map_err(|_| renderfi::Error::InvalidArgument("the widgets' stylesheet does not parse"))?;

@@ -176,6 +176,9 @@ pub const RF_STRUCTURE_TYPE_STORE_VIEW_INFO: RfStructureType = 52;
 pub const RF_STRUCTURE_TYPE_SCRIPT_INFO: RfStructureType = 53;
 pub const RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO: RfStructureType = 54;
 pub const RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC: RfStructureType = 55;
+pub const RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO: RfStructureType = 56;
+pub const RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW: RfStructureType = 57;
+pub const RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO: RfStructureType = 58;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1415,6 +1418,8 @@ pub const RF_FEATURE_STORE_BIT: RfFeatureFlags = 134217728;
 pub const RF_FEATURE_CPU_RENDERER_BIT: RfFeatureFlags = 33554432;
 /// The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions.
 pub const RF_FEATURE_NET_BIT: RfFeatureFlags = 67108864;
+/// The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions.
+pub const RF_FEATURE_NODE_GRAPH_BIT: RfFeatureFlags = 268435456;
 
 /// Which renderer the windows of an app use.
 pub type RfRendererPreference = i32;
@@ -1634,6 +1639,65 @@ pub type RfSkinScheme = i32;
 /// The dark side (what a skin shows without a class).
 pub const RF_SKIN_SCHEME_DARK: RfSkinScheme = 0;
 pub const RF_SKIN_SCHEME_LIGHT: RfSkinScheme = 1;
+
+/// What rfNodeGraphSetView does with the view of a node-graph.
+pub type RfNodeGraphViewMode = i32;
+/// Use panX, panY and zoom as given.
+pub const RF_NODE_GRAPH_VIEW_MODE_SET: RfNodeGraphViewMode = 0;
+/// Show the whole graph, with padding pixels of room around it.
+pub const RF_NODE_GRAPH_VIEW_MODE_FIT: RfNodeGraphViewMode = 1;
+/// Show the selected nodes (the whole graph when nothing is selected), with padding pixels of room.
+pub const RF_NODE_GRAPH_VIEW_MODE_FIT_SELECTION: RfNodeGraphViewMode = 2;
+/// Put the graph point (panX, panY) in the middle of the widget, at zoom (0: the zoom stays).
+pub const RF_NODE_GRAPH_VIEW_MODE_CENTER: RfNodeGraphViewMode = 3;
+
+/// A change of the view of a node-graph, for rfNodeGraphSetView. Zero it, set sType and mode, then the fields the mode uses.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfNodeGraphViewInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub mode: RfNodeGraphViewMode,
+    /// SET: where the graph's origin is in the widget, in pixels. CENTER: the x of the graph point to show.
+    pub panX: f32,
+    /// As panX.
+    pub panY: f32,
+    /// SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom.
+    pub zoom: f32,
+    /// FIT and FIT_SELECTION: room around the nodes, in pixels.
+    pub padding: f32,
+}
+
+/// The view of a node-graph, from rfNodeGraphGetView: view = graph * zoom + pan.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfNodeGraphView {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// Where the graph's origin is in the widget's content box, in pixels.
+    pub panX: f32,
+    pub panY: f32,
+    /// Pixels per graph unit.
+    pub zoom: f32,
+}
+
+/// Which way rfNodeGraphConvertPoint goes.
+pub type RfNodeGraphPointSpace = i32;
+/// From a point of the graph (the units of x and y of a graph-node) to the window.
+pub const RF_NODE_GRAPH_POINT_SPACE_GRAPH_TO_WINDOW: RfNodeGraphPointSpace = 0;
+/// From a window point (the pointer) to the graph.
+pub const RF_NODE_GRAPH_POINT_SPACE_WINDOW_TO_GRAPH: RfNodeGraphPointSpace = 1;
+
+/// A point to convert, for rfNodeGraphConvertPoint.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfNodeGraphPointInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub space: RfNodeGraphPointSpace,
+    pub x: f32,
+    pub y: f32,
+}
 
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
 pub type RfTreeEventType = i32;
@@ -2999,6 +3063,9 @@ pub type PFN_rfDestroyApp = unsafe extern "C" fn(RfApp);
 pub type PFN_rfEnableWidgets = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfSetSkin = unsafe extern "C" fn(RfContext, RfSkin) -> RfResult;
 pub type PFN_rfSetSkinCss = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfNodeGraphSetView = unsafe extern "C" fn(RfContext, RfNode, *const RfNodeGraphViewInfo) -> RfResult;
+pub type PFN_rfNodeGraphGetView = unsafe extern "C" fn(RfContext, RfNode, *mut RfNodeGraphView) -> RfResult;
+pub type PFN_rfNodeGraphConvertPoint = unsafe extern "C" fn(RfContext, RfNode, *const RfNodeGraphPointInfo, *mut f32, *mut f32) -> RfResult;
 pub type PFN_rfSetSkinScheme = unsafe extern "C" fn(RfContext, RfSkinScheme) -> RfResult;
 pub type PFN_rfDataGridSetColumnTemplate = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfTreeClear = unsafe extern "C" fn(RfContext, RfNode, u32) -> RfResult;
@@ -3212,6 +3279,27 @@ pub unsafe extern "C" fn rfSetSkin(_: RfContext, _: RfSkin) -> RfResult {
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetSkinCss(_: RfContext, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `node-graph` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "node-graph"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfNodeGraphSetView(_: RfContext, _: RfNode, _: *const RfNodeGraphViewInfo) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `node-graph` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "node-graph"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfNodeGraphGetView(_: RfContext, _: RfNode, _: *mut RfNodeGraphView) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `node-graph` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "node-graph"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfNodeGraphConvertPoint(_: RfContext, _: RfNode, _: *const RfNodeGraphPointInfo, _: *mut f32, _: *mut f32) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -3969,6 +4057,9 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfEnableWidgets = rfEnableWidgets;
         const _: $crate::generated::PFN_rfSetSkin = rfSetSkin;
         const _: $crate::generated::PFN_rfSetSkinCss = rfSetSkinCss;
+        const _: $crate::generated::PFN_rfNodeGraphSetView = rfNodeGraphSetView;
+        const _: $crate::generated::PFN_rfNodeGraphGetView = rfNodeGraphGetView;
+        const _: $crate::generated::PFN_rfNodeGraphConvertPoint = rfNodeGraphConvertPoint;
         const _: $crate::generated::PFN_rfSetSkinScheme = rfSetSkinScheme;
         const _: $crate::generated::PFN_rfDataGridSetColumnTemplate = rfDataGridSetColumnTemplate;
         const _: $crate::generated::PFN_rfTreeClear = rfTreeClear;
@@ -4270,6 +4361,9 @@ macro_rules! rf_proc_table {
             ("rfNextAction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAction, unsafe extern "C" fn()>(rfNextAction) })),
             ("rfNextAppEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAppEvent, unsafe extern "C" fn()>(rfNextAppEvent) })),
             ("rfNextDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextDiagnostic, unsafe extern "C" fn()>(rfNextDiagnostic) })),
+            ("rfNodeGraphConvertPoint", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNodeGraphConvertPoint, unsafe extern "C" fn()>(rfNodeGraphConvertPoint) })),
+            ("rfNodeGraphGetView", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNodeGraphGetView, unsafe extern "C" fn()>(rfNodeGraphGetView) })),
+            ("rfNodeGraphSetView", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNodeGraphSetView, unsafe extern "C" fn()>(rfNodeGraphSetView) })),
             ("rfOpenContextMenu", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfOpenContextMenu, unsafe extern "C" fn()>(rfOpenContextMenu) })),
             ("rfOpenUrl", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfOpenUrl, unsafe extern "C" fn()>(rfOpenUrl) })),
             ("rfPaintBorder", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintBorder, unsafe extern "C" fn()>(rfPaintBorder) })),
@@ -4593,6 +4687,9 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfEnableWidgets", "owner"),
     ("rfSetSkin", "owner"),
     ("rfSetSkinCss", "owner"),
+    ("rfNodeGraphSetView", "owner"),
+    ("rfNodeGraphGetView", "owner"),
+    ("rfNodeGraphConvertPoint", "owner"),
     ("rfSetSkinScheme", "owner"),
     ("rfDataGridSetColumnTemplate", "owner"),
     ("rfTreeClear", "owner"),
@@ -5180,6 +5277,26 @@ const _: () = {
     assert!(offset_of!(RfFileDialogInfo, nameLength) == 88);
     assert!(offset_of!(RfFileDialogInfo, acceptLabel) == 96);
     assert!(offset_of!(RfFileDialogInfo, acceptLabelLength) == 104);
+    assert!(size_of::<RfNodeGraphViewInfo>() == 40 && align_of::<RfNodeGraphViewInfo>() == 8);
+    assert!(offset_of!(RfNodeGraphViewInfo, sType) == 0);
+    assert!(offset_of!(RfNodeGraphViewInfo, pNext) == 8);
+    assert!(offset_of!(RfNodeGraphViewInfo, mode) == 16);
+    assert!(offset_of!(RfNodeGraphViewInfo, panX) == 20);
+    assert!(offset_of!(RfNodeGraphViewInfo, panY) == 24);
+    assert!(offset_of!(RfNodeGraphViewInfo, zoom) == 28);
+    assert!(offset_of!(RfNodeGraphViewInfo, padding) == 32);
+    assert!(size_of::<RfNodeGraphView>() == 32 && align_of::<RfNodeGraphView>() == 8);
+    assert!(offset_of!(RfNodeGraphView, sType) == 0);
+    assert!(offset_of!(RfNodeGraphView, pNext) == 8);
+    assert!(offset_of!(RfNodeGraphView, panX) == 16);
+    assert!(offset_of!(RfNodeGraphView, panY) == 20);
+    assert!(offset_of!(RfNodeGraphView, zoom) == 24);
+    assert!(size_of::<RfNodeGraphPointInfo>() == 32 && align_of::<RfNodeGraphPointInfo>() == 8);
+    assert!(offset_of!(RfNodeGraphPointInfo, sType) == 0);
+    assert!(offset_of!(RfNodeGraphPointInfo, pNext) == 8);
+    assert!(offset_of!(RfNodeGraphPointInfo, space) == 16);
+    assert!(offset_of!(RfNodeGraphPointInfo, x) == 20);
+    assert!(offset_of!(RfNodeGraphPointInfo, y) == 24);
     assert!(size_of::<RfTreeEvent>() == 24 && align_of::<RfTreeEvent>() == 4);
     assert!(offset_of!(RfTreeEvent, r#type) == 0);
     assert!(offset_of!(RfTreeEvent, item) == 4);
