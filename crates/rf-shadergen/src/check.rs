@@ -444,6 +444,10 @@ fn binary_type(op: &str, ta: &Type, tb: &Type, a: &Expr, b: &Expr) -> R<Type> {
         }
         return Ok(bool_t);
     }
+    if *ta == Type::Mat4 || *tb == Type::Mat4 {
+        // a matrix only turns a vector: GLSL's `mat4 * vec4`
+        return if op == "*" && *ta == Type::Mat4 && *tb == Type::Vec(Scalar::Float, 4) { Ok(tb.clone()) } else { Err(format!("`{op}` of a {ta:?} and a {tb:?}: a mat4 is only for mat4 * vec4")) };
+    }
     let (sa, sb) = (ta.scalar().ok_or("not a number")?, tb.scalar().ok_or("not a number")?);
     let scalar = if sa == sb {
         sa

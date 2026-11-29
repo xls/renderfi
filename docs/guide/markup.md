@@ -52,7 +52,7 @@ The built-in types:
 | `include` | Markup from another file, put in its place. | `src`, `on-load`, `on-error` |
 | `canvas` | A drawing the app makes in code. | `src` |
 | `splitter` | A bar you drag to resize another node. | `resizes`, `axis`, `invert` |
-| `repeat` | Builds its children once per row of a data list. | `each`, `row-height` |
+| `repeat` | Builds its children once per row of a data list; a virtual list builds only the rows in view. | `each`, `item-size`, `virtual`, `estimate-size` |
 
 Every node also has `slot` and `part`, for [components](components.md): `slot` names the slot of a component a child goes in, `part` marks a node inside a component's template that outside CSS can style with `card::part(name)`.
 
@@ -178,6 +178,16 @@ pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
 }
 ```
 
+### Editable content: contenteditable
+
+Any node with `contenteditable="true"` becomes a rich text editor in place: the text nodes and spans inside it can be edited with the caret, the selection, the keys, undo and the clipboard, and edits change real nodes (`p`, `strong`, `ul`, `li`) that CSS styles. `contenteditable="plaintext-only"` edits plain text. The content is the `markup` property (bind it with `markup={bind path}`); `on-beforeinput`, `on-input` and `on-selectionchange` send actions; `spellcheck` is kept for the app. The whole story, with commands, the Selection API and beforeinput that can cancel: [rich-text.md](rich-text.md).
+
+```html
+<box id="note" contenteditable="true" spellcheck="false" on-input="note.input" style="display: block; padding: 8">
+  <text>Edit <b>me</b>.</text>
+</box>
+```
+
 ### svg, image and canvas
 
 ```html
@@ -191,6 +201,7 @@ pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
 - `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). SVG markup written inside the element is its picture too: `<svg viewBox="0 0 24 24" style="width: 24"><path d="M4 12h16"/></svg>`. The attributes the node does not know (`viewBox`, `fill`, `stroke` ...) belong to the picture; `id`, `class`, `style`, `width`, `height` and handlers belong to the node. The elements inside are not nodes. `currentColor` is the node's `color`. See [drawing](drawing.md). `icon` is for stylesheets: it shows another picture in place of `src` (a registered name, `url(file.svg)`, or inline SVG in quotes). Skins replace the icons of widgets with it: see [skinning](skinning.md#icons).
 - `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`. Animated files (GIF, APNG, WebP) play while the node is on screen; `playing="false"` pauses them (see [Animated images](drawing.md#animated-images)).
 - `canvas`: `src` is a name given to `ui.set_drawing(name, &drawing)`. It has no size of its own: size it with CSS.
+- `loading` of an `image` is `eager` (the default: its file is asked for at once) or `lazy`: with `loading="lazy"` the file is asked for only when the node comes near the view, as on the web (see [observers](observers.md#lazy-content-build-a-row-when-it-comes-near)).
 - When the app has [asset files](assets.md) and `src` of an `svg` or `image` is not a registered name, it is a file: `src="icons/save.svg"`, `src="images/logo.png"`, or a URL. The file loads without blocking the frame. Meanwhile the node matches `:loading` and shows `placeholder` (a registered name) if it has one. `on-load` and `on-error` name the actions sent when the file arrives or fails.
 
 ### Files: include and link
@@ -341,16 +352,29 @@ pub fn data_bindings() {
 - The action of a row: bind the handler to a field, `on-click={item.open}`, with the field `"open:" + key`. See [actions](#events-and-actions).
 - Expressions read the list: `{len(files)}`, `{count(files, "selected")}`, `{sum(files, "size")}`. A field of a row is a signal (`files.<key>.<field>`), so `checked={bind item.selected}` writes the row. See [lists in state.md](state.md#lists).
 
-A **virtual list** builds only the rows in view. Put `row-height` on the `repeat` and put it inside a scroll container.
-Every row must be exactly that tall. 100 000 rows scroll at full speed.
+A **virtual list** builds only the rows in view. Put `item-size` (rows of one height) or `virtual` (rows of any height, measured as they come) on the `repeat` and put it inside a scroll container. 100 000 rows scroll at full speed. [virtual-lists.md](virtual-lists.md) has all of it: horizontal lists, grids, sticky headers, chats, loading more, going to a row, the keyboard and screen readers.
 
 ```html
 <box style="height: 200; overflow: scroll">
-  <repeat each={lines} row-height="22" style="flex-direction: column">
-    <text text={item.name} style="height: 22"/>
+  <repeat each={lines} item-size="22">
+    <text text={item.name}/>
   </repeat>
 </box>
 ```
+
+| attribute of `repeat` | what it does |
+|---|---|
+| `item-size` | every row is this long (height, or width with `axis="x"`); nothing is measured |
+| `virtual` | rows may have any length; they are measured when they are built |
+| `estimate-size` | the length of a row that was not measured yet (also makes the list virtual) |
+| `axis` | `y` (rows go down) or `x` (rows go right) |
+| `lanes`, `lane-size` | a grid: this many rows side by side, or as many as fit at this width |
+| `overscan` | lines built beyond each end of the view (4) |
+| `keep-rows` | rows kept with their nodes after they left the view (-1: a few screens) |
+| `sticky-field` | a field that marks group headers; the header of the group at the top sticks |
+| `stick-to-end` | a chat: start at the end and stay there while rows come |
+| `threshold`, `on-end-reached`, `on-start-reached` | actions when the view comes within `threshold` rows of the end or the start |
+| `on-range` | an action when the rows in view change |
 
 Other threads use `ui.data_sender()` (`Clone + Send`). Its `set` and `set_list` are applied in order at the next `update`.
 
@@ -378,6 +402,8 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | `on-long-press` | `long-press` | a press is held for 0.5 s without moving; no tap and no click follow. It fires in `ui.update`: take it with `ui.take_actions()`, like hover actions (`ui.next_frame_in()` says when to wake up for it) |
 | `on-pinch` | `pinch-start`, `pinch`, `pinch-end` | two fingers pinch over the node; the payload is the scale since the start |
 | `on-rotate` | `rotate-start`, `rotate`, `rotate-end` | two fingers turn over the node; the payload is the angle since the start, in degrees |
+| `on-resize` | `resize` | after the layout of a frame in which the content box got another size, and once at the start (`ResizeObserver`). `dx`, `dy`: the width and the height. See [observers](observers.md) |
+| `on-intersect` | `intersect` | the node came into view, left it, or crossed a value of `intersect-threshold`, and once at the start (`IntersectionObserver`). The payload is true while it is in view; `dx` is the part that shows. `intersect-root`, `intersect-margin` and `intersect-once` set it up. See [observers](observers.md) |
 | `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
 | `on-submit` | `submit` | Enter in an `input` |
 
@@ -527,6 +553,10 @@ Rules to know:
 - `ui.set_pointer_capture(Some(node))` (C: `rfSetPointerCapture`), like `setPointerCapture` on the web: until the button goes up, the moves, the release and the click go to `node` and it keeps `:hover`, wherever the pointer is. Call it for the `press` action. It ends by itself when the button goes up or the system takes the pointer.
 - **Hover while a node holds the pointer.** A node holds the pressed pointer when it has the capture, and also by itself during a running `on-drag` drag (sliders, number fields, dock tabs, tree rows), a splitter drag, a pan or long press that won, a native widget that took the press (the node graph, the 3D views), a held scroll bar and a `scroll-drag` drag. While it holds the pointer, as on the web: `:hover` and `:active` stay on that node and the nodes above it (a node inside it that was under the press, like the knob of a slider, keeps them too); no other node gets `:hover` or `on-hover` enter and leave; the cursor stays the one of that node. When the button goes up (or Escape cancels the drag), the node under the pointer gets `:hover` and its `on-hover` enter in the same input call, so the next frame shows it. A text selection and the drag of a `draggable` node (drag and drop, which marks its targets with `:drop-target`) hold nothing: the hover follows the pointer. `Action::target` of a drag is still the node under the pointer, so drop targets work.
 
+### Size and view in signals
+
+renderfi writes three properties of a node after the layout of each frame, before the frame is drawn: `in-view` (some of the node is in view), `content-width` and `content-height` (its content box). Bind them to signals to read them in expressions, with no code: `in-view={bind row.seen}`, `content-width={bind card.width}`. They are the hooks `useInView` and `useMeasure` of React. [Observers](observers.md) has the details and the lazy-loading pattern.
+
 ### Gestures
 
 A node asks for gestures with handler properties: `on-pan`, `on-swipe`, `on-tap`, `on-double-tap`, `on-long-press`, `on-pinch` and `on-rotate`. Mouse, pen and touch come in as the same pointer events, so one handler serves all three. `gesture-axis` locks `on-pan` and `on-swipe` to `x` or `y` (`both` takes any drag), and `gesture-threshold` (4 px) is how far a press moves before it is a pan; until then it is still a tap or a click. A pan that started does not click.
@@ -641,6 +671,7 @@ Lists and grids that the user reorders, with the keys too, are the [sortable](wi
 | `caret-offset` | The caret of a node that shows text but is not a text field (a terminal's cursor), in characters of its `value-text`. -1: none. |
 | `row-count`, `col-count` | A table or grid: all its rows and columns, also those not made (a long list makes only the rows in view). -1: count the ones inside. A `tree` with `col-count` is a tree table. |
 | `row-index`, `col-index` | A row or cell of a table: its row and column, from 0. -1: its place among the rows, or in its row. |
+| `set-size`, `pos-in-set` | An item of a list or a group: how many items the set has (also those not made) and its place in it, from 1 (`aria-setsize`, `aria-posinset`). A [virtual list](virtual-lists.md) sets them on its rows. -1: not set. |
 | `validity` | Set by form validation: `valid`, `invalid`, `user-invalid` (default `none`). CSS reads it as `:valid`, `:invalid` and `:user-invalid`. See [App kit](app-kit.md#form-validation). |
 
 `ui.accessible_name(node)` gives the name of one node, as the tree computes it.

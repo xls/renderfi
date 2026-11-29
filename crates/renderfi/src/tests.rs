@@ -836,7 +836,7 @@ fn virtual_repeat_builds_only_visible_rows() {
         .load_markup(
             r#"<box>
                  <box id="scroller" style="flex-direction: column; width: 200; height: 200; overflow: scroll">
-                   <repeat each={big} row-height="20" style="flex-direction: column">
+                   <repeat each={big} item-size="20" style="flex-direction: column">
                      <box class="row"><text text={item.name}/></box>
                    </repeat>
                  </box>
@@ -876,7 +876,7 @@ fn bench_virtual_scroll() {
     let root = ui
         .load_markup(
             r#"<box><box id="s" style="flex-direction: column; width: 300; height: 600; overflow: scroll">
-                 <repeat each={big} row-height="20" style="flex-direction: column">
+                 <repeat each={big} item-size="20" style="flex-direction: column">
                    <box class="row" style="flex-direction: row; gap: 8"><text text={item.name}/><text text={item.kind}/></box>
                  </repeat></box></box>"#,
         )

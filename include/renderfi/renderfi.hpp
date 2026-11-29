@@ -35,6 +35,8 @@ inline RfResult check(RfContext ctx, RfResult r, const char* what) {
 template <class T> T init();
 template <> inline RfInputEvent init<RfInputEvent>() { RfInputEvent v{}; v.sType = RF_STRUCTURE_TYPE_INPUT_EVENT; return v; }
 template <> inline RfScrollToInfo init<RfScrollToInfo>() { RfScrollToInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO; return v; }
+template <> inline RfScrollToIndexInfo init<RfScrollToIndexInfo>() { RfScrollToIndexInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO; return v; }
+template <> inline RfVirtualRange init<RfVirtualRange>() { RfVirtualRange v{}; v.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE; return v; }
 template <> inline RfAction init<RfAction>() { RfAction v{}; v.sType = RF_STRUCTURE_TYPE_ACTION; return v; }
 template <> inline RfMotionInfo init<RfMotionInfo>() { RfMotionInfo v{}; v.sType = RF_STRUCTURE_TYPE_MOTION_INFO; return v; }
 template <> inline RfPropertyDesc init<RfPropertyDesc>() { RfPropertyDesc v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_DESC; return v; }
@@ -104,17 +106,25 @@ template <> inline RfDraw3d init<RfDraw3d>() { RfDraw3d v{}; v.sType = RF_STRUCT
 template <> inline RfScene3d init<RfScene3d>() { RfScene3d v{}; v.sType = RF_STRUCTURE_TYPE_SCENE_3D; return v; }
 template <> inline RfTargetPass init<RfTargetPass>() { RfTargetPass v{}; v.sType = RF_STRUCTURE_TYPE_TARGET_PASS; return v; }
 template <> inline RfCancelGroupInfo init<RfCancelGroupInfo>() { RfCancelGroupInfo v{}; v.sType = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO; return v; }
+template <> inline RfObserverInfo init<RfObserverInfo>() { RfObserverInfo v{}; v.sType = RF_STRUCTURE_TYPE_OBSERVER_INFO; return v; }
+template <> inline RfObserverEntry init<RfObserverEntry>() { RfObserverEntry v{}; v.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY; return v; }
 template <> inline RfFetchInfo init<RfFetchInfo>() { RfFetchInfo v{}; v.sType = RF_STRUCTURE_TYPE_FETCH_INFO; return v; }
 template <> inline RfFetchEvent init<RfFetchEvent>() { RfFetchEvent v{}; v.sType = RF_STRUCTURE_TYPE_FETCH_EVENT; return v; }
 template <> inline RfSocketInfo init<RfSocketInfo>() { RfSocketInfo v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_INFO; return v; }
 template <> inline RfSocketEvent init<RfSocketEvent>() { RfSocketEvent v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT; return v; }
 template <> inline RfNavigateInfo init<RfNavigateInfo>() { RfNavigateInfo v{}; v.sType = RF_STRUCTURE_TYPE_NAVIGATE_INFO; return v; }
 template <> inline RfRouteInfo init<RfRouteInfo>() { RfRouteInfo v{}; v.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; return v; }
+template <> inline RfLocaleInfo init<RfLocaleInfo>() { RfLocaleInfo v{}; v.sType = RF_STRUCTURE_TYPE_LOCALE_INFO; return v; }
+template <> inline RfFormatInfo init<RfFormatInfo>() { RfFormatInfo v{}; v.sType = RF_STRUCTURE_TYPE_FORMAT_INFO; return v; }
 template <> inline RfStoreInfo init<RfStoreInfo>() { RfStoreInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_INFO; return v; }
 template <> inline RfStoreCollectionInfo init<RfStoreCollectionInfo>() { RfStoreCollectionInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO; return v; }
 template <> inline RfStoreWriteInfo init<RfStoreWriteInfo>() { RfStoreWriteInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO; return v; }
 template <> inline RfStoreQueryInfo init<RfStoreQueryInfo>() { RfStoreQueryInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_QUERY_INFO; return v; }
 template <> inline RfStoreViewInfo init<RfStoreViewInfo>() { RfStoreViewInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO; return v; }
+template <> inline RfTextEditInfo init<RfTextEditInfo>() { RfTextEditInfo v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_EDIT_INFO; return v; }
+template <> inline RfTextFormat init<RfTextFormat>() { RfTextFormat v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT; return v; }
+template <> inline RfTextSelection init<RfTextSelection>() { RfTextSelection v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION; return v; }
+template <> inline RfBeforeInput init<RfBeforeInput>() { RfBeforeInput v{}; v.sType = RF_STRUCTURE_TYPE_BEFORE_INPUT; return v; }
 
 /// Bytes the library owns (valid as long as its function says).
 struct Bytes {
@@ -238,6 +248,65 @@ struct ScrollToInfo {
         return v;
     }
     operator RfScrollToInfo() const { return c(); }
+};
+
+/// How rfScrollToIndex shows a row of a virtual repeat.
+/// The C++ form of RfScrollToIndexInfo: `c()` gives the C struct.
+struct ScrollToIndexInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO;
+    const void* pNext = nullptr;
+    /// Where the row goes in the view. NEAREST: move as little as possible.
+    RfScrollAlign align{};
+    RfScrollBehavior behavior{};
+    /// 1: give the focus to the first node of the row that can take it, once the row is built.
+    RfBool32 focus{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScrollToIndexInfo c() const {
+        RfScrollToIndexInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.align = align;
+        v.behavior = behavior;
+        v.focus = focus;
+        return v;
+    }
+    operator RfScrollToIndexInfo() const { return c(); }
+};
+
+/// What a virtual repeat shows after the last rfUpdate.
+/// The C++ form of RfVirtualRange: `c()` gives the C struct.
+struct VirtualRange {
+    RfStructureType sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE;
+    const void* pNext = nullptr;
+    /// All rows of the list.
+    uint32_t count{};
+    /// The first row in view.
+    uint32_t first{};
+    /// One past the last row in view.
+    uint32_t last{};
+    /// The first row that has nodes (the view and the overscan).
+    uint32_t builtFirst{};
+    /// One past the last row that has nodes.
+    uint32_t builtLast{};
+    /// How far the view is scrolled into the list, in logical pixels along its axis.
+    float offset{};
+    /// The length of all rows: measured rows with their size, the others with the estimate.
+    float totalSize{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfVirtualRange c() const {
+        RfVirtualRange v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.count = count;
+        v.first = first;
+        v.last = last;
+        v.builtFirst = builtFirst;
+        v.builtLast = builtLast;
+        v.offset = offset;
+        v.totalSize = totalSize;
+        return v;
+    }
+    operator RfVirtualRange() const { return c(); }
 };
 
 /// Something the user did that the app may act on (see the on-* properties).
@@ -2721,6 +2790,92 @@ struct CancelGroupInfo {
     operator RfCancelGroupInfo() const { return c(); }
 };
 
+/// How an observer watches. Zero it, set sType and kind; zero means the default for the rest.
+/// The C++ form of RfObserverInfo: `c()` gives the C struct.
+struct ObserverInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_OBSERVER_INFO;
+    const void* pNext = nullptr;
+    RfObserverKind kind{};
+    /// RESIZE: the box whose size counts. An entry has all three sizes.
+    RfResizeBox resizeBox{};
+    /// INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window.
+    RfNode root{};
+    /// INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px.
+    std::string_view rootMargin{};
+    /// INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0.
+    const float* pThresholds = nullptr;
+    uint32_t thresholdCount{};
+    /// INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px.
+    std::string_view scrollMargin{};
+    /// The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none.
+    RfNode owner{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfObserverInfo c() const {
+        RfObserverInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.resizeBox = resizeBox;
+        v.root = root;
+        v.rootMargin = rootMargin.data(); v.rootMarginLength = rootMargin.size();
+        v.pThresholds = pThresholds;
+        v.thresholdCount = thresholdCount;
+        v.scrollMargin = scrollMargin.data(); v.scrollMarginLength = scrollMargin.size();
+        v.owner = owner;
+        return v;
+    }
+    operator RfObserverInfo() const { return c(); }
+};
+
+/// What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it).
+/// The C++ form of RfObserverEntry: `c()` gives the C struct.
+struct ObserverEntry {
+    RfStructureType sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY;
+    const void* pNext = nullptr;
+    RfObserver observer{};
+    /// The observed node.
+    RfNode node{};
+    RfObserverKind kind{};
+    /// The UI clock (seconds) of the frame.
+    double time{};
+    /// The size of the content box (0 for a node that is not laid out or is inside display: none).
+    RfSize contentBox{};
+    /// The size of the border box.
+    RfSize borderBox{};
+    /// The content box in device pixels.
+    RfSize devicePixelContentBox{};
+    /// INTERSECTION: the border box of the node on screen (boundingClientRect).
+    RfRect boundingRect{};
+    /// INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show).
+    RfRect intersectionRect{};
+    /// INTERSECTION: the view of the root, grown by rootMargin.
+    RfRect rootBounds{};
+    /// INTERSECTION: the part of the node that shows, 0 to 1 (by area).
+    float intersectionRatio{};
+    /// INTERSECTION: some of the node is in view (also a box of no area that touches the view).
+    RfBool32 isIntersecting{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfObserverEntry c() const {
+        RfObserverEntry v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.observer = observer;
+        v.node = node;
+        v.kind = kind;
+        v.time = time;
+        v.contentBox = contentBox;
+        v.borderBox = borderBox;
+        v.devicePixelContentBox = devicePixelContentBox;
+        v.boundingRect = boundingRect;
+        v.intersectionRect = intersectionRect;
+        v.rootBounds = rootBounds;
+        v.intersectionRatio = intersectionRatio;
+        v.isIntersecting = isIntersecting;
+        return v;
+    }
+    operator RfObserverEntry() const { return c(); }
+};
+
 /// One HTTP header.
 /// The C++ form of RfHttpHeader: `c()` gives the C struct.
 struct HttpHeader {
@@ -3001,6 +3156,77 @@ struct RouteInfo {
     operator RfRouteInfo() const { return c(); }
 };
 
+/// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting.
+/// The C++ form of RfLocaleInfo: `c()` gives the C struct.
+struct LocaleInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_LOCALE_INFO;
+    const void* pNext = nullptr;
+    /// The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep.
+    std::string_view language{};
+    /// The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep.
+    std::string_view format{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfLocaleInfo c() const {
+        RfLocaleInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.language = language.data(); v.languageLength = language.size();
+        v.format = format.data(); v.formatLength = format.size();
+        return v;
+    }
+    operator RfLocaleInfo() const { return c(); }
+};
+
+/// One text of an RF_FORMAT_LIST.
+/// The C++ form of RfFormatItem: `c()` gives the C struct.
+struct FormatItem {
+    std::string_view text{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfFormatItem c() const {
+        RfFormatItem v{};
+        v.text = text.data(); v.textLength = text.size();
+        return v;
+    }
+    operator RfFormatItem() const { return c(); }
+};
+
+/// What rfFormat formats. Zero it, set sType and kind, then what the kind needs.
+/// The C++ form of RfFormatInfo: `c()` gives the C struct.
+struct FormatInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_FORMAT_INFO;
+    const void* pNext = nullptr;
+    RfFormatKind kind{};
+    /// A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale).
+    std::string_view locale{};
+    /// The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time.
+    double value{};
+    /// RF_FORMAT_DATE_RANGE: the end of the range.
+    double value2{};
+    /// RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second.
+    std::string_view unit{};
+    /// RF_FORMAT_LIST: the texts.
+    const RfFormatItem* pItems = nullptr;
+    uint32_t itemCount{};
+    /// The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none.
+    std::string_view options{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfFormatInfo c() const {
+        RfFormatInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.locale = locale.data(); v.localeLength = locale.size();
+        v.value = value;
+        v.value2 = value2;
+        v.unit = unit.data(); v.unitLength = unit.size();
+        v.pItems = pItems;
+        v.itemCount = itemCount;
+        v.options = options.data(); v.optionsLength = options.size();
+        return v;
+    }
+    operator RfFormatInfo() const { return c(); }
+};
+
 /// How rfCreateStore makes a store.
 /// The C++ form of RfStoreInfo: `c()` gives the C struct.
 struct StoreInfo {
@@ -3221,6 +3447,119 @@ struct StoreViewInfo {
     operator RfStoreViewInfo() const { return c(); }
 };
 
+/// What rfTextEdit does, and where.
+/// The C++ form of RfTextEditInfo: `c()` gives the C struct.
+struct TextEditInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TEXT_EDIT_INFO;
+    const void* pNext = nullptr;
+    /// The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus.
+    RfNode node{};
+    RfTextCommand command{};
+    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL.
+    std::string_view pText{};
+    /// RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0.
+    uint32_t level{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfTextEditInfo c() const {
+        RfTextEditInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.node = node;
+        v.command = command;
+        v.pText = pText.data(); v.pTextLength = pText.size();
+        v.level = level;
+        return v;
+    }
+    operator RfTextEditInfo() const { return c(); }
+};
+
+/// The styles at the selection of editable content, for the state of a toolbar (is the selection bold?).
+/// The C++ form of RfTextFormat: `c()` gives the C struct.
+struct TextFormat {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TEXT_FORMAT;
+    const void* pNext = nullptr;
+    /// The styles all of the selected text has; with only a caret, what typing there gives.
+    RfTextMarkFlags marks{};
+    /// The kind of the block of the selection's focus.
+    RfTextBlockKind block{};
+    /// Its heading level (1 to 6), else 0.
+    uint32_t level{};
+    /// Its indent: the depth of a list item (0 at the first level), else the steps of 40 px.
+    uint32_t indent{};
+    RfTextAlign align{};
+    RfBool32 canUndo{};
+    RfBool32 canRedo{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfTextFormat c() const {
+        RfTextFormat v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.marks = marks;
+        v.block = block;
+        v.level = level;
+        v.indent = indent;
+        v.align = align;
+        v.canUndo = canUndo;
+        v.canRedo = canRedo;
+        return v;
+    }
+    operator RfTextFormat() const { return c(); }
+};
+
+/// A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret.
+/// The C++ form of RfTextSelection: `c()` gives the C struct.
+struct TextSelection {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TEXT_SELECTION;
+    const void* pNext = nullptr;
+    /// The editable node (contenteditable).
+    RfNode editable{};
+    RfNode anchorNode{};
+    /// Bytes in the text of anchorNode.
+    uint32_t anchorOffset{};
+    RfNode focusNode{};
+    /// Bytes in the text of focusNode.
+    uint32_t focusOffset{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfTextSelection c() const {
+        RfTextSelection v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.editable = editable;
+        v.anchorNode = anchorNode;
+        v.anchorOffset = anchorOffset;
+        v.focusNode = focusNode;
+        v.focusOffset = focusOffset;
+        return v;
+    }
+    operator RfTextSelection() const { return c(); }
+};
+
+/// An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn.
+/// The C++ form of RfBeforeInput: `c()` gives the C struct.
+struct BeforeInput {
+    RfStructureType sType = RF_STRUCTURE_TYPE_BEFORE_INPUT;
+    const void* pNext = nullptr;
+    /// The editable node.
+    RfNode editable{};
+    RfEditInputType inputType{};
+    /// The text it inserts (insertText, insertFromPaste as plain text, insertLink: the target), else NULL.
+    std::string_view pData{};
+    /// The range it changes (the web's getTargetRanges): from the anchor to the focus, in text order.
+    RfTextSelection target{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfBeforeInput c() const {
+        RfBeforeInput v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.editable = editable;
+        v.inputType = inputType;
+        v.pData = pData.data(); v.pDataLength = pData.size();
+        v.target = target;
+        return v;
+    }
+    operator RfBeforeInput() const { return c(); }
+};
+
 /// A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch.
 /// Owns the handle: rfDestroyWatch frees it when this goes (`release()` keeps it).
 class Watch {
@@ -3279,6 +3618,26 @@ public:
 private:
     RfContext parent_;
     RfCancelGroup h_;
+};
+
+/// A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed.
+/// Owns the handle: rfDestroyObserver frees it when this goes (`release()` keeps it).
+class Observer {
+public:
+    Observer(RfContext parent, RfObserver h) : parent_(parent), h_(h) {}
+    ~Observer() { if (h_) rfDestroyObserver(parent_, h_); }
+    Observer(const Observer&) = delete;
+    Observer& operator=(const Observer&) = delete;
+    Observer(Observer&& o) noexcept : parent_(o.parent_), h_(std::exchange(o.h_, 0)) {}
+    Observer& operator=(Observer&& o) noexcept { std::swap(parent_, o.parent_); std::swap(h_, o.h_); return *this; }
+    RfObserver handle() const { return h_; }
+    operator RfObserver() const { return h_; }
+    /// Give up ownership: the handle is not freed by this object.
+    RfObserver release() { return std::exchange(h_, 0); }
+
+private:
+    RfContext parent_;
+    RfObserver h_;
 };
 
 /// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed.
@@ -3475,6 +3834,11 @@ public:
     /// Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
     RfResult scrollTo(RfNode node, const RfScrollToInfo* pInfo) { return check(ctx_, rfScrollTo(ctx_, node, pInfo), "rfScrollTo"); }
     RfResult scrollTo(RfNode node, const rf::ScrollToInfo& pInfo) { RfScrollToInfo pInfo_ = pInfo.c(); return scrollTo(node, &pInfo_); }
+    /// Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.
+    RfResult scrollToIndex(RfNode node, uint32_t index, const RfScrollToIndexInfo* pInfo) { return check(ctx_, rfScrollToIndex(ctx_, node, index, pInfo), "rfScrollToIndex"); }
+    RfResult scrollToIndex(RfNode node, uint32_t index, const rf::ScrollToIndexInfo& pInfo) { RfScrollToIndexInfo pInfo_ = pInfo.c(); return scrollToIndex(node, index, &pInfo_); }
+    /// The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.
+    std::optional<RfVirtualRange> getVirtualRange(RfNode node) { RfVirtualRange pRange{}; pRange.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE; if (check(ctx_, rfGetVirtualRange(ctx_, node, &pRange), "rfGetVirtualRange") == RF_EMPTY) return std::nullopt; return pRange; }
     /// Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.
     RfResult scrollIntoView(RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior) { return check(ctx_, rfScrollIntoView(ctx_, node, block, inlineAlign, behavior), "rfScrollIntoView"); }
     /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
@@ -3791,6 +4155,19 @@ public:
     RfCancelReason getCancelReason(RfCancelGroup group) { RfCancelReason pReason{}; check(ctx_, rfGetCancelReason(ctx_, group, &pReason), "rfGetCancelReason"); return pReason; }
     /// Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.
     RfResult destroyCancelGroup(RfCancelGroup group) { return check(ctx_, rfDestroyCancelGroup(ctx_, group), "rfDestroyCancelGroup"); }
+    /// Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist. [The result is owned by the caller: free it with rfDestroyObserver.]
+    Observer createObserver(const RfObserverInfo* pInfo) { RfObserver pObserver{}; check(ctx_, rfCreateObserver(ctx_, pInfo, &pObserver), "rfCreateObserver"); return Observer(ctx_, pObserver); }
+    Observer createObserver(const rf::ObserverInfo& pInfo) { RfObserverInfo pInfo_ = pInfo.c(); return createObserver(&pInfo_); }
+    /// Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing.
+    RfResult observe(RfObserver observer, RfNode node) { return check(ctx_, rfObserve(ctx_, observer, node), "rfObserve"); }
+    /// Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it.
+    RfResult unobserve(RfObserver observer, RfNode node) { return check(ctx_, rfUnobserve(ctx_, observer, node), "rfUnobserve"); }
+    /// Stop watching all nodes (observer.disconnect). The observer can watch nodes again.
+    RfResult disconnectObserver(RfObserver observer) { return check(ctx_, rfDisconnectObserver(ctx_, observer), "rfDisconnectObserver"); }
+    /// End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid.
+    RfResult destroyObserver(RfObserver observer) { return check(ctx_, rfDestroyObserver(ctx_, observer), "rfDestroyObserver"); }
+    /// Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order.
+    std::optional<RfObserverEntry> nextObserverEntry() { RfObserverEntry pEntry{}; pEntry.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY; if (check(ctx_, rfNextObserverEntry(ctx_, &pEntry), "rfNextObserverEntry") == RF_EMPTY) return std::nullopt; return pEntry; }
     /// Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. [The result is owned by the caller: free it with rfFetchRelease.]
     Fetch fetch(const RfFetchInfo* pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) { RfFetch pFetch{}; check(ctx_, rfFetch(ctx_, pInfo, callback, userData, freeData, &pFetch), "rfFetch"); return Fetch(ctx_, pFetch); }
     Fetch fetch(const rf::FetchInfo& pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) { RfFetchInfo pInfo_ = pInfo.c(); return fetch(&pInfo_, callback, userData, freeData); }
@@ -3842,9 +4219,27 @@ public:
     RfResult navigate(const rf::NavigateInfo& pInfo) { RfNavigateInfo pInfo_ = pInfo.c(); return navigate(&pInfo_); }
     /// Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START. [The result is valid until what it describes changes.]
     std::optional<RfRouteInfo> getRoute() { RfRouteInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; if (check(ctx_, rfGetRoute(ctx_, &pInfo), "rfGetRoute") == RF_EMPTY) return std::nullopt; return pInfo; }
+    /// Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.
+    RfResult setLocale(const RfLocaleInfo* pInfo) { return check(ctx_, rfSetLocale(ctx_, pInfo), "rfSetLocale"); }
+    RfResult setLocale(const rf::LocaleInfo& pInfo) { RfLocaleInfo pInfo_ = pInfo.c(); return setLocale(&pInfo_); }
+    /// Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat. [The result is valid until the next call of this function.]
+    std::string_view format(const RfFormatInfo* pInfo) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfFormat(ctx_, pInfo, &pText, &pTextLength), "rfFormat"); return std::string_view(pText, pTextLength); }
+    std::string_view format(const rf::FormatInfo& pInfo) { RfFormatInfo pInfo_ = pInfo.c(); return format(&pInfo_); }
     /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     RfResult bindStoreQuery(RfStoreQuery query, const RfStoreViewInfo* pInfo) { return check(ctx_, rfBindStoreQuery(ctx_, query, pInfo), "rfBindStoreQuery"); }
     RfResult bindStoreQuery(RfStoreQuery query, const rf::StoreViewInfo& pInfo) { RfStoreViewInfo pInfo_ = pInfo.c(); return bindStoreQuery(query, &pInfo_); }
+    /// Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus.
+    RfResult textEdit(const RfTextEditInfo* pInfo) { return check(ctx_, rfTextEdit(ctx_, pInfo), "rfTextEdit"); }
+    RfResult textEdit(const rf::TextEditInfo& pInfo) { RfTextEditInfo pInfo_ = pInfo.c(); return textEdit(&pInfo_); }
+    /// The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable.
+    RfTextFormat getTextFormat(RfNode node) { RfTextFormat pFormat{}; pFormat.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT; check(ctx_, rfGetTextFormat(ctx_, node, &pFormat), "rfGetTextFormat"); return pFormat; }
+    /// The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection.
+    std::optional<RfTextSelection> getTextSelection(RfNode node) { RfTextSelection pSelection{}; pSelection.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION; if (check(ctx_, rfGetTextSelection(ctx_, node, &pSelection), "rfGetTextSelection") == RF_EMPTY) return std::nullopt; return pSelection; }
+    /// Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus.
+    RfResult setTextSelection(const RfTextSelection* pSelection) { return check(ctx_, rfSetTextSelection(ctx_, pSelection), "rfSetTextSelection"); }
+    RfResult setTextSelection(const rf::TextSelection& pSelection) { RfTextSelection pSelection_ = pSelection.c(); return setTextSelection(&pSelection_); }
+    /// Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it.
+    RfResult setBeforeInputCallback(RfNode node, RfBeforeInputFn callback, void* userData = nullptr) { return check(ctx_, rfSetBeforeInputCallback(ctx_, node, callback, userData), "rfSetBeforeInputCallback"); }
 
 private:
     RfContext ctx_ = nullptr;
@@ -4297,6 +4692,54 @@ private:
 inline SignalWatch watch(Context& ui, std::string_view path, SignalWatch::Fn fn) { return SignalWatch(ui, RF_WATCH_KIND_PATH, path, std::move(fn)); }
 /// Watch the value of an expression: the callable runs when it is another value.
 inline SignalWatch watchExpression(Context& ui, std::string_view expression, SignalWatch::Fn fn) { return SignalWatch(ui, RF_WATCH_KIND_EXPRESSION, expression, std::move(fn)); }
+
+// ---- locale formatting: Intl of JavaScript (written by hand, on rfFormat) ----
+// `options` are Intl's options as a JavaScript object or JSON:
+// rf::formatNumber(ui, 1234.5, "{style: 'currency', currency: 'EUR'}").
+// An empty locale is the context's (env.locale).
+
+namespace detail {
+inline std::string intl(Context& ui, RfFormatKind kind, double value, double value2, std::string_view unit, const RfFormatItem* items, uint32_t count, std::string_view options, std::string_view locale) {
+    FormatInfo i;
+    i.kind = kind;
+    i.value = value;
+    i.value2 = value2;
+    i.unit = unit;
+    i.pItems = items;
+    i.itemCount = count;
+    i.options = options;
+    i.locale = locale;
+    return std::string(ui.format(i));
+}
+} // namespace detail
+
+/// A number as Intl.NumberFormat writes it.
+inline std::string formatNumber(Context& ui, double x, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_NUMBER, x, 0, {}, nullptr, 0, options, locale);
+}
+/// A time (ms since 1970 UTC) as Intl.DateTimeFormat writes it.
+inline std::string formatDate(Context& ui, double ms, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_DATE, ms, 0, {}, nullptr, 0, options, locale);
+}
+/// Two times as one range (formatRange).
+inline std::string formatDateRange(Context& ui, double start, double end, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_DATE_RANGE, start, end, {}, nullptr, 0, options, locale);
+}
+/// `rf::relativeTime(ui, -1, "day", "{numeric: 'auto'}")` -> "yesterday".
+inline std::string relativeTime(Context& ui, double value, std::string_view unit, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_RELATIVE_TIME, value, 0, unit, nullptr, 0, options, locale);
+}
+/// The plural form of n: "one", "few", "other"... ("{type: 'ordinal'}" for 1st, 2nd).
+inline std::string plural(Context& ui, double n, std::string_view options = {}, std::string_view locale = {}) {
+    return detail::intl(ui, RF_FORMAT_PLURAL, n, 0, {}, nullptr, 0, options, locale);
+}
+/// `rf::formatList(ui, {"a", "b", "c"})` -> "a, b, and c".
+inline std::string formatList(Context& ui, std::initializer_list<std::string_view> items, std::string_view options = {}, std::string_view locale = {}) {
+    std::vector<RfFormatItem> c;
+    c.reserve(items.size());
+    for (std::string_view s : items) c.push_back(RfFormatItem{s.data(), s.size()});
+    return detail::intl(ui, RF_FORMAT_LIST, 0, 0, {}, c.data(), static_cast<uint32_t>(c.size()), options, locale);
+}
 
 /// A widget written in C++: derive from it, override what the widget needs
 /// (only `paint` is required) and register the class with

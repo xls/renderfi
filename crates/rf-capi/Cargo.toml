@@ -17,7 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 default = [
     "cpu-renderer", "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
-    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "net", "store", "node-graph", "router",
+    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "net", "store", "node-graph", "router", "intl", "contenteditable",
 ]
 # The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
@@ -34,6 +34,9 @@ node-graph = ["widgets", "dep:rf-nodegraph"]
 lsp = ["code-editor", "dep:rf-lsp"]
 # The network layer (rf-net): rfFetch, rfSocketOpen, rfStorage*.
 net = ["dep:rf-net"]
+# Locale formatting like Intl (rf-intl, about 30 locales): rfFormat, and the
+# format functions of expressions (formatNumber, formatDate...).
+intl = ["renderfi/intl-locales", "dep:rf-intl"]
 # The router (rf-router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types.
 router = ["dep:rf-router"]
 # The developer tools (rfInstallTools): the profiler, the inspector, the layout editor, the inspection protocol.
@@ -51,6 +54,7 @@ bidi = ["renderfi/bidi"]
 color-emoji = ["renderfi/color-emoji"]
 system-fonts = ["renderfi/system-fonts"]
 html-preset = ["renderfi/html-preset"]
+contenteditable = ["renderfi/contenteditable"]
 inspect = ["renderfi/inspect"]
 animations = ["renderfi/animations"]
 images = ["renderfi/images"]
@@ -81,6 +85,7 @@ rf-complete = { path = "../rf-complete", optional = true, features = ["editor"] 
 rf-contract = { path = "../rf-contract", optional = true, default-features = false }
 rf-net = { path = "../rf-net", optional = true }
 rf-router = { path = "../rf-router", optional = true }
+rf-intl = { path = "../rf-intl", optional = true }
 rf-app = { path = "../rf-app", default-features = false }
 rf-platform = { path = "../rf-platform" }
 rf-render = { path = "../rf-render", default-features = false }

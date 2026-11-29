@@ -179,6 +179,9 @@ pub trait BackendImpl {
     fn appearance(&self) -> Appearance {
         Appearance::default()
     }
+    /// See `Platform::set_preferred_dark`. Only the Windows backend
+    /// takes it.
+    fn set_preferred_dark(&mut self, _dark: Option<bool>) {}
     /// See `Platform::inject_appearance`. Only the headless backend
     /// takes it.
     fn inject_appearance(&mut self, _appearance: Appearance) {}

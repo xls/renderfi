@@ -275,6 +275,12 @@ impl Ui {
     /// Copy, cut and paste add [`ClipboardRequest`]s (even with
     /// [`Ui::set_clipboard_keys`] off: this is an explicit call).
     pub fn edit_command(&mut self, cmd: EditCommand) -> Vec<Action> {
+        if self.input.edit.is_none()
+            && let Some(mut out) = self.rich_edit_command(cmd)
+        {
+            self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
+            return out;
+        }
         if self.input.edit.is_some() {
             let mut out = self.field_command(cmd);
             self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
@@ -361,6 +367,12 @@ impl Ui {
         {
             return actions;
         }
+        if self.input.edit.is_none()
+            && let Some(mut out) = self.rich_paste(text, html)
+        {
+            self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
+            return out;
+        }
         if self.input.edit.is_some() {
             let mut out = self.paste_field(text, html);
             self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
@@ -378,7 +390,7 @@ impl Ui {
     /// A text field (`input`, `textarea`) or a native widget that edits
     /// text (role `textbox`, such as the code editor).
     pub fn is_editable(&self, node: NodeId) -> bool {
-        if self.is_input(node) {
+        if self.is_input(node) || self.is_contenteditable(node) {
             return true;
         }
         let role = self.ctx.get_set(node, crate::atoms::ROLE).cloned().or_else(|| self.ctx.type_default(node, crate::atoms::ROLE));

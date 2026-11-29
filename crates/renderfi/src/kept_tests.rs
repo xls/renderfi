@@ -228,17 +228,76 @@ pub(crate) fn check(ui: &mut Ui, what: &str) {
         }
         list
     };
-    let kept = no_cache(ui.display_list().flatten());
+    let own = no_cache(ui.display_list().flatten());
+    let kept = no_cache(moved_in(ui.display_list()));
     // (the flat list still shares what native widgets and canvases drew)
-    let flat = no_cache(ui.flat_display_list().flatten());
-    if kept != flat {
-        let at = kept.cmds.iter().zip(&flat.cmds).position(|(a, b)| a != b).unwrap_or(kept.len().min(flat.len()));
+    let flat = no_cache(moved_in(&ui.flat_display_list()));
+    if let Some(at) = first_difference(&kept, &flat) {
         panic!("{what}: the kept list differs at command {at} of {} (flat: {})\n kept: {:?}\n flat: {:?}", kept.len(), flat.len(), kept.cmds.get(at), flat.cmds.get(at));
     }
     // and the flat build left the frame's own list alone
-    assert!(no_cache(ui.display_list().flatten()) == flat, "{what}: the list changed without a change");
+    assert!(no_cache(ui.display_list().flatten()) == own, "{what}: the list changed without a change");
     ink_check(ui, what);
     gpu_check(ui, what);
+}
+
+/// The list with no `Cmd::List` in it, as `DisplayList::flatten` makes
+/// it, but a nested list is always moved into its place, also inside a
+/// transform (where `flatten` puts it in a transform of its own). So the
+/// drawing of a native widget that only moved (its old drawing at an
+/// offset) is the same as the one drawn again at its new place. A kept
+/// piece can hold the old one: nothing in the piece changed, but the
+/// widget was drawn again for a place it had for a moment (it scrolled
+/// away and back).
+fn moved_in(list: &DisplayList) -> DisplayList {
+    fn add(list: &DisplayList, out: &mut DisplayList, mut off: (f32, f32), outer: &mut Vec<(f32, f32)>) {
+        for c in &list.cmds {
+            match c {
+                rf_render::Cmd::List { list, offset } => add(list, out, (off.0 + offset.0, off.1 + offset.1), outer),
+                rf_render::Cmd::PushTransform { .. } | rf_render::Cmd::PushTransform3d { .. } => {
+                    let mut c = c.clone();
+                    c.move_by(off.0, off.1);
+                    out.cmds.push(c);
+                    // (what is inside is in the transform's coordinates)
+                    outer.push(off);
+                    off = (0.0, 0.0);
+                }
+                rf_render::Cmd::PopTransform => {
+                    off = outer.pop().unwrap_or_default();
+                    out.cmds.push(rf_render::Cmd::PopTransform);
+                }
+                c => {
+                    let mut c = c.clone();
+                    c.move_by(off.0, off.1);
+                    out.cmds.push(c);
+                }
+            }
+        }
+    }
+    let mut out = DisplayList::new();
+    add(list, &mut out, (0.0, 0.0), &mut Vec::new());
+    out
+}
+
+/// The first command where `a` and `b` differ, if any. Numbers may differ
+/// by a thousandth (a list moved into its place adds its offset). A layer,
+/// and what is in it, may have numbers that differ by up to a pixel: the
+/// kept picture of a layer that moved holds its commands from the old
+/// place plus the move, and the one of a layer that moves (an animation)
+/// was recorded at another place inside the pixel (a box snapped to the
+/// pixel grid there can be a pixel off). The full list records a layer
+/// again when a change elsewhere made all kept layer pictures old; a kept
+/// piece with the layer in it holds then.
+fn first_difference(a: &DisplayList, b: &DisplayList) -> Option<usize> {
+    let mut depth = 0;
+    let at = a.cmds.iter().zip(&b.cmds).position(|(x, y)| {
+        let layer = matches!(x, rf_render::Cmd::PushLayer(_));
+        let most = if depth > 0 || layer { 1.001 } else { 1e-3 };
+        let same = x == y || crate::incremental_tests::nearly_within(&format!("{x:?}"), &format!("{y:?}"), most);
+        depth += layer as i32 - matches!(x, rf_render::Cmd::PopLayer) as i32;
+        !same
+    });
+    at.or((a.len() != b.len()).then_some(a.len().min(b.len())))
 }
 
 thread_local! {
@@ -381,4 +440,225 @@ fn a_new_list_records_what_changed() {
     assert_eq!(later.len(), 100);
     assert_eq!(later.iter().filter(|l| is_old(l)).count(), 99);
     check(&mut ui, "after a change of the root");
+}
+
+/// Pixels replaced from outside reach a picture inside a layer whose
+/// recording is kept. After a list made with a tree that changed since the
+/// update (nothing is kept then), the layer's recording is used again, so
+/// the picture is not visited: it must still be known as one that shows
+/// pixels from outside. (Found by the random test, seed 101.)
+#[test]
+fn new_pixels_reach_a_picture_in_a_kept_layer() {
+    let mut ui = ui();
+    ui.frame.keep_from(2);
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.set_root(root).unwrap();
+    // a layer (it has an opacity) with a picture and some boxes in it
+    // (in a box that does not change, so that box gets a kept piece)
+    let around = ui.add(Some(root), "box", "flex-direction: column; background-color: #303030").unwrap();
+    let layer = ui.add(Some(around), "box", "opacity: 0.8; flex-direction: column").unwrap();
+    ui.set_image("one", 2, 2, vec![0xFF10_2030; 4]);
+    let image = ui.context_mut().create("image").unwrap();
+    ui.set(image, "src", "one").unwrap();
+    ui.append_child(layer, image).unwrap();
+    for _ in 0..3 {
+        ui.add(Some(layer), "box", "height: 8; background-color: #405060").unwrap();
+    }
+    let other = ui.add(Some(root), "box", "height: 10; background-color: #202020").unwrap();
+    for color in ["#101010", "#181818", "#202020"] {
+        ui.set_style(other, &format!("height: 10; background-color: {color}")).unwrap();
+        ui.update(480.0, 600.0);
+        check(&mut ui, "lists that keep the layer");
+    }
+    // a list while the tree has a change that waits for the update
+    let new = ui.add(Some(root), "box", "height: 5").unwrap();
+    check(&mut ui, "a list before the update");
+    for color in ["#101010", "#181818", "#202020"] {
+        ui.set_style(new, &format!("height: 5; background-color: {color}")).unwrap();
+        ui.update(480.0, 600.0);
+        check(&mut ui, "lists after the update");
+    }
+    // new pixels of the same size: no update is needed, the list shows them
+    ui.set_image("one", 2, 2, vec![0xFFA0_B0C0; 4]);
+    check(&mut ui, "new pixels");
+    ui.update(480.0, 600.0);
+    check(&mut ui, "new pixels, after an update");
+}
+
+/// A native widget that draws itself grey while it is disabled.
+struct Greys;
+
+impl NativeWidget for Greys {
+    fn measure(&mut self, _cx: &mut WidgetCx, _available: Size) -> Option<Size> {
+        Some(Size::new(30.0, 12.0))
+    }
+    fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+        let s = cx.size();
+        let color = if cx.is_disabled() { 0xFF80_8080 } else { 0xFF00_80FF };
+        p.rect(native::Rect::new(0.0, 0.0, s.width, s.height), color);
+    }
+}
+
+/// A native widget below a node that becomes inert is disabled, and draws
+/// itself so: its kept piece does not hold. Nothing else in its style
+/// changes. (Found by the random test, seed 8.)
+#[test]
+fn a_widget_below_a_node_that_becomes_inert_is_drawn_again() {
+    let mut ui = ui();
+    ui.register_native("greys", "box", Vec::new(), &[], |_| Box::new(Greys)).unwrap();
+    ui.frame.keep_from(2);
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.set_root(root).unwrap();
+    let around = ui.add(Some(root), "box", "flex-direction: column; background-color: #303030").unwrap();
+    let w = ui.context_mut().create("greys").unwrap();
+    ui.append_child(around, w).unwrap();
+    let other = ui.add(Some(root), "box", "height: 10").unwrap();
+    for color in ["#101010", "#181818", "#202020"] {
+        ui.set_style(other, &format!("height: 10; background-color: {color}")).unwrap();
+        ui.update(480.0, 600.0);
+        check(&mut ui, "before");
+    }
+    let grey = |ui: &mut Ui| ui.display_list().flatten().cmds.iter().any(|c| matches!(c, rf_render::Cmd::Rect { fill: rf_render::Fill::Solid(0xFF80_8080), .. }));
+    assert!(!grey(&mut ui));
+    ui.set(root, "inert", true).unwrap();
+    ui.update(480.0, 600.0);
+    check(&mut ui, "inert");
+    assert!(grey(&mut ui), "the widget draws itself disabled");
+    ui.set(root, "inert", false).unwrap();
+    ui.update(480.0, 600.0);
+    check(&mut ui, "not inert");
+    assert!(!grey(&mut ui));
+}
+
+/// The check of kept lists sees a drawing at an offset as the same
+/// picture as the drawing made again at its place, also inside a
+/// transform. A kept piece can hold the old drawing of a native widget at
+/// an offset while the widget has drawn itself again at its place (it
+/// scrolled away for a moment and back; found by the random test, seed
+/// 52). A real difference is still found.
+#[test]
+fn the_check_sees_a_moved_drawing_as_the_same_picture() {
+    let rect = |y: f32, color: u32| rf_render::Cmd::Rect { rect: rf_render::Rect::new(4.0, y, 10.0, 5.0), radius: 0.0, fill: rf_render::Fill::Solid(color) };
+    let turned = |inner: Vec<rf_render::Cmd>| {
+        let mut cmds = vec![rf_render::Cmd::PushTransform { transform: [0.8, 0.0, 0.0, 0.8, 3.0, 2.0], animating: false }];
+        cmds.extend(inner);
+        cmds.push(rf_render::Cmd::PopTransform);
+        DisplayList { cmds }
+    };
+    let old = std::sync::Arc::new(DisplayList { cmds: vec![rect(16.0, 0xFF20_3040)] });
+    let kept = turned(vec![rf_render::Cmd::List { list: old, offset: (0.0, -10.0) }]);
+    let new = turned(vec![rect(6.0, 0xFF20_3040)]);
+    assert!(kept.flatten() != new.flatten(), "flatten puts the offset in a transform of its own");
+    assert_eq!(first_difference(&moved_in(&kept), &moved_in(&new)), None);
+    let other = turned(vec![rect(7.0, 0xFF20_3040)]);
+    assert_eq!(first_difference(&moved_in(&kept), &moved_in(&other)), Some(1));
+
+    // In a layer a kept picture may be up to a pixel off (seeds 44 and
+    // 17: the layer moved, or moves, since it was recorded). Outside one
+    // it may not.
+    let layer = |y: f32| {
+        let mut list = DisplayList::new();
+        list.push_layer(rf_render::Layer::new(rf_render::Rect::new(0.0, y, 20.0, 20.0)));
+        list.cmds.push(rect(y, 0xFF20_3040));
+        list.pop_layer();
+        list.cmds.push(rect(y, 0xFF20_3040));
+        list
+    };
+    assert_eq!(first_difference(&layer(6.0), &layer(6.0)), None);
+    let (a, mut b) = (layer(6.0), layer(6.6));
+    b.cmds[3] = rect(6.0, 0xFF20_3040);
+    assert_eq!(first_difference(&a, &b), None);
+    assert_eq!(first_difference(&a, &layer(6.6)), Some(3));
+    assert_eq!(first_difference(&a, &layer(8.0)), Some(0));
+}
+
+/// A node with a z-index moves out of the box whose layer draws it, into
+/// another box, and a list is made before the update: the layers are still
+/// the ones of the update before. The list draws each lifted node once,
+/// and its size stays bounded. (Found by the random test, seed 30: the
+/// list grew until the memory ran out.)
+#[test]
+fn a_list_made_after_a_lifted_node_moved_stays_bounded() {
+    let mut ui = ui();
+    let node = |ui: &mut Ui, parent: Option<NodeId>, kind: &str, class: &str, style: &str, text: Option<&str>| {
+        let n = ui.context_mut().create(kind).unwrap();
+        ui.set(n, "class", class).unwrap();
+        if !style.is_empty() {
+            ui.set_style(n, style).unwrap();
+        }
+        if let Some(t) = text {
+            ui.set(n, "text", t).unwrap();
+        }
+        if let Some(p) = parent {
+            ui.append_child(p, n).unwrap();
+        }
+        n
+    };
+    let root = node(&mut ui, None, "box", "sliding moved dim regc tall row", "flex-direction: column; visibility: hidden", None);
+    ui.set_root(root).unwrap();
+    let t1 = node(&mut ui, Some(root), "text", "big under abs grid", "align-items: center; flex-basis: 40px; flex-grow: 0; flex-shrink: 0; overflow-wrap: normal; text-indent: 15px", Some("ok done"));
+    node(&mut ui, Some(t1), "i", "over sliding hide turning dim", "min-height: auto", Some("ete cafe"));
+    node(&mut ui, Some(t1), "textarea", "reg soft pulsing dim", "", Some(""));
+    let t2 = node(&mut ui, Some(root), "text", "reg brk span", "vertical-align: super", Some(""));
+    let b = node(&mut ui, Some(t2), "b", "over", "", Some("two words"));
+    let fixed = node(&mut ui, Some(b), "box", "short turning fixed span soft", "", None);
+    node(&mut ui, Some(fixed), "box", "cqs", "", None);
+    let tagged = node(&mut ui, Some(fixed), "tagged", "stick dim sliding", "column-width: 50px; min-height: auto; width: 30px", None);
+    let image = node(&mut ui, Some(tagged), "image", "pulsing small moved", "", None);
+    ui.set(image, "src", "one").unwrap();
+    let pile = node(&mut ui, Some(tagged), "pile", "grow short tall", "", None);
+    node(&mut ui, Some(pile), "blinker", "", "", None);
+    let lifted = node(&mut ui, Some(tagged), "box", "grow", "z-index: 2", None);
+    let image = node(&mut ui, Some(lifted), "image", "", "", None);
+    ui.set(image, "src", "two").unwrap();
+    let generated = node(&mut ui, Some(b), "box", "gen sliding rev", "", None);
+    let other = node(&mut ui, Some(generated), "box", "grow sliding big", "display: block", None);
+    let canvas = node(&mut ui, Some(other), "canvas", "", "", None);
+    ui.set(canvas, "src", "two").unwrap();
+    let t3 = node(&mut ui, Some(other), "text", "hide", "", Some("render"));
+    node(&mut ui, Some(t3), "span", "units", "", Some("render"));
+    for t in [0.1, 0.2] {
+        ui.set_time(t);
+        ui.update(480.0, 600.0);
+        ui.display_list();
+    }
+    ui.insert_child(other, 3, lifted).unwrap();
+    let len = ui.display_list().flatten().len();
+    assert!(len < 400, "a list of {len} commands for 20 nodes");
+    check(&mut ui, "after the move");
+}
+
+/// Nodes drawn out of tree order (z-index) move in the tree, and a list is
+/// made before the update: the layers are still the ones of the update
+/// before, and a node can be below a node of its own layer. The list draws
+/// each lifted node once: its size stays bounded. (Found by the random
+/// test, seed 30: the list grew until the memory ran out.)
+#[test]
+fn a_list_made_after_moves_of_lifted_nodes_stays_bounded() {
+    let mut r = Rng::new(30);
+    let mut ui = ui();
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.set_root(root).unwrap();
+    let mut nodes = vec![root];
+    for i in 0..8 {
+        let parent = *r.pick(&nodes);
+        let n = ui.add(Some(parent), "box", &format!("position: relative; z-index: {}; padding: 2; min-height: 6; background-color: #20{:02x}40", i % 3 - 1, i * 20)).unwrap();
+        nodes.push(n);
+    }
+    for _ in 0..300 {
+        ui.update(480.0, 600.0);
+        for _ in 0..1 + r.below(3) {
+            let (n, to) = (*r.pick(&nodes[1..]), *r.pick(&nodes));
+            if n != to && !ui.context().tree().is_ancestor(n, to) {
+                let at = r.below(3);
+                let _ = ui.insert_child(to, at, n);
+            }
+        }
+        let len = ui.display_list().flatten().len();
+        assert!(len < 400, "a list of {len} commands for 9 boxes");
+        // (the hit test walks the same layers)
+        for (x, y) in [(5.0, 5.0), (12.0, 20.0), (3.0, 40.0)] {
+            ui.hit_test(x, y);
+        }
+    }
 }

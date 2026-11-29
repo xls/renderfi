@@ -230,3 +230,27 @@ fn a_node_that_comes_back_at_once_glides_from_where_it_stayed() {
     at(&mut ui, 1.02);
     near(drawn_x(&mut ui, GREEN), 0.0);
 }
+
+/// A node that the layout moves to where its glide draws it now glides on
+/// from there: from no distance, for the rest of the time. When that glide
+/// ends, the node is drawn at the same place, but what is known of where
+/// it draws (its ink bounds) must be made again. (Found by the random test
+/// of kept pieces, seed 22.)
+#[test]
+fn a_glide_that_ends_where_it_is_drawn_lets_its_bounds_go() {
+    let (mut ui, [a, ..]) = row("glide");
+    at(&mut ui, 0.0);
+    ui.toggle_class(a, "gone").unwrap();
+    at(&mut ui, 1.0);
+    at(&mut ui, 1.05);
+    near(drawn_x(&mut ui, GREEN), 20.0);
+    // the red item comes back half as wide: the green item's place is where it is drawn
+    ui.set_style(a, "background-color: #ff0000; width: 20").unwrap();
+    ui.toggle_class(a, "gone").unwrap();
+    at(&mut ui, 1.05);
+    near(drawn_x(&mut ui, GREEN), 20.0);
+    at(&mut ui, 1.1);
+    at(&mut ui, 1.3);
+    assert!(!ui.is_animating());
+    near(drawn_x(&mut ui, GREEN), 20.0);
+}

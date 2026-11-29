@@ -98,6 +98,30 @@ export async function instantiate(wasm, host) {
   };
 
   let routerListening = false;
+  let localeListening = false;
+  /** Write a text into the program's buffer at `ptr` (at most `cap` bytes); gives its length. */
+  const putText = (ptr, cap, s) => {
+    const bytes = encoder.encode(s ?? "").subarray(0, cap);
+    memory().set(bytes, ptr);
+    return bytes.length;
+  };
+  /** The offset of a zone in minutes east of UTC at a time; NaN for a zone the browser does not know. */
+  const tzFormats = new Map();
+  const tzOffset = (zone, ms) => {
+    try {
+      let f = tzFormats.get(zone);
+      if (!f) {
+        f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+        tzFormats.set(zone, f);
+      }
+      const p = {};
+      for (const { type, value } of f.formatToParts(ms)) p[type] = Number(value);
+      const local = Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second);
+      return Math.round((local - Math.floor(ms / 1000) * 1000) / 60000);
+    } catch {
+      return NaN;
+    }
+  };
   const env = {
     // the clock (crates/rf-util/src/time.rs)
     rf_now: () => host.now(),
@@ -164,6 +188,23 @@ export async function instantiate(wasm, host) {
       }
       const [p, n] = giveText(loc ? loc.pathname + loc.search + loc.hash : "/");
       exports.rf_router_location_text(h?.state?.rf ?? 0, p, n);
+    },
+
+    // time zones (crates/rf-intl/src/tz.rs): the browser's own, through Intl
+    rf_tz_offset: (ptr, len, ms) => tzOffset(text(ptr, len), ms),
+    rf_tz_local: (ptr, cap) => putText(ptr, cap, Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC"),
+    // the user's languages (crates/rf-platform/src/locale.rs); a change
+    // of them counts up the locale serial
+    rf_locale_list: (ptr, cap) => {
+      if (!localeListening) {
+        localeListening = true;
+        (host.window ?? globalThis).addEventListener?.("languagechange", () => {
+          exports.rf_locale_changed?.();
+          exports.rf_web_wake_up?.();
+        });
+      }
+      const nav = host.navigator ?? globalThis.navigator;
+      return putText(ptr, cap, (nav?.languages ?? [nav?.language ?? "en"]).join(","));
     },
 
     // rf-net (crates/rf-net/src/web.rs): fetch, WebSocket, localStorage
@@ -235,11 +276,24 @@ export async function instantiate(wasm, host) {
         ],
       });
     },
+    // a pass of the 3D pipeline: color (multisampled, averaged into
+    // `resolve`; or the target itself) and depth, both cleared
+    rf_gpu_begin_3d: (color, resolve, depth, r, g, b, a) => {
+      commands ??= gpu().device.createCommandEncoder();
+      const attachment = { view: objects[color], clearValue: [r, g, b, a], loadOp: "clear", storeOp: resolve ? "discard" : "store" };
+      if (resolve) attachment.resolveTarget = objects[resolve];
+      pass = commands.beginRenderPass({
+        colorAttachments: [attachment],
+        depthStencilAttachment: { view: objects[depth], depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
+      });
+    },
     rf_gpu_set_pipeline: (pipeline) => pass.setPipeline(objects[pipeline]),
     // (u32::MAX, which arrives as -1: the group has no dynamic offset)
     rf_gpu_set_bind_group: (index, group, offset) => pass.setBindGroup(index, objects[group], offset === -1 ? [] : [offset]),
     rf_gpu_set_vertex_buffer: (slot, buffer) => pass.setVertexBuffer(slot, objects[buffer]),
     rf_gpu_draw: (vertices, instances, firstInstance) => pass.draw(vertices, instances, 0, firstInstance),
+    rf_gpu_set_index_buffer: (buffer, offset) => pass.setIndexBuffer(objects[buffer], "uint32", offset),
+    rf_gpu_draw_indexed: (count) => pass.drawIndexed(count),
     rf_gpu_end: () => {
       pass.end();
       pass = null;

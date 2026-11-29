@@ -107,6 +107,7 @@ All of these run without a window. Run them in release mode, before and after a 
 | `interact_bench` | one frame of a common interaction (hover, click, type, scroll), by tree size; memory per node | `cargo run --release -p renderfi --example interact_bench` |
 | `load_bench` | from markup to the first painted frame | `cargo run --release -p renderfi --example load_bench` |
 | `style_bench` | styling and layout of the modeler's markup | `cargo run --release -p renderfi --example style_bench` |
+| `virtual_bench` | a list of 100,000 rows: `repeat` with `item-size`, with `virtual`, and real rows with `content-visibility: auto`; first frame, scroll step, jump, splice, nodes, heap | `cargo run --release -p renderfi --example virtual_bench` |
 | `tree_bench` | the tree-view with 100,000 items | `cargo run --release -p rf-widgets --example tree_bench` |
 | `pointer_bench` | frames and loop time of the showcase while a pretend 1000 Hz mouse moves, on the headless platform | `cargo run --release -p showcase --example pointer_bench` |
 

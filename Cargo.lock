@@ -131,6 +131,7 @@ dependencies = [
  "rf-core",
  "rf-http",
  "rf-image",
+ "rf-intl",
  "rf-layout",
  "rf-lsp",
  "rf-markdown",
@@ -228,6 +229,7 @@ dependencies = [
  "rf-complete",
  "rf-contract",
  "rf-image",
+ "rf-intl",
  "rf-lsp",
  "rf-net",
  "rf-nodegraph",
@@ -372,6 +374,20 @@ dependencies = [
  "rf-trace",
  "rf-util",
  "rf-widgets",
+]
+
+[[package]]
+name = "rf-intl"
+version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
+
+[[package]]
+name = "rf-intl-gen"
+version = "0.1.0"
+dependencies = [
+ "rf-util",
 ]
 
 [[package]]
@@ -736,6 +752,17 @@ dependencies = [
  "rf-term",
  "rf-trace",
  "rf-util",
+]
+
+[[package]]
+name = "web-3d"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+ "rf-render",
+ "rf-vulkan",
 ]
 
 [[package]]

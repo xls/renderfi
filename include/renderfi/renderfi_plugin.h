@@ -163,6 +163,8 @@ typedef struct RfPluginApi {
     PFN_rfSetPropertySchema rfSetPropertySchema;
     PFN_rfInput rfInput;
     PFN_rfScrollTo rfScrollTo;
+    PFN_rfScrollToIndex rfScrollToIndex;
+    PFN_rfGetVirtualRange rfGetVirtualRange;
     PFN_rfScrollIntoView rfScrollIntoView;
     PFN_rfFinishTransitions rfFinishTransitions;
     PFN_rfSetMotion rfSetMotion;
@@ -346,6 +348,12 @@ typedef struct RfPluginApi {
     PFN_rfCancel rfCancel;
     PFN_rfGetCancelReason rfGetCancelReason;
     PFN_rfDestroyCancelGroup rfDestroyCancelGroup;
+    PFN_rfCreateObserver rfCreateObserver;
+    PFN_rfObserve rfObserve;
+    PFN_rfUnobserve rfUnobserve;
+    PFN_rfDisconnectObserver rfDisconnectObserver;
+    PFN_rfDestroyObserver rfDestroyObserver;
+    PFN_rfNextObserverEntry rfNextObserverEntry;
     PFN_rfFetch rfFetch;
     PFN_rfFetchGetState rfFetchGetState;
     PFN_rfFetchGetHeader rfFetchGetHeader;
@@ -370,6 +378,8 @@ typedef struct RfPluginApi {
     PFN_rfStorageGetCount rfStorageGetCount;
     PFN_rfNavigate rfNavigate;
     PFN_rfGetRoute rfGetRoute;
+    PFN_rfSetLocale rfSetLocale;
+    PFN_rfFormat rfFormat;
     PFN_rfCreateStore rfCreateStore;
     PFN_rfDestroyStore rfDestroyStore;
     PFN_rfDefineStoreCollection rfDefineStoreCollection;
@@ -382,6 +392,11 @@ typedef struct RfPluginApi {
     PFN_rfGetStoreValue rfGetStoreValue;
     PFN_rfEnumerateStoreChanges rfEnumerateStoreChanges;
     PFN_rfBindStoreQuery rfBindStoreQuery;
+    PFN_rfTextEdit rfTextEdit;
+    PFN_rfGetTextFormat rfGetTextFormat;
+    PFN_rfGetTextSelection rfGetTextSelection;
+    PFN_rfSetTextSelection rfSetTextSelection;
+    PFN_rfSetBeforeInputCallback rfSetBeforeInputCallback;
 } RfPluginApi;
 
 /* The table of this plugin (RF_PLUGIN_INSTALL defines it). */
@@ -517,6 +532,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfSetPropertySchema = (PFN_rfSetPropertySchema)pContext->getProcAddress("rfSetPropertySchema", 19);
     rf_plugin_api.rfInput = (PFN_rfInput)pContext->getProcAddress("rfInput", 7);
     rf_plugin_api.rfScrollTo = (PFN_rfScrollTo)pContext->getProcAddress("rfScrollTo", 10);
+    rf_plugin_api.rfScrollToIndex = (PFN_rfScrollToIndex)pContext->getProcAddress("rfScrollToIndex", 15);
+    rf_plugin_api.rfGetVirtualRange = (PFN_rfGetVirtualRange)pContext->getProcAddress("rfGetVirtualRange", 17);
     rf_plugin_api.rfScrollIntoView = (PFN_rfScrollIntoView)pContext->getProcAddress("rfScrollIntoView", 16);
     rf_plugin_api.rfFinishTransitions = (PFN_rfFinishTransitions)pContext->getProcAddress("rfFinishTransitions", 19);
     rf_plugin_api.rfSetMotion = (PFN_rfSetMotion)pContext->getProcAddress("rfSetMotion", 11);
@@ -700,6 +717,12 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfCancel = (PFN_rfCancel)pContext->getProcAddress("rfCancel", 8);
     rf_plugin_api.rfGetCancelReason = (PFN_rfGetCancelReason)pContext->getProcAddress("rfGetCancelReason", 17);
     rf_plugin_api.rfDestroyCancelGroup = (PFN_rfDestroyCancelGroup)pContext->getProcAddress("rfDestroyCancelGroup", 20);
+    rf_plugin_api.rfCreateObserver = (PFN_rfCreateObserver)pContext->getProcAddress("rfCreateObserver", 16);
+    rf_plugin_api.rfObserve = (PFN_rfObserve)pContext->getProcAddress("rfObserve", 9);
+    rf_plugin_api.rfUnobserve = (PFN_rfUnobserve)pContext->getProcAddress("rfUnobserve", 11);
+    rf_plugin_api.rfDisconnectObserver = (PFN_rfDisconnectObserver)pContext->getProcAddress("rfDisconnectObserver", 20);
+    rf_plugin_api.rfDestroyObserver = (PFN_rfDestroyObserver)pContext->getProcAddress("rfDestroyObserver", 17);
+    rf_plugin_api.rfNextObserverEntry = (PFN_rfNextObserverEntry)pContext->getProcAddress("rfNextObserverEntry", 19);
     rf_plugin_api.rfFetch = (PFN_rfFetch)pContext->getProcAddress("rfFetch", 7);
     rf_plugin_api.rfFetchGetState = (PFN_rfFetchGetState)pContext->getProcAddress("rfFetchGetState", 15);
     rf_plugin_api.rfFetchGetHeader = (PFN_rfFetchGetHeader)pContext->getProcAddress("rfFetchGetHeader", 16);
@@ -724,6 +747,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfStorageGetCount = (PFN_rfStorageGetCount)pContext->getProcAddress("rfStorageGetCount", 17);
     rf_plugin_api.rfNavigate = (PFN_rfNavigate)pContext->getProcAddress("rfNavigate", 10);
     rf_plugin_api.rfGetRoute = (PFN_rfGetRoute)pContext->getProcAddress("rfGetRoute", 10);
+    rf_plugin_api.rfSetLocale = (PFN_rfSetLocale)pContext->getProcAddress("rfSetLocale", 11);
+    rf_plugin_api.rfFormat = (PFN_rfFormat)pContext->getProcAddress("rfFormat", 8);
     rf_plugin_api.rfCreateStore = (PFN_rfCreateStore)pContext->getProcAddress("rfCreateStore", 13);
     rf_plugin_api.rfDestroyStore = (PFN_rfDestroyStore)pContext->getProcAddress("rfDestroyStore", 14);
     rf_plugin_api.rfDefineStoreCollection = (PFN_rfDefineStoreCollection)pContext->getProcAddress("rfDefineStoreCollection", 23);
@@ -736,6 +761,11 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfGetStoreValue = (PFN_rfGetStoreValue)pContext->getProcAddress("rfGetStoreValue", 15);
     rf_plugin_api.rfEnumerateStoreChanges = (PFN_rfEnumerateStoreChanges)pContext->getProcAddress("rfEnumerateStoreChanges", 23);
     rf_plugin_api.rfBindStoreQuery = (PFN_rfBindStoreQuery)pContext->getProcAddress("rfBindStoreQuery", 16);
+    rf_plugin_api.rfTextEdit = (PFN_rfTextEdit)pContext->getProcAddress("rfTextEdit", 10);
+    rf_plugin_api.rfGetTextFormat = (PFN_rfGetTextFormat)pContext->getProcAddress("rfGetTextFormat", 15);
+    rf_plugin_api.rfGetTextSelection = (PFN_rfGetTextSelection)pContext->getProcAddress("rfGetTextSelection", 18);
+    rf_plugin_api.rfSetTextSelection = (PFN_rfSetTextSelection)pContext->getProcAddress("rfSetTextSelection", 18);
+    rf_plugin_api.rfSetBeforeInputCallback = (PFN_rfSetBeforeInputCallback)pContext->getProcAddress("rfSetBeforeInputCallback", 24);
     return RF_SUCCESS;
 }
 
@@ -863,6 +893,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfSetPropertySchema rf_plugin_api.rfSetPropertySchema
 #define rfInput rf_plugin_api.rfInput
 #define rfScrollTo rf_plugin_api.rfScrollTo
+#define rfScrollToIndex rf_plugin_api.rfScrollToIndex
+#define rfGetVirtualRange rf_plugin_api.rfGetVirtualRange
 #define rfScrollIntoView rf_plugin_api.rfScrollIntoView
 #define rfFinishTransitions rf_plugin_api.rfFinishTransitions
 #define rfSetMotion rf_plugin_api.rfSetMotion
@@ -1046,6 +1078,12 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfCancel rf_plugin_api.rfCancel
 #define rfGetCancelReason rf_plugin_api.rfGetCancelReason
 #define rfDestroyCancelGroup rf_plugin_api.rfDestroyCancelGroup
+#define rfCreateObserver rf_plugin_api.rfCreateObserver
+#define rfObserve rf_plugin_api.rfObserve
+#define rfUnobserve rf_plugin_api.rfUnobserve
+#define rfDisconnectObserver rf_plugin_api.rfDisconnectObserver
+#define rfDestroyObserver rf_plugin_api.rfDestroyObserver
+#define rfNextObserverEntry rf_plugin_api.rfNextObserverEntry
 #define rfFetch rf_plugin_api.rfFetch
 #define rfFetchGetState rf_plugin_api.rfFetchGetState
 #define rfFetchGetHeader rf_plugin_api.rfFetchGetHeader
@@ -1070,6 +1108,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfStorageGetCount rf_plugin_api.rfStorageGetCount
 #define rfNavigate rf_plugin_api.rfNavigate
 #define rfGetRoute rf_plugin_api.rfGetRoute
+#define rfSetLocale rf_plugin_api.rfSetLocale
+#define rfFormat rf_plugin_api.rfFormat
 #define rfCreateStore rf_plugin_api.rfCreateStore
 #define rfDestroyStore rf_plugin_api.rfDestroyStore
 #define rfDefineStoreCollection rf_plugin_api.rfDefineStoreCollection
@@ -1082,6 +1122,11 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfGetStoreValue rf_plugin_api.rfGetStoreValue
 #define rfEnumerateStoreChanges rf_plugin_api.rfEnumerateStoreChanges
 #define rfBindStoreQuery rf_plugin_api.rfBindStoreQuery
+#define rfTextEdit rf_plugin_api.rfTextEdit
+#define rfGetTextFormat rf_plugin_api.rfGetTextFormat
+#define rfGetTextSelection rf_plugin_api.rfGetTextSelection
+#define rfSetTextSelection rf_plugin_api.rfSetTextSelection
+#define rfSetBeforeInputCallback rf_plugin_api.rfSetBeforeInputCallback
 
 #define RF_PLUGIN_API_DEFINE_ RF_PLUGIN_C_BEGIN_ RfPluginApi rf_plugin_api; RF_PLUGIN_C_END_
 #define RF_PLUGIN_API_LOAD_(c) do { RfResult r_ = rf_plugin_load_api(c); if (r_ < 0) return r_; } while (0)

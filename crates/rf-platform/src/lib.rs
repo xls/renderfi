@@ -85,15 +85,18 @@ use std::fmt;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+mod app_mode;
 mod appearance;
 mod backend;
 mod data;
 mod keycode;
 mod keysym;
+mod locale;
 mod utf16;
 mod vkey;
 
 pub use rf_util::Material;
+pub use locale::{SystemLocales, from_posix_env, locales_serial, posix_to_bcp47, system_locales};
 pub use data::{DataItem, DragAction, DragIcon, MimeData, Selection, mime, same_mime};
 
 /// The web backend's own calls: the driver of an app's loop (a browser
@@ -702,6 +705,7 @@ impl Platform {
     /// Connect to the best available backend (see module docs).
     pub fn new() -> Result<Platform, Error> {
         let _start = rf_trace::startup::span("platform (connect to the window system)");
+        locale::watch();
         Ok(Platform::from_backend(backend::select()?))
     }
     /// A backend that creates invisible windows and only produces events you inject (tests).
@@ -760,6 +764,18 @@ impl Platform {
     pub fn inject(&mut self, event: Event) {
         self.imp().inject(event);
     }
+    /// Headless only: the user changed the languages or the regional
+    /// format of the system ([`system_locales`] gives them from now on;
+    /// `None`: the real ones again). Every window gets a `RedrawRequested`,
+    /// and [`locales_serial`] changes. Real backends ignore the call.
+    pub fn inject_locales(&mut self, locales: Option<SystemLocales>) {
+        if self.backend() == Backend::Headless {
+            locale::inject(locales);
+            let appearance = self.imp().appearance();
+            // (the same redraw as for a change of the look)
+            self.imp().inject_appearance(appearance);
+        }
+    }
     /// Headless only: the user changed the desktop settings. Real
     /// backends ignore the call.
     pub fn inject_appearance(&mut self, appearance: Appearance) {
@@ -793,6 +809,14 @@ impl Platform {
     /// (for trying a look).
     pub fn appearance(&self) -> Appearance {
         appearance::with_env(self.imp().appearance())
+    }
+    /// Tells the system which color scheme the app uses: `Some(true)`
+    /// dark, `Some(false)` light, `None` the system's. Windows draws its
+    /// common dialogs and menus in that scheme. At start they already
+    /// follow the system (or `RF_COLOR_SCHEME`), so call this only to
+    /// force a side. Other backends ignore it.
+    pub fn set_preferred_dark(&self, dark: Option<bool>) {
+        self.imp().set_preferred_dark(dark);
     }
     /// Gives `handler` what the OS asks of the app as a whole
     /// ([`AppEvent`]). It is called on the UI thread, from inside

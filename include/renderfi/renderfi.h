@@ -185,6 +185,16 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO = 80,
     RF_STRUCTURE_TYPE_NAVIGATE_INFO = 81,
     RF_STRUCTURE_TYPE_ROUTE_INFO = 82,
+    RF_STRUCTURE_TYPE_OBSERVER_INFO = 83,
+    RF_STRUCTURE_TYPE_OBSERVER_ENTRY = 84,
+    RF_STRUCTURE_TYPE_FORMAT_INFO = 85,
+    RF_STRUCTURE_TYPE_LOCALE_INFO = 86,
+    RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO = 87,
+    RF_STRUCTURE_TYPE_VIRTUAL_RANGE = 88,
+    RF_STRUCTURE_TYPE_TEXT_EDIT_INFO = 89,
+    RF_STRUCTURE_TYPE_TEXT_FORMAT = 90,
+    RF_STRUCTURE_TYPE_TEXT_SELECTION = 91,
+    RF_STRUCTURE_TYPE_BEFORE_INPUT = 92,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -305,6 +315,14 @@ typedef enum RfActionEvent {
     RF_ACTION_ROTATE_END = 35, /* on-rotate: the turn ended; payload the last angle */
     RF_ACTION_MOTION_END = 36, /* A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it) */
     RF_ACTION_NAVIGATE = 37, /* The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it) */
+    RF_ACTION_RESIZE = 38, /* on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it) */
+    RF_ACTION_INTERSECT = 39, /* on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it) */
+    RF_ACTION_END_REACHED = 40, /* on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it) */
+    RF_ACTION_START_REACHED = 41, /* on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it) */
+    RF_ACTION_RANGE = 42, /* on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it) */
+    RF_ACTION_BEFORE_INPUT = 43, /* on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can */
+    RF_ACTION_INPUT = 44, /* on-input: editable content changed; payload is the inputType */
+    RF_ACTION_SELECTION_CHANGE = 45, /* on-selectionchange: the selection or the caret of editable content moved */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -522,6 +540,28 @@ typedef struct RfScrollToInfo {
     RfBool32 setY;
     RfScrollBehavior behavior;
 } RfScrollToInfo;
+
+/* How rfScrollToIndex shows a row of a virtual repeat. */
+typedef struct RfScrollToIndexInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfScrollAlign align; /* Where the row goes in the view. NEAREST: move as little as possible. */
+    RfScrollBehavior behavior;
+    RfBool32 focus; /* 1: give the focus to the first node of the row that can take it, once the row is built. */
+} RfScrollToIndexInfo;
+
+/* What a virtual repeat shows after the last rfUpdate. */
+typedef struct RfVirtualRange {
+    RfStructureType sType;
+    const void* pNext;
+    uint32_t count; /* All rows of the list. */
+    uint32_t first; /* The first row in view. */
+    uint32_t last; /* One past the last row in view. */
+    uint32_t builtFirst; /* The first row that has nodes (the view and the overscan). */
+    uint32_t builtLast; /* One past the last row that has nodes. */
+    float offset; /* How far the view is scrolled into the list, in logical pixels along its axis. */
+    float totalSize; /* The length of all rows: measured rows with their size, the others with the estimate. */
+} RfVirtualRange;
 
 /* Something the user did that the app may act on (see the on-* properties). */
 typedef struct RfAction {
@@ -1220,6 +1260,8 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_NET_BIT = 0x04000000, /* The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions. */
     RF_FEATURE_NODE_GRAPH_BIT = 0x10000000, /* The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions. */
     RF_FEATURE_ROUTER_BIT = 0x20000000, /* The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types. */
+    RF_FEATURE_INTL_BIT = 0x40000000, /* Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates. */
+    RF_FEATURE_CONTENTEDITABLE_BIT = 0x80000000, /* Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions. */
     RF_FEATURE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
 } RfFeatureFlagBits;
 typedef uint32_t RfFeatureFlags;
@@ -2312,6 +2354,58 @@ typedef struct RfCancelGroupInfo {
     uint32_t timeoutMs; /* The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never. */
 } RfCancelGroupInfo;
 
+/* A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. [own: caller, destroy: rfDestroyObserver] */
+typedef uint64_t RfObserver;
+
+/* What an observer watches. */
+typedef enum RfObserverKind {
+    RF_OBSERVER_KIND_RESIZE = 0, /* The size of a box of the node (ResizeObserver). */
+    RF_OBSERVER_KIND_INTERSECTION = 1, /* How much of the node is in the view of a root (IntersectionObserver). */
+    RF_OBSERVER_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfObserverKind;
+
+/* Which box of a node a resize observer measures. */
+typedef enum RfResizeBox {
+    RF_RESIZE_BOX_CONTENT_BOX = 0, /* Inside the padding (the default, as on the web). */
+    RF_RESIZE_BOX_BORDER_BOX = 1, /* With the padding and the border. */
+    RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX = 2, /* The content box in device pixels (times the pixel scale, rounded), for a canvas or a render target that must match the screen. */
+    RF_RESIZE_BOX_MAX_ENUM = 0x7FFFFFFF
+} RfResizeBox;
+
+/* How an observer watches. Zero it, set sType and kind; zero means the default for the rest. */
+typedef struct RfObserverInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfObserverKind kind;
+    RfResizeBox resizeBox; /* RESIZE: the box whose size counts. An entry has all three sizes. */
+    RfNode root; /* INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window. */
+    const char* rootMargin; /* INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px. [nullable] */
+    size_t rootMarginLength;
+    const float* pThresholds; /* INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0. */
+    uint32_t thresholdCount;
+    const char* scrollMargin; /* INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px. [nullable] */
+    size_t scrollMarginLength;
+    RfNode owner; /* The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none. */
+} RfObserverInfo;
+
+/* What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it). */
+typedef struct RfObserverEntry {
+    RfStructureType sType;
+    const void* pNext;
+    RfObserver observer;
+    RfNode node; /* The observed node. */
+    RfObserverKind kind;
+    double time; /* The UI clock (seconds) of the frame. */
+    RfSize contentBox; /* The size of the content box (0 for a node that is not laid out or is inside display: none). */
+    RfSize borderBox; /* The size of the border box. */
+    RfSize devicePixelContentBox; /* The content box in device pixels. */
+    RfRect boundingRect; /* INTERSECTION: the border box of the node on screen (boundingClientRect). */
+    RfRect intersectionRect; /* INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show). */
+    RfRect rootBounds; /* INTERSECTION: the view of the root, grown by rootMargin. */
+    float intersectionRatio; /* INTERSECTION: the part of the node that shows, 0 to 1 (by area). */
+    RfBool32 isIntersecting; /* INTERSECTION: some of the node is in view (also a box of no area that touches the view). */
+} RfObserverEntry;
+
 /* An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease] */
 typedef uint64_t RfFetch;
 
@@ -2557,6 +2651,50 @@ typedef struct RfRouteInfo {
     uint32_t historyLength;
 } RfRouteInfo;
 
+/* What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting. */
+typedef struct RfLocaleInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* language; /* The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep. [nullable] */
+    size_t languageLength;
+    const char* format; /* The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep. [nullable] */
+    size_t formatLength;
+} RfLocaleInfo;
+
+/* What rfFormat makes. */
+typedef enum RfFormatKind {
+    RF_FORMAT_NUMBER = 0, /* value as Intl.NumberFormat writes it. */
+    RF_FORMAT_DATE = 1, /* value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it. */
+    RF_FORMAT_DATE_RANGE = 2, /* value to value2 as one range (formatRange of Intl.DateTimeFormat). */
+    RF_FORMAT_RELATIVE_TIME = 3, /* value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'. */
+    RF_FORMAT_PLURAL = 4, /* The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'. */
+    RF_FORMAT_LIST = 5, /* The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'. */
+    RF_FORMAT_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfFormatKind;
+
+/* One text of an RF_FORMAT_LIST. */
+typedef struct RfFormatItem {
+    const char* text;
+    size_t textLength;
+} RfFormatItem;
+
+/* What rfFormat formats. Zero it, set sType and kind, then what the kind needs. */
+typedef struct RfFormatInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfFormatKind kind;
+    const char* locale; /* A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale). [nullable] */
+    size_t localeLength;
+    double value; /* The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time. */
+    double value2; /* RF_FORMAT_DATE_RANGE: the end of the range. */
+    const char* unit; /* RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second. [nullable] */
+    size_t unitLength;
+    const RfFormatItem* pItems; /* RF_FORMAT_LIST: the texts. */
+    uint32_t itemCount;
+    const char* options; /* The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none. [nullable] */
+    size_t optionsLength;
+} RfFormatInfo;
+
 /* A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore] */
 typedef struct RfStore_T* RfStore;
 
@@ -2744,6 +2882,158 @@ typedef struct RfStoreViewInfo {
     size_t fieldsLength;
 } RfStoreViewInfo;
 
+/* What rfTextEdit does to editable content (a node with contenteditable): the commands of a toolbar, of the keys and of scripts. Each one is one undo step and sends beforeinput and input like the user's own edits. */
+typedef enum RfTextCommand {
+    RF_TEXT_COMMAND_INSERT_TEXT = 0, /* Put pText in place of the selection, in the style typing gives. */
+    RF_TEXT_COMMAND_INSERT_PARAGRAPH = 1, /* Split the block at the caret (Enter). */
+    RF_TEXT_COMMAND_INSERT_LINE_BREAK = 2, /* A line break inside the block (Shift+Enter, a br). */
+    RF_TEXT_COMMAND_DELETE_BACKWARD = 3, /* Backspace. */
+    RF_TEXT_COMMAND_DELETE_FORWARD = 4, /* Delete. */
+    RF_TEXT_COMMAND_BOLD = 5, /* Bold on for the selection, or off when all of it is bold. With only a caret: for the next typed text. */
+    RF_TEXT_COMMAND_ITALIC = 6, /* Italic on or off, as RF_TEXT_COMMAND_BOLD. */
+    RF_TEXT_COMMAND_UNDERLINE = 7, /* Underline on or off. */
+    RF_TEXT_COMMAND_STRIKETHROUGH = 8, /* A line through the text on or off. */
+    RF_TEXT_COMMAND_CODE = 9, /* Inline code on or off. */
+    RF_TEXT_COMMAND_LINK = 10, /* Make the selection a link to pText. An empty pText takes the links away. */
+    RF_TEXT_COMMAND_REMOVE_FORMAT = 11, /* Take every inline style (and link) off the selection. */
+    RF_TEXT_COMMAND_PARAGRAPH = 12, /* Make the selected blocks plain paragraphs. */
+    RF_TEXT_COMMAND_HEADING = 13, /* Make the selected blocks headings of level (1 to 6). */
+    RF_TEXT_COMMAND_BLOCKQUOTE = 14, /* Make the selected blocks quotes, or paragraphs again when all are quotes. */
+    RF_TEXT_COMMAND_BULLET_LIST = 15, /* Make the selected blocks items of a bullet list (ul), or paragraphs again when all are. */
+    RF_TEXT_COMMAND_NUMBERED_LIST = 16, /* Make the selected blocks items of a numbered list (ol), or paragraphs again when all are. */
+    RF_TEXT_COMMAND_INDENT = 17, /* One level in: a list item goes into a list inside the list, another block moves in by 40 px. */
+    RF_TEXT_COMMAND_OUTDENT = 18, /* One level out. A list item at the first level becomes a paragraph. */
+    RF_TEXT_COMMAND_ALIGN_START = 19, /* text-align: start for the selected blocks. */
+    RF_TEXT_COMMAND_ALIGN_CENTER = 20, /* text-align: center. */
+    RF_TEXT_COMMAND_ALIGN_END = 21, /* text-align: end. */
+    RF_TEXT_COMMAND_ALIGN_JUSTIFY = 22, /* text-align: justify. */
+    RF_TEXT_COMMAND_UNDO = 23, /* Take back the last edit. */
+    RF_TEXT_COMMAND_REDO = 24, /* Do the edit taken back last again. */
+    RF_TEXT_COMMAND_SELECT_ALL = 25, /* Select all the content. */
+    RF_TEXT_COMMAND_COPY = 26, /* Copy the selection (markup and plain text) to the clipboard. */
+    RF_TEXT_COMMAND_CUT = 27, /* Copy, then delete the selection. */
+    RF_TEXT_COMMAND_PASTE = 28, /* Ask the host for the clipboard, with its styles. */
+    RF_TEXT_COMMAND_PASTE_PLAIN = 29, /* Ask the host for the clipboard as plain text (Ctrl+Shift+V). */
+    RF_TEXT_COMMAND_SET_MARKUP = 30, /* Replace all the content with the markup in pText, as one undo step. */
+    RF_TEXT_COMMAND_MAX_ENUM = 0x7FFFFFFF
+} RfTextCommand;
+
+/* The inline styles of text in editable content. */
+typedef enum RfTextMarkFlagBits {
+    RF_TEXT_MARK_BOLD_BIT = 0x00000001, /* strong (b without the HTML preset). */
+    RF_TEXT_MARK_ITALIC_BIT = 0x00000002, /* em (i). */
+    RF_TEXT_MARK_UNDERLINE_BIT = 0x00000004, /* u. */
+    RF_TEXT_MARK_STRIKETHROUGH_BIT = 0x00000008, /* s. */
+    RF_TEXT_MARK_CODE_BIT = 0x00000010, /* code. */
+    RF_TEXT_MARK_LINK_BIT = 0x00000020, /* a with href. */
+    RF_TEXT_MARK_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfTextMarkFlagBits;
+typedef uint32_t RfTextMarkFlags;
+
+/* What a block of editable content is. */
+typedef enum RfTextBlockKind {
+    RF_TEXT_BLOCK_PARAGRAPH = 0, /* p. */
+    RF_TEXT_BLOCK_HEADING = 1, /* h1 to h6 (RfTextFormat.level). */
+    RF_TEXT_BLOCK_QUOTE = 2, /* blockquote. */
+    RF_TEXT_BLOCK_BULLET_ITEM = 3, /* li in a ul. */
+    RF_TEXT_BLOCK_NUMBERED_ITEM = 4, /* li in an ol. */
+    RF_TEXT_BLOCK_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfTextBlockKind;
+
+/* text-align of a block of editable content. */
+typedef enum RfTextAlign {
+    RF_TEXT_ALIGN_START = 0,
+    RF_TEXT_ALIGN_CENTER = 1,
+    RF_TEXT_ALIGN_END = 2,
+    RF_TEXT_ALIGN_JUSTIFY = 3,
+    RF_TEXT_ALIGN_MAX_ENUM = 0x7FFFFFFF
+} RfTextAlign;
+
+/* The inputType of a beforeinput or input event, as in the Input Events spec of the web (rfGetEditInputTypeName gives the web name, such as insertText). */
+typedef enum RfEditInputType {
+    RF_EDIT_INPUT_INSERT_TEXT = 0, /* insertText */
+    RF_EDIT_INPUT_INSERT_REPLACEMENT_TEXT = 1, /* insertReplacementText */
+    RF_EDIT_INPUT_INSERT_LINE_BREAK = 2, /* insertLineBreak */
+    RF_EDIT_INPUT_INSERT_PARAGRAPH = 3, /* insertParagraph */
+    RF_EDIT_INPUT_INSERT_ORDERED_LIST = 4, /* insertOrderedList */
+    RF_EDIT_INPUT_INSERT_UNORDERED_LIST = 5, /* insertUnorderedList */
+    RF_EDIT_INPUT_INSERT_FROM_PASTE = 6, /* insertFromPaste */
+    RF_EDIT_INPUT_INSERT_FROM_DROP = 7, /* insertFromDrop */
+    RF_EDIT_INPUT_INSERT_COMPOSITION_TEXT = 8, /* insertCompositionText: the input method committed its text. */
+    RF_EDIT_INPUT_INSERT_LINK = 9, /* insertLink */
+    RF_EDIT_INPUT_DELETE_CONTENT_BACKWARD = 10, /* deleteContentBackward */
+    RF_EDIT_INPUT_DELETE_CONTENT_FORWARD = 11, /* deleteContentForward */
+    RF_EDIT_INPUT_DELETE_WORD_BACKWARD = 12, /* deleteWordBackward */
+    RF_EDIT_INPUT_DELETE_WORD_FORWARD = 13, /* deleteWordForward */
+    RF_EDIT_INPUT_DELETE_BY_CUT = 14, /* deleteByCut */
+    RF_EDIT_INPUT_DELETE_BY_DRAG = 15, /* deleteByDrag */
+    RF_EDIT_INPUT_HISTORY_UNDO = 16, /* historyUndo */
+    RF_EDIT_INPUT_HISTORY_REDO = 17, /* historyRedo */
+    RF_EDIT_INPUT_FORMAT_BOLD = 18, /* formatBold */
+    RF_EDIT_INPUT_FORMAT_ITALIC = 19, /* formatItalic */
+    RF_EDIT_INPUT_FORMAT_UNDERLINE = 20, /* formatUnderline */
+    RF_EDIT_INPUT_FORMAT_STRIKE_THROUGH = 21, /* formatStrikeThrough */
+    RF_EDIT_INPUT_FORMAT_CODE = 22, /* formatCode (not in the web's list; editors use it for inline code) */
+    RF_EDIT_INPUT_FORMAT_REMOVE = 23, /* formatRemove */
+    RF_EDIT_INPUT_FORMAT_BLOCK = 24, /* formatBlock (not in the web's list; a heading, a quote or a paragraph) */
+    RF_EDIT_INPUT_FORMAT_INDENT = 25, /* formatIndent */
+    RF_EDIT_INPUT_FORMAT_OUTDENT = 26, /* formatOutdent */
+    RF_EDIT_INPUT_FORMAT_JUSTIFY_LEFT = 27, /* formatJustifyLeft */
+    RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER = 28, /* formatJustifyCenter */
+    RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT = 29, /* formatJustifyRight */
+    RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL = 30, /* formatJustifyFull */
+    RF_EDIT_INPUT_TYPE_MAX_ENUM = 0x7FFFFFFF
+} RfEditInputType;
+
+/* What rfTextEdit does, and where. */
+typedef struct RfTextEditInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfNode node; /* The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus. */
+    RfTextCommand command;
+    const char* pText; /* RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL. [nullable] */
+    size_t pTextLength;
+    uint32_t level; /* RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0. */
+} RfTextEditInfo;
+
+/* The styles at the selection of editable content, for the state of a toolbar (is the selection bold?). */
+typedef struct RfTextFormat {
+    RfStructureType sType;
+    const void* pNext;
+    RfTextMarkFlags marks; /* The styles all of the selected text has; with only a caret, what typing there gives. */
+    RfTextBlockKind block; /* The kind of the block of the selection's focus. */
+    uint32_t level; /* Its heading level (1 to 6), else 0. */
+    uint32_t indent; /* Its indent: the depth of a list item (0 at the first level), else the steps of 40 px. */
+    RfTextAlign align;
+    RfBool32 canUndo;
+    RfBool32 canRedo;
+} RfTextFormat;
+
+/* A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret. */
+typedef struct RfTextSelection {
+    RfStructureType sType;
+    const void* pNext;
+    RfNode editable; /* The editable node (contenteditable). */
+    RfNode anchorNode;
+    uint32_t anchorOffset; /* Bytes in the text of anchorNode. */
+    RfNode focusNode;
+    uint32_t focusOffset; /* Bytes in the text of focusNode. */
+} RfTextSelection;
+
+/* An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn. */
+typedef struct RfBeforeInput {
+    RfStructureType sType;
+    const void* pNext;
+    RfNode editable; /* The editable node. */
+    RfEditInputType inputType;
+    const char* pData; /* The text it inserts (insertText, insertFromPaste as plain text, insertLink: the target), else NULL. [nullable] */
+    size_t pDataLength;
+    RfTextSelection target; /* The range it changes (the web's getTargetRanges): from the anchor to the focus, in text order. */
+} RfBeforeInput;
+
+/* Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library. [thread: owner, reenter: none] */
+typedef RfBool32 (RF_CALL *RfBeforeInputFn)(void* userData, const RfBeforeInput* pInput);
+
 /* ---- functions ---------------------------------------------------------- */
 
 typedef uint32_t (RF_CALL *PFN_rfGetApiVersion)(void);
@@ -2869,6 +3159,8 @@ typedef RfResult (RF_CALL *PFN_rfDumpSignals)(RfContext context, const char** pT
 typedef RfResult (RF_CALL *PFN_rfSetPropertySchema)(RfContext context, const char* name, size_t nameLength, const RfPropertyField* pFields, uint32_t fieldCount);
 typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* pEvent);
 typedef RfResult (RF_CALL *PFN_rfScrollTo)(RfContext context, RfNode node, const RfScrollToInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfScrollToIndex)(RfContext context, RfNode node, uint32_t index, const RfScrollToIndexInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfGetVirtualRange)(RfContext context, RfNode node, RfVirtualRange* pRange);
 typedef RfResult (RF_CALL *PFN_rfScrollIntoView)(RfContext context, RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior);
 typedef RfResult (RF_CALL *PFN_rfFinishTransitions)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfSetMotion)(RfContext context, const RfMotionInfo* pInfo);
@@ -3052,6 +3344,12 @@ typedef RfResult (RF_CALL *PFN_rfCreateCancelGroup)(RfContext context, const RfC
 typedef RfResult (RF_CALL *PFN_rfCancel)(RfContext context, RfCancelGroup group);
 typedef RfResult (RF_CALL *PFN_rfGetCancelReason)(RfContext context, RfCancelGroup group, RfCancelReason* pReason);
 typedef RfResult (RF_CALL *PFN_rfDestroyCancelGroup)(RfContext context, RfCancelGroup group);
+typedef RfResult (RF_CALL *PFN_rfCreateObserver)(RfContext context, const RfObserverInfo* pInfo, RfObserver* pObserver);
+typedef RfResult (RF_CALL *PFN_rfObserve)(RfContext context, RfObserver observer, RfNode node);
+typedef RfResult (RF_CALL *PFN_rfUnobserve)(RfContext context, RfObserver observer, RfNode node);
+typedef RfResult (RF_CALL *PFN_rfDisconnectObserver)(RfContext context, RfObserver observer);
+typedef RfResult (RF_CALL *PFN_rfDestroyObserver)(RfContext context, RfObserver observer);
+typedef RfResult (RF_CALL *PFN_rfNextObserverEntry)(RfContext context, RfObserverEntry* pEntry);
 typedef RfResult (RF_CALL *PFN_rfFetch)(RfContext context, const RfFetchInfo* pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData, RfFetch* pFetch);
 typedef RfResult (RF_CALL *PFN_rfFetchGetState)(RfContext context, RfFetch fetch, RfFetchEvent* pState);
 typedef RfResult (RF_CALL *PFN_rfFetchGetHeader)(RfContext context, RfFetch fetch, const char* name, size_t nameLength, const char** pValue, size_t* pValueLength);
@@ -3076,6 +3374,8 @@ typedef RfResult (RF_CALL *PFN_rfStorageGetKey)(RfContext context, uint32_t inde
 typedef RfResult (RF_CALL *PFN_rfStorageGetCount)(RfContext context, uint32_t* pCount);
 typedef RfResult (RF_CALL *PFN_rfNavigate)(RfContext context, const RfNavigateInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfGetRoute)(RfContext context, RfRouteInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfSetLocale)(RfContext context, const RfLocaleInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfFormat)(RfContext context, const RfFormatInfo* pInfo, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfCreateStore)(const RfStoreInfo* pInfo, RfStore* pStore);
 typedef RfResult (RF_CALL *PFN_rfDestroyStore)(RfStore store);
 typedef RfResult (RF_CALL *PFN_rfDefineStoreCollection)(RfStore store, const RfStoreCollectionInfo* pInfo);
@@ -3088,6 +3388,11 @@ typedef RfResult (RF_CALL *PFN_rfGetStoreQueryState)(RfStoreQuery query, RfStore
 typedef RfResult (RF_CALL *PFN_rfGetStoreValue)(RfStoreQuery query, uint32_t row, const char* field, size_t fieldLength, RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfEnumerateStoreChanges)(RfStoreQuery query, uint32_t* pCount, RfStoreChange* pChanges);
 typedef RfResult (RF_CALL *PFN_rfBindStoreQuery)(RfContext context, RfStoreQuery query, const RfStoreViewInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfTextEdit)(RfContext context, const RfTextEditInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfGetTextFormat)(RfContext context, RfNode node, RfTextFormat* pFormat);
+typedef RfResult (RF_CALL *PFN_rfGetTextSelection)(RfContext context, RfNode node, RfTextSelection* pSelection);
+typedef RfResult (RF_CALL *PFN_rfSetTextSelection)(RfContext context, const RfTextSelection* pSelection);
+typedef RfResult (RF_CALL *PFN_rfSetBeforeInputCallback)(RfContext context, RfNode node, RfBeforeInputFn callback, void* userData);
 
 /* Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works. [thread: free, read] */
 RF_API uint32_t RF_CALL rfGetApiVersion(void);
@@ -3671,6 +3976,17 @@ RF_API RfResult RF_CALL rfInput(RfContext context, const RfInputEvent* pEvent);
 
 /* Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container. [thread: owner] */
 RF_API RfResult RF_CALL rfScrollTo(RfContext context, RfNode node, const RfScrollToInfo* pInfo);
+
+/* Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row. [thread: owner]
+ * node (in): The repeat node.
+ */
+RF_API RfResult RF_CALL rfScrollToIndex(RfContext context, RfNode node, uint32_t index, const RfScrollToIndexInfo* pInfo);
+
+/* The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet. [thread: owner, read] [may return RF_EMPTY]
+ * node (in): The repeat node.
+ * pRange (out)
+ */
+RF_API RfResult RF_CALL rfGetVirtualRange(RfContext context, RfNode node, RfVirtualRange* pRange);
 
 /* Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust. [thread: owner]
  * block (in): Vertical place.
@@ -4530,6 +4846,28 @@ RF_API RfResult RF_CALL rfGetCancelReason(RfContext context, RfCancelGroup group
 /* Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid. [thread: owner] */
 RF_API RfResult RF_CALL rfDestroyCancelGroup(RfContext context, RfCancelGroup group);
 
+/* Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist. [thread: owner]
+ * pObserver (out, destroy=rfDestroyObserver)
+ */
+RF_API RfResult RF_CALL rfCreateObserver(RfContext context, const RfObserverInfo* pInfo, RfObserver* pObserver);
+
+/* Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing. [thread: owner] */
+RF_API RfResult RF_CALL rfObserve(RfContext context, RfObserver observer, RfNode node);
+
+/* Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it. [thread: owner] [may return RF_EMPTY] */
+RF_API RfResult RF_CALL rfUnobserve(RfContext context, RfObserver observer, RfNode node);
+
+/* Stop watching all nodes (observer.disconnect). The observer can watch nodes again. [thread: owner] */
+RF_API RfResult RF_CALL rfDisconnectObserver(RfContext context, RfObserver observer);
+
+/* End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid. [thread: owner] */
+RF_API RfResult RF_CALL rfDestroyObserver(RfContext context, RfObserver observer);
+
+/* Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order. [thread: owner] [may return RF_EMPTY]
+ * pEntry (out)
+ */
+RF_API RfResult RF_CALL rfNextObserverEntry(RfContext context, RfObserverEntry* pEntry);
+
 /* Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. [thread: owner] [feature: net] [async: done when callback gets an event whose type is RF_FETCH_EVENT_DONE]
  * callback (in, optional): NULL: no callback (use actions or rfFetchGetState).
  * userData (in, optional): Given to callback and to freeData.
@@ -4655,6 +4993,15 @@ RF_API RfResult RF_CALL rfNavigate(RfContext context, const RfNavigateInfo* pInf
  */
 RF_API RfResult RF_CALL rfGetRoute(RfContext context, RfRouteInfo* pInfo);
 
+/* Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust. [thread: owner] */
+RF_API RfResult RF_CALL rfSetLocale(RfContext context, const RfLocaleInfo* pInfo);
+
+/* Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat. [thread: owner, read] [feature: intl]
+ * pText (out, len=pLength, life=next)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfFormat(RfContext context, const RfFormatInfo* pInfo, const char** pText, size_t* pLength);
+
 /* Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. [thread: free] [feature: store]
  * pStore (out, destroy=rfDestroyStore)
  */
@@ -4704,6 +5051,28 @@ RF_API RfResult RF_CALL rfEnumerateStoreChanges(RfStoreQuery query, uint32_t* pC
 
 /* Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed. [thread: owner] [feature: store] */
 RF_API RfResult RF_CALL rfBindStoreQuery(RfContext context, RfStoreQuery query, const RfStoreViewInfo* pInfo);
+
+/* Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus. [thread: owner] [feature: contenteditable] */
+RF_API RfResult RF_CALL rfTextEdit(RfContext context, const RfTextEditInfo* pInfo);
+
+/* The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable. [thread: owner, read] [feature: contenteditable]
+ * pFormat (out)
+ */
+RF_API RfResult RF_CALL rfGetTextFormat(RfContext context, RfNode node, RfTextFormat* pFormat);
+
+/* The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection. [thread: owner, read] [feature: contenteditable] [may return RF_EMPTY]
+ * pSelection (out)
+ */
+RF_API RfResult RF_CALL rfGetTextSelection(RfContext context, RfNode node, RfTextSelection* pSelection);
+
+/* Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus. [thread: owner] [feature: contenteditable] */
+RF_API RfResult RF_CALL rfSetTextSelection(RfContext context, const RfTextSelection* pSelection);
+
+/* Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it. [thread: owner] [feature: contenteditable]
+ * callback (in, optional)
+ * userData (in, optional): Given back to the callback.
+ */
+RF_API RfResult RF_CALL rfSetBeforeInputCallback(RfContext context, RfNode node, RfBeforeInputFn callback, void* userData);
 
 #ifdef __cplusplus
 }
