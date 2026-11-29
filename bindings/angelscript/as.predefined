@@ -478,6 +478,7 @@ enum CodeEventType {
     RF_CODE_EVENT_DEFINITION = 12,
     RF_CODE_EVENT_GUTTER_CLICK = 13,
     RF_CODE_EVENT_COMPLETION_ACCEPTED = 14,
+    RF_CODE_EVENT_GO_TO_LINE = 15,
 }
 
 // What a data-grid column holds: how its cells are drawn and edited.

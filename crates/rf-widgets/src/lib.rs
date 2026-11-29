@@ -49,6 +49,7 @@ pub mod datagrid;
 #[cfg(feature = "dock")]
 pub mod dock;
 mod missing;
+pub mod overlay;
 #[cfg(feature = "basic")]
 mod off;
 #[cfg(all(feature = "basic", not(feature = "data-grid")))]
@@ -68,6 +69,8 @@ pub use widgets::{
 };
 #[cfg(feature = "pickers")]
 pub use widgets::{color, date, date_picker, time_picker};
+#[cfg(all(feature = "basic", feature = "code-editor"))]
+pub use widgets::{FindBarNodes, FindMode};
 #[cfg(feature = "property-grid")]
 pub use widgets::property_grid;
 #[cfg(feature = "tree-view")]

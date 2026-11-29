@@ -7,7 +7,7 @@
 .m-cq:has(.narrow.on) .area { width: 200 }
 .m-cq .handle { width: 8; border-radius: 4; background-color: var(--line); cursor: ew-resize; margin: 0 0 0 4 }
 .m-cq .card { flex-direction: column; gap: 8; padding: 10; border-radius: 8; background-color: var(--bg); flex-grow: 1 }
-.m-cq .art { height: 60; border-radius: 6; background-color: var(--accent); background-gradient-to: #8a5cff; flex-shrink: 0 }
+.m-cq .art { height: 60; border-radius: 6; background-image: linear-gradient(var(--accent), #8a5cff); flex-shrink: 0 }
 .m-cq .text { flex-direction: column; gap: 4; flex-grow: 1; min-width: 0 }
 .m-cq .text .h { font-weight: bold }
 .m-cq .more { display: none; color: var(--muted); font-size: 12 }

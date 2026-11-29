@@ -461,8 +461,34 @@ fn alias(name: &str) -> Option<&'static str> {
         // (the old name)
         "word-wrap" => "overflow-wrap",
         "-webkit-line-clamp" => "line-clamp",
+        // (the web's names of renderfi's `font-smooth`; `expand` maps the values)
+        "font-smoothing" | "-webkit-font-smoothing" | "-moz-osx-font-smoothing" => "font-smooth",
         _ => return None,
     })
+}
+
+/// The web's values of `font-smoothing` for `font-smooth`: `antialiased`
+/// is grayscale, `subpixel-antialiased` is subpixel. Other values stay.
+fn smoothing_value(value: &str) -> String {
+    match value.to_ascii_lowercase().as_str() {
+        "antialiased" => "grayscale".to_string(),
+        "subpixel-antialiased" => "subpixel".to_string(),
+        _ => value.to_string(),
+    }
+}
+
+/// The web's `grid-auto-flow` (`dense`, `row dense`, `dense column`) as
+/// renderfi's one word (`row-dense`). `None`: the value is not of that form,
+/// so it stays as it is (`row`, `column`, `row-dense`, a `var()`, an error).
+fn auto_flow_value(value: &str) -> Option<String> {
+    let lower = value.to_ascii_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    let axis = match words.as_slice() {
+        ["dense"] => "row",
+        [axis @ ("row" | "column"), "dense"] | ["dense", axis @ ("row" | "column")] => axis,
+        _ => return None,
+    };
+    Some(format!("{axis}-dense"))
 }
 
 /// Expand the declaration `name: value` (name in lowercase). The
@@ -475,8 +501,17 @@ fn alias(name: &str) -> Option<&'static str> {
 pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Expanded {
     let value = value.trim();
     if let Some(to) = alias(name) {
-        out(to, value.to_string());
+        out(to, if to == "font-smooth" { smoothing_value(value) } else { value.to_string() });
         return Expanded::Yes;
+    }
+    if name == "grid-auto-flow" {
+        return match auto_flow_value(value) {
+            Some(v) => {
+                out(name, v);
+                Expanded::Yes
+            }
+            None => Expanded::No,
+        };
     }
     if matches!(name, "align-items" | "align-self" | "align-content" | "justify-content" | "justify-items" | "justify-self") {
         let mapped = align_value(name, value);
@@ -945,6 +980,26 @@ mod tests {
         assert_eq!(ex("text-decoration", "none underline"), "invalid");
         assert_eq!(ex("text-decoration-thickness", "from-font"), "text-decoration-thickness: auto");
         assert_eq!(ex("word-wrap", "break-word"), "overflow-wrap: break-word");
+    }
+
+    #[test]
+    fn grid_auto_flow_takes_both_forms() {
+        for (v, want) in [("dense", "row-dense"), ("row dense", "row-dense"), ("column  dense", "column-dense"), ("dense column", "column-dense"), ("DENSE ROW", "row-dense")] {
+            assert_eq!(ex("grid-auto-flow", v), format!("grid-auto-flow: {want}"), "{v}");
+        }
+        for v in ["row", "column", "row-dense", "column-dense", "dense dense", "row column"] {
+            assert_eq!(ex("grid-auto-flow", v), "no", "{v}");
+        }
+    }
+
+    #[test]
+    fn font_smoothing_maps_to_font_smooth() {
+        for name in ["font-smoothing", "-webkit-font-smoothing", "-moz-osx-font-smoothing"] {
+            assert_eq!(ex(name, "antialiased"), "font-smooth: grayscale");
+            assert_eq!(ex(name, "subpixel-antialiased"), "font-smooth: subpixel");
+            assert_eq!(ex(name, "none"), "font-smooth: none");
+            assert_eq!(ex(name, "auto"), "font-smooth: auto");
+        }
     }
 
     #[test]
