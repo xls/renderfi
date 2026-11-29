@@ -2,11 +2,12 @@
    fallback, so an app theme that sets --accent, --field, ... restyles it.
    Only positions and opacity animate, so a theme switch shows at once. */
 
-/* The light side of the main theme variables. The fallbacks below are the
-   dark side. The class `light` is on the root of a page of the HTML preset,
-   which is light like a browser's page, and `skin::set_scheme` sets it. A
-   skin sets all of these itself. */
-.light {
+/* The light side of the main theme variables, for a page without a skin.
+   The fallbacks below are the dark side. The class `light` is on the root
+   of a page of the HTML preset, which is light like a browser's page, and
+   `skin::set_scheme` sets it. `:where` gives it no weight, so a skin (which
+   has these values too, in skins/default.css) always wins. */
+:where(.light) {
   --bg: #e9ebef; --panel: #f6f7f9; --header: #dfe2e8; --line: #c4c8d0; --fg: #20242b; --muted: #5d6470; --accent: #2f6fe0; --accent-fg: #ffffff; --button: #e3e6eb; --button-hover: #d4d8e0; --field: #ffffff; --popup: #ffffff; --selection: #2f6fe040; --selection-fg: #10306a; --ok: #2da44e; --warn: #b08800; --danger: #d73a49;
 }
 

@@ -1,8 +1,7 @@
 /* The default skin: what the default look (widgets.css) leaves to the app.
    It gives the theme variables their dark and light values, and a look to
    the plain `button`, `input` and `textarea`, the dock and the scroll bars.
-   The main colors of the light side are in widgets.css (a page of the HTML
-   preset is light, and has no skin). Every skin has these parts:
+   Every skin has these parts:
 
    1. variables for the dark side (`:root, .dark`) and the light side (`.light`);
    2. rules for the widgets' parts;
@@ -25,8 +24,14 @@
   --code-line-number: #737885;
 }
 .light {
-  --tooltip: #20242b; --tooltip-fg: #f6f7f9;
+  --bg: #e9ebef; --panel: #f6f7f9; --header: #dfe2e8; --line: #c4c8d0;
+  --fg: #20242b; --muted: #5d6470;
+  --accent: #2f6fe0; --accent-fg: #ffffff;
+  --button: #e3e6eb; --button-hover: #d4d8e0; --field: #ffffff;
+  --popup: #ffffff; --tooltip: #20242b; --tooltip-fg: #f6f7f9;
+  --selection: #2f6fe040; --selection-fg: #10306a;
   --tree-odd: #00000006; --tree-hover: #0000000f; --tree-active: #2f6fe070; --tab-hover: #0000000a;
+  --ok: #2da44e; --warn: #b08800; --danger: #d73a49;
   --slider-thumb: #ffffff; --slider-halo: rgba(47, 111, 224, 0.25); --slider-halo-active: rgba(47, 111, 224, 0.38);
   --popup-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); --tooltip-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
   --dialog-shadow: 0 12px 36px rgba(0, 0, 0, 0.25); --toast-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
