@@ -110,7 +110,7 @@ impl Ui {
         let parent_vars = parent.and_then(|p| self.frame.vars_of(p)).map(|v| (**v).clone()).unwrap_or_default();
         let mut decls = Vec::new();
         index.cascade_into(el, self.viewport, &[], &parent_vars, &mut decls);
-        let (_, v) = decls.into_iter().find(|(n, _)| *n == prop)?;
+        let (_, v, _) = decls.into_iter().rev().find(|(n, _, _)| *n == prop)?;
         let a = self.ctx.lookup_atom(prop)?;
         self.ctx.convert(node, a, &Value::from(v.as_ref())).ok()
     }

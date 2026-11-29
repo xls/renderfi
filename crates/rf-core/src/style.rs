@@ -1535,6 +1535,14 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
 /// `text` or `class`). An engine can learn from it which set values a style
 /// depends on, and share one style between nodes that differ only in others.
 pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], env: &LenEnv, warnings: &mut Vec<String>, own: &mut dyn FnMut(Atom, bool)) -> ComputedStyle {
+    compute_layered_split(ctx, node, parent_text, sheet, sheet.len(), env, warnings, own)
+}
+
+/// [`compute_layered_own`] where `sheet[important..]` are the values of
+/// `!important` declarations: they win over the values set on the node
+/// itself (CSS: an `!important` rule beats the `style` attribute).
+#[allow(clippy::too_many_arguments)]
+pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], important: usize, env: &LenEnv, warnings: &mut Vec<String>, own: &mut dyn FnMut(Atom, bool)) -> ComputedStyle {
     let base = ctx.type_info(node).map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
     let mut late = Late::default();
     let mut cs = match base {
@@ -1556,8 +1564,10 @@ pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle,
     // browser's built-in stylesheet does.
     let inherited = base.map_or(&[][..], |b| &b.text);
     let set = ctx.node(node).map_or(&[][..], |n| &n.props);
-    // later values win: type defaults, then the sheet, then the node
-    let all = || inherited.iter().chain(sheet).chain(set);
+    let (normal, over) = sheet.split_at(important.min(sheet.len()));
+    // later values win: type defaults, then the sheet, then the node, then
+    // the sheet's `!important` values
+    let all = || inherited.iter().chain(normal).chain(set).chain(over);
     // The font size and the text color first: `em` lengths and
     // `currentColor` in the other values read them.
     let is_root = env.rem.is_nan();
@@ -1576,7 +1586,8 @@ pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle,
     if is_root {
         local.rem = cs.text.font_size;
     }
-    let first = inherited.len() + sheet.len();
+    let first = inherited.len() + normal.len();
+    let last = first + set.len();
     for (i, (name, value)) in all().enumerate() {
         let used = match value {
             _ if matches!(*name, a::FONT_SIZE | a::COLOR) => true,
@@ -1586,7 +1597,7 @@ pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle,
             }
             _ => apply(ctx, &mut cs, &mut late, &local, *name, value),
         };
-        if i >= first {
+        if (first..last).contains(&i) {
             own(*name, used);
         }
     }

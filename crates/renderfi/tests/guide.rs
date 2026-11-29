@@ -437,8 +437,15 @@ fn css_problems(css: &str, known: &mut HashMap<String, String>) -> Vec<String> {
     for (name, value) in decls {
         // `content` is a property of the nodes ::before and ::after make
         if name == "content" {
-            if rf_markup::content_text(&value, &|_| None).is_none() && !matches!(value.trim(), "none" | "normal") {
-                out.push(format!("CSS: content: {value}: only strings and attr() are read"));
+            if rf_markup::content_text_with(&value, &|_| None, Some(&|_| vec![1])).is_none() && !matches!(value.trim(), "none" | "normal") {
+                out.push(format!("CSS: content: {value}: only strings, attr(), counter() and counters() are read"));
+            }
+            continue;
+        }
+        // `all` is a shorthand of every property that takes the CSS-wide keywords only
+        if name == "all" {
+            if rf_markup::css_wide(&value).is_none() {
+                out.push(format!("CSS: all: {value}: only inherit, initial, unset, revert and revert-layer"));
             }
             continue;
         }
