@@ -1,0 +1,264 @@
+# Web platform parity
+
+This page says what of the web platform renderfi has. It is for people and agents who port a web app (see the skill `port-web-app` in `.claude/skills/port-web-app/SKILL.md`).
+
+renderfi follows **modern** HTML and CSS. Legacy features are left out on purpose: they are `not planned: legacy`, and the row says what to write instead.
+
+## How to read it
+
+Each row has four cells: the web feature, the renderfi equivalent with a link to the guide, the status, and a test or an example that proves it.
+
+| status | meaning |
+|---|---|
+| `done` | it works as on the web, or the equivalent does the same job |
+| `partial` | a part works. The row says what is missing or what is not known |
+| `missing` | renderfi does not have it. The row names a workaround when there is one |
+| `not planned: legacy` | left out on purpose. The row says what to use |
+
+The page is checked by the test `the_parity_matrix_is_true` in `crates/renderfi/tests/guide.rs`, so it cannot go stale:
+
+- A `done` or `partial` row links to the guide and names a file that exists.
+- In part 1 the CSS in the first cell is tried. A code span with `{` is loaded as a stylesheet, and one with a colon and a space is set as a declaration. In a `done` row it must load with no problem. In a `missing` or `not planned: legacy` row it must give a problem. So a property that starts to work fails the test until its row says so.
+- Every CSS property of `spec/renderfi.rfspec` is named in part 1.
+- The summary below is made from the tables.
+
+The files in the proof cell are tests that use the feature. A longhand property may be tested there through its shorthand (`border-right-width` through `border`), and a few longhands are named by no test: for those the proof is the check above.
+
+The check proves that the engine takes a feature. It does not prove that every case of the feature looks as in a browser. When a port finds a difference, record it in the port's `PORTING_GAPS.md` and change the row here.
+
+## Summary
+
+<!-- the summary is made from the tables; RF_GUIDE_SYNC=1 cargo test -p renderfi --test guide writes it new -->
+
+| part | done | partial | missing | not planned: legacy |
+|---|---|---|---|---|
+| 1. CSS | 50 | 16 | 31 | 3 |
+| 2. DOM and platform APIs | 18 | 18 | 7 | 1 |
+| 3. Library patterns | 13 | 7 | 4 | 0 |
+
+<!-- end of the summary -->
+
+The largest missing parts for a port of a React app:
+
+- **No events from layout and scrolling**: no ResizeObserver, IntersectionObserver or scroll event. The app reads `ui.layout(node)` and `ui.scroll_offset(node)` after an update.
+- **No animation events and no animation handles**: no `animationend` or `transitionend`, no `element.animate()`, no `@starting-style`, no scroll-driven animations, no view transitions.
+- **No touch events**, no `touch-action`, and pinch only on macOS. No pointer capture API (a drag keeps the pointer by itself).
+- **No router and no history.**
+- **No store crate** and no query cache: the state is the app's own struct.
+- **No video and no rich text editor** (`contenteditable`).
+- **CSS**: no `contain` and `content-visibility`, no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no counters, no `oklch()` and `lab()` colors, no `dvh` units, no single transform properties (`translate`, `rotate`, `scale`).
+
+## 1. CSS
+
+### Layout
+
+| web feature | renderfi | status | proof |
+|---|---|---|---|
+| `display: block`, `display: flex`, `display: grid`, `display: inline`, `display: inline-block`, `display: inline-flex`, `display: inline-grid`, `display: none` | the same; the default of `box` is `flex`, the HTML preset gives `div` the web's `block`: [Layout](guide/css.md#layout) | done | `crates/rf-layout/src/tests/block.rs`, `crates/renderfi/tests/css_parity.rs` |
+| `display: contents` | works; the box around the children is kept for hover and background: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/rf-layout/src/tests/web.rs` |
+| `display: flow-root`, `display: list-item` | `display: block` with `overflow: hidden`; the `li` of the HTML preset | missing | |
+| `position: relative`, `position: absolute`, `position: fixed`, `position: sticky`, `position: static`, `left`, `top`, `right`, `bottom`, `inset: 0`, `inset-inline-start`, `inset-inline-end` | the same. `fixed` under a `filter` is placed against the window: [Position and stacking](guide/css.md#position-and-stacking) | done | `crates/renderfi/src/placing_tests.rs`, `crates/rf-layout/src/tests/web.rs`, `crates/renderfi/tests/css_parity.rs` |
+| `z-index: 1` | works on every node. A positioned node with `auto` is not lifted above later nodes: write `z-index: 0`: [Position and stacking](guide/css.md#position-and-stacking) | partial | `crates/renderfi/src/placing_tests.rs`, `crates/renderfi/src/web_tests.rs` |
+| `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height`, `aspect-ratio: 16 / 9`, `width: min-content`, `width: max-content`, `width: fit-content` | the same: [Sizes](guide/css.md#sizes) | done | `crates/rf-layout/src/tests/web.rs`, `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/web_tests.rs` |
+| `box-sizing: content-box` | works. The default is `border-box` for every node, not `content-box`: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/rf-layout/src/tests/web.rs`, `crates/renderfi/src/web_tests.rs` |
+| `margin`, `margin-top`, `margin-right`, `margin-bottom`, `margin-left`, `padding`, `padding-top`, `padding-right`, `padding-bottom`, `padding-left`, `margin: 0 auto` | the same: [Layout](guide/css.md#layout) | done | `crates/rf-layout/src/tests/block.rs`, `crates/renderfi/src/incremental_tests.rs`, `crates/rf-layout/src/tests.rs` |
+| `margin-inline-start`, `margin-inline-end`, `padding-inline-start`, `padding-inline-end`, `margin-inline: auto`, `padding-block: 4px`, `inset-inline: 0` | the logical properties follow `direction`: [Right to left](guide/css.md#right-to-left) | done | `crates/rf-layout/src/tests/rtl.rs`, `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/rtl_tests.rs`, `crates/renderfi/src/web_tests.rs` |
+| `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `align-content`, `flex-grow`, `flex-shrink`, `flex-basis`, `flex: 1`, `flex-flow: row wrap`, `order`, `gap`, `row-gap`, `column-gap`, `place-items: center`, `place-content: center`, `place-self: center` | Flexbox: [Flex extras](guide/css.md#flex-extras) | done | `crates/rf-layout/src/tests/web.rs`, `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/incremental_tests.rs`, `crates/renderfi/src/web_tests.rs` |
+| `grid-template-columns: repeat(auto-fill, minmax(120px, 1fr))`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow: row-dense`, `grid-column: 1 / span 2`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-column-start`, `grid-column-end`, `grid-area: 1 / 1 / 2 / 3`, `justify-items`, `justify-self` | CSS Grid. The dense flow is written `row-dense` or `column-dense`: [Grid](guide/css.md#grid) | done | `crates/rf-layout/src/tests/grid.rs`, `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/web_tests.rs` |
+| `grid-auto-flow: dense`, `grid-auto-flow: row dense` | the web's spelling of the dense flow is not read: write `row-dense` or `column-dense` | missing | |
+| `grid-template-columns: subgrid`, `grid-template-rows: masonry` | give the tracks again | missing | |
+| `column-count`, `column-width`, `columns: 2`, `column-fill`, `column-span`, `column-rule-width`, `column-rule-style`, `column-rule-color`, `break-inside: avoid` | multi-column. It breaks between children and between the lines of a text node; a box with children stays whole: [Columns](guide/css.md#columns) | partial | `crates/rf-layout/src/tests/multicol.rs`, `crates/renderfi/src/columns_tests.rs` |
+| `break-before: column`, `break-after: column` | one node per paragraph | missing | |
+| `container-type: inline-size`, `container-name` | container queries: [@container](guide/css.md#container) | done | `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/web_tests.rs` |
+| `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `clip`, `scroll`, `auto`. A box has one mode: the stronger of the two axes: [Scrolling](guide/scrolling.md#the-css) | partial | `crates/rf-layout/src/tests/overflow.rs`, `crates/renderfi/src/scroll_tests.rs`, `crates/renderfi/src/web_tests.rs` |
+| `scroll-behavior: smooth`, `overscroll-behavior: contain`, `scroll-snap-type: x mandatory`, `scroll-snap-align: center`, `scroll-padding: 8px` | the same: [Scrolling](guide/scrolling.md#the-css) | done | `crates/renderfi/src/scroll_tests.rs` |
+| `scroll-margin: 8px`, `scrollbar-gutter: stable`, `scrollbar-width: thin`, `scrollbar-color: red blue` | scroll bars are styled as parts: [Scroll bars](guide/scrolling.md#scroll-bars) | missing | |
+| `visibility: hidden` | the same, also `collapse`: [Paint](guide/css.md#paint) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/src/web_tests.rs` |
+| `contain: paint`, `content-visibility: auto` | no property. Parts out of view are skipped by the engine; a long list uses `repeat` with `row-height` | missing | |
+| `writing-mode: vertical-rl` | `direction` and the logical properties | missing | |
+| `anchor-name: --a`, `position-anchor: --a` | anchor positioning: the widgets place their popups in code | missing | |
+| `float: left`, `clear: both` | Flex or Grid; an inline box in a text node for a picture in text | not planned: legacy | |
+| `display: table`, `border-collapse: collapse`, `border-spacing: 2px`, `table-layout: fixed` | no table layout. The HTML preset puts `table` on a grid; the data-grid widget for big tables | not planned: legacy | |
+
+### Paint and effects
+
+| web feature | renderfi | status | proof |
+|---|---|---|---|
+| `background-color`, `background-image: linear-gradient(to right, red, blue)`, `background-image: radial-gradient(circle, red, blue)`, `background-image: conic-gradient(red, blue)`, `background-size`, `background-position`, `background-repeat`, `background-clip`, `background-origin`, `background: red` | the same, with several layers: [Backgrounds](guide/css.md#backgrounds) | done | `crates/renderfi/src/deco_tests.rs`, `crates/renderfi/tests/css_parity.rs` |
+| `background-attachment: fixed`, `background-blend-mode: multiply` | none | missing | |
+| `border: 1px solid red`, `border-width`, `border-style: dashed`, `border-color`, `border-top-width`, `border-right-width`, `border-bottom-width`, `border-left-width`, `border-top-style`, `border-right-style`, `border-bottom-style`, `border-left-style`, `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color` | the same: [Borders and outlines](guide/css.md#borders-and-outlines) | done | `crates/renderfi/src/deco_tests.rs` |
+| `border-radius`, `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius`, `border-radius: 10px / 20px` | the same: [Borders and outlines](guide/css.md#borders-and-outlines) | done | `crates/renderfi/src/deco_tests.rs`, `crates/renderfi/tests/css_parity.rs` |
+| `outline: 2px solid red`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` | the same. Not drawn around the pieces of an inline link: [Borders and outlines](guide/css.md#borders-and-outlines) | done | `crates/renderfi/src/deco_tests.rs` |
+| `border-image: none` | `border-style`, a background picture | missing | |
+| `box-shadow: 0 1px 2px black, inset 0 0 4px red` | the same, several shadows: [Box shadow](guide/css.md#box-shadow) | done | `crates/renderfi/src/deco_tests.rs` |
+| `opacity: 0.5`, `mix-blend-mode: multiply`, `filter: blur(4px)`, `backdrop-filter: blur(8px)`, `will-change: transform` | the same: [Effects](guide/css.md#effects) | done | `crates/renderfi/src/layer_tests.rs` |
+| `mask-image`, `mask-size`, `mask-position`, `mask-repeat` | one mask layer. The shorthand `mask`, `mask-mode` and `mask-composite` are missing: [Effects](guide/css.md#effects) | partial | `crates/renderfi/src/layer_tests.rs`, `crates/renderfi/src/deco_tests.rs` |
+| `clip-path: circle(50%)` | `polygon()`, `circle()`, `ellipse()`, `inset()`; not `path()`: [Effects](guide/css.md#effects) | partial | `crates/renderfi/src/layer_tests.rs` |
+| `transform: rotate(10deg) scale(1.2)`, `transform: matrix(1, 0, 0, 1, 10, 10)`, `transform-origin` | the same: [Transform](guide/css.md#transform) | done | `crates/renderfi/src/tests.rs` |
+| `perspective: 600px`, `perspective-origin`, `transform-style: preserve-3d`, `backface-visibility: hidden`, `transform: rotateY(40deg) translateZ(10px)` | the same: [3D transforms](guide/css.md#3d-transforms) | done | `crates/renderfi/src/space3d_tests.rs` |
+| `translate: 10px`, `rotate: 10deg`, `scale: 1.2` | the single transform properties: write `transform` | missing | |
+| `cursor: pointer`, `pointer-events: none`, `user-select: none`, `caret-color: red` | the same: [Identity, input and motion](guide/css.md#identity-input-and-motion) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/src/web_tests.rs` |
+| `touch-action: none` | no touch events yet (part 2) | missing | |
+| `resize: both`, `appearance: none`, `accent-color: red`, `color-scheme: dark` | a `splitter` resizes; widgets are styled by their parts ([skinning](guide/skinning.md)) | missing | |
+| `object-fit: cover`, `object-position: center`, `image-rendering: pixelated` | the `fit` attribute of `image` ([drawing](guide/drawing.md#image)) | missing | |
+| `isolation: isolate` | `z-index: 0` | missing | |
+| `background-gradient-to`, `window-material`, `placeholder-color`, `selection-color`, `selection-background-color`, `font-smooth`, `scroll-drag` | properties that only renderfi has. On the web: a gradient, `::placeholder`, `::selection`, `-webkit-font-smoothing`. `window-material` is the blur behind a window: [Properties](guide/css.md#properties) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/src/scroll_tests.rs`, `crates/rf-markup/tests/selectors.rs`, `crates/rf-markup/tests/css.rs` |
+
+### Text and fonts
+
+| web feature | renderfi | status | proof |
+|---|---|---|---|
+| `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `font: 16px sans`, `line-height`, `letter-spacing`, `word-spacing` | the same. A family that is not there is the built-in `sans`, with no warning: [Text](guide/css.md#text) | done | `crates/rf-text/tests/layout.rs`, `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/incremental_tests.rs` |
+| `text-align: justify`, `text-indent`, `text-transform: uppercase`, `white-space: pre-wrap`, `word-break: break-all`, `overflow-wrap: anywhere`, `text-overflow: ellipsis`, `line-clamp: 2`, `text-wrap: balance`, `vertical-align: middle` | the same: [Text extras](guide/css.md#text-extras) | done | `crates/rf-text/tests/web.rs`, `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/web_tests.rs` |
+| `text-decoration: underline wavy red`, `text-decoration-line`, `text-decoration-style`, `text-decoration-color`, `text-decoration-thickness`, `text-shadow: 0 1px 2px black` | the same: [Text extras](guide/css.md#text-extras) | done | `crates/renderfi/tests/golden.rs`, `crates/renderfi/src/web_tests.rs`, `crates/renderfi/src/incremental_tests.rs`, `crates/renderfi/src/deco_tests.rs` |
+| `direction: rtl`, `unicode-bidi: isolate` | the same, with the bidi algorithm: [Right to left](guide/css.md#right-to-left) | done | `crates/rf-text/tests/bidi.rs`, `crates/renderfi/src/rtl_tests.rs` |
+| `font-variant-ligatures: none`, `font-variant-numeric: tabular-nums`, `font-variation-settings`, `text-rendering` | the same; variable TrueType fonts: [Fonts, emoji and other scripts](guide/css.md#fonts-emoji-and-other-scripts) | done | `crates/rf-text/tests/ligatures.rs`, `crates/rf-text/tests/variable.rs`, `crates/renderfi/src/web_tests.rs`, `crates/renderfi/src/tests.rs` |
+| `font-feature-settings` | only `liga`, `clig`, `rlig` and `tnum` have an effect: [what is not supported](guide/css.md#what-is-not-supported) | partial | `crates/rf-text/tests/ligatures.rs`, `crates/renderfi/src/web_tests.rs` |
+| `hyphens` | `auto` works like `manual`: only soft hyphens break: [what is not supported](guide/css.md#what-is-not-supported) | partial | `crates/rf-text/tests/web.rs`, `crates/rf-text/tests/layout.rs` |
+| `text-underline-offset: 2px`, `tab-size: 4`, `font-kerning: none`, `font-stretch: condensed`, `font-variant-caps: small-caps`, `text-emphasis: dot` | none | missing | |
+| inline elements with a border, padding or margin | the color, font, decoration and background of an inline element are drawn; its border, padding and margin are not. Use `display: inline-block`: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/renderfi/src/html_tests.rs` |
+| complex scripts | Latin, Greek, Cyrillic, Arabic and Hebrew with bidi, emoji. Indic shaping is not done: [Fonts, emoji and other scripts](guide/css.md#fonts-emoji-and-other-scripts) | partial | `crates/rf-text/tests/rtl.rs`, `crates/rf-text/tests/emoji.rs` |
+
+### Selectors
+
+| web feature | renderfi | status | proof |
+|---|---|---|---|
+| `.a .b > .c + .d ~ .e, #f, * { color: red }` | type, class, id, universal, the four combinators, lists: [Selectors](guide/css.md#selectors) | done | `crates/rf-markup/tests/selectors.rs` |
+| `[data-x] { color: red }`, `[href^="http"] { color: red }`, `[class*="btn" i] { color: red }` | attribute selectors with every operator. They match values set on the node, not type defaults: [Selectors](guide/css.md#selectors) | done | `crates/rf-markup/tests/selectors.rs` |
+| `.a:hover { color: red }`, `.a:active { color: red }`, `.a:focus { color: red }`, `.a:focus-visible { color: red }`, `.a:focus-within { color: red }` | the same: [Selectors](guide/css.md#selectors) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/tests/css_parity.rs`, `crates/rf-markup/tests/selectors.rs` |
+| `.a:disabled { color: red }`, `.a:enabled { color: red }`, `.a:checked { color: red }`, `.a:read-only { color: red }`, `.a:read-write { color: red }`, `.a:placeholder-shown { color: red }`, `.a:valid { color: red }`, `.a:invalid { color: red }`, `.a:user-invalid { color: red }` | the same; validity comes from rf-app-kit's forms: [Selectors](guide/css.md#selectors) | done | `crates/rf-markup/tests/selectors.rs`, `crates/rf-app-kit/tests/forms.rs`, `crates/rf-markup/tests/cascade.rs`, `crates/renderfi/src/web_tests.rs` |
+| `.a:required { color: red }`, `.a:optional { color: red }`, `.a:indeterminate { color: red }`, `.a:in-range { color: red }`, `.a:default { color: red }` | attribute selectors: `[required]` | missing | |
+| `.a:first-child { color: red }`, `.a:last-child { color: red }`, `.a:only-child { color: red }`, `.a:nth-child(2n+1 of .b) { color: red }`, `.a:nth-last-child(2) { color: red }`, `.a:first-of-type { color: red }`, `.a:nth-of-type(2) { color: red }`, `.a:empty { color: red }`, `:root { color: red }` | the same: [Selectors](guide/css.md#selectors) | done | `crates/rf-markup/tests/selectors.rs`, `crates/rf-markup/tests/cascade.rs` |
+| `.a:not(.b, .c) { color: red }`, `:is(.a, .b) .c { color: red }`, `:where(.a) .c { color: red }`, `.a:has(> .b) { color: red }` | the same: [Selectors](guide/css.md#selectors) | done | `crates/rf-markup/tests/selectors.rs`, `crates/renderfi/tests/css_parity.rs` |
+| `.a { &:hover { color: red } .b { color: blue } }` | nesting: [Nesting](guide/css.md#nesting) | done | `crates/rf-markup/tests/nesting.rs`, `crates/renderfi/tests/css_parity.rs` |
+| `.a:lang(en) { color: red }`, `.a:dir(rtl) { color: red }`, `.a:link { color: red }`, `.a:any-link { color: red }`, `.a:target { color: red }` | the same; the app names the target with `ui.set_target`: [More pseudo-elements and pseudo-classes](guide/css.md#more-pseudo-elements-and-pseudo-classes) | done | `crates/rf-markup/tests/selectors.rs` |
+| the pseudo-class for visited links | it never matches: an app has no history of visits. Use a class | missing | |
+| `.a::before { content: "x" }`, `.a::after { content: attr(data-x) }` | they make real child nodes. `content` takes strings and `attr()`; counters, `url()` and quotes are missing: [::before and ::after](guide/css.md#before-and-after) | partial | `crates/renderfi/src/web_tests.rs` |
+| `li::marker { color: red }`, `.a::placeholder { color: red }`, `.a::selection { color: red }` | the same: [More pseudo-elements and pseudo-classes](guide/css.md#more-pseudo-elements-and-pseudo-classes) | done | `crates/renderfi/src/html_tests.rs`, `crates/renderfi/src/web_tests.rs`, `crates/rf-markup/tests/css.rs` |
+| `.a::first-line { color: red }`, `.a::first-letter { color: red }`, `.a::backdrop { color: red }` | a real child node; the dialog's backdrop is a part | missing | |
+| `:host { color: red }`, `:host(.wide) .title { color: red }`, `my-card::part(title) { color: red }` | components with scoped style: [Scoped style](guide/components.md#scoped-style) | done | `crates/renderfi/src/component_tests.rs`, `crates/renderfi/tests/remote_ui.rs` |
+| `::slotted(.a) { color: red }` | a rule outside the component styles the light children | missing | |
+| `.a:popover-open { color: red }`, `.a:modal { color: red }`, `.a:fullscreen { color: red }` | the class `.open` of the widgets; `[modal]` | missing | |
+
+### At-rules
+
+| web feature | renderfi | status | proof |
+|---|---|---|---|
+| `@media (min-width: 600px) { .a { color: red } }`, `@media (width >= 600px) and (orientation: landscape) { .a { color: red } }` | size queries, also the range form: [@media](guide/css.md#media) | done | `crates/rf-markup/tests/media.rs`, `crates/renderfi/tests/css_parity.rs` |
+| `@media (prefers-color-scheme: dark) { .a { color: red } }`, `@media (prefers-reduced-motion: reduce) { .a { color: red } }`, `@media (prefers-contrast: more) { .a { color: red } }`, `@media (hover: hover) and (pointer: fine) { .a { color: red } }` | they follow the system; the app can set them: [@media](guide/css.md#media) | done | `crates/rf-markup/tests/media.rs` |
+| `@media (min-resolution: 2dppx) { .a { color: red } }` | pictures follow the scale by themselves (`image-set()`, SVG) | missing | |
+| `@container (min-width: 300px) { .a { color: red } }` | size queries on one container, with the units `cqw` and `cqh`: [@container](guide/css.md#container) | done | `crates/renderfi/tests/css_parity.rs`, `crates/rf-markup/tests/css.rs` |
+| `@container style(--x: 1) { .a { color: red } }` | style queries; also a `@container` inside a `@container` | missing | |
+| `@supports (display: grid) { .a { color: red } }` | the same, with `not`, `and`, `or` and `selector()`: [@supports](guide/css.md#supports) | done | `crates/rf-markup/tests/css.rs` |
+| `@layer base, app; @layer base { .a { color: red } }` | cascade layers: [@layer](guide/css.md#layer) | done | `crates/rf-markup/tests/cascade.rs`, `crates/rf-markup/tests/css.rs` |
+| `@property --x { syntax: "<length>"; inherits: false; initial-value: 0px }` | typed custom properties, so a variable can animate: [@property](guide/css.md#property) | done | `crates/rf-markup/tests/css.rs` |
+| `@keyframes k { from { opacity: 0 } to { opacity: 1 } }` | the same: [Keyframes and animation](guide/css.md#keyframes-and-animation) | done | `crates/renderfi/src/tests.rs` |
+| the at-rules for font files and imports | `@font-face` reads TTF, OTF and WOFF, not WOFF2. `@import` loads from the asset source: [Fonts, emoji and other scripts](guide/css.md#fonts-emoji-and-other-scripts), [assets](guide/assets.md#files-from-markup-and-css) | partial | `crates/rf-text/tests/fonts.rs`, `crates/renderfi/examples/guide_assets.rs` |
+| `@scope (.card) { .title { color: red } }` | works. The lower limit (`to (.b)`) is left out with an error: [what is not supported](guide/css.md#what-is-not-supported) | partial | `crates/rf-markup/tests/scope.rs`, `crates/rf-markup/tests/css.rs` |
+| `@starting-style { .a { opacity: 0 } }` | none: an enter animation is a keyframe animation on the new node | missing | |
+| `@counter-style x { system: cyclic; symbols: "*" }`, `@view-transition { navigation: auto }`, `@page { margin: 1cm }` | none; there is no printing | missing | |
+| `@namespace svg url(http://www.w3.org/2000/svg);`, `@charset "utf-8"; .a { color: red }` | leave them out: there are no XML namespaces, and text is UTF-8 | not planned: legacy | |
+
+### Values and units
+
+| web feature | renderfi | status | proof |
+|---|---|---|---|
+| `width: calc(100% - 2rem)`, `width: min(50%, 300px)`, `width: max(50%, 300px)`, `width: clamp(10px, 50%, 300px)` | the same: [calc()](guide/css.md#calc) | done | `crates/rf-markup/tests/css.rs`, `crates/renderfi/tests/css_parity.rs` |
+| `width: calc(sin(30deg) * 10px)`, `width: round(10.4px, 1px)`, `width: mod(10px, 3px)` | the math functions beyond `calc`, `min`, `max` and `clamp` | missing | |
+| `width: 2em`, `width: 2rem`, `width: 10vw`, `height: 10vh`, `width: 10vmin`, `width: 2ch`, `width: 2ex`, `width: 50%`, `width: 10cqw` | the same; a plain number is px: [Value forms](guide/css.md#value-forms) | done | `crates/rf-markup/tests/css.rs`, `crates/renderfi/tests/css_parity.rs` |
+| `height: 100dvh`, `height: 100svh`, `height: 100lvh` | `vh`: a window has no bars that come and go | missing | |
+| `color: rgb(0 0 0 / 50%)`, `color: hsl(120 50% 50%)`, `color: hwb(120 10% 10%)`, `color: color-mix(in srgb, red 20%, blue)`, `color: rebeccapurple`, `color: currentColor`, `color: transparent` | the same: [Value forms](guide/css.md#value-forms) | done | `crates/rf-markup/tests/css.rs`, `crates/renderfi/tests/css_parity.rs` |
+| `color: oklch(0.7 0.1 120)`, `color: lab(50 20 20)`, `color: light-dark(black, white)`, `color: rgb(from red r g b)` | `rgb()`, `hsl()`, `hwb()`; theme variables per side; `color-mix()` | missing | |
+| `.a { --x: 4px; width: var(--x, 8px) }` | custom properties, inherited, with fallbacks. Not in `style="..."`: [Custom properties and var()](guide/css.md#custom-properties-and-var) | done | `crates/rf-markup/tests/cascade.rs`, `crates/renderfi/src/tests.rs` |
+| `width: env(safe-area-inset-left)` | none | missing | |
+| `color: inherit`, `color: initial`, `color: unset`, `color: revert`, `.a { color: red !important }` | the same. `inherit` uses the parent's computed value for text properties and its declared value for others: [inherit, initial, unset, revert](guide/css.md#inherit-initial-unset-revert) | partial | `crates/rf-markup/tests/cascade.rs` |
+| counters: `counter-reset: n`, `counter-increment: n` | the `ol` markers of the HTML preset | missing | |
+
+### Animations
+
+| web feature | renderfi | status | proof |
+|---|---|---|---|
+| `transition: opacity 200ms ease-in-out`, `transition-property`, `transition-duration`, `transition-timing-function: cubic-bezier(0.2, 0, 0, 1)`, `transition-delay` | the same, also to and from `auto` sizes: [Transitions](guide/css.md#transitions) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/src/glide_tests.rs`, `crates/renderfi/src/web_tests.rs` |
+| `transition-timing-function: steps(4, end)`, `transition-timing-function: linear(0, 0.5 30%, 1)` | the same; `linear()` gives spring-like curves: [Transitions](guide/css.md#transitions) | done | `crates/renderfi/src/tests.rs` |
+| `transition-behavior` | read, with no effect: discrete properties do not transition: [Transitions](guide/css.md#transitions) | partial | `crates/renderfi/src/tests.rs` |
+| `@keyframes k { to { opacity: 0 } } .a { animation: k 1s infinite alternate }`, `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state: paused` | the same: [Keyframes and animation](guide/css.md#keyframes-and-animation) | done | `crates/renderfi/src/tests.rs`, `apps/showcase/tests/showcase.rs`, `crates/renderfi/src/web_tests.rs` |
+| FLIP and layout animations | `transition: layout 200ms`: a node glides when the layout moves it (only renderfi has it): [Keyframes and animation](guide/css.md#keyframes-and-animation) | done | `crates/renderfi/src/glide_tests.rs` |
+| `animation-timeline: scroll()`, `animation-composition: add`, `view-transition-name: a`, `offset-path: circle(50%)` | scroll-driven animations, view transitions and motion paths | missing | |
+
+## 2. DOM and platform APIs
+
+| web feature | renderfi | status | proof |
+|---|---|---|---|
+| Pointer Events (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`) | `on-press`, `on-release`, `on-click`, `on-double-click`, `on-hover`, `on-drag` give actions. No pointer type, pressure or pointer id: [Events and actions](guide/markup.md#events-and-actions) | partial | `crates/renderfi/src/tests.rs` (`press_and_click_actions_carry_the_modifier_keys`) |
+| `setPointerCapture` | no call. A node with `on-drag` keeps the drag wherever the pointer goes; scroll bars, splitters and text selection too. `on-release` goes to the node under the pointer: [Events and actions](guide/markup.md#events-and-actions) | partial | `crates/renderfi/src/tests.rs` (`drag_events_and_drop_target`) |
+| pointer lock | `window.set_pointer_lock` with relative motion: [Pointer lock](guide/app-loop.md#pointer-lock) | done | `crates/rf-platform/tests/pointer_lock.rs` |
+| touch events, `touch-action`, pinch | no touch events. A touch screen scrolls and flings through the scroll input; pinch events come on macOS only: [Input from the platform](guide/scrolling.md#input-from-the-platform) | partial | `crates/renderfi/src/scroll_tests.rs` (`a_finger_on_a_touch_screen_drags_and_flings`) |
+| wheel and scroll events | wheel input scrolls. There is no scroll action: the app reads `ui.scroll_offset(node)`: [Scrolling from code](guide/scrolling.md#scrolling-from-code) | partial | `crates/renderfi/src/tests.rs` (`wheel_scrolls_and_clamps`) |
+| keyboard events | `on-key` gives the key and the modifiers; menu items have shortcuts. No key-up action, no repeat flag, no physical key code: [Events and actions](guide/markup.md#events-and-actions) | partial | `crates/renderfi/src/tests.rs` (`focus_tab_keys_hover_nowrap_and_access_state`) |
+| IME, composition events | text fields take input methods. The app gets no composition events: [Input methods](guide/app-loop.md#input-methods-ime) | partial | `crates/renderfi/src/tests.rs` (`ime_preedit_in_text_field`) |
+| HTML5 drag and drop | in the app: `on-drag` with `drag-start`, `drag`, `drag-end`. From and to other apps: `on-drop`, `drop-accept`, `:drop-target`, `window.start_drag`. No `dataTransfer` for drags inside the app: [Drag and drop](guide/app-loop.md#drag-and-drop) | done | `crates/renderfi/src/tests.rs` (`a_drop_gives_file_paths_or_text`), `crates/renderfi/examples/guide_dialogs.rs` |
+| ResizeObserver | no event. Read `ui.layout(node)` after an update, or use `@container` in CSS | missing | |
+| IntersectionObserver | no event. Pictures decode when they come into view by themselves, and a `repeat` with `row-height` builds only the rows in view: [Many pictures](guide/assets.md#many-pictures-photo-grids-and-thumbnails) | partial | `crates/renderfi/tests/image_cache.rs` |
+| MutationObserver | none: only the app changes the tree | missing | |
+| `requestAnimationFrame` | the frame clock: `Event::Frame`, `window.request_frame`, `ui.is_animating()`; a native widget asks with `request_frame`: [The frame clock](guide/app-loop.md#the-frame-clock) | done | `crates/rf-app/tests/frame_clock.rs`, `crates/renderfi/src/native_tests.rs` |
+| Web Animations (`element.animate()`), `animationend`, `transitionend` | CSS transitions and keyframes. No animation handle and no end events. Tools can seek and pause all animations: [Keyframes and animation](guide/css.md#keyframes-and-animation) | partial | `crates/renderfi/src/tests.rs` (`keyframe_animations`) |
+| `matchMedia`, `prefers-color-scheme` | `@media` in CSS; `ui.set_preferred_color_scheme`, `platform.appearance()`. No call that tests a media query text: [@media](guide/css.md#media) | partial | `crates/rf-markup/tests/media.rs` |
+| focus management (`focus()`, `blur()`, `activeElement`, `tabindex`, `autofocus`, `inert`, focus traps) | `ui.focus(Some(node))`, `ui.focused()`, `focusable`, `inert`, `modal` scopes, `:focus-visible`. A positive `tabindex` order is not supported: [Focus scopes and inert](guide/markup.md#focus-scopes-and-inert) | done | `crates/renderfi/src/tests.rs` (`a_modal_scope_traps_tab_and_gives_the_focus_back`) |
+| `fetch`, axios, `AbortController` | rf-net: `Client`, `Request`, `abort_handle()`: [Porting fetch and axios](guide/networking.md#porting-fetch-and-axios) | done | `crates/rf-net/tests/mock.rs`, `examples/net_demo/tests/demo.rs` |
+| WebSocket | `client.websocket(url)`: [WebSockets](guide/networking.md#websockets) | done | `crates/rf-net/tests/mock.rs` (`websocket_messages_ping_and_close`) |
+| EventSource | `client.event_source(url)`: [Server-Sent Events](guide/networking.md#server-sent-events) | done | `crates/rf-net/tests/mock.rs` (`event_source_reconnects_with_the_last_id`) |
+| `localStorage` | `rf_net::Storage`: [Storage](guide/networking.md#storage) | done | `crates/rf-net/tests/mock.rs` (`storage_in_memory`) |
+| `sessionStorage`, IndexedDB, the Cache API | a map or files of the app. A store crate (rf-store) is planned | missing | |
+| the Clipboard API | text fields copy and paste by themselves; other formats (HTML, PNG, files) through `window.set_clipboard_data`: [Clipboard](guide/app-loop.md#clipboard) | done | `crates/rf-app/tests/clipboard.rs`, `crates/renderfi/examples/guide_app.rs` |
+| `getBoundingClientRect`, `elementFromPoint` | `ui.layout(node)`, `ui.screen_rect(node)`, `ui.hit_test(x, y)`: [Scrolling from code](guide/scrolling.md#scrolling-from-code) | done | `crates/renderfi/src/tests.rs` (`node_to_screen_follows_scrolling_and_transforms`) |
+| `scrollIntoView`, `scrollTo` | `ui.scroll_into_view`, `ui.scroll_to`: [Scrolling from code](guide/scrolling.md#scrolling-from-code) | done | `crates/renderfi/src/scroll_tests.rs` (`scroll_to_and_into_view`) |
+| `getComputedStyle`, `classList`, `element.style` | `ui.computed`, `ui.add_class`, `ui.toggle_class`, `ui.set_style`, `ui.css_var`. A custom property cannot be set on one node from code: [Reading a variable in code](guide/themes-and-languages.md#reading-a-variable-in-code) | partial | `crates/renderfi/src/tests.rs` (`css_variables_can_be_read_by_code`) |
+| `innerHTML`, `createElement`, `appendChild` | `ui.load_markup`, `ui.add`, `ui.append_child`, the builder: [The same tree in code](guide/markup.md#the-same-tree-in-code) | done | `crates/renderfi/examples/guide_data.rs` |
+| Shadow DOM, web components, `<template>`, `<slot>` | markup components with scoped style, slots and `::part`: [Components](guide/components.md) | done | `crates/renderfi/src/component_tests.rs` |
+| `setTimeout`, `setInterval` | C: `rfSetTimer` gives a timer action. Rust has no timer on the `Ui`: use the timeout of `wait_events`: [What the C API can do](guide/c-and-bindings.md#what-the-c-api-can-do) | partial | `crates/rf-capi/tests/plugins.rs` |
+| the History API, `location`, routing | none. A link sends an action with its `href` | missing | |
+| `window.open`, several windows, popups | `platform.create_window`, `rf_app::AppWindow`, popup windows: [Several windows and popups](guide/app-loop.md#several-windows-and-popups) | done | `apps/multiwindow/tests/multiwindow.rs` |
+| `alert`, `confirm`, `prompt`, `<dialog>` and `showModal()` | the `dialog` widget; `modal` with `open`: [dialog](guide/widgets.md#dialog) | done | `crates/rf-widgets/tests/overlays.rs`, `crates/rf-widgets/tests/html.rs` |
+| file inputs, the File System Access API, the Notification API | rf-services: file dialogs, notifications, single instance, URL schemes. Run on Linux; Windows and macOS are type-checked: [Desktop services](guide/app-loop.md#desktop-services) | partial | `crates/rf-services/tests/linux.rs` |
+| the Fullscreen API, window state | `window.set_fullscreen`, `set_size`, `set_position`. No call to maximize or minimize; no test found: [The platform window](guide/app-loop.md#the-platform-window) | partial | `crates/rf-platform/src/lib.rs` |
+| Canvas 2D | the `canvas` node with a `Drawing` (a list of commands, not a context with state): [canvas](guide/drawing.md#canvas) | done | `crates/renderfi/examples/guide_draw.rs` |
+| WebGL, WebGPU in a page | render targets that the app's GPU code fills, and CPU 3D views: [Render targets](guide/drawing.md#render-targets) | partial | `crates/rf-capi/tests/plugins.rs`, `crates/renderfi/examples/guide_view3d.rs` |
+| inline SVG, SVG pictures | the `svg` node, `ui.add_svg`, inline `<svg>` in the HTML preset. An SVG subset: [svg](guide/drawing.md#svg) | partial | `crates/renderfi/tests/svg_suite.rs` |
+| `<video>`, `<audio>` | placeholders that show the poster, with a warning. rf-audio plays and mixes sound from code: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/renderfi/src/html_elements_tests.rs`, `crates/rf-audio/tests/engine.rs` |
+| Web Workers | threads. They change the UI through `ui.data_sender()` and `ui.remote()`; `platform.waker()` wakes the loop: [Threads](guide/app-loop.md#threads) | done | `crates/renderfi/src/tests.rs` (`data_from_other_threads`) |
+| `Intl.NumberFormat`, `Intl.DateTimeFormat` | number, currency, percent, date and time placeholders in the user's language. No time zones, no plural rules found: [Numbers and dates](guide/app-kit.md#numbers-and-dates) | partial | `crates/renderfi/src/locale/mod.rs` |
+| ARIA, the accessibility tree | `role`, `label` and the `aria-*` attributes; bridges to the screen readers of Linux, Windows, macOS and the web: [Accessibility attributes](guide/markup.md#accessibility-attributes) | done | `crates/rf-access/tests/features.rs` |
+| the Selection API, `contenteditable` | text selection with `user-select`, text fields, `textarea`, the code editor. No `contenteditable`, no rich text editor: [Selecting text](guide/widgets.md#selecting-text) | partial | `crates/rf-widgets/tests/text_select.rs` |
+| the Popover API, CSS anchor positioning | none. The widgets (menu, select, tooltip, combo-box) place their popups in code | missing | |
+| the View Transitions API | none | missing | |
+| Gamepad, Geolocation, WebRTC, service workers | none | missing | |
+| synchronous XHR, `document.write`, mutation events, `document.all`, quirks mode | leave them out: rf-net is asynchronous, and markup is loaded with `ui.load_markup` | not planned: legacy | |
+
+## 3. Library patterns
+
+| web feature | renderfi | status | proof |
+|---|---|---|---|
+| gesture libraries (use-gesture) | `on-drag` gives the offset from the start, `on-hover`, wheel input, `scroll-drag: mouse` with a fling. No velocity in an action, no pinch, no long press: [Events and actions](guide/markup.md#events-and-actions) | partial | `crates/renderfi/src/tests.rs` (`drag_events_and_drop_target`) |
+| drag and drop kits (dnd-kit, react-beautiful-dnd) | `on-drag` with the action's `target`; the tree-view and the dock drag by themselves. No sortable helper and no drag overlay: [Drag to reorder](guide/cookbook.md#drag-to-reorder) | partial | `crates/renderfi/examples/guide_dialogs.rs`, `crates/rf-widgets/tests/tree_view.rs` |
+| virtual lists (react-window, TanStack Virtual) | `repeat` with `row-height`, the data-grid, the tree-view. Rows of a `repeat` have one fixed height: [A very long list](guide/cookbook.md#a-very-long-list) | done | `crates/renderfi/src/tests.rs` (`virtual_repeat_builds_only_visible_rows`), `crates/rf-widgets/tests/data_grid.rs` |
+| animation libraries (framer-motion, react-spring, GSAP) | CSS transitions, keyframes, `linear()` easing, layout glides. No spring physics, no exit animations, no end events: [Transitions](guide/css.md#transitions) | partial | `crates/renderfi/src/glide_tests.rs` |
+| routers (react-router) | none. Keep the screen in the app's state and show one screen box | missing | |
+| form libraries (react-hook-form, formik) | rf-app-kit forms: rules, patterns, messages, `:user-invalid`, submit. No schema library: [Form validation](guide/app-kit.md#form-validation) | done | `crates/rf-app-kit/tests/forms.rs` |
+| state stores (redux, zustand, jotai) | the app's own struct, shown with `ui.set_data` and `ui.set_list`; undo with rf-app-kit. No store crate: [Data binding](guide/markup.md#data-binding) | partial | `crates/renderfi/examples/guide_port.rs`, `crates/renderfi/examples/guide_appkit.rs` |
+| data fetching and caching (TanStack Query, SWR) | rf-net fetches; there is no cache, no retry and no dedup of requests | missing | |
+| component kits (Radix, shadcn, MUI) | rf-widgets: dialog, toast, tooltip, menus, tabs, accordion, select, combo-box, slider, checkbox, toggle, radio, segmented, date, time and color pickers, progress, breadcrumbs, toolbar, carousel: [Widgets](guide/widgets.md) | done | `crates/rf-widgets/tests/widgets.rs`, `crates/rf-widgets/tests/overlays.rs`, `crates/rf-widgets/tests/pack2.rs` |
+| tables and grids (TanStack Table, AG Grid) | the data-grid: a million rows, selection, editing, sorting, copy and paste: [Data grid](guide/data-grid.md) | done | `crates/rf-widgets/tests/data_grid.rs` |
+| charts (recharts, chart.js) | rf-charts: line, area, bar, scatter, pie, sparkline; the `canvas` node for others: [chart](guide/charts-and-markdown.md#chart) | done | `crates/rf-charts/tests/charts.rs` |
+| code editors (CodeMirror, Monaco) | the `code-editor` widget with syntax colors, folding, many carets, find, language servers: [Code editor](guide/code-editor.md) | done | `crates/rf-widgets/tests/code_editor.rs` |
+| rich text editors (Slate, TipTap) | none. `textarea` edits plain text | missing | |
+| i18n (react-i18next) | `text-key`, language files, placeholders with formats, right to left: [Languages](guide/themes-and-languages.md#languages) | done | `crates/renderfi/src/tests.rs` (`languages_and_placeholders`) |
+| CSS modules, CSS-in-JS, styled-components | scoped style in components, `@scope`, `@layer`, named stylesheets: [Scoped style](guide/components.md#scoped-style) | done | `crates/renderfi/src/component_tests.rs`, `crates/rf-markup/tests/scope.rs` |
+| Tailwind and other utility class frameworks | none in renderfi. The CSS file that the framework builds loads like any stylesheet, as far as part 1 has its features; escaped class names (`.w-1\/2`) work: [Selectors](guide/css.md#selectors) | partial | `crates/rf-markup/tests/selectors.rs` |
+| icon sets (lucide, heroicons) | inline `<svg>`, `ui.add_svg` with `<svg src>`, tinted with `currentColor`: [svg](guide/drawing.md#svg) | done | `crates/renderfi/src/tests.rs` (`svg_nodes_size_draw_and_tint`) |
+| portals and overlays | the overlay widgets (dialog, menu, tooltip, toast), `position: fixed`, `z-index`, popup windows. No general top layer: [Position and stacking](guide/css.md#position-and-stacking) | partial | `crates/rf-widgets/tests/overlays.rs` |
+| Suspense, lazy loading, error boundaries | `include` and pictures from a URL load without blocking, with `:loading`, `on-load` and `on-error`. No error boundaries: problems come back as diagnostics: [Loading from the network](guide/assets.md#loading-from-the-network) | partial | `crates/renderfi/src/assets/tests.rs` |
+| resizable panels, docking | `splitter`; the dock of rf-widgets: [Docking](guide/widgets.md#docking) | done | `crates/rf-widgets/tests/dock.rs` |
+| date pickers, color pickers, toasts | widgets of rf-widgets: [date-picker and time-picker](guide/widgets.md#date-picker-and-time-picker) | done | `crates/rf-widgets/tests/overlays.rs` |
+| command palettes (cmdk) | none. The building blocks are the combo-box and the search-field | missing | |
+| Markdown, syntax colors, math (react-markdown, KaTeX) | rf-markdown, rf-syntax, rf-math: [markdown](guide/charts-and-markdown.md#markdown), [Math](guide/math.md) | done | `crates/rf-markdown/tests/render.rs`, `crates/rf-math/tests/tex.rs` |
+| undo and redo libraries | rf-app-kit: commands and a stack, undo for a UI: [Undo and redo](guide/app-kit.md#undo-and-redo) | done | `crates/renderfi/examples/guide_appkit.rs` |
