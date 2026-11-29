@@ -221,19 +221,14 @@ web build is in [web.md](docs/platforms/web.md).
 ## What is missing
 
 - iOS and Android: not started.
-- Linux is the main platform. Windows and macOS run the demo apps, but
-  newer parts were only type-checked there. The screen reader bridges for
-  Windows and macOS have not run with Narrator, NVDA or VoiceOver.
-- The web build draws with a real WebGPU in tests, but it was not opened
-  in a browser yet.
 - CSS and the web platform: the parity matrix counts what is done
   ([parity.md](docs/parity.md)):
 
   | part | done | partial | missing |
   |---|---|---|---|
-  | CSS | 55 | 17 | 27 |
+  | CSS | 79 | 20 | 32 |
   | DOM and platform APIs | 33 | 21 | 5 |
-  | library patterns (React and the like) | 25 | 6 | 1 |
+  | library patterns (React and the like) | 25 | 7 | 1 |
 
   Missing are, for example: anchor positioning, `writing-mode`,
   `border-image`, counters, `oklch()`, scroll and animation events, touch
