@@ -653,3 +653,49 @@ fn a_moving_node_hidden_goes_to_sleep() {
     let root = NodeId(4294967297);
     same_after(&[Step::Op(Op::Toggle(root, "a-tint")), Step::Update, Step::Op(Op::Style(root, "visibility: hidden".into())), Step::Update]);
 }
+
+/// A new node, with `made` as its id in the first run.
+fn add(parent: NodeId, kind: &'static str, class: &'static str, word: &'static str, made: u64) -> Step {
+    Step::Op(Op::Add { parent, at: 9, kind, class, word, made: NodeId(made) })
+}
+
+/// A width that slides to `auto` is measured again when its parent gets
+/// another width in the slide (here the root, whose size slides after a
+/// new window size), not only when its content changes. (Found by the
+/// random test with `RF_SEED` 0xB060004, case 6.)
+#[test]
+fn a_slide_to_auto_follows_a_parent_that_changes() {
+    let root = NodeId(4294967297);
+    let field = NodeId(4294967298);
+    same_after(&[
+        add(root, "input", "revwrap", "a longer line of text that wraps in a narrow box", field.0),
+        Step::Op(Op::Toggle(field, "t-size")),
+        add(field, "box", "pin", "", 4294967299),
+        Step::Time(11.7),
+        Step::Op(Op::Style(root, "transition: all 0.2s".into())),
+        Step::Update,
+        Step::Op(Op::Size(300.0, 200.0)),
+        Step::Op(Op::Toggle(field, "inh")),
+        Step::Update,
+        Step::Time(11.752),
+        Step::Update,
+    ]);
+}
+
+/// Text that starts to move in a node with a mask is drawn unhinted: the
+/// kept picture of the masked layer is made again. (Found by the random
+/// test with `RF_SEED` 0xB060004, case 14.)
+#[test]
+fn text_that_starts_to_move_in_a_masked_node_drops_its_hinting() {
+    let root = NodeId(4294967297);
+    let text = NodeId(4294967298);
+    same_after(&[
+        Step::Op(Op::Style(root, "mask-image: linear-gradient(to right, #000000, transparent)".into())),
+        add(root, "text", "block", "a paragraph of many short words", text.0),
+        Step::Op(Op::Toggle(text, "t-layout")),
+        Step::Op(Op::Toggle(text, "envp")),
+        Step::Update,
+        Step::Op(Op::Env(33.5, None)),
+        Step::Update,
+    ]);
+}

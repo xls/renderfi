@@ -5580,7 +5580,7 @@ impl FrameState {
                 None => Some(true),
                 Some(l) => {
                     let same_look = l.icon() == icon.as_ref() && l.bar() == bar;
-                    let (old, shown) = (&l.style, l.transform_animating == transform_animating && same_look);
+                    let (old, shown) = (&l.style, l.transform_animating == transform_animating && l.layout_animating == layout_animating && same_look);
                     let content = old.paint.same_content(&cs.paint) && old.layout == cs.layout && old.text == cs.text && old.vertical_align == cs.vertical_align && (old.z_index, old.sticky, &old.column_rule) == (cs.z_index, cs.sticky, &cs.column_rule);
                     // (a native widget draws itself off or on)
                     let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look || l.is_off() != (pointer & POINTER_OFF != 0);
@@ -5986,21 +5986,17 @@ impl FrameState {
         }
         // Sizes that slide to `auto` are measured with a layout on the side
         // (the kept layout is not touched): when the slide starts, and again
-        // in each frame in which something inside the node got a new
-        // layout (a section that opens or shuts inside a section that
-        // slides, new content). So a slide follows its content, as `auto`
-        // does in CSS, and it does not jump at its end.
+        // in each frame in which another node got a new layout or the
+        // window got a new size (a section that opens or shuts inside a
+        // section that slides, new content, a parent that gets narrower).
+        // So a slide follows its content and its room, as `auto` does in
+        // CSS, and it does not jump at its end. A frame in which only the
+        // slide itself moves measures nothing: its end size is the same.
         let mut measure = self.animator.take_pending();
         let slides = self.animator.auto_slides();
-        if !slides.is_empty() {
-            for &id in &relaid {
-                let mut up = ctx.node(id).and_then(|n| n.parent);
-                while let Some(a) = up {
-                    if slides.contains(&a) && !measure.contains(&a) {
-                        measure.push(a);
-                    }
-                    up = ctx.node(a).and_then(|n| n.parent);
-                }
+        for &s in &slides {
+            if !measure.contains(&s) && (!same_size || relaid.iter().any(|&r| r != s)) {
+                measure.push(s);
             }
         }
         while !measure.is_empty() {
