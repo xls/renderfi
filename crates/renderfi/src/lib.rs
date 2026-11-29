@@ -85,7 +85,7 @@ pub use script::{ScriptCall, ScriptDiagnostic, ScriptHost, ScriptId, ScriptSecti
 pub use data::{DataSender, Row};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, parse_language, placeholders};
-pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout};
+pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout, TextStats};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
 pub use rf_markup::{ColorScheme, Contrast, Pointer};
@@ -1408,6 +1408,13 @@ impl Ui {
 
     pub fn stats(&self) -> FrameStats {
         self.frame.stats
+    }
+
+    /// What the text cache holds and did: how many texts were shaped, how
+    /// many layouts came from text that was shaped before, the entries and
+    /// bytes it holds, and how many entries it dropped when it was full.
+    pub fn text_stats(&self) -> TextStats {
+        self.frame.text_cache().borrow().stats()
     }
 
     /// Queued changes that failed when applied.

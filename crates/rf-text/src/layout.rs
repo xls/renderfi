@@ -339,28 +339,111 @@ pub(crate) fn layout(
     options: &LayoutOptions,
     features: &Features,
 ) -> TextLayout {
-    let gsub_mask = features.gsub_mask();
-    let mut ctx = Ctx {
-        fonts,
-        spans,
-        inlines,
-        fdata: (0..fonts.len()).map(|i| FontData::new(fonts.get(FontId(i as u32)), gsub_mask)).collect(),
-        system: Default::default(),
-        gsub_mask,
-        missing: FontData::new(None, 0),
-        default_style: TextStyle::default(),
-        indent: 0.0,
-        rules: Rules::new(options),
-    };
+    let mut ctx = Ctx::new(fonts, spans, inlines, features.gsub_mask(), Rules::new(options));
+    let parts = shape(&ctx, options);
+    ctx.set_indent(options, parts.bidi_on);
+    lines(&ctx, &parts, options)
+}
+
+impl<'a> Ctx<'a> {
+    fn new(fonts: &'a FontCollection, spans: &'a [Span<'a>], inlines: &'a [InlineBox], gsub_mask: u8, rules: Rules) -> Ctx<'a> {
+        Ctx {
+            fonts,
+            spans,
+            inlines,
+            fdata: (0..fonts.len()).map(|i| FontData::new(fonts.get(FontId(i as u32)), gsub_mask)).collect(),
+            system: Default::default(),
+            gsub_mask,
+            missing: FontData::new(None, 0),
+            default_style: TextStyle::default(),
+            indent: 0.0,
+            rules,
+        }
+    }
+
+    /// The indent of the first line (text with right-to-left parts has none).
+    fn set_indent(&mut self, options: &LayoutOptions, bidi_on: bool) {
+        self.indent = if options.indent != 0.0 && !bidi_on && options.indent.is_finite() { options.indent } else { 0.0 };
+    }
+}
+
+/// What shaping makes of a text: its items in text order (the glyphs
+/// chosen, joined and kerned) and what the line breaker needs besides
+/// them. No width is in it: the same parts give the lines for any width.
+struct Parts {
+    items: Vec<Item>,
+    /// Item index one past each paragraph's terminator.
+    para_ends: Vec<usize>,
+    bidi: Option<BidiText>,
+    /// The marks the font places (see `attach_marks`).
+    attached: Vec<Attach>,
+    text_len: usize,
+    /// A soft hyphen is in the text.
+    shy: bool,
+    /// Right-to-left or mixed text.
+    bidi_on: bool,
+}
+
+/// Text that is shaped and not yet broken into lines (see [`crate::shape`]).
+pub struct ShapedText {
+    parts: Parts,
+    /// The style of every span.
+    styles: Vec<TextStyle>,
+    inlines: Vec<InlineBox>,
+    gsub_mask: u8,
+    rules: Rules,
+    /// The system fonts and font instances of the text, in the order the
+    /// shaping came to them.
+    system: Vec<u32>,
+}
+
+impl ShapedText {
+    /// The lines of the text for `options`: the wrap width, the alignment,
+    /// the width to align in and the indent are read from it. The
+    /// direction, the breaking rules and `no_hyphens` are the ones the
+    /// text was shaped with. The result is the one [`crate::layout_inline_features`]
+    /// gives for the same text and options.
+    pub fn layout(&self, fonts: &FontCollection, options: &LayoutOptions) -> TextLayout {
+        let spans: Vec<Span> = self.styles.iter().map(|&style| Span { text: "", style }).collect();
+        let mut ctx = Ctx::new(fonts, &spans, &self.inlines, self.gsub_mask, self.rules);
+        for &face in &self.system {
+            ctx.other_fd(face);
+        }
+        ctx.set_indent(options, self.parts.bidi_on);
+        lines(&ctx, &self.parts, options)
+    }
+
+    /// The bytes the shaped text holds outside itself.
+    pub fn heap_bytes(&self) -> usize {
+        fn bytes<T>(v: &Vec<T>) -> usize {
+            v.capacity() * size_of::<T>()
+        }
+        let p = &self.parts;
+        let bidi = p.bidi.as_ref().map_or(0, |b| bytes(&b.classes) + bytes(&b.levels) + bytes(&b.para) + bytes(&b.forms));
+        bytes(&p.items) + bytes(&p.para_ends) + bytes(&p.attached) + bidi + bytes(&self.styles) + bytes(&self.inlines) + bytes(&self.system)
+    }
+}
+
+/// Shape a text and keep the result, to break it into lines for more than
+/// one width.
+pub(crate) fn shape_text(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBox], options: &LayoutOptions, features: &Features) -> ShapedText {
+    let rules = Rules::new(options);
+    let ctx = Ctx::new(fonts, spans, inlines, features.gsub_mask(), rules);
+    let mut parts = shape(&ctx, options);
+    parts.items.shrink_to_fit();
+    let system = ctx.system.iter().map_while(|s| s.get().map(|s| s.0)).collect();
+    ShapedText { parts, styles: spans.iter().map(|s| s.style).collect(), inlines: inlines.to_vec(), gsub_mask: ctx.gsub_mask, rules, system }
+}
+
+/// Choose, join and kern the glyphs of the text of `ctx`.
+fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
+    let (fonts, spans, inlines, gsub_mask) = (ctx.fonts, ctx.spans, ctx.inlines, ctx.gsub_mask);
     let text_len: usize = spans.iter().map(|s| s.text.len()).sum();
     let mut items: Vec<Item> = Vec::with_capacity(text_len + 1);
     // Right-to-left or mixed text.
     // Without the `bidi` feature all text is laid out left to right, and
     // Arabic letters keep their isolated forms (the tables are left out).
     let bidi_on = cfg!(feature = "bidi") && (options.direction == Direction::Rtl || spans.iter().any(|s| bidi::has_rtl(s.text)));
-    if options.indent != 0.0 && !bidi_on && options.indent.is_finite() {
-        ctx.indent = options.indent;
-    }
     // The width of the widest digit, for tabular numbers: (font, size bits, width).
     let mut tabular = (u32::MAX, 0u32, 0.0f32);
     // Some item is a combining mark (see `clusters` for the other marks).
@@ -426,7 +509,7 @@ pub(crate) fn layout(
             }
             skip_lf = false;
             if matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}' | '\u{85}') {
-                push_term(&mut items, cluster, si, &ctx);
+                push_term(&mut items, cluster, si, ctx);
                 para_ends.push(items.len());
                 para_start = items.len();
                 skip_lf = ch == '\r';
@@ -451,7 +534,7 @@ pub(crate) fn layout(
             // (the keycap mark joins its digit through the emoji font's GSUB)
             let mark = !ascii && is_mark(ch) && ch != '\u{20E3}' && items.len() > para_start;
             if inner && !mark {
-                let item = cluster_item(&ctx, &mut items, base_ch, ch, si);
+                let item = cluster_item(ctx, &mut items, base_ch, ch, si);
                 items.push(item);
                 clusters = true;
                 continue;
@@ -506,7 +589,7 @@ pub(crate) fn layout(
                     glyph = g;
                     advance = units * st.size;
                     if st.tabular && ch.is_ascii_digit() {
-                        (glyph, advance) = tabular_digit(&ctx, &st, font, glyph, &mut tabular);
+                        (glyph, advance) = tabular_digit(ctx, &st, font, glyph, &mut tabular);
                     }
                 } else {
                     // from U+231A on a character can show as emoji by default
@@ -534,18 +617,27 @@ pub(crate) fn layout(
     }
     let end_style = if spans.is_empty() { spans.len() as u32 } else { last_style };
     push_inlines(&mut items, usize::MAX, end_style);
-    push_term(&mut items, text_len, end_style, &ctx);
+    push_term(&mut items, text_len, end_style, ctx);
     para_ends.push(items.len());
 
-    let bidi_text = if bidi_on { Some(bidi_prepare(&ctx, &mut items, &para_ends, options)) } else { None };
+    let bidi_text = if bidi_on { Some(bidi_prepare(ctx, &mut items, &para_ends, options)) } else { None };
     let forms = bidi_text.as_ref().map_or(&[][..], |b| &b.forms[..]);
     if clusters || ctx.fdata.iter().any(|fd| fd.gsub) || ctx.system[0].get().is_some() {
-        substitute(&ctx, &mut items, gsub_mask, forms);
+        substitute(ctx, &mut items, gsub_mask, forms);
     }
-    let attached = if marks || clusters { attach_marks(&ctx, &mut items) } else { Vec::new() };
-    apply_kerning(&ctx, &mut items);
+    let attached = if marks || clusters { attach_marks(ctx, &mut items) } else { Vec::new() };
+    apply_kerning(ctx, &mut items);
+    Parts { items, para_ends, bidi: bidi_text, attached, text_len, shy, bidi_on }
+}
+
+/// Break shaped text into lines and place them: the wrap width, the
+/// alignment and the indent come in here.
+fn lines(ctx: &Ctx, parts: &Parts, options: &LayoutOptions) -> TextLayout {
+    let Parts { items, para_ends, bidi: bidi_text, attached, .. } = parts;
+    let (text_len, shy, bidi_on) = (parts.text_len, parts.shy, parts.bidi_on);
+    let inlines = ctx.inlines;
     // Lines that are not plain left-to-right text are placed by `emit_visual`.
-    let mut visual = (bidi_text.is_some() || !attached.is_empty()).then(|| Visual::new(bidi_text.as_ref(), &attached));
+    let mut visual = (bidi_text.is_some() || !attached.is_empty()).then(|| Visual::new(bidi_text.as_ref(), attached));
 
     let mut out = TextLayout {
         glyphs: Vec::with_capacity(items.len()),
@@ -563,13 +655,13 @@ pub(crate) fn layout(
         if let Some(v) = &mut visual {
             v.para = bidi_text.as_ref().map_or(0, |b| b.para[pi]);
         }
-        break_paragraph(&ctx, &items, ps, pe, max_w, &mut out, &mut visual);
+        break_paragraph(ctx, items, ps, pe, max_w, &mut out, &mut visual);
         ps = pe;
     }
 
     // A line that breaks at a soft hyphen shows a hyphen.
     if shy && max_w.is_some() {
-        show_hyphens(&ctx, &items, &mut out);
+        show_hyphens(ctx, items, &mut out);
     }
     // Alignment.
     let width = out.lines.iter().fold(0.0f32, |w, l| w.max(l.width));
@@ -584,44 +676,70 @@ pub(crate) fn layout(
         } else {
             (Vec::new(), Vec::new())
         };
-        let mut next_box = 0;
-        let mut next_run = 0;
-        for (li, line) in out.lines.iter_mut().enumerate() {
-            let mut free = avail - line.width;
-            // the last line of a paragraph is not justified
-            if options.align == TextAlign::Justify && out.glyphs.get(line.glyph_end.saturating_sub(1)).is_some_and(|g| ends.binary_search(&g.cluster).is_ok()) {
-                free = 0.0;
-            }
-            let off = match (options.align, line.rtl) {
-                (TextAlign::Justify, _) => {
-                    if !line.rtl && free > 0.0 && max_w.is_some() {
-                        justify(&mut out.glyphs[line.glyph_start..line.glyph_end], &spaces, line.x + line.width, free);
-                        line.width += free;
-                    }
-                    if line.rtl { free } else { 0.0 }
-                }
-                (TextAlign::Start, false) | (TextAlign::End, true) | (TextAlign::Left, _) => 0.0,
-                (TextAlign::Center, _) => free * 0.5,
-                (TextAlign::End, false) | (TextAlign::Start, true) | (TextAlign::Right, _) => free,
-            };
-            let off = if off.is_finite() { off.max(0.0) } else { 0.0 };
-            if off != 0.0 {
-                line.x += off;
-                for g in &mut out.glyphs[line.glyph_start..line.glyph_end] {
-                    g.x += off;
-                }
-            }
-            while let Some(r) = out.runs.get_mut(next_run).filter(|r| r.line == li) {
-                r.x += off;
-                next_run += 1;
-            }
-            while let Some(b) = out.inlines.get_mut(next_box).filter(|b| b.line == li) {
-                b.x += off;
-                next_box += 1;
-            }
-        }
+        align_lines(&mut out, options.align, avail, max_w.is_some(), &spaces, &ends);
     }
     out
+}
+
+/// Move every line of `out` to its place in `avail` pixels for `align`
+/// (the lines start at x 0, or at the indent). `wrapped`: the text has a
+/// wrap width, so `Justify` stretches the lines; `spaces` and `ends` are
+/// the clusters of the spaces and of the paragraph ends, for that.
+fn align_lines(out: &mut TextLayout, align: TextAlign, avail: f32, wrapped: bool, spaces: &[usize], ends: &[usize]) {
+    let mut next_box = 0;
+    let mut next_run = 0;
+    for (li, line) in out.lines.iter_mut().enumerate() {
+        let mut free = avail - line.width;
+        // the last line of a paragraph is not justified
+        if align == TextAlign::Justify && out.glyphs.get(line.glyph_end.saturating_sub(1)).is_some_and(|g| ends.binary_search(&g.cluster).is_ok()) {
+            free = 0.0;
+        }
+        let off = match (align, line.rtl) {
+            (TextAlign::Justify, _) => {
+                if !line.rtl && free > 0.0 && wrapped {
+                    justify(&mut out.glyphs[line.glyph_start..line.glyph_end], spaces, line.x + line.width, free);
+                    line.width += free;
+                }
+                if line.rtl { free } else { 0.0 }
+            }
+            (TextAlign::Start, false) | (TextAlign::End, true) | (TextAlign::Left, _) => 0.0,
+            (TextAlign::Center, _) => free * 0.5,
+            (TextAlign::End, false) | (TextAlign::Start, true) | (TextAlign::Right, _) => free,
+        };
+        let off = if off.is_finite() { off.max(0.0) } else { 0.0 };
+        if off != 0.0 {
+            line.x += off;
+            for g in &mut out.glyphs[line.glyph_start..line.glyph_end] {
+                g.x += off;
+            }
+        }
+        while let Some(r) = out.runs.get_mut(next_run).filter(|r| r.line == li) {
+            r.x += off;
+            next_run += 1;
+        }
+        while let Some(b) = out.inlines.get_mut(next_box).filter(|b| b.line == li) {
+            b.x += off;
+            next_box += 1;
+        }
+    }
+}
+
+/// See [`TextLayout::aligned`].
+pub(crate) fn aligned(l: &TextLayout, align: TextAlign, width: f32) -> Option<TextLayout> {
+    let line = l.lines.first()?;
+    if l.lines.len() != 1 || !l.pieces.is_empty() {
+        return None;
+    }
+    // (text that starts at the left and has no right-to-left parts is not moved at all)
+    if align == TextAlign::Start && !line.rtl && l.runs.is_empty() {
+        return Some(l.clone());
+    }
+    let mut out = l.clone();
+    // One line that is not wrapped: `Justify` stretches nothing, so the
+    // spaces are not asked for. The text is one paragraph, and it ends
+    // where the text ends.
+    align_lines(&mut out, align, width, false, &[], &[l.text_len]);
+    Some(out)
 }
 
 /// The lines that end at a soft hyphen (an item that may break after it

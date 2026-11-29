@@ -1542,9 +1542,9 @@ fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle,
     }
 }
 
-/// Lay out pieces and boxes. `para` (the text node's style) gives the alignment.
-pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
-    let mut spans: Vec<Span> = pieces
+/// The spans rf-text shapes for `pieces`.
+fn spans_of<'a>(fonts: &FontCollection, set: &FontSet, pieces: &'a [Piece]) -> Vec<Span<'a>> {
+    pieces
         .iter()
         .map(|p| Span {
             text: &p.text,
@@ -1559,7 +1559,13 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
                 word_spacing: if p.style.rare != 0 { p.style.rare().word_spacing } else { 0.0 },
             },
         })
-        .collect();
+        .collect()
+}
+
+/// The layout options of a paragraph with the style `para` for the widths
+/// `w`. Shaping reads the direction and the breaking rules from them, the
+/// line breaker the widths, the alignment and the indent.
+fn layout_options(para: &TextStyle, w: Widths) -> LayoutOptions {
     let align = match para.align {
         TextAlign::Start => rf_text::TextAlign::Start,
         TextAlign::Center => rf_text::TextAlign::Center,
@@ -1582,19 +1588,18 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
         options.keep_words = para.bits & TextStyle::KEEP_WORDS != 0;
         options.break_spaces = para.bits & TextStyle::BREAK_SPACES != 0;
     }
-    if para.rare == 0 {
-        return rf_text::layout_inline(fonts, &spans, boxes, &options);
+    if para.rare != 0 {
+        options.no_hyphens = para.rare().flags & rf_core::style::TextRare::NO_HYPHENS != 0;
     }
-    rare_layout(fonts, &mut spans, boxes, &mut options, &para.rare())
+    options
 }
 
-/// [`text_layout`] for a paragraph with rare text values: `hyphens`,
-/// `font-feature-settings`, `font-variant-ligatures`, `text-wrap: balance`
-/// and `line-clamp`.
+/// The font features of a paragraph with rare text values
+/// (`font-feature-settings`, `font-variant-ligatures`); `tnum` is put on
+/// the spans.
 #[cold]
-fn rare_layout(fonts: &FontCollection, spans: &mut [Span], boxes: &[InlineBox], options: &mut LayoutOptions, rare: &rf_core::style::TextRare) -> TextLayout {
+fn rare_features(spans: &mut [Span], rare: &rf_core::style::TextRare) -> rf_text::Features {
     use rf_core::style::TextRare;
-    options.no_hyphens = rare.flags & TextRare::NO_HYPHENS != 0;
     let mut features = rf_text::Features::default();
     if rare.flags & TextRare::NO_LIGATURES != 0 {
         (features.liga, features.clig) = (false, false);
@@ -1610,7 +1615,50 @@ fn rare_layout(fonts: &FontCollection, spans: &mut [Span], boxes: &[InlineBox], 
             _ => {}
         }
     }
-    let run = |options: &LayoutOptions| rf_text::layout_inline_features(fonts, spans, boxes, options, &features);
+    features
+}
+
+/// Shape pieces and boxes, with no width: [`text_lines`] gives the lines
+/// for any widths. `para` (the text node's style) gives the direction and
+/// the breaking rules.
+pub(crate) fn text_shape(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle) -> rf_text::ShapedText {
+    let mut spans = spans_of(fonts, set, pieces);
+    let features = if para.rare == 0 { rf_text::Features::default() } else { rare_features(&mut spans, &para.rare()) };
+    rf_text::shape(fonts, &spans, boxes, &layout_options(para, Widths::default()), &features)
+}
+
+/// The lines of shaped text for the widths `w`: what [`text_layout`]
+/// gives for the same pieces, boxes, style and widths.
+pub(crate) fn text_lines(fonts: &FontCollection, shaped: &rf_text::ShapedText, para: &TextStyle, w: Widths) -> TextLayout {
+    let options = layout_options(para, w);
+    if para.rare == 0 {
+        return shaped.layout(fonts, &options);
+    }
+    rare_lines(fonts, &|options| shaped.layout(fonts, options), &options, &para.rare())
+}
+
+/// Lay out pieces and boxes. `para` (the text node's style) gives the alignment.
+pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
+    let mut spans = spans_of(fonts, set, pieces);
+    let options = layout_options(para, w);
+    if para.rare == 0 {
+        return rf_text::layout_inline(fonts, &spans, boxes, &options);
+    }
+    let rare = para.rare();
+    let features = rare_features(&mut spans, &rare);
+    // (these values lay the text out for more than one width: shaped once)
+    if rare.flags & rf_core::style::TextRare::BALANCE != 0 && w.wrap.is_some() {
+        let shaped = rf_text::shape(fonts, &spans, boxes, &options, &features);
+        return rare_lines(fonts, &|options| shaped.layout(fonts, options), &options, &rare);
+    }
+    rare_lines(fonts, &|options| rf_text::layout_inline_features(fonts, &spans, boxes, options, &features), &options, &rare)
+}
+
+/// The lines of a paragraph with rare text values: `text-wrap: balance`
+/// and `line-clamp`. `run` lays the text out for some options.
+#[cold]
+fn rare_lines(fonts: &FontCollection, run: &dyn Fn(&LayoutOptions) -> TextLayout, options: &LayoutOptions, rare: &rf_core::style::TextRare) -> TextLayout {
+    use rf_core::style::TextRare;
     let mut tl = run(options);
     // balance: the narrowest width that keeps the number of lines
     if rare.flags & TextRare::BALANCE != 0
@@ -1692,7 +1740,7 @@ pub(crate) fn words_together(fonts: &FontCollection, set: &FontSet, pieces: &[Pi
 
 /// Whether one-line text of this style depends on the width it is aligned
 /// in: not when it starts at the left.
-fn needs_width(para: &TextStyle) -> bool {
+pub(crate) fn needs_width(para: &TextStyle) -> bool {
     !matches!(para.align, TextAlign::Start | TextAlign::Left) || para.rtl || para.bidi == rf_core::style::UnicodeBidi::Plaintext
 }
 
@@ -1712,6 +1760,15 @@ fn text_direction(para: &TextStyle) -> (rf_text::Direction, bool) {
 /// change is never laid out again, and nothing needs invalidating (a change
 /// makes a different key).
 ///
+/// Text is shaped once, whatever widths it is laid out for:
+/// - One line that sits where it starts (a label, any text that is
+///   measured) is one layout. The same line aligned in a box is that
+///   layout moved (`TextLayout::aligned`), for every width of the box.
+/// - Text that is wrapped, or has more lines to align, keeps its shaped
+///   form (`rf_text::ShapedText`: the glyphs chosen, joined and kerned,
+///   with no width in it). The lines for each width are broken from it.
+/// - A line cut with "…" is kept by the width it was cut to.
+///
 /// The cache has a byte budget and two generations. New entries and the
 /// entries that are used go into the young one. When the young one is
 /// full, the old one is dropped and the young one becomes the old one. So
@@ -1721,19 +1778,43 @@ pub(crate) struct TextCache {
     old: TextGen,
     /// The bytes one generation may hold.
     budget: usize,
-    /// Entries dropped so far.
-    evicted: u64,
+    /// What the cache did so far.
+    stats: TextStats,
     /// The key being built (kept to reuse its allocation).
     key: Vec<u8>,
+}
+
+/// What the text cache holds and did (`Ui::text_stats`): counts since the
+/// `Ui` was made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextStats {
+    /// Entries in the cache now: layouts, shaped texts, widths of words.
+    pub entries: usize,
+    /// The bytes of the entries now. The cache holds at most twice its
+    /// budget (16 MB).
+    pub bytes: usize,
+    /// Texts shaped: the glyphs of a text were chosen, joined and kerned.
+    /// Text that is in the cache is not shaped again.
+    pub shaped: u64,
+    /// Layouts made from text that was shaped before: its lines broken
+    /// for another width, one line aligned in another width, a line cut
+    /// with "…".
+    pub derived: u64,
+    /// Layouts taken from the cache as they are.
+    pub hits: u64,
+    /// Entries dropped because the cache was full.
+    pub evicted: u64,
 }
 
 /// One generation of the text cache.
 #[derive(Default)]
 struct TextGen {
-    map: FastMap<u64, Vec<CachedText>>,
+    map: Buckets<Arc<TextLayout>>,
     /// The widest word of a text (`widest_word`), by key.
-    words: FastMap<u64, Vec<WordWidth>>,
-    /// The bytes of the entries (keys and layouts).
+    words: Buckets<f32>,
+    /// Shaped text, by key (with no width).
+    shaped: Buckets<Arc<rf_text::ShapedText>>,
+    /// The bytes of the entries (keys and values).
     bytes: usize,
     entries: usize,
 }
@@ -1741,15 +1822,54 @@ struct TextGen {
 /// The bytes one generation of the text cache may hold.
 const TEXT_CACHE_BUDGET: usize = 8 << 20;
 
+/// Text of this many bytes and more that may wrap keeps its shaped form
+/// from its first layout on (see `TextCache::layout`).
+const KEEP_SHAPED_FROM: usize = 64;
+
 impl Default for TextCache {
     fn default() -> TextCache {
-        TextCache { young: TextGen::default(), old: TextGen::default(), budget: TEXT_CACHE_BUDGET, evicted: 0, key: Vec::new() }
+        TextCache { young: TextGen::default(), old: TextGen::default(), budget: TEXT_CACHE_BUDGET, stats: TextStats::default(), key: Vec::new() }
     }
 }
 
-/// The bytes a text cache entry holds: its key and its layout.
-fn text_bytes(key: &[u8], layout: &TextLayout) -> usize {
-    key.len() + size_of::<CachedText>() + size_of::<TextLayout>() + layout.heap_bytes()
+/// The first byte of a key says what the entry is: a layout has the
+/// alignment there (a small number).
+const KEY_WORDS: u8 = u8::MAX;
+const KEY_SHAPED: u8 = u8::MAX - 1;
+const KEY_CUT: u8 = u8::MAX - 2;
+
+/// A kind of value in the text cache: where it is kept in a generation,
+/// and the bytes an entry holds (its key and its value).
+trait Cached: Clone {
+    fn map(g: &mut TextGen) -> &mut Buckets<Self>;
+    fn bytes(key: &[u8], value: &Self) -> usize;
+}
+
+impl Cached for Arc<TextLayout> {
+    fn map(g: &mut TextGen) -> &mut Buckets<Self> {
+        &mut g.map
+    }
+    fn bytes(key: &[u8], value: &Self) -> usize {
+        key.len() + size_of::<(Box<[u8]>, Self)>() + size_of::<TextLayout>() + value.heap_bytes()
+    }
+}
+
+impl Cached for f32 {
+    fn map(g: &mut TextGen) -> &mut Buckets<Self> {
+        &mut g.words
+    }
+    fn bytes(key: &[u8], _: &Self) -> usize {
+        key.len() + size_of::<(Box<[u8]>, Self)>()
+    }
+}
+
+impl Cached for Arc<rf_text::ShapedText> {
+    fn map(g: &mut TextGen) -> &mut Buckets<Self> {
+        &mut g.shaped
+    }
+    fn bytes(key: &[u8], value: &Self) -> usize {
+        key.len() + size_of::<(Box<[u8]>, Self)>() + size_of::<rf_text::ShapedText>() + value.heap_bytes()
+    }
 }
 
 /// Cache entries by the hash of their key: the keys with that hash and their values.
@@ -1770,25 +1890,32 @@ fn take_from<V>(map: &mut Buckets<V>, hash: u64, i: usize) -> (Box<[u8]>, V) {
     e
 }
 
-/// A text cache entry: its full key and the layout.
-type CachedText = (Box<[u8]>, Arc<TextLayout>);
-/// The widest word of a text: its full key and the width.
-type WordWidth = (Box<[u8]>, f32);
+/// The hash of a key.
+fn key_hash(sig: &[u8]) -> u64 {
+    use std::hash::Hasher as _;
+    let mut h = rf_util::FastHasher::default();
+    h.write(sig);
+    h.finish()
+}
+
 /// Text sizes by (node, known width, known height, available width).
 type Measured = FastMap<(NodeId, u32, u32, u32), L::Size<f32>>;
 
 impl TextCache {
-    /// For memory reports: the bytes of the entries (keys and layouts),
+    /// For memory reports: the bytes of the entries (keys and values),
     /// and how many there are. The layouts' addresses go into `seen`.
     fn memory(&self, seen: &mut FastSet<usize>) -> (usize, usize) {
         let mut bytes = self.key.capacity();
         for g in [&self.young, &self.old] {
-            bytes += rf_util::mem::map_bytes(&g.map) + rf_util::mem::map_bytes(&g.words);
-            for (key, _) in g.words.values().flatten() {
-                bytes += key.len() + size_of::<WordWidth>();
+            bytes += rf_util::mem::map_bytes(&g.map) + rf_util::mem::map_bytes(&g.words) + rf_util::mem::map_bytes(&g.shaped);
+            for (key, w) in g.words.values().flatten() {
+                bytes += <f32 as Cached>::bytes(key, w);
+            }
+            for (key, shaped) in g.shaped.values().flatten() {
+                bytes += Cached::bytes(key, shaped);
             }
             for (key, layout) in g.map.values().flatten() {
-                bytes += key.len() + size_of::<CachedText>();
+                bytes += key.len() + size_of::<(Box<[u8]>, Arc<TextLayout>)>();
                 if seen.insert(Arc::as_ptr(layout) as usize) {
                     bytes += size_of::<TextLayout>() + layout.heap_bytes();
                 }
@@ -1797,10 +1924,16 @@ impl TextCache {
         (bytes, self.young.entries + self.old.entries)
     }
 
+    /// What the cache holds and did.
+    pub(crate) fn stats(&self) -> TextStats {
+        TextStats { entries: self.young.entries + self.old.entries, bytes: self.young.bytes + self.old.bytes, ..self.stats }
+    }
+
     /// (entries, bytes of the entries, entries dropped so far): for tests.
     #[cfg(test)]
     pub(crate) fn counts(&self) -> (usize, usize, u64) {
-        (self.young.entries + self.old.entries, self.young.bytes + self.old.bytes, self.evicted)
+        let s = self.stats();
+        (s.entries, s.bytes, s.evicted)
     }
 
     /// Set the bytes one generation may hold (for tests).
@@ -1809,37 +1942,30 @@ impl TextCache {
         self.budget = bytes;
     }
 
-    /// The layout of `sig`: from the young generation, or from the old
+    /// The value of `sig`: from the young generation, or from the old
     /// one (it moves to the young one: it is used).
-    fn find(&mut self, hash: u64, sig: &[u8]) -> Option<Arc<TextLayout>> {
-        if let Some(i) = find_in(&self.young.map, hash, sig) {
-            return Some(self.young.map[&hash][i].1.clone());
+    fn find<V: Cached>(&mut self, hash: u64, sig: &[u8]) -> Option<V> {
+        let young = V::map(&mut self.young);
+        if let Some(i) = find_in(young, hash, sig) {
+            return Some(young[&hash][i].1.clone());
         }
-        let i = find_in(&self.old.map, hash, sig)?;
-        let e = take_from(&mut self.old.map, hash, i);
-        let bytes = text_bytes(&e.0, &e.1);
+        let old = V::map(&mut self.old);
+        let i = find_in(old, hash, sig)?;
+        let e = take_from(old, hash, i);
+        let bytes = V::bytes(&e.0, &e.1);
         self.old.bytes -= bytes;
         self.old.entries -= 1;
-        let tl = e.1.clone();
-        self.young.map.entry(hash).or_default().push(e);
+        let value = e.1.clone();
+        V::map(&mut self.young).entry(hash).or_default().push(e);
         self.added(bytes);
-        Some(tl)
+        Some(value)
     }
 
-    /// The widest word of `sig` (see `find`).
-    fn find_word(&mut self, hash: u64, sig: &[u8]) -> Option<f32> {
-        if let Some(i) = find_in(&self.young.words, hash, sig) {
-            return Some(self.young.words[&hash][i].1);
-        }
-        let i = find_in(&self.old.words, hash, sig)?;
-        let e = take_from(&mut self.old.words, hash, i);
-        let bytes = e.0.len() + size_of::<WordWidth>();
-        self.old.bytes -= bytes;
-        self.old.entries -= 1;
-        let w = e.1;
-        self.young.words.entry(hash).or_default().push(e);
+    /// Keep `value` for `sig` (in the young generation).
+    fn keep<V: Cached>(&mut self, hash: u64, sig: &[u8], value: V) {
+        let bytes = V::bytes(sig, &value);
+        V::map(&mut self.young).entry(hash).or_default().push((sig.into(), value));
         self.added(bytes);
-        Some(w)
     }
 
     /// The full key of a layout as bytes (numbers as raw bytes: no
@@ -1856,14 +1982,15 @@ impl TextCache {
         let indent = if para.rare != 0 { para.rare().indent } else { 0.0 };
         let extra = rules != 0 || indent != 0.0 || para.rare != 0;
         sig.push(para.rtl as u8 | (para.bidi as u8) << 1 | (extra as u8) << 7);
+        // (the widths are in the key at a fixed place: after the two bytes above)
+        sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
+        sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         if extra {
             sig.extend_from_slice(&rules.to_le_bytes());
             sig.extend_from_slice(&indent.to_bits().to_le_bytes());
             // (the rare values of the paragraph: clamp, balance, features ...)
             sig.extend_from_slice(&para.rare.to_le_bytes());
         }
-        sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
-        sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         for p in pieces {
             let st = &p.style;
             sig.extend_from_slice(&font_for(fonts, set, st).0.to_le_bytes());
@@ -1903,20 +2030,17 @@ impl TextCache {
     /// number is kept per text, not a layout per word. Plain text is
     /// measured with one layout for all its words (`words_together`).
     fn widest_word(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &TextStyle) -> f32 {
-        use std::hash::Hasher as _;
         let (mut sig, _) = self.sign(fonts, set, pieces, &[], para, Widths::default());
         // (no alignment has this number: the key is not a layout's)
-        sig[0] = u8::MAX;
-        let mut h = rf_util::FastHasher::default();
-        h.write(&sig);
-        let hash = h.finish();
-        if let Some(w) = self.find_word(hash, &sig) {
+        sig[0] = KEY_WORDS;
+        let hash = key_hash(&sig);
+        if let Some(w) = self.find::<f32>(hash, &sig) {
             self.key = sig;
             return w;
         }
+        self.stats.shaped += 1;
         let w = words_together(fonts, set, pieces, para).unwrap_or_else(|| words_alone(fonts, set, pieces, para));
-        self.young.words.entry(hash).or_default().push((sig.as_slice().into(), w));
-        self.added(sig.len() + size_of::<WordWidth>());
+        self.keep(hash, &sig, w);
         self.key = sig;
         w
     }
@@ -1928,12 +2052,11 @@ impl TextCache {
         self.young.entries += 1;
         if self.young.bytes > self.budget {
             let old = std::mem::replace(&mut self.old, std::mem::take(&mut self.young));
-            self.evicted += old.entries as u64;
+            self.stats.evicted += old.entries as u64;
         }
     }
 
-    fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> Arc<TextLayout> {
-        use std::hash::Hasher as _;
+    pub(crate) fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> Arc<TextLayout> {
         // Start-aligned text does not depend on the width it is aligned
         // in: measuring and the final layout of `nowrap` text share one entry.
         let w = if needs_width(para) { w } else { Widths { align: None, ..w } };
@@ -1942,35 +2065,126 @@ impl TextCache {
         // the bucket. Each piece has a fixed-size header with its length,
         // so text and numbers cannot be mistaken for each other.
         let (mut sig, extra) = self.sign(fonts, set, pieces, boxes, para, w);
-        let mut h = rf_util::FastHasher::default();
-        h.write(&sig);
-        let hash = h.finish();
-        if let Some(tl) = self.find(hash, &sig) {
+        let hash = key_hash(&sig);
+        if let Some(tl) = self.find::<Arc<TextLayout>>(hash, &sig) {
+            self.stats.hits += 1;
             self.key = sig;
             return tl;
         }
+        // (where the two widths are in the key, and a width that is not set)
+        const WRAP: std::ops::Range<usize> = 2..6;
+        const ALIGN: std::ops::Range<usize> = 6..10;
+        const NO_WIDTH: [u8; 4] = u32::MAX.to_le_bytes();
         // Start-aligned text that fits the wrap width is laid out as
         // without one: share that entry (a label is measured without a
         // width, then laid out in its box) instead of keeping a copy.
         if let Some(wrap) = w.wrap.filter(|_| !extra && !needs_width(para) && boxes.is_empty()) {
-            // (the wrap width is in the key at a fixed place: after the two flag bytes)
-            let at = 2;
-            sig[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-            let mut h = rf_util::FastHasher::default();
-            h.write(&sig);
-            let free = self.find(h.finish(), &sig);
-            sig[at..at + 4].copy_from_slice(&wrap.to_bits().to_le_bytes());
+            sig[WRAP].copy_from_slice(&NO_WIDTH);
+            let free = self.find::<Arc<TextLayout>>(key_hash(&sig), &sig);
+            sig[WRAP].copy_from_slice(&wrap.to_bits().to_le_bytes());
             if let Some(tl) = free.filter(|tl| tl.width <= wrap) {
+                self.stats.hits += 1;
                 self.key = sig;
                 return tl;
             }
         }
-        let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, w));
-        let bytes = text_bytes(&sig, &tl);
-        self.young.map.entry(hash).or_default().push((sig.as_slice().into(), tl.clone()));
-        self.added(bytes);
+        let tl = match (w.wrap, w.align) {
+            // One line per paragraph, where it starts: one layout, and no
+            // more is asked of most texts. A long text that may wrap most
+            // often does, in the box it gets: its shaped form is kept now.
+            (None, None) if para.nowrap || pieces.iter().map(|p| p.text.len()).sum::<usize>() < KEEP_SHAPED_FROM => {
+                self.stats.shaped += 1;
+                text_layout(fonts, set, pieces, boxes, para, w)
+            }
+            // One line aligned in a width: the line laid out where it
+            // starts (the measured one), moved. Text with more lines, and
+            // text whose indent comes from the width, is laid out from its
+            // shaped form.
+            (None, Some(width)) if !extra => {
+                sig[ALIGN].copy_from_slice(&NO_WIDTH);
+                let free_hash = key_hash(&sig);
+                let free = match self.find::<Arc<TextLayout>>(free_hash, &sig) {
+                    Some(tl) => tl,
+                    None => {
+                        self.stats.shaped += 1;
+                        let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, Widths::default()));
+                        self.keep(free_hash, &sig, tl.clone());
+                        tl
+                    }
+                };
+                sig[ALIGN].copy_from_slice(&width.to_bits().to_le_bytes());
+                match free.aligned(layout_options(para, w).align, width) {
+                    Some(tl) => {
+                        self.stats.derived += 1;
+                        tl
+                    }
+                    None => self.lines(fonts, set, pieces, boxes, para, w, &mut sig),
+                }
+            }
+            _ => self.lines(fonts, set, pieces, boxes, para, w, &mut sig),
+        };
+        let tl = Arc::new(tl);
+        self.keep(hash, &sig, tl.clone());
         self.key = sig;
         tl
+    }
+
+    /// The layout of text for the widths `w`, from its shaped form: taken
+    /// from the cache, or made and kept there. `sig` is the key of the
+    /// layout (it is the same after the call).
+    #[allow(clippy::too_many_arguments)]
+    fn lines(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths, sig: &mut [u8]) -> TextLayout {
+        // the key of the shaped text: the layout's, with no widths and no alignment
+        let (kind, widths) = (sig[0], <[u8; 8]>::try_from(&sig[2..10]).expect("eight bytes"));
+        sig[0] = KEY_SHAPED;
+        sig[2..10].fill(u8::MAX);
+        let hash = key_hash(sig);
+        let shaped = match self.find::<Arc<rf_text::ShapedText>>(hash, sig) {
+            Some(shaped) => {
+                self.stats.derived += 1;
+                shaped
+            }
+            None => {
+                self.stats.shaped += 1;
+                let shaped = Arc::new(text_shape(fonts, set, pieces, boxes, para));
+                self.keep(hash, sig, shaped.clone());
+                shaped
+            }
+        };
+        sig[0] = kind;
+        sig[2..10].copy_from_slice(&widths);
+        text_lines(fonts, &shaped, para, w)
+    }
+
+    /// `tl` (the layout of this text for `w`) cut to `width` with "…" at
+    /// its end (`TextLayout::ellipsize`), kept by that width. `None`: it
+    /// fits, or it is not text that is cut.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ellipsized(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths, tl: &TextLayout, width: f32) -> Option<Arc<TextLayout>> {
+        if !tl.overflows(width) {
+            return None;
+        }
+        let w = if needs_width(para) { w } else { Widths { align: None, ..w } };
+        let (mut sig, _) = self.sign(fonts, set, pieces, boxes, para, w);
+        // the key of the cut line: the layout's, with the alignment and the cut width after it
+        sig.push(sig[0]);
+        sig.extend_from_slice(&width.to_bits().to_le_bytes());
+        sig[0] = KEY_CUT;
+        let hash = key_hash(&sig);
+        let cut = match self.find::<Arc<TextLayout>>(hash, &sig) {
+            Some(cut) => {
+                self.stats.hits += 1;
+                Some(cut)
+            }
+            None => tl.ellipsize(fonts, width).map(|cut| {
+                self.stats.derived += 1;
+                let cut = Arc::new(cut);
+                self.keep(hash, &sig, cut.clone());
+                cut
+            }),
+        };
+        self.key = sig;
+        cut
     }
 }
 
@@ -5137,6 +5351,7 @@ impl FrameState {
         let mut redo: Vec<NodeId> = Vec::new();
         let laid_before = self.cache.counters().laid_out;
         let laid_out;
+        let shaped_before = self.text_cache.borrow().stats.shaped;
         {
             let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height));
             // (a node listed in both ways has another style: marked last)
@@ -5310,7 +5525,8 @@ impl FrameState {
             rf_trace::startup::add("layout", us(total - t_style), us(t_flex - t_style));
             rf_trace::startup::add("text and places", us(total - t_flex), us(total - t_flex));
         }
-        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, ..Default::default() };
+        let shaped = (self.text_cache.borrow().stats.shaped - shaped_before) as usize;
+        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, shaped, ..Default::default() };
         self.stats
     }
 
@@ -5574,9 +5790,9 @@ impl FrameState {
                         } else {
                             // text-overflow: ellipsis, for one line that is cut at the box
                             if own.bits & TextStyle::ELLIPSIS != 0 && w.wrap.is_none() && nl.style.paint.clip
-                                && let Some(cut) = tl.ellipsize(fonts, content.width)
+                                && let Some(cut) = self.text_cache.borrow_mut().ellipsized(fonts, &set, &p.list, &boxes, &own, w, &tl, content.width)
                             {
-                                tl = Arc::new(cut);
+                                tl = cut;
                             }
                             // a text broken across columns: its later lines move
                             if let Some(pieces) = self.pieces_of(ctx, &types, id) {
