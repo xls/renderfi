@@ -2461,9 +2461,20 @@ A plugin adds widget types, providers and functions (guide:
   small translator, rf-shadergen (`cargo run -p rf-shadergen`; the
   generated files are checked in too). It reads a part of GLSL and keeps
   every expression as it is, so each backend computes the same operations
-  in the same order. The 3D shaders (mesh3d) are still translated by hand;
-  such a translation keeps the functions of the GLSL, and the list is at
-  the head of each translated file.
+  in the same order. The HLSL and MSL of the 3D shaders (mesh3d.vert,
+  mesh3d.frag) are still translated by hand; such a translation keeps the
+  functions of the GLSL, and the list is at the head of each translated
+  file. Their WGSL comes from rf-shadergen, which knows `mat4` for
+  `mat4 * vec4` (WGSL only) for this.
+
+  WebGPU draws 3D scenes with the same passes as Vulkan
+  (`rf-webgpu/src/mesh3d.rs`). What differs: WebGPU has no dynamic
+  culling and depth states, so there is a pipeline for each state; push
+  constants are a uniform buffer at a dynamic offset (256 bytes per draw,
+  filled for all draws of a frame before the frame); and all textures of
+  a pass have one size, so the multisampled and depth textures are made
+  per view size and freed when no frame used them for three frames.
+  Deno's WebGPU draws `examples/web_3d` with the same bytes as rf-vulkan.
 
   The frame code is shared too: `rf_render::gpu::GpuRenderer<D>` over a
   small `Device` trait. `GpuRenderer` holds the builder, the frame slots,
@@ -2694,7 +2705,8 @@ so the UI does not care where the pixels come from.
   written once, in GLSL: rf-shadergen makes the HLSL (Direct3D 12), the
   MSL (Metal) and the WGSL from it. For this it knows uniform blocks,
   `texture()` with a sampler per texture, `dFdx`, `dFdy` and
-  `gl_FrontFacing`. The vertex stages stay hand-written; they have a
+  `gl_FrontFacing`. The vertex stages of HLSL and MSL stay hand-written
+  (WebGPU's comes from rf-shadergen); they have a
   `MATERIAL` variant (`mesh3d.vs.hlsl` with `MATERIAL`,
   `mesh3d_vertex_material` in `mesh3d.metal`) whose outputs have the
   names and the order of the pixel shader's inputs (Direct3D links them

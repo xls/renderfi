@@ -19,7 +19,7 @@ cmd=${1:-check}
 # packages unless the arguments name some (`-- -D warnings` names none).
 case " $* " in
 *" -p "* | *" --package"* | *" --workspace "*) ;;
-*) set -- -p web-hello -p web-effects -p game-hud -p showcase -p rf-webgpu -p rf-net -p rf-store "$@" ;;
+*) set -- -p web-hello -p web-effects -p web-3d -p game-hud -p showcase -p rf-webgpu -p rf-net -p rf-store "$@" ;;
 esac
 
 . scripts/web_env.sh

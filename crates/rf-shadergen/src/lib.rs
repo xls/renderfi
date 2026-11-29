@@ -13,10 +13,12 @@
 //! | `shaders/wgsl/ui.vert.wgsl`, `ui.frag.wgsl` | rf-webgpu |
 //! | `shaders/hlsl/mesh3d.material.ps.hlsl` | rf-d3d12 |
 //! | `shaders/msl/mesh3d.material.metal` | rf-metal |
-//! | `shaders/wgsl/mesh3d.material.frag.wgsl` | none yet (rf-webgpu has no 3D pipeline) |
+//! | `shaders/wgsl/mesh3d.material.frag.wgsl` | rf-webgpu |
+//! | `shaders/wgsl/mesh3d.vert.wgsl`, `mesh3d.frag.wgsl` | rf-webgpu |
 //!
-//! The other 3D shaders (`mesh3d.vert`, `mesh3d.frag`) are still
-//! translated by hand: they use matrices and arrays.
+//! The other 3D shaders (`mesh3d.vert`, `mesh3d.frag`) are translated by
+//! hand to HLSL and MSL; only their WGSL is made here. `mat4` is only
+//! known for WGSL (`mat4 * vec4`).
 //!
 //! `cargo run -p rf-shadergen` writes them; `-- --check` only says whether
 //! they are current (exit code 1 when not), and so does
@@ -37,8 +39,9 @@
 //!
 //! A part of GLSL 4.50, the part these shaders need:
 //!
-//! - Types: `bool int uint float`, their vectors, structs, `sampler2D`.
-//!   No matrices, arrays only as the array of a storage buffer.
+//! - Types: `bool int uint float`, their vectors, structs, `sampler2D`,
+//!   and `mat4` for `mat4 * vec4` (WGSL only). Arrays only as the array of
+//!   a storage buffer.
 //! - Declarations: constants (a number), structs, global variables of the
 //!   invocation, a push constant block, uniform blocks (`layout(set,
 //!   binding) uniform Block { ... } name;`), readonly std430 buffers of
@@ -179,6 +182,20 @@ pub fn material_config() -> Config {
         hlsl_registers: &[("material", 1), ("base_map", 0), ("metallic_roughness_map", 1), ("normal_map", 2), ("occlusion_map", 3), ("emissive_map", 4)],
         wgsl_sampler_shift: 5,
     }
+}
+
+/// The interface of the 3D vertex shader (shaders/mesh3d.vert) and the
+/// plain and textured 3D pixel shader (shaders/mesh3d.frag) that the GLSL
+/// does not say. Only their WGSL is made here (HLSL and MSL are by hand).
+///
+/// - The push constants are group 1, binding 0, as for the material pixel
+///   shader: every 3D pipeline of rf-webgpu has the same group 1.
+/// - The base color texture of `TEXTURED` is group 0, binding 0, its
+///   sampler binding 1.
+/// - The variants `MATERIAL` (vertex) and `TEXTURED` (pixel) are cut by
+///   rf-webgpu (`rf_webgpu::shaders::cut`).
+pub fn mesh3d_config() -> Config {
+    Config { msl_instance: "", msl_inputs: &[], msl_buffers: &[], wgsl_push: (1, 0), wgsl_bgra: &[], wgsl_variants: &["MATERIAL", "TEXTURED"], hlsl_registers: &[], wgsl_sampler_shift: 1 }
 }
 
 /// Names each language reserves, or that the generated code uses itself.
@@ -444,8 +461,33 @@ pub fn generate(root: &Path) -> Result<Vec<(String, String)>, String> {
         text.push_str(&emit_one(Target::Wgsl, &material, &cfg, "mesh3d_material")?);
         files.push(("shaders/wgsl/mesh3d.material.frag.wgsl".to_string(), text));
     }
+
+    // the other 3D shaders: only WGSL (HLSL and MSL are by hand, see above)
+    let cfg = mesh3d_config();
+    for (rel, stage, path, what) in [
+        ("shaders/mesh3d.vert", Stage::Vertex, "shaders/wgsl/mesh3d.vert.wgsl", "The 3D vertex shader for WebGPU (rf-webgpu)."),
+        ("shaders/mesh3d.frag", Stage::Fragment, "shaders/wgsl/mesh3d.frag.wgsl", "The plain and textured 3D pixel shader for WebGPU (rf-webgpu)."),
+    ] {
+        let c = read(rel, stage)?;
+        let mut text = generated_header(&[&c.module.path], what);
+        text.push_str("//\n");
+        text.push_str(MESH3D_WGSL_NOTES);
+        text.push_str("//\n");
+        head(&mut text, &c.module);
+        text.push('\n');
+        text.push_str(&emit_one(Target::Wgsl, &c, &cfg, "mesh3d")?);
+        files.push((path.to_string(), text));
+    }
     Ok(files)
 }
+
+const MESH3D_WGSL_NOTES: &str = "\
+// Group 1: the push constants (binding 0), as in the material pixel shader.
+// Group 0 (TEXTURED): the base color texture (binding 0) and its sampler
+// (binding 1). Variants: the lines between `// #ifdef MATERIAL` (or
+// TEXTURED) and `// #endif` are only in that variant; rf-webgpu cuts them
+// (`rf_webgpu::shaders::cut`).
+";
 
 const MATERIAL_HLSL_NOTES: &str = "\
 // Registers: b0 = the push constants (root constants of mesh3d.vs.hlsl),
@@ -467,7 +509,7 @@ const MATERIAL_MSL_NOTES: &str = "\
 const MATERIAL_WGSL_NOTES: &str = "\
 // Group 0: the material (binding 0), the maps (bindings 1 to 5) and their
 // samplers (bindings 6 to 10). Group 1: the push constants (binding 0).
-// rf-webgpu has no 3D pipeline yet: nothing loads this file so far.
+// The vertex shader is shaders/wgsl/mesh3d.vert.wgsl with MATERIAL.
 ";
 
 /// The files of `generate` whose checked-in text differs.
