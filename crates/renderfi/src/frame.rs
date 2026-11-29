@@ -5113,7 +5113,7 @@ impl FrameState {
         if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() {
             // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
-            (self.stats.styled, self.stats.matched) = (0, 0);
+            (self.stats.styled, self.stats.matched, self.stats.laid_out, self.stats.shaped) = (0, 0, 0, 0);
             return self.stats;
         }
         let t0 = Instant::now();
@@ -6320,6 +6320,10 @@ impl FrameState {
         }
         let none = |n: NodeId| self.layout(n).is_some_and(|l| l.style.layout.display == L::Display::None);
         if none(id) || path.iter().any(|&p| none(p)) {
+            return true;
+        }
+        // (inside a node whose content is skipped: nothing of it is drawn)
+        if !self.skips.is_empty() && path.iter().any(|&p| self.skips.skipped(p)) {
             return true;
         }
         // (a node that has no box yet, and is not below `display: none`: not known)

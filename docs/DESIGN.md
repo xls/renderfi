@@ -967,6 +967,77 @@ change, not the size of the tree. The three passes:
    The cache keys are the exact bits of the constraints: a cached result
    is the same as a new one, and an incremental layout gives the very
    same numbers as a full one.
+
+   **A change ends at the first node that keeps its size** (2026-11-29).
+   Most boxes are no boundary of the kind above: a row of a list has the
+   height of its label, and a list measures every row for its smallest
+   size (the automatic minimum of a flex item). Before, a new text in one
+   row of 1,000 laid out the list: 265 µs. Now the results of a node above
+   a change are not dropped at once. The node is *checked*: every size it
+   gave before is worked out again, for the very constraints it was asked
+   with (the keys of its cache entries), and compared bit for bit. All the
+   same: the node is laid out again where it is, and nothing above it is
+   looked at. Else the node above it is checked in the same way. The
+   deepest nodes are checked first, so each check reads the new sizes of
+   what is below. A node whose own style changed is not checked (the node
+   above reads its margins and its alignment): the check starts at its
+   parent. A node that changed only in what is inside it (a text, a
+   picture, its list of children) is checked itself
+   (`LayoutCache::mark_content`; the frame knows the difference from
+   `same_layout`).
+
+   Why this is safe: the node above a node reads nothing of it but its
+   style and the sizes it gives. The check does not apply where that is
+   not so, and then the results are dropped as before:
+
+   | Case | Why no check |
+   |---|---|
+   | The parent is a box with columns | It breaks the text of its children itself, between lines (`line_bottoms`): text of the same height can break elsewhere |
+   | The node has `display: contents` (and children), or is `display: none` | Its children are laid out by the node above it; a hidden node has no sizes |
+   | A size of the node comes from its content (`min-content`, `max-content`, `fit-content`, in `width`, `height` or a minimum or maximum) | The constraint in the key is then the size found, not the question that was asked |
+   | The node was a leaf and has children now, or the other way round | A leaf is asked with simpler constraints, so its keys are not the questions a container gets. (A node whose content is skipped by `content-visibility` is asked as the container it is: `LayoutTree::left_out`.) |
+   | The node was measured in more ways than its four slots hold | Not all its old sizes are at hand |
+   | The node is the root | It is laid out from the window's size in any case |
+
+   A baseline is a part of the sizes that are compared, and so are the
+   margins that collapse through a block. So a row that lines its items up
+   by baselines sees a new baseline, and block margins that changed reach
+   the blocks above.
+
+   The cost when the size does change is the same as before: the sizes
+   the check works out are the ones the node above asks for next, and they
+   are in the cache then. `LayoutCache::counters` counts the nodes laid
+   out, measured, checked and the checks that ended a change;
+   `FrameStats::laid_out` is the number of nodes laid out in an update.
+   `RF_LAYOUT_CHECKS=0` turns the checks off (the layout is the same).
+
+   **CSS `contain`.** `contain: size` gives the layout the size of the
+   box without its content (`Style::CONTAIN_WIDTH`, `CONTAIN_HEIGHT`, with
+   `contain-intrinsic-size` as the size the content counts as). `contain:
+   layout` (`CONTAIN_LAYOUT`) keeps the margins of the children inside,
+   gives the box no baseline and keeps what sticks out of it from the
+   content size of the boxes above. With both, a box is a boundary of the
+   first kind: nothing is checked. `contain: paint` clips at the padding
+   box. `layout` and `paint` hold the `position: fixed` nodes inside and
+   make a stacking context, as a transform does.
+
+   **`content-visibility: auto`** (`renderfi/src/skip.rs`). What is inside
+   a node out of view is not laid out and not drawn. The layout sees such
+   a node as a leaf whose content has the size `contain-intrinsic-size`
+   gives (with `auto`: the size it had when it last showed). The nodes
+   inside keep their styles and have no boxes. After each update that laid
+   something out, scrolled or moved the focus, the states are made right
+   for the view (`FrameState::skip_pass`): a skipped node within 200
+   pixels of the view shows, a node 320 pixels out of view is skipped, and
+   the update runs again for them (at most 4 rounds). The nodes are looked
+   at by parent, in groups of 64 children with the box around them and the
+   number that show: a group with nothing showing that is far away costs
+   one test. A node that shows or is skipped at the size it had ends the
+   change at itself (the check above), so a scroll step costs the rows
+   that come into view. A change inside a skipped node lays nothing out.
+   The state depends on what was shown before, so a skipped node can have
+   another size than in an update that starts over: this is the one place
+   where the layout follows the history, as in a browser.
 3. **Places and text.** Only nodes with a new box get their place in the
    window and their text layout made again. A subtree that only moved
    gets new positions (parent position plus local box, the same sum a
@@ -1013,9 +1084,13 @@ measured sizes during one update.
    - Code: `crates/renderfi/src/kept.rs`.
 
 Checked by tests: `rf-layout` lays out random trees (flex, block with
-collapsing margins, grid, absolute boxes, hidden subtrees) after random
-edits both ways and compares every number bit for bit
-(`tests/incremental.rs`). `renderfi` does the same for whole UIs: random
+collapsing margins, grid, columns, absolute boxes, hidden subtrees,
+containment, nodes whose children are left out) after random edits both
+ways and compares every number bit for bit (`tests/incremental.rs`; the
+edits are reported as a change of the style or of the content, and the
+test counts the checks that ended a change and the ones that did not).
+Tests of their own show that a change ends at a row that keeps its
+height, and that each case of the table above gets no check. `renderfi` does the same for whole UIs: random
 changes (new, moved and destroyed nodes, classes, properties, text,
 spans and boxes in text, text fields, native widgets with fixed and
 content sizes and ones that place their children, hover, resizes across
@@ -2794,6 +2869,41 @@ Before committing to the batched UI path, benchmark a mock modeler frame at 4K
 Gaps: contextual GSUB and GPOS lookups, multiple substitution that gives
 more than one glyph, cursive attachment (§5.4 says what that means for
 Arabic fonts).
+
+**Text is shaped once** (2026-11-29). A layout has two parts. Shaping
+chooses the glyphs, joins them (ligatures, marks, right-to-left runs) and
+kerns them: the costly part, and no width is in it. Line breaking puts
+the shaped items on lines for a wrap width and aligns the lines.
+`rf_text::shape` gives the first part as a `ShapedText`;
+`ShapedText::layout` makes the lines from it, as often as wanted, and
+gives the very layout that one call of `layout_inline_features` gives
+(`tests/shaped.rs`: random text, spans, boxes and options, compared bit
+for bit). `TextLayout::aligned` moves one line that is not wrapped to its
+place in a width, with the code that aligns the lines of a layout.
+
+The text cache of a `Ui` (`TextCache` in `renderfi/src/frame.rs`) uses
+them so that only text with new characters, a new font or a new size is
+shaped:
+
+| What is asked | What the cache does |
+|---|---|
+| One line where it starts (a label, any text that is measured) | One layout, shaped once |
+| The same line aligned in a box (centered, right, right-to-left) | The layout above, moved: for every width of the box |
+| Text that wraps, or has more lines to align | Its shaped form is kept; the lines for each width are broken from it. Text of 64 bytes and more that may wrap keeps its shaped form from its first layout on |
+| A line cut with `text-overflow: ellipsis` | Kept by the width it was cut to |
+| `text-wrap: balance` (up to ten layouts for one text) | One shaping, then lines only |
+
+The keys are the full content: the text and style of each piece, the
+boxes in the text, the direction and the rules, and for a layout the two
+widths. So nothing is ever invalidated: a change is another key. The
+cache has a byte budget (8 MB for each of two generations: what is used
+moves to the young one, and the old one is dropped when the young one is
+full). `Ui::text_stats` gives its entries and bytes and counts the texts
+shaped, the layouts made from shaped text, the layouts taken as they are
+and the entries dropped; `FrameStats::shaped` is the number of texts
+shaped in an update. `cache_tests.rs` asks random texts for random widths
+in a random order, with a small budget too, and compares each layout with
+one made from nothing.
 
 Arabic and Hebrew are shaped by our own code (§5.4). Scripts that need
 reordering and conjuncts (Indic) may use `harfrust` behind an optional

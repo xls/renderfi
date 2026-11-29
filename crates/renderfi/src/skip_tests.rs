@@ -335,3 +335,27 @@ fn contain_matches_a_full_update() {
     }
     assert!(contained > 20 * cases as usize, "{contained} boxes with containment");
 }
+
+/// An animation inside skipped content sleeps: it does not keep the UI
+/// animating. It runs again when its row shows.
+#[test]
+fn an_animation_in_a_skipped_row_sleeps() {
+    let (mut ui, list, rows) = list(300, "height: 24; content-visibility: auto; contain-intrinsic-size: 20");
+    ui.set_time(0.0);
+    ui.set_stylesheet("spin", "@keyframes blink { from { opacity: 0.2 } to { opacity: 1 } } .blink { animation: blink 1s linear infinite }").unwrap();
+    let icon = kids(&ui, rows[200])[0];
+    ui.set(icon, "class", "icon blink").unwrap();
+    ui.update(W, H);
+    ui.set_time(0.1);
+    ui.update(W, H);
+    assert!(ui.layout(icon).is_none(), "row 200 is out of view");
+    assert!(ui.frame.is_asleep(icon) && !ui.is_animating(), "the animation sleeps");
+    assert!(!ui.can_be_seen(icon));
+    // the row comes into view: the animation runs
+    let top = rect(&ui, rows[200]).1;
+    ui.set_scroll_offset(list, 0.0, top - 50.0);
+    ui.update(W, H);
+    ui.set_time(0.2);
+    ui.update(W, H);
+    assert!(ui.layout(icon).is_some() && !ui.frame.is_asleep(icon) && ui.is_animating());
+}

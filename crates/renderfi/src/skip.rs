@@ -17,9 +17,11 @@
 //! view costs one test. So a list of 100,000 rows costs a scroll frame
 //! what its groups cost, not what its rows cost.
 //!
-//! What is the same with and without it: nothing. A skipped node has
-//! another size than a shown one unless its intrinsic size says the same,
-//! as in a browser. The layout of what shows is the layout it has anyway.
+//! The layout with it is not the layout without it, as in a browser: a
+//! skipped node has the size `contain-intrinsic-size` gives, not the size
+//! of its content. And the state follows what showed before, so an update
+//! that starts over can give another layout. What shows has the boxes it
+//! has in any case (`skip_tests.rs`).
 
 use rf_core::style::{CONTAIN_REMEMBER, ContentVisibility};
 use rf_core::{Context, NodeId};

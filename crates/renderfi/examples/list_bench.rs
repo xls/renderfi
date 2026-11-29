@@ -25,9 +25,9 @@
 //!   view.
 //!
 //! For each case it prints the median time of the update (styles, layout,
-//! text) and of the display list, the heap allocations per frame, and how
-//! many boxes the update laid out again. Nothing is shown: there is no
-//! window.
+//! text) and of the display list, the nodes the update styled and laid
+//! out and the texts it shaped per frame, and the heap allocations per
+//! frame. Nothing is shown: there is no window.
 
 use renderfi::{NodeId, Ui};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -134,7 +134,7 @@ impl Bench {
             self.ui.prepare_frame(w, h);
         }
         let (mut update, mut list, mut allocs) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut style, mut flex, mut text) = (0u128, 0u128, 0u128);
+        let (mut styled, mut laid_out, mut shaped) = (0, 0, 0);
         for k in 8..8 + frames {
             change(self, k);
             let a = ALLOCS.load(Ordering::Relaxed);
@@ -145,18 +145,18 @@ impl Bench {
             self.ui.prepare_frame(w, h);
             list.push(t.elapsed().as_nanos() as f64 / 1000.0);
             allocs.push((ALLOCS.load(Ordering::Relaxed) - a) as f64);
-            style += stats.style_micros;
-            flex += stats.flex_micros;
-            text += stats.text_micros;
+            styled += stats.styled;
+            laid_out += stats.laid_out;
+            shaped += stats.shaped;
         }
         let n = frames as f64;
         println!(
             "  {name:<7} {:>9.1} {:>9.1} | {:>7.1} {:>7.1} {:>7.1} | {:>8.1} | {:>7.0}",
             median(&update),
             worst(&update),
-            style as f64 / n,
-            flex as f64 / n,
-            text as f64 / n,
+            styled as f64 / n,
+            laid_out as f64 / n,
+            shaped as f64 / n,
             median(&list),
             median(&allocs),
         );
@@ -179,7 +179,7 @@ fn main() {
     let rows: usize = rf_util::env::number("RF_LIST_ROWS").unwrap_or(1000);
     let frames: usize = rf_util::env::number("RF_LIST_FRAMES").unwrap_or(400);
     let head = || {
-        println!("  {:<7} {:>9} {:>9} | {:>7} {:>7} {:>7} | {:>8} | {:>7}", "", "update us", "worst", "style", "layout", "text", "list us", "allocs");
+        println!("  {:<7} {:>9} {:>9} | {:>7} {:>7} {:>7} | {:>8} | {:>7}", "", "update us", "worst", "styled", "laid", "shaped", "list us", "allocs");
     };
     let set = |b: &mut Bench, n: NodeId, text: String| b.ui.set(n, "text", text).unwrap();
 
@@ -193,9 +193,12 @@ fn main() {
             set(b, perf, format!("{:>3} fps {:>5.1} ms  1 copy  {:>5} nodes", 200 + k % 40, 1.0 + (k % 17) as f32 * 0.1, 500 + k % 3));
         });
     }
-    let mut b = Bench::new(rows, (1200.0, 800.0), "");
-    println!("\nlist of {rows} rows, {} nodes, window 1200 x 800", b.ui.context().tree().iter().count());
-    head();
+    let list_cases = ["one", "value", "screen", "all", "same"];
+    let mut b = Bench::new(if list_cases.iter().any(|c| wanted(c)) { rows } else { 1 }, (1200.0, 800.0), "");
+    if list_cases.iter().any(|c| wanted(c)) {
+        println!("\nlist of {rows} rows, {} nodes, window 1200 x 800", b.ui.context().tree().iter().count());
+        head();
+    }
     if wanted("one") {
         b.run("one", frames, |b, k| {
             let n = b.names[5];
