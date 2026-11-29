@@ -540,7 +540,7 @@ loop {
 | `RF_FRAME_CLOCK` | `timer`: a timer at the refresh rate instead of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing, a timer of 8 ms while something animates (the loop before the frame clock) |
 | `RF_RENDER_THREAD` | `1`: record and present on a render thread (`AppOptions::render_thread`); see [Threads](#threads) |
 | `RF_SHOW_FPS` | `1`: the frame rate line |
-| `RF_MAX_FPS` | macOS: at most this many frames per second (the display link's rate range and the timer) |
+| `RF_MAX_FPS` | At most this many frames per second while only an animation asks for frames (`AppOptions::max_animation_fps`, `FrameClock::set_max_fps`); input still gets every display frame. On macOS also the display link's rate range and the timer |
 
 Every variable is in [environment variables](environment.md), with the API that does the same from code.
 

@@ -443,7 +443,7 @@ impl Ui {
             for s in &sheets {
                 merged.append(s, file);
             }
-            self.put_stylesheet(&slot, merged);
+            self.put_stylesheet(&slot, Arc::new(merged));
             return;
         }
         let src = SheetSource { referrer: file.map(str::to_string), sheets, owner: Some(owner), doc, ..Default::default() };
@@ -461,13 +461,13 @@ impl Ui {
 
     /// A stylesheet given in code: with `@import`s it is put together from
     /// files, else it is used as it is.
-    pub(crate) fn set_sheet(&mut self, name: &str, sheet: Stylesheet) {
+    pub(crate) fn set_sheet(&mut self, name: &str, sheet: Arc<Stylesheet>) {
         if sheet.imports.is_empty() {
             self.assets.sheets.remove(name);
             self.put_stylesheet(name, sheet);
             return;
         }
-        self.assets.sheets.insert(name.to_string(), SheetSource { sheets: vec![sheet], ..Default::default() });
+        self.assets.sheets.insert(name.to_string(), SheetSource { sheets: vec![(*sheet).clone()], ..Default::default() });
         self.assemble(name);
     }
 
@@ -500,7 +500,7 @@ impl Ui {
         }
         src.sheets = sheets;
         self.assets.sheets.insert(slot.to_string(), src);
-        self.put_stylesheet(slot, out);
+        self.put_stylesheet(slot, Arc::new(out));
         for f in super::unique(files) {
             self.watch_file(&f, Use::Sheet(slot.to_string()));
         }

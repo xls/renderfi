@@ -492,6 +492,7 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
     for (x, y) in [(5.0, 5.0), (40.0, 30.0), (120.0, 60.0), (250.0, 90.0), (60.0, 150.0), (290.0, 190.0)] {
         assert_eq!(a.hit_test(x, y), b.hit_test(x, y), "{what}: hit test at {x} {y}");
     }
+    crate::kept_tests::ink_check(a, what);
 }
 
 /// A step of a recorded run: a change, or an update of both UIs (and the

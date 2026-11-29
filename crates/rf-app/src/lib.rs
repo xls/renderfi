@@ -304,13 +304,18 @@ pub struct AppOptions {
     /// [`AppOptions::from_env`] takes it from `RF_PRESENT_MODE`
     /// (`low-latency`, `vsync` or `immediate`).
     pub present_mode: Option<PresentMode>,
+    /// At most this many frames per second while only an animation asks
+    /// for frames; input still gets every display frame
+    /// ([`FrameClock::set_max_fps`]). `None`: `RF_MAX_FPS`, else every
+    /// frame the display has.
+    pub max_animation_fps: Option<u32>,
 }
 
 impl Default for AppOptions {
     /// No render thread and the default present mode. This reads no
     /// environment variable: see [`AppOptions::from_env`].
     fn default() -> AppOptions {
-        AppOptions { render_thread: false, present_mode: None }
+        AppOptions { render_thread: false, present_mode: None, max_animation_fps: None }
     }
 }
 
@@ -320,7 +325,7 @@ impl AppOptions {
     /// it, so the variables work in every app that does not set options
     /// of its own.
     pub fn from_env() -> AppOptions {
-        AppOptions { render_thread: rf_util::env::on("RF_RENDER_THREAD"), present_mode: rf_util::env::parsed("RF_PRESENT_MODE", PresentMode::parse) }
+        AppOptions { render_thread: rf_util::env::on("RF_RENDER_THREAD"), present_mode: rf_util::env::parsed("RF_PRESENT_MODE", PresentMode::parse), max_animation_fps: None }
     }
 
     /// The present mode to use: the one set, else low latency (the frame
@@ -347,7 +352,11 @@ impl<U: WindowUi> AppWindow<U> {
             None => Renderer::new(&window),
         };
         let renderer = renderer.with_options(platform, ui.ui().render_threads(), options);
-        Ok(AppWindow::assemble(platform, window, renderer, desc, ui))
+        let mut opened = AppWindow::assemble(platform, window, renderer, desc, ui);
+        if options.max_animation_fps.is_some() {
+            opened.clock.set_max_fps(options.max_animation_fps);
+        }
+        Ok(opened)
     }
 
     /// [`AppWindow::open`] for a window the caller made, with the renderer
@@ -463,6 +472,12 @@ impl<U: WindowUi> AppWindow<U> {
         // one that left new pictures for later (its upload budget)
         self.force |= self.renderer.take_skipped() || self.renderer.images_waiting();
         drew
+    }
+
+    /// At most `fps` frames per second while only an animation asks for
+    /// frames ([`FrameClock::set_max_fps`]); `None`: every display frame.
+    pub fn set_max_animation_fps(&mut self, fps: Option<u32>) {
+        self.clock.set_max_fps(fps);
     }
 
     /// How long the loop may sleep for this window: until the next frame

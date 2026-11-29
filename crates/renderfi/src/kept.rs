@@ -128,7 +128,17 @@ pub(crate) struct Kept {
     open: Vec<Open>,
     /// Tests make pieces of smaller subtrees: 0 stands for `MIN_WEIGHT`.
     min_weight: usize,
+    /// Nodes that changed since the ink bounds were last brought up to
+    /// date (`FrameState::ink_sync`): the same nodes as `touched`, kept on
+    /// their own because the bounds are also used without a new list.
+    changed: Vec<NodeId>,
+    /// No ink bounds hold any more.
+    changed_all: bool,
 }
+
+/// More changed nodes than this are not listed one by one: all ink bounds
+/// are dropped (the list cannot grow without end when no list is built).
+const CHANGED_MAX: usize = 1 << 16;
 
 /// A subtree whose commands are being recorded: it may become a piece.
 struct Open {
@@ -159,7 +169,7 @@ impl Kept {
     /// and how many pieces there are. The pieces' lists go into `seen`.
     pub(crate) fn memory(&self, seen: &mut rf_util::FastSet<usize>) -> (usize, usize) {
         use rf_util::mem::{map_bytes, set_bytes, vec_bytes};
-        let mut bytes = vec_bytes(&self.pieces) + vec_bytes(&self.touched) + vec_bytes(&self.dropped_at) + set_bytes(&self.outside) + map_bytes(&self.scroll);
+        let mut bytes = vec_bytes(&self.pieces) + vec_bytes(&self.touched) + vec_bytes(&self.changed) + vec_bytes(&self.dropped_at) + set_bytes(&self.outside) + map_bytes(&self.scroll);
         let mut count = 0;
         for list in self.pieces.iter().flatten().filter_map(|p| p.list.as_ref()) {
             count += 1;
@@ -176,11 +186,40 @@ impl Kept {
         if !self.all {
             self.touched.push(node);
         }
+        self.changed(node);
     }
 
     /// No piece holds any more.
     pub(crate) fn drop_all(&mut self) {
         self.all = true;
+        self.changed_all = true;
+        self.changed.clear();
+    }
+
+    /// Note `node` for the ink bounds.
+    #[inline]
+    fn changed(&mut self, node: NodeId) {
+        if self.changed_all {
+            return;
+        }
+        if self.changed.len() >= CHANGED_MAX {
+            self.changed_all = true;
+            self.changed.clear();
+            return;
+        }
+        self.changed.push(node);
+    }
+
+    /// For the ink bounds: (drop them all, the nodes that changed). The
+    /// caller clears both.
+    pub(crate) fn ink_changes(&mut self) -> (&mut bool, &mut Vec<NodeId>) {
+        (&mut self.changed_all, &mut self.changed)
+    }
+
+    /// True when no change waits for `ink_changes`.
+    #[inline]
+    pub(crate) fn ink_clean(&self) -> bool {
+        !self.changed_all && self.changed.is_empty()
     }
 
     /// Pixels or a drawing were replaced from outside.
@@ -198,6 +237,7 @@ impl Kept {
         if let Some(p) = node.index().and_then(|i| self.pieces.get_mut(i)) {
             *p = None;
         }
+        self.changed(node);
     }
 
     /// Before a list is built: drop the pieces that show something that

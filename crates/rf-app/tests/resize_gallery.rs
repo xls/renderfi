@@ -62,7 +62,7 @@ impl App {
         let mut platform = pf::Platform::headless();
         platform.set_virtual_clock(FRAME);
         let desc = pf::WindowDesc { width, height, ..Default::default() };
-        let options = AppOptions { render_thread, present_mode: Some(PresentMode::LowLatency) };
+        let options = AppOptions { render_thread, present_mode: Some(PresentMode::LowLatency), max_animation_fps: None };
         let win = AppWindow::open_with(&mut platform, &desc, stage(), None, &options).unwrap();
         let mut app = App { platform, win };
         // the widgets build their parts, and the start's animations end

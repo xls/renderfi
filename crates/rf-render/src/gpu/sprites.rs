@@ -498,25 +498,73 @@ impl Sprites {
 
 /// Bilinear resampling of premultiplied pixels (`source_width x
 /// source_height`) to `width x height`.
+///
+/// Done in two steps: each source row that is needed is scaled along x
+/// once, into a row of `f32` channels; an output row is then the mix of
+/// two such rows. A scaled row is kept for the next output row, which
+/// often needs it again. The sums are the ones a pixel by pixel filter
+/// makes, in the same order, so the result is the same to the bit
+/// (`resample_matches_the_plain_filter`). Nothing here calls into libm.
 fn resample(pixels: &[u32], source_width: u32, source_height: u32, width: u32, height: u32) -> Vec<u32> {
     let (sw, sh) = (source_width as f32, source_height as f32);
-    let mut out = Vec::with_capacity(width as usize * height as usize);
-    let px = |x: i64, y: i64| pixels[(y.clamp(0, sh as i64 - 1) * source_width as i64 + x.clamp(0, sw as i64 - 1)) as usize];
-    for y in 0..height {
-        let fy = (y as f32 + 0.5) * sh / height as f32 - 0.5;
-        let (y0, ty) = (fy.floor() as i64, fy - fy.floor());
-        for x in 0..width {
-            let fx = (x as f32 + 0.5) * sw / width as f32 - 0.5;
-            let (x0, tx) = (fx.floor() as i64, fx - fx.floor());
-            let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
-            let mut v = 0u32;
-            for shift in [0, 8, 16, 24] {
-                let ch = |p: u32| ((p >> shift) & 0xFF) as f32;
-                let top = ch(a) + (ch(b) - ch(a)) * tx;
-                let bottom = ch(c) + (ch(d) - ch(c)) * tx;
-                v |= ((top + (bottom - top) * ty).round().clamp(0.0, 255.0) as u32) << shift;
+    // where an output pixel reads: (first source pixel, the next one, how
+    // much of the next one). `at` is never below -0.5.
+    let place = |at: f32, last: i64| {
+        let floor = if at < 0.0 { -1.0 } else { at as i64 as f32 };
+        let first = floor as i64;
+        (first.clamp(0, last) as usize, (first + 1).clamp(0, last) as usize, at - floor)
+    };
+    let (last_x, last_y) = (sw as i64 - 1, sh as i64 - 1);
+    let columns: Vec<(u32, u32, f32)> = (0..width)
+        .map(|x| {
+            let (a, b, t) = place((x as f32 + 0.5) * sw / width as f32 - 0.5, last_x);
+            (a as u32, b as u32, t)
+        })
+        .collect();
+    let stride = source_width as usize;
+    // one source row scaled along x
+    let scale_row = |row: usize, out: &mut [[f32; 4]]| {
+        let source = &pixels[row * stride..(row + 1) * stride];
+        for (o, &(a, b, t)) in out.iter_mut().zip(&columns) {
+            let (a, b) = (source[a as usize].to_le_bytes(), source[b as usize].to_le_bytes());
+            for k in 0..4 {
+                let (a, b) = (a[k] as f32, b[k] as f32);
+                o[k] = a + (b - a) * t;
             }
-            out.push(v);
+        }
+    };
+    let mut out = vec![0u32; width as usize * height as usize];
+    // the two scaled rows of the output row before, and which rows they are
+    let mut rows = [vec![[0f32; 4]; width as usize], vec![[0f32; 4]; width as usize]];
+    let mut held = [usize::MAX; 2];
+    for (y, line) in out.chunks_exact_mut(width as usize).enumerate() {
+        let (r0, r1, ty) = place((y as f32 + 0.5) * sh / height as f32 - 0.5, last_y);
+        // (going down the picture, the lower row of the last line is most
+        // often the upper row of this one)
+        if held[0] != r0 && held[1] == r0 {
+            rows.swap(0, 1);
+            held.swap(0, 1);
+        }
+        for (k, r) in [r0, r1].into_iter().enumerate() {
+            if held[k] != r {
+                if k == 1 && r == r0 {
+                    let (top, bottom) = rows.split_at_mut(1);
+                    bottom[0].copy_from_slice(&top[0]);
+                } else {
+                    scale_row(r, &mut rows[k]);
+                }
+                held[k] = r;
+            }
+        }
+        for (o, (top, bottom)) in line.iter_mut().zip(rows[0].iter().zip(&rows[1])) {
+            let mut bytes = [0u8; 4];
+            for k in 0..4 {
+                let v = top[k] + (bottom[k] - top[k]) * ty;
+                // round to nearest, halves away from zero (v is 0 to 255)
+                let whole = v as i32;
+                bytes[k] = (whole + ((v - whole as f32) >= 0.5) as i32).clamp(0, 255) as u8;
+            }
+            *o = u32::from_le_bytes(bytes);
         }
     }
     out
@@ -542,4 +590,60 @@ fn store(
     let (pixels, stride) = surface.pixels();
     atlas.write(region, pixels, stride as usize);
     Sprite { region, offset: [bounds[0], bounds[1]] }
+}
+
+#[cfg(test)]
+mod resample_tests {
+    use super::resample;
+
+    /// The filter written pixel by pixel: what `resample` must be equal to.
+    fn plain(pixels: &[u32], source_width: u32, source_height: u32, width: u32, height: u32) -> Vec<u32> {
+        let (sw, sh) = (source_width as f32, source_height as f32);
+        let mut out = Vec::with_capacity(width as usize * height as usize);
+        let px = |x: i64, y: i64| pixels[(y.clamp(0, sh as i64 - 1) * source_width as i64 + x.clamp(0, sw as i64 - 1)) as usize];
+        for y in 0..height {
+            let fy = (y as f32 + 0.5) * sh / height as f32 - 0.5;
+            let (y0, ty) = (fy.floor() as i64, fy - fy.floor());
+            for x in 0..width {
+                let fx = (x as f32 + 0.5) * sw / width as f32 - 0.5;
+                let (x0, tx) = (fx.floor() as i64, fx - fx.floor());
+                let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
+                let mut v = 0u32;
+                for shift in [0, 8, 16, 24] {
+                    let ch = |p: u32| ((p >> shift) & 0xFF) as f32;
+                    let top = ch(a) + (ch(b) - ch(a)) * tx;
+                    let bottom = ch(c) + (ch(d) - ch(c)) * tx;
+                    v |= ((top + (bottom - top) * ty).round().clamp(0.0, 255.0) as u32) << shift;
+                }
+                out.push(v);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn resample_matches_the_plain_filter() {
+        // pictures with noise, with flat parts and with hard edges
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let sizes = [(1, 1), (2, 3), (7, 5), (16, 16), (33, 20), (64, 47), (129, 97)];
+        let targets = [(1, 1), (3, 2), (5, 9), (16, 16), (31, 33), (64, 64), (100, 77), (200, 150), (257, 3)];
+        for (kind, &(sw, sh)) in sizes.iter().enumerate() {
+            let pixels: Vec<u32> = (0..sw * sh)
+                .map(|i| match kind % 3 {
+                    0 => next() as u32,
+                    1 => [0, 0xFFFF_FFFF, 0xFF00_00FF, 0x8040_2010][(i / 3 % 4) as usize],
+                    _ => (next() as u32) & 0x0F0F_0F0F | if i % sw < sw / 2 { 0xF000_00F0 } else { 0 },
+                })
+                .collect();
+            for &(w, h) in &targets {
+                assert!(resample(&pixels, sw, sh, w, h) == plain(&pixels, sw, sh, w, h), "{sw}x{sh} to {w}x{h}");
+            }
+        }
+    }
 }
