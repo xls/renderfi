@@ -333,6 +333,10 @@ impl NativeWidget for Masonry {
 - For the layout around it the widget is one box: give it a CSS size, let its parent stretch it, or implement `measure`. Without any of these it is 0 high.
 - Every child goes through the widget, also one with `position: absolute`.
 
+### Popups in the top layer
+
+A native widget's drawing is cut at its box and at every scroll container around it. A popup (a completion list, a tooltip) must not be cut, so the widget does not draw it. It describes it as an `rf_widgets::overlay::OverlaySpec`: a place in its own coordinates, rows, text pieces, a doc, a picture. `Widgets::register_overlays` gives a type an `OverlaySource`: `fetch` returns the specs of a node, and `pick` gets a click on a row. The widgets make nodes in the top layer from the specs, place them below the place (or above it when there is no room), keep them inside the window, and make them again when the specs change. The widget keeps the keyboard focus. The code editor's popups work this way ([Code editor](code-editor.md#popups)).
+
 ### Children with a transform: a custom carousel
 
 A widget can also say how each child is drawn: with a transform and an opacity. This is what a carousel, a card stack or a cover flow needs. The built-in [`carousel`](widgets.md#carousel) is written this way. Here is a small one of your own:
