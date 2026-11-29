@@ -2249,3 +2249,80 @@ fn scrubbing_the_ruler_far_left_stops_at_frame_zero_and_the_view_starts_there() 
     assert_eq!(rf_widgets::number::value(&t.ui, field), 0.0);
     assert!(t.timeline.view_range().0 >= 0.0);
 }
+
+/// The value a row of the Properties panel shows.
+fn prop_text(t: &T, field: &str) -> String {
+    let grid = t.ui.find("props").unwrap();
+    let row = t.widgets.property_grid(grid).unwrap().row_node(field).unwrap();
+    let mut texts = Vec::new();
+    let mut stack = vec![row];
+    while let Some(n) = stack.pop() {
+        if let Some(s) = t.ui.get(n, "text").ok().and_then(|v| v.as_str().map(str::to_string)).filter(|s| !s.is_empty()) {
+            texts.push(s);
+        }
+        stack.extend(rf_widgets::tree::children(&t.ui, n).iter().rev());
+    }
+    texts.last().cloned().unwrap_or_default()
+}
+
+/// With DamagedHelmet loaded and no active object, the Properties panel
+/// shows nothing (it once kept the default cube's 8 vertices and 6
+/// faces); with the helmet active it shows the helmet's numbers. The
+/// element buttons (Vertex, Edge, Face) are off and none is lit in Object
+/// Mode, and in Edit Mode the current one is lit.
+#[test]
+fn the_properties_follow_the_active_object_and_the_element_buttons_the_mode() {
+    let mut t = T::new();
+    let grid = t.ui.find("props").unwrap();
+    assert!(t.ui.screen_rect(grid).is_some_and(|r| r.height > 0.0), "the cube is active: the grid shows");
+    assert_eq!(prop_text(&t, "verts"), "8");
+    let elems: Vec<NodeId> = ["elem.vert", "elem.edge", "elem.face"].iter().map(|a| t.ui.select(&format!("toolbar button[on-click=\"{a}\"]")).unwrap()[0]).collect();
+    let state = |t: &T| elems.iter().map(|&n| (t.ui.get(n, "checked") == Ok(Value::Bool(true)), t.ui.get(n, "disabled") == Ok(Value::Bool(true)))).collect::<Vec<_>>();
+    assert_eq!(t.doc().state.mode, Mode::Object);
+    assert_eq!(state(&t), [(false, true); 3], "Object Mode: the element buttons are off, none lit");
+    // Edit Mode: on, the current kind lit; back in Object Mode: off again
+    let center = t.at("view-persp", CUBE);
+    t.move_to(center);
+    t.key(Key::Tab, NONE);
+    assert_eq!(t.doc().state.mode, Mode::Edit);
+    t.frame();
+    assert_eq!(state(&t), [(true, false), (false, false), (false, false)]);
+    t.ch('3');
+    t.frame();
+    assert_eq!(state(&t), [(false, false), (false, false), (true, false)]);
+    t.key(Key::Tab, NONE);
+    t.frame();
+    assert_eq!(state(&t), [(false, true); 3]);
+
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../third_party/fatmap/data/DamagedHelmet.glb");
+    if !path.exists() {
+        eprintln!("SKIPPED the helmet: {} is missing (run scripts/bootstrap.sh)", path.display());
+        return;
+    }
+    t.app.loader.open(&mut t.ui, &path, false);
+    for _ in 0..2000 {
+        t.frame();
+        if !t.app.loader.is_loading() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!t.app.loader.is_loading(), "the helmet loaded");
+    t.frame();
+    // nothing active: the panel shows nothing
+    t.doc().edit("undo.select", |d| d.state.scene.clear_selection());
+    t.frame();
+    assert!(t.doc().scene().active().is_none());
+    assert!(t.ui.screen_rect(grid).is_none_or(|r| r.width == 0.0 || r.height == 0.0), "no active object: the grid is hidden");
+    t.png("properties-nothing-active");
+    // the helmet active: its numbers
+    let helmet = t.doc().scene().iter().find(|(_, o)| o.mesh.is_some()).map(|(id, _)| id).unwrap();
+    let stats = t.doc().scene().get(helmet).unwrap().mesh.as_deref().unwrap().stats();
+    t.doc().edit("undo.select", |d| d.state.scene.select(helmet, false));
+    t.frame();
+    assert!(t.ui.screen_rect(grid).is_some_and(|r| r.height > 0.0), "the grid shows again");
+    assert_eq!(prop_text(&t, "verts"), stats.verts.to_string());
+    assert_eq!(prop_text(&t, "faces"), stats.faces.to_string());
+    assert_ne!(stats.verts, 8);
+    t.png("properties-helmet");
+}
