@@ -134,3 +134,26 @@ fn a_dialog_element_is_the_dialog_widget() {
     t.key(Key::Escape);
     t.update();
 }
+
+/// A page of the preset is light like a browser's page: its form controls
+/// have the light colors, unless the page chose the dark side.
+#[test]
+fn form_controls_of_the_preset_follow_the_color_scheme() {
+    let page = r#"<link rel="preset" href="html"><div><input id="cb" type="checkbox" checked></div>"#;
+    let fill = |t: &Test| t.ui.layout(t.ui.select("check-box").unwrap()[0]).unwrap().style.paint.background;
+    let mut t = Test::open(page);
+    t.update();
+    assert_eq!(fill(&t), 0xFF2F_6FE0, "a checked box is blue on a light page");
+    let root = t.ui.context().root().unwrap();
+    assert!(t.ui.has_class(root, "light"));
+    // the app chose the dark side
+    rf_widgets::skin::set_scheme(&mut t.ui, rf_widgets::skin::Scheme::Dark);
+    t.update();
+    assert!(!t.ui.has_class(root, "light"));
+    assert_eq!(fill(&t), 0xFF4A_8CFF);
+    // a page with its own side keeps it
+    let mut t = Test::open(r#"<link rel="preset" href="html"><div class="dark"><input type="checkbox"></div>"#);
+    t.update();
+    let root = t.ui.context().root().unwrap();
+    assert!(!t.ui.has_class(root, "light"));
+}

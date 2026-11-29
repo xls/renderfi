@@ -72,6 +72,7 @@ mod field;
 mod lang;
 mod list;
 mod overlay;
+mod rich_doc;
 mod pack;
 mod parts;
 mod shared;
@@ -1081,6 +1082,11 @@ impl Widgets {
             _ => (false, None),
         };
         let actions = ui.input(event);
+        if let Some(owner) = self.overlays.refocus.take()
+            && ui.context().node(owner).is_some()
+        {
+            ui.focus(Some(owner));
+        }
         self.pack_seen(ui, &actions);
         let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle_inside(ui, a)).collect();
         if let Some(before) = tab_from {

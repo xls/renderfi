@@ -216,7 +216,7 @@ fn var_items(p: &mut Provider, ui: &Ui, wrap: bool) -> Vec<Item> {
         .vars
         .iter()
         .map(|v| {
-            let mut item = Item::new(&v.name, ItemKind::Variable).detail(&v.value).doc(format!("{}: {}\nA custom property of the stylesheet \"{}\".", v.name, v.value, v.sheet));
+            let mut item = Item::new(&v.name, ItemKind::Variable).detail(&v.value).doc(format!("{}: {}\n\nA custom property of the stylesheet \"{}\".", v.name, v.value, v.sheet));
             item.color = v.color;
             if wrap {
                 item.insert = Some(format!("var({})", v.name));
@@ -437,7 +437,7 @@ pub(crate) fn hover(p: &mut Provider, ui: &Ui, text: &str, offset: usize, scope:
     if word.starts_with("--") {
         let names = p.sheet_names(ui);
         let v = names.vars.iter().find(|v| v.name == word)?;
-        return hover(format!("{}: {}\nA custom property of the stylesheet \"{}\".", v.name, v.value, v.sheet));
+        return hover(format!("{}: {}\n\nA custom property of the stylesheet \"{}\".", v.name, v.value, v.sheet));
     }
     match place(text, end, scope) {
         Place::Property { .. } => hover(catalog.css_prop(&word.to_ascii_lowercase())?.hover()),

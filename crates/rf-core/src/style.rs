@@ -2307,6 +2307,7 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
     cs.paint.effects = late.effects.and_then(|set| effects(&set, warnings));
     if let Some(set) = late.deco {
         cs.paint.deco = deco(&set, env, warnings);
+        fold_sides(&mut cs.paint);
         cs.sync_border();
     }
     // border-radius: 50%: the corners without a radius of their own
@@ -2331,6 +2332,32 @@ fn font_weight(x: Atom) -> u16 {
         // the nine numbers follow each other in the atom table
         x if (a::_100.0..=a::_100.0 + 8).contains(&x.0) => 100 * (x.0 - a::_100.0 + 1) as u16,
         _ => 400,
+    }
+}
+
+/// A border part that all four sides set to one value (the longhands that
+/// a sheet's rule index made from `border-color: red`) is the part for all
+/// sides again. Else the same style would look different (`border_color`
+/// stays 0, and the node takes the slower path of decorated boxes) only
+/// because some other rule of the sheet sets one side.
+fn fold_sides(ps: &mut PaintStyle) {
+    let Some(d) = ps.deco.as_mut() else { return };
+    let same = |v: [Option<u32>; 4]| v[0].filter(|_| v.iter().all(|x| *x == v[0]));
+    if let Some(c) = same(d.sides.map(|s| s.color)) {
+        ps.border_color = c;
+        d.sides.iter_mut().for_each(|s| s.color = None);
+    }
+    if let Some(w) = same(d.sides.map(|s| s.width.map(f32::to_bits))) {
+        ps.border_width = f32::from_bits(w);
+        d.sides.iter_mut().for_each(|s| s.width = None);
+    }
+    let line = d.sides[0].line;
+    if line.is_some() && d.sides.iter().all(|s| s.line == line) {
+        d.line = line.unwrap_or_default();
+        d.sides.iter_mut().for_each(|s| s.line = None);
+    }
+    if d.is_none() {
+        ps.deco = None;
     }
 }
 

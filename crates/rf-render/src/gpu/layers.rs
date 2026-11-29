@@ -368,6 +368,41 @@ pub(super) struct Effects {
 }
 
 impl Effects {
+    /// The bytes of the textures a kept layer holds.
+    fn bytes_of(&self, c: &Cached) -> usize {
+        c.slots().map(|s| self.pool.size(s)).map(|[w, h]| w as usize * h as usize * 4).sum()
+    }
+
+    /// The bytes of all kept layer pictures.
+    pub(super) fn kept_bytes(&self) -> usize {
+        self.cache.iter().map(|c| self.bytes_of(c)).sum()
+    }
+
+    pub(super) fn kept_layers(&self) -> usize {
+        self.cache.len()
+    }
+
+    /// Make room for a new kept picture of `bytes` under `budget`: the
+    /// pictures shown least recently go first, never one that this frame
+    /// has used. False: it does not fit.
+    fn make_room(&mut self, bytes: usize, budget: usize) -> bool {
+        if bytes > budget {
+            return false;
+        }
+        let frame = self.pool.frame;
+        while self.kept_bytes() + bytes > budget {
+            let Some(i) = (0..self.cache.len()).filter(|&i| self.cache[i].used < frame).min_by_key(|&i| self.cache[i].used) else { return false };
+            let old = self.cache.swap_remove(i);
+            old.slots().for_each(|s| self.pool.forget(s));
+        }
+        true
+    }
+
+    /// No pass of a layer is open: the batches are the top-level pass's.
+    pub(super) fn top_level(&self) -> bool {
+        self.outer.is_empty()
+    }
+
     pub(super) fn begin_frame(&mut self, width: u32, height: u32) {
         self.done.clear();
         self.steps.clear();
@@ -513,7 +548,7 @@ impl Builder {
         let first = self.fx.done.len() as u32;
         if let Some(param) = self.params([1.0, 1.0, 0.0, 0.0], all, [0.0; 4], [0.0; 4], None) {
             let instance = Instance { rect: all, color0: UNTINTED, kind: KIND_LAYER, uv: [param, 0], clip: self.effect_clip(), ..Instance::default() };
-            self.fx.done.push(Batch { first: self.instances.len() as u32, count: 1, mask_page: NO_PAGE, color_page: page(slot), transformed: false, lcd: false, effect: Effect::Replace });
+            self.fx.done.push(Batch { first: self.instances.len() as u32, count: 1, mask_page: NO_PAGE, color_page: page(slot), transformed: false, lcd: false, effect: Effect::Replace, bounds: EVERYTHING });
             self.instances.push(instance);
         }
         let count = self.fx.done.len() as u32 - first;
@@ -572,7 +607,7 @@ impl Builder {
         let clip = self.effect_clip();
         let first = self.fx.done.len() as u32;
         for (instance, color_page, mask_page) in parts {
-            self.fx.done.push(Batch { first: self.instances.len() as u32, count: 1, mask_page: *mask_page, color_page: *color_page, transformed: false, lcd: false, effect: Effect::Over });
+            self.fx.done.push(Batch { first: self.instances.len() as u32, count: 1, mask_page: *mask_page, color_page: *color_page, transformed: false, lcd: false, effect: Effect::Over, bounds: EVERYTHING });
             self.instances.push(Instance { clip, ..*instance });
         }
         let size = self.fx.pool.size(target);
@@ -583,7 +618,7 @@ impl Builder {
     fn push_effect(&mut self, instance: Instance, color_page: u32, mask_page: u32, effect: Effect) {
         let (clip, _) = self.top();
         let transformed = self.clips[clip].transformed != 0.0;
-        let batch = Batch { first: self.instances.len() as u32, count: 1, mask_page, color_page, transformed, lcd: false, effect };
+        let batch = Batch { first: self.instances.len() as u32, count: 1, mask_page, color_page, transformed, lcd: false, effect, bounds: EVERYTHING };
         match self.batches.last_mut() {
             Some(b) if b.count == 0 => *b = batch,
             _ => self.batches.push(batch),
@@ -733,6 +768,7 @@ impl Builder {
     /// is not the same picture, but nothing vanishes.
     #[inline(never)]
     pub(super) fn layer(&mut self, layer: &Layer, content: &[Cmd], off: (f32, f32), fonts: &FontCollection, scale: f32) {
+        self.keep.passing();
         if self.layer_in_pool(layer, content, off, fonts, scale) {
             return;
         }
@@ -800,6 +836,17 @@ impl Builder {
             } else {
                 let old = self.fx.cache.swap_remove(i);
                 old.slots().for_each(|s| self.fx.pool.forget(s));
+            }
+        }
+
+        // A new picture to keep: is there room in the budget? (The content,
+        // the mask and the filtered result, each as large as the pool
+        // makes its textures.)
+        if cache.is_some() && kept.is_none() {
+            let texture = size[0].max(1).next_multiple_of(64) as usize * size[1].max(1).next_multiple_of(64) as usize * 4;
+            let textures = 1 + layer.mask.is_some() as usize + !ops.is_empty() as usize;
+            if !self.fx.make_room(texture * textures, self.options.layer_budget) {
+                cache = None;
             }
         }
 
@@ -903,6 +950,7 @@ impl Builder {
     /// the module text): then only the one instance is added.
     #[inline(never)]
     pub(super) fn backdrop(&mut self, rect: &Rect, radii: &Radii, filter: &Filter, cache: Option<u64>, off: (f32, f32), scale: f32) {
+        self.keep.passing();
         let (group, space) = self.top();
         if space == Space::Hidden || filter.is_empty() {
             return;

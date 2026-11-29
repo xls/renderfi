@@ -149,17 +149,16 @@ The clock only moves when the test moves it. `advance(seconds)` and `tick()` (on
 
 ## Screenshots and goldens
 
-`screenshot()` renders the window, `screenshot_of(locator)` cuts out one element, `save_screenshot(path)` writes the window (the format comes from the extension). A `Golden` is a directory of stored results and a directory for the actual output of failed tests:
+`screenshot()` renders the window, `screenshot_of(locator)` cuts out one element, `save_screenshot(path)` writes the window (the format comes from the extension). A `Golden` is a directory of stored results and a directory for the actual output of failed tests. Goldens are text and a hash, never pictures: no PNG goes into the repository.
 
 ```rust
 // from: crates/rf-testkit/tests/guide_testing.rs#goldens
     let golden = Golden::new(golden_dir, out_dir); // stored files, and where failures go
-    app.expect_screenshot(&golden, "form", Tolerance::new(8, 20)); // form.png
-    app.expect_screenshot_of(&css("checkbox"), &golden, "agree", Tolerance::EXACT);
     app.expect_golden(&golden, "form-exact"); // form-exact.txt (the tree) and .hash (the pixels)
+    app.expect_golden_of(&css("checkbox"), &golden, "agree"); // agree.hash (the pixels of one element)
 ```
 
-On a difference the test fails, the actual picture goes to the out directory and, for PNGs, a `<name>.diff.png` shows the differing pixels in red. Run the tests with `RF_BLESS=1` to store the new output as the golden. `golden.check(name).text(ext, s).hash(&surface).image(&surface, tolerance).finish()` combines any outputs; the modeler golden tests in `crates/renderfi/tests/golden.rs` use it.
+On a difference the test fails, and the actual picture goes to the out directory (`out`, which is not in git) as `<name>.png`: look at it there. Run the tests with `RF_BLESS=1` to store the new output as the golden, after you looked at the difference. `golden.check(name).text(ext, s).hash(&surface).finish()` combines the outputs; the modeler golden tests in `crates/renderfi/tests/golden.rs` use it.
 
 ## Text contrast
 
