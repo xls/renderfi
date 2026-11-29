@@ -1,6 +1,6 @@
 # Building custom widgets: the modeler as an example
 
-`apps/modeler` is a small 3D modeler: four 3D views, a gizmo (the handles that move, turn and scale the selection), mesh edit tools, an outliner, undo, keyframes. Nothing in it is special to the framework. All of it is app code on the public API. This page walks through that code to show how an app builds a large widget of its own.
+`apps/modeler` is a small 3D modeler: four 3D views, a gizmo (the handles that move, turn and scale the selection), mesh edit tools, an outliner, undo, materials with texture maps, animations with a timeline, skinned meshes, glTF in and out. Nothing in it is special to the framework. All of it is app code on the public API. This page walks through that code to show how an app builds a large widget of its own.
 
 Read [native-widgets.md](native-widgets.md) first. It is the reference for the widget API (`NativeWidget`, `WidgetCx`, `Painter`, events). This page shows how the parts fit together in a real app.
 
@@ -16,11 +16,13 @@ Run the app with `cargo run --release -p modeler`. The head comment of `apps/mod
 | `nav.rs` | the camera of a view: orbit, pan, zoom, axis views, fly |
 | `doc.rs` | the document all views share: scene, selection, undo by snapshot, draw caches, picking |
 | `history.rs` | the undo stack (`rf-app-kit`) |
-| `panels.rs`, `files.rs`, `anim.rs` | the panels bound to the document, the File menu and async loading, keyframes in the timeline panel |
+| `panels.rs`, `files.rs` | the panels bound to the document, the File menu and async loading |
+| `materials.rs` | the Materials tab: the scene's materials, their values and their five texture maps |
+| `anim.rs` | the scene's animations in the timeline panel: keys, curves, playback |
 | `modeler.rs` | loads the UI of `examples/modeler` and adds the timeline panel |
 | `tests.rs` | headless tests with real input |
-| `../crates/mesh` | the polygon mesh, the edit tools, the BVH, picking, the scene, OBJ and glTF. It does not use renderfi |
-| `../crates/timeline` | the timeline panel: layers, keyframes, a graph editor, audio and video clips. It uses only the public renderfi and rf-widgets APIs; its README.md tells how to use it |
+| `../crates/mesh` | the polygon mesh, the edit tools, the BVH, picking, the scene with its materials, animations and skins, OBJ and glTF. It does not use renderfi |
+| `../crates/timeline` | the timeline panel: layers, keyframes, a graph editor (and, for other apps, audio and video clips). It uses only the public renderfi and rf-widgets APIs; its README.md tells how to use it |
 
 ## The idea
 
@@ -906,6 +908,34 @@ A widget cannot reach the window. It asks, and the app does it:
 
 Escape, Enter or a click ends fly mode: the widget emits `view.fly` with `off`, and the same action unlocks the pointer.
 
+## Materials, animations and skins
+
+The scene (`crates/mesh/src/scene.rs`) holds what a glTF file holds, so a file goes in and out of the modeler without loss:
+
+| in the scene | what it is |
+|---|---|
+| `materials` | the glTF metallic-roughness materials (`crates/mesh/src/material.rs`): factors, alpha mode, double-sided, and five maps (base color, metallic-roughness, normal, occlusion, emissive). A map (`TexRef`) names an image of `textures` and keeps its sampler (wrap, filter), its UV set and its `KHR_texture_transform`. An object names its material by index |
+| `textures` | the images: the encoded file bytes and, after `files::decode_textures` (rf-image), the pixels |
+| `animations` | named sets of channels (`crates/mesh/src/animation.rs`). A channel animates one property of one object (location, rotation as a quaternion, scale) or material (base color, metallic, roughness, emissive) with keys in seconds. A key goes on to the next one in a straight line, as a step, or as a cubic curve with tangents (glTF CUBICSPLINE) |
+| `skins` | joints (objects of the scene) with their inverse bind matrices; a skinned object has four joints and weights per vertex |
+
+**Colors.** Factors are linear, as in glTF; the base color and emissive texels are sRGB. A color field shows and takes sRGB (`panels::linear_color`, `shading::srgb_color`).
+
+**glTF import** (`crates/mesh/src/gltf.rs`) follows a material's map to the glTF texture and from there to the image and the sampler. Texture `i` of a material is not image `i`: the importer reads `textures[i].source`. The mesh gets the UV set the base color map reads. `crates/mesh/src/sample.rs` makes a small glTF file in code for the tests: an embedded PNG whose texture index is not its image index, a sampler, two materials, a TRS animation with all three kinds of keys and a two-joint skin. **Export** (`crates/mesh/src/gltf_export.rs`, File > Export glTF) writes all of it into one `.glb`.
+
+**The Materials tab** (`materials.rs`) is a tab of the bottom dock area. The list has a row per material (a swatch, the name, how many objects use it) and the buttons New, Duplicate, Delete and Assign (give it to the selected objects). The values are a `property-grid`: a drag shows live and is one undo step when it ends. Each map has a thumbnail, Load… (a file dialog), Clear, and takes an image file dropped on it (`on-drop`, `drop-accept="files"`). The image is read on a thread (`Loader::open_image`) and decoded with rf-image.
+
+**The timeline** (`anim.rs`) shows the active animation of the scene. The `<timeline>` node has the class `tl-plain`, so the parts of a video editor (blend modes, mattes, parents, audio, shy layers) are not there. There is one layer per animated object or material, keys sit at their frames (seconds times the scene's frame rate), a step key is Hold, a cubic key is Bezier with handles a third of the way to the next key: the graph editor draws the curve that plays. The scene is the data and the timeline shows it:
+
+- `Anim::sync` makes the timeline new when the active animation changed by other ways (an undo of a document step, a file, keys from I or K, another animation chosen);
+- `Anim::write_back` puts the timeline into the scene after an edit in the timeline. That edit is the timeline's own undo step (`history.rs`); its undo writes back again.
+
+A bezier handle keeps its slope but not its length: glTF has tangents, not handles.
+
+The bar above the timeline chooses the animation, adds, duplicates, renames and deletes one (each one undo step), plays and pauses (Space), stops, loops, sets the speed and the range, inserts keys on the selected objects (I in object mode, K, or the button) and has Auto Key: a finished move, turn or scale puts keys at the current frame. Playback follows the wall clock: the frame is the start frame plus the time since Play times the frame rate and the speed, so a slow frame skips frames instead of slowing down.
+
+**Skins** are bent on the CPU (`Doc::ensure_pose`): when the joint matrices change, the draw meshes of the object are made again from the rest meshes, with one blended matrix per vertex. Nothing is done while the pose stays the same. Picking with the BVH uses the rest pose; the id picture on the GPU uses the bent mesh.
+
 ## Tests: headless, with real input
 
 The tests in `apps/modeler/src/tests.rs` make the real app with no window: the same `App`, the same markup, the same widget. The CPU draws the views (`views.update(.., None)`). A test sends **real input**: pointer moves, presses and keys at window positions. It does not call the document directly, so it also tests hit testing, capture, the key routing and the undo stack.
@@ -950,7 +980,7 @@ A test finds where a 3D point is in the window with the view's own camera (`T::a
     assert!((p2 - p - Vec3::X * 1.5).length() < 1e-4, "{p2:?}");
 ```
 
-The other tests cover picking in all four views, snapping, edit mode and its tools, box select, the shading keys, the camera, the outliner and the Properties panel, and keyframes. One more test (`pictures`, run on request) writes pictures of each shading mode to look at. [testing.md](testing.md) describes `rf-testkit`, the driver for tests that find elements by role and text; the modeler's tests use plain `Input` values, because most of what they touch is inside one native widget.
+The other tests cover picking in all four views, snapping, edit mode and its tools, box select, the shading keys, the camera, the outliner and the Properties panel, keyframes, the glTF sample (texture pixels in the Material view, animation values at given frames, the bent skin, a timeline edit with undo), new animations and playback, and the Materials tab with undo. One more test (`pictures`, run on request) writes pictures of each shading mode to look at. [testing.md](testing.md) describes `rf-testkit`, the driver for tests that find elements by role and text; the modeler's tests use plain `Input` values, because most of what they touch is inside one native widget.
 
 ## What to take from this
 
