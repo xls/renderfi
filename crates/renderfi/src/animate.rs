@@ -9,7 +9,8 @@
 
 use rf_core::NodeId;
 use rf_core::deco::{BgLayer, Shadow, TextShadows};
-use rf_core::effects::{Blend, ClipPath, FilterFn, FilterList, MaskImage};
+use rf_core::effects::{Blend, ClipPath, FilterFn, FilterList, Len, MaskImage};
+use rf_core::offset;
 use rf_core::style::{ComputedStyle, ObjectPlace, Single, TransformFn, TransformList, TransformOrigin};
 use rf_layout::{Dimension, Edges};
 use crate::custom::Typed;
@@ -434,6 +435,16 @@ enum Val {
     /// A `mask-size`.
     MaskSize(rf_core::deco::BgSize),
     Blend(Blend),
+    /// `offset-path` (`None`: no path).
+    OffsetPath(Option<Box<offset::Path>>),
+    /// `offset-distance`: px plus a percentage of the path's length.
+    Len(Len),
+    /// `offset-rotate`.
+    OffsetRotate(offset::Rotate),
+    /// `offset-anchor` (`None`: auto).
+    Anchor(Option<[Len; 2]>),
+    /// `offset-position`.
+    OffsetPosition(offset::Position),
 }
 
 impl Val {
@@ -492,6 +503,9 @@ fn blends(a: &Val, b: &Val) -> bool {
         (Val::Shadows(x), Val::Shadows(y)) => rf_core::deco::mix_shadows(x, y, 0.5).is_some(),
         (Val::Mask(Some(x)), Val::Mask(Some(y))) => rf_core::deco::mix_image(x, y, 0.5).is_some(),
         (Val::Mask(_), Val::Mask(_)) | (Val::Blend(_), Val::Blend(_)) => false,
+        // (paths of another kind, a path and none)
+        (Val::OffsetPath(Some(x)), Val::OffsetPath(Some(y))) => std::mem::discriminant(&**x) == std::mem::discriminant(&**y),
+        (Val::OffsetPath(_), Val::OffsetPath(_)) => false,
         _ => true,
     }
 }
@@ -530,6 +544,13 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
         }
         (Val::F(x), Val::F(y)) => Val::F(l(*x, *y)),
         (Val::C(x), Val::C(y)) => Val::C(lerp_color(*x, *y, t)),
+        // paths of one kind blend their numbers; others switch half way
+        (Val::OffsetPath(Some(x)), Val::OffsetPath(Some(y))) => Val::OffsetPath(Some(Box::new(x.mix(y, t)))),
+        (Val::OffsetPath(_), Val::OffsetPath(_)) => flip(a, b, t),
+        (Val::Len(x), Val::Len(y)) => Val::Len(x.mix(*y, t)),
+        (Val::OffsetRotate(x), Val::OffsetRotate(y)) => Val::OffsetRotate(x.mix(y, t)),
+        (Val::Anchor(x), Val::Anchor(y)) => Val::Anchor(offset::mix_anchor(*x, *y, t)),
+        (Val::OffsetPosition(x), Val::OffsetPosition(y)) => Val::OffsetPosition(x.mix(y, t)),
         // px, % and calc() mix (CSS interpolates them as calc)
         (Val::D(x), Val::D(y)) if x.linear().is_some() && y.linear().is_some() => {
             let ((p0, v0), (p1, v1)) = (x.linear().unwrap(), y.linear().unwrap());
@@ -620,6 +641,8 @@ fn composite(under: &Val, v: Val, how: Composition) -> Val {
             Val::Filter(FilterList(x.0.iter().chain(&y.0).copied().collect()))
         }
         (Val::Shadows(x), Val::Shadows(y)) => Val::Shadows(x.iter().chain(y).cloned().collect()),
+        (Val::Len(x), Val::Len(y)) => Val::Len(Len { px: x.px + y.px, percent: x.percent + y.percent }),
+        (Val::OffsetRotate(x), Val::OffsetRotate(y)) if (x.auto, x.reverse) == (y.auto, y.reverse) => Val::OffsetRotate(offset::Rotate { angle: x.angle + y.angle, ..*x }),
         (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(x.iter().chain(y).cloned().collect()),
         _ => v,
     }
@@ -796,6 +819,27 @@ const fn single(which: Single) -> Field {
     Field { name, get, set }
 }
 
+/// The motion path of a node (`offset-*`), if it has one.
+fn offset_of(s: &ComputedStyle) -> Option<&offset::Offset> {
+    s.paint.transform.as_ref()?.offset.as_deref()
+}
+
+/// Change the motion path of a node with `f`. A node without one gets
+/// one only when `make` is true (an animation brings a path).
+fn set_offset(s: &mut ComputedStyle, make: bool, f: impl FnOnce(&mut offset::Offset)) {
+    if offset_of(s).is_none() {
+        if !make {
+            return;
+        }
+        s.paint.transform.get_or_insert_default().offset = Some(Box::default());
+    }
+    let t = s.paint.transform.as_mut().expect("it has a transform");
+    f(t.offset.as_mut().expect("it has an offset"));
+    if t.is_none() {
+        s.paint.transform = None;
+    }
+}
+
 /// Every animatable property and where it lives in the computed style.
 static FIELDS: &[Field] = &[
     field!("background-color", C, paint.background),
@@ -808,6 +852,11 @@ static FIELDS: &[Field] = &[
     single(Single::Translate),
     single(Single::Rotate),
     single(Single::Scale),
+    Field { name: "offset-path", get: |s| Val::OffsetPath(offset_of(s).and_then(|o| o.path.clone()).map(Box::new)), set: |s, v| if let Val::OffsetPath(p) = v { set_offset(s, p.is_some(), |o| o.path = p.map(|p| *p)) } },
+    Field { name: "offset-distance", get: |s| Val::Len(offset_of(s).map_or(Len::ZERO, |o| o.distance)), set: |s, v| if let Val::Len(d) = v { set_offset(s, false, |o| o.distance = d) } },
+    Field { name: "offset-rotate", get: |s| Val::OffsetRotate(offset_of(s).map_or(offset::Rotate::AUTO, |o| o.rotate)), set: |s, v| if let Val::OffsetRotate(r) = v { set_offset(s, false, |o| o.rotate = r) } },
+    Field { name: "offset-anchor", get: |s| Val::Anchor(offset_of(s).and_then(|o| o.anchor)), set: |s, v| if let Val::Anchor(a) = v { set_offset(s, false, |o| o.anchor = a) } },
+    Field { name: "offset-position", get: |s| Val::OffsetPosition(offset_of(s).map_or(offset::Position::Normal, |o| o.position)), set: |s, v| if let Val::OffsetPosition(p) = v { set_offset(s, false, |o| o.position = p) } },
     // after the transforms: an origin is kept only next to a transform
     Field {
         name: "transform-origin",
@@ -1083,6 +1132,11 @@ fn is_layout(field: usize) -> bool {
             | "object-position"
             | "mask-size"
             | "mix-blend-mode"
+            | "offset-path"
+            | "offset-distance"
+            | "offset-rotate"
+            | "offset-anchor"
+            | "offset-position"
             | "box-shadow"
             | "background-image"
             | "border-top-left-radius"
@@ -1102,7 +1156,7 @@ fn is_layout(field: usize) -> bool {
 
 /// The field moves the node's transform: its functions or its origin.
 fn is_transform(field: usize) -> bool {
-    matches!(FIELDS[field].name, "transform" | "translate" | "rotate" | "scale" | "transform-origin")
+    matches!(FIELDS[field].name, "transform" | "translate" | "rotate" | "scale" | "transform-origin" | "offset-path" | "offset-distance" | "offset-rotate" | "offset-anchor" | "offset-position")
 }
 
 fn is_origin(field: usize) -> bool {
@@ -1443,6 +1497,11 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
         }
         Val::MaskSize(_) => Val::MaskSize(rf_core::deco::parse_size(&t.to_ascii_lowercase())?),
         Val::Blend(_) => Val::Blend(Blend::parse(t)?),
+        Val::OffsetPath(_) => Val::OffsetPath(offset::Path::parse(t).ok()?.map(|(p, _)| Box::new(p))),
+        Val::Len(_) => Val::Len(Len::parse(t)?),
+        Val::OffsetRotate(_) => Val::OffsetRotate(offset::Rotate::parse(t).ok()?),
+        Val::Anchor(_) => Val::Anchor(offset::parse_anchor(t).ok()?),
+        Val::OffsetPosition(_) => Val::OffsetPosition(offset::Position::parse(t).ok()?),
     })
 }
 

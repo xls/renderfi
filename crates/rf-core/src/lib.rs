@@ -11,6 +11,7 @@ pub mod effects;
 pub mod error;
 pub mod intern;
 pub mod math;
+pub mod offset;
 pub mod style;
 pub mod transform3d;
 pub mod tree;

@@ -433,7 +433,7 @@ impl crate::Ui {
                 let whole = (0.0, max);
                 let start = edge_at(range[0], false, whole, &|_| whole);
                 let end = edge_at(range[1], true, whole, &|_| whole);
-                Some(progress(at, start, end))
+                Some(progress(at, start, end)).filter(|p| !p.is_nan())
             }
             Source::View { subject, scroller, axis, inset } => {
                 let (s, c) = (self.timeline_box(subject)?, self.timeline_box(scroller)?);
@@ -451,7 +451,7 @@ impl crate::Ui {
                 let whole = part(Part::Cover);
                 let start = edge_at(range[0], false, whole, &part);
                 let end = edge_at(range[1], true, whole, &part);
-                Some(progress(at, start, end))
+                Some(progress(at, start, end)).filter(|p| !p.is_nan())
             }
         }
     }

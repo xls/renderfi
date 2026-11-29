@@ -1,0 +1,9 @@
+<box class="demo m-path">
+  <text class="hint">Things that move along paths: a plane on a curve, a moon around a circle, a clock hand on a ray that turns, and a dot around a box with round corners.</text>
+  <box class="row">
+    <box class="cell"><box class="plane"><box class="nose"/></box><text>path()</text></box>
+    <box class="cell"><box class="moon"/><text>circle()</text></box>
+    <box class="cell"><box class="hand"/><text>ray()</text></box>
+    <box class="cell"><box class="runner"/><text>inset() round</text></box>
+  </box>
+</box>

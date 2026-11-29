@@ -92,6 +92,7 @@ pub const DEMOS: &[Demo] = &[
     live("input/form-states", "Form states", ":required, :in-range, :out-of-range, :indeterminate, :default"),
     live("text/caps", "Caps, kerning and tabs", "font-variant-caps, font-kerning, tab-size and font-stretch"),
     live("modern/values", "Math, env() and style queries", "round(), mod(), sin(), env() and @container style()"),
+    live("modern/motion-path", "Motion paths", "offset-path with path(), circle(), ray() and inset(); offset-distance and offset-rotate"),
     live("layout/presence", "A keyed list", "rows that come, go with :exiting and glide, like Framer Motion"),
     live("layout/order", "Order", "flex items placed with order"),
     live("layout/tree", "Tree view", "templates per kind, guides, lazy folders, drag and drop"),

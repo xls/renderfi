@@ -856,6 +856,9 @@ pub(crate) struct FrameState {
     pub(crate) timelines: FastMap<NodeId, crate::timeline::Declared>,
     /// Counts the changes of `timelines`.
     pub(crate) timelines_version: u64,
+    /// The nodes that move on a motion path (`offset-path`): their matrix
+    /// is worked out after each layout (`resolve_offsets`).
+    offsets: FastSet<NodeId>,
     /// The layouts on the side that measured sizes sliding to `auto` (for
     /// the tests: a slide is measured when it starts and when its content
     /// changes, not in every frame).
@@ -5706,6 +5709,19 @@ impl FrameState {
             },
             _ => None,
         };
+        // a motion path (nearly no node has one): the matrix of the last
+        // layout until `resolve_offsets` works out the new one
+        if cs.paint.transform.as_ref().is_some_and(|t| t.path().is_some()) {
+            let old = self.layouts[i].as_ref().filter(|l| l.id == id).and_then(|l| l.style.paint.transform.as_ref()?.path()).map(|o| o.resolved);
+            if let Some(old) = old
+                && let Some(o) = Arc::make_mut(&mut cs).paint.transform.as_mut().and_then(|t| t.offset.as_mut())
+            {
+                o.resolved = old;
+            }
+            self.offsets.insert(id);
+        } else if !self.offsets.is_empty() {
+            self.offsets.remove(&id);
+        }
         // for the kept layer pictures: did the node's picture change, and
         // was it more than how the finished picture is shown? (see `touch`)
         let mut touched = None;
@@ -6251,6 +6267,7 @@ impl FrameState {
         let t_style = t0.elapsed().as_micros();
         if relaid.is_empty() && same_size {
             // only paint changed: every box stays where it is
+            self.resolve_offsets(ctx);
             if !self.lifted.is_empty() || !self.layers.is_empty() {
                 self.build_layers(ctx, root);
             }
@@ -6467,6 +6484,7 @@ impl FrameState {
                 children.iter().for_each(|&c| self.unplace(ctx, c));
             }
         }
+        self.resolve_offsets(ctx);
         if !self.lifted.is_empty() || !self.layers.is_empty() {
             self.build_layers(ctx, root);
         }
@@ -6482,6 +6500,51 @@ impl FrameState {
         let shaped = (self.text_cache.borrow().stats.shaped - shaped_before) as usize;
         self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, shaped, ..Default::default() };
         self.stats
+    }
+
+    /// Work out the matrix of each node on a motion path (`offset-path`)
+    /// from the layout: the node's box and the box of its parent. A node
+    /// whose matrix changed is drawn again. Nothing to do for apps
+    /// without motion paths.
+    fn resolve_offsets(&mut self, ctx: &Context) {
+        if self.offsets.is_empty() {
+            return;
+        }
+        let nodes: Vec<NodeId> = self.offsets.iter().copied().collect();
+        for id in nodes {
+            let Some(i) = id.index() else { continue };
+            let Some(parent) = ctx.node(id).and_then(|n| n.parent) else { continue };
+            let (Some(l), Some(p)) = (self.layouts.get(i).and_then(Option::as_ref).filter(|l| l.id == id), self.layout(parent)) else { continue };
+            let Some(t) = l.style.paint.transform.as_deref() else { continue };
+            let Some(o) = t.path() else { continue };
+            // the parent's box the path is in
+            let b = &p.style.layout.border;
+            let area = match o.coord {
+                rf_core::offset::CoordBox::Border => p.rect,
+                rf_core::offset::CoordBox::Padding => Rect::new(p.rect.x + b.left, p.rect.y + b.top, (p.rect.width - b.left - b.right).max(0.0), (p.rect.height - b.top - b.bottom).max(0.0)),
+                rf_core::offset::CoordBox::Content => p.content,
+            };
+            let (w, h) = (l.rect.width, l.rect.height);
+            let origin = [t.origin.x + t.origin.x_percent * w / 100.0, t.origin.y + t.origin.y_percent * h / 100.0];
+            let geo = rf_core::offset::Geometry { node: [l.rect.x - area.x, l.rect.y - area.y, w, h], area: [area.width, area.height], radius: p.style.paint.border_radius, origin };
+            let m = o.resolve(&geo);
+            if m == o.resolved {
+                continue;
+            }
+            if let Some(Some(l)) = self.layouts.get_mut(i)
+                && let Some(o) = Arc::make_mut(&mut l.style).paint.transform.as_mut().and_then(|t| t.offset.as_mut())
+            {
+                o.resolved = m;
+            }
+            // (a new place on the screen: as for a new transform)
+            self.kept.touch(id);
+            if !self.chunks.is_empty() {
+                self.touch(ctx, id, false);
+            }
+            self.visual_version += 1;
+            self.style_moved = true;
+            self.layers_stale();
+        }
     }
 
     /// Move the layout glides on to `now` (paint only: nothing is laid out).

@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 81 | 20 | 32 | 3 |
+| 1. CSS | 82 | 20 | 31 | 3 |
 | 2. DOM and platform APIs | 33 | 21 | 5 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -220,7 +220,7 @@ The largest missing parts for a port of a React app:
 | `view-transition-name: card`, `::view-transition-group(card) { animation-duration: 1s }`, `::view-transition-old(*) { animation: none }`, `::view-transition-new(root) { opacity: 1 }`, `::view-transition-image-pair(card) { opacity: 1 }`, `document.startViewTransition()` | `ui.start_view_transition(change)` (C: `rfStartViewTransition`): pictures of the named nodes and of the window, then the parts in the top layer morph and fade; CSS styles the parts. `::view-transition-new(root)` draws nothing (the window is live under the old picture); no `@view-transition` for pages: [View transitions](guide/css.md#view-transitions) | partial | `crates/renderfi/src/view_transition_tests.rs`, `crates/rf-render/tests/gpu/view_transition.rs` | `transitions/view` |
 | `animation-timeline: scroll()`, `animation-timeline: view()`, `animation-timeline: scroll(root x)`, `animation-range: entry 10% exit 90%`, `animation-range-start`, `animation-range-end`, `scroll-timeline: --list`, `scroll-timeline-name`, `scroll-timeline-axis`, `view-timeline: --card block`, `view-timeline-name`, `view-timeline-axis`, `view-timeline-inset`, `timeline-scope: --card` | the same: the scroll position drives the keyframes, with no code per frame. Only a node whose progress changed is styled again; nothing is done while nothing scrolls. The tools' list of animations leaves them out: [Scroll-driven animations](guide/css.md#scroll-driven-animations) | done | `crates/renderfi/src/scroll_timeline_tests.rs`, `crates/renderfi/src/timeline.rs` | `scrolling/scroll-driven` |
 | `animation-composition: add`, `animation-composition: accumulate` | the same, also for several animations on one property; `add` joins transform and filter lists, `accumulate` sums them function by function: [Composition](guide/css.md#composition) | done | `crates/renderfi/src/scroll_timeline_tests.rs` | |
-| `offset-path: circle(50%)` | motion paths | missing | | |
+| `offset-path: circle(50%)`, `offset-path: path('M 0 0 L 100 0')`, `offset-path: ray(45deg closest-side contain)`, `offset-path: inset(10px round 8px) padding-box`, `offset-distance: 50%`, `offset-rotate: auto 90deg`, `offset-anchor: left top`, `offset-position: auto`, `offset: path('M 0 0 L 100 0') 50% / center` | the same: the node moves along a path in the box of its parent, after `translate`, `rotate` and `scale` and before `transform`; hit testing follows, and all of them animate. The path is worked out after each layout. `url()` paths are missing: [Motion path](guide/css.md#motion-path) | done | `crates/renderfi/src/motion_path_tests.rs`, `crates/rf-core/src/offset.rs` | `modern/motion-path` |
 
 ## 2. DOM and platform APIs
 

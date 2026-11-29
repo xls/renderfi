@@ -535,6 +535,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "transition" => list(&TRANSITION_LONGHANDS),
         "animation" => list(&ANIMATION_ALL),
         "animation-range" => list(&["animation-range-start", "animation-range-end"]),
+        "offset" => list(&["offset-position", "offset-path", "offset-distance", "offset-rotate", "offset-anchor"]),
         "scroll-timeline" => list(&["scroll-timeline-name", "scroll-timeline-axis"]),
         "view-timeline" => list(&["view-timeline-name", "view-timeline-axis", "view-timeline-inset"]),
         "grid-template" => list(&["grid-template-rows", "grid-template-columns", "grid-template-areas"]),
@@ -823,6 +824,46 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                 // (a longhand `animation` only sets back: its first value)
                 out(n, items.iter().map(|item| item.get(i).copied().unwrap_or_else(|| ANIMATION_RESET_DEFAULTS[i - ANIMATION_LONGHANDS.len()])).collect::<Vec<_>>().join(", "));
             }
+        }
+        // [position] [path [distance] [rotate]] [/ anchor]
+        "offset" => {
+            let all = tokens(value, "/");
+            let (left, anchor) = match all.iter().position(|t| *t == "/") {
+                Some(i) => (&all[..i], Some(all[i + 1..].join(" "))),
+                None => (&all[..], None),
+            };
+            if anchor.as_deref() == Some("") {
+                return None;
+            }
+            let is_box = |t: &str| matches!(t, "border-box" | "padding-box" | "content-box" | "margin-box" | "fill-box" | "stroke-box" | "view-box");
+            let is_path = |t: &str| t == "none" || is_box(t) || t.ends_with(')') && !t.starts_with("calc(") && !t.starts_with("var(");
+            // the position: the words before the path
+            let at = left.iter().position(|t| is_path(t)).unwrap_or(left.len());
+            let position = left[..at].join(" ");
+            let mut rest = &left[at..];
+            let mut path = Vec::new();
+            // the path: a shape and a box (either order), or `none`
+            while let Some(t) = rest.first().filter(|t| is_path(t) && path.len() < 2 && !(path.first() == Some(&"none"))) {
+                path.push(*t);
+                rest = &rest[1..];
+            }
+            let (mut distance, mut rotate) = (None, Vec::new());
+            for t in rest {
+                match *t {
+                    "auto" | "reverse" if rotate.is_empty() => rotate.push(*t),
+                    _ if t.ends_with("deg") || t.ends_with("rad") || t.ends_with("turn") || t.ends_with("grad") => rotate.push(*t),
+                    _ if distance.is_none() && !path.is_empty() => distance = Some(*t),
+                    _ => return None,
+                }
+            }
+            if position.is_empty() && path.is_empty() {
+                return None;
+            }
+            out(&names[0], if position.is_empty() { "normal".to_string() } else { position });
+            out(&names[1], if path.is_empty() { "none".to_string() } else { path.join(" ") });
+            out(&names[2], distance.unwrap_or("0").to_string());
+            out(&names[3], if rotate.is_empty() { "auto".to_string() } else { rotate.join(" ") });
+            out(&names[4], anchor.unwrap_or_else(|| "auto".to_string()));
         }
         // a list of items: start [end]
         "animation-range" => {

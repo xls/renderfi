@@ -188,6 +188,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("inspect", cfg!(feature = "inspect")),
     ("accessibility", cfg!(feature = "accessibility")),
     ("animations", cfg!(feature = "animations")),
+    ("motion-path", cfg!(feature = "motion-path")),
     ("intl", cfg!(feature = "intl")),
     ("intl-locales", cfg!(feature = "intl-locales")),
 ];
@@ -1833,6 +1834,8 @@ mod space3d_tests;
 mod single_transform_tests;
 #[cfg(test)]
 mod scroll_timeline_tests;
+#[cfg(all(test, feature = "motion-path"))]
+mod motion_path_tests;
 #[cfg(test)]
 mod object_fit_tests;
 #[cfg(test)]
