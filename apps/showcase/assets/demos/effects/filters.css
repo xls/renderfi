@@ -3,7 +3,7 @@
    hue. */
 .e-filters .grid { flex-direction: row; flex-wrap: wrap; gap: 12; width: 640 }
 .e-filters .cell { flex-direction: column; gap: 4; align-items: center }
-.e-filters .pic { width: 130; height: 90; border-radius: 8; background-color: #ff8a3d; background-gradient-to: #6a3dff }
+.e-filters .pic { width: 130; height: 90; border-radius: 8; background-image: linear-gradient(#ff8a3d, #6a3dff) }
 .e-filters .blur { filter: blur(3px) }
 .e-filters .bright { filter: brightness(1.5) }
 .e-filters .contrast { filter: contrast(1.8) }

@@ -139,7 +139,7 @@ fn viewports(ui: &mut Ui, body: NodeId) -> Result<(), renderfi::Error> {
                 Some(row),
                 "box",
                 &format!(
-                    "flex-grow: 1; flex-basis: 0; overflow: hidden; border-radius: 3; border-width: 1; border-color: {}; background-color: {}; background-gradient-to: {}",
+                    "flex-grow: 1; flex-basis: 0; overflow: hidden; border-radius: 3; border-width: 1; border-color: {}; background-image: linear-gradient({}, {})",
                     if persp { ACCENT } else { LINE },
                     if persp { "#3b4150" } else { "#2c2f36" },
                     if persp { "#22252b" } else { "#26292f" },
@@ -236,7 +236,7 @@ fn inspector(ui: &mut Ui, body: NodeId) -> Result<(), renderfi::Error> {
 
     let mat = section(ui, panel, "Material", true)?;
     let sw = ui.add(Some(mat), "box", "flex-direction: row; gap: 8; align-items: center")?;
-    ui.add(Some(sw), "box", "width: 40; height: 40; border-radius: 20; background-color: #e0a060; background-gradient-to: #6a3a18")?;
+    ui.add(Some(sw), "box", "width: 40; height: 40; border-radius: 20; background-image: linear-gradient(#e0a060, #6a3a18)")?;
     let txt = ui.add(Some(sw), "box", "flex-direction: column; flex-grow: 1; flex-basis: 0; min-width: 0")?;
     ui.add_text(txt, "Copper (Principled)", "font-weight: bold")?;
     ui.add_text(txt, "Metallic 1.0 · Roughness 0.35 · IOR 1.45. Text wraps inside the panel when it is long enough.", &format!("color: {MUTED}"))?;
