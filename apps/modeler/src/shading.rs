@@ -22,7 +22,7 @@
 //! Lines and dots are one draw call each, however many there are: the
 //! vertex shader makes them as wide as asked (see `rf_render::mesh3d`).
 
-use rf_render::scene3d::{Cull, DrawStyle, Material3d, Primitive, Scene3d, Shade, Texture3d, Wrap};
+use rf_render::scene3d::{Cull, DrawStyle, Material3d, Primitive, Scene3d, Shade, Texture3d};
 use rf_render::soft3d::{IDENTITY4, Mat4, Mesh, rotate_yx};
 use std::sync::Arc;
 
@@ -235,20 +235,10 @@ impl Surface<'_> {
 /// straight alpha 0xAARRGGBB.
 pub fn srgb_color(c: [f32; 4]) -> u32 {
     let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let s = |v: f32| b(mesh::material::linear_to_srgb(v));
+    let s = |v: f32| b(rf_render::scene3d::linear_to_srgb(v));
     (b(c[3]) << 24) | (s(c[0]) << 16) | (s(c[1]) << 8) | s(c[2])
 }
 
-/// A decoded image of the scene as the renderers take it. The sampler
-/// says how it repeats outside 0..1 and whether it is smoothed.
-pub fn texture3d(texture: &mesh::Texture, sampler: mesh::Sampler) -> Texture3d {
-    let wrap = |w: mesh::Wrap| match w {
-        mesh::Wrap::Repeat => Wrap::Repeat,
-        mesh::Wrap::Clamp => Wrap::Clamp,
-        mesh::Wrap::Mirror => Wrap::Mirror,
-    };
-    Texture3d { wrap: sampler.wrap.map(wrap), nearest: sampler.nearest, ..Texture3d::new(texture.width, texture.height, texture.pixels.clone()) }
-}
 
 /// Add one object in the view's shading mode. Only the Material mode
 /// uses `surface`.

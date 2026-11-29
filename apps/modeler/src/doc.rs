@@ -231,6 +231,17 @@ struct Cache {
     face_ids: Option<Arc<DrawMesh>>,
 }
 
+/// A decoded image of the scene as the renderers take it. The sampler
+/// says how it repeats outside 0..1 and whether it is smoothed.
+fn texture3d(texture: &mesh::Texture, sampler: mesh::Sampler) -> Texture3d {
+    let wrap = |w: mesh::Wrap| match w {
+        mesh::Wrap::Repeat => rf_render::scene3d::Wrap::Repeat,
+        mesh::Wrap::Clamp => rf_render::scene3d::Wrap::Clamp,
+        mesh::Wrap::Mirror => rf_render::scene3d::Wrap::Mirror,
+    };
+    Texture3d { wrap: sampler.wrap.map(wrap), nearest: sampler.nearest, ..Texture3d::new(texture.width, texture.height, texture.pixels.clone()) }
+}
+
 /// The draw meshes of a skinned object, bent by its joints.
 struct Posed {
     /// The joint matrices they were made with.
@@ -782,7 +793,7 @@ impl Doc {
             return None;
         }
         let key = (Arc::as_ptr(texture) as usize, sampler);
-        let made = self.textures.entry(key).or_insert_with(|| Arc::new(crate::shading::texture3d(texture, sampler)));
+        let made = self.textures.entry(key).or_insert_with(|| Arc::new(texture3d(texture, sampler)));
         Some(made.clone())
     }
 
