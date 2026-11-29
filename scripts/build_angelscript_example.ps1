@@ -153,7 +153,8 @@ try {
         Invoke-Tool $cxx ($flags + @("/c", "bindings\angelscript\renderfi_as.cpp", "/Fo$object"))
     }
     Invoke-Tool $cxx ($flags + @("/c", "examples\angelscript\host.cpp", "/Fo$out\host.obj"))
-    Invoke-Tool $cxx (@("/nologo", "/MD", "$out\host.obj", $object, "/Fe$out\rf_as_host.exe", "/link", $aslib, $lib) + $native + $RuntimeLibs)
+    Invoke-Tool $cxx ($flags + @("/c", "examples\angelscript\completion.cpp", "/Fo$out\completion.obj"))
+    Invoke-Tool $cxx (@("/nologo", "/MD", "$out\host.obj", "$out\completion.obj", $object, "/Fe$out\rf_as_host.exe", "/link", $aslib, $lib) + $native + $RuntimeLibs)
     Write-Output "built $out\rf_as_host.exe"
 
     # the example plugin in C as a DLL, for the test of native plugins

@@ -171,4 +171,21 @@ int setArg(asIScriptContext* context, asUINT arg, const RfStoreQueryState& value
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreChange& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfStoreViewInfo& value, Holder& holder);
 
+/// The doc of an item of the API, from the spec, for editors (completion,
+/// hover): `Context`, `Context::setProperty`, `Rect::width`, `getFeatures`,
+/// `RF_SUCCESS`, `NativeWidget::paint`. NULL when it has none.
+const char* doc(const std::string& key);
+
+/// A method a script class of a native widget may have.
+struct WidgetMethod {
+    const char* name;
+    /// The declaration with parameter names: `void paint(Widget@ widget, Painter@ painter)`.
+    const char* decl;
+    const char* doc;
+};
+
+/// The methods of a native widget class (`create` and the callbacks of the
+/// spec), for editors: what a widget class can implement.
+const WidgetMethod* widgetMethods(size_t* count);
+
 } // namespace rfas

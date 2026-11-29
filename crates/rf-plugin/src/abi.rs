@@ -986,19 +986,19 @@ pub type RfWidgetDestroyFn = Option<unsafe extern "C" fn(*mut c_void, *mut c_voi
 /// The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout. [thread: owner, reenter: limited]
 pub type RfWidgetMeasureFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, f32, f32, *mut f32, *mut f32) -> RfBool32>;
 
-/// Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. [thread: owner, reenter: limited]
+/// Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled). [thread: owner, reenter: limited]
 pub type RfWidgetPaintFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfPainter)>;
 
-/// Input for the widget. Return 1 when the event was used. [thread: owner, reenter: limited]
+/// Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects. [thread: owner, reenter: limited]
 pub type RfWidgetEventFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const RfWidgetEvent) -> RfBool32>;
 
-/// The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. [thread: owner, reenter: limited]
+/// The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget. [thread: owner, reenter: limited]
 pub type RfWidgetCursorFn = Option<unsafe extern "C" fn(*mut c_void, f32, f32) -> RfAtom>;
 
 /// Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this. [thread: owner, reenter: limited]
 pub type RfWidgetPropsChangedFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const RfAtom, u32)>;
 
-/// Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. [thread: owner, reenter: limited]
+/// Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside. [thread: owner, reenter: limited]
 pub type RfWidgetAccessFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfAccessBuilder)>;
 
 /// Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). [thread: owner, reenter: limited]
