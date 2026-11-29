@@ -660,7 +660,7 @@ impl FatmapRenderer {
         let b = &layer.bounds;
         let bounds = [(b.x + d.0) * s, (b.y + d.1) * s, (b.x + d.0 + b.width) * s, (b.y + d.1 + b.height) * s];
         let cut = if flat { pass.clips.last().copied() } else { None };
-        let Some([x0, y0, x1, y1]) = effect_cpu::layer_rect(bounds, ops, s, cut) else { return };
+        let Some([x0, y0, x1, y1]) = effect_cpu::layer_rect_shown(bounds, ops, s, cut) else { return };
         let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
         let offset = (d.0 - x0 as f32 / s, d.1 - y0 as f32 / s);
         unsafe {
