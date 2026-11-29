@@ -789,7 +789,9 @@ pub(crate) struct FrameState {
     /// The nodes the last style pass found moving (they made `animating` true).
     ran: Vec<NodeId>,
     /// A node of `asleep_above` got another transform, clip or
-    /// `visibility`: nodes asleep may show now (`sleep_pass` looks).
+    /// `visibility`: nodes asleep may show now; or a node got another
+    /// `visibility`, or a transform that does not move by itself: a moving
+    /// node may be hidden now (`sleep_pass` looks).
     pub(crate) sleep_moved: bool,
     /// `Animator::started` when `sleep_pass` last looked.
     sleep_seen: u64,
@@ -5175,7 +5177,8 @@ impl FrameState {
                     let same_look = l.icon() == icon.as_ref() && l.bar() == bar;
                     let (old, shown) = (&l.style, l.transform_animating == transform_animating && same_look);
                     let content = old.paint.same_content(&cs.paint) && old.layout == cs.layout && old.text == cs.text && old.vertical_align == cs.vertical_align && (old.z_index, old.sticky, &old.column_rule) == (cs.z_index, cs.sticky, &cs.column_rule);
-                    let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look;
+                    // (a native widget draws itself off or on)
+                    let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look || l.is_off() != (pointer & POINTER_OFF != 0);
                     (own || dirty != 0 || !shown || **old != *cs).then_some(own)
                 }
             };
@@ -5188,7 +5191,9 @@ impl FrameState {
                 // a hovered node, say) keeps its kept piece (kept.rs).
                 let same_vars = self.vars[i].as_ref().is_some_and(|v| Arc::ptr_eq(v, &vars));
                 let equal = Arc::ptr_eq(&l.style, &cs) || *l.style == *cs;
-                if !(same_vars && equal && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
+                // (a native widget draws itself off or on: `PaintKey::off`)
+                let same_off = l.is_off() == (pointer & POINTER_OFF != 0);
+                if !(same_vars && equal && same_off && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
                     self.kept.touch(id);
                 }
                 l.edit_rare(bar == ScrollbarStyle::DEFAULT, |r| r.bar = bar);
@@ -5208,7 +5213,11 @@ impl FrameState {
                 // (what can be seen where: a transform, a clip, `visibility`, the paint order)
                 if !equal && (l.style.paint.transform != cs.paint.transform || l.style.paint.clip != cs.paint.clip || l.style.text.hidden != cs.text.hidden || (l.style.z_index, l.style.sticky) != (cs.z_index, cs.sticky)) {
                     self.style_moved = true;
-                    if !self.asleep_above.is_empty() && self.asleep_above.contains(&id) {
+                    // (nodes asleep may show now; a moving node may be
+                    // hidden now and go to sleep: not for a transform that
+                    // moves by itself, every frame)
+                    let moved_once = !transform_animating && l.style.paint.transform != cs.paint.transform;
+                    if (!self.asleep_above.is_empty() && self.asleep_above.contains(&id)) || l.style.text.hidden != cs.text.hidden || moved_once {
                         self.sleep_moved = true;
                     }
                 }
@@ -5534,8 +5543,11 @@ impl FrameState {
         for w in warnings {
             self.warn(w);
         }
-        // (a transform moved from code needs one more frame once it rests)
-        self.animating = any_running || self.code_moves.any_moving();
+        // (a transform moved from code needs one more frame once it rests;
+        // a node that sleeps, styled again for another change, does not
+        // keep the UI animating: see `sleep_pass`)
+        let awake = any_running && (self.asleep.is_empty() || self.ran.iter().any(|n| !self.asleep.contains(n)));
+        self.animating = awake || self.code_moves.any_moving();
         // the focus scopes, in tree order
         if !self.modal_set.is_empty() || !self.modals.is_empty() {
             let mut modals = tree_order(ctx, self.modal_set.iter().copied());
@@ -6256,11 +6268,13 @@ impl FrameState {
         let frags = self.local.borrow();
         let frags = frags.frags.get(&id)?;
         // (pieces from a parent it has left, or that has no columns now, are
-        // old; so are they in a text or a widget that places its children,
-        // which lay out what is inside them themselves, columns or not)
+        // old; so are they in a text (also in a span in one: the span is a
+        // piece of the text's lines, not a box with columns) or a widget
+        // that places its children, which lay out what is inside them
+        // themselves, columns or not)
         let parent = ctx.node(id)?.parent?;
         let ps = &self.layout_style(parent)?.layout;
-        if ps.display != L::Display::Block || !ps.columns.any() || is_kind(ctx, parent, types.text) || self.placing.contains(&parent) {
+        if ps.display != L::Display::Block || !ps.columns.any() || in_text(ctx, id, *types) || self.placing.contains(&parent) {
             return None;
         }
         Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())
@@ -7152,7 +7166,15 @@ impl FrameState {
             let cull = self.paint_root.is_none();
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
             let mut stack = vec![(root, 1.0f32, origin, first, true, NodeId::NULL, !keep, view)];
+            // (tests: a walk that goes round fails at once)
+            #[cfg(test)]
+            let (mut steps, most) = (0usize, 64 * ctx.tree().capacity() + 4096);
             while let Some((id, parent_opacity, mut off, leave, mut snapping, target, mut quiet, clip)) = stack.pop() {
+                #[cfg(test)]
+                {
+                    steps += 1;
+                    assert!(steps < most, "the display list walk takes more than {most} steps");
+                }
                 if let Some(p) = parted.last_mut() {
                     if leave == CLOSE_PARTS {
                         // all children of `id` are in the list: now their parts, in paint order
@@ -7526,8 +7548,15 @@ impl FrameState {
                 let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
                 // (the stack gives back the last entry first)
                 let lifted = |e: &Lifted| if e.fixed { (e.node, e.opacity * op, origin, LIFTED, true, NodeId::NULL, quiet, ALL) } else { toward(e.node) };
+                // The layers are the ones of the last update. A list made
+                // after a node moved, before the update, leaves out a lifted
+                // node that is not below the layer's node any more (or, for
+                // a fixed one, that is above it now): else the walk could go
+                // from the layer to the node and back to the layer for ever.
+                let tree = ctx.tree();
+                let holds = |e: &&Lifted| if e.fixed { !tree.is_ancestor(e.node, id) } else { e.node != id && tree.is_ancestor(id, e.node) };
                 if let Some(layer) = layer {
-                    stack.extend(layer.iter().rev().filter(|e| e.z >= 0).map(lifted));
+                    stack.extend(layer.iter().rev().filter(|e| e.z >= 0).filter(holds).map(lifted));
                 }
                 // the order of the children: the one their widget asked for,
                 // in a 3D space from back to front, else the tree's
@@ -7568,7 +7597,7 @@ impl FrameState {
                     self.ink.borrow_mut().groups.insert(id, groups);
                 }
                 if let Some(layer) = layer {
-                    stack.extend(layer.iter().rev().filter(|e| e.z < 0).map(lifted));
+                    stack.extend(layer.iter().rev().filter(|e| e.z < 0).filter(holds).map(lifted));
                 }
             }
         }
@@ -7998,6 +8027,10 @@ impl FrameState {
         }
         let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
         let lifted = |e: &Lifted| if e.fixed { self.hit(ctx, scroll, e.node, x, y, (0.0, 0.0), all, Visit::Lifted, None) } else { toward(e.node) };
+        // (as in the display list: a lifted node moved since the last update
+        // is left out where its layer no longer holds)
+        let tree = ctx.tree();
+        let lifted = |e: &Lifted| if (e.fixed && tree.is_ancestor(e.node, id)) || (!e.fixed && (e.node == id || !tree.is_ancestor(id, e.node))) { None } else { lifted(e) };
         if let Some(h) = layer.and_then(|layer| layer.iter().rev().filter(|e| e.z >= 0).find_map(lifted)) {
             return Some(h);
         }
