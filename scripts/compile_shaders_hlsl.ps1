@@ -15,11 +15,14 @@
 # "Desktop development with C++"). The list below is the list in
 # crates\rf-d3d12\src\shaders.rs: keep the two the same.
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $dir = Join-Path $PSScriptRoot "..\shaders\hlsl"
 
 # Find fxc.exe: on the PATH, or the newest one of the Windows SDK.
-$fxc = (Get-Command fxc.exe -ErrorAction SilentlyContinue).Source
+$fxc = $null
+$found = @(Get-Command fxc.exe -CommandType Application -ErrorAction SilentlyContinue)
+if ($found.Count -gt 0) { $fxc = $found[0].Path }
 if (-not $fxc) {
     $kits = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
     $fxc = Get-ChildItem -Path $kits -Recurse -Filter fxc.exe -ErrorAction SilentlyContinue |

@@ -201,7 +201,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box .ins-rule-head [991 665.4 398x18]
           text .ins-selector [991 667.4 172x14] text="toolbar > button:checked {"
           box .ins-grow [1169 674.4 141x0]
-          text .ins-place [1316 667.4 73x14] text="widgets:133"
+          text .ins-place [1316 667.4 73x14] text="widgets:139"
         box .ins-decl .over [991 683.4 398x20]
           box #ins-r67 .ins-check .on [995 687.9 11x11] checked=true label="use background-color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 686.4 113x14] text="background-color:"
@@ -268,7 +268,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box .ins-rule-head [991 1051.4 398x18]
           text .ins-selector [991 1053.4 119x14] text="toolbar > button {"
           box .ins-grow [1116 1060.4 194x0]
-          text .ins-place [1316 1053.4 73x14] text="widgets:130"
+          text .ins-place [1316 1053.4 73x14] text="widgets:136"
         box .ins-decl .over [991 1069.4 398x20]
           box #ins-r90 .ins-check .on [995 1073.9 11x11] checked=true label="use height" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1072.4 47x14] text="height:"
@@ -325,7 +325,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box .ins-rule-head [991 1355.4 398x18]
           text .ins-selector [991 1357.4 86x14] text="toolbar > * {"
           box .ins-grow [1083 1364.4 227x0]
-          text .ins-place [1316 1357.4 73x14] text="widgets:129"
+          text .ins-place [1316 1357.4 73x14] text="widgets:135"
         box .ins-decl [991 1373.4 398x20]
           box #ins-r110 .ins-check .on [995 1377.9 11x11] checked=true label="use flex-shrink" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1376.4 80x14] text="flex-shrink:"

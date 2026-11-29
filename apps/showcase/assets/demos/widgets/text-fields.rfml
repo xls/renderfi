@@ -12,9 +12,9 @@
   <box class="widget-card">
     <text class="label">password-field and search-field</text>
     <box class="widget-states">
-      <box class="widget-state"><text class="label">Password (the eye shows it)</text><password-field value="hunter2" placeholder="Password"/></box>
+      <box class="widget-state"><text class="label">Password (the eye shows it)</text><password-field text="hunter2" placeholder="Password"/></box>
       <box class="widget-state"><text class="label">Password, disabled</text><password-field placeholder="Password" disabled/></box>
-      <box class="widget-state"><text class="label">Search (the cross clears it)</text><search-field value="lamp" placeholder="Search"/></box>
+      <box class="widget-state"><text class="label">Search (the cross clears it)</text><search-field text="lamp" placeholder="Search"/></box>
       <box class="widget-state"><text class="label">Search, empty</text><search-field placeholder="Search objects"/></box>
     </box>
   </box>

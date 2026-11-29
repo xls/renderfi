@@ -129,7 +129,7 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 | `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`, `caption` | the table is a grid, the cells are its items: see below |
 | `head`, `title`, `meta` | read and not shown |
 | `<!DOCTYPE html>` | skipped |
-| `<script>` | an error: there is no scripting. Use actions. |
+| `<script>` | JavaScript does not run: an error that says what to do. See [script sections and JavaScript](#script-sections-and-javascript). |
 | `iframe`, `canvas` drawing from script, `object`, `embed`, `template`, `slot` (web components) | not supported: for other documents load them as a sandboxed document ([assets](assets.md#loading-remote-ui-safely)); for components use renderfi's `<component>` ([components](components.md)) |
 
 `<br>`, `<img>`, `<input>`, `<hr>`, `<meta>`, `<wbr>` and `<source>` need no `/>` once the preset line was read.
@@ -261,7 +261,7 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 
 ## What is different from a browser
 
-- **No JavaScript.** Elements send actions (`on-click="save"`); the app handles them in Rust, C or another language. `onclick` and other handler attributes are errors.
+- **No JavaScript.** Elements send actions (`on-click="save"`); the app handles them in Rust, C or another language. `onclick` and other handler attributes are errors. A `<script>` is a section for a script host of the app, not JavaScript for a browser: see [script sections and JavaScript](#script-sections-and-javascript).
 - **`box-sizing` is `border-box`** for every element, as in most modern stylesheets. `box-sizing: content-box` is there when a rule needs it.
 - **Text is in text nodes** (see above). Inline elements nest and links break across lines, but the border, padding and margin of an inline element are not drawn (its color, font, decoration and background are). Give it `display: inline-block` for a box. A focused link shows `:focus-visible` styles of its text (color, decoration); `outline` is not drawn around its pieces.
 - **No floats and no table layout.** Use Flex and Grid.
@@ -280,10 +280,45 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 The full list of CSS that is and is not supported is in [css.md](css.md).
 The parity matrix [../parity.md](../parity.md) lists CSS, browser APIs and common React libraries with their state in renderfi; a test keeps it true.
 
+## Script sections and JavaScript
+
+renderfi has no JavaScript engine and no DOM API. A `<script>` in markup is a **script section**: text for a script host that the app registered for the section's `type` ([scripting](scripting.md#script-sections-in-markup)).
+
+With the HTML preset, a `<script>` without a `type` is JavaScript, as on the web. So are `type="text/javascript"`, `application/javascript` and `module`. No host is registered for these types by default. The page then does not load, and the error names the line and says what to do:
+
+```html bad
+<link rel="preset" href="html">
+<div>
+  <script>function addTask() { /* ... */ }</script>
+  <p>Tasks</p>
+</div>
+```
+
+```text
+3:3: <script> holds JavaScript ('text/javascript') and no script host is registered for it; renderfi runs no JavaScript itself. To port a web page: move the logic to app code and send it actions with on-* attributes, or write it for a script host that is registered (<script type="text/angelscript">), or register a JavaScript host for 'text/javascript' (Ui::register_script_host, rfRegisterScriptHost in C). Now hosts are registered for: text/angelscript
+```
+
+(The last sentence lists the hosts of the app that loaded the page. This guide is checked with a host for `text/angelscript`.)
+
+What to do with the script of a web page, in this order:
+
+1. **Move the logic to the app.** Most page scripts react to events and change the page. In renderfi an element sends an action (`on-click="add-task"`), and the app changes the tree or its data. Delete the `<script>`.
+2. **Port it to a script host the app has.** Write the functions in that host's language, in a section with its type: `<script type="text/angelscript">`. An action calls the function of its name. The script uses the renderfi API (`ui.setProperty`, `ui.querySelector`), not `document` or `window`.
+3. **Register a JavaScript host.** An app can embed a JavaScript engine and register it for `text/javascript` (`rfRegisterScriptHost`). The same page then loads and the host gets the text. The host decides which API the script sees. Web APIs (`document`, `fetch`, timers) exist only if the host makes them.
+
+| on the web | in renderfi |
+|---|---|
+| `<script>` runs in the page, in the browser's JavaScript engine | a `<script type="...">` section is kept by renderfi and run by a host of the app |
+| one language | any language that has a host. The `type` picks the host |
+| `onclick="addTask()"` runs code | `on-click="addTask"` sends an action. A script function of that name takes it, else the app |
+| `document.getElementById`, the DOM | the renderfi API of the host's binding: nodes, properties, selectors |
+| a script of an `<iframe>` runs in its sandbox | a sandboxed document runs no script, unless its policy lists the type |
+| `src="app.js"` from any URL | `src` is a file of the app's assets |
+
 ## A checklist for porting a page
 
 1. Add `<link rel="preset" href="html">` as the first line (after the doctype).
-2. Remove `<script>` elements. Turn every handler into an action: `onclick="..."` becomes `on-click="name"`.
+2. Remove `<script>` elements, or port them ([script sections and JavaScript](#script-sections-and-javascript)). Turn every handler into an action: `onclick="..."` becomes `on-click="name"`.
 3. Close every element (`</li>`, `</p>`), and quote every attribute value.
 4. Load it. The errors name the line and column and say what to write instead.
 5. Call `ui.take_warnings()` after the first update: it lists every CSS property or value that was skipped, every attribute that was left out, and the elements that are placeholders (`video`) or fallbacks (`input type="date"` without rf-widgets).

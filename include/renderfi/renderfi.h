@@ -150,6 +150,14 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_FETCH_EVENT = 45,
     RF_STRUCTURE_TYPE_SOCKET_INFO = 46,
     RF_STRUCTURE_TYPE_SOCKET_EVENT = 47,
+    RF_STRUCTURE_TYPE_STORE_INFO = 48,
+    RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO = 49,
+    RF_STRUCTURE_TYPE_STORE_WRITE_INFO = 50,
+    RF_STRUCTURE_TYPE_STORE_QUERY_INFO = 51,
+    RF_STRUCTURE_TYPE_STORE_VIEW_INFO = 52,
+    RF_STRUCTURE_TYPE_SCRIPT_INFO = 53,
+    RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO = 54,
+    RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 55,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -883,6 +891,8 @@ typedef struct RfDocumentPolicy {
     size_t badgeLength;
     const char* capabilities; /* For script hosts: what a script of this document may use (rfGetDocumentCapabilities). */
     size_t capabilitiesLength;
+    const char* scripts; /* The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows. */
+    size_t scriptsLength;
     const uint8_t* pSignerKey; /* NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused). [nullable] */
     uint64_t maxMarkupBytes; /* Limits; 0 means the default. Bytes of one markup file (default 1 MiB). */
     uint64_t maxStylesheetBytes; /* Bytes of CSS (default 256 KiB). */
@@ -1005,6 +1015,7 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_PSD_BIT = 0x00400000, /* PSD images. */
     RF_FEATURE_HDR_BIT = 0x00800000, /* Radiance HDR images. */
     RF_FEATURE_DDS_BIT = 0x01000000, /* DDS textures. */
+    RF_FEATURE_STORE_BIT = 0x08000000, /* The local database rf-store (feature store): rfCreateStore and the other store functions. */
     RF_FEATURE_CPU_RENDERER_BIT = 0x02000000, /* The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail. */
     RF_FEATURE_NET_BIT = 0x04000000, /* The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions. */
     RF_FEATURE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
@@ -1512,6 +1523,67 @@ typedef struct RfDiagnostic {
     size_t messageLength;
 } RfDiagnostic;
 
+/* A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section. [own: weak] */
+typedef uint64_t RfScript;
+
+/* A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo. */
+typedef struct RfScriptInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfScript script;
+    const char* type; /* The MIME type in lower case: 'text/angelscript'. */
+    size_t typeLength;
+    const char* source; /* The text, as written in the markup (or the text of the src file). */
+    size_t sourceLength;
+    const char* file; /* The file the text is in: the markup file, or the src file. Empty: markup given in code. */
+    size_t fileLength;
+    uint32_t line; /* The line of file where the text starts, from 1 (1 for a src file). Line n of the script is line (line + n - 1) of the file; rfReportScriptDiagnostic does this. */
+    uint32_t column; /* The column where the text starts, from 1. */
+    RfTypeId component; /* The component it belongs to (one script for all its instances), or 0 for a script of a document. */
+    RfNode root; /* A script of a document: the root node of the document (the container of a sandboxed one); 0 while the document is built. 0 for a script of a component. */
+    RfNode document; /* The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities). */
+    RfOwner owner; /* The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded. */
+    RfBool32 external; /* The text came from a src file. */
+    RfBool32 running; /* The host has it loaded. 0 after a load that failed, until a reload builds. */
+} RfScriptInfo;
+
+/* Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited] */
+typedef RfResult (RF_CALL *RfScriptLoadFn)(void* userData, const RfScriptInfo* pScript);
+
+/* Stop a running section and free what the host keeps for it. After the call the library destroys the section's owner: everything the script registered goes away. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited] */
+typedef void (RF_CALL *RfScriptUnloadFn)(void* userData, const RfScriptInfo* pScript);
+
+/* A running section has a new text (pScript->source). Build it, keep the state of the old code where the language can, and run it. The call is between rfBeginOwnerReload and rfEndOwnerReload of the section's owner: what the new code does not register again goes away. Return a negative code when the new text does not build (say why with rfReportScriptDiagnostic): the old code must keep running, and nothing it registered is removed. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited] */
+typedef RfResult (RF_CALL *RfScriptReloadFn)(void* userData, const RfScriptInfo* pScript, const char* oldSource, size_t oldSourceLength);
+
+/* Call the script function named pAction->name. An action of a node inside the section's component or document comes here before the app sees it (on-click="inc" calls inc); and when the tree of a document is built its scripts get the call 'ready' (the action's node is the root). The section's owner is current during the call. Return RF_SUCCESS when the script has the function (the app then does not get the action), RF_EMPTY when it has none (the action goes on to the next script, at last to the app). It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited] */
+typedef RfResult (RF_CALL *RfScriptCallFn)(void* userData, const RfScriptInfo* pScript, RfNode instance, const RfAction* pAction);
+
+/* A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread. */
+typedef struct RfScriptHostInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* types; /* The MIME types it takes, separated by spaces: 'text/angelscript'. */
+    size_t typesLength;
+    void* userData; /* Passed to the callbacks. */
+    RfScriptLoadFn load;
+    RfScriptUnloadFn unload;
+    RfScriptReloadFn reload;
+    RfScriptCallFn call; /* NULL: no action goes to the scripts. [nullable] */
+} RfScriptHostInfo;
+
+/* A problem in a script section, with its place in the section's text. */
+typedef struct RfScriptDiagnostic {
+    RfStructureType sType;
+    const void* pNext;
+    RfSeverity severity;
+    uint32_t line; /* The line in the section's text, from 1; 0 when it is not known. */
+    uint32_t column; /* The column, from 1; 0 when it is not known. */
+    RfNode node; /* The node it is about (a widget that failed), or 0. */
+    const char* message; /* UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function. */
+    size_t messageLength;
+} RfScriptDiagnostic;
+
 /* One vertex of a mesh (rfCreateMesh). */
 typedef struct RfMeshVertex {
     float position[3];
@@ -1817,6 +1889,192 @@ typedef struct RfSocketEvent {
 /* An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited] */
 typedef void (RF_CALL *RfSocketFn)(void* userData, RfSocket socket, const RfSocketEvent* pEvent);
 
+/* A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore] */
+typedef struct RfStore_T* RfStore;
+
+/* A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread. [own: caller, destroy: rfDestroyStoreQuery] */
+typedef struct RfStoreQuery_T* RfStoreQuery;
+
+/* Where a store is saved. */
+typedef enum RfStoreBackend {
+    RF_STORE_BACKEND_MEMORY = 0, /* Not saved. */
+    RF_STORE_BACKEND_LOG = 1, /* An append log and a snapshot in the folder path (crash safe). */
+    RF_STORE_BACKEND_SQLITE = 2, /* The SQLite database file path, through the system's libsqlite3 (RF_ERROR_FEATURE_NOT_PRESENT when the system has none). */
+    RF_STORE_BACKEND_INDEXED_DB = 3, /* The page's IndexedDB database named path (the web only). The saved records come at a later rfApplyStore. */
+    RF_STORE_BACKEND_MAX_ENUM = 0x7FFFFFFF
+} RfStoreBackend;
+
+/* What a field of a collection holds. Every field may also be empty (RF_VALUE_TYPE_NULL). */
+typedef enum RfStoreFieldKind {
+    RF_STORE_FIELD_KIND_BOOL = 0,
+    RF_STORE_FIELD_KIND_INT = 1,
+    RF_STORE_FIELD_KIND_FLOAT = 2, /* A number; ints are stored as numbers. */
+    RF_STORE_FIELD_KIND_TEXT = 3,
+    RF_STORE_FIELD_KIND_COLOR = 4,
+    RF_STORE_FIELD_KIND_ANY = 5, /* A bool, int, float, string or color. */
+    RF_STORE_FIELD_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfStoreFieldKind;
+
+/* One write of rfWriteStore. */
+typedef enum RfStoreWriteKind {
+    RF_STORE_WRITE_PUT = 0, /* Add the record or replace it; fields not given are empty. */
+    RF_STORE_WRITE_PATCH = 1, /* Change the given fields of a record that exists. */
+    RF_STORE_WRITE_DELETE = 2, /* Remove the record (nothing happens when there is none). */
+    RF_STORE_WRITE_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfStoreWriteKind;
+
+/* How a condition of a query compares a field with its value. */
+typedef enum RfStoreCompare {
+    RF_STORE_COMPARE_EQUAL = 0,
+    RF_STORE_COMPARE_NOT_EQUAL = 1,
+    RF_STORE_COMPARE_LESS = 2,
+    RF_STORE_COMPARE_LESS_OR_EQUAL = 3,
+    RF_STORE_COMPARE_GREATER = 4,
+    RF_STORE_COMPARE_GREATER_OR_EQUAL = 5,
+    RF_STORE_COMPARE_IS_NULL = 6, /* The field is empty (the value is not used). */
+    RF_STORE_COMPARE_MAX_ENUM = 0x7FFFFFFF
+} RfStoreCompare;
+
+/* One change of a live query's rows. Apply them in order, like edits of an array. */
+typedef enum RfStoreChangeKind {
+    RF_STORE_CHANGE_INSERT = 0, /* A row was put at index. */
+    RF_STORE_CHANGE_REMOVE = 1, /* The row at index was taken out. */
+    RF_STORE_CHANGE_MOVE = 2, /* The row at index was taken out and put at toIndex. */
+    RF_STORE_CHANGE_UPDATE = 3, /* The row at index has other values; its place is the same. */
+    RF_STORE_CHANGE_RESET = 4, /* Everything changed (another order or window): read all rows again. */
+    RF_STORE_CHANGE_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfStoreChangeKind;
+
+/* What rfBindStoreQuery shows a query in. */
+typedef enum RfStoreViewKind {
+    RF_STORE_VIEW_LIST = 0, /* The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. */
+    RF_STORE_VIEW_DATA_GRID = 1, /* A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query. */
+    RF_STORE_VIEW_TREE_VIEW = 2, /* A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets. */
+    RF_STORE_VIEW_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfStoreViewKind;
+
+/* How rfCreateStore makes a store. */
+typedef struct RfStoreInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfStoreBackend backend;
+    const char* path; /* The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB). */
+    size_t pathLength;
+} RfStoreInfo;
+
+/* One field of a collection. */
+typedef struct RfStoreField {
+    const char* name;
+    size_t nameLength;
+    RfStoreFieldKind kind;
+} RfStoreField;
+
+/* An index of a collection. */
+typedef struct RfStoreIndex {
+    const char* fields; /* The field names, separated by commas: 'status' or 'status,order' (a compound index). */
+    size_t fieldsLength;
+    RfBool32 unique; /* No two records may have the same values in these fields. */
+} RfStoreIndex;
+
+/* A collection for rfDefineStoreCollection. */
+typedef struct RfStoreCollectionInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* name;
+    size_t nameLength;
+    const RfStoreField* pFields;
+    uint32_t fieldCount;
+    const RfStoreIndex* pIndexes; /* May be NULL when indexCount is 0. [nullable] */
+    uint32_t indexCount;
+} RfStoreCollectionInfo;
+
+/* One write of a transaction. */
+typedef struct RfStoreWrite {
+    RfStoreWriteKind kind;
+    const char* collection;
+    size_t collectionLength;
+    RfValue key; /* The record key: an INT or a STRING. */
+    const RfField* pFields; /* PUT and PATCH: the field values (NULL when fieldCount is 0). [nullable] */
+    uint32_t fieldCount;
+} RfStoreWrite;
+
+/* A transaction for rfWriteStore: its writes happen together or not at all. */
+typedef struct RfStoreWriteInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const RfStoreWrite* pWrites;
+    uint32_t writeCount;
+    uint32_t origin; /* Who made it, for the app's own bookkeeping: 0 the user (local), 1 a server, 2 undo; your own numbers from 100 on. */
+} RfStoreWriteInfo;
+
+/* What rfApplyStore did. */
+typedef struct RfStoreApplyResult {
+    uint32_t committed; /* Transactions applied. */
+    uint32_t changes; /* Records changed. */
+    uint32_t errors; /* Transactions refused (rfGetLastError says why the last one was). */
+} RfStoreApplyResult;
+
+/* A condition of a query: field compare value. All conditions must hold. */
+typedef struct RfStoreCondition {
+    const char* field;
+    size_t fieldLength;
+    RfStoreCompare compare;
+    RfValue value;
+} RfStoreCondition;
+
+/* A sort key of a query. */
+typedef struct RfStoreSortKey {
+    const char* field;
+    size_t fieldLength;
+    RfBool32 descending;
+} RfStoreSortKey;
+
+/* A query for rfCreateStoreQuery: which records, in which order, which part. */
+typedef struct RfStoreQueryInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* collection;
+    size_t collectionLength;
+    const RfStoreCondition* pConditions; /* May be NULL when conditionCount is 0. [nullable] */
+    uint32_t conditionCount;
+    const char* text; /* Text match: every word must be in one of textFields, in any case. Empty: no text match. */
+    size_t textLength;
+    const char* textFields; /* The fields the text is searched in, separated by commas. */
+    size_t textFieldsLength;
+    const RfStoreSortKey* pSortKeys; /* Most important first; equal records are in key order. May be NULL when sortKeyCount is 0. [nullable] */
+    uint32_t sortKeyCount;
+    uint32_t offset; /* Rows to skip. */
+    uint32_t limit; /* The most rows; 0: all. */
+} RfStoreQueryInfo;
+
+/* The size of a live query's result. */
+typedef struct RfStoreQueryState {
+    uint32_t rowCount; /* Rows (after offset and limit). */
+    uint32_t total; /* Records that pass the conditions. */
+    uint32_t pendingChanges; /* Changes not taken with rfEnumerateStoreChanges yet. */
+    uint64_t version; /* Changes whenever the rows change. */
+} RfStoreQueryState;
+
+/* One change of a live query (rfEnumerateStoreChanges). */
+typedef struct RfStoreChange {
+    RfStoreChangeKind kind;
+    uint32_t index;
+    uint32_t toIndex; /* MOVE: where the row went. */
+    RfValue key; /* The record's key (a string is valid until the next rfEnumerateStoreChanges on the query). */
+} RfStoreChange;
+
+/* Where rfBindStoreQuery shows a query. */
+typedef struct RfStoreViewInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfStoreViewKind kind;
+    RfNode node; /* DATA_GRID and TREE_VIEW: the widget. */
+    const char* path; /* LIST: the data list path. */
+    size_t pathLength;
+    const char* fields; /* DATA_GRID: the fields shown as columns, separated by commas; TREE_VIEW: 'label' or 'label,parent'. */
+    size_t fieldsLength;
+} RfStoreViewInfo;
+
 /* ---- functions ---------------------------------------------------------- */
 
 typedef uint32_t (RF_CALL *PFN_rfGetApiVersion)(void);
@@ -2010,6 +2268,7 @@ typedef RfResult (RF_CALL *PFN_rfPropertyGridPaste)(RfContext context, RfNode gr
 typedef RfResult (RF_CALL *PFN_rfOpenContextMenu)(RfContext context, RfNode menu, float x, float y);
 typedef RfResult (RF_CALL *PFN_rfShowToast)(RfContext context, const char* text, size_t textLength, RfToastKind kind, uint32_t timeoutMs, const char* actionLabel, size_t actionLabelLength, const char* actionName, size_t actionNameLength, RfNode* pToast);
 typedef RfResult (RF_CALL *PFN_rfDismissToast)(RfContext context, RfNode toast);
+typedef RfResult (RF_CALL *PFN_rfSetDrawerOpen)(RfContext context, RfNode drawer, RfBool32 open);
 typedef RfResult (RF_CALL *PFN_rfInstallTools)(RfContext context, const RfToolsInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfCreateWindow)(RfApp app, const RfWindowCreateInfo* pCreateInfo, RfWindow* pWindow);
 typedef void (RF_CALL *PFN_rfDestroyWindow)(RfWindow window);
@@ -2072,6 +2331,13 @@ typedef RfResult (RF_CALL *PFN_rfEndOwnerReload)(RfContext context, RfOwner owne
 typedef RfResult (RF_CALL *PFN_rfSetOwnerBudget)(RfContext context, RfOwner owner, uint32_t microseconds);
 typedef RfResult (RF_CALL *PFN_rfReportDiagnostic)(RfContext context, const RfDiagnostic* pDiagnostic);
 typedef RfResult (RF_CALL *PFN_rfNextDiagnostic)(RfContext context, RfDiagnostic* pDiagnostic);
+typedef RfResult (RF_CALL *PFN_rfRegisterScriptHost)(RfContext context, const RfScriptHostInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfUnregisterScriptHost)(RfContext context, const char* type, size_t typeLength);
+typedef RfResult (RF_CALL *PFN_rfEnumerateScripts)(RfContext context, uint32_t* pCount, RfScript* pScripts);
+typedef RfResult (RF_CALL *PFN_rfGetScriptInfo)(RfContext context, RfScript script, RfScriptInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfReloadScript)(RfContext context, RfScript script, const char* source, size_t sourceLength);
+typedef RfResult (RF_CALL *PFN_rfReportScriptDiagnostic)(RfContext context, RfScript script, const RfScriptDiagnostic* pDiagnostic);
+typedef RfResult (RF_CALL *PFN_rfGetScriptDiagnostics)(RfContext context, RfScript script, uint32_t* pCount, RfScriptDiagnostic* pDiagnostics);
 typedef RfResult (RF_CALL *PFN_rfWidgetFail)(RfWidget widget, const char* message, size_t messageLength);
 typedef RfResult (RF_CALL *PFN_rfSetTimer)(RfContext context, const char* name, size_t nameLength, uint32_t intervalMs, RfBool32 repeat);
 typedef RfResult (RF_CALL *PFN_rfCancelTimer)(RfContext context, const char* name, size_t nameLength);
@@ -2102,6 +2368,18 @@ typedef RfResult (RF_CALL *PFN_rfStorageRemoveItem)(RfContext context, const cha
 typedef RfResult (RF_CALL *PFN_rfStorageClear)(RfContext context);
 typedef RfResult (RF_CALL *PFN_rfStorageGetKey)(RfContext context, uint32_t index, const char** pKey, size_t* pKeyLength);
 typedef RfResult (RF_CALL *PFN_rfStorageGetCount)(RfContext context, uint32_t* pCount);
+typedef RfResult (RF_CALL *PFN_rfCreateStore)(const RfStoreInfo* pInfo, RfStore* pStore);
+typedef RfResult (RF_CALL *PFN_rfDestroyStore)(RfStore store);
+typedef RfResult (RF_CALL *PFN_rfDefineStoreCollection)(RfStore store, const RfStoreCollectionInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfWriteStore)(RfStore store, const RfStoreWriteInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfApplyStore)(RfStore store, RfStoreApplyResult* pResult);
+typedef RfResult (RF_CALL *PFN_rfFlushStore)(RfStore store);
+typedef RfResult (RF_CALL *PFN_rfCreateStoreQuery)(RfStore store, const RfStoreQueryInfo* pInfo, RfStoreQuery* pQuery);
+typedef RfResult (RF_CALL *PFN_rfDestroyStoreQuery)(RfStoreQuery query);
+typedef RfResult (RF_CALL *PFN_rfGetStoreQueryState)(RfStoreQuery query, RfStoreQueryState* pState);
+typedef RfResult (RF_CALL *PFN_rfGetStoreValue)(RfStoreQuery query, uint32_t row, const char* field, size_t fieldLength, RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfEnumerateStoreChanges)(RfStoreQuery query, uint32_t* pCount, RfStoreChange* pChanges);
+typedef RfResult (RF_CALL *PFN_rfBindStoreQuery)(RfContext context, RfStoreQuery query, const RfStoreViewInfo* pInfo);
 
 /* Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works. [thread: free, read] */
 RF_API uint32_t RF_CALL rfGetApiVersion(void);
@@ -3025,6 +3303,9 @@ RF_API RfResult RF_CALL rfShowToast(RfContext context, const char* text, size_t 
 /* Close a toast now. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfDismissToast(RfContext context, RfNode toast);
 
+/* Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfSetDrawerOpen(RfContext context, RfNode drawer, RfBool32 open);
+
 /* Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md. [thread: owner] [feature: tools]
  * pInfo (in, optional): NULL: all of them, the protocol in debug builds only.
  */
@@ -3300,6 +3581,39 @@ RF_API RfResult RF_CALL rfReportDiagnostic(RfContext context, const RfDiagnostic
  */
 RF_API RfResult RF_CALL rfNextDiagnostic(RfContext context, RfDiagnostic* pDiagnostic);
 
+/* Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL. [thread: owner] */
+RF_API RfResult RF_CALL rfRegisterScriptHost(RfContext context, const RfScriptHostInfo* pInfo);
+
+/* Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host. [thread: owner] [may return RF_EMPTY]
+ * type (in, len=typeLength)
+ */
+RF_API RfResult RF_CALL rfUnregisterScriptHost(RfContext context, const char* type, size_t typeLength);
+
+/* The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array. [thread: owner, read]
+ * pCount (inout)
+ * pScripts (out, len=pCount, optional)
+ */
+RF_API RfResult RF_CALL rfEnumerateScripts(RfContext context, uint32_t* pCount, RfScript* pScripts);
+
+/* A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone. [thread: owner, read]
+ * pInfo (out, life=next)
+ */
+RF_API RfResult RF_CALL rfGetScriptInfo(RfContext context, RfScript script, RfScriptInfo* pInfo);
+
+/* Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why. [thread: owner]
+ * source (in, len=sourceLength)
+ */
+RF_API RfResult RF_CALL rfReloadScript(RfContext context, RfScript script, const char* source, size_t sourceLength);
+
+/* For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks. [thread: owner] */
+RF_API RfResult RF_CALL rfReportScriptDiagnostic(RfContext context, RfScript script, const RfScriptDiagnostic* pDiagnostic);
+
+/* The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array. [thread: owner, read]
+ * pCount (inout)
+ * pDiagnostics (out, len=pCount, optional, life=next)
+ */
+RF_API RfResult RF_CALL rfGetScriptDiagnostics(RfContext context, RfScript script, uint32_t* pCount, RfScriptDiagnostic* pDiagnostics);
+
 /* Inside a native widget callback: the widget failed (a script threw). It gets an error diagnostic with this message, and its node gets no more callbacks but destroy (it draws nothing) until the type is registered again. The host never crashes because of it. [thread: owner]
  * message (in, len=messageLength)
  */
@@ -3461,6 +3775,56 @@ RF_API RfResult RF_CALL rfStorageGetKey(RfContext context, uint32_t index, const
  * pCount (out)
  */
 RF_API RfResult RF_CALL rfStorageGetCount(RfContext context, uint32_t* pCount);
+
+/* Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. [thread: free] [feature: store]
+ * pStore (out, destroy=rfDestroyStore)
+ */
+RF_API RfResult RF_CALL rfCreateStore(const RfStoreInfo* pInfo, RfStore* pStore);
+
+/* Wait until what was written is saved, then free the store. Destroy its queries first. [thread: owner] [feature: store] */
+RF_API RfResult RF_CALL rfDestroyStore(RfStore store);
+
+/* Add a collection. RF_ERROR_INVALID_ARGUMENT for a name defined already or an index of a field that does not exist. [thread: owner] [feature: store] */
+RF_API RfResult RF_CALL rfDefineStoreCollection(RfStore store, const RfStoreCollectionInfo* pInfo);
+
+/* Commit a transaction. On the owner thread it is applied now (RF_ERROR_INVALID_ARGUMENT, and nothing of it is applied, when a write fails: a unique index, a value that does not fit, a patch of a missing record; rfGetLastError says why). From another thread it is queued and applied at the next rfApplyStore (RF_QUEUED). [thread: any] [feature: store] */
+RF_API RfResult RF_CALL rfWriteStore(RfStore store, const RfStoreWriteInfo* pInfo);
+
+/* Apply the transactions other threads queued, in order. Call it once per frame, before rfUpdate (whose views then follow the queries). The first call after the collections are defined also reads the saved records. [thread: owner] [feature: store]
+ * pResult (out, optional)
+ */
+RF_API RfResult RF_CALL rfApplyStore(RfStore store, RfStoreApplyResult* pResult);
+
+/* Wait until every committed change is on disk (fsync). Saving runs on its own thread; this is the only call that waits for it. [thread: owner] [feature: store] */
+RF_API RfResult RF_CALL rfFlushStore(RfStore store);
+
+/* Make a live query. Its rows follow every write; a write costs what it changed, not a new query. RF_ERROR_INVALID_ARGUMENT for an unknown collection or field. [thread: owner] [feature: store]
+ * pQuery (out, destroy=rfDestroyStoreQuery)
+ */
+RF_API RfResult RF_CALL rfCreateStoreQuery(RfStore store, const RfStoreQueryInfo* pInfo, RfStoreQuery* pQuery);
+
+/* Free a live query; its views stop following it. [thread: owner] [feature: store] */
+RF_API RfResult RF_CALL rfDestroyStoreQuery(RfStoreQuery query);
+
+/* The number of rows of a live query and how many changes wait. [thread: owner, read] [feature: store]
+ * pState (out)
+ */
+RF_API RfResult RF_CALL rfGetStoreQueryState(RfStoreQuery query, RfStoreQueryState* pState);
+
+/* A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field. [thread: owner, read] [feature: store]
+ * field (in, len=fieldLength)
+ * pValue (out, life=next)
+ */
+RF_API RfResult RF_CALL rfGetStoreValue(RfStoreQuery query, uint32_t row, const char* field, size_t fieldLength, RfValue* pValue);
+
+/* Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait). [thread: owner] [feature: store]
+ * pCount (inout)
+ * pChanges (out, len=pCount, optional, life=next)
+ */
+RF_API RfResult RF_CALL rfEnumerateStoreChanges(RfStoreQuery query, uint32_t* pCount, RfStoreChange* pChanges);
+
+/* Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed. [thread: owner] [feature: store] */
+RF_API RfResult RF_CALL rfBindStoreQuery(RfContext context, RfStoreQuery query, const RfStoreViewInfo* pInfo);
 
 #ifdef __cplusplus
 }

@@ -16,6 +16,22 @@ box #root .dark [0 0 1360x860]
       menu [136 7 47x22] title="View"
         menu-title [145 9.5 29x17] part="title" text="View"
         menu-item [136 7 0x0] on-click="view.zoom" text="Zoom to fit"
+      popup .menu-popup [55 29 150x111] label="File" left=55px role=menu top=29px
+        popup-item [61 35 138x22] part="item" role=menuitem
+          popup-text [69 37.5 28x17] part="text" text="New"
+          box [103 46 17x0] flex-grow=1
+          popup-text .popup-shortcut [150 37.5 39x17] part="text shortcut" text="Ctrl+N"
+        popup-item [61 57 138x22] part="item" role=menuitem
+          popup-text [69 59.5 44x17] part="text" text="Open..."
+          box [119 68 0x0] flex-grow=1
+          popup-text .popup-shortcut [149 59.5 40x17] part="text shortcut" text="Ctrl+O"
+        popup-separator [69 84 122x1] part="separator"
+        popup-item [61 90 138x22] part="item" role=menuitem
+          popup-text [69 92.5 29x17] part="text" text="Save"
+          box [104 101 18x0] flex-grow=1
+          popup-text .popup-shortcut [152 92.5 37x17] part="text shortcut" text="Ctrl+S"
+        popup-item [61 112 138x22] disabled=true part="item" role=menuitem
+          popup-text [69 114.5 41x17] part="text" text="Export"
     box .grow [193 18 816x0]
     segmented #skin [1019 6 255x24] on-change="gallery.skin" value="harbor"
       segmented-thumb [1090 8 68x20] left=71px part="thumb" width=68px
@@ -413,6 +429,16 @@ box #root .dark [0 0 1360x860]
                     dock-max [1333 565 10x10] part="max"
                   dock-panel #log-panel [1239 582 110x267] title="Log"
                     text [1239 582 110x33] padding=8 8 8 8 text="Build finished."
+  dialog #dialog .open [680 287 301x163] display=flex label="Save changes?" left=680px on-close="gallery.closed" open=true title="Save changes?" top=287px top-layer=true
+    dialog-header [693 288 275x36] part="header"
+      dialog-title [713 297.5 255x17] part="title" text="Save changes?"
+      dialog-close [693 300 12x12] part="close" src="rf-close"
+    dialog-message [701 336 259x19] text="The scene has changes that are not saved."
+    input #dialog-name .dialog-input [701 367 259x24] text="scene.blend"
+    dialog-buttons [701 409 259x22]
+      dialog-button [725 409 71x22] cancel=true text="Cancel" value="cancel"
+      dialog-button [806 409 76x22] text="Discard" value="discard"
+      dialog-button [892 409 68x22] default=true text="Save" value="save"
   context-menu #context [0 0 0x0]
     menu-item [0 0 0x0] on-click="edit.copy" shortcut="Ctrl+C" text="Copy"
     menu-item [0 0 0x0] on-click="edit.paste" shortcut="Ctrl+V" text="Paste"
@@ -430,29 +456,3 @@ box #root .dark [0 0 1360x860]
       svg .toast-icon [1041 816 18x18] part="icon" src="rf-error"
       toast-text [1069 816.5 236x17] part="text" text="Render failed: no camera"
       toast-close [1315 815 20x20] part="close" src="rf-close"
-  dialog #dialog .open [680 287 301x163] display=flex label="Save changes?" left=680px on-close="gallery.closed" open=true position=absolute title="Save changes?" top=287px
-    dialog-header [693 288 275x36] part="header"
-      dialog-title [713 297.5 255x17] part="title" text="Save changes?"
-      dialog-close [693 300 12x12] part="close" src="rf-close"
-    dialog-message [701 336 259x19] text="The scene has changes that are not saved."
-    input #dialog-name .dialog-input [701 367 259x24] text="scene.blend"
-    dialog-buttons [701 409 259x22]
-      dialog-button [725 409 71x22] cancel=true text="Cancel" value="cancel"
-      dialog-button [806 409 76x22] text="Discard" value="discard"
-      dialog-button [892 409 68x22] default=true text="Save" value="save"
-  popup .menu-popup [55 29 150x111] label="File" left=55px role=menu top=29px
-    popup-item [61 35 138x22] part="item" role=menuitem
-      popup-text [69 37.5 28x17] part="text" text="New"
-      box [103 46 17x0] flex-grow=1
-      popup-text .popup-shortcut [150 37.5 39x17] part="text shortcut" text="Ctrl+N"
-    popup-item [61 57 138x22] part="item" role=menuitem
-      popup-text [69 59.5 44x17] part="text" text="Open..."
-      box [119 68 0x0] flex-grow=1
-      popup-text .popup-shortcut [149 59.5 40x17] part="text shortcut" text="Ctrl+O"
-    popup-separator [69 84 122x1] part="separator"
-    popup-item [61 90 138x22] part="item" role=menuitem
-      popup-text [69 92.5 29x17] part="text" text="Save"
-      box [104 101 18x0] flex-grow=1
-      popup-text .popup-shortcut [152 92.5 37x17] part="text shortcut" text="Ctrl+S"
-    popup-item [61 112 138x22] disabled=true part="item" role=menuitem
-      popup-text [69 114.5 41x17] part="text" text="Export"

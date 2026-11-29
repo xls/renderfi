@@ -76,6 +76,9 @@ fn attr_str<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
     })
 }
 
+/// The warning for a `<script>` in a file that `<include>` loads.
+const SCRIPT_IN_INCLUDE: &str = "a <script> in an included file is not loaded: put it in the document that includes the file, or inside a <component>";
+
 impl Expander<'_> {
     fn copy(&mut self, doc: &Document, file: Option<&str>, idx: usize, parent: Option<usize>) {
         let node = &doc.nodes[idx];
@@ -233,6 +236,9 @@ impl Expander<'_> {
                 self.ui.assets_warn(at(Some(&path), d.pos, &d.message));
             }
         }
+        if let Some(s) = sub.scripts.first() {
+            self.ui.assets_warn(at(Some(&path), s.tag_pos, SCRIPT_IN_INCLUDE));
+        }
         self.chain.push(path.clone());
         self.out.files.push((self.out.nodes.len(), path.clone()));
         for &r in &sub.roots {
@@ -363,6 +369,9 @@ impl Ui {
         }
         let mut doc = rf_markup::parse_document_with(text, self.parse_options()).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
         self.take_components(&mut doc, Some(path)).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
+        if let Some(s) = doc.scripts.first() {
+            self.assets_warn(at(Some(path), s.tag_pos, SCRIPT_IN_INCLUDE));
+        }
         self.build_parsed_into(parent, doc, Some(path))
     }
 

@@ -26,7 +26,7 @@ box.copies 220 113 1060x402 o1.00
                 check-label. 567 218 89x17 o1.00
             box.widget-state 695 195 130x42 o1.00
               text.label 695 195 130x14 o1.00
-              checkbox. 695 217 130x20 o1.00
+              checkbox. 695 217 130x20 o0.45
                 check-box. 695 220 14x14 o1.00
                   svg.check-mark 696 220 13x13 o1.00
                 check-label. 715 218 44x17 o1.00
@@ -53,7 +53,7 @@ box.copies 220 113 1060x402 o1.00
                 check-label. 431 322 61x17 o1.00
             box.widget-state 547 299 130x42 o1.00
               text.label 547 299 130x14 o1.00
-              toggle. 547 321 130x20 o1.00
+              toggle. 547 321 130x20 o0.45
                 toggle-track. 547 324 26x14 o1.00
                   toggle-knob. 548 325 12x12 o1.00
                 check-label. 579 322 90x17 o1.00

@@ -291,10 +291,62 @@ fn stray_close_tag() {
 }
 
 #[test]
-fn script_is_rejected() {
-    let e = one_error("<box><script>if (a < b) { x(\"</box>\") }</script></box>");
-    assert_eq!(e.message, "renderfi markup has no scripting; handle events in host code via on-* attributes");
+fn script_sections_are_kept_not_run() {
+    let doc = parse("<box>a <script type=\"Text/AngelScript\">if (a < b) { x(\"</box>\") }</script> b</box>");
+    assert_eq!(doc.scripts.len(), 1);
+    let s = &doc.scripts[0];
+    assert_eq!(s.mime, "text/angelscript");
+    assert_eq!(s.text, "if (a < b) { x(\"</box>\") }");
+    assert_eq!((s.tag_pos, s.pos), (pos(1, 8), pos(1, 40)));
+    assert_eq!(s.src, None);
+    assert_eq!(s.component, None);
+    // no node, and the text around it is one run
+    assert_eq!(doc.nodes.len(), 2);
+    assert_eq!(doc.nodes[1].text(), Some("a b"));
+}
+
+#[test]
+fn script_text_keeps_its_lines_and_position() {
+    let src = "<box>\n  <script type=\"text/x\">\n    void inc() {}\n  </script>\n</box>";
+    let doc = parse(src);
+    let s = &doc.scripts[0];
+    assert_eq!(s.text, "\n    void inc() {}\n  ");
+    // the text starts right after the '>' of the tag: line 1 of the script
+    // is the rest of line 2 of the file
+    assert_eq!(s.pos, pos(2, 25));
+    assert_eq!(&src[s.span.range()], s.text);
+}
+
+#[test]
+fn script_src_and_components() {
+    let doc = parse("<component name=\"counter\"><script type=\"text/x\" src=\"counter.as\"/><text>0</text></component><script type=\"text/y\" src='main.y'></script><box/>");
+    assert_eq!(doc.scripts.len(), 2);
+    assert_eq!(doc.scripts[0].src.as_deref(), Some("counter.as"));
+    assert_eq!(doc.scripts[0].text, "");
+    let comp = doc.scripts[0].component.expect("inside the component");
+    assert_eq!(doc.nodes[comp].tag(), Some("component"));
+    assert_eq!((doc.scripts[1].mime.as_str(), doc.scripts[1].src.as_deref(), doc.scripts[1].component), ("text/y", Some("main.y"), None));
+}
+
+#[test]
+fn script_without_type_has_an_empty_type() {
+    // (the engine says what to do about it: it knows the hosts)
+    let doc = parse("<box><script>let a = 1</script></box>");
+    assert_eq!(doc.scripts[0].mime, "");
+}
+
+#[test]
+fn script_errors() {
+    let e = one_error("<box><script type=\"text/x\" defer>x</script></box>");
+    assert_eq!(e.message, "unknown attribute 'defer' in <script>; it takes type and src");
+    let e = one_error("<box><script type=\"text/x\" src=\"a.x\">code</script></box>");
+    assert_eq!(e.message, "a <script> with src takes its text from the file: remove the text inside it, or remove src");
     assert_eq!(e.pos, pos(1, 6));
+    let e = errors("<box><script type=\"text/x\">never closed</box>");
+    assert!(e[0].message.starts_with("unclosed <script>"), "{}", e[0].message);
+    // an HTML page: the other attributes of <script> are not errors
+    let doc = parse("<link rel=\"preset\" href=\"html\"><div><script async src=\"app.js\"></script></div>");
+    assert_eq!((doc.scripts[0].mime.as_str(), doc.scripts[0].src.as_deref()), ("", Some("app.js")));
 }
 
 #[test]

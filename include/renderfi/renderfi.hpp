@@ -71,6 +71,9 @@ template <> inline RfGridColumn init<RfGridColumn>() { RfGridColumn v{}; v.sType
 template <> inline RfGridEvent init<RfGridEvent>() { RfGridEvent v{}; v.sType = RF_STRUCTURE_TYPE_GRID_EVENT; return v; }
 template <> inline RfUndoState init<RfUndoState>() { RfUndoState v{}; v.sType = RF_STRUCTURE_TYPE_UNDO_STATE; return v; }
 template <> inline RfDiagnostic init<RfDiagnostic>() { RfDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; return v; }
+template <> inline RfScriptInfo init<RfScriptInfo>() { RfScriptInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO; return v; }
+template <> inline RfScriptHostInfo init<RfScriptHostInfo>() { RfScriptHostInfo v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO; return v; }
+template <> inline RfScriptDiagnostic init<RfScriptDiagnostic>() { RfScriptDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC; return v; }
 template <> inline RfDraw3d init<RfDraw3d>() { RfDraw3d v{}; v.sType = RF_STRUCTURE_TYPE_DRAW_3D; return v; }
 template <> inline RfScene3d init<RfScene3d>() { RfScene3d v{}; v.sType = RF_STRUCTURE_TYPE_SCENE_3D; return v; }
 template <> inline RfTargetPass init<RfTargetPass>() { RfTargetPass v{}; v.sType = RF_STRUCTURE_TYPE_TARGET_PASS; return v; }
@@ -78,6 +81,11 @@ template <> inline RfFetchInfo init<RfFetchInfo>() { RfFetchInfo v{}; v.sType = 
 template <> inline RfFetchEvent init<RfFetchEvent>() { RfFetchEvent v{}; v.sType = RF_STRUCTURE_TYPE_FETCH_EVENT; return v; }
 template <> inline RfSocketInfo init<RfSocketInfo>() { RfSocketInfo v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_INFO; return v; }
 template <> inline RfSocketEvent init<RfSocketEvent>() { RfSocketEvent v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT; return v; }
+template <> inline RfStoreInfo init<RfStoreInfo>() { RfStoreInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_INFO; return v; }
+template <> inline RfStoreCollectionInfo init<RfStoreCollectionInfo>() { RfStoreCollectionInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO; return v; }
+template <> inline RfStoreWriteInfo init<RfStoreWriteInfo>() { RfStoreWriteInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO; return v; }
+template <> inline RfStoreQueryInfo init<RfStoreQueryInfo>() { RfStoreQueryInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_QUERY_INFO; return v; }
+template <> inline RfStoreViewInfo init<RfStoreViewInfo>() { RfStoreViewInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO; return v; }
 
 /// Bytes the library owns (valid as long as its function says).
 struct Bytes {
@@ -913,6 +921,8 @@ struct DocumentPolicy {
     std::string_view badge{};
     /// For script hosts: what a script of this document may use (rfGetDocumentCapabilities).
     std::string_view capabilities{};
+    /// The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows.
+    std::string_view scripts{};
     /// NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused).
     const uint8_t* pSignerKey = nullptr;
     /// Limits; 0 means the default. Bytes of one markup file (default 1 MiB).
@@ -948,6 +958,7 @@ struct DocumentPolicy {
         v.schemes = schemes.data(); v.schemesLength = schemes.size();
         v.badge = badge.data(); v.badgeLength = badge.size();
         v.capabilities = capabilities.data(); v.capabilitiesLength = capabilities.size();
+        v.scripts = scripts.data(); v.scriptsLength = scripts.size();
         v.pSignerKey = pSignerKey;
         v.maxMarkupBytes = maxMarkupBytes;
         v.maxStylesheetBytes = maxStylesheetBytes;
@@ -1632,6 +1643,115 @@ struct Diagnostic {
     operator RfDiagnostic() const { return c(); }
 };
 
+/// A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo.
+/// The C++ form of RfScriptInfo: `c()` gives the C struct.
+struct ScriptInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_INFO;
+    const void* pNext = nullptr;
+    RfScript script{};
+    /// The MIME type in lower case: 'text/angelscript'.
+    std::string_view type{};
+    /// The text, as written in the markup (or the text of the src file).
+    std::string_view source{};
+    /// The file the text is in: the markup file, or the src file. Empty: markup given in code.
+    std::string_view file{};
+    /// The line of file where the text starts, from 1 (1 for a src file). Line n of the script is line (line + n - 1) of the file; rfReportScriptDiagnostic does this.
+    uint32_t line{};
+    /// The column where the text starts, from 1.
+    uint32_t column{};
+    /// The component it belongs to (one script for all its instances), or 0 for a script of a document.
+    RfTypeId component{};
+    /// A script of a document: the root node of the document (the container of a sandboxed one); 0 while the document is built. 0 for a script of a component.
+    RfNode root{};
+    /// The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities).
+    RfNode document{};
+    /// The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded.
+    RfOwner owner{};
+    /// The text came from a src file.
+    RfBool32 external{};
+    /// The host has it loaded. 0 after a load that failed, until a reload builds.
+    RfBool32 running{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptInfo c() const {
+        RfScriptInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.script = script;
+        v.type = type.data(); v.typeLength = type.size();
+        v.source = source.data(); v.sourceLength = source.size();
+        v.file = file.data(); v.fileLength = file.size();
+        v.line = line;
+        v.column = column;
+        v.component = component;
+        v.root = root;
+        v.document = document;
+        v.owner = owner;
+        v.external = external;
+        v.running = running;
+        return v;
+    }
+    operator RfScriptInfo() const { return c(); }
+};
+
+/// A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.
+/// The C++ form of RfScriptHostInfo: `c()` gives the C struct.
+struct ScriptHostInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO;
+    const void* pNext = nullptr;
+    /// The MIME types it takes, separated by spaces: 'text/angelscript'.
+    std::string_view types{};
+    /// Passed to the callbacks.
+    void* userData = nullptr;
+    RfScriptLoadFn load{};
+    RfScriptUnloadFn unload{};
+    RfScriptReloadFn reload{};
+    /// NULL: no action goes to the scripts.
+    RfScriptCallFn call{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptHostInfo c() const {
+        RfScriptHostInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.types = types.data(); v.typesLength = types.size();
+        v.userData = userData;
+        v.load = load;
+        v.unload = unload;
+        v.reload = reload;
+        v.call = call;
+        return v;
+    }
+    operator RfScriptHostInfo() const { return c(); }
+};
+
+/// A problem in a script section, with its place in the section's text.
+/// The C++ form of RfScriptDiagnostic: `c()` gives the C struct.
+struct ScriptDiagnostic {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC;
+    const void* pNext = nullptr;
+    RfSeverity severity{};
+    /// The line in the section's text, from 1; 0 when it is not known.
+    uint32_t line{};
+    /// The column, from 1; 0 when it is not known.
+    uint32_t column{};
+    /// The node it is about (a widget that failed), or 0.
+    RfNode node{};
+    /// UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function.
+    std::string_view message{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfScriptDiagnostic c() const {
+        RfScriptDiagnostic v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.severity = severity;
+        v.line = line;
+        v.column = column;
+        v.node = node;
+        v.message = message.data(); v.messageLength = message.size();
+        return v;
+    }
+    operator RfScriptDiagnostic() const { return c(); }
+};
+
 /// One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off.
 /// The C++ form of RfDraw3d: `c()` gives the C struct.
 struct Draw3d {
@@ -1985,6 +2105,226 @@ struct SocketEvent {
     operator RfSocketEvent() const { return c(); }
 };
 
+/// How rfCreateStore makes a store.
+/// The C++ form of RfStoreInfo: `c()` gives the C struct.
+struct StoreInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_STORE_INFO;
+    const void* pNext = nullptr;
+    RfStoreBackend backend{};
+    /// The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB).
+    std::string_view path{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreInfo c() const {
+        RfStoreInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.backend = backend;
+        v.path = path.data(); v.pathLength = path.size();
+        return v;
+    }
+    operator RfStoreInfo() const { return c(); }
+};
+
+/// One field of a collection.
+/// The C++ form of RfStoreField: `c()` gives the C struct.
+struct StoreField {
+    std::string_view name{};
+    RfStoreFieldKind kind{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreField c() const {
+        RfStoreField v{};
+        v.name = name.data(); v.nameLength = name.size();
+        v.kind = kind;
+        return v;
+    }
+    operator RfStoreField() const { return c(); }
+};
+
+/// An index of a collection.
+/// The C++ form of RfStoreIndex: `c()` gives the C struct.
+struct StoreIndex {
+    /// The field names, separated by commas: 'status' or 'status,order' (a compound index).
+    std::string_view fields{};
+    /// No two records may have the same values in these fields.
+    RfBool32 unique{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreIndex c() const {
+        RfStoreIndex v{};
+        v.fields = fields.data(); v.fieldsLength = fields.size();
+        v.unique = unique;
+        return v;
+    }
+    operator RfStoreIndex() const { return c(); }
+};
+
+/// A collection for rfDefineStoreCollection.
+/// The C++ form of RfStoreCollectionInfo: `c()` gives the C struct.
+struct StoreCollectionInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO;
+    const void* pNext = nullptr;
+    std::string_view name{};
+    const RfStoreField* pFields = nullptr;
+    uint32_t fieldCount{};
+    /// May be NULL when indexCount is 0.
+    const RfStoreIndex* pIndexes = nullptr;
+    uint32_t indexCount{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreCollectionInfo c() const {
+        RfStoreCollectionInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.name = name.data(); v.nameLength = name.size();
+        v.pFields = pFields;
+        v.fieldCount = fieldCount;
+        v.pIndexes = pIndexes;
+        v.indexCount = indexCount;
+        return v;
+    }
+    operator RfStoreCollectionInfo() const { return c(); }
+};
+
+/// One write of a transaction.
+/// The C++ form of RfStoreWrite: `c()` gives the C struct.
+struct StoreWrite {
+    RfStoreWriteKind kind{};
+    std::string_view collection{};
+    /// The record key: an INT or a STRING.
+    RfValue key{};
+    /// PUT and PATCH: the field values (NULL when fieldCount is 0).
+    const RfField* pFields = nullptr;
+    uint32_t fieldCount{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreWrite c() const {
+        RfStoreWrite v{};
+        v.kind = kind;
+        v.collection = collection.data(); v.collectionLength = collection.size();
+        v.key = key;
+        v.pFields = pFields;
+        v.fieldCount = fieldCount;
+        return v;
+    }
+    operator RfStoreWrite() const { return c(); }
+};
+
+/// A transaction for rfWriteStore: its writes happen together or not at all.
+/// The C++ form of RfStoreWriteInfo: `c()` gives the C struct.
+struct StoreWriteInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO;
+    const void* pNext = nullptr;
+    const RfStoreWrite* pWrites = nullptr;
+    uint32_t writeCount{};
+    /// Who made it, for the app's own bookkeeping: 0 the user (local), 1 a server, 2 undo; your own numbers from 100 on.
+    uint32_t origin{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreWriteInfo c() const {
+        RfStoreWriteInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.pWrites = pWrites;
+        v.writeCount = writeCount;
+        v.origin = origin;
+        return v;
+    }
+    operator RfStoreWriteInfo() const { return c(); }
+};
+
+/// A condition of a query: field compare value. All conditions must hold.
+/// The C++ form of RfStoreCondition: `c()` gives the C struct.
+struct StoreCondition {
+    std::string_view field{};
+    RfStoreCompare compare{};
+    RfValue value{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreCondition c() const {
+        RfStoreCondition v{};
+        v.field = field.data(); v.fieldLength = field.size();
+        v.compare = compare;
+        v.value = value;
+        return v;
+    }
+    operator RfStoreCondition() const { return c(); }
+};
+
+/// A sort key of a query.
+/// The C++ form of RfStoreSortKey: `c()` gives the C struct.
+struct StoreSortKey {
+    std::string_view field{};
+    RfBool32 descending{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreSortKey c() const {
+        RfStoreSortKey v{};
+        v.field = field.data(); v.fieldLength = field.size();
+        v.descending = descending;
+        return v;
+    }
+    operator RfStoreSortKey() const { return c(); }
+};
+
+/// A query for rfCreateStoreQuery: which records, in which order, which part.
+/// The C++ form of RfStoreQueryInfo: `c()` gives the C struct.
+struct StoreQueryInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_STORE_QUERY_INFO;
+    const void* pNext = nullptr;
+    std::string_view collection{};
+    /// May be NULL when conditionCount is 0.
+    const RfStoreCondition* pConditions = nullptr;
+    uint32_t conditionCount{};
+    /// Text match: every word must be in one of textFields, in any case. Empty: no text match.
+    std::string_view text{};
+    /// The fields the text is searched in, separated by commas.
+    std::string_view textFields{};
+    /// Most important first; equal records are in key order. May be NULL when sortKeyCount is 0.
+    const RfStoreSortKey* pSortKeys = nullptr;
+    uint32_t sortKeyCount{};
+    /// Rows to skip.
+    uint32_t offset{};
+    /// The most rows; 0: all.
+    uint32_t limit{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreQueryInfo c() const {
+        RfStoreQueryInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.collection = collection.data(); v.collectionLength = collection.size();
+        v.pConditions = pConditions;
+        v.conditionCount = conditionCount;
+        v.text = text.data(); v.textLength = text.size();
+        v.textFields = textFields.data(); v.textFieldsLength = textFields.size();
+        v.pSortKeys = pSortKeys;
+        v.sortKeyCount = sortKeyCount;
+        v.offset = offset;
+        v.limit = limit;
+        return v;
+    }
+    operator RfStoreQueryInfo() const { return c(); }
+};
+
+/// Where rfBindStoreQuery shows a query.
+/// The C++ form of RfStoreViewInfo: `c()` gives the C struct.
+struct StoreViewInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO;
+    const void* pNext = nullptr;
+    RfStoreViewKind kind{};
+    /// DATA_GRID and TREE_VIEW: the widget.
+    RfNode node{};
+    /// LIST: the data list path.
+    std::string_view path{};
+    /// DATA_GRID: the fields shown as columns, separated by commas; TREE_VIEW: 'label' or 'label,parent'.
+    std::string_view fields{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfStoreViewInfo c() const {
+        RfStoreViewInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.node = node;
+        v.path = path.data(); v.pathLength = path.size();
+        v.fields = fields.data(); v.fieldsLength = fields.size();
+        return v;
+    }
+    operator RfStoreViewInfo() const { return c(); }
+};
+
 /// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed.
 /// Owns the handle: rfDestroyOwner frees it when this goes (`release()` keeps it).
 class Owner {
@@ -2320,6 +2660,8 @@ public:
     RfResult showToast(std::string_view text, RfToastKind kind, uint32_t timeoutMs, std::string_view actionLabel, std::string_view actionName, RfNode* pToast = nullptr) { return check(ctx_, rfShowToast(ctx_, text.data(), text.size(), kind, timeoutMs, actionLabel.data(), actionLabel.size(), actionName.data(), actionName.size(), pToast), "rfShowToast"); }
     /// Close a toast now.
     RfResult dismissToast(RfNode toast) { return check(ctx_, rfDismissToast(ctx_, toast), "rfDismissToast"); }
+    /// Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer.
+    RfResult setDrawerOpen(RfNode drawer, RfBool32 open) { return check(ctx_, rfSetDrawerOpen(ctx_, drawer, open), "rfSetDrawerOpen"); }
     /// Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.
     RfResult installTools(const RfToolsInfo* pInfo = nullptr) { return check(ctx_, rfInstallTools(ctx_, pInfo), "rfInstallTools"); }
     /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
@@ -2404,6 +2746,22 @@ public:
     RfResult reportDiagnostic(const rf::Diagnostic& pDiagnostic) { RfDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportDiagnostic(&pDiagnostic_); }
     /// Take the oldest diagnostic, or RF_EMPTY when there is none. [The result is valid until the next call of this function.]
     std::optional<RfDiagnostic> nextDiagnostic() { RfDiagnostic pDiagnostic{}; pDiagnostic.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; if (check(ctx_, rfNextDiagnostic(ctx_, &pDiagnostic), "rfNextDiagnostic") == RF_EMPTY) return std::nullopt; return pDiagnostic; }
+    /// Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.
+    RfResult registerScriptHost(const RfScriptHostInfo* pInfo) { return check(ctx_, rfRegisterScriptHost(ctx_, pInfo), "rfRegisterScriptHost"); }
+    RfResult registerScriptHost(const rf::ScriptHostInfo& pInfo) { RfScriptHostInfo pInfo_ = pInfo.c(); return registerScriptHost(&pInfo_); }
+    /// Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host.
+    RfResult unregisterScriptHost(std::string_view type) { return check(ctx_, rfUnregisterScriptHost(ctx_, type.data(), type.size()), "rfUnregisterScriptHost"); }
+    /// The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
+    std::vector<RfScript> enumerateScripts() { uint32_t pCount = 0; check(ctx_, rfEnumerateScripts(ctx_, &pCount, nullptr), "rfEnumerateScripts"); std::vector<RfScript> out(pCount); check(ctx_, rfEnumerateScripts(ctx_, &pCount, out.data()), "rfEnumerateScripts"); out.resize(pCount); return out; }
+    /// A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone. [The result is valid until the next call of this function.]
+    RfScriptInfo getScriptInfo(RfScript script) { RfScriptInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO; check(ctx_, rfGetScriptInfo(ctx_, script, &pInfo), "rfGetScriptInfo"); return pInfo; }
+    /// Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why.
+    RfResult reloadScript(RfScript script, std::string_view source) { return check(ctx_, rfReloadScript(ctx_, script, source.data(), source.size()), "rfReloadScript"); }
+    /// For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks.
+    RfResult reportScriptDiagnostic(RfScript script, const RfScriptDiagnostic* pDiagnostic) { return check(ctx_, rfReportScriptDiagnostic(ctx_, script, pDiagnostic), "rfReportScriptDiagnostic"); }
+    RfResult reportScriptDiagnostic(RfScript script, const rf::ScriptDiagnostic& pDiagnostic) { RfScriptDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportScriptDiagnostic(script, &pDiagnostic_); }
+    /// The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array. [The result is valid until the next call of this function.]
+    std::vector<RfScriptDiagnostic> getScriptDiagnostics(RfScript script) { uint32_t pCount = 0; check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, nullptr), "rfGetScriptDiagnostics"); std::vector<RfScriptDiagnostic> out(pCount); check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, out.data()), "rfGetScriptDiagnostics"); out.resize(pCount); return out; }
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     RfResult setTimer(std::string_view name, uint32_t intervalMs, RfBool32 repeat) { return check(ctx_, rfSetTimer(ctx_, name.data(), name.size(), intervalMs, repeat), "rfSetTimer"); }
     /// Stop the timer with this name. RF_EMPTY when there is none.
@@ -2465,6 +2823,9 @@ public:
     std::string_view storageGetKey(uint32_t index) { const char* pKey = nullptr; size_t pKeyLength = 0; check(ctx_, rfStorageGetKey(ctx_, index, &pKey, &pKeyLength), "rfStorageGetKey"); return std::string_view(pKey, pKeyLength); }
     /// How many keys the store has.
     uint32_t storageGetCount() { uint32_t pCount{}; check(ctx_, rfStorageGetCount(ctx_, &pCount), "rfStorageGetCount"); return pCount; }
+    /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
+    RfResult bindStoreQuery(RfStoreQuery query, const RfStoreViewInfo* pInfo) { return check(ctx_, rfBindStoreQuery(ctx_, query, pInfo), "rfBindStoreQuery"); }
+    RfResult bindStoreQuery(RfStoreQuery query, const rf::StoreViewInfo& pInfo) { RfStoreViewInfo pInfo_ = pInfo.c(); return bindStoreQuery(query, &pInfo_); }
 
 private:
     RfContext ctx_ = nullptr;
@@ -2753,6 +3114,59 @@ private:
     RfInspectBuilder h_;
 };
 
+/// A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread.
+class StoreQuery {
+public:
+    explicit StoreQuery(RfStoreQuery h) : h_(h) {}
+    ~StoreQuery() { if (h_) rfDestroyStoreQuery(h_); }
+    StoreQuery(const StoreQuery&) = delete;
+    StoreQuery& operator=(const StoreQuery&) = delete;
+    StoreQuery(StoreQuery&& o) noexcept : h_(std::exchange(o.h_, nullptr)) {}
+    StoreQuery& operator=(StoreQuery&& o) noexcept { std::swap(h_, o.h_); return *this; }
+    RfStoreQuery handle() const { return h_; }
+    operator RfStoreQuery() const { return h_; }
+
+    /// The number of rows of a live query and how many changes wait.
+    RfStoreQueryState getState() { RfStoreQueryState pState{}; check(nullptr, rfGetStoreQueryState(h_, &pState), "rfGetStoreQueryState"); return pState; }
+    /// A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field. [The result is valid until the next call of this function.]
+    RfValue getStoreValue(uint32_t row, std::string_view field) { RfValue pValue{}; check(nullptr, rfGetStoreValue(h_, row, field.data(), field.size(), &pValue), "rfGetStoreValue"); return pValue; }
+    /// Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait). [The result is valid until the next call of this function.]
+    std::vector<RfStoreChange> enumerateStoreChanges() { uint32_t pCount = 0; check(nullptr, rfEnumerateStoreChanges(h_, &pCount, nullptr), "rfEnumerateStoreChanges"); std::vector<RfStoreChange> out(pCount); check(nullptr, rfEnumerateStoreChanges(h_, &pCount, out.data()), "rfEnumerateStoreChanges"); out.resize(pCount); return out; }
+
+private:
+    RfStoreQuery h_;
+};
+
+/// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread.
+class Store {
+public:
+    explicit Store(RfStore h) : h_(h) {}
+    ~Store() { if (h_) rfDestroyStore(h_); }
+    Store(const Store&) = delete;
+    Store& operator=(const Store&) = delete;
+    Store(Store&& o) noexcept : h_(std::exchange(o.h_, nullptr)) {}
+    Store& operator=(Store&& o) noexcept { std::swap(h_, o.h_); return *this; }
+    RfStore handle() const { return h_; }
+    operator RfStore() const { return h_; }
+
+    /// Add a collection. RF_ERROR_INVALID_ARGUMENT for a name defined already or an index of a field that does not exist.
+    RfResult defineCollection(const RfStoreCollectionInfo* pInfo) { return check(nullptr, rfDefineStoreCollection(h_, pInfo), "rfDefineStoreCollection"); }
+    RfResult defineCollection(const rf::StoreCollectionInfo& pInfo) { RfStoreCollectionInfo pInfo_ = pInfo.c(); return defineCollection(&pInfo_); }
+    /// Commit a transaction. On the owner thread it is applied now (RF_ERROR_INVALID_ARGUMENT, and nothing of it is applied, when a write fails: a unique index, a value that does not fit, a patch of a missing record; rfGetLastError says why). From another thread it is queued and applied at the next rfApplyStore (RF_QUEUED).
+    RfResult write(const RfStoreWriteInfo* pInfo) { return check(nullptr, rfWriteStore(h_, pInfo), "rfWriteStore"); }
+    RfResult write(const rf::StoreWriteInfo& pInfo) { RfStoreWriteInfo pInfo_ = pInfo.c(); return write(&pInfo_); }
+    /// Apply the transactions other threads queued, in order. Call it once per frame, before rfUpdate (whose views then follow the queries). The first call after the collections are defined also reads the saved records.
+    RfResult apply(RfStoreApplyResult* pResult = nullptr) { return check(nullptr, rfApplyStore(h_, pResult), "rfApplyStore"); }
+    /// Wait until every committed change is on disk (fsync). Saving runs on its own thread; this is the only call that waits for it.
+    RfResult flush() { return check(nullptr, rfFlushStore(h_), "rfFlushStore"); }
+    /// Make a live query. Its rows follow every write; a write costs what it changed, not a new query. RF_ERROR_INVALID_ARGUMENT for an unknown collection or field. [The result is owned by the caller: free it with rfDestroyStoreQuery.]
+    StoreQuery createQuery(const RfStoreQueryInfo* pInfo) { RfStoreQuery pQuery{}; check(nullptr, rfCreateStoreQuery(h_, pInfo, &pQuery), "rfCreateStoreQuery"); return StoreQuery(pQuery); }
+    StoreQuery createQuery(const rf::StoreQueryInfo& pInfo) { RfStoreQueryInfo pInfo_ = pInfo.c(); return createQuery(&pInfo_); }
+
+private:
+    RfStore h_;
+};
+
 /// A widget written in C++: derive from it, override what the widget needs
 /// (only `paint` is required) and register the class with
 /// `registerNativeWidget<T>`. One object is made per node (the constructor
@@ -2976,5 +3390,19 @@ public:
 };
 
 } // namespace trace
+
+namespace create {
+
+/// Create a context. The calling thread becomes its owner. [The result is owned by the caller: free it with rfDestroyContext.]
+inline RfContext context(const RfContextCreateInfo* pCreateInfo) { RfContext pContext{}; check(nullptr, rfCreateContext(pCreateInfo, &pContext), "rfCreateContext"); return pContext; }
+inline RfContext context(const rf::ContextCreateInfo& pCreateInfo) { RfContextCreateInfo pCreateInfo_ = pCreateInfo.c(); return context(&pCreateInfo_); }
+/// Connect to the window system. The calling thread becomes the app's owner; on macOS it must be the main thread (else RF_ERROR_WRONG_THREAD). RF_ERROR_IO when there is no window system (rfGetLastError says why). One app per process. [The result is owned by the caller: free it with rfDestroyApp.]
+inline App app(const RfAppCreateInfo* pCreateInfo) { RfApp pApp{}; check(nullptr, rfCreateApp(pCreateInfo, &pApp), "rfCreateApp"); return App(pApp); }
+inline App app(const rf::AppCreateInfo& pCreateInfo) { RfAppCreateInfo pCreateInfo_ = pCreateInfo.c(); return app(&pCreateInfo_); }
+/// Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. [The result is owned by the caller: free it with rfDestroyStore.]
+inline Store store(const RfStoreInfo* pInfo) { RfStore pStore{}; check(nullptr, rfCreateStore(pInfo, &pStore), "rfCreateStore"); return Store(pStore); }
+inline Store store(const rf::StoreInfo& pInfo) { RfStoreInfo pInfo_ = pInfo.c(); return store(&pInfo_); }
+
+} // namespace create
 
 } // namespace rf

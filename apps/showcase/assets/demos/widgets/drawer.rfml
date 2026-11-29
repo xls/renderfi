@@ -1,0 +1,37 @@
+<box class="demo w-drawer">
+  <text class="hint">A drawer slides in from an edge while its open property is set. Escape closes it, and so does a drag towards its edge or, for the modal one, a press on the backdrop.</text>
+  <box class="row">
+    <button class="try primary" on-click="drawer:.nav"><text>Modal drawer</text></button>
+    <button on-click="drawer:.sheet"><text>Bottom sheet</text></button>
+    <button on-click="drawer:.tools"><text>Push the page</text></button>
+    <button on-click="drawer:.filters"><text>Over the page</text></button>
+  </box>
+  <box class="page">
+    <drawer class="tools" mode="push" title="Tools">
+      <text class="label">Tools</text>
+      <button><text>Select</text></button>
+      <button><text>Move</text></button>
+      <button><text>Scale</text></button>
+    </drawer>
+    <box class="content">
+      <text class="label">The page</text>
+      <text>A push drawer takes room in this row: the page gets narrower. The other one lies over it.</text>
+    </box>
+    <drawer class="filters" side="right" title="Filters">
+      <text class="label">Filters</text>
+      <checkbox checked>Meshes</checkbox>
+      <checkbox>Lights</checkbox>
+      <checkbox>Cameras</checkbox>
+    </drawer>
+  </box>
+  <drawer class="nav" modal title="Navigation">
+    <text class="label">Navigation</text>
+    <button><text>Home</text></button>
+    <button><text>Projects</text></button>
+    <button><text>Settings</text></button>
+  </drawer>
+  <drawer class="sheet" side="bottom" modal handle title="Details">
+    <text class="label">Details</text>
+    <text>Drag the sheet down to close it.</text>
+  </drawer>
+</box>

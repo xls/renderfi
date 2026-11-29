@@ -220,7 +220,7 @@ impl FontCollection {
         if font.axes().is_empty() || settings.is_empty() {
             return base;
         }
-        let is_default = |s: &([u8; 4], f32)| font.axes().iter().find(|a| a.tag == s.0).is_none_or(|a| a.default == s.1.clamp(a.min, a.max));
+        let is_default = |s: &([u8; 4], f32)| font.axes().iter().find(|a| a.tag == s.0).is_none_or(|a| a.default == s.1.clamp(a.min, a.max.max(a.min)));
         if base.0 & FontId::INSTANCE == 0 && settings.iter().all(is_default) {
             return base;
         }

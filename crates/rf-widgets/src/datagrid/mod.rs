@@ -243,6 +243,17 @@ pub fn refresh(ui: &mut Ui, grid: NodeId) {
     with_sync(ui, grid, |g, cx| g.refresh(cx));
 }
 
+/// Cells of these source rows changed (the row count, the order and the
+/// groups did not): cheaper than [`refresh`]. Rows out of view cost no
+/// paint. Returns true if the grid paints again.
+pub fn refresh_rows(ui: &mut Ui, grid: NodeId, rows: &[usize]) -> bool {
+    let seen = with(ui, grid, |g, cx| g.rows_changed(cx, rows)).unwrap_or(false);
+    if seen {
+        sync(ui, grid);
+    }
+    seen
+}
+
 /// What the user did since the last call, oldest first.
 pub fn take_events(ui: &mut Ui, grid: NodeId) -> Vec<GridEvent> {
     with(ui, grid, |g, _| g.take_events()).unwrap_or_default()

@@ -1,0 +1,18 @@
+[package]
+name = "store-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "An issue list on rf-store that syncs with a fake in-process REST server: optimistic writes with an outbox, rollback on refusal, offline mode, background refresh"
+publish = false
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-widgets = { path = "../../crates/rf-widgets" }
+rf-store = { path = "../../crates/rf-store", default-features = false, features = ["ui"] }
+rf-util = { path = "../../crates/rf-util" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }
+
+[dev-dependencies]
+rf-testkit = { path = "../../crates/rf-testkit" }
