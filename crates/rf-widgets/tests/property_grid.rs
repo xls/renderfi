@@ -304,6 +304,45 @@ fn categories_and_groups_open_and_close() {
     assert!(t.ui.has_class(t.app.property_grid(grid).unwrap().category_node("transform").unwrap(), "closed"));
 }
 
+/// A category that is shut and opened again in its slide turns where it
+/// is and goes back one way, with no jump (the same transitions as the
+/// accordion: height to and from `auto`).
+#[test]
+fn a_category_turns_back_in_its_slide() {
+    let (mut t, grid) = open();
+    let body = {
+        let row = t.app.property_grid(grid).unwrap().row_node("color").unwrap();
+        t.ui.context().node(row).unwrap().parent.unwrap()
+    };
+    t.ui.set_time(1.0);
+    t.update();
+    let full = t.rect_of(body).height;
+    assert!(full > 60.0, "{full}");
+    let heights = |t: &mut Test, from: f64, n: usize| -> Vec<f32> {
+        (0..n)
+            .map(|i| {
+                t.ui.set_time(from + i as f64 / 120.0);
+                t.update();
+                t.rect_of(body).height
+            })
+            .collect()
+    };
+    assert!(t.app.property_grid_mut(grid).unwrap().set_collapsed("material", true));
+    let shut = heights(&mut t, 1.0, 9);
+    assert!(t.app.property_grid_mut(grid).unwrap().set_collapsed("material", false));
+    let back = heights(&mut t, 1.0 + 8.0 / 120.0, 30);
+    assert!((back[0] - shut[8]).abs() < 0.01, "turns where it is: {shut:?} then {back:?}");
+    // a 200 ms ease-in-out slide over `full`: at most about twice a line's step
+    let most = 2.0 * full / 24.0 + 0.5;
+    for (what, h, dir) in [("shut", &shut, -1.0f32), ("back", &back, 1.0)] {
+        for w in h.windows(2) {
+            let d = (w[1] - w[0]) * dir;
+            assert!(d > -0.01 && d <= most, "{what}: a jump or a turn: {h:?}");
+        }
+    }
+    assert_eq!(back[29], full, "open again: {back:?}");
+}
+
 #[test]
 fn the_filter_shows_matching_rows() {
     let (mut t, grid) = open();

@@ -758,6 +758,10 @@ pub(crate) struct FrameState {
     /// boxes moved on screen without a new layout.
     pub(crate) style_moved: bool,
     pub(crate) animator: Animator,
+    /// The layouts on the side that measured sizes sliding to `auto` (for
+    /// the tests: a slide is measured when it starts and when its content
+    /// changes, not in every frame).
+    pub(crate) auto_measures: u64,
     /// Moving nodes of which nothing can be seen (see `sleep_pass`): the
     /// style pass leaves them alone until they can be seen again. Their
     /// clocks run on: awake, they have the values of that time.
@@ -860,6 +864,18 @@ pub(crate) struct FrameState {
     /// The scroll bar of a scroll container that is under the pointer or
     /// held (input.rs): it is drawn hovered or held.
     pub(crate) bar: Option<ContainerBar>,
+}
+
+/// `node` is inside `ancestor` (and is not it).
+fn is_below(ctx: &Context, node: NodeId, ancestor: NodeId) -> bool {
+    let mut up = ctx.node(node).and_then(|n| n.parent);
+    while let Some(a) = up {
+        if a == ancestor {
+            return true;
+        }
+        up = ctx.node(a).and_then(|n| n.parent);
+    }
+    false
 }
 
 /// The local layouts and what the running layout changed in them.
@@ -4541,7 +4557,12 @@ impl FrameState {
         match &transition {
             Some(t) => {
                 let specs = self.animator.specs(t, &mut pass.warnings);
-                let last = self.layout(id).or_else(|| self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed)).map(|l| (l.rect.width, l.rect.height));
+                // (the size in the box that `width` and `height` measure)
+                let content_box = cs.layout.content_box;
+                let last = self
+                    .layout(id)
+                    .or_else(|| self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed))
+                    .map(|l| if content_box { (l.content.width, l.content.height) } else { (l.rect.width, l.rect.height) });
                 let r = self.animator.apply(id, Arc::make_mut(&mut cs), &specs, now, last);
                 pass.any_running |= r.any;
                 if r.any {
@@ -5122,14 +5143,47 @@ impl FrameState {
             self.animator.prune(|n| ctx.node(n).is_some());
         }
         let viewport = L::Size { width: L::AvailableSpace::Definite(width), height: L::AvailableSpace::Definite(height) };
-        // sizes animating to `auto`: measure them with one layout of the end
-        // styles, on the side (the kept layout is not touched)
-        let pending = self.animator.take_pending();
-        if !pending.is_empty() {
-            // every moving node is measured at its end, not where it is now
+        // Which nodes need a new layout: new ones, ones with a changed
+        // layout property or content, ones whose style changed in a way
+        // layout can see.
+        let mut relaid: Vec<NodeId> = std::mem::take(&mut self.layout_dirty);
+        relaid.retain(|&id| self.layout(id).is_some());
+        for &(id, same) in &restyled {
+            let Some(n) = ctx.node(id) else { continue };
+            if !(same == Some(true) && n.dirty & rf_core::tree::dirty::LAYOUT == 0) {
+                relaid.push(id);
+            }
+        }
+        // Sizes that slide to `auto` are measured with a layout on the side
+        // (the kept layout is not touched): when the slide starts, and again
+        // in each frame in which something inside the node got a new
+        // layout (a section that opens or shuts inside a section that
+        // slides, new content). So a slide follows its content, as `auto`
+        // does in CSS, and it does not jump at its end.
+        let mut measure = self.animator.take_pending();
+        let slides = self.animator.auto_slides();
+        if !slides.is_empty() {
+            for &id in &relaid {
+                let mut up = ctx.node(id).and_then(|n| n.parent);
+                while let Some(a) = up {
+                    if slides.contains(&a) && !measure.contains(&a) {
+                        measure.push(a);
+                    }
+                    up = ctx.node(a).and_then(|n| n.parent);
+                }
+            }
+        }
+        while !measure.is_empty() {
+            // the deepest first: a slide inside a slide is measured first,
+            // and the outer one is measured with it as it is now
+            let pass: Vec<NodeId> = measure.iter().copied().filter(|&n| !measure.iter().any(|&m| m != n && is_below(ctx, m, n))).collect();
+            measure.retain(|n| !pass.contains(n));
+            self.auto_measures += 1;
+            // each node of the pass is measured with its own end style
             let mut now_styles: Vec<(usize, Arc<ComputedStyle>)> = Vec::new();
-            for (id, end) in self.animator.ends() {
+            for &id in &pass {
                 if let Some(i) = id.index()
+                    && let Some(end) = self.animator.end_style(id)
                     && let Some(Some(nl)) = self.layouts.get_mut(i)
                 {
                     now_styles.push((i, std::mem::replace(&mut nl.style, Arc::new(end.clone()))));
@@ -5150,24 +5204,12 @@ impl FrameState {
             }
             // the styles change now: nothing measured with them holds
             self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
-            for id in pending {
+            for id in pass {
                 let i = id.index().unwrap();
                 if let (Some(Some(l)), Some(Some(nl))) = (side.rects.get(i), self.layouts.get_mut(i)) {
                     self.kept.touch(id);
                     self.animator.resolve(id, (l.rect.width, l.rect.height), Arc::make_mut(&mut nl.style), inputs.now);
                 }
-            }
-        }
-
-        // Which nodes need a new layout: new ones, ones with a changed
-        // layout property or content, ones whose style changed in a way
-        // layout can see.
-        let mut relaid: Vec<NodeId> = std::mem::take(&mut self.layout_dirty);
-        relaid.retain(|&id| self.layout(id).is_some());
-        for &(id, same) in &restyled {
-            let Some(n) = ctx.node(id) else { continue };
-            if !(same == Some(true) && n.dirty & rf_core::tree::dirty::LAYOUT == 0) {
-                relaid.push(id);
             }
         }
         let styled = restyled.len();

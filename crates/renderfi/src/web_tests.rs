@@ -1574,13 +1574,16 @@ fn registered_properties_move() {
     assert_eq!(ui.layout(grow).unwrap().style.layout.size.width, L::Dimension::Px(35.0), "keyframes move it");
     assert_eq!(ui.layout(kid).unwrap().style.paint.background, 0xFF80_8080, "`all` moves it, and the children see it");
     assert_eq!(ui.layout(kid).unwrap().style.layout.size.width, L::Dimension::Px(10.0), "inherits: false: the children have the initial value");
-    // reversed half way: back from where it is
+    // reversed half way: back from where it is, in half the time (as in CSS)
     ui.remove_class(turn, "on").unwrap();
     ui.update(400.0, 300.0);
     assert_eq!(ui.css_var(turn, "--angle"), Some("45deg"));
-    ui.set_time(1.0);
+    ui.set_time(0.75);
     ui.update(400.0, 300.0);
     assert_eq!(ui.css_var(turn, "--angle"), Some("22.5deg"));
+    ui.set_time(1.0);
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.css_var(turn, "--angle"), Some("0deg"));
     ui.set_time(3.0);
     ui.update(400.0, 300.0);
     assert_eq!(ui.css_var(turn, "--angle"), Some("0deg"));
