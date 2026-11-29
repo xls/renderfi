@@ -1996,3 +1996,17 @@ fn standard_forms_of_renderfi_properties() {
     assert_eq!(rare.selection_color, 0xFFFF_0000);
     assert_eq!(rare.selection_background, 0xFF00_00FF);
 }
+
+/// A name that the engine knows for another reason (an event like
+/// `rotate`, a keyword like `all` or `fill`) is still an unknown property:
+/// it gives a warning, not silence.
+#[test]
+fn a_name_that_is_no_property_warns() {
+    let (mut ui, _, _) = page(".a { rotate: 10deg; all: unset; fill: red; width: 4px }", "", &[("box", "class: a")]);
+    ui.update(100.0, 100.0);
+    let w = ui.take_warnings();
+    for name in ["rotate", "all", "fill"] {
+        assert!(w.iter().any(|x| x.contains(&format!("unknown property '{name}'"))), "{name}: {w:?}");
+    }
+    assert_eq!(w.len(), 3, "{w:?}");
+}

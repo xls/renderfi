@@ -4466,8 +4466,13 @@ impl FrameState {
         let atom = match self.names.get(name) {
             Some(a) => *a,
             None => {
-                let a = ctx.lookup_atom(name);
-                self.names.insert(name.to_string(), a);
+                // (a name that is an atom for another reason, an event or a
+                // keyword, is no property: it is not kept, as a type with
+                // the property may be registered later)
+                let a = ctx.lookup_atom(name).filter(|a| ctx.registry().is_property_of_some_type(*a) || ctx.is_free_attribute(*a));
+                if a.is_some() || ctx.lookup_atom(name).is_none() {
+                    self.names.insert(name.to_string(), a);
+                }
                 a
             }
         };
