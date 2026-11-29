@@ -367,6 +367,10 @@ fn kept_pieces_match_a_list_made_from_nothing() {
         if case % 2 == 1 {
             ui.frame.keep_from(2);
         }
+        // (and every fourth with runs moved by an offset, RF_PAINT_MOVES)
+        if case % 4 >= 2 {
+            ui.frame.keep_moves(true);
+        }
         let mut st = State { size: (480.0, 600.0), time: 0.0, scale: 1.0 };
         let mut seen = ui.frame.paint_state(&ui.ctx);
         for round in 0..200 {
@@ -504,9 +508,10 @@ fn a_change_in_a_long_list_records_one_run() {
     let old = after.iter().filter(|l| before.iter().any(|b| std::sync::Arc::ptr_eq(b, l))).count();
     assert!(old + 1 >= after.len(), "{old} of {} pieces are the ones of before", after.len());
 
-    // The list scrolls by whole pixels: the runs in view are used again at
-    // an offset; only the rows that come into view and the runs at the
-    // edges are recorded.
+    // The list scrolls by whole pixels: with moves on, the runs in view are
+    // used again at an offset; only the rows that come into view and the
+    // runs at the edges are recorded.
+    ui.frame.keep_moves(true);
     let mut painted = Vec::new();
     for step in 1..=8 {
         ui.set_scroll_offset(list, 0.0, step as f32 * 20.0);

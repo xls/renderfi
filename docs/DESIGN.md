@@ -1254,16 +1254,21 @@ measured sizes during one update.
      round of the last change in its subtree and the round of the last
      change of the node itself (its list of children too); a run holds
      while no child and not the parent have a later round than the run.
-   - **A run that moved.** A run whose children were all in view when it
-     was recorded and are all in view now, and that only moved by a whole
-     number of pixels (a list that scrolls), is used again with an offset
-     (`Cmd::List::offset`). Boxes snapped to pixels land on the same
-     pixels; glyph positions can differ from a new recording in their last
-     bits (the random test allows a thousandth). Not when something in it
-     is drawn in a transform, a layer, a backdrop or at a fixed place
-     (`Kept::unmovable`): their numbers do not follow an offset. So a
-     scroll step records the rows that come into view and the runs at the
-     edges, not every row.
+   - **A run that moved** (`RF_PAINT_MOVES=1`, off by default). A run
+     whose children were all in view when it was recorded and are all in
+     view now, and that only moved by a whole number of pixels (a list
+     that scrolls), is used again with an offset (`Cmd::List::offset`).
+     Not when something in it is drawn in a transform, a layer, a backdrop
+     or at a fixed place (`Kept::unmovable`): their numbers do not follow
+     an offset. A scroll step then records the rows that come into view and
+     the runs at the edges, not every row (list_bench: 13.3 to 4.1 µs). It
+     is off because it is not exact: boxes snapped to pixels land on the
+     same pixels, but glyph positions can differ from a new recording in
+     their last bits, and the CPU renderer then draws a pixel at the edge
+     of a glyph otherwise (rf-widgets `tree_pictures`, seed 5). Exact
+     moves need text positions that an offset cannot change (an origin per
+     glyph run on the pixel grid); that is a change of `Cmd::Glyphs` for
+     every backend.
    - What else a list costs is kept small: the walk's stack and the glyph
      lists of the last list are used again (a list that records the same
      text again allocates nothing), and the ink bounds note each child's

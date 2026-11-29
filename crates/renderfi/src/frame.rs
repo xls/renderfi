@@ -3567,6 +3567,9 @@ impl FrameState {
         let mut frame = FrameState::default();
         frame.flat = rf_util::env::on("RF_PAINT_FLAT");
         frame.kept.set_runs(rf_util::env::flag("RF_PAINT_RUNS") != Some(false));
+        // (off: a moved run's glyph positions can differ from a new
+        // recording in their last bits, see kept.rs)
+        frame.kept.set_moves(rf_util::env::on("RF_PAINT_MOVES"));
         frame.cache.set_checks(rf_util::env::flag("RF_LAYOUT_CHECKS") != Some(false));
         if frame.flat {
             // nothing is kept: no need to note what changed
@@ -6617,6 +6620,12 @@ impl FrameState {
         self.kept.set_runs(on);
     }
 
+    /// Use runs again at an offset (off by default; for tests).
+    #[cfg(test)]
+    pub(crate) fn keep_moves(&mut self, on: bool) {
+        self.kept.set_moves(on);
+    }
+
     /// How many pieces of the display list are kept (for tests).
     #[cfg(test)]
     pub(crate) fn kept_pieces(&self) -> usize {
@@ -7731,7 +7740,9 @@ impl FrameState {
                 // Many children in tree order: in runs, each of which may be
                 // a kept piece (kept.rs). Not where nothing is kept, nor on
                 // the way to a lifted node.
-                let runs = !above_quiet && kept.runs() && ordered.is_none() && kids.len() >= crate::kept::RUN_MIN && !(layered && self.lift_path.contains(&id));
+                // (below a scroll container that scrolled, a run is used
+                // again only when runs may move: else every run moves)
+                let runs = !(if kept.moves() { above_quiet } else { quiet }) && kept.runs() && ordered.is_none() && kids.len() >= crate::kept::RUN_MIN && !(layered && self.lift_path.contains(&id));
                 let run_len = if runs { crate::kept::RUN } else { GROUP };
                 let run_above = crate::kept::Above { opacity: op, off: child_off, snapping, clip };
                 for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {

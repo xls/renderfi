@@ -60,16 +60,18 @@
 //! none of its children has a round later than the run's, nor its parent
 //! an own round later than it.
 //!
-//! A run whose children were all in view when it was recorded, and are
-//! all in view now, may also have moved: when only the offset from above
-//! changed, by a whole number of pixels (a list that scrolls), the run is
-//! used again with that offset (`Cmd::List::offset`). Boxes snapped to
-//! the pixel grid land on the same pixels; other numbers (glyph
-//! positions) may differ from a new recording in their last bits. The
-//! offset is always from where the run was recorded, so moves do not add
-//! up. A run that moved is made a piece the second time it is recorded,
-//! as if it had not moved. So a scroll step records only the rows that
-//! come into view and the runs at the edges.
+//! With `RF_PAINT_MOVES=1` (off by default), a run whose children were
+//! all in view when it was recorded, and are all in view now, may also
+//! have moved: when only the offset from above changed, by a whole number
+//! of pixels (a list that scrolls), the run is used again with that
+//! offset (`Cmd::List::offset`). The offset is always from where the run
+//! was recorded, so moves do not add up. A run that moved is made a piece
+//! the second time it is recorded, as if it had not moved. So a scroll
+//! step records only the rows that come into view and the runs at the
+//! edges. It is off because it is not exact: boxes snapped to the pixel
+//! grid land on the same pixels, but glyph positions can differ from a
+//! new recording in their last bits, and the CPU renderer then draws a
+//! pixel of a glyph's edge otherwise (rf-widgets `tree_pictures`, seed 5).
 
 use rf_core::{Context, NodeId};
 use rf_render::{Cmd, DisplayList};
@@ -204,6 +206,8 @@ pub(crate) struct Kept {
     min_weight: usize,
     /// No runs of children (`RF_PAINT_RUNS=0`, for measuring).
     no_runs: bool,
+    /// Runs may be used again at an offset (`RF_PAINT_MOVES=1`).
+    moves: bool,
     /// The pixel scale of the last `reuse_run` that found a run moved.
     scale: f32,
     /// Counts what the list being built draws that does not move with an
@@ -495,28 +499,25 @@ impl Kept {
         }
         let p = &mut r.piece;
         if !p.above.same(&above) {
-            let whole = whole();
-            // (its commands stay made for the old values: the offset is
-            // always from there, so moves do not add up)
-            if r.whole && whole && let Some(offset) = p.above.moved_to(&above, scale) {
-                match &p.list {
-                    // recorded once, and it only moved: record it again,
-                    // as a piece (`recorded` sees the move)
-                    None => {
-                        self.scale = scale;
-                        return Reuse::Record;
-                    }
-                    Some(list) if p.movable => {
+            // Moved by whole pixels, with every child in view (asked only
+            // then: a fling by parts of a pixel pays nothing for it)
+            let moved = p.above.moved_to(&above, scale).filter(|_| self.moves);
+            if moved.is_some() && whole() {
+                // (its commands stay made for the old values: the offset
+                // is always from there, so moves do not add up)
+                match (&p.list, moved) {
+                    (Some(list), Some(offset)) if r.whole && p.movable => {
                         self.nested += p.total as usize - 1;
                         return Reuse::Piece(Cmd::List { list: list.clone(), offset });
                     }
-                    Some(_) => {}
+                    // recorded once, and it only moved: record it again,
+                    // as a piece (`recorded` sees the move)
+                    (None, _) if r.whole => self.scale = scale,
+                    // recorded again: it may move by whole pixels next
+                    _ => {
+                        self.runs.remove(&first);
+                    }
                 }
-            }
-            if whole {
-                // (recorded, it is noted with every child in view: it may
-                // move by whole pixels next)
-                self.runs.remove(&first);
                 return Reuse::Record;
             }
             (p.list, p.above, p.total, r.made) = (None, above, 0, self.round);
@@ -624,6 +625,17 @@ impl Kept {
     /// Keep runs of children (on unless `RF_PAINT_RUNS=0`).
     pub(crate) fn set_runs(&mut self, on: bool) {
         self.no_runs = !on;
+    }
+
+    /// Use runs again at an offset (off unless `RF_PAINT_MOVES=1`).
+    pub(crate) fn set_moves(&mut self, on: bool) {
+        self.moves = on;
+    }
+
+    /// True when runs may be used again at an offset.
+    #[inline]
+    pub(crate) fn moves(&self) -> bool {
+        self.moves
     }
 
     /// True when children are kept in runs.

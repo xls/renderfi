@@ -27,7 +27,8 @@ twice.
 | `RF_GPU_LINES=0` | The GPU renderers draw strokes of one color into the atlas, as before section "Live charts" (and not as line pieces). |
 | `RF_LAYOUT_CHECKS=0` | The layout does not end a change at the first node that keeps its size: it lays out every node above a change up to a box of a set size (the way before section 7). The layout is the same. |
 | `RF_PAINT_FLAT=1` | Builds every display list in one piece, with no kept pieces (the way before kept pieces). Also tells whether a wrong picture comes from a kept piece. |
-| `RF_PAINT_RUNS=0` | No runs of children as kept pieces, and no runs moved by an offset (the way before section 8). |
+| `RF_PAINT_RUNS=0` | No runs of children as kept pieces (the way before section 8). |
+| `RF_PAINT_MOVES=1` | A run that only moved by whole pixels is used again at an offset (section 8). Off by default: not exact for text. |
 | `RF_STARTUP_TRACE=1` | Prints where the time from the start of `main` to the first frame went (`rf_trace::startup`). |
 | `RF_VULKAN_ALL_DRIVERS=1` | Loads every installed Vulkan driver, also the ones for GPUs that are not in the machine. |
 
