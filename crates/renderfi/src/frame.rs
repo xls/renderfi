@@ -2377,7 +2377,8 @@ pub(crate) type Ime<'a> = Option<(NodeId, usize, &'a str)>;
 /// children, and those of its pieces, are boxes that flow in the text,
 /// each where it stands among the pieces (after the node's own text when
 /// there are no pieces). Text fields have no boxes. `styles` gives a
-/// node's text style and whether it has `display: inline`.
+/// node's text style and whether it has `display: inline` (see
+/// [`piece_style`]).
 fn pieces<'a>(
     ctx: &'a Context,
     node: NodeId,
@@ -2464,6 +2465,13 @@ fn add_pieces<'a>(
             add_pieces(ctx, kids, begin, language, types, styles, boxes, at, out);
         }
     }
+}
+
+/// What [`pieces`] reads of a node's style: its text style and whether it
+/// has `display: inline`. `None` for `display: none`: a span that is not
+/// shown adds no text.
+fn piece_style(c: &ComputedStyle) -> Option<(TextStyle, bool)> {
+    (c.layout.display != L::Display::None).then_some((c.text, c.inline))
 }
 
 /// Does `node` flow in a text node it is in (as a piece of its text): a
@@ -3193,7 +3201,7 @@ impl<'a> Adapter<'a> {
     }
 
     fn pieces(&self, node: NodeId) -> Pieces<'a> {
-        pieces(self.ctx, node, self.ime, self.language, self.types, &|n| self.computed(n).map(|c| (c.text, c.inline)))
+        pieces(self.ctx, node, self.ime, self.language, self.types, &|n| self.computed(n).and_then(piece_style))
     }
 
     /// The text of `node` laid out for a wrap width, with its boxes.
@@ -4036,7 +4044,7 @@ impl FrameState {
     /// `text-transform`) as one string: the offsets of its layout are
     /// offsets in it.
     pub(crate) fn laid_text(&self, ctx: &Context, node: NodeId, language: Option<crate::lang::ActiveLang<'_>>) -> String {
-        let styles = |n: NodeId| self.layout_style(n).map(|c| (c.text, c.inline));
+        let styles = |n: NodeId| self.layout_style(n).and_then(piece_style);
         pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
     }
 
@@ -6507,7 +6515,7 @@ impl FrameState {
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
-                    let style_of = |n: NodeId| if n == id { Some((own, false)) } else { self.layout_style(n).map(|c| (c.text, c.inline)) };
+                    let style_of = |n: NodeId| if n == id { Some((own, false)) } else { self.layout_style(n).and_then(piece_style) };
                     let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
                     let mut end = 0;
@@ -7881,7 +7889,10 @@ impl FrameState {
                         let phase = (l.rect.x - off.0 - at.0, l.rect.y - off.1 - at.1);
                         let same_phase = |c: &crate::layers::Chunk| animating || ((c.phase.0 - phase.0).abs() < 1e-3 && (c.phase.1 - phase.1).abs() < 1e-3);
                         let changed = self.content_at.get(id.index().unwrap_or(usize::MAX)).copied().unwrap_or(u64::MAX).max(self.content_all);
-                        if let Some(chunk) = chunks.get_mut(&id).filter(|c| c.recorded >= changed && c.grid == grid && same_phase(c)) {
+                        // (where a sticky node inside is drawn follows boxes
+                        // outside the layer and the scrolling: recorded every time)
+                        let sticky_inside = || !self.sticky.is_empty() && self.sticky.iter().any(|&s| is_under(ctx, s, id));
+                        if let Some(chunk) = chunks.get_mut(&id).filter(|c| c.recorded >= changed && c.grid == grid && same_phase(c) && !sticky_inside()) {
                             // nothing inside changed: the kept picture, and the
                             // subtree is not visited
                             chunk.used = clock;

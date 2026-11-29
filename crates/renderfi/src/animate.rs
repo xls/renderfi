@@ -1726,7 +1726,13 @@ impl Animator {
             }
             tracks.retain(|t| {
                 let (v, done) = t.value(now);
-                out.push((t.name.clone(), v));
+                // once over, the value is the cascade's, as written there (a
+                // mixed value is spelled another way: `#204060ff`)
+                match (done, &t.end) {
+                    (false, _) => out.push((t.name.clone(), v)),
+                    (true, Some(end)) => out.push((t.name.clone(), end.clone())),
+                    (true, None) => {}
+                }
                 running |= !done;
                 !done
             });

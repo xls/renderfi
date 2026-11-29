@@ -699,3 +699,91 @@ fn text_that_starts_to_move_in_a_masked_node_drops_its_hinting() {
         Step::Update,
     ]);
 }
+
+/// A span with `display: none` adds no text to its text node. Before, it
+/// was drawn, and with an animation it showed the colors of the time it
+/// went to sleep. (Found by the random test with `RF_SEED=44`, case 15.)
+#[test]
+fn a_span_with_display_none_shows_no_text() {
+    let root = NodeId(4294967297);
+    let (text, span) = (NodeId(4294967298), NodeId(4294967299));
+    same_after(&[add(root, "text", "cq", "two words", text.0), Step::Update, add(text, "span", "hide", "ok done", span.0), Step::Op(Op::Toggle(span, "a-pad")), Step::Update, Step::Time(2.436), Step::Update]);
+    let mut ui = extra_ui();
+    let root = ui.context().root().unwrap();
+    let text = ui.add_text(root, "", "").unwrap();
+    let shown = ui.add(Some(text), "span", "").unwrap();
+    ui.set(shown, "text", "seen").unwrap();
+    let hidden = ui.add(Some(text), "span", "display: none").unwrap();
+    ui.set(hidden, "text", " hidden").unwrap();
+    ui.update(480.0, 600.0);
+    let glyphs = |ui: &Ui| ui.layout(text).unwrap().text.as_ref().unwrap().glyphs.len();
+    let seen = glyphs(&ui);
+    ui.set(hidden, "text", " hidden and longer").unwrap();
+    ui.update(480.0, 600.0);
+    assert_eq!(glyphs(&ui), seen, "only the text of the span that is shown");
+    ui.set_style(hidden, "display: inline").unwrap();
+    ui.update(480.0, 600.0);
+    assert!(glyphs(&ui) > seen + 10, "the span shows again");
+}
+
+/// A transition of a typed custom property (`@property --tint`) ends on
+/// the value as the cascade writes it (`#204060`), not on the last mixed
+/// value (`#204060ff`): a node styled again later reads the same text. A
+/// native widget below painted again for the other text. (Found by the
+/// random test with `RF_SEED=22`, case 2.)
+#[test]
+fn a_custom_property_transition_ends_on_the_value_as_written() {
+    let root = NodeId(4294967297);
+    let (t1, t2) = (NodeId(4294967298), NodeId(4294967299));
+    same_after(&[
+        Step::Op(Op::Toggle(root, "envp")),
+        add(root, "text", "rev", "a longer line of text that wraps in a narrow box", t1.0),
+        Step::Op(Op::Style(root, "transition: all 0.2s".into())),
+        add(t1, "text", "deco", "two words", t2.0),
+        Step::Update,
+        Step::Op(Op::Toggle(root, "reg")),
+        Step::Op(Op::Style(root, "transform: perspective(200px) rotateY(20deg)".into())),
+        add(t2, "meter", "base", "two words", 4294967301),
+        Step::Op(Op::Add { parent: t2, at: 0, kind: "box", class: "wide", made: NodeId(4294967303), word: "a paragraph of many short words that goes on and on, long enough to fill a few columns of a box with columns" }),
+        Step::Update,
+        Step::Time(6.216),
+        Step::Update,
+        Step::Op(Op::Style(t2, "opacity: 0.5".into())),
+        Step::Update,
+    ]);
+    let mut ui = extra_ui();
+    let root = ui.context().root().unwrap();
+    ui.set_style(root, "transition: all 0.2s").unwrap();
+    ui.update(480.0, 600.0);
+    ui.toggle_class(root, "reg").unwrap();
+    ui.update(480.0, 600.0);
+    ui.set_time(0.1);
+    ui.update(480.0, 600.0);
+    ui.set_time(1.0);
+    ui.update(480.0, 600.0);
+    assert_eq!(ui.frame.css_var(root, "--tint"), Some("#204060"));
+}
+
+/// A sticky node inside a layer (here `mix-blend-mode`) is drawn where
+/// it sticks now: the kept picture of the layer is not used when the
+/// boxes around it moved. (Found by the random test with `RF_SEED=33`,
+/// case 18.)
+#[test]
+fn a_sticky_node_in_a_layer_follows_a_move() {
+    let root = NodeId(4294967297);
+    same_after(&[
+        Step::Op(Op::Style(root, "height: 20".into())),
+        Step::Op(Op::Toggle(root, "revwrap")),
+        Step::Op(Op::Toggle(root, "a-pad")),
+        Step::Op(Op::Add { parent: root, at: 6, kind: "box", class: "over", word: "render", made: NodeId(4294967298) }),
+        Step::Op(Op::Toggle(root, "short")),
+        Step::Op(Op::Add { parent: NodeId(4294967298), at: 1, kind: "pile", class: "grid", word: "x", made: NodeId(4294967302) }),
+        Step::Op(Op::Add { parent: NodeId(4294967302), at: 2, kind: "pile", class: "stick", word: "x", made: NodeId(4294967303) }),
+        Step::Op(Op::Add { parent: root, at: 7, kind: "meter", class: "gen", word: "render", made: NodeId(4294967304) }),
+        Step::Op(Op::Style(NodeId(4294967298), "mix-blend-mode: difference".into())),
+        Step::Op(Op::Add { parent: NodeId(4294967304), at: 1, kind: "pile", class: "cols", word: "x y z", made: NodeId(4294967308) }),
+        Step::Update,
+        Step::Op(Op::Destroy(NodeId(4294967308))),
+        Step::Update,
+    ]);
+}
