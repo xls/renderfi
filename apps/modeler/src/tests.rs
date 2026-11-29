@@ -1428,3 +1428,184 @@ fn every_native_widget_of_the_modeler_keeps_the_rules() {
     let problems = check_native_widgets(&make, &cases);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+// ---- the views on the GPU, as main() draws them ------------------------------------
+
+/// One turn of main()'s loop with a GPU renderer: the views that changed
+/// go to their render targets, then the UI is drawn.
+fn gpu_frame(t: &mut T, gpu: &mut rf_app::GpuRenderer) {
+    t.app.frame(&mut t.ui, &mut t.widgets, &mut t.timeline, &mut t.scene);
+    t.app.views.update(&mut t.ui, 1.0, Some(&mut *gpu));
+    t.ui.update(W, H);
+    t.widgets.frame(&mut t.ui);
+    let (list, fonts) = t.ui.prepare_frame(W, H);
+    gpu.draw_offscreen(list, fonts, W as u32, H as u32, 1.0, 0xFF00_0000, false).unwrap();
+}
+
+/// The app with `path` opened as File > Open does it, the loop turning on
+/// the GPU until the file is in.
+fn gpu_open(gpu: &mut rf_app::GpuRenderer, path: &std::path::Path) -> T {
+    let mut t = T::new();
+    t.app.loader.open(&mut t.ui, path, false);
+    for _ in 0..2000 {
+        gpu_frame(&mut t, gpu);
+        if !t.app.loader.is_loading() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!t.app.loader.is_loading(), "{} is loaded", path.display());
+    gpu_frame(&mut t, gpu);
+    t
+}
+
+/// The picture of a view as the GPU drew it (read back), and the CPU's
+/// picture of the same scene.
+struct GpuShot {
+    gpu: Vec<u32>,
+    cpu: Vec<u32>,
+    width: u32,
+    camera: rf_render::camera::Camera,
+}
+
+impl GpuShot {
+    /// `None`: this GPU backend cannot read pixels back.
+    fn take(t: &mut T, gpu: &mut rf_app::GpuRenderer, id: &str) -> Option<GpuShot> {
+        let node = t.view(id);
+        gpu_frame(t, gpu);
+        let (size, cam) = t.ui.with_native::<Viewport, _>(node, |v, cx| (cx.size(), v.cam)).unwrap();
+        let (width, height) = (size.width.round() as u32, size.height.round() as u32);
+        let ticket = gpu.request_target_pixels(&format!("{id}-3d"), [0, 0, width, height])?;
+        let mut pixels = Vec::new();
+        for _ in 0..20 {
+            gpu_frame(t, gpu);
+            if let Some(read) = gpu.take_target_pixels().into_iter().find(|r| r.ticket == ticket) {
+                pixels = read.pixels;
+                break;
+            }
+        }
+        assert_eq!(pixels.len(), (width * height) as usize, "the read arrived");
+        let doc = t.app.doc.clone();
+        let scene = t.ui.with_native::<Viewport, _>(node, |v, _| v.scene(&mut crate::lock(&doc), (width, height), 1.0)).unwrap();
+        let mut soft = rf_render::soft3d::Soft3d::new(width, height);
+        soft.set_msaa(4);
+        soft.render(&scene);
+        Some(GpuShot { gpu: pixels, cpu: soft.pixels(), width, camera: cam.camera(width as f32, height as f32) })
+    }
+
+    /// The red, green and blue the GPU drew where world point `p` is.
+    fn rgb(&self, p: Vec3) -> [u32; 3] {
+        let s = self.camera.project(p.to_array()).unwrap();
+        let px = self.gpu[s[1] as usize * self.width as usize + s[0] as usize];
+        [(px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF]
+    }
+
+    /// How many pixels differ from the CPU's by more than `by` in a channel.
+    fn differ(&self, by: i32) -> usize {
+        let channel = |p: u32, s: u32| ((p >> s) & 0xFF) as i32;
+        self.gpu.iter().zip(&self.cpu).filter(|(a, b)| [0, 8, 16].iter().any(|&s| (channel(**a, s) - channel(**b, s)).abs() > by)).count()
+    }
+
+    /// How many pixels the GPU drew in a clear color (not gray): the
+    /// colors of textures.
+    fn colored(&self) -> usize {
+        self.gpu.iter().filter(|&&p| {
+            let c = [(p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF];
+            c.iter().max().unwrap() - c.iter().min().unwrap() > 40
+        })
+        .count()
+    }
+}
+
+/// The glTF sample as a `.glb` whose 2x2 PNG is a file of its own next to
+/// it (`checker.png`), not a part of the binary chunk.
+fn rigged_with_external_image() -> Vec<u8> {
+    let glb = mesh::sample::rigged();
+    let u32_at = |at: usize| u32::from_le_bytes(glb[at..at + 4].try_into().unwrap()) as usize;
+    let json_len = u32_at(12);
+    let json = std::str::from_utf8(&glb[20..20 + json_len]).unwrap();
+    let bin = &glb[20 + json_len + 8..];
+    let embedded = r#"{"name": "checker", "bufferView": 13, "mimeType": "image/png"}"#;
+    assert!(json.contains(embedded));
+    let json = json.replace(embedded, r#"{"name": "checker", "uri": "checker.png"}"#);
+    mesh::sample::glb(&json, bin)
+}
+
+/// A glTF with pictures opened with File > Open: on the GPU (Vulkan,
+/// Direct3D 12 or Metal) the Material view shows its textures, as the CPU
+/// does. Once with the picture inside the `.glb`, once in a file next to
+/// it. Skipped on machines without a GPU that can read pixels back.
+#[test]
+fn gltf_textures_show_in_the_material_view_on_the_gpu() {
+    let Ok(mut gpu) = rf_app::GpuRenderer::new(&rf_app::GpuOptions::default()) else {
+        eprintln!("SKIPPED: no GPU");
+        return;
+    };
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/modeler-test/gpu-textures");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("embedded.glb"), mesh::sample::rigged()).unwrap();
+    std::fs::write(dir.join("external.glb"), rigged_with_external_image()).unwrap();
+    std::fs::write(dir.join("checker.png"), mesh::sample::png_2x2()).unwrap();
+    for file in ["embedded.glb", "external.glb"] {
+        let mut t = gpu_open(&mut gpu, &dir.join(file));
+        assert_eq!(t.doc().scene().textures.iter().filter(|x| x.width > 0).count(), 2, "{file}: the pictures are decoded");
+        // the views in Solid switched to Material; the front view is
+        // switched by hand, as a user does
+        assert_eq!(t.shading("view-persp"), Shading::Material, "{file}");
+        let node = t.view("view-front");
+        t.ui.set(node, "shading", Shading::Material.name()).unwrap();
+        let Some(shot) = GpuShot::take(&mut t, &mut gpu, "view-front") else {
+            eprintln!("SKIPPED: this GPU backend cannot read pixels back");
+            return;
+        };
+        // the texels of the base color map (see gltf_textures_show_in_the_material_view)
+        let [r, g, b] = shot.rgb(Vec3::new(-0.375, 1.5, 0.0));
+        assert!(r > g + 80 && r > b + 80, "{file}: red: {r} {g} {b}");
+        let [r, g, b] = shot.rgb(Vec3::new(-0.375, 0.5, 0.0));
+        assert!(b > r + 80 && b > g + 80, "{file}: blue: {r} {g} {b}");
+        let [r, g, b] = shot.rgb(Vec3::new(-0.125, 1.5, 0.0));
+        assert!(g > r + 80 && g > b + 80, "{file}: green: {r} {g} {b}");
+        let [r, g, _] = shot.rgb(Vec3::new(-0.252, 1.5, 0.0));
+        assert!(r.abs_diff(g) > 80, "{file}: one texel, not a mix: {r} {g}");
+        // and the whole picture is the CPU's, but for a few edge pixels
+        let far = shot.differ(24);
+        assert!(far * 200 < shot.gpu.len(), "{file}: {far} of {} pixels differ from the CPU's", shot.gpu.len());
+    }
+}
+
+/// The Khronos sample DamagedHelmet (all five maps, in fatmap's test
+/// data) in the Material view on the GPU: the textures show, and the
+/// picture is the CPU's. Skipped when the file or a GPU is missing.
+#[test]
+fn the_damaged_helmet_shows_its_textures_on_the_gpu() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../third_party/fatmap/data/DamagedHelmet.glb");
+    if !path.exists() {
+        eprintln!("SKIPPED: {} is missing (run scripts/bootstrap.sh)", path.display());
+        return;
+    }
+    let Ok(mut gpu) = rf_app::GpuRenderer::new(&rf_app::GpuOptions::default()) else {
+        eprintln!("SKIPPED: no GPU");
+        return;
+    };
+    let mut t = gpu_open(&mut gpu, &path);
+    assert_eq!(t.doc().scene().textures.iter().filter(|x| x.width > 0).count(), 5, "the five maps are decoded");
+    assert_eq!(t.shading("view-persp"), Shading::Material);
+    // the helmet fills the perspective view
+    let node = t.view("view-persp");
+    t.ui.with_native::<Viewport, _>(node, |v, cx| {
+        v.focus_selection(cx);
+        v.cam.distance *= 0.6;
+    });
+    let Some(shot) = GpuShot::take(&mut t, &mut gpu, "view-persp") else {
+        eprintln!("SKIPPED: this GPU backend cannot read pixels back");
+        return;
+    };
+    let (colored, far) = (shot.colored(), shot.differ(24));
+    eprintln!("helmet on the GPU: {colored} colored pixels, {far} of {} differ from the CPU's", shot.gpu.len());
+    // without its textures the helmet is gray (its base color factor is
+    // white) and has few colors
+    let colors = shot.gpu.iter().map(|p| p & 0xF0F0F0).collect::<std::collections::HashSet<u32>>().len();
+    eprintln!("helmet on the GPU: {colors} colors");
+    assert!(colored > 2000 && colors > 300, "the textures show: {colored} colored pixels, {colors} colors");
+    assert!(far * 100 < shot.gpu.len(), "{far} of {} pixels differ from the CPU's", shot.gpu.len());
+}
