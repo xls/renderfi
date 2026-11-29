@@ -795,6 +795,71 @@ fn widget_pictures() {
     }
 }
 
+/// Pictures of the node graph demo in every skin and side: at rest, with
+/// the pointer on a control, and with the focus on one; in the default
+/// skin also zoomed with the wheel, with the zoom buttons, out to the
+/// smallest zoom (zoom out is disabled there) and locked. For people to
+/// look at (out/showcase/nodegraph/*.png; never compared, never committed).
+#[test]
+fn node_graph_pictures() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = here.join("../../out/showcase/nodegraph");
+    let skins: Vec<&str> = Skin::ALL.iter().map(|s| s.name()).chain(["platform"]).collect();
+    for skin in skins {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let mut t = open_app_with(skin, scheme);
+            // (tall enough that the whole graph is in the window)
+            t.set_size(showcase::SIZE.0, showcase::SIZE.1 + 200.0);
+            open_demo(&mut t, "widgets/node-graph");
+            t.advance(1.0);
+            let name = format!("{skin}-{scheme:?}").to_lowercase();
+            let shot = |t: &mut TestApp<App>, what: &str| {
+                let s = t.screenshot_of(&css("node-graph"));
+                let _ = std::fs::create_dir_all(&out);
+                s.save(&out.join(format!("{name}{what}.png"))).expect("the picture is saved");
+            };
+            let control = |n: usize| css(".graph-control").nth(n);
+            // (a zoom glides for a short time; the animated wire never ends,
+            // so no settle. A widget gets its next frame once a frame was
+            // shown: each step is drawn, as in a window)
+            let glide = |t: &mut TestApp<App>| {
+                for _ in 0..30 {
+                    t.advance(1.0 / 60.0);
+                    t.ui.display_list();
+                }
+            };
+            shot(&mut t, "");
+            t.hover(control(1));
+            t.advance(1.0);
+            shot(&mut t, "-hover");
+            // the focus on a control: its ring shows
+            t.click(css("node-graph").offset(400.0, 300.0));
+            t.focus(&control(2));
+            t.advance(0.1);
+            shot(&mut t, "-focus");
+            if skin == "default" {
+                let r = t.rect(&css("node-graph"));
+                t.wheel(css("node-graph").offset(r.width * 0.3, r.height * 0.5), 0.0, -240.0);
+                glide(&mut t);
+                shot(&mut t, "-wheel");
+                t.click(control(0));
+                t.click(control(0));
+                glide(&mut t);
+                shot(&mut t, "-zoom-in");
+                for _ in 0..40 {
+                    t.click(control(1));
+                }
+                glide(&mut t);
+                shot(&mut t, "-zoom-out");
+                t.click(control(2));
+                t.click(control(3));
+                glide(&mut t);
+                shot(&mut t, "-locked");
+            }
+        }
+    }
+}
+
 /// The brightest green channel of `s` in the box x0..x1, y0..y1 (screen pixels).
 fn brightest(s: &renderfi::Surface, x0: f32, x1: f32, y0: f32, y1: f32) -> u32 {
     let (x0, x1, y0, y1) = (x0.max(0.0) as u32, x1 as u32, y0.max(0.0) as u32, y1 as u32);

@@ -28,6 +28,33 @@ const WIRE_REACH: f32 = 6.0;
 const PORT_REACH: f32 = 14.0;
 /// The corner radius of `kind="smooth"` edges.
 const SMOOTH_RADIUS: f32 = 8.0;
+/// One step of the zoom buttons and keys (as React Flow's `zoomIn`).
+pub(crate) const ZOOM_STEP: f32 = 1.2;
+/// How long a zoom of the buttons and keys glides, in seconds.
+const ZOOM_TIME: f32 = 0.2;
+/// How long "show all" glides, in seconds.
+const FIT_TIME: f32 = 0.3;
+/// The room around the nodes that "show all" leaves, in pixels.
+const FIT_PADDING: f32 = 40.0;
+/// The zoom per pixel of wheel: one notch (48 pixels) zooms by 13 %.
+const WHEEL_ZOOM: f32 = 0.0025;
+/// The most that one wheel event counts, in pixels: a wheel that sends
+/// one big step (a fast spin, a free-spinning wheel) does not jump.
+const WHEEL_MAX: f32 = 150.0;
+/// A touchpad pinch that comes as Ctrl + wheel (browsers) sends small
+/// steps: they count this many times (as in d3-zoom).
+const PINCH_WHEEL: f32 = 10.0;
+/// A Ctrl + wheel step smaller than this (pixels) is a pinch; a bigger
+/// one is a notch of a mouse wheel.
+const PINCH_STEP: f32 = 24.0;
+/// The nodes become boxes below `detail-zoom`, and UI again above
+/// `detail-zoom` times this: a zoom that goes up and down at the limit
+/// (a pinch, a glide) does not make them flicker.
+const DETAIL_BAND: f32 = 1.08;
+/// Two presses on the background within this time (seconds) and this
+/// distance (pixels) are a double click: it zooms in.
+const DOUBLE_CLICK_TIME: f64 = 0.4;
+const DOUBLE_CLICK_REACH: f32 = 6.0;
 
 /// The two ports of a wire that the user wants to make: for
 /// [`crate::set_validator`].
@@ -95,6 +122,7 @@ pub(crate) struct Names {
     pub t_button: Option<TypeId>,
     pub t_resizer: Option<TypeId>,
     pub t_minimap: Option<TypeId>,
+    pub t_graph: Option<TypeId>,
 }
 
 impl Names {
@@ -134,6 +162,7 @@ impl Names {
             t_button: t("graph-button"),
             t_resizer: t("node-resizer"),
             t_minimap: t("graph-minimap"),
+            t_graph: t("node-graph"),
         }
     }
 
@@ -274,7 +303,6 @@ enum Drag {
     Select { from: (f32, f32), to: (f32, f32), add: bool },
     Connect { from: (usize, usize), at: (f32, f32), rewire: Option<usize>, over: Option<(usize, usize)> },
     Resize { node: usize, start: (f32, f32), orig: (f32, f32) },
-    Button(NodeId),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -284,7 +312,7 @@ enum Target {
     Port(usize, usize),
     Resizer(usize),
     EdgeLabel(usize),
-    Button(NodeId),
+    Button,
     Inside,
 }
 
@@ -294,6 +322,49 @@ enum Grid {
     Dots,
     Lines,
     Cross,
+}
+
+/// A view change that runs over a few frames (the zoom buttons, the keys,
+/// a double click, fit): the view moves from `from` to `to` in `time`
+/// seconds from `start`.
+#[derive(Clone, Copy, Debug)]
+struct Glide {
+    from: Viewport,
+    to: Viewport,
+    start: f64,
+    time: f32,
+}
+
+/// Slow at the start and at the end (CSS `ease-in-out`, as d3-zoom).
+fn ease(t: f32) -> f32 {
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (2.0 - 2.0 * t).powi(3) / 2.0 }
+}
+
+/// The view between `a` (at 0) and `b` (at 1). The zoom changes by the
+/// same factor in each part of the way, about the point of the box that
+/// both views show at the same place: a zoom about the middle keeps the
+/// middle, a double click keeps the point under the pointer.
+fn between(a: Viewport, b: Viewport, t: f32) -> Viewport {
+    let lerp = |x: f32, y: f32| x + (y - x) * t;
+    let ratio = b.zoom / a.zoom;
+    if (ratio.ln()).abs() < 1e-4 {
+        return Viewport { pan: (lerp(a.pan.0, b.pan.0), lerp(a.pan.1, b.pan.1)), zoom: lerp(a.zoom, b.zoom) };
+    }
+    let zoom = a.zoom * ratio.powf(t);
+    // the plane point p with a.pan + a.zoom p = b.pan + b.zoom p
+    let p = ((a.pan.0 - b.pan.0) / (b.zoom - a.zoom), (a.pan.1 - b.pan.1) / (b.zoom - a.zoom));
+    let fixed = a.to_view(p.0, p.1);
+    Viewport { pan: (fixed.0 - p.0 * zoom, fixed.1 - p.1 * zoom), zoom }
+}
+
+/// A button of the controls whose state follows the graph: the zoom
+/// buttons are disabled at the limits, the lock is checked while the
+/// graph is `readonly`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Control {
+    ZoomIn,
+    ZoomOut,
+    Lock,
 }
 
 /// The `node-graph` widget.
@@ -333,6 +404,18 @@ pub struct NodeGraph {
     validator: Option<Validator>,
     path_fn: Option<PathFn>,
     stamp: VarsStamp,
+    /// The view change that runs now.
+    glide: Option<Glide>,
+    /// The wheel pans; Ctrl + wheel and a pinch zoom (React Flow's `panOnScroll`).
+    pan_on_scroll: bool,
+    zoom_on_double_click: bool,
+    /// The last press on the background: when and where, for a double click.
+    last_press: Option<(f64, f32, f32)>,
+    /// The scale of the pinch that runs, since its start.
+    pinch: f32,
+    /// The buttons in the panels whose state follows the graph, and the
+    /// state they were given (None: not yet).
+    controls: Vec<(NodeId, Control, Option<bool>)>,
 }
 
 fn intersects(a: Rect, b: Rect) -> bool {
@@ -398,6 +481,12 @@ impl NodeGraph {
             validator: None,
             path_fn: None,
             stamp: VarsStamp::default(),
+            glide: None,
+            pan_on_scroll: false,
+            zoom_on_double_click: true,
+            last_press: None,
+            pinch: 1.0,
+            controls: Vec::new(),
         };
         g.read_props(cx);
         g
@@ -418,6 +507,8 @@ impl NodeGraph {
         };
         self.controlled = cx.prop_bool("controlled");
         self.readonly = cx.prop_bool("readonly");
+        self.pan_on_scroll = cx.prop_bool("pan-on-scroll");
+        self.zoom_on_double_click = cx.prop_bool("zoom-on-double-click");
     }
 
     /// The pan and zoom.
@@ -454,8 +545,15 @@ impl NodeGraph {
     }
 
     pub(crate) fn set_view_info(&mut self, cx: &mut WidgetCx, info: &ViewInfo) {
+        self.glide = None;
+        let view = self.view_for(cx, info);
+        self.change_view(cx, view);
+    }
+
+    /// The view that `info` asks for.
+    fn view_for(&self, cx: &WidgetCx, info: &ViewInfo) -> Viewport {
         let size = cx.size();
-        let view = match info.mode {
+        match info.mode {
             ViewMode::Set => Viewport::new(info.pan_x, info.pan_y, info.zoom.clamp(self.min_zoom, self.max_zoom)),
             ViewMode::Fit | ViewMode::FitSelection => {
                 let selected = info.mode == ViewMode::FitSelection && self.nodes.iter().any(|n| n.selected);
@@ -468,8 +566,117 @@ impl NodeGraph {
                 let zoom = if info.zoom > 0.0 { info.zoom.clamp(self.min_zoom, self.max_zoom) } else { self.view.zoom };
                 Viewport { pan: (size.width / 2.0 - info.pan_x * zoom, size.height / 2.0 - info.pan_y * zoom), zoom }
             }
-        };
-        self.change_view(cx, view);
+        }
+    }
+
+    /// The view at the end of the glide that runs, else the view now: a
+    /// second click on a zoom button goes on from where the first goes.
+    fn goal(&self) -> Viewport {
+        self.glide.map_or(self.view, |g| g.to)
+    }
+
+    /// Move the view to `to` in `time` seconds (at once when the user
+    /// asked for less motion).
+    fn glide_to(&mut self, cx: &mut WidgetCx, to: Viewport, time: f32) {
+        if cx.reduced_motion() || time <= 0.0 || to == self.view {
+            self.glide = None;
+            self.change_view(cx, to);
+            return;
+        }
+        self.glide = Some(Glide { from: self.view, to, start: cx.time(), time });
+        cx.request_frame();
+    }
+
+    /// A frame of the glide that runs.
+    fn glide_frame(&mut self, cx: &mut WidgetCx, now: f64) -> bool {
+        let Some(g) = self.glide else { return false };
+        let t = (((now - g.start) as f32) / g.time).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            self.glide = None;
+            self.change_view(cx, g.to);
+        } else {
+            self.change_view(cx, between(g.from, g.to, ease(t)));
+            cx.request_frame();
+        }
+        true
+    }
+
+    /// Below `detail-zoom` the nodes are boxes (with a band, see
+    /// [`DETAIL_BAND`]).
+    fn update_lod(&mut self) {
+        let z = self.view.zoom;
+        self.lod = if self.lod { z < self.detail_zoom * DETAIL_BAND } else { z < self.detail_zoom };
+    }
+
+    /// Give the buttons of the controls the state of the graph: no zoom in
+    /// at the largest zoom, no zoom out at the smallest, the lock checked
+    /// while the graph is `readonly`.
+    fn sync_controls(&mut self, cx: &mut WidgetCx) {
+        let z = self.view.zoom;
+        for (node, control, state) in &mut self.controls {
+            let (name, on) = match control {
+                Control::ZoomIn => ("disabled", z >= self.max_zoom * 0.9999),
+                Control::ZoomOut => ("disabled", z <= self.min_zoom * 1.0001),
+                Control::Lock => ("checked", self.readonly),
+            };
+            if *state != Some(on) {
+                *state = Some(on);
+                cx.set_on(*node, name, on);
+            }
+        }
+    }
+
+    /// Find the buttons of the controls among the panels.
+    fn find_controls(&mut self, ctx: &Context) {
+        let n = &self.names;
+        let mut found = Vec::new();
+        let mut stack: Vec<NodeId> = self.index_of.iter().filter(|(_, i)| self.items[**i] == Item::Panel).map(|(node, _)| *node).collect();
+        while let Some(c) = stack.pop() {
+            if n.is(ctx, c, n.t_button) {
+                let control = match &*word(ctx, c, n.do_) {
+                    "zoom-in" => Some(Control::ZoomIn),
+                    "zoom-out" => Some(Control::ZoomOut),
+                    "lock" => Some(Control::Lock),
+                    _ => None,
+                };
+                if let Some(control) = control {
+                    // (keep what the button was given: it is still so)
+                    let state = self.controls.iter().find(|x| x.0 == c && x.1 == control).and_then(|x| x.2);
+                    found.push((c, control, state));
+                }
+                continue;
+            }
+            if let Some(node) = ctx.node(c) {
+                stack.extend(node.children.iter().copied());
+            }
+        }
+        self.controls = found;
+    }
+
+    /// Zoom by `factor` about the point (x, y) of the graph's box: the
+    /// wheel and a pinch. It stops a glide.
+    pub(crate) fn zoom_at(&mut self, cx: &mut WidgetCx, x: f32, y: f32, factor: f32) {
+        self.glide = None;
+        if factor.is_finite() && factor > 0.0 {
+            self.change_view(cx, self.view.zoom_about(x, y, factor, self.min_zoom, self.max_zoom));
+        }
+    }
+
+    /// A pinch of a touchpad or a touch screen (the graph's `on-pinch`):
+    /// `scale` is the scale since the start.
+    pub(crate) fn pinch(&mut self, cx: &mut WidgetCx, x: f32, y: f32, event: &str, scale: f32) {
+        match event {
+            "pinch-start" => {
+                self.glide = None;
+                self.pinch = 1.0;
+            }
+            "pinch" if scale.is_finite() && scale > 0.0 => {
+                let factor = scale / self.pinch.max(1e-4);
+                self.pinch = scale;
+                self.zoom_at(cx, x, y, factor);
+            }
+            _ => {}
+        }
     }
 
     /// The part of the graph in view, in graph units.
@@ -492,6 +699,7 @@ impl NodeGraph {
         }
         self.view = view;
         self.show_view(cx);
+        self.sync_controls(cx);
         cx.set("zoom", view.zoom as f64);
         cx.set("pan-x", view.pan.0 as f64);
         cx.set("pan-y", view.pan.1 as f64);
@@ -499,7 +707,7 @@ impl NodeGraph {
     }
 
     fn show_view(&mut self, cx: &mut WidgetCx) {
-        self.lod = self.view.zoom < self.detail_zoom;
+        self.update_lod();
         let visible = self.visible();
         for n in &mut self.nodes {
             let shown = !self.lod && intersects(n.rect, visible);
@@ -912,7 +1120,7 @@ impl NodeGraph {
     fn target(&self, cx: &WidgetCx) -> Target {
         let (ctx, n, me) = (cx.context(), &self.names, cx.node());
         let Some(mut cur) = cx.pointer_target() else { return Target::Background };
-        let (mut port, mut resizer, mut button, mut interactive) = (None, false, None, false);
+        let (mut port, mut resizer, mut button, mut interactive) = (None, false, false, false);
         loop {
             if cur == me {
                 return Target::Background;
@@ -920,8 +1128,8 @@ impl NodeGraph {
             let Some(node) = ctx.node(cur) else { return Target::Background };
             if node.parent == Some(me) {
                 let item = self.index_of.get(&cur).and_then(|i| self.items.get(*i)).copied().unwrap_or(Item::Other);
-                if let Some(b) = button {
-                    return Target::Button(b);
+                if button {
+                    return Target::Button;
                 }
                 return match item {
                     Item::Node(k) if resizer => Target::Resizer(k),
@@ -935,7 +1143,7 @@ impl NodeGraph {
                 };
             }
             if n.is(ctx, cur, n.t_button) {
-                button = Some(cur);
+                button = true;
             } else if n.is(ctx, cur, n.t_port) {
                 port = Some(cur);
             } else if n.is(ctx, cur, n.t_resizer) {
@@ -1209,10 +1417,28 @@ impl NodeGraph {
     pub(crate) fn run(&mut self, cx: &mut WidgetCx, command: &str) -> bool {
         let middle = (cx.size().width / 2.0, cx.size().height / 2.0);
         match command {
-            "zoom-in" => self.change_view(cx, self.view.zoom_about(middle.0, middle.1, 1.25, self.min_zoom, self.max_zoom)),
-            "zoom-out" => self.change_view(cx, self.view.zoom_about(middle.0, middle.1, 0.8, self.min_zoom, self.max_zoom)),
-            "zoom-reset" => self.change_view(cx, self.view.zoom_about(middle.0, middle.1, 1.0 / self.view.zoom, self.min_zoom, self.max_zoom)),
-            "fit" => self.set_view_info(cx, &ViewInfo { mode: ViewMode::Fit, padding: 40.0, ..ViewInfo::default() }),
+            // (about the middle, from where a glide that runs goes)
+            "zoom-in" | "zoom-out" | "zoom-reset" => {
+                let goal = self.goal();
+                let factor = match command {
+                    "zoom-in" => ZOOM_STEP,
+                    "zoom-out" => 1.0 / ZOOM_STEP,
+                    _ => 1.0 / goal.zoom,
+                };
+                let to = goal.zoom_about(middle.0, middle.1, factor, self.min_zoom, self.max_zoom);
+                self.glide_to(cx, to, ZOOM_TIME);
+            }
+            "fit" => {
+                let to = self.view_for(cx, &ViewInfo { mode: ViewMode::Fit, padding: FIT_PADDING, ..ViewInfo::default() });
+                self.glide_to(cx, to, FIT_TIME);
+            }
+            "lock" => {
+                // (React Flow's lock: no moves, no wires, no edits)
+                self.readonly = !self.readonly;
+                cx.set("readonly", self.readonly);
+                self.sync_controls(cx);
+                cx.request_repaint();
+            }
             "delete" => self.delete_selection(cx),
             "select-all" => {
                 let all: Vec<usize> = (0..self.nodes.len()).collect();
@@ -1263,15 +1489,26 @@ impl NodeGraph {
         }
         let p = self.view.to_plane(x, y);
         match (button, target) {
-            (PointerButton::Primary, Target::Button(b)) => {
-                self.drag = Drag::Button(b);
-                return Handled::Yes;
-            }
+            // a button is a button: its on-click runs the command (edits.rs)
+            (_, Target::Button) => return Handled::No,
             (PointerButton::Middle, _) => self.drag = Drag::Pan { last: (x, y), moved: false, clear: false },
             (PointerButton::Primary, Target::Background) => match self.edge_at(p.0, p.1) {
                 Some(k) => self.click_select(cx, None, Some(k), mods),
                 None if mods.shift => self.drag = Drag::Select { from: p, to: p, add: true },
-                None => self.drag = Drag::Pan { last: (x, y), moved: false, clear: true },
+                None => {
+                    self.glide = None;
+                    // a double click zooms in about the pointer
+                    let now = cx.time();
+                    let double = self.last_press.is_some_and(|(t, px, py)| now - t <= DOUBLE_CLICK_TIME && (x - px).abs().max((y - py).abs()) <= DOUBLE_CLICK_REACH);
+                    if double && self.zoom_on_double_click {
+                        self.last_press = None;
+                        let to = self.view.zoom_about(x, y, 2.0, self.min_zoom, self.max_zoom);
+                        self.glide_to(cx, to, ZOOM_TIME);
+                    } else {
+                        self.last_press = Some((now, x, y));
+                        self.drag = Drag::Pan { last: (x, y), moved: false, clear: true };
+                    }
+                }
             },
             (PointerButton::Primary, Target::Port(k, port)) if !self.readonly => {
                 // a wire into an input: take that wire and move its end
@@ -1317,6 +1554,7 @@ impl NodeGraph {
         match std::mem::replace(&mut self.drag, Drag::None) {
             Drag::None => return Handled::No,
             Drag::Pan { last, moved, clear } => {
+                self.glide = None;
                 let (dx, dy) = (x - last.0, y - last.1);
                 let moved = moved || dx.abs() + dy.abs() > 0.0;
                 self.drag = Drag::Pan { last: (x, y), moved, clear };
@@ -1354,7 +1592,6 @@ impl NodeGraph {
                 }
                 self.drag = Drag::Resize { node, start, orig };
             }
-            Drag::Button(b) => self.drag = Drag::Button(b),
         }
         Handled::Yes
     }
@@ -1412,19 +1649,6 @@ impl NodeGraph {
                 let (w, h) = (self.snapped(orig.0 + p.0 - start.0).max(40.0), self.snapped(orig.1 + p.1 - start.1).max(24.0));
                 if (w, h) != orig {
                     cx.emit("graph.resize", format!("{} {} {} {} {}", n.id, orig.0, orig.1, w, h));
-                }
-            }
-            Drag::Button(b) => {
-                // a click: released over the same button
-                let mut cur = cx.pointer_target();
-                let ctx = cx.context();
-                while let Some(c) = cur {
-                    if c == b {
-                        let command = word(ctx, b, self.names.do_);
-                        self.run(cx, &command);
-                        break;
-                    }
-                    cur = ctx.node(c).and_then(|n| n.parent);
                 }
             }
         }
@@ -1504,6 +1728,7 @@ impl Drop for NodeGraph {
     fn drop(&mut self) {
         // (the node is gone: the hook looks at it no more)
         self.shared.graphs.lock().unwrap().retain(|g| *g != self.me);
+        self.shared.sizes.lock().unwrap().remove(&self.me);
         let mut live = self.shared.live.lock().unwrap();
         for n in &self.nodes {
             live.remove(&n.node);
@@ -1529,7 +1754,8 @@ impl NativeWidget for NodeGraph {
         self.size = size;
         let ctx = cx.context();
         let structure = ctx.structure_version();
-        if structure != self.structure || children.len() != self.items.len() {
+        let structure_changed = structure != self.structure || children.len() != self.items.len();
+        if structure_changed {
             self.rebuild(ctx, children);
             self.structure = structure;
         } else {
@@ -1539,7 +1765,7 @@ impl NativeWidget for NodeGraph {
                 }
             }
         }
-        self.lod = self.view.zoom < self.detail_zoom;
+        self.update_lod();
         let visible = self.visible();
         for i in 0..children.len() {
             match self.items[i] {
@@ -1567,6 +1793,11 @@ impl NativeWidget for NodeGraph {
             }
         }
         children.set_space(ChildSpace { order: Some(self.paint_order()), ..ChildSpace::default() });
+        if structure_changed {
+            self.find_controls(ctx);
+        }
+        self.sync_controls(cx);
+        self.shared.sizes.lock().unwrap().insert(self.me, size);
         self.needs_settle = true;
         self.shared.mark();
     }
@@ -1648,13 +1879,24 @@ impl NativeWidget for NodeGraph {
             Event::PointerDown { x, y, button, mods } => self.press(cx, x, y, button, mods),
             Event::PointerMove { x, y, .. } => self.moved(cx, x, y),
             Event::PointerUp { x, y, .. } => self.release(cx, x, y),
-            Event::Wheel { x, y, dy, .. } => {
+            Event::Wheel { x, y, dx, dy, mods } => {
                 // over a panel or a widget in a node that scrolls: not ours
-                if self.target(cx) == Target::Inside {
+                if matches!(self.target(cx), Target::Inside | Target::Button) {
                     return Handled::No;
                 }
-                self.change_view(cx, self.view.zoom_about(x, y, (-dy * 0.0025).exp(), self.min_zoom, self.max_zoom));
+                if self.pan_on_scroll && !mods.ctrl {
+                    self.glide = None;
+                    self.change_view(cx, Viewport { pan: (self.view.pan.0 - dx, self.view.pan.1 - dy), zoom: self.view.zoom });
+                    return Handled::Yes;
+                }
+                // the zoom changes by the same factor for each pixel of wheel
+                let pinch = mods.ctrl && dy.abs() < PINCH_STEP;
+                let d = (dy * if pinch { PINCH_WHEEL } else { 1.0 }).clamp(-WHEEL_MAX, WHEEL_MAX);
+                self.zoom_at(cx, x, y, (-d * WHEEL_ZOOM).exp());
                 Handled::Yes
+            }
+            Event::Frame { time } => {
+                if self.glide_frame(cx, time) { Handled::Yes } else { Handled::No }
             }
             Event::Key { ref key, pressed: true, mods } => {
                 // (copy, cut, paste, undo...: the engine maps these keys for
@@ -1742,6 +1984,8 @@ impl NativeWidget for NodeGraph {
         } else {
             cx.request_repaint();
         }
+        // (the limits of the zoom or `readonly` may have changed)
+        self.sync_controls(cx);
     }
 
     /// The wires in view, for screen readers. The nodes are real nodes:
@@ -1787,8 +2031,11 @@ pub(crate) fn register(ui: &mut Ui, shared: &Arc<Shared>) -> Result<TypeId, Erro
         prop("snap", Kind::Float, 0.0),
         prop("controlled", Kind::Bool, false),
         prop("readonly", Kind::Bool, false),
+        prop("pan-on-scroll", Kind::Bool, false),
+        prop("zoom-on-double-click", Kind::Bool, true),
     ];
-    let defaults = [("focusable", Value::Bool(true)), ("role", Value::from("group")), ("label", Value::from("Node graph"))];
+    // (a pinch comes as the action of `on-pinch`: edits.rs gives it to the graph)
+    let defaults = [("focusable", Value::Bool(true)), ("role", Value::from("group")), ("label", Value::from("Node graph")), ("on-pinch", Value::from(crate::edits::PINCH))];
     let shared = shared.clone();
     ui.register_native("node-graph", "box", props, &defaults, move |cx| Box::new(NodeGraph::new(cx, shared.clone())))
 }
