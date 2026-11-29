@@ -111,6 +111,16 @@ The commands and their keys are one table in `rf_widgets::code::keys`. `CodeComm
 
 ```rust
 // from: crates/renderfi/examples/guide_code.rs#code-commands
+/// A menu of your own: every command of the editor with its key in the
+/// UI's key table (Ctrl+F, or Cmd+F on macOS).
+pub fn command_menu(ui: &Ui) -> Vec<String> {
+    code::commands(ui).into_iter().map(|(_, name, key)| format!("{name}  {key}")).collect()
+}
+
+/// A choice of the menu runs the command, as its key does.
+pub fn comment_lines(ui: &mut Ui, src: NodeId) {
+    code::run(ui, src, CodeCommand::ToggleComment);
+}
 ```
 
 Typing has the usual aids:
@@ -193,7 +203,7 @@ Each part has a `::part()` name, so a skin styles it like any widget:
 
 ```css
 code-editor::part(find-bar) { background-color: #1e1e1e; border-color: #454545 }
-code-editor::part(find-toggle):checked { border-color: #007fd4 }
+code-find-toggle:checked { border-color: #007fd4 }
 ```
 
 The default look uses the popup colors of the editor: `--code-popup`, `--code-popup-fg` and `--code-popup-border`. It also uses the theme variables of the widgets: `--field`, `--accent` and `--line`.
@@ -202,6 +212,13 @@ An app with a find bar of its own sets `find-bar="none"`. The keys then only sen
 
 ```rust
 // from: crates/renderfi/examples/guide_code.rs#code-find
+/// Find with a regex, then replace every match as one undo step.
+pub fn rename_parameter(ui: &mut Ui, src: NodeId) -> usize {
+    let options = FindOptions { regex: true, case_sensitive: true, whole_word: true };
+    let found = code::find(ui, src, r"w|width", options).expect("a valid regex");
+    assert_eq!(found, 2);
+    code::replace_all(ui, src, "width")
+}
 ```
 
 `code::find` searches as plain text or as a regex. `find_next`, `find_position`, `replace_next` and `replace_all` do the rest. `Widgets::open_find_bar` and `Widgets::close_find_bar` open and close the bar from code, and `Widgets::find_bar` gives its nodes. The regex engine is `rf_syntax::regex`: no backtracking (a lazy DFA finds the lines with a match, a Pike VM the match), with classes, groups, alternation, anchors, `\b` and repeats. Matches stay on one line.
