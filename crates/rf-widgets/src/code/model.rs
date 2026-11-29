@@ -172,6 +172,9 @@ pub enum EditKind {
     Typing,
     /// Backspace and Delete runs merge too.
     Delete,
+    /// A value that a drag or the color picker changes again and again:
+    /// the changes of one drag merge.
+    Live,
     /// Anything else is a step of its own.
     Other,
 }
