@@ -925,6 +925,11 @@ impl Platform {
     pub fn set_preferred_dark(&self, dark: Option<bool>) {
         self.imp().set_preferred_dark(dark);
     }
+    /// The headless platform: the calls of [`Platform::set_preferred_dark`]
+    /// so far, oldest first (for tests). Other backends give none.
+    pub fn preferred_dark_calls(&self) -> Vec<Option<bool>> {
+        self.imp().preferred_dark_calls()
+    }
     /// Gives `handler` what the OS asks of the app as a whole
     /// ([`AppEvent`]). It is called on the UI thread, from inside
     /// `wait_events`; requests that came before (at launch) are given at

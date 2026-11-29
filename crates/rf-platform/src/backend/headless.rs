@@ -136,6 +136,8 @@ struct State {
     monitors: Option<Vec<Monitor>>,
     /// The last `Online` or `Offline` that was injected.
     offline: bool,
+    /// The calls of `set_preferred_dark` (`Platform::preferred_dark_calls`).
+    preferred_dark: Vec<Option<bool>>,
 }
 
 /// The screen of the headless backend while no test set others.
@@ -459,6 +461,14 @@ impl BackendImpl for HeadlessBackend {
             w.redraw_queued = true;
             events.push_back(Event::RedrawRequested { window });
         }
+    }
+
+    fn set_preferred_dark(&mut self, dark: Option<bool>) {
+        self.state.borrow_mut().preferred_dark.push(dark);
+    }
+
+    fn preferred_dark_calls(&self) -> Vec<Option<bool>> {
+        self.state.borrow().preferred_dark.clone()
     }
 
     fn monitors(&self) -> Vec<Monitor> {

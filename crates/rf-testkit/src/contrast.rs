@@ -218,6 +218,15 @@ fn text_runs(dl: &DisplayList, faded: f32) -> (Vec<Run>, Vec<Area>) {
     for cmd in &dl.cmds {
         let t = *transforms.last().unwrap_or(&IDENTITY);
         let clip = *clips.last().unwrap_or(&clips[0]);
+        // (the color behind the middle of a glass box)
+        let glass = match cmd {
+            Cmd::Backdrop { rect, .. } => {
+                let r = map_rect(&t, rect);
+                let (cx, cy) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+                0xFF00_0000 | areas.iter().filter(|a| a.holds(cx, cy)).fold(0x000000, |bg, a| over(bg, a.color))
+            }
+            _ => 0,
+        };
         let mut add = |rect: Rect, hole: Option<Rect>, color: u32| {
             let r = map_rect(&t, &rect).intersect(&clip);
             if !r.is_empty() && color >> 24 != 0 {
@@ -239,6 +248,10 @@ fn text_runs(dl: &DisplayList, faded: f32) -> (Vec<Run>, Vec<Area>) {
                     ShadowCut::Inside { .. } => {}
                 }
             }
+            // glass (`backdrop-filter`): what is behind is blurred into its
+            // own mean color, so it counts as a box of the color behind its
+            // middle; the text under it is not seen on purpose
+            Cmd::Backdrop { rect, .. } => add(*rect, None, glass),
             Cmd::Border { rect, width, color, .. } if *width > 0.0 => {
                 let hole = Rect::new(rect.x + width, rect.y + width, rect.width - 2.0 * width, rect.height - 2.0 * width);
                 add(*rect, (!hole.is_empty()).then_some(hole), *color);
@@ -360,5 +373,27 @@ mod tests {
         assert_eq!(bad(r##"<text style="color: #f5f5f5">Label</text>"##), 0);
         // above the box, on its shadow
         assert_eq!(bad(r##"<text style="position: absolute; left: 10; top: -24; color: #f5f5f5">Label</text>"##), 1);
+    }
+
+    /// Glass (`backdrop-filter`) blurs the text behind it on purpose: that
+    /// text is not checked. A text on the glass is read against the tint
+    /// over the color behind.
+    #[test]
+    fn a_glass_box_hides_the_text_behind_it() {
+        let bad = |on: &str| {
+            let mut ui = Ui::with_threads(1);
+            let markup = format!(
+                r##"<box style="width: 400; height: 200; background-color: #202020">
+                     <text style="color: #f5f5f5">Label under the glass</text>
+                     <box style="position: absolute; left: 0; top: 0; width: 300; height: 60; backdrop-filter: blur(20px); background-color: #2a2a2ab8">{on}</box>
+                   </box>"##
+            );
+            let root = ui.load_markup(&markup).unwrap();
+            ui.set_root(root).unwrap();
+            ui.update(400.0, 200.0);
+            low_contrast(&mut ui, Contrast::default()).len()
+        };
+        assert_eq!(bad(r##"<text style="color: #f5f5f5">On the glass</text>"##), 0);
+        assert_eq!(bad(r##"<text style="color: #303030">Dark on the glass</text>"##), 1);
     }
 }

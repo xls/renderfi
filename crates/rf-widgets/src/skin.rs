@@ -6,10 +6,11 @@
 //! their metrics. Skins are plain CSS files; the ones in `skins/` are built
 //! in:
 //!
-//! - [`HARBOR`]: inspired by macOS (an "aqua-like" look): rounded push
-//!   buttons, a blue focus ring, popup buttons with a double arrow.
+//! - [`HARBOR`]: looks like macOS (the metrics of AppKit's regular
+//!   controls, the accent color, glass menus); the platform skin there.
 //! - [`MONO`]: flat, square, outlines only, monospace.
-//! - [`SLATE`]: inspired by Windows 11.
+//! - [`SLATE`]: looks like Windows 11 (the Fluent controls, acrylic
+//!   menus); the platform skin there.
 //!
 //! ```no_run
 //! use renderfi::Ui;
@@ -39,13 +40,13 @@ use renderfi::{Diagnostic, Ui, VarsStamp};
 use std::sync::Arc;
 
 #[cfg(feature = "skins")]
-/// The macOS-inspired skin ("aqua-like").
+/// The skin that looks like macOS.
 pub const HARBOR: &str = include_str!("../skins/harbor.css");
 #[cfg(feature = "skins")]
 /// The flat monospace skin: square corners, outlines only.
 pub const MONO: &str = include_str!("../skins/mono.css");
 #[cfg(feature = "skins")]
-/// The Windows-11-inspired skin.
+/// The skin that looks like Windows 11.
 pub const SLATE: &str = include_str!("../skins/slate.css");
 
 /// The name of the default look's stylesheet ([`crate::STYLE`]).
@@ -64,11 +65,11 @@ pub enum Skin {
     /// The default look alone.
     #[default]
     Default,
-    /// Inspired by macOS.
+    /// Looks like macOS.
     Harbor,
     /// Flat, square, monospace.
     Mono,
-    /// Inspired by Windows 11.
+    /// Looks like Windows 11.
     Slate,
 }
 

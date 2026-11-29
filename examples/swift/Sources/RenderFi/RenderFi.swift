@@ -3323,7 +3323,7 @@ public final class Context {
         return res__
     }
 
-    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)
+    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)
     @discardableResult public func setPreferredColorScheme(_ scheme: PreferredColorScheme) throws -> Int32 {
         let res__ = try check(rfSetPreferredColorScheme(handle, scheme.c), "rfSetPreferredColorScheme")
         return res__

@@ -296,6 +296,9 @@ pub struct AppWindow<U: WindowUi = Ui> {
     locales_serial: u64,
     /// The window's life: shown, the app frozen, online (lifecycle.rs).
     life: lifecycle::Life,
+    /// The UI's own color scheme as last given to the platform
+    /// (`Ui::chosen_color_scheme`, `Platform::set_preferred_dark`).
+    scheme_given: Option<renderfi::ColorScheme>,
 }
 
 /// How a window draws. [`AppOptions::from_env`] reads the environment, so
@@ -381,7 +384,7 @@ impl<U: WindowUi> AppWindow<U> {
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
         let life = lifecycle::Life::new(platform.online());
         ui.ui_mut().set_page_state(life.page());
-        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial, life }
+        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial, life, scheme_given: None }
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -480,6 +483,15 @@ impl<U: WindowUi> AppWindow<U> {
         // (the UI draws again when that changed what it shows)
         if pf::locales_serial() != self.locales_serial {
             self.locales_serial = apply_locales(self.ui.ui_mut());
+        }
+        // the app chose a color scheme (Ui::set_preferred_color_scheme,
+        // rfSetPreferredColorScheme): the system's dialogs and menus follow
+        let scheme = self.ui.ui().chosen_color_scheme();
+        if scheme != self.scheme_given {
+            self.scheme_given = scheme;
+            if let Some(platform) = self.window.platform() {
+                platform.set_preferred_dark(scheme.map(|s| s == renderfi::ColorScheme::Dark));
+            }
         }
         // the frame rate overlay says "idle" once frames stopped (one frame)
         self.force |= fps::idle_due(self.id());
@@ -1707,8 +1719,10 @@ pub fn apply_locales(ui: &mut Ui) -> u64 {
 /// runs.
 /// Give the UI the system's look: reduced motion, the scroll bar setting,
 /// dark mode (`@media (prefers-color-scheme: dark)`) and high contrast
-/// (`@media (prefers-contrast: more)`). `AppWindow` does it when it
-/// opens; call it again when `Platform::appearance` changes.
+/// (`@media (prefers-contrast: more)`), and the accent color for the
+/// platform skins (`Ui::set_system_accent`). `AppWindow`
+/// does it when it opens; call it again when `Platform::appearance`
+/// changes.
 pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
     ui.set_reduced_motion(look.reduced_motion);
     ui.set_jump_to_click(look.scroll_jump);
@@ -1718,6 +1732,8 @@ pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
     }
     ui.set_system_color_scheme(if look.dark { renderfi::ColorScheme::Dark } else { renderfi::ColorScheme::Light });
     ui.set_contrast(if look.high_contrast { renderfi::Contrast::More } else { renderfi::Contrast::NoPreference });
+    // the platform skins take their accent color from the system
+    ui.set_system_accent(look.accent);
 }
 
 pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
@@ -1971,6 +1987,29 @@ mod tests {
         let a = feed(&mut ui, &mut window, drop);
         assert_eq!((a[0].event, a[0].payload.as_str()), ("drop", Some("/tmp/a b.txt")));
         assert!(outside(&window, -1.0, 5.0) && outside(&window, 5.0, 100.0) && !outside(&window, 199.0, 99.0));
+    }
+
+    #[test]
+    fn the_chosen_color_scheme_goes_to_the_platform() {
+        use renderfi::ColorScheme;
+        let mut platform = pf::Platform::headless();
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(r#"<box style="width: 100; height: 100"/>"#).unwrap();
+        ui.set_root(root).unwrap();
+        let desc = pf::WindowDesc { width: 100, height: 100, ..Default::default() };
+        let mut w = AppWindow::open(&mut platform, &desc, ui, None).unwrap();
+        platform.wait_events(Some(std::time::Duration::ZERO));
+        w.draw();
+        assert_eq!(platform.preferred_dark_calls(), vec![], "the system's scheme: nothing to tell");
+        w.ui.set_preferred_color_scheme(Some(ColorScheme::Dark));
+        w.draw();
+        w.draw();
+        assert_eq!(platform.preferred_dark_calls(), vec![Some(true)], "once, when it changes");
+        w.ui.set_preferred_color_scheme(Some(ColorScheme::Light));
+        w.draw();
+        w.ui.set_preferred_color_scheme(None);
+        w.draw();
+        assert_eq!(platform.preferred_dark_calls(), vec![Some(true), Some(false), None]);
     }
 
     #[test]

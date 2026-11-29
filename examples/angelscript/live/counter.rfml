@@ -1,6 +1,7 @@
 <!-- A component with a script section, for the live-script demo:
        out/angelscript/rf_as_host --window --live examples/angelscript/live/counter.rfml
-     The host shows the script in a code editor next to two counters. What
+     The host shows the script in a code editor next to two counters: the first counts
+     by 1, the second starts at 5 and counts by 2 (its step prop). What
      you type is applied when you stop typing. An error in the text shows
      in the editor and the old code keeps running. -->
 <component name="live-counter" props="count:int=0 step:int=1" style="flex-direction: column; gap: 8; padding: 12">
@@ -70,6 +71,7 @@ void reset(Node self) {
     <text class="count">{count}</text>
     <button class="add" on-click="inc"><text>Add</text></button>
     <button class="reset" on-click="reset"><text>Reset</text></button>
+    <text class="step" style="opacity: 0.6">step {step}</text>
   </box>
   <live-gauge value="{count}"/>
 </component>
