@@ -5038,6 +5038,28 @@ impl FrameState {
         };
         // the scroll bar of a scroll container: from the skin's variables
         let bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollbarStyle::read(|n| vars.get(n).map(String::as_str), "", ScrollbarStyle::DEFAULT) } else { ScrollbarStyle::DEFAULT };
+        // `scrollbar-gutter`: the room of the bar is padding, so content never lies under it
+        if cs.scroll.gutter != style::Gutter::Auto && cs.layout.overflow == L::Overflow::Scroll {
+            let t = bar.strip();
+            if t > 0.0 {
+                let more = |d: L::Dimension| match d {
+                    L::Dimension::Px(p) => L::Dimension::Px(p + t),
+                    L::Dimension::Percent(p) => L::Dimension::Calc(p, t),
+                    L::Dimension::Calc(p, x) => L::Dimension::Calc(p, x + t),
+                    other => other,
+                };
+                let both = cs.scroll.gutter == style::Gutter::Both;
+                let c = Arc::make_mut(&mut cs);
+                let rtl = c.text.rtl;
+                let p = &mut c.layout.padding;
+                if rtl || both {
+                    p.left = more(p.left);
+                }
+                if !rtl || both {
+                    p.right = more(p.right);
+                }
+            }
+        }
         let key = (ctx.node(id).map_or(TypeId(0), |n| n.ty), sheet.as_ref().map_or(0, |s| Arc::as_ptr(s) as usize));
         // a native widget can use every text property for its size
         let whole_text = pass.inputs.native.is_some_and(|n| n.borrow().has(id));

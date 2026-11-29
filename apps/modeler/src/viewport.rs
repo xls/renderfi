@@ -225,7 +225,7 @@ impl Viewport {
         let mut later = Vec::new();
         for (id, world) in doc.scene().world_matrices() {
             let s = doc.scene();
-            if s.get(id).is_none_or(|o| !o.visible) {
+            if !s.is_visible(id) {
                 continue;
             }
             let mark = match () {
@@ -1191,7 +1191,7 @@ impl Viewport {
         match name {
             "visible" => {
                 let on = matches!(value, Value::Bool(true));
-                doc.edit("undo.visibility", |d| d.state.scene.get_mut(id).map(|o| o.visible = on));
+                doc.set_object_flag(id, crate::doc::Flag::Hidden, !on);
             }
             "name" => {
                 let text = value.as_str().unwrap_or_default().to_string();

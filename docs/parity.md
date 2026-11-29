@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 52 | 16 | 28 | 3 |
+| 1. CSS | 53 | 16 | 28 | 3 |
 | 2. DOM and platform APIs | 19 | 18 | 6 | 1 |
 | 3. Library patterns | 23 | 4 | 4 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -73,7 +73,8 @@ The largest missing parts for a port of a React app:
 | `container-type: inline-size`, `container-name` | container queries: [@container](guide/css.md#container) | done | `crates/renderfi/tests/css_parity.rs`, `crates/renderfi/src/web_tests.rs` | `modern/container` |
 | `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `clip`, `scroll`, `auto`. A box has one mode: the stronger of the two axes: [Scrolling](guide/scrolling.md#the-css) | partial | `crates/rf-layout/src/tests/overflow.rs`, `crates/renderfi/src/scroll_tests.rs`, `crates/renderfi/src/web_tests.rs` | |
 | `scroll-behavior: smooth`, `overscroll-behavior: contain`, `scroll-snap-type: x mandatory`, `scroll-snap-align: center`, `scroll-padding: 8px` | the same: [Scrolling](guide/scrolling.md#the-css) | done | `crates/renderfi/src/scroll_tests.rs` | `scrolling/snap`, `scrolling/scroll-to`, `scrolling/overscroll` |
-| `scroll-margin: 8px`, `scrollbar-gutter: stable`, `scrollbar-width: thin`, `scrollbar-color: red blue` | scroll bars are styled as parts: [Scroll bars](guide/scrolling.md#scroll-bars) | missing | | |
+| `scrollbar-gutter: stable`, `scrollbar-gutter: stable both-edges` | the same: the container keeps room for its bar as padding, so the bar never covers content. The built-in tree-view has it: [Scroll bars](guide/scrolling.md#scroll-bars) | done | `crates/renderfi/src/scroll_tests.rs` (`a_stable_gutter_keeps_room_for_the_bar_also_when_it_is_not_shown`), `crates/rf-widgets/tests/tree_view.rs` (`toggles_are_not_under_the_scroll_bar`) | |
+| `scroll-margin: 8px`, `scrollbar-width: thin`, `scrollbar-color: red blue` | scroll bars are styled as parts: [Scroll bars](guide/scrolling.md#scroll-bars) | missing | | |
 | `visibility: hidden` | the same, also `collapse`: [Paint](guide/css.md#paint) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/src/web_tests.rs` | |
 | `contain: paint`, `contain: strict`, `contain: layout`, `contain: size`, `contain: content`, `content-visibility: auto`, `contain-intrinsic-size: auto 24px` | the same: [Containment](guide/css.md#containment). The layout also stops by itself at the first box that keeps its size | done | `crates/renderfi/src/skip_tests.rs`, `crates/rf-layout/src/tests/incremental.rs` | |
 | `writing-mode: vertical-rl` | `direction` and the logical properties | missing | | |

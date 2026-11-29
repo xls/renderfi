@@ -762,7 +762,9 @@ pub fn binding(spec: &Spec) -> String {
         o.push_str(&match stem {
             "App" => APP_CLASS.replace("$FEED", if pending { "        pending.feed(e)\n" } else { "" }),
             "Window" => WINDOW_CLASS.to_string(),
-            _ => String::new(),
+            // the other owned handles (a store, a query...): this class takes
+            // over a handle that a create function gave
+            _ => "    /// Takes over `handle`: this object frees it when it goes.\n    public init(_ handle: OpaquePointer) {\n        self.handle = handle\n    }\n\n".to_string(),
         });
         let _ = writeln!(o, "    deinit {{\n        {destroy}(handle)\n    }}\n");
         o.push_str("    func check(_ r: RfResult, _ what: String) throws -> Int32 {\n        try RenderFi.check(nil, r, what)\n    }\n\n");
