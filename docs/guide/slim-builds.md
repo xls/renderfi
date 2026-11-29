@@ -64,6 +64,12 @@ does not need, are the features `observers` and `virtual-lists` (about
 0.08 MB together with their unwinding tables), and view transitions are
 part of `animations`.
 
+They grew by about 0.1 MB more on 2026-11-30 with the CSS of the first
+parity wave: the color spaces (`lab()`, `lch()`, `oklch()`, `color()`,
+relative colors, `color-mix()`), the math functions of CSS Values 4, the
+new units, the cascade keywords and counters. These are standard CSS that
+any page may use, so they stay in the core; the limits went up with them.
+
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.
 
