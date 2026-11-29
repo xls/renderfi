@@ -33,6 +33,12 @@ mod net;
 #[cfg(not(feature = "net"))]
 #[path = "no_net.rs"]
 mod net;
+mod cancel;
+#[cfg(feature = "router")]
+mod router;
+#[cfg(not(feature = "router"))]
+#[path = "no_router.rs"]
+mod router;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(not(feature = "lsp"))]
@@ -652,6 +658,17 @@ fn submit_ops(c: &CContext, ops: impl IntoIterator<Item = Op>) -> Result<RfResul
 /// (rfEnableWidgets), else straight to the UI. Returns the app's actions.
 fn ui_input(c: &CContext, ui: &mut Ui, input: Input) -> Vec<Action> {
     c.forget_returned_actions();
+    let context = c as *const CContext as RfContext;
+    // back and forward (Alt+Left, the mouse's side buttons) are the router's
+    if let Some(navigated) = router::input(context, ui, &input) {
+        return navigated;
+    }
+    let mut actions = ui_input_actions(c, ui, input);
+    router::actions(context, ui, &mut actions); // links navigate
+    actions
+}
+
+fn ui_input_actions(c: &CContext, ui: &mut Ui, input: Input) -> Vec<Action> {
     match unsafe { &mut *c.widgets.get() } {
         Some(w) => {
             #[allow(unused_mut)]
@@ -693,6 +710,8 @@ fn after_update(c: &CContext, ui: &mut Ui) -> bool {
     owner::plugins(c).fire_timers(ui.now(), queue);
     // finished requests and socket messages (rf-net)
     net::update(c as *const CContext as RfContext, ui, queue);
+    // late outlets, scroll places, browser moves (rf-router)
+    router::update(c as *const CContext as RfContext, ui, queue);
     lifecycle::deliver(c, ui);
     changed
 }
@@ -737,6 +756,7 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             *ui.fonts_mut() = renderfi::FontCollection::new();
         }
         ui.context_mut().track_destroyed(true); // for the destroy callback (lifecycle.rs)
+        router::register(&mut ui); // <routes>, <route>, <outlet>, <nav-link> (rf-router)
         let remote = ui.remote();
         let signal_sender = ui.signal_sender();
         let c = Box::new(CContext {
@@ -809,6 +829,8 @@ unsafe fn destroy_context(p: *mut CContext) {
     lifecycle::deliver_all(c, unsafe { c.ui() }); // hosts drop what they keep for the nodes
     lsp::forget(p as RfContext);
     net::forget(p as RfContext);
+    router::forget(p as RfContext);
+    cancel::forget(p as RfContext);
     #[cfg(feature = "code-editor")]
     code::forget(p as RfContext);
     // an open transaction of this thread dies with the context: a later
@@ -1071,6 +1093,7 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
         "drop" => RF_ACTION_DROP,
         "timer" => RF_ACTION_TIMER,
         "net" => RF_ACTION_NET,
+        "navigate" => RF_ACTION_NAVIGATE,
         "pan-start" => RF_ACTION_PAN_START,
         "pan" => RF_ACTION_PAN,
         "pan-end" => RF_ACTION_PAN_END,
@@ -2621,6 +2644,7 @@ fn features() -> RfFeatureFlags {
         (cfg!(feature = "code-editor"), RF_FEATURE_CODE_EDITOR_BIT),
         (cfg!(feature = "lsp"), RF_FEATURE_LANGUAGE_SERVER_BIT),
         (cfg!(feature = "net"), RF_FEATURE_NET_BIT),
+        (cfg!(feature = "router"), RF_FEATURE_ROUTER_BIT),
         (cfg!(feature = "tools"), RF_FEATURE_TOOLS_BIT),
         // (these gate functions of the library, so its own features count)
         (cfg!(feature = "accessibility"), RF_FEATURE_ACCESSIBILITY_BIT),
@@ -2703,6 +2727,9 @@ pub use net::{
     rfFetch, rfFetchCancel, rfFetchGetBody, rfFetchGetData, rfFetchGetHeader, rfFetchGetState, rfFetchRelease, rfSocketClose, rfSocketGetData, rfSocketGetState, rfSocketNextEvent, rfSocketOpen, rfSocketPing,
     rfSocketRelease, rfSocketSend, rfStorageClear, rfStorageGetCount, rfStorageGetItem, rfStorageGetKey, rfStorageOpen, rfStorageRemoveItem, rfStorageSetItem,
 };
+pub use cancel::{rfCancel, rfCreateCancelGroup, rfDestroyCancelGroup, rfGetCancelReason};
+#[cfg(feature = "router")]
+pub use router::{rfGetRoute, rfNavigate};
 #[cfg(feature = "lsp")]
 pub use lsp::{rfCodeEditorGetLanguageServerStatus, rfCodeEditorStartLanguageServer, rfCodeEditorStopLanguageServer, rfLanguageServerConfigure, rfLanguageServerSetWakeCallback, rfRunLanguageServer};
 pub use native::*;

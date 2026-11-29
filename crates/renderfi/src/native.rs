@@ -3096,6 +3096,12 @@ impl Ui {
         Some(self.frame.rect_out(&self.ctx, &self.input.scroll, node, r))
     }
 
+    /// The native widget that took the press and gets every pointer event
+    /// until the buttons are up.
+    pub(crate) fn native_capture(&self) -> Option<NodeId> {
+        self.native.borrow().capture
+    }
+
     /// The cursor a native widget wants at the pointer (hook in `cursor`).
     pub(crate) fn native_cursor(&self) -> Option<Atom> {
         let store = self.native.borrow();

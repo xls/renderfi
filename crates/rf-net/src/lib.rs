@@ -85,6 +85,8 @@ pub use ws::{WebSocket, WsEvent, WsRequest, WsState};
 
 pub use rf_http::{Hop, is_private_address, is_private_host};
 pub use rf_util::Json;
+pub use rf_util::cancel::{CancelReason, CancelToken};
+pub use rf_util::promise::{Promise, spawn_blocking};
 
 use std::fmt;
 use std::sync::Arc;

@@ -1,0 +1,46 @@
+<box class="demo a-router">
+  <text class="hint">rf-router shows one route of a table at a time, as React Router does. The links navigate without a reload, the link of the page is active, Back and Forward bring back the scroll place of the list. The redirect and the page for every other path are routes too.</text>
+  <box class="row router-demo">
+    <button on-click="router:back"><text>Back</text></button>
+    <button on-click="router:forward"><text>Forward</text></button>
+    <nav-link to="/" end><text>Home</text></nav-link>
+    <nav-link to="/planets"><text>Planets</text></nav-link>
+    <nav-link to="/planets/mars?tab=moons"><text>Mars</text></nav-link>
+    <nav-link to="/p/venus"><text>/p/venus (a redirect)</text></nav-link>
+    <nav-link to="/nowhere"><text>Not there</text></nav-link>
+  </box>
+  <text class="said url" text={route.url}/>
+  <routes class="pages">
+    <route path="/">
+      <text class="title" role="heading">Home</text>
+      <text>Pick a page above.</text>
+    </route>
+    <route path="/planets">
+      <box class="row top">
+        <box class="list">
+          <nav-link to="/planets/mercury"><text>Mercury</text></nav-link>
+          <nav-link to="/planets/venus"><text>Venus</text></nav-link>
+          <nav-link to="/planets/earth"><text>Earth</text></nav-link>
+          <nav-link to="/planets/mars"><text>Mars</text></nav-link>
+          <nav-link to="/planets/jupiter"><text>Jupiter</text></nav-link>
+          <nav-link to="/planets/saturn"><text>Saturn</text></nav-link>
+          <nav-link to="/planets/uranus"><text>Uranus</text></nav-link>
+          <nav-link to="/planets/neptune"><text>Neptune</text></nav-link>
+        </box>
+        <outlet class="detail"/>
+      </box>
+      <route index>
+        <text>Pick a planet.</text>
+      </route>
+      <route path=":name">
+        <text class="title" role="heading" text={route.params.name}/>
+        <text text={route.query.tab}/>
+      </route>
+    </route>
+    <route path="/p/:name" redirect="/planets/:name"/>
+    <route path="*">
+      <text class="title" role="heading">Not found</text>
+      <text text={route.path}/>
+    </route>
+  </routes>
+</box>

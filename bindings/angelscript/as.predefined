@@ -105,6 +105,9 @@ enum StructureType {
     RF_STRUCTURE_TYPE_SIGNAL_WRITE = 77,
     RF_STRUCTURE_TYPE_WATCH_INFO = 78,
     RF_STRUCTURE_TYPE_SIGNAL_CHANGE = 79,
+    RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO = 80,
+    RF_STRUCTURE_TYPE_NAVIGATE_INFO = 81,
+    RF_STRUCTURE_TYPE_ROUTE_INFO = 82,
 }
 
 // Kind of an RfInputEvent.
@@ -209,6 +212,7 @@ enum ActionEvent {
     RF_ACTION_ROTATE = 34,
     RF_ACTION_ROTATE_END = 35,
     RF_ACTION_MOTION_END = 36,
+    RF_ACTION_NAVIGATE = 37,
 }
 
 // How rfSetMotion moves a value.
@@ -695,6 +699,14 @@ enum GpuApi {
     RF_GPU_API_WEBGPU = 4,
 }
 
+// Why a cancel group ended.
+enum CancelReason {
+    RF_CANCEL_REASON_NONE = 0,
+    RF_CANCEL_REASON_CANCELLED = 1,
+    RF_CANCEL_REASON_TIMEOUT = 2,
+    RF_CANCEL_REASON_GONE = 3,
+}
+
 // The method of an HTTP request.
 enum HttpMethod {
     RF_HTTP_METHOD_GET = 0,
@@ -765,6 +777,14 @@ enum SocketEventType {
     RF_SOCKET_EVENT_MESSAGE = 4,
     RF_SOCKET_EVENT_ERROR = 5,
     RF_SOCKET_EVENT_CLOSE = 6,
+}
+
+// What rfNavigate does.
+enum NavigateKind {
+    RF_NAVIGATE_START = 0,
+    RF_NAVIGATE_PUSH = 1,
+    RF_NAVIGATE_REPLACE = 2,
+    RF_NAVIGATE_GO = 3,
 }
 
 // Where a store is saved.
@@ -893,6 +913,7 @@ const FeatureFlags RF_FEATURE_STORE_BIT = 134217728;
 const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT = 33554432;
 const FeatureFlags RF_FEATURE_NET_BIT = 67108864;
 const FeatureFlags RF_FEATURE_NODE_GRAPH_BIT = 268435456;
+const FeatureFlags RF_FEATURE_ROUTER_BIT = 536870912;
 const AppFlags RF_APP_HEADLESS_BIT = 4;
 const ToolFlags RF_TOOL_PROFILER_BIT = 1;
 const ToolFlags RF_TOOL_INSPECTOR_BIT = 2;
@@ -1317,6 +1338,14 @@ class Context {
     void setTargetScene(const string &in name, const Scene3d &in scene, const array<Draw3d>@+ draws);
     // The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
     void markTargetDirty(const string &in name);
+    // Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel.
+    CancelGroup createCancelGroup(const CancelGroupInfo &in info);
+    // End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason.
+    void cancel(CancelGroup group);
+    // Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs.
+    CancelReason getCancelReason(CancelGroup group);
+    // Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.
+    void destroyCancelGroup(CancelGroup group);
     // Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context.
     Fetch fetch(const FetchInfo &in info, FetchFn@+ callback);
     // Where a request is now: type is DONE once it ended.
@@ -1361,6 +1390,10 @@ class Context {
     string storageGetKey(uint index);
     // How many keys the store has.
     uint storageGetCount();
+    // Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move.
+    bool navigate(const NavigateInfo &in info);
+    // Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START.
+    bool getRoute(RouteInfo &out info);
     // Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     void bindStoreQuery(StoreQuery@ query, const StoreViewInfo &in info);
     // Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields.
@@ -1618,6 +1651,16 @@ class Script {
     Script();
     Script(uint64 id) explicit;
     bool opEquals(const Script &in other) const;
+    // True for the null handle (0).
+    bool isNull() const;
+}
+
+// A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed. [own: caller, destroy: rfDestroyCancelGroup]
+class CancelGroup {
+    uint64 id;
+    CancelGroup();
+    CancelGroup(uint64 id) explicit;
+    bool opEquals(const CancelGroup &in other) const;
     // True for the null handle (0).
     bool isNull() const;
 }
@@ -2973,6 +3016,17 @@ class TargetPass {
     TargetPass();
 }
 
+// How a cancel group ends. Zero it and set sType; zero means none for the rest.
+class CancelGroupInfo {
+    // The group ends when this group ends, with its reason (a group inside a group). 0: none.
+    CancelGroup parent;
+    // The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none.
+    Node node;
+    // The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never.
+    uint timeoutMs;
+    CancelGroupInfo();
+}
+
 // One HTTP header.
 class HttpHeader {
     string name;
@@ -3028,6 +3082,8 @@ class FetchInfo {
     Node node;
     // Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none.
     string actionName;
+    // The request stops when this group ends (fetch's signal): RF_NET_ERROR_CANCELLED, or RF_NET_ERROR_TIMEOUT for a group that timed out. 0: none.
+    CancelGroup cancelGroup;
     FetchInfo();
     FetchInfo(const FetchInfo &in other);
     FetchInfo &opAssign(const FetchInfo &in other);
@@ -3094,6 +3150,38 @@ class SocketEvent {
     SocketEvent();
     SocketEvent(const SocketEvent &in other);
     SocketEvent &opAssign(const SocketEvent &in other);
+}
+
+// Where rfNavigate goes. Zero it and set sType and kind.
+class NavigateInfo {
+    NavigateKind kind;
+    // START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set).
+    string url;
+    // The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path.
+    string scheme;
+    // GO: how many entries to move.
+    int delta;
+    NavigateInfo();
+    NavigateInfo(const NavigateInfo &in other);
+    NavigateInfo &opAssign(const NavigateInfo &in other);
+}
+
+// Where the app is.
+class RouteInfo {
+    // The current URL: path, query and hash.
+    string url;
+    // The full pattern of the route ('/users/:id'); empty when no route matched.
+    string pattern;
+    // False when no route matched (and there is no '*' route).
+    bool found;
+    bool canGoBack;
+    bool canGoForward;
+    // The place of the current entry in the history.
+    uint historyIndex;
+    uint historyLength;
+    RouteInfo();
+    RouteInfo(const RouteInfo &in other);
+    RouteInfo &opAssign(const RouteInfo &in other);
 }
 
 // How rfCreateStore makes a store.

@@ -30,7 +30,9 @@ pub fn fn_marks(f: &Func) -> String {
     if f.ret_nullable == Some(true) {
         d.push_str(" [returns nullable]");
     }
-    if let Some(a) = &f.asyncop {
+    if let Some(a) = f.asyncop.as_ref().filter(|a| a.channel == crate::spec::Channel::Callback) {
+        let _ = write!(d, " [async: done when {} gets an event whose {} is {}]", a.key_param, a.key_field, a.done.as_deref().unwrap_or_default());
+    } else if let Some(a) = &f.asyncop {
         let (event, field, _) = a.channel.event_struct();
         let _ = write!(d, " [async: the answer comes as an {event} whose {field} is");
         if let Some(done) = &a.done {

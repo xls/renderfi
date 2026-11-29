@@ -817,6 +817,11 @@ impl Ui {
         self.input.physics.mouse.is_some_and(|d| d.node.is_some())
     }
 
+    /// The container a running drag scroll moves.
+    pub(crate) fn drag_scroll_node(&self) -> Option<NodeId> {
+        self.input.physics.mouse.and_then(|d| d.node)
+    }
+
     /// The pointer moved with the button down. True when a drag scroll
     /// runs: the content follows the pointer.
     pub(crate) fn drag_scroll_move(&mut self, x: f32, y: f32) -> bool {
@@ -1054,10 +1059,11 @@ impl Ui {
         to
     }
 
-    /// The pointer may be over another node after a scroll.
+    /// The pointer may be over another node after a scroll (not while a
+    /// node holds the pointer: then the hover stays).
     fn rehover(&mut self) {
         if let Some((x, y)) = self.input.pointer {
-            let hit = self.hit_test(x, y);
+            let hit = self.hover_target(self.hit_test(x, y));
             self.set_hovered(hit);
             self.bar_hover(hit, x, y); // the thumb may have moved under it
         }

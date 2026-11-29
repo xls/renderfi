@@ -339,6 +339,10 @@ typedef struct RfPluginApi {
     PFN_rfSetTargetScene rfSetTargetScene;
     PFN_rfSetTargetRenderer rfSetTargetRenderer;
     PFN_rfMarkTargetDirty rfMarkTargetDirty;
+    PFN_rfCreateCancelGroup rfCreateCancelGroup;
+    PFN_rfCancel rfCancel;
+    PFN_rfGetCancelReason rfGetCancelReason;
+    PFN_rfDestroyCancelGroup rfDestroyCancelGroup;
     PFN_rfFetch rfFetch;
     PFN_rfFetchGetState rfFetchGetState;
     PFN_rfFetchGetHeader rfFetchGetHeader;
@@ -361,6 +365,8 @@ typedef struct RfPluginApi {
     PFN_rfStorageClear rfStorageClear;
     PFN_rfStorageGetKey rfStorageGetKey;
     PFN_rfStorageGetCount rfStorageGetCount;
+    PFN_rfNavigate rfNavigate;
+    PFN_rfGetRoute rfGetRoute;
     PFN_rfCreateStore rfCreateStore;
     PFN_rfDestroyStore rfDestroyStore;
     PFN_rfDefineStoreCollection rfDefineStoreCollection;
@@ -684,6 +690,10 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfSetTargetScene = (PFN_rfSetTargetScene)pContext->getProcAddress("rfSetTargetScene", 16);
     rf_plugin_api.rfSetTargetRenderer = (PFN_rfSetTargetRenderer)pContext->getProcAddress("rfSetTargetRenderer", 19);
     rf_plugin_api.rfMarkTargetDirty = (PFN_rfMarkTargetDirty)pContext->getProcAddress("rfMarkTargetDirty", 17);
+    rf_plugin_api.rfCreateCancelGroup = (PFN_rfCreateCancelGroup)pContext->getProcAddress("rfCreateCancelGroup", 19);
+    rf_plugin_api.rfCancel = (PFN_rfCancel)pContext->getProcAddress("rfCancel", 8);
+    rf_plugin_api.rfGetCancelReason = (PFN_rfGetCancelReason)pContext->getProcAddress("rfGetCancelReason", 17);
+    rf_plugin_api.rfDestroyCancelGroup = (PFN_rfDestroyCancelGroup)pContext->getProcAddress("rfDestroyCancelGroup", 20);
     rf_plugin_api.rfFetch = (PFN_rfFetch)pContext->getProcAddress("rfFetch", 7);
     rf_plugin_api.rfFetchGetState = (PFN_rfFetchGetState)pContext->getProcAddress("rfFetchGetState", 15);
     rf_plugin_api.rfFetchGetHeader = (PFN_rfFetchGetHeader)pContext->getProcAddress("rfFetchGetHeader", 16);
@@ -706,6 +716,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfStorageClear = (PFN_rfStorageClear)pContext->getProcAddress("rfStorageClear", 14);
     rf_plugin_api.rfStorageGetKey = (PFN_rfStorageGetKey)pContext->getProcAddress("rfStorageGetKey", 15);
     rf_plugin_api.rfStorageGetCount = (PFN_rfStorageGetCount)pContext->getProcAddress("rfStorageGetCount", 17);
+    rf_plugin_api.rfNavigate = (PFN_rfNavigate)pContext->getProcAddress("rfNavigate", 10);
+    rf_plugin_api.rfGetRoute = (PFN_rfGetRoute)pContext->getProcAddress("rfGetRoute", 10);
     rf_plugin_api.rfCreateStore = (PFN_rfCreateStore)pContext->getProcAddress("rfCreateStore", 13);
     rf_plugin_api.rfDestroyStore = (PFN_rfDestroyStore)pContext->getProcAddress("rfDestroyStore", 14);
     rf_plugin_api.rfDefineStoreCollection = (PFN_rfDefineStoreCollection)pContext->getProcAddress("rfDefineStoreCollection", 23);
@@ -1021,6 +1033,10 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfSetTargetScene rf_plugin_api.rfSetTargetScene
 #define rfSetTargetRenderer rf_plugin_api.rfSetTargetRenderer
 #define rfMarkTargetDirty rf_plugin_api.rfMarkTargetDirty
+#define rfCreateCancelGroup rf_plugin_api.rfCreateCancelGroup
+#define rfCancel rf_plugin_api.rfCancel
+#define rfGetCancelReason rf_plugin_api.rfGetCancelReason
+#define rfDestroyCancelGroup rf_plugin_api.rfDestroyCancelGroup
 #define rfFetch rf_plugin_api.rfFetch
 #define rfFetchGetState rf_plugin_api.rfFetchGetState
 #define rfFetchGetHeader rf_plugin_api.rfFetchGetHeader
@@ -1043,6 +1059,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfStorageClear rf_plugin_api.rfStorageClear
 #define rfStorageGetKey rf_plugin_api.rfStorageGetKey
 #define rfStorageGetCount rf_plugin_api.rfStorageGetCount
+#define rfNavigate rf_plugin_api.rfNavigate
+#define rfGetRoute rf_plugin_api.rfGetRoute
 #define rfCreateStore rf_plugin_api.rfCreateStore
 #define rfDestroyStore rf_plugin_api.rfDestroyStore
 #define rfDefineStoreCollection rf_plugin_api.rfDefineStoreCollection

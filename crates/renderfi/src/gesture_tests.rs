@@ -356,3 +356,146 @@ fn a_finger_drives_a_card_and_a_fling_throws_it_away() {
     ui.update(400.0, 200.0);
     assert_eq!(ui.motion_value(card, MotionChannel::TranslateX).0, 400.0, "3000 px/s: thrown away");
 }
+
+// ---- hover while a node holds the pointer -----------------------------------
+
+/// A drag handle (`on-drag`, like a slider) with a knob, a pan area, a
+/// button with a :hover rule (x 160 to 260) and a splitter, in one row.
+const HOLDERS: &str = r#"<box style="flex-direction: row">
+  <style> .b { background-color: #000000; cursor: pointer } .b:hover { background-color: #ff0000 } </style>
+  <box id="drag" on-drag="drag" on-hover="dh" style="width: 60; height: 40; cursor: ew-resize"><box id="knob" style="width: 10; height: 40"/></box>
+  <box id="pan" on-pan="pan" style="width: 60; height: 40"/>
+  <box id="left" style="width: 40; height: 40"/>
+  <box id="btn" class="b" on-hover="bh" on-click="bc" style="width: 100; height: 40"/>
+  <splitter id="split" resizes="right" style="width: 6; height: 40"/>
+  <box id="right" style="width: 40; height: 40"/>
+</box>"#;
+
+fn hovers(ui: &Ui, n: NodeId) -> bool {
+    ui.input.states.get(&n).is_some_and(|s| s & rf_markup::state::HOVER != 0)
+}
+
+fn red(ui: &mut Ui, n: NodeId) -> bool {
+    ui.update(400.0, 100.0);
+    ui.layout(n).unwrap().style.paint.background == 0xFFFF_0000
+}
+
+/// Press at `from`, move over the button and to and fro, and release over
+/// it. The button gets no :hover until the release, and gets it in the
+/// frame of the release.
+fn hold_and_cross(ui: &mut Ui, from: (f32, f32), holder: NodeId) {
+    let btn = ui.find("btn").unwrap();
+    press(ui, 1.0, from.0, from.1);
+    let mut seen = Vec::new();
+    for (i, x) in [from.0 + 20.0, 240.0, 250.0, 200.0, 230.0].into_iter().enumerate() {
+        let a = move_to(ui, 1.1 + i as f64 * 0.01, x, 20.0);
+        seen.extend(events(&a, "bh"));
+        assert!(!hovers(ui, btn), "the button does not hover while {holder:?} holds the pointer");
+        assert!(hovers(ui, holder), "the holder keeps :hover");
+        let tree = ui.context().tree();
+        assert!(ui.input.hover_chain.iter().all(|&n| tree.is_ancestor(n, holder) || tree.is_ancestor(holder, n)), "only the holder, the nodes above it and a node pressed inside it hover");
+        assert!(!red(ui, btn), "no :hover style on the button");
+    }
+    assert!(seen.is_empty(), "no on-hover events for the button: {seen:?}");
+    let a = lift(ui, 1.3, 230.0, 20.0);
+    assert_eq!(events(&a, "bh"), ["enter"], "the release gives the hover back at once");
+    assert_eq!(ui.hovered(), Some(btn));
+    assert!(hovers(ui, btn) && !hovers(ui, holder));
+    assert!(red(ui, btn), "the :hover style in the frame of the release");
+    move_to(ui, 1.4, 390.0, 90.0);
+}
+
+#[test]
+fn a_drag_holds_the_hover_and_the_cursor() {
+    let mut ui = ui_of(HOLDERS, 400.0, 100.0);
+    let (drag, knob, btn) = (ui.find("drag").unwrap(), ui.find("knob").unwrap(), ui.find("btn").unwrap());
+    // before: the button hovers
+    move_to(&mut ui, 0.0, 230.0, 20.0);
+    assert!(hovers(&ui, btn) && red(&mut ui, btn));
+    move_to(&mut ui, 0.1, 5.0, 20.0);
+    assert_eq!(ui.hovered(), Some(knob));
+    // a running `on-drag` drag (a slider, a number field, a dock tab)
+    press(&mut ui, 1.0, 5.0, 20.0);
+    move_to(&mut ui, 1.01, 30.0, 20.0);
+    move_to(&mut ui, 1.02, 230.0, 20.0);
+    assert_eq!(ui.hovered(), Some(knob), "the pressed knob inside the handle keeps :hover");
+    assert!(ui.input.active_chain.contains(&drag) && ui.input.active_chain.contains(&knob), ":active stays too");
+    assert_eq!(ui.context().atom_name(ui.cursor()).as_deref(), Some("ew-resize"), "the cursor of the handle, not of the button");
+    let a = lift(&mut ui, 1.03, 230.0, 20.0);
+    assert_eq!(a.iter().find(|a| a.event == "drag-end").map(|a| a.target), Some(btn), "the drop target is still the node under the pointer");
+    assert_eq!(ui.context().atom_name(ui.cursor()).as_deref(), Some("pointer"));
+    // the whole run
+    move_to(&mut ui, 1.5, 5.0, 20.0);
+    hold_and_cross(&mut ui, (5.0, 20.0), drag);
+}
+
+#[test]
+fn a_drag_that_starts_with_a_long_move_never_hovers_the_button() {
+    let mut ui = ui_of(HOLDERS, 400.0, 100.0);
+    let btn = ui.find("btn").unwrap();
+    move_to(&mut ui, 0.0, 5.0, 20.0);
+    press(&mut ui, 1.0, 5.0, 20.0);
+    // one move from the handle to the button starts the drag
+    let a = move_to(&mut ui, 1.01, 230.0, 20.0);
+    assert_eq!(events(&a, "drag"), ["drag-start"]);
+    assert!(events(&a, "bh").is_empty() && !hovers(&ui, btn));
+}
+
+#[test]
+fn a_pan_and_a_splitter_hold_the_hover() {
+    let mut ui = ui_of(HOLDERS, 400.0, 100.0);
+    let (pan, split) = (ui.find("pan").unwrap(), ui.find("split").unwrap());
+    move_to(&mut ui, 0.0, 80.0, 20.0);
+    hold_and_cross(&mut ui, (80.0, 20.0), pan);
+    let x = ui.layout(split).unwrap().rect.x + 3.0;
+    move_to(&mut ui, 2.0, x, 20.0);
+    hold_and_cross(&mut ui, (x, 20.0), split);
+}
+
+#[test]
+fn a_capture_holds_the_hover_and_escape_gives_it_back() {
+    let mut ui = ui_of(HOLDERS, 400.0, 100.0);
+    let (left, btn) = (ui.find("left").unwrap(), ui.find("btn").unwrap());
+    // `set_pointer_capture` (also the C API's) on the node under the press
+    move_to(&mut ui, 0.0, 140.0, 20.0);
+    press(&mut ui, 0.5, 140.0, 20.0);
+    lift(&mut ui, 0.6, 140.0, 20.0);
+    let a = press(&mut ui, 1.0, 140.0, 20.0);
+    assert!(a.is_empty());
+    ui.set_pointer_capture(Some(left));
+    for x in [200.0, 250.0] {
+        let a = move_to(&mut ui, 1.1, x, 20.0);
+        assert!(events(&a, "bh").is_empty() && !hovers(&ui, btn) && hovers(&ui, left));
+    }
+    let a = lift(&mut ui, 1.2, 250.0, 20.0);
+    assert_eq!(events(&a, "bh"), ["enter"]);
+    assert!(hovers(&ui, btn) && red(&mut ui, btn));
+    // Escape ends a drag: the button under the pointer hovers at once
+    move_to(&mut ui, 2.0, 5.0, 20.0);
+    press(&mut ui, 2.1, 5.0, 20.0);
+    move_to(&mut ui, 2.2, 230.0, 20.0);
+    assert!(!hovers(&ui, btn));
+    let a = ui.input(Input::Key { key: Key::Escape, pressed: true, mods: Modifiers::default() });
+    assert_eq!(events(&a, "drag"), ["drag-cancel"]);
+    assert_eq!(events(&a, "bh"), ["enter"]);
+    assert!(hovers(&ui, btn));
+}
+
+#[test]
+fn a_press_that_holds_nothing_hovers_as_the_pointer_goes() {
+    // a press on text selects it: no capture, the hover follows the pointer
+    let mut ui = ui_of(
+        r#"<box style="flex-direction: row; user-select: text"><text id="t" style="width: 100">some words to select</text><box id="btn" on-hover="bh" style="width: 100; height: 40"/></box>"#,
+        400.0,
+        100.0,
+    );
+    let btn = ui.find("btn").unwrap();
+    move_to(&mut ui, 0.0, 5.0, 8.0);
+    press(&mut ui, 1.0, 5.0, 8.0);
+    move_to(&mut ui, 1.01, 40.0, 8.0);
+    let a = move_to(&mut ui, 1.02, 150.0, 20.0);
+    assert!(ui.input.text_sel.is_some_and(|s| s.dragging), "a text selection runs");
+    assert_eq!(events(&a, "bh"), ["enter"]);
+    assert_eq!(ui.hovered(), Some(btn));
+    lift(&mut ui, 1.03, 150.0, 20.0);
+}

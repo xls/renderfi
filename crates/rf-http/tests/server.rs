@@ -165,6 +165,29 @@ fn cancel(b: Backend) {
     assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
 }
 
+/// A cancel token (an AbortSignal) stops the request; one that timed out
+/// makes it a timeout.
+fn signal(b: Backend) {
+    let u = url("/slow");
+    let token = rf_util::cancel::CancelToken::new();
+    let mut req = Request::new(&u);
+    req.backend = b;
+    req.signal = Some(&token);
+    let start = Instant::now();
+    let result = thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_millis(150));
+            token.cancel();
+        });
+        get(&req)
+    });
+    assert_eq!(result.unwrap_err(), Error::Cancelled);
+    let limit = rf_util::cancel::CancelToken::with_timeout(Duration::from_millis(150));
+    req.signal = Some(&limit);
+    assert_eq!(get(&req).unwrap_err(), Error::Timeout);
+    assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+}
+
 /// Runs every case as a test, once per backend.
 macro_rules! suite {
     ($($case:ident),*) => {
@@ -232,7 +255,7 @@ fn check_blocks(b: Backend) {
     assert_eq!(get(&req).unwrap_err(), Error::Blocked("127.0.0.1 is a private address".into()));
 }
 
-suite!(plain, chunked, read_to_close, redirects, redirect_limit, not_found, too_large, timeout, cancel, check_sees_every_step, check_blocks);
+suite!(plain, chunked, read_to_close, redirects, redirect_limit, not_found, too_large, timeout, cancel, signal, check_sees_every_step, check_blocks);
 
 #[test]
 fn auto_uses_builtin_for_http() {

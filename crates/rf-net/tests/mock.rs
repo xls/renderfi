@@ -200,6 +200,33 @@ fn timeout_abort_and_drop() {
     assert!(t.elapsed() < Duration::from_secs(2));
 }
 
+// region: signal
+#[test]
+fn a_cancel_token_stops_a_group_of_requests() {
+    let (mock, client) = setup();
+    mock.on("GET", "/v1/slow", |_| MockResponse::text("late").pause(Duration::from_secs(5)));
+    mock.on("GET", "/v1/fast", |_| MockResponse::text("now"));
+    // one token for a screen: every request of the screen stops with it
+    let screen = rf_net::CancelToken::new();
+    let a = client.fetch(Request::get("slow").signal(&screen));
+    let b = client.fetch(Request::get("slow").signal(&screen.child()));
+    let done = client.fetch(Request::get("fast").signal(&screen)).wait().unwrap();
+    let t = Instant::now();
+    screen.cancel();
+    assert_eq!(a.wait().unwrap_err(), Error::Cancelled);
+    assert_eq!(b.wait().unwrap_err(), Error::Cancelled);
+    assert!(t.elapsed() < Duration::from_secs(2));
+    // a request that ended before the cancel keeps its answer
+    assert_eq!(done.text(), "now");
+    // a token that ended before the request: it never starts
+    assert_eq!(client.fetch(Request::get("fast").signal(&screen)).wait().unwrap_err(), Error::Cancelled);
+    assert_eq!(mock.requests().iter().filter(|r| r.url.ends_with("/fast")).count(), 1);
+    // AbortSignal.timeout: a timed out token is Error::Timeout
+    let limit = rf_net::CancelToken::with_timeout(Duration::from_millis(50));
+    assert_eq!(client.fetch(Request::get("slow").signal(&limit)).wait().unwrap_err(), Error::Timeout);
+}
+// endregion
+
 #[test]
 fn limits_and_bad_requests() {
     let (mock, client) = setup();

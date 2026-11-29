@@ -154,6 +154,9 @@ RF_STRUCTURE_TYPE_WIDGET_PROBLEM = 76
 RF_STRUCTURE_TYPE_SIGNAL_WRITE = 77
 RF_STRUCTURE_TYPE_WATCH_INFO = 78
 RF_STRUCTURE_TYPE_SIGNAL_CHANGE = 79
+RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO = 80
+RF_STRUCTURE_TYPE_NAVIGATE_INFO = 81
+RF_STRUCTURE_TYPE_ROUTE_INFO = 82
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -254,6 +257,7 @@ RF_ACTION_ROTATE_START = 33
 RF_ACTION_ROTATE = 34
 RF_ACTION_ROTATE_END = 35
 RF_ACTION_MOTION_END = 36
+RF_ACTION_NAVIGATE = 37
 
 RfMotionKind = ctypes.c_int32
 RF_MOTION_KIND_SET = 0
@@ -1212,6 +1216,7 @@ RF_FEATURE_STORE_BIT = 134217728
 RF_FEATURE_CPU_RENDERER_BIT = 33554432
 RF_FEATURE_NET_BIT = 67108864
 RF_FEATURE_NODE_GRAPH_BIT = 268435456
+RF_FEATURE_ROUTER_BIT = 536870912
 
 RfRendererPreference = ctypes.c_int32
 RF_RENDERER_PREFERENCE_AUTO = 0
@@ -2306,6 +2311,25 @@ class RfTargetPass(_Struct):
     _stype_ = RF_STRUCTURE_TYPE_TARGET_PASS
 
 RfTargetRenderFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(RfTargetPass))
+RfCancelGroup = ctypes.c_uint64
+RfCancelReason = ctypes.c_int32
+RF_CANCEL_REASON_NONE = 0
+RF_CANCEL_REASON_CANCELLED = 1
+RF_CANCEL_REASON_TIMEOUT = 2
+RF_CANCEL_REASON_GONE = 3
+
+
+class RfCancelGroupInfo(_Struct):
+    """How a cancel group ends. Zero it and set sType; zero means none for the rest."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("parent", RfCancelGroup),
+        ("node", RfNode),
+        ("timeoutMs", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO
+
 RfFetch = ctypes.c_uint64
 RfSocket = ctypes.c_uint64
 RfHttpMethod = ctypes.c_int32
@@ -2408,6 +2432,7 @@ class RfFetchInfo(_Struct):
         ("node", RfNode),
         ("actionName", ctypes.POINTER(ctypes.c_char)),
         ("actionNameLength", ctypes.c_size_t),
+        ("cancelGroup", RfCancelGroup),
     ]
     _stype_ = RF_STRUCTURE_TYPE_FETCH_INFO
     _strings_ = ("url", "customMethod", "contentType", "bearerToken", "userName", "password", "actionName",)
@@ -2507,6 +2532,49 @@ class RfSocketEvent(_Struct):
     __setattr__ = _Struct._set_field
 
 RfSocketFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfSocket, ctypes.POINTER(RfSocketEvent))
+RfNavigateKind = ctypes.c_int32
+RF_NAVIGATE_START = 0
+RF_NAVIGATE_PUSH = 1
+RF_NAVIGATE_REPLACE = 2
+RF_NAVIGATE_GO = 3
+
+
+class RfNavigateInfo(_Struct):
+    """Where rfNavigate goes. Zero it and set sType and kind."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("kind", RfNavigateKind),
+        ("url", ctypes.POINTER(ctypes.c_char)),
+        ("urlLength", ctypes.c_size_t),
+        ("scheme", ctypes.POINTER(ctypes.c_char)),
+        ("schemeLength", ctypes.c_size_t),
+        ("delta", ctypes.c_int32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_NAVIGATE_INFO
+    _strings_ = ("url", "scheme",)
+    __setattr__ = _Struct._set_field
+
+
+class RfRouteInfo(_Struct):
+    """Where the app is."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("url", ctypes.POINTER(ctypes.c_char)),
+        ("urlLength", ctypes.c_size_t),
+        ("pattern", ctypes.POINTER(ctypes.c_char)),
+        ("patternLength", ctypes.c_size_t),
+        ("found", RfBool32),
+        ("canGoBack", RfBool32),
+        ("canGoForward", RfBool32),
+        ("historyIndex", ctypes.c_uint32),
+        ("historyLength", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_ROUTE_INFO
+    _strings_ = ("url", "pattern",)
+    __setattr__ = _Struct._set_field
+
 RfStore = ctypes.c_void_p
 RfStoreQuery = ctypes.c_void_p
 RfStoreBackend = ctypes.c_int32
@@ -3022,6 +3090,10 @@ _SIGNATURES = {
     "rfSetTargetScene": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfScene3d), ctypes.POINTER(RfDraw3d), ctypes.c_uint32]),
     "rfSetTargetRenderer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfTargetRenderFn, ctypes.c_void_p]),
     "rfMarkTargetDirty": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfCreateCancelGroup": (RfResult, [RfContext, ctypes.POINTER(RfCancelGroupInfo), ctypes.POINTER(RfCancelGroup)]),
+    "rfCancel": (RfResult, [RfContext, RfCancelGroup]),
+    "rfGetCancelReason": (RfResult, [RfContext, RfCancelGroup, ctypes.POINTER(RfCancelReason)]),
+    "rfDestroyCancelGroup": (RfResult, [RfContext, RfCancelGroup]),
     "rfFetch": (RfResult, [RfContext, ctypes.POINTER(RfFetchInfo), RfFetchFn, ctypes.c_void_p, RfNetFreeFn, ctypes.POINTER(RfFetch)]),
     "rfFetchGetState": (RfResult, [RfContext, RfFetch, ctypes.POINTER(RfFetchEvent)]),
     "rfFetchGetHeader": (RfResult, [RfContext, RfFetch, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
@@ -3044,6 +3116,8 @@ _SIGNATURES = {
     "rfStorageClear": (RfResult, [RfContext]),
     "rfStorageGetKey": (RfResult, [RfContext, ctypes.c_uint32, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfStorageGetCount": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32)]),
+    "rfNavigate": (RfResult, [RfContext, ctypes.POINTER(RfNavigateInfo)]),
+    "rfGetRoute": (RfResult, [RfContext, ctypes.POINTER(RfRouteInfo)]),
     "rfCreateStore": (RfResult, [ctypes.POINTER(RfStoreInfo), ctypes.POINTER(RfStore)]),
     "rfDestroyStore": (RfResult, [RfStore]),
     "rfDefineStoreCollection": (RfResult, [RfStore, ctypes.POINTER(RfStoreCollectionInfo)]),
@@ -3300,6 +3374,13 @@ def socket_next_event(lib, context, socket):
         return None
     return pEvent
 
+def get_route(lib, context):
+    """Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START. Returns None for RF_EMPTY."""
+    pInfo = RfRouteInfo()
+    if _ok(lib, context, lib.rfGetRoute(context, ctypes.byref(pInfo)), "rfGetRoute") == RF_EMPTY:
+        return None
+    return pInfo
+
 def create_context(lib, pCreateInfo):
     """Create a context. The calling thread becomes its owner. Returns an Owned: `with` (or close()) frees it with rfDestroyContext."""
     pContext = RfContext()
@@ -3324,6 +3405,12 @@ def create_owner(lib, context, name):
     pOwner = RfOwner()
     _ok(lib, context, lib.rfCreateOwner(context, name_[0], name_[1], ctypes.byref(pOwner)), "rfCreateOwner")
     return Owned(lib.rfDestroyOwner, pOwner, context)
+
+def create_cancel_group(lib, context, pInfo):
+    """Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel. Returns an Owned: `with` (or close()) frees it with rfDestroyCancelGroup."""
+    pGroup = RfCancelGroup()
+    _ok(lib, context, lib.rfCreateCancelGroup(context, ctypes.byref(pInfo), ctypes.byref(pGroup)), "rfCreateCancelGroup")
+    return Owned(lib.rfDestroyCancelGroup, pGroup, context)
 
 def create_store(lib, pInfo):
     """Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. Returns an Owned: `with` (or close()) frees it with rfDestroyStore."""
@@ -3400,6 +3487,40 @@ class Pending:
         name_ = utf8(name)
         _ok(lib, context, lib.rfSetTimer(context, name_[0], name_[1], intervalMs, repeat), "rfSetTimer")
         return self._wait(RfAction, RF_ACTION_TIMER, None, lambda e: _text(e, "name"), _key(name))
+
+
+# ---- calls whose answer comes to their own callback (async=callback) ----
+
+_cb_live = {}  # the ctypes callbacks of running calls (they must stay alive)
+_cb_done = []  # callbacks of ended calls: freed at the next call, not inside themselves
+
+def _new_future():
+    try:
+        return asyncio.get_running_loop().create_future()
+    except RuntimeError:
+        return concurrent.futures.Future()
+
+def fetch_async(lib, context, pInfo):
+    """Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. A future of an Answer (`event`, a copy of the RfFetchEvent, `texts`, `handle`) that completes when the callback gets RF_FETCH_EVENT_DONE. Inside a running asyncio loop it is an asyncio future; else a concurrent.futures.Future. Events come in rfUpdate (rfRun calls it)."""
+    fut = _new_future()
+    _cb_done.clear()  # callbacks of earlier calls that ended
+    def callback(userData, fetch, pEvent):
+        e = pEvent.contents
+        if e.type != RF_FETCH_EVENT_DONE or fut.done():
+            return
+        answer = Answer(e)
+        answer.handle = _key(fetch)
+        _cb_done.append(_cb_live.pop(id(fut), None))
+        fut.set_result(answer)
+    cb = RfFetchFn(callback)
+    _cb_live[id(fut)] = cb
+    pFetch = RfFetch()
+    try:
+        _ok(lib, context, lib.rfFetch(context, ctypes.byref(pInfo), cb, None, RfNetFreeFn(), ctypes.byref(pFetch)), "rfFetch")
+    except Exception:
+        _cb_live.pop(id(fut), None)
+        raise
+    return fut
 
 
 # ---- native widgets ----

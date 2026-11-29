@@ -309,6 +309,8 @@ pub(crate) const DOUBLE_CLICK_TIME: f64 = 0.4;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SplitDrag {
+    /// The splitter: it holds the pointer.
+    pub node: NodeId,
     target: NodeId,
     vertical: bool,
     invert: bool,
@@ -349,6 +351,8 @@ impl Ui {
             Err(used) => return used,
         };
         let mut actions = Vec::new();
+        // a node holds the pointer (a capture, a drag): its release gives the hover back
+        let held = self.pointer_owner().is_some();
         // a held scroll bar (scrollbar.rs) takes the moves and the release
         let bar_held = match event {
             Input::PointerMove { x, y } => {
@@ -375,16 +379,18 @@ impl Ui {
                     // the drag took the press: nothing looks pressed
                     self.set_state_chain(None, state::ACTIVE);
                 }
-                // (a pan keeps the pointer like a capture: no hit test per move)
-                let hit = if panning { self.input.hovered } else { self.captured_or(self.hit_test(x, y)) };
-                self.set_hovered(hit);
-                self.bar_hover(hit, x, y);
+                // (a pan holds the pointer: no hit test per move)
+                let hit = if panning { None } else { self.hit_test(x, y) };
                 self.edit_drag(x, y);
                 self.split_drag(x, y);
                 // a drag inside the app (dnd.rs), else an `on-drag` drag
                 if !panning && !self.drag_out_move(x, y, &mut actions) {
-                    self.drag_move(x, y, hit, &mut actions);
+                    self.drag_move(x, y, self.captured_or(hit), &mut actions);
                 }
+                // (after the drags: a drag that starts with this move holds the pointer)
+                let over = self.hover_target(hit);
+                self.set_hovered(over);
+                self.bar_hover(over, x, y);
             }
             Input::PointerLeave => {
                 self.input.pointer = None;
@@ -435,6 +441,7 @@ impl Ui {
                 }
             }
             Input::PointerUp { x, y, button } => {
+                self.input.pointer = Some((x, y));
                 let hit = self.captured_or(self.hit_test(x, y));
                 if let Some(t) = hit {
                     self.bubble(t, atoms::ON_RELEASE, "release", (x, y), &mut actions);
@@ -566,6 +573,16 @@ impl Ui {
         if let Some(e) = native_after {
             self.native_after(e); // native widgets (native.rs): pointer events
         }
+        // the node that held the pointer let it go (a release, Escape):
+        // the node under the pointer gets the hover at once
+        if held
+            && self.pointer_owner().is_none()
+            && let Some((x, y)) = self.input.pointer
+        {
+            let hit = self.hit_test(x, y);
+            self.set_hovered(hit);
+            self.bar_hover(hit, x, y);
+        }
         let mut out = std::mem::take(&mut self.input.pending);
         out.extend(actions);
         out
@@ -687,8 +704,9 @@ impl Ui {
         if let Some(c) = self.native_cursor() {
             return c;
         }
-        // a disabled node shows its own cursor (`cursor: not-allowed`)
-        if let Some(c) = self.input.pointer.and_then(|(x, y)| self.frame.disabled_cursor_at(&self.ctx, &self.input.scroll, x, y)) {
+        // a disabled node shows its own cursor (`cursor: not-allowed`),
+        // unless a node holds the pointer: then its cursor stays
+        if let Some(c) = self.input.pointer.filter(|_| self.pointer_owner().is_none()).and_then(|(x, y)| self.frame.disabled_cursor_at(&self.ctx, &self.input.scroll, x, y)) {
             return c;
         }
         let Some((n, c)) = self.input.hovered.and_then(|n| Some((n, self.frame.layout(n)?.cursor))) else { return atoms::DEFAULT };
@@ -1055,7 +1073,7 @@ impl Ui {
         } else {
             (l.rect.width, px(l.style.layout.min_size.width, 0.0), px(l.style.layout.max_size.width, f32::MAX))
         };
-        self.input.split = Some(SplitDrag { target, vertical, invert, start_pointer: if vertical { y } else { x }, start_size: size, min, max });
+        self.input.split = Some(SplitDrag { node: sp, target, vertical, invert, start_pointer: if vertical { y } else { x }, start_size: size, min, max });
     }
 
     fn split_drag(&mut self, x: f32, y: f32) {

@@ -133,8 +133,8 @@ Dropping a `Fetch` before the answer came cancels the request (`fetch.detach()` 
 | `res.url`, `res.redirected` | the same names |
 | `redirect: "manual"` / `"error"` | `.redirect(Redirect::Manual)` / `Redirect::Error` |
 | `credentials: "omit"` | `.no_cookies()` |
-| `AbortController` | `fetch.abort_handle()`, then `.abort()` from anywhere |
-| `AbortSignal.timeout(5000)` | `.timeout(Duration::from_secs(5))` |
+| `AbortController` | `fetch.abort_handle()`, then `.abort()` from anywhere; for many requests a `CancelToken` and `.signal(&token)` ([async work](async.md)) |
+| `AbortSignal.timeout(5000)` | `.timeout(Duration::from_secs(5))`, or `.signal(&CancelToken::with_timeout(..))` |
 | axios `baseURL`, default `headers`, `timeout` | `Client::new().base_url(..).default_header(..).timeout(..)` |
 | axios `params` | `.query(&[("page", "2")])` |
 | axios rejects a 4xx or 5xx | `res.error_for_status()?` |
@@ -153,7 +153,7 @@ What the client does for you, as a browser does:
 - **Download in pieces**: `Request::streaming()`. The `Fetch` gives the response as soon as its headers are there; read the body with `res.chunk().await` (`Ok(None)` at the end), like `res.body.getReader()`. A slow reader holds the server back, not your memory.
 - **Upload from a stream**: `Request::post(url).stream(reader, Some(len))` (without a length it is sent chunked). On WinHTTP and Foundation a stream of unknown length is read into memory first.
 - **Progress**: `fetch.progress()` (bytes sent and received, with the totals when known), or a callback with `Request::on_progress`.
-- **Cancel**: `fetch.abort()`, an `AbortHandle`, or drop the `Fetch`.
+- **Cancel**: `fetch.abort()`, an `AbortHandle`, or drop the `Fetch`. To stop a group (a screen, a route) with one call, give the requests a cancel token: `Request::signal(&token)`; see [async work](async.md).
 - **Time limits**: `Request::timeout` for the whole request (default 30 s, from the client), `connect_timeout` for each connect. `no_timeout()` for long streams.
 
 ## WebSockets
@@ -240,7 +240,7 @@ fn get_json_with_base_url_and_default_headers() {
 
 The C API has the same layer, behind the Cargo feature `net` of rf-capi (in the default build; `RF_FEATURE_NET_BIT`):
 
-- `rfFetch(ctx, &info, callback, userData, freeData, &fetch)` with an `RfFetchInfo` (URL, method, headers, a body as bytes, text, JSON, a form or multipart, auth, time limit, flags). Events come on the owner thread in `rfUpdate`: to the callback (`RfFetchEvent`: progress, head, data, done), and as `RF_ACTION_NET` actions when `actionName` is set. Read the result with `rfFetchGetState`, `rfFetchGetHeader`, `rfFetchGetBody`; stop it with `rfFetchCancel`; free it with `rfFetchRelease`.
+- `rfFetch(ctx, &info, callback, userData, freeData, &fetch)` with an `RfFetchInfo` (URL, method, headers, a body as bytes, text, JSON, a form or multipart, auth, time limit, flags). Events come on the owner thread in `rfUpdate`: to the callback (`RfFetchEvent`: progress, head, data, done), and as `RF_ACTION_NET` actions when `actionName` is set. Read the result with `rfFetchGetState`, `rfFetchGetHeader`, `rfFetchGetBody`; stop it with `rfFetchCancel`, or a group of requests with `RfFetchInfo.cancelGroup` and `rfCancel` ([async work](async.md)); free it with `rfFetchRelease`. The bindings also have an awaitable form: `fetch_async` (Python), `rf::fetchAsync` (C++), `fetchAsync` (Swift).
 - `rfSocketOpen` with an `RfSocketInfo` opens a WebSocket (`RF_SOCKET_WEBSOCKET`) or an event stream (`RF_SOCKET_EVENT_SOURCE`); `rfSocketSend`, `rfSocketPing`, `rfSocketClose`, `rfSocketNextEvent` (without a callback), `rfSocketRelease`.
 - `rfStorageOpen`, `rfStorageGetItem`, `rfStorageSetItem`, `rfStorageRemoveItem`, `rfStorageClear`, `rfStorageGetKey`, `rfStorageGetCount`.
 

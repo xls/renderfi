@@ -25,6 +25,7 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
+use rf_util::cancel::{CancelReason, CancelToken};
 use rf_util::time::Instant;
 use std::time::Duration;
 
@@ -79,6 +80,10 @@ pub struct Request<'a> {
     /// Checked between reads. When true, the request stops with
     /// [`Error::Cancelled`].
     pub cancel: Option<&'a AtomicBool>,
+    /// A cancel token (an `AbortSignal`), checked like `cancel`. One token
+    /// can stop many requests; a token that timed out makes the request
+    /// end with [`Error::Timeout`].
+    pub signal: Option<&'a CancelToken>,
     /// Which HTTP stack to use. Default [`Backend::Auto`].
     pub backend: Backend,
     /// Asked before every URL is requested and before every connect.
@@ -102,6 +107,7 @@ impl<'a> Request<'a> {
             max_bytes: 64 << 20,
             max_redirects: 5,
             cancel: None,
+            signal: None,
             backend: Backend::Auto,
             check: None,
         }
@@ -133,7 +139,7 @@ impl<'a> Request<'a> {
     }
 
     fn cancelled(&self) -> bool {
-        self.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+        self.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) || self.signal.is_some_and(|s| s.is_cancelled())
     }
 }
 
@@ -202,10 +208,10 @@ impl std::error::Error for Error {}
 pub fn get(req: &Request) -> Result<Response, Error> {
     let deadline = Instant::now() + req.timeout;
     parse_url(req.url)?;
-    let resp = if req.backend == Backend::System {
-        system::get(req, req.url, req.max_redirects, deadline)?
-    } else {
-        builtin::get(req, deadline)?
+    let resp = if req.backend == Backend::System { system::get(req, req.url, req.max_redirects, deadline) } else { builtin::get(req, deadline) };
+    let resp = match resp {
+        Err(Error::Cancelled) if req.signal.and_then(|s| s.reason()) == Some(CancelReason::Timeout) => return Err(Error::Timeout),
+        r => r?,
     };
     if (200..300).contains(&resp.status) { Ok(resp) } else { Err(Error::Status(resp.status)) }
 }

@@ -131,6 +131,9 @@ public enum StructureType: Int32 {
     case signalWrite = 77
     case watchInfo = 78
     case signalChange = 79
+    case cancelGroupInfo = 80
+    case navigateInfo = 81
+    case routeInfo = 82
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -333,6 +336,8 @@ public enum ActionEvent: Int32 {
     case rotateEnd = 35
     /// A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)
     case motionEnd = 36
+    /// The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)
+    case navigate = 37
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -824,6 +829,7 @@ public struct FeatureFlags: OptionSet {
     public static let cpuRenderer = FeatureFlags(rawValue: 33554432)
     public static let net = FeatureFlags(rawValue: 67108864)
     public static let nodeGraph = FeatureFlags(rawValue: 268435456)
+    public static let router = FeatureFlags(rawValue: 536870912)
 }
 
 /// Which renderer the windows of an app use.
@@ -1396,6 +1402,22 @@ public enum GpuApi: Int32 {
     public init?(_ c: RfGpuApi) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// Why a cancel group ended.
+public enum CancelReason: Int32 {
+    /// It has not ended.
+    case none = 0
+    /// rfCancel (an AbortError on the web).
+    case cancelled = 1
+    /// Its timeoutMs passed (a TimeoutError on the web). Its requests end with RF_NET_ERROR_TIMEOUT.
+    case timeout = 2
+    /// Its node was destroyed (the screen or the route went away).
+    case gone = 3
+    /// The C value, for the C functions.
+    public var c: RfCancelReason { RfCancelReason(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfCancelReason) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// The method of an HTTP request.
 public enum HttpMethod: Int32 {
     case get = 0
@@ -1457,7 +1479,7 @@ public enum NetError: Int32 {
     case errorTls = 4
     /// The time limit passed.
     case errorTimeout = 5
-    /// rfFetchCancel.
+    /// rfFetchCancel, rfFetchRelease, or its cancel group ended.
     case errorCancelled = 6
     /// The body is larger than maxBytes.
     case errorTooLarge = 7
@@ -1537,6 +1559,22 @@ public enum SocketEventType: Int32 {
     public var c: RfSocketEventType { RfSocketEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfSocketEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What rfNavigate does.
+public enum NavigateKind: Int32 {
+    /// Read the route table of the markup (<routes>) and show url: the first entry. Call it once, after the markup is loaded.
+    case start = 0
+    /// Go to url (resolved like a link from the current page): a new entry.
+    case push = 1
+    /// Go to url in place of the current entry.
+    case replace = 2
+    /// Move delta entries in the history: -1 is back, 1 is forward.
+    case go = 3
+    /// The C value, for the C functions.
+    public var c: RfNavigateKind { RfNavigateKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfNavigateKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// Where a store is saved.
@@ -2163,6 +2201,44 @@ public struct PluginLoadInfo {
         self.pNext = pNext
         self.path = path
         self.flags = flags
+    }
+}
+
+/// How a cancel group ends. Zero it and set sType; zero means none for the rest. (the Swift form of RfCancelGroupInfo: sType is set by the functions that take it)
+public struct CancelGroupInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The group ends when this group ends, with its reason (a group inside a group). 0: none.
+    public var parent: RfCancelGroup
+    /// The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none.
+    public var node: Node
+    /// The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never.
+    public var timeoutMs: UInt32
+
+    public init(pNext: UnsafeRawPointer? = nil, parent: RfCancelGroup = 0, node: Node = Node.null, timeoutMs: UInt32 = 0) {
+        self.pNext = pNext
+        self.parent = parent
+        self.node = node
+        self.timeoutMs = timeoutMs
+    }
+}
+
+/// Where rfNavigate goes. Zero it and set sType and kind. (the Swift form of RfNavigateInfo: sType is set by the functions that take it)
+public struct NavigateInfo {
+    public var pNext: UnsafeRawPointer?
+    public var kind: NavigateKind
+    /// START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set).
+    public var url: String?
+    /// The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path.
+    public var scheme: String?
+    /// GO: how many entries to move.
+    public var delta: Int32
+
+    public init(pNext: UnsafeRawPointer? = nil, kind: NavigateKind = .start, url: String? = nil, scheme: String? = nil, delta: Int32 = 0) {
+        self.pNext = pNext
+        self.kind = kind
+        self.url = url
+        self.scheme = scheme
+        self.delta = delta
     }
 }
 
@@ -3839,6 +3915,40 @@ public final class Context {
         return res__
     }
 
+    /// Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel.
+    public func createCancelGroup(_ pInfo: CancelGroupInfo) throws -> CancelGroup {
+        var pInfo_ = RfCancelGroupInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.parent = pInfo.parent
+        pInfo_.node = pInfo.node.handle
+        pInfo_.timeoutMs = pInfo.timeoutMs
+        pInfo_.sType = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO
+        var pGroup_ = RfCancelGroup()
+        let res__ = try check(rfCreateCancelGroup(handle, &pInfo_, &pGroup_), "rfCreateCancelGroup")
+        _ = res__
+        return CancelGroup(pGroup_, context: self)
+    }
+
+    /// End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason.
+    @discardableResult public func cancel(_ group: RfCancelGroup) throws -> Int32 {
+        let res__ = try check(rfCancel(handle, group), "rfCancel")
+        return res__
+    }
+
+    /// Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs.
+    public func getCancelReason(_ group: RfCancelGroup) throws -> RfCancelReason {
+        var pReason_ = RfCancelReason(rawValue: 0)
+        let res__ = try check(rfGetCancelReason(handle, group, &pReason_), "rfGetCancelReason")
+        _ = res__
+        return pReason_
+    }
+
+    /// Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.
+    @discardableResult public func destroyCancelGroup(_ group: RfCancelGroup) throws -> Int32 {
+        let res__ = try check(rfDestroyCancelGroup(handle, group), "rfDestroyCancelGroup")
+        return res__
+    }
+
     // rfFetch: not wrapped by the rules, call the C function.
     /// Where a request is now: type is DONE once it ended.
     public func fetchGetState(_ fetch: RfFetch) throws -> RfFetchEvent {
@@ -3972,6 +4082,34 @@ public final class Context {
         return pCount_
     }
 
+    /// Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move.
+    @discardableResult public func navigate(_ pInfo: NavigateInfo) throws -> Int32 {
+        var pInfo_ = RfNavigateInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.kind = pInfo.kind.c
+        let pInfo_url_ = pInfo.url.map { copyString($0) }
+        defer { pInfo_url_?.0.deallocate() }
+        pInfo_.url = pInfo_url_.map { UnsafePointer($0.0) }
+        pInfo_.urlLength = pInfo_url_?.1 ?? 0
+        let pInfo_scheme_ = pInfo.scheme.map { copyString($0) }
+        defer { pInfo_scheme_?.0.deallocate() }
+        pInfo_.scheme = pInfo_scheme_.map { UnsafePointer($0.0) }
+        pInfo_.schemeLength = pInfo_scheme_?.1 ?? 0
+        pInfo_.delta = pInfo.delta
+        pInfo_.sType = RF_STRUCTURE_TYPE_NAVIGATE_INFO
+        let res__ = try check(rfNavigate(handle, &pInfo_), "rfNavigate")
+        return res__
+    }
+
+    /// Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START.
+    public func getRoute() throws -> RfRouteInfo? {
+        var pInfo_ = RfRouteInfo()
+        pInfo_.sType = RF_STRUCTURE_TYPE_ROUTE_INFO
+        let res__ = try check(rfGetRoute(handle, &pInfo_), "rfGetRoute")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pInfo_
+    }
+
     /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     @discardableResult public func bindStoreQuery(_ query: OpaquePointer?, _ pInfo: StoreViewInfo) throws -> Int32 {
         var pInfo_ = RfStoreViewInfo()
@@ -4022,6 +4160,22 @@ public final class Owner {
 
     deinit {
         rfDestroyOwner(context.handle, handle)
+    }
+}
+
+/// A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed.
+/// Owns the handle: rfDestroyCancelGroup frees it when this goes (the context stays alive until then).
+public final class CancelGroup {
+    public let handle: RfCancelGroup
+    public let context: Context
+
+    init(_ handle: RfCancelGroup, context: Context) {
+        self.handle = handle
+        self.context = context
+    }
+
+    deinit {
+        rfDestroyCancelGroup(context.handle, handle)
     }
 }
 
@@ -4415,6 +4569,44 @@ public final class StoreQuery {
         return Array(buf__.prefix(Int(pCount_)))
     }
 
+}
+
+/// The answer of fetchAsync: the RfFetchEvent it ended with and its strings, copied.
+public struct FetchEventAnswer {
+    public let handle: RfFetch
+    public let event: RfFetchEvent
+    public let message: String
+}
+
+extension Context {
+    /// Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. Waits until the callback gets RF_FETCH_EVENT_DONE. Events come in rfUpdate (rfRun calls it).
+    @available(macOS 10.15, iOS 13.0, *)
+    public func fetchAsync(_ pInfo: UnsafePointer<RfFetchInfo>) async throws -> FetchEventAnswer {
+        final class Call { var cont: CheckedContinuation<FetchEventAnswer, Error>? }
+        let call = Call()
+        let context = handle
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<FetchEventAnswer, Error>) in
+            call.cont = cont
+            let user = Unmanaged.passRetained(call).toOpaque()
+            let done: RfFetchFn = { userData, fetch, pEvent in
+                guard let u = userData, let e = pEvent else { return }
+                let c = Unmanaged<Call>.fromOpaque(u).takeUnretainedValue()
+                guard e.pointee.type == RF_FETCH_EVENT_DONE, let k = c.cont else { return }
+                c.cont = nil
+                k.resume(returning: FetchEventAnswer(handle: fetch, event: e.pointee, message: String(decoding: UnsafeRawBufferPointer(start: e.pointee.message, count: e.pointee.messageLength), as: UTF8.self)))
+            }
+            let release: RfNetFreeFn = { u in
+                if let u = u { Unmanaged<Call>.fromOpaque(u).release() }
+            }
+            var pFetch: RfFetch = 0
+            let r = rfFetch(context, pInfo, done, user, release, &pFetch)
+            if Int32(truncatingIfNeeded: r.rawValue) < 0 {
+                Unmanaged<Call>.fromOpaque(user).release()
+                call.cont = nil
+                do { _ = try RenderFi.check(context, r, "rfFetch") } catch { cont.resume(throwing: error) }
+            }
+        }
+    }
 }
 
 // ---- signals: a property wrapper and a model class (written by hand, on rfWriteSignals, rfGetSignal and rfCreateWatch) ----
