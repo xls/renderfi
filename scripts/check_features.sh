@@ -54,7 +54,8 @@ check_crate renderfi cpu-renderer default-fonts font-sans font-sans-bold font-mo
 check_crate rf-widgets basic tree-view data-grid property-grid dock pickers code-editor node-graph skins
 check_crate rf-access bridge
 check_crate rf-app cpu-renderer tools accessibility
-check_crate rf-capi cpu-renderer widgets code-editor lsp tools accessibility images font-sans
+check_crate rf-capi cpu-renderer widgets code-editor lsp tools accessibility images font-sans store
+check_crate rf-store ui widgets charts sqlite
 
 # the presets of the guide
 check -p slim-builds                          # core + basic widgets, no tools, no CPU renderer, PNG and JPEG

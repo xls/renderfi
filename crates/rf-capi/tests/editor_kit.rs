@@ -353,3 +353,32 @@ fn widgets_from_c_have_the_skin_and_the_dock_drag_preview() {
         rfDestroyContext(ctx);
     }
 }
+
+#[test]
+fn a_drawer_opens_and_closes_from_c() {
+    unsafe {
+        let markup = r#"<box id="root" style="width: 600; height: 400">
+            <drawer id="nav" modal title="Navigation" on-open="nav" on-close="nav" style="width: 200"><button id="home"/></drawer>
+            <text id="hello">-</text>
+          </box>"#;
+        let (ctx, _) = setup(markup);
+        let nav = node(ctx, "nav");
+        let actions = |ctx| {
+            let mut a: RfAction = std::mem::zeroed();
+            let mut out = Vec::new();
+            while rfNextAction(ctx, &mut a) == RF_SUCCESS {
+                out.push((text_of(a.name, a.nameLength), text_of(a.eventName, a.eventNameLength)));
+            }
+            out
+        };
+        assert_eq!(rfSetDrawerOpen(ctx, nav, 1), RF_SUCCESS, "{}", last_error());
+        assert_eq!(rfUpdate(ctx, 600.0, 400.0), RF_SUCCESS);
+        assert_eq!(actions(ctx), [("nav".to_string(), "open".to_string())]);
+        assert_eq!(rfSetDrawerOpen(ctx, nav, 0), RF_SUCCESS);
+        assert_eq!(rfUpdate(ctx, 600.0, 400.0), RF_SUCCESS);
+        assert_eq!(actions(ctx), [("nav".to_string(), "close".to_string())]);
+        assert_eq!(rfSetDrawerOpen(ctx, node(ctx, "hello"), 1), RF_ERROR_INVALID_ARGUMENT, "not a drawer");
+        assert_eq!(rfSetDrawerOpen(ctx, 0xDEAD_BEEF, 1), RF_ERROR_INVALID_HANDLE);
+        rfDestroyContext(ctx);
+    }
+}

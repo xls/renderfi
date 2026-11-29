@@ -11,8 +11,9 @@
 //! ```
 //!
 //! A dialog in markup is hidden until its `open` property is set. It then
-//! moves to the end of the root (so it paints on top) and moves back when
-//! it closes. [`Widgets::open_dialog`], [`Widgets::confirm`] and
+//! shows in the top layer (above everything) and stays where it is in the
+//! tree, so its part of the page styles it; a modal one moves into a
+//! backdrop that takes its place, and moves back when it closes. [`Widgets::open_dialog`], [`Widgets::confirm`] and
 //! [`Widgets::prompt`] build dialogs in code; those are destroyed when they
 //! close.
 //!
@@ -61,8 +62,8 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             b("default", "Enter picks this button."),
             b("cancel", "Escape (and the close button) picks this button."),
         ])?;
-    add_type(ctx, "dialog-backdrop", "box", "Covers the window behind a modal dialog and centers it. Made by the widget.",
-        &[("position", "absolute"), ("left", "0"), ("top", "0"), ("width", "100%"), ("height", "100%"), ("justify-content", "center"), ("align-items", "center"), ("role", "none")],
+    add_type(ctx, "dialog-backdrop", "box", "Covers the window behind a modal dialog and centers it, in the top layer. Made by the widget.",
+        &[("position", "absolute"), ("top-layer", "true"), ("left", "0"), ("top", "0"), ("width", "100%"), ("height", "100%"), ("justify-content", "center"), ("align-items", "center"), ("role", "none")],
         vec![])?;
     Ok(())
 }
@@ -71,6 +72,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
 #[derive(Clone, Copy)]
 pub(crate) struct DialogNames {
     pub dialog: TypeId,
+    pub drawer: super::drawer::DrawerNames,
     header: TypeId,
     button: TypeId,
     open: Atom,
@@ -87,6 +89,7 @@ impl DialogNames {
         let a = |name| ui.context().intern(name);
         Ok(DialogNames {
             dialog: type_id(ui, "dialog")?,
+            drawer: super::drawer::DrawerNames::new(ui)?,
             header: type_id(ui, "dialog-header")?,
             button: type_id(ui, "dialog-button")?,
             open: a("open"),
@@ -109,6 +112,8 @@ pub(crate) enum Kind {
     Confirm,
     /// The text of this input for "ok", else null.
     Prompt(NodeId),
+    /// A drawer: why it closed ("escape", "backdrop", "swipe", "app").
+    Drawer,
 }
 
 /// An open (or closing) dialog.
@@ -128,6 +133,27 @@ pub(crate) struct OpenDialog {
     closing: Option<f64>,
     /// Where the dialog was when a drag started.
     drag_from: (f32, f32),
+    /// A drawer being swiped: (time, offset) of the move before the last
+    /// one and of the last one, for the speed of the fling.
+    pub(crate) swipe: [(f64, f32); 2],
+}
+
+impl OpenDialog {
+    pub(crate) fn node(&self) -> NodeId {
+        self.node
+    }
+
+    pub(crate) fn is_drawer(&self) -> bool {
+        self.kind == Kind::Drawer
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.closing.is_none()
+    }
+
+    pub(crate) fn backdrop(&self) -> Option<NodeId> {
+        self.backdrop
+    }
 }
 
 /// A dialog to build with [`Widgets::open_dialog`].
@@ -231,7 +257,7 @@ impl Widgets {
 
     /// The open dialogs, oldest first (the last one is on top).
     pub fn open_dialogs(&self) -> Vec<NodeId> {
-        self.dialogs.iter().filter(|d| d.closing.is_none()).map(|d| d.node).collect()
+        self.dialogs.iter().filter(|d| d.closing.is_none() && !d.is_drawer()).map(|d| d.node).collect()
     }
 
     // ---- opening and closing ------------------------------------------------
@@ -300,15 +326,29 @@ impl Widgets {
             _ => None,
         };
         let modal = flag(ui, dialog, atoms::MODAL);
+        let drawer = kind == Kind::Drawer;
+        // A dialog stays where it is in the tree, so it is styled as if in
+        // place, and shows in the top layer (the newest on top): a modal
+        // one in a backdrop that takes its place, a floating one itself.
+        // One made in code is at the end of the root.
         let backdrop = if modal {
-            // modal dialogs go to the end of the root: the newest is the active scope
-            let b = ui.add(Some(root), "dialog-backdrop", "")?;
+            let b = ui.add(None, "dialog-backdrop", "")?;
+            match home {
+                Some((p, at)) => ui.insert_child(p, at, b)?,
+                None => ui.append_child(root, b)?,
+            }
             ui.append_child(b, dialog)?;
+            if drawer {
+                super::drawer::dress_backdrop(ui, b, dialog)?;
+            }
             Some(b)
+        } else if drawer {
+            None // (it overlays its parent, or takes room in it: see drawer.rs)
         } else {
-            // a floating dialog goes inside the active scope, so it gets input
-            ui.append_child(ui.modal_scope().unwrap_or(root), dialog)?;
-            ui.set(dialog, atoms::POSITION, atoms::ABSOLUTE)?;
+            if parent(ui, dialog).is_none() {
+                ui.append_child(root, dialog)?;
+            }
+            ui.set(dialog, atoms::TOP_LAYER, true)?;
             None
         };
         ui.set(dialog, self.n.dialog.open, true)?;
@@ -318,16 +358,25 @@ impl Widgets {
         if modal {
             ui.add_class(dialog, "modal")?;
         }
+        if drawer {
+            super::drawer::place(ui, &self.n.dialog.drawer, dialog, modal)?;
+        }
         let back = ui.focused();
         let first = match kind {
             Kind::Prompt(input) => Some(input),
+            // (a modal drawer: the core's focus scope moves the focus to its
+            // first control; with none, keys go to the drawer itself)
+            Kind::Drawer => None,
             _ => self.dialog_button(ui, dialog, self.n.dialog.default),
         };
         if let Some(f) = first {
             ui.focus(Some(f));
         }
         self.tip.hide(ui);
-        self.dialogs.push(OpenDialog { node: dialog, backdrop, home, kind, modal: None, back, placed: modal, closing: None, drag_from: (0.0, 0.0) });
+        self.dialogs.push(OpenDialog { node: dialog, backdrop, home, kind, modal: None, back, placed: modal || drawer, closing: None, drag_from: (0.0, 0.0), swipe: [(0.0, 0.0); 2] });
+        if drawer {
+            self.emit(ui, dialog, self.n.dialog.drawer.on_open, "open");
+        }
         Ok(())
     }
 
@@ -347,10 +396,10 @@ impl Widgets {
     }
 
     /// The user picked `value` in `dialog`: close it and send its action.
-    fn pick(&mut self, ui: &mut Ui, dialog: NodeId, value: &str) -> Result<(), Error> {
+    pub(crate) fn pick(&mut self, ui: &mut Ui, dialog: NodeId, value: &str) -> Result<(), Error> {
         let Some(d) = self.dialogs.iter().find(|d| d.node == dialog && d.closing.is_none()) else { return Ok(()) };
         let payload = match d.kind {
-            Kind::Buttons => Value::from(value),
+            Kind::Buttons | Kind::Drawer => Value::from(value),
             Kind::Confirm => Value::Bool(value == "ok"),
             Kind::Prompt(input) if value == "ok" => ui.get(input, atoms::TEXT)?,
             Kind::Prompt(_) => Value::Null,
@@ -369,13 +418,15 @@ impl Widgets {
     fn close(&mut self, ui: &mut Ui, dialog: NodeId) -> Result<(), Error> {
         let now = ui.now();
         let Some(d) = self.dialogs.iter_mut().find(|d| d.node == dialog && d.closing.is_none()) else { return Ok(()) };
-        d.closing = Some(now + crate::tree::var_number(ui, dialog, "--dialog-close-time", CLOSE_TIME));
+        let (var, time) = if d.kind == Kind::Drawer { ("--drawer-close-time", super::drawer::CLOSE_TIME) } else { ("--dialog-close-time", CLOSE_TIME) };
+        d.closing = Some(now + crate::tree::var_number(ui, dialog, var, time));
         d.modal = ui.context().get_set(dialog, atoms::MODAL).cloned();
         let (back, backdrop) = (d.back, d.backdrop);
         ui.set(dialog, self.n.dialog.open, false)?;
         ui.set(dialog, atoms::MODAL, false)?;
         ui.set(dialog, atoms::INERT, true)?;
         ui.remove_class(dialog, "open")?;
+        ui.remove_class(dialog, "dragging")?;
         ui.add_class(dialog, "closing")?;
         if let Some(b) = backdrop {
             ui.add_class(b, "closing")?;
@@ -404,8 +455,11 @@ impl Widgets {
             Some((home, at)) if ui.context().node(home).is_some() => {
                 let at = at.min(children(ui, home).len());
                 ui.insert_child(home, at, d.node)?;
-                for p in [atoms::INERT, atoms::POSITION, atoms::LEFT, atoms::TOP] {
+                for p in [atoms::INERT, atoms::TOP_LAYER, atoms::LEFT, atoms::TOP] {
                     ui.set(d.node, p, Value::Null)?;
+                }
+                if d.is_drawer() {
+                    super::drawer::unplace(ui, d.node)?;
                 }
                 ui.set(d.node, atoms::MODAL, d.modal.unwrap_or(Value::Null))?;
                 ui.remove_class(d.node, "closing")?;
@@ -431,8 +485,11 @@ impl Widgets {
         for &node in nodes {
             let open = flag(ui, node, self.n.dialog.open);
             let known = self.dialogs.iter().find(|d| d.node == node).map(|d| d.closing.is_none());
+            let drawer = is(ui, node, self.n.dialog.drawer.drawer);
             let r = match (open, known) {
-                (true, None | Some(false)) => self.show_dialog(ui, node, false, Kind::Buttons),
+                (true, None | Some(false)) => self.show_dialog(ui, node, false, if drawer { Kind::Drawer } else { Kind::Buttons }),
+                // a drawer tells the app it closed, also when the app closed it
+                (false, Some(true)) if drawer => self.pick(ui, node, "app"),
                 (false, Some(true)) => self.close(ui, node),
                 _ => Ok(()),
             };
@@ -496,8 +553,12 @@ impl Widgets {
         if v.is_empty() { string(ui, button, atoms::TEXT) } else { v }
     }
 
-    /// Escape: the cancel button, else the result "cancel".
+    /// Escape: the cancel button, else the result "cancel". A drawer
+    /// closes with "escape".
     fn cancel_dialog(&mut self, ui: &mut Ui, dialog: NodeId) -> Result<(), Error> {
+        if is(ui, dialog, self.n.dialog.drawer.drawer) {
+            return self.pick(ui, dialog, "escape");
+        }
         let v = self.dialog_button(ui, dialog, self.n.dialog.cancel).map_or_else(|| "cancel".to_string(), |b| self.button_value(ui, b));
         self.pick(ui, dialog, &v)
     }
@@ -517,6 +578,13 @@ impl Widgets {
     /// Space on a focused dialog-button picks it; Enter picks the default
     /// button, Escape the cancel one.
     pub(crate) fn dialog_key(&mut self, ui: &mut Ui, dialog: NodeId, key: &Key) -> Result<bool, Error> {
+        // a drawer has no buttons: only Escape
+        if is(ui, dialog, self.n.dialog.drawer.drawer) {
+            return match key {
+                Key::Escape => self.cancel_dialog(ui, dialog).map(|_| true),
+                _ => Ok(false),
+            };
+        }
         let focused_button = ui.focused().filter(|&f| is(ui, f, self.n.dialog.button) && closest(ui, f, self.n.dialog.dialog) == Some(dialog));
         match (key, focused_button) {
             (Key::Enter | Key::Char(' '), Some(b)) => {
@@ -530,9 +598,9 @@ impl Widgets {
         Ok(true)
     }
 
-    /// The open dialog at or above `node`.
+    /// The open dialog (or drawer) at or above `node`.
     pub(crate) fn dialog_of(&self, ui: &Ui, node: NodeId) -> Option<NodeId> {
-        ancestors(ui, node).find(|&n| is(ui, n, self.n.dialog.dialog) && self.dialogs.iter().any(|d| d.node == n && d.closing.is_none()))
+        ancestors(ui, node).find(|&n| (is(ui, n, self.n.dialog.dialog) || is(ui, n, self.n.dialog.drawer.drawer)) && self.dialogs.iter().any(|d| d.node == n && d.closing.is_none()))
     }
 
     /// Enter and Escape while typing in a field of an open dialog: Enter
@@ -543,7 +611,7 @@ impl Widgets {
         let Some(dialog) = self.dialog_of(ui, field) else { return false };
         let r = match key {
             Key::Escape => self.cancel_dialog(ui, dialog),
-            Key::Enter if !crate::tree::is_a(ui, field, "textarea") && string(ui, field, atoms::ON_SUBMIT).is_empty() => self.accept_dialog(ui, dialog),
+            Key::Enter if !crate::tree::is_a(ui, field, "textarea") && string(ui, field, atoms::ON_SUBMIT).is_empty() && is(ui, dialog, self.n.dialog.dialog) => self.accept_dialog(ui, dialog),
             _ => return false,
         };
         debug_assert!(r.is_ok(), "dialog field key: {r:?}");

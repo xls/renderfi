@@ -190,6 +190,13 @@ out/angelscript/rf_as_host --window examples/angelscript/scripts/hello.as
 out/angelscript/rf_as_host --window examples/angelscript/scripts/modeler.as examples/angelscript/scripts/plugin.as
 ```
 
+On Windows (cmd.exe; in PowerShell use the `.ps1` file):
+
+```bat
+scripts\build_angelscript_example.cmd
+out\angelscript\rf_as_host.exe --window examples\angelscript\scripts\hello.as
+```
+
 The build script gets AngelScript with `scripts/bootstrap_angelscript.sh`:
 the official SDK zip, pinned with its SHA-256 in
 `third_party/angelscript.lock`, unpacked into `third_party/angelscript`
@@ -199,15 +206,16 @@ change, also in closed products; altered sources must say so.
 
 **macOS:** the same script works with Xcode's command line tools (`clang++`,
 `curl`, `unzip`); change the link line to drop `-ldl` if your SDK complains,
-and add `-framework` flags as the C examples do. **Windows:** run
-`scripts/bootstrap_angelscript.sh` from Git Bash (or unpack the zip by hand
-into `third_party/angelscript/sdk`), then compile with MSVC:
-`cl /std:c++17 /EHsc /O2` the files of `sdk/angelscript/source`, the five
-add-ons (`scriptarray`, `scriptstdstring` with `scriptstdstring_utils`,
-`scriptmath`, `scripthelper`), `bindings/angelscript/renderfi_as.cpp` and
-`examples/angelscript/host.cpp`, with the include paths of the build script,
-and link `target\release\renderfi_c.lib` with `ws2_32.lib userenv.lib
-ntdll.lib bcrypt.lib`. On 64-bit ARM Windows add `/DAS_MAX_PORTABILITY`.
+and add `-framework` flags as the C examples do. **Windows:**
+`scripts\build_angelscript_example.cmd` (or `.ps1`) does the same with
+Visual Studio's compiler (`clang-cl`, else `cl`), which it finds by itself;
+`scripts\bootstrap_angelscript.cmd` gets AngelScript. It takes the same
+options (`--no-test`, `--no-cargo`, `--no-fetch`) and gives the same exit
+codes. Two things are different: AngelScript is always built with
+`/DAS_MAX_PORTABILITY` (its native calling conventions need an assembler
+file with MSVC, and the bindings use only the generic one), and the system
+libraries to link (`ws2_32.lib`, `userenv.lib`, `ntdll.lib`, `bcrypt.lib`
+and more) come from rustc's `--print native-static-libs`.
 
 ## The example scripts
 

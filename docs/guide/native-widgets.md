@@ -919,7 +919,7 @@ public:
     ui.update(720, 300);
 ```
 
-Build and run them: `scripts/build_cpp_example.sh` (writes `out/scope_cpp.png` and `out/board_cpp.png`).
+Build and run them: `scripts/build_cpp_example.sh` (Windows: `scripts\build_cpp_example.cmd`; writes `out/scope_cpp.png` and `out/board_cpp.png`).
 
 ## Python
 

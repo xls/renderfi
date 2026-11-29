@@ -541,6 +541,12 @@ impl Ui {
         self.input.scope
     }
 
+    /// True if `node` is in the top layer (`top-layer`; as of the last
+    /// update): drawn above everything, placed against the window.
+    pub fn in_top_layer(&self, node: NodeId) -> bool {
+        self.frame.in_top_layer(node)
+    }
+
     /// True if `node` is inside the active focus scope (or there is none).
     pub fn in_scope(&self, node: NodeId) -> bool {
         self.input.scope.is_none_or(|s| self.ctx.tree().is_ancestor(s, node))
@@ -629,6 +635,10 @@ impl Ui {
         }
         // a native widget (native.rs) may choose the cursor by position
         if let Some(c) = self.native_cursor() {
+            return c;
+        }
+        // a disabled node shows its own cursor (`cursor: not-allowed`)
+        if let Some(c) = self.input.pointer.and_then(|(x, y)| self.frame.disabled_cursor_at(&self.ctx, &self.input.scroll, x, y)) {
             return c;
         }
         let Some((n, c)) = self.input.hovered.and_then(|n| Some((n, self.frame.layout(n)?.cursor))) else { return atoms::DEFAULT };
@@ -1175,7 +1185,14 @@ impl Ui {
             if let Some(name) = self.handler_of(n, prop) {
                 return Some((n, name));
             }
-            cur = self.ctx.node(n).and_then(|x| x.parent);
+            // from the top layer, an action goes on to the root, not to
+            // the nodes the top-layer node lies in (a list does not click
+            // the select it belongs to)
+            let root = self.ctx.root();
+            cur = match self.frame.in_top_layer(n) && root != Some(n) {
+                true => root,
+                false => self.ctx.node(n).and_then(|x| x.parent),
+            };
         }
         None
     }

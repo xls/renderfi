@@ -29,7 +29,7 @@ pub fn cover_size(width: u32, height: u32, target: (u32, u32)) -> (u32, u32) {
     }
     // the side that sets the scale is exact; the other is rounded up, so
     // the box is always covered
-    let side = |n: u32, t: u32, exact: bool| if exact { t.min(n) } else { ((n as f64 * s - 1e-6).ceil() as u32).clamp(1, n) };
+    let side = |n: u32, t: u32, exact: bool| if exact { t.min(n) } else { ((n as f64 * s - 1e-6).ceil() as u32).clamp(1, n.max(1)) };
     (side(width, tw, sx >= sy), side(height, th, sy > sx))
 }
 

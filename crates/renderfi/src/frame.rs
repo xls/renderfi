@@ -336,6 +336,9 @@ struct Lifted {
     /// For a fixed node: the opacity of the nodes above it and below the
     /// root, multiplied.
     opacity: f32,
+    /// A node in the top layer (`top-layer`): when it joined it (1 is the
+    /// oldest). 0 for the others. The top layer is drawn after them all.
+    top: u64,
 }
 
 /// The child of `from` that is `to` or has `to` below it.
@@ -644,6 +647,14 @@ pub(crate) struct FrameState {
     pub(crate) modals: Vec<NodeId>,
     /// The same nodes, kept between updates.
     modal_set: FastSet<NodeId>,
+    /// The nodes in the top layer (`top-layer`), with the number of their
+    /// joining: the newest is drawn on top. Empty in most apps.
+    top: FastMap<NodeId, u64>,
+    /// The number the next node that joins the top layer gets.
+    top_next: u64,
+    /// A disabled node with a `cursor` of its own was styled (ever): only
+    /// then the cursor is looked up under the pointer a second time.
+    disabled_cursors: bool,
     layout_key: (u64, u32, u32),
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
@@ -847,7 +858,7 @@ fn split_shorthand(ctx: &Context, node: NodeId, name: &str, value: &str) -> Opti
 /// The properties `style_node` reads for every node (see there). The
 /// longhands of `transition` and of `animation` share a place each: it
 /// says that one is set (their defaults are not read).
-const OWN_PROPS: [Atom; 9] = [atoms::TRANSITION, atoms::ANIMATION, atoms::CURSOR, atoms::INERT, atoms::POINTER_EVENTS, atoms::DISABLED, atoms::MODAL, atoms::TRANSITION_PROPERTY, atoms::ANIMATION_NAME];
+const OWN_PROPS: [Atom; 10] = [atoms::TRANSITION, atoms::ANIMATION, atoms::CURSOR, atoms::INERT, atoms::POINTER_EVENTS, atoms::DISABLED, atoms::MODAL, atoms::TRANSITION_PROPERTY, atoms::ANIMATION_NAME, atoms::TOP_LAYER];
 const OWN_TRANSITION: usize = 0;
 const OWN_ANIMATION: usize = 1;
 const OWN_CURSOR: usize = 2;
@@ -857,6 +868,7 @@ const OWN_DISABLED: usize = 5;
 const OWN_MODAL: usize = 6;
 const OWN_TRANSITION_PARTS: usize = 7;
 const OWN_ANIMATION_PARTS: usize = 8;
+const OWN_TOP_LAYER: usize = 9;
 
 /// The longhands of `transition`, in the order of `rf_markup::TRANSITION_LONGHANDS`.
 const TRANSITION_PARTS: [Atom; 5] = [atoms::TRANSITION_PROPERTY, atoms::TRANSITION_DURATION, atoms::TRANSITION_TIMING_FUNCTION, atoms::TRANSITION_DELAY, atoms::TRANSITION_BEHAVIOR];
@@ -929,6 +941,7 @@ fn own_prop(a: Atom) -> Option<usize> {
         atoms::POINTER_EVENTS => OWN_POINTER_EVENTS,
         atoms::DISABLED => OWN_DISABLED,
         atoms::MODAL => OWN_MODAL,
+        atoms::TOP_LAYER => OWN_TOP_LAYER,
         atoms::TRANSITION_PROPERTY | atoms::TRANSITION_DURATION | atoms::TRANSITION_TIMING_FUNCTION | atoms::TRANSITION_DELAY | atoms::TRANSITION_BEHAVIOR => OWN_TRANSITION_PARTS,
         atoms::ANIMATION_NAME
         | atoms::ANIMATION_DURATION
@@ -1034,6 +1047,10 @@ const SHEET_CACHE_MAX: usize = 1 << 14;
 const POINTER_NONE: u8 = 1;
 /// `disabled` or `inert` here or above (nothing below takes it back).
 const POINTER_OFF: u8 = 2;
+/// Inside a `disabled` node that has a `cursor` of its own (set on it or
+/// by a stylesheet, not its type's default): the pointer shows that
+/// cursor (`cursor: not-allowed`), though the node takes no input.
+const POINTER_DISABLED_CURSOR: u8 = 4;
 
 /// What a node hands down to its children when styles are computed.
 #[derive(Clone)]
@@ -3227,6 +3244,7 @@ impl FrameState {
         self.layers.clear();
         self.modal_set.clear();
         self.modals.clear();
+        self.top.clear();
         self.containers.clear();
         self.inheriting.clear();
         self.child_vars.clear();
@@ -3311,6 +3329,9 @@ impl FrameState {
                     self.child_vars.remove(&n);
                 }
                 self.modal_set.remove(&n);
+                if !self.top.is_empty() {
+                    self.top.remove(&n);
+                }
                 if !self.lifted.is_empty() {
                     self.lifted.remove(&n);
                     self.fixed.remove(&n);
@@ -4316,10 +4337,32 @@ impl FrameState {
         if inert || matches!(prop(OWN_DISABLED), Some(Value::Bool(true))) {
             pointer |= POINTER_OFF;
         }
+        if matches!(prop(OWN_DISABLED), Some(Value::Bool(true))) && matches!(own[OWN_CURSOR], Some(Value::Atom(c)) if *c != atoms::AUTO) {
+            pointer |= POINTER_DISABLED_CURSOR;
+            self.disabled_cursors = true;
+        }
         let ignores = pointer != 0;
         let text = cs.text;
         // drawn out of tree order, or moved by scrolling (nearly no node is)
         // (the root is where it is: it is the window)
+        // the top layer: placed against the window whatever is above it
+        // (a span has no box: it cannot be in it; a node of a sandboxed
+        // document cannot be in it either: it would leave the container)
+        let top = id != pass.root
+            && matches!(prop(OWN_TOP_LAYER), Some(Value::Bool(true)))
+            && !(flows(ctx, id, pass.types, cs.inline) && in_text(ctx, id, pass.types))
+            && !self.in_contained(ctx, id);
+        if top {
+            if cs.layout.position != L::Position::Fixed {
+                Arc::make_mut(&mut cs).layout.position = L::Position::Fixed;
+            }
+            if !self.top.contains_key(&id) {
+                self.top_next += 1;
+                self.top.insert(id, self.top_next);
+            }
+        } else if !self.top.is_empty() {
+            self.top.remove(&id);
+        }
         let declared_fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
         // CSS: a transform above a fixed node is its containing block; it
         // is then placed and drawn like an absolute node (the walk up is
@@ -4327,7 +4370,7 @@ impl FrameState {
         // The same holds inside a sandboxed document: a fixed node is
         // drawn from the window's corner, above the page and past every
         // clip, so it would leave the document's container.
-        if declared_fixed && (self.under_transform(ctx, id) || self.in_contained(ctx, id)) {
+        if declared_fixed && !top && (self.under_transform(ctx, id) || self.in_contained(ctx, id)) {
             Arc::make_mut(&mut cs).layout.position = L::Position::Absolute;
         }
         let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
@@ -4733,7 +4776,12 @@ impl FrameState {
         self.animating = any_running || self.code_moves.any_moving();
         // the focus scopes, in tree order
         if !self.modal_set.is_empty() || !self.modals.is_empty() {
-            self.modals = tree_order(ctx, self.modal_set.iter().copied());
+            let mut modals = tree_order(ctx, self.modal_set.iter().copied());
+            // (one in a newer top layer comes later: it is drawn on top)
+            if !self.top.is_empty() {
+                modals.sort_by_key(|&m| self.top_of(ctx, m));
+            }
+            self.modals = modals;
         }
         let nodes = self.count;
         if self.animator.len() > 2 * nodes + 64 {
@@ -5018,7 +5066,9 @@ impl FrameState {
         for n in tree_order(ctx, self.lifted.iter().copied()) {
             let Some(l) = self.layout(n) else { continue };
             let fixed = l.style.layout.position == L::Position::Fixed;
-            let z = l.style.z_index.unwrap_or(0);
+            let top = if self.top.is_empty() { 0 } else { self.top.get(&n).copied().unwrap_or(0) };
+            // (the top layer is above every z-index)
+            let z = if top > 0 { i32::MAX } else { l.style.z_index.unwrap_or(0) };
             // A sticky node without a z-index stays in its scroll container
             // (the nearest clipping node above it): drawn above the rest of
             // the container's content, but below the container's scroll
@@ -5032,10 +5082,11 @@ impl FrameState {
                     break;
                 };
                 if fixed {
-                    // nothing above a fixed node holds it, but it fades and hides with them
+                    // nothing above a fixed node holds it, but it fades and
+                    // hides with them (a node in the top layer only hides)
                     // (the root's opacity is applied where the node is drawn:
                     // by the root's layer when it has one, else there)
-                    if p != root {
+                    if top == 0 && p != root {
                         opacity *= pl.paint.opacity;
                     }
                     shown &= pl.layout.display != L::Display::None;
@@ -5046,11 +5097,12 @@ impl FrameState {
                 cur = ctx.node(p).and_then(|x| x.parent);
             }
             if shown {
-                layers.entry(context).or_default().push(Lifted { node: n, z, fixed, opacity });
+                layers.entry(context).or_default().push(Lifted { node: n, z, fixed, opacity, top });
             }
         }
         for list in layers.values_mut() {
-            list.sort_by_key(|e| e.z); // (stable)
+            // (stable; the top layer last, the newest on top)
+            list.sort_by_key(|e| (e.top, e.z));
         }
         self.layers = layers;
     }
@@ -5058,6 +5110,16 @@ impl FrameState {
     /// Is `node` placed against the window (`position: fixed`, not under a transform)?
     pub(crate) fn is_fixed(&self, node: NodeId) -> bool {
         !self.fixed.is_empty() && self.fixed.contains(&node)
+    }
+
+    /// Is `node` in the top layer (`top-layer`, last update)?
+    pub(crate) fn in_top_layer(&self, node: NodeId) -> bool {
+        !self.top.is_empty() && self.top.contains_key(&node)
+    }
+
+    /// When the top layer at or above `node` was joined (0: none).
+    fn top_of(&self, ctx: &Context, node: NodeId) -> u64 {
+        std::iter::successors(Some(node), |&n| ctx.node(n).and_then(|x| x.parent)).find_map(|n| self.top.get(&n).copied()).unwrap_or(0)
     }
 
     /// How far the sticky nodes at and above `node` move it now, from its
@@ -6359,6 +6421,22 @@ impl FrameState {
     pub(crate) fn pick(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
         let root = ctx.root()?;
         self.hit(ctx, scroll, root, x, y, (0.0, 0.0), true, Visit::Tree, None)
+    }
+
+    /// The `cursor` of the disabled node under (x, y), when it has one of
+    /// its own (see `POINTER_DISABLED_CURSOR`). A disabled node takes no
+    /// pointer input, so the usual lookup (the hovered node) does not see it.
+    pub(crate) fn disabled_cursor_at(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<Atom> {
+        if !self.disabled_cursors {
+            return None;
+        }
+        // up to the disabled node itself: the parts below it may have other cursors
+        let marked = |n: NodeId| self.layout(n).is_some_and(|l| l.pointer & POINTER_DISABLED_CURSOR != 0);
+        let mut node = self.pick(ctx, scroll, x, y).filter(|&n| marked(n))?;
+        while let Some(p) = ctx.node(node).and_then(|n| n.parent).filter(|&p| marked(p)) {
+            node = p;
+        }
+        Some(self.layout(node)?.cursor)
     }
 
     /// Layout coordinates of `node` to the window (`Ui::node_to_screen`):

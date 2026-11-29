@@ -6,7 +6,7 @@
       <box class="col">
         <checkbox checked>Checked</checkbox>
         <select value="a"><option value="a">Solid</option><option value="b">Wire</option></select>
-        <search-field value="lamp" placeholder="Search"/>
+        <search-field text="lamp" placeholder="Search"/>
         <date-picker value="2026-11-27"/>
         <accordion><accordion-section title="Section" open><text>Body</text></accordion-section></accordion>
         <spinner/>
@@ -17,7 +17,7 @@
       <box class="col">
         <checkbox class="try" checked>Checked</checkbox>
         <select value="a"><option value="a">Solid</option><option value="b">Wire</option></select>
-        <search-field value="lamp" placeholder="Search"/>
+        <search-field text="lamp" placeholder="Search"/>
         <date-picker value="2026-11-27"/>
         <accordion><accordion-section title="Section" open><text>Body</text></accordion-section></accordion>
         <spinner/>

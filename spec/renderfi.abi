@@ -82,6 +82,11 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_FETCH_EVENT 45
   RF_STRUCTURE_TYPE_SOCKET_INFO 46
   RF_STRUCTURE_TYPE_SOCKET_EVENT 47
+  RF_STRUCTURE_TYPE_STORE_INFO 48
+  RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO 49
+  RF_STRUCTURE_TYPE_STORE_WRITE_INFO 50
+  RF_STRUCTURE_TYPE_STORE_QUERY_INFO 51
+  RF_STRUCTURE_TYPE_STORE_VIEW_INFO 52
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -861,6 +866,7 @@ flags RfFeatureFlags
   RF_FEATURE_PSD_BIT 4194304
   RF_FEATURE_HDR_BIT 8388608
   RF_FEATURE_DDS_BIT 16777216
+  RF_FEATURE_STORE_BIT 134217728
   RF_FEATURE_CPU_RENDERER_BIT 33554432
   RF_FEATURE_NET_BIT 67108864
 fn rfGetFeatures(RfFeatureFlags*) -> RfResult
@@ -1062,6 +1068,7 @@ enum RfToastKind
   RF_TOAST_ERROR 3
 fn rfShowToast(RfContext, const char*, size_t, RfToastKind, uint32_t, const char*, size_t, const char*, size_t, RfNode*) -> RfResult
 fn rfDismissToast(RfContext, RfNode) -> RfResult
+fn rfSetDrawerOpen(RfContext, RfNode, RfBool32) -> RfResult
 flags RfToolFlags
   RF_TOOL_PROFILER_BIT 1
   RF_TOOL_INSPECTOR_BIT 2
@@ -1543,3 +1550,134 @@ fn rfStorageRemoveItem(RfContext, const char*, size_t) -> RfResult
 fn rfStorageClear(RfContext) -> RfResult
 fn rfStorageGetKey(RfContext, uint32_t, const char**, size_t*) -> RfResult
 fn rfStorageGetCount(RfContext, uint32_t*) -> RfResult
+handle RfStore pointer
+handle RfStoreQuery pointer
+enum RfStoreBackend
+  RF_STORE_BACKEND_MEMORY 0
+  RF_STORE_BACKEND_LOG 1
+  RF_STORE_BACKEND_SQLITE 2
+  RF_STORE_BACKEND_INDEXED_DB 3
+enum RfStoreFieldKind
+  RF_STORE_FIELD_KIND_BOOL 0
+  RF_STORE_FIELD_KIND_INT 1
+  RF_STORE_FIELD_KIND_FLOAT 2
+  RF_STORE_FIELD_KIND_TEXT 3
+  RF_STORE_FIELD_KIND_COLOR 4
+  RF_STORE_FIELD_KIND_ANY 5
+enum RfStoreWriteKind
+  RF_STORE_WRITE_PUT 0
+  RF_STORE_WRITE_PATCH 1
+  RF_STORE_WRITE_DELETE 2
+enum RfStoreCompare
+  RF_STORE_COMPARE_EQUAL 0
+  RF_STORE_COMPARE_NOT_EQUAL 1
+  RF_STORE_COMPARE_LESS 2
+  RF_STORE_COMPARE_LESS_OR_EQUAL 3
+  RF_STORE_COMPARE_GREATER 4
+  RF_STORE_COMPARE_GREATER_OR_EQUAL 5
+  RF_STORE_COMPARE_IS_NULL 6
+enum RfStoreChangeKind
+  RF_STORE_CHANGE_INSERT 0
+  RF_STORE_CHANGE_REMOVE 1
+  RF_STORE_CHANGE_MOVE 2
+  RF_STORE_CHANGE_UPDATE 3
+  RF_STORE_CHANGE_RESET 4
+enum RfStoreViewKind
+  RF_STORE_VIEW_LIST 0
+  RF_STORE_VIEW_DATA_GRID 1
+  RF_STORE_VIEW_TREE_VIEW 2
+struct RfStoreInfo size=40 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  backend offset=16 size=4
+  path offset=24 size=8
+  pathLength offset=32 size=8
+struct RfStoreField size=24 align=8
+  name offset=0 size=8
+  nameLength offset=8 size=8
+  kind offset=16 size=4
+struct RfStoreIndex size=24 align=8
+  fields offset=0 size=8
+  fieldsLength offset=8 size=8
+  unique offset=16 size=4
+struct RfStoreCollectionInfo size=64 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  name offset=16 size=8
+  nameLength offset=24 size=8
+  pFields offset=32 size=8
+  fieldCount offset=40 size=4
+  pIndexes offset=48 size=8
+  indexCount offset=56 size=4
+struct RfStoreWrite size=104 align=8
+  kind offset=0 size=4
+  collection offset=8 size=8
+  collectionLength offset=16 size=8
+  key offset=24 size=64
+  pFields offset=88 size=8
+  fieldCount offset=96 size=4
+struct RfStoreWriteInfo size=32 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  pWrites offset=16 size=8
+  writeCount offset=24 size=4
+  origin offset=28 size=4
+struct RfStoreApplyResult size=12 align=4
+  committed offset=0 size=4
+  changes offset=4 size=4
+  errors offset=8 size=4
+struct RfStoreCondition size=88 align=8
+  field offset=0 size=8
+  fieldLength offset=8 size=8
+  compare offset=16 size=4
+  value offset=24 size=64
+struct RfStoreSortKey size=24 align=8
+  field offset=0 size=8
+  fieldLength offset=8 size=8
+  descending offset=16 size=4
+struct RfStoreQueryInfo size=104 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  collection offset=16 size=8
+  collectionLength offset=24 size=8
+  pConditions offset=32 size=8
+  conditionCount offset=40 size=4
+  text offset=48 size=8
+  textLength offset=56 size=8
+  textFields offset=64 size=8
+  textFieldsLength offset=72 size=8
+  pSortKeys offset=80 size=8
+  sortKeyCount offset=88 size=4
+  offset offset=92 size=4
+  limit offset=96 size=4
+struct RfStoreQueryState size=24 align=8
+  rowCount offset=0 size=4
+  total offset=4 size=4
+  pendingChanges offset=8 size=4
+  version offset=16 size=8
+struct RfStoreChange size=80 align=8
+  kind offset=0 size=4
+  index offset=4 size=4
+  toIndex offset=8 size=4
+  key offset=16 size=64
+struct RfStoreViewInfo size=64 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  kind offset=16 size=4
+  node offset=24 size=8
+  path offset=32 size=8
+  pathLength offset=40 size=8
+  fields offset=48 size=8
+  fieldsLength offset=56 size=8
+fn rfCreateStore(const RfStoreInfo*, RfStore*) -> RfResult
+fn rfDestroyStore(RfStore) -> RfResult
+fn rfDefineStoreCollection(RfStore, const RfStoreCollectionInfo*) -> RfResult
+fn rfWriteStore(RfStore, const RfStoreWriteInfo*) -> RfResult
+fn rfApplyStore(RfStore, RfStoreApplyResult*) -> RfResult
+fn rfFlushStore(RfStore) -> RfResult
+fn rfCreateStoreQuery(RfStore, const RfStoreQueryInfo*, RfStoreQuery*) -> RfResult
+fn rfDestroyStoreQuery(RfStoreQuery) -> RfResult
+fn rfGetStoreQueryState(RfStoreQuery, RfStoreQueryState*) -> RfResult
+fn rfGetStoreValue(RfStoreQuery, uint32_t, const char*, size_t, RfValue*) -> RfResult
+fn rfEnumerateStoreChanges(RfStoreQuery, uint32_t*, RfStoreChange*) -> RfResult
+fn rfBindStoreQuery(RfContext, RfStoreQuery, const RfStoreViewInfo*) -> RfResult

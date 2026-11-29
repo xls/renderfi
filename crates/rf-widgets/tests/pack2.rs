@@ -721,7 +721,7 @@ fn breadcrumbs_click_and_collapse() {
 const FIELDS: &str = r##"
 <box style="flex-direction: column; padding: 10; gap: 8; width: 300">
   <search-field id="find" placeholder="Search…" delay="0.3" on-change="find" on-submit="find.go"/>
-  <password-field id="pw" placeholder="Password" value="secret" on-change="pw" on-submit="login"/>
+  <password-field id="pw" placeholder="Password" text="secret" on-change="pw" on-submit="login"/>
 </box>"##;
 
 fn input_of(t: &Test, id: &str) -> NodeId {
@@ -742,7 +742,7 @@ fn search_field_debounces() {
     assert!(t.input(renderfi::Input::Text("cu".into())).is_empty());
     t.ui.set_time(0.2);
     assert!(t.input(renderfi::Input::Text("be".into())).is_empty());
-    assert_eq!(search::value(&t.ui, find), "cube", "the value follows every edit");
+    assert_eq!(search::text(&t.ui, find), "cube", "the value follows every edit");
     assert!(shown(&t, clear));
     assert_eq!(t.app.wake_at(), Some(0.5));
     t.ui.set_time(0.45);
@@ -760,11 +760,11 @@ fn search_field_debounces() {
     // the clear button empties it and sends the change at once
     let acts = t.click(t.center_of(clear));
     assert_eq!(Test::names(&acts), ["find/change"]);
-    assert_eq!(search::value(&t.ui, find), "");
+    assert_eq!(search::text(&t.ui, find), "");
     assert!(!shown(&t, clear));
     assert_eq!(t.ui.editing(), Some(input_of(&t, "find")), "typing goes on");
     // from code: no action
-    search::set_value(&mut t.ui, find, "lamp").unwrap();
+    search::set_text(&mut t.ui, find, "lamp").unwrap();
     assert_eq!(t.ui.get(input_of(&t, "find"), "text"), Ok(Value::from("lamp")));
     assert!(t.ui.dump_accessibility().contains("searchbox \"Search…\" value=\"lamp\""), "{}", t.ui.dump_accessibility());
 }
@@ -783,7 +783,7 @@ fn password_field_masks() {
     assert!(t.ui.dump_accessibility().contains("value=\"\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\""));
     // every edit sends a change
     assert_eq!(Test::names(&t.input(renderfi::Input::Text("hunter2".into()))), ["pw/change"]);
-    assert_eq!(password::value(&t.ui, pw), "hunter2");
+    assert_eq!(password::text(&t.ui, pw), "hunter2");
     assert_eq!(Test::names(&t.key(Key::Enter)), ["login/submit"]);
     // the eye shows the text; typing goes on in the field
     t.click(t.center_of(toggle));

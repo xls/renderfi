@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build the AngelScript example host (examples/angelscript) and run its
-# headless test (no windows). Linux; docs/guide/scripting.md has the steps for
-# macOS and Windows.
+# headless test (no windows). Linux; on Windows the same script is
+# build_angelscript_example.ps1 (.cmd for cmd.exe), and
+# docs/guide/scripting.md has the steps for macOS.
 #
 #   scripts/build_angelscript_example.sh             build everything, run the test
 #   scripts/build_angelscript_example.sh --no-test   only build out/angelscript/rf_as_host
