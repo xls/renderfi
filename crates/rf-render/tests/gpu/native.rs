@@ -81,3 +81,114 @@ fn the_node_graph_looks_the_same_on_gpu_and_cpu() {
     let d = compare(&mut gpu, "native-nodegraph", &list, &fonts, 960, 560, 1.0, Limits { exact: 2, edge_fraction: 0.012, worst: 40 });
     assert!(d.pixels > 0);
 }
+
+/// A node dragged frame by frame, nodes moved with the arrow keys, a wire
+/// pulled and the view panned:
+///
+/// - the dragged node is drawn where it is now in every frame (a pixel of
+///   its body is where its screen place says);
+/// - the renderer that keeps the instances of unchanged pieces and draws
+///   only the damage shows the same pixels as one that draws every frame
+///   in full. (A node is moved by its widget, not by a layout: its piece
+///   and the wires at it must be drawn again where they are now, and the
+///   damage must cover where they were.)
+#[test]
+fn a_node_graph_drag_is_drawn_where_the_nodes_are_and_kept_frames_match_full_frames() {
+    let (Some(mut kept), Some(mut full)) = (renderer(), renderer()) else { return };
+    kept.set_keep(true);
+    full.set_keep(false);
+    let (w, h) = (960u32, 560u32);
+    let mut ui = Ui::with_threads(0);
+    ui.set_time(0.0);
+    demo::load(&mut ui);
+    ui.update(w as f32, h as f32);
+    let mid = |ui: &Ui, sel: &str| {
+        let r = ui.screen_rect(ui.select(sel).unwrap()[0]).unwrap();
+        (r.x + r.width / 2.0, r.y + r.height / 2.0)
+    };
+    let title = |ui: &Ui, id: &str| {
+        let r = ui.screen_rect(ui.find(id).unwrap()).unwrap();
+        (r.x + 30.0, r.y + 8.0)
+    };
+    // a point in the bottom padding of a node's body
+    let body = |ui: &Ui, id: &str| {
+        let r = ui.screen_rect(ui.find(id).unwrap()).unwrap();
+        ((r.x + 16.0) as usize, (r.y + r.height - 4.0) as usize)
+    };
+    let (mut frames, mut partial, mut kept_instances) = (0, 0, 0);
+    // draw a frame with both renderers and compare; `node`: its body is drawn where it is
+    let mut draw = |ui: &mut Ui, what: &str, node: Option<&str>, look: &mut Option<u32>| {
+        ui.set_time(frames as f64 / 60.0);
+        ui.update(w as f32, h as f32);
+        let at = node.map(|id| body(ui, id));
+        let (list, fonts) = ui.prepare_frame(w as f32, h as f32);
+        let a = kept.render_to_surface(list, fonts, w, h, 1.0, 0xFF16_181D).unwrap();
+        let stats = kept.stats();
+        let b = full.render_to_surface(list, fonts, w, h, 1.0, 0xFF16_181D).unwrap();
+        frames += 1;
+        partial += (stats.drawn_pixels < w as u64 * h as u64) as usize;
+        kept_instances += stats.build.kept_instances;
+        let (pa, pb): (Vec<u32>, Vec<u32>) = (a.rows().flatten().copied().collect(), b.rows().flatten().copied().collect());
+        let save = || {
+            let dir = common::out_dir();
+            std::fs::create_dir_all(&dir).unwrap();
+            let name = |kind: &str| dir.join(format!("nodegraph-drag-{}-{kind}.png", crate::backend::FILE));
+            a.save(&name("kept")).unwrap();
+            b.save(&name("full")).unwrap();
+            dir
+        };
+        if let Some(first) = pa.iter().zip(&pb).position(|(x, y)| x != y) {
+            let differ = pa.iter().zip(&pb).filter(|(x, y)| x != y).count();
+            let dir = save();
+            panic!("{what}: {differ} pixels differ between the kept frame and the full frame, the first at {},{}; pictures in {}", first % w as usize, first / w as usize, dir.display());
+        }
+        if let Some((x, y)) = at {
+            let px = pa[y * w as usize + x];
+            let want = *look.get_or_insert(px);
+            if px != want {
+                let dir = save();
+                panic!("{what}: the node's body at {x},{y} is {px:08x}, not {want:08x}: it is not drawn where it is; pictures in {}", dir.display());
+            }
+        }
+    };
+    type Path = Box<dyn Fn(&Ui) -> ((f32, f32), (f32, f32))>;
+    // (what, the node that moves, from and to): a node, the node with two
+    // wires, a new wire, a pan
+    let drags: [(&str, Option<&str>, Path); 4] = [
+        ("drag noise", Some("noise"), Box::new(move |ui| (title(ui, "noise"), (title(ui, "noise").0 + 120.0, title(ui, "noise").1 + 90.0)))),
+        ("drag mix", Some("mix"), Box::new(move |ui| (title(ui, "mix"), (title(ui, "mix").0 - 80.0, title(ui, "mix").1 + 60.0)))),
+        ("pull a wire", None, Box::new(move |ui| (mid(ui, "#image node-port[name=color]"), mid(ui, "#out node-port")))),
+        ("pan", None, Box::new(|_| ((900.0, 520.0), (760.0, 470.0)))),
+    ];
+    for (what, node, path) in &drags {
+        let (from, to) = path(&ui);
+        // the color of the body of the node that moves, from the first frame
+        let mut look = None;
+        draw(&mut ui, what, *node, &mut look);
+        ui.input(Input::PointerMove { x: from.0, y: from.1 });
+        ui.input(Input::PointerDown { x: from.0, y: from.1, button: PointerButton::Primary, mods: Modifiers::default() });
+        for step in 0..=10 {
+            let k = step as f32 / 10.0;
+            let (x, y) = (from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k);
+            if step == 10 {
+                ui.input(Input::PointerUp { x, y, button: PointerButton::Primary });
+            } else if step > 0 {
+                ui.input(Input::PointerMove { x, y });
+            }
+            draw(&mut ui, &format!("{what}, step {step}"), *node, &mut look);
+        }
+    }
+    // the arrow keys move the selected node (mix, from its drag): its wires
+    // are not pulled live, so these frames draw only their damage
+    let mut look = None;
+    for step in 0..6 {
+        let key = if step % 2 == 0 { renderfi::Key::Down } else { renderfi::Key::Left };
+        ui.input(Input::Key { key, pressed: true, mods: Modifiers::default() });
+        draw(&mut ui, &format!("key {step}"), Some("mix"), &mut look);
+    }
+    // the test must test something: instances kept from the frame before,
+    // and frames that drew only their damage (a frame with a wire that is
+    // being moved draws all: its path lives for one frame, see keep.rs)
+    assert!(kept_instances > 0, "no instance was kept");
+    assert!(partial >= 6, "only {partial} of {frames} frames drew a part of the picture");
+}

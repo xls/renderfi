@@ -216,6 +216,32 @@ fn moving_placed_children_styles_lays_out_and_records_nothing() {
     assert!(!list.cmds.iter().any(|c| matches!(c, Cmd::PushLayer(_) | Cmd::PushTransform { .. })), "{:?}", list.cmds);
 }
 
+/// A widget at rest that moves a child step by step (a node graph drags a
+/// node): the child is drawn at each new place. Its kept piece holds the
+/// commands at the old place, so a move must drop it; a list of kept
+/// pieces is the same as a list made from nothing after every move.
+#[test]
+fn a_child_moved_at_rest_is_drawn_at_its_new_place() {
+    let mut m = made(TWO);
+    m.ui.frame.keep_from(2);
+    let fan = m.ui.find("fan").unwrap();
+    // new lists where only the other child moves: `b` is recorded twice
+    // unchanged and becomes a kept piece
+    for x in [1.0, 2.0, 3.0] {
+        m.ui.with_native::<Fan, _>(fan, |_, cx| cx.move_child(0, matrix::translate(x, 0.0, 0.0), 1.0));
+        frame(&mut m.ui);
+    }
+    assert!(m.ui.frame.kept_pieces() > 0, "the test needs kept pieces");
+    for step in 1..=6 {
+        let x = step as f32 * 10.0;
+        m.ui.with_native::<Fan, _>(fan, |_, cx| cx.move_child(1, matrix::translate(x, 2.0 * x, 0.0), 1.0));
+        let list = frame(&mut m.ui);
+        let blue: Vec<(f32, f32)> = list.flatten().cmds.iter().filter_map(|c| if let Cmd::Rect { rect, fill: Fill::Solid(0xFF00_00FF), .. } = c { Some((rect.x, rect.y)) } else { None }).collect();
+        assert_eq!(blue, [(100.0 + x, 2.0 * x)], "step {step}: the moved child is drawn where it was moved to");
+        crate::kept_tests::check(&mut m.ui, &format!("step {step}"));
+    }
+}
+
 #[test]
 fn hit_tests_and_screen_places_go_through_the_placed_transform() {
     let mut m = made(TWO);

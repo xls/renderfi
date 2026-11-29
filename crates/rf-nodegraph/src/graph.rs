@@ -1103,8 +1103,11 @@ impl NodeGraph {
     /// Put node `k` at a place now, before any layout: the node is drawn
     /// there and its wires follow.
     fn move_node(&mut self, cx: &mut WidgetCx, k: usize, x: f32, y: f32) {
+        let visible = self.visible();
         let n = &mut self.nodes[k];
         (n.rect.x, n.rect.y) = (x, y);
+        // (a node dragged into view from outside it is drawn from now on)
+        n.shown = !self.lod && intersects(n.rect, visible);
         // (the child keeps the rectangle of the last layout: the matrix carries the rest)
         let laid = cx.rect_of(n.node).unwrap_or(n.rect);
         let z = self.view.zoom;
