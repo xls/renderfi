@@ -179,7 +179,7 @@ impl RouteTable {
 
     /// Best first; equal scores keep their order.
     fn sort(&mut self) {
-        self.branches.sort_by(|a, b| b.score.cmp(&a.score));
+        self.branches.sort_by_key(|b| std::cmp::Reverse(b.score));
     }
 
     pub fn is_empty(&self) -> bool {
