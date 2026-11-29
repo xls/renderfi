@@ -1178,11 +1178,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let shape = cache::shape(simple, content);
         // a subgrid's results come from the tracks its parent lends it,
         // which are not in the key: it keeps none
-        let lent = !self.sub.is_empty() && style.display == Display::Grid && self.sub.lends(node);
-        if lent {
-            // (nor what it was before: hidden, or no subgrid)
-            self.cache.forget(idx);
-        }
+        let lent = !self.sub.is_empty() && style.display == Display::Grid && self.lent(node, idx);
         let hit = match inp.mode {
             _ if lent => None,
             Mode::Measure => self.cache.measured(idx, &key),
@@ -1244,6 +1240,18 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
         }
         out
+    }
+
+    /// A grid lends `node` its tracks now (see `grid.rs`): it keeps no
+    /// results, nor what it had before (hidden, or no subgrid).
+    #[cold]
+    #[inline(never)]
+    fn lent(&mut self, node: T::NodeId, idx: usize) -> bool {
+        let lent = self.sub.lends(node);
+        if lent {
+            self.cache.forget(idx);
+        }
+        lent
     }
 
     /// A leaf measured at the width it asked for at max-content, when the
