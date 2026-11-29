@@ -14,6 +14,16 @@
 //!   of an absolutely positioned node (which never sizes its parent). Such
 //!   a node is laid out again with the constraints it had; nothing above it
 //!   is touched.
+//! - Where no such boundary is known, the results are not dropped at once.
+//!   The node is *checked* before the next layout: every size it gave
+//!   before is worked out again, for the same constraints. When all of
+//!   them are the same as before, nothing above the node can change (the
+//!   nodes above read nothing of it but these sizes and its style): the
+//!   node is laid out again where it is, and the walk up ends there. Else
+//!   its parent is checked in the same way, and so on. So a change stops
+//!   at the first node whose size it does not change: a label with new
+//!   text of the same height, a row of a list. A node that changed only in
+//!   what is inside it ([`LayoutCache::mark_content`]) is checked itself.
 //! - The layout then skips every node that kept its result and gets the
 //!   same constraints again: its whole subtree keeps its layout.
 
@@ -116,7 +126,7 @@ pub(super) fn key(inp: &Inputs) -> Key {
 /// The constraints of a key (the inverse of `key`), for a layout. The key
 /// keeps every bit of them, except the sign of a zero (which the cache
 /// does not tell apart anyway).
-fn inputs(key: &Key) -> Inputs {
+pub(super) fn inputs(key: &Key) -> Inputs {
     let opt = |b: u32| (b != NO).then(|| f32::from_bits(b));
     let avail = |b: u32| match b {
         NO => MinContent,
@@ -166,6 +176,52 @@ const ABS: u8 = 2;
 const WALKED: u8 = 4;
 /// Listed in `LayoutCache::used`.
 const USED: u8 = 8;
+/// Waiting for its check (listed in `LayoutCache::checks`): the results
+/// are still there, to compare the new ones with.
+const CHECK: u8 = 16;
+/// Some measured size of the node is in `LayoutCache::overflow`.
+const MANY: u8 = 32;
+/// What the node was when its results were made: a leaf, and one with
+/// content of its own (`shape`). The constraints it is asked with are
+/// made simpler for a leaf, so results of another shape are not compared.
+const LEAF: u8 = 64;
+const CONTENT: u8 = 128;
+
+/// The shape bits of a node, for `set_measured` and `set_laid_out`.
+pub(super) fn shape(leaf: bool, content: bool) -> u8 {
+    if !leaf {
+        0
+    } else if content {
+        LEAF | CONTENT
+    } else {
+        LEAF
+    }
+}
+
+/// The results a node had before its check (see `LayoutCache::take_check`).
+pub(super) struct Old {
+    pub(super) measured: [(Key, Output); SLOTS],
+    pub(super) len: usize,
+    /// The constraints and the result of its layout.
+    pub(super) lay: (Key, Output),
+    /// The shape it had (see `shape`).
+    pub(super) shape: u8,
+    /// It was laid out as an absolutely positioned child.
+    pub(super) abs: bool,
+}
+
+/// Counts of the work done with a cache, for tests and benches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LayoutCounters {
+    /// Nodes laid out (not the ones that kept their layout).
+    pub laid_out: u64,
+    /// Sizes worked out (not the ones the cache had).
+    pub measured: u64,
+    /// Nodes checked: their sizes were worked out again and compared.
+    pub checked: u64,
+    /// Checks that found every size the same: the change ended there.
+    pub stopped: u64,
+}
 
 #[derive(Clone, Copy)]
 struct Slot {
@@ -199,6 +255,11 @@ pub struct LayoutCache<N> {
     overflow: HashMap<(u32, u32, Key), Output, FxBuild>,
     /// Relayout boundaries found by `propagate`.
     pub(super) roots: Vec<N>,
+    /// Nodes to check before the next layout (flag `CHECK`).
+    pub(super) checks: Vec<N>,
+    pub(super) counters: LayoutCounters,
+    /// Checks are on (see `set_checks`).
+    checking: bool,
     /// The space the root was given last (0 where it was not definite):
     /// what `Position::Fixed` nodes are placed against.
     viewport: Size<f32>,
@@ -209,7 +270,7 @@ pub struct LayoutCache<N> {
 
 impl<N> Default for LayoutCache<N> {
     fn default() -> Self {
-        LayoutCache { slots: Vec::new(), more: Vec::new(), free: Vec::new(), used: Vec::new(), overflow: HashMap::default(), roots: Vec::new(), viewport: Size { width: 0.0, height: 0.0 }, has_fixed: false }
+        LayoutCache { slots: Vec::new(), more: Vec::new(), free: Vec::new(), used: Vec::new(), overflow: HashMap::default(), roots: Vec::new(), checks: Vec::new(), counters: LayoutCounters::default(), checking: true, viewport: Size { width: 0.0, height: 0.0 }, has_fixed: false }
     }
 }
 
@@ -220,7 +281,20 @@ impl<N: Copy> LayoutCache<N> {
             v.capacity() * size_of::<T>()
         }
         let overflow = self.overflow.capacity() * (size_of::<(u32, u32, Key)>() + size_of::<Output>() + 1);
-        vec_bytes(&self.slots) + vec_bytes(&self.more) + vec_bytes(&self.free) + vec_bytes(&self.used) + overflow + vec_bytes(&self.roots)
+        vec_bytes(&self.slots) + vec_bytes(&self.more) + vec_bytes(&self.free) + vec_bytes(&self.used) + overflow + vec_bytes(&self.roots) + vec_bytes(&self.checks)
+    }
+
+    /// Turn the checks off or on (on at the start). Off, a change drops
+    /// the results of every node above it up to a relayout boundary, and
+    /// [`LayoutCache::mark_content`] is [`LayoutCache::mark`]: for
+    /// measuring what the checks save, and for finding a wrong layout.
+    pub fn set_checks(&mut self, on: bool) {
+        self.checking = on;
+    }
+
+    /// The work done with this cache so far.
+    pub fn counters(&self) -> LayoutCounters {
+        self.counters
     }
 
     pub fn new() -> Self {
@@ -236,6 +310,7 @@ impl<N: Copy> LayoutCache<N> {
         self.free.clear();
         self.overflow.clear();
         self.roots.clear();
+        self.checks.clear();
         self.has_fixed = false;
     }
 
@@ -260,9 +335,12 @@ impl<N: Copy> LayoutCache<N> {
     /// layouts of parts of one unchanged tree.
     pub fn keep_measured(&mut self) {
         for &i in &self.used {
-            self.slots[i as usize].state = State::None;
+            let s = &mut self.slots[i as usize];
+            s.state = State::None;
+            s.flags &= !CHECK;
         }
         self.roots.clear();
+        self.checks.clear();
     }
 
     fn slot(&mut self, i: usize) -> &mut Slot {
@@ -278,7 +356,7 @@ impl<N: Copy> LayoutCache<N> {
     }
 
     /// Drop every result of slot `i`. Only "was absolute" and "in use"
-    /// are kept.
+    /// are kept (a check that was waiting is off).
     fn empty(&mut self, i: usize) -> &mut Slot {
         let s = self.slot(i);
         s.len = 0;
@@ -300,6 +378,26 @@ impl<N: Copy> LayoutCache<N> {
         self.empty(index);
     }
 
+    /// Like [`LayoutCache::mark`], for a node whose style is the same as
+    /// at the last layout: only what is inside it changed (what `measure`
+    /// answers for it, its list of children). Its results are kept until
+    /// the next layout, which works them out again and compares: when the
+    /// node gives the same sizes as before, the change ends at the node
+    /// (see the module docs). `node` is the node with this index.
+    pub fn mark_content(&mut self, index: usize, node: N) {
+        let checking = self.checking;
+        let s = self.slot(index);
+        if s.flags & CHECK != 0 {
+            return;
+        }
+        if checking && matches!(s.state, State::Valid | State::Stale) && s.flags & (MANY | WALKED) == 0 {
+            s.flags |= CHECK;
+            self.checks.push(node);
+        } else {
+            self.empty(index);
+        }
+    }
+
     /// The node with this index was laid out without this cache (as the
     /// root of another layout, or under one): nothing kept about it holds.
     pub fn forget(&mut self, index: usize) {
@@ -307,8 +405,14 @@ impl<N: Copy> LayoutCache<N> {
     }
 
     /// Second step after [`LayoutCache::mark`]: drop the results that
-    /// depend on `node` in the nodes above it, up to a relayout boundary.
+    /// depend on `node` in the nodes above it, up to a relayout boundary
+    /// or a node that is checked.
     pub fn propagate<T: LayoutTree<NodeId = N>>(&mut self, tree: &T, node: N) {
+        // (a node that waits for its check: the walk starts there if its sizes changed)
+        if self.slots.get(tree.index(node)).is_some_and(|s| s.flags & CHECK != 0) {
+            return;
+        }
+        let checking = self.checking;
         let mut child = node;
         while let Some(parent) = tree.parent(child) {
             // (walked already in this round: so is everything above it; a
@@ -343,12 +447,39 @@ impl<N: Copy> LayoutCache<N> {
                 }
                 return;
             }
-            if p.flags & WALKED != 0 {
+            if p.flags & (WALKED | CHECK) != 0 {
+                return;
+            }
+            // The parent's sizes may come from the child. They are worked
+            // out again before the layout: if they are the same, nothing
+            // above the parent changes.
+            if checking && has_inputs && p.flags & MANY == 0 {
+                p.flags |= CHECK;
+                self.checks.push(parent);
                 return;
             }
             self.empty(pi).flags |= WALKED;
             child = parent;
         }
+    }
+
+    /// The results of a node that waits for its check, taken out of its
+    /// slot (which is empty then). `None`: it does not wait (any more).
+    pub(super) fn take_check(&mut self, i: usize) -> Option<Old> {
+        let s = *self.slots.get(i)?;
+        if s.flags & CHECK == 0 {
+            return None;
+        }
+        let mut old = Old { measured: [([0; 7], Output::ZERO); SLOTS], len: 0, lay: (s.lay_key, s.lay_out), shape: s.flags & (LEAF | CONTENT), abs: s.flags & ABS != 0 };
+        let mut next = s.more;
+        while next != 0 && old.len < SLOTS {
+            let (e, after) = self.more[next as usize - 1];
+            old.measured[old.len] = e;
+            old.len += 1;
+            next = after;
+        }
+        self.empty(i);
+        Some(old)
     }
 
     // ---- used by the algorithm ------------------------------------------
@@ -370,9 +501,10 @@ impl<N: Copy> LayoutCache<N> {
         self.overflow.get(&(i as u32, generation, *key)).copied()
     }
 
-    pub(super) fn set_measured(&mut self, i: usize, key: Key, out: Output) {
+    pub(super) fn set_measured(&mut self, i: usize, key: Key, out: Output, shape: u8) {
+        self.counters.measured += 1;
         let s = self.slot(i);
-        s.flags &= !WALKED;
+        s.flags = s.flags & !(WALKED | LEAF | CONTENT) | shape;
         if !out.fixed {
             s.flags |= CONTENT_SIZED;
         }
@@ -393,6 +525,7 @@ impl<N: Copy> LayoutCache<N> {
             };
             self.slots[i].more = at + 1;
         } else {
+            s.flags |= MANY;
             let generation = s.generation;
             self.overflow.insert((i as u32, generation, key), out);
         }
@@ -406,9 +539,10 @@ impl<N: Copy> LayoutCache<N> {
 
     /// Keep the result of a layout. `fixed`: the size was given by the
     /// constraints, the content had no say.
-    pub(super) fn set_laid_out(&mut self, i: usize, key: Key, inp: Inputs, out: Output, fixed: bool) {
+    pub(super) fn set_laid_out(&mut self, i: usize, key: Key, inp: Inputs, out: Output, fixed: bool, shape: u8) {
+        self.counters.laid_out += 1;
         let s = self.slot(i);
-        s.flags &= !(WALKED | ABS);
+        s.flags = s.flags & !(WALKED | ABS | LEAF | CONTENT) | shape;
         if !fixed {
             s.flags |= CONTENT_SIZED;
         }

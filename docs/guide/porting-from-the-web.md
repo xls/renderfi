@@ -318,6 +318,7 @@ What to do with the script of a web page, in this order:
 | `document.getElementById`, the DOM | the renderfi API of the host's binding: nodes, properties, selectors |
 | a script of an `<iframe>` runs in its sandbox | a sandboxed document runs no script, unless its policy lists the type |
 | `src="app.js"` from any URL | `src` is a file of the app's assets |
+| `<script defer>`, `<script async>` | the same words. A host that compiles builds the section in the background while the markup shows; `defer` starts after the markup is built, in the order of the document, `async` as soon as it is built. Actions for the section wait until it runs ([compile stages](scripting.md#compile-stages-defer-and-async)) |
 
 ## A checklist for porting a page
 

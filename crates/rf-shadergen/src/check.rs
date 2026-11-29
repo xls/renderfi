@@ -14,9 +14,11 @@ pub enum GlobalKind {
     Storage,
     /// The instance of the push constant block.
     Push,
+    /// The instance of a uniform block.
+    Uniform,
     Input,
     Output,
-    /// `gl_FragCoord`, `gl_Position`, `gl_VertexIndex`.
+    /// `gl_FragCoord`, `gl_FrontFacing`, `gl_Position`, `gl_VertexIndex`.
     Builtin,
 }
 
@@ -78,14 +80,14 @@ pub fn builtin_type(name: &str, args: &[Type]) -> Option<Type> {
     let widest = || args.iter().max_by_key(|t| t.width()).cloned();
     let float = Type::Scalar(Scalar::Float);
     Some(match name {
-        "pow" | "clamp" | "min" | "max" | "abs" | "sign" | "exp" | "exp2" | "log" | "log2" | "sqrt" | "floor" | "ceil" | "fract" | "normalize" | "sin" | "cos" => widest()?,
+        "pow" | "clamp" | "min" | "max" | "abs" | "sign" | "exp" | "exp2" | "log" | "log2" | "sqrt" | "floor" | "ceil" | "fract" | "normalize" | "sin" | "cos" | "dFdx" | "dFdy" => widest()?,
         "mix" => args.first()?.clone(),
         "step" => args.get(1)?.clone(),
         "length" | "dot" | "distance" => float,
         "cross" => Type::Vec(Scalar::Float, 3),
         "all" | "any" => Type::Scalar(Scalar::Bool),
         "greaterThanEqual" | "greaterThan" | "lessThan" | "lessThanEqual" | "equal" | "notEqual" => Type::Vec(Scalar::Bool, args.first()?.width()),
-        "texelFetch" | "textureLod" | "textureGrad" => Type::Vec(Scalar::Float, 4),
+        "texelFetch" | "texture" | "textureLod" | "textureGrad" => Type::Vec(Scalar::Float, 4),
         _ => return None,
     })
 }
@@ -95,6 +97,7 @@ pub fn check(module: Module) -> Result<Checked, String> {
     let mut c = Checker { globals: HashMap::new(), signatures: HashMap::new(), structs: HashMap::new(), scopes: Vec::new(), info: FnInfo::default(), fn_name: String::new() };
     let builtins: &[(&str, Type, Stage)] = &[
         ("gl_FragCoord", Type::Vec(Scalar::Float, 4), Stage::Fragment),
+        ("gl_FrontFacing", Type::Scalar(Scalar::Bool), Stage::Fragment),
         ("gl_Position", Type::Vec(Scalar::Float, 4), Stage::Vertex),
         ("gl_VertexIndex", Type::Scalar(Scalar::Int), Stage::Vertex),
     ];
@@ -145,13 +148,19 @@ impl Checker {
                     self.structs.insert(block.clone(), fields.clone());
                     self.declare_global(name, Type::Struct(block.clone()), GlobalKind::Push, conds)?;
                 }
+                ItemKind::Uniform { block, name, fields, .. } => {
+                    self.structs.insert(block.clone(), fields.clone());
+                    self.declare_global(name, Type::Struct(block.clone()), GlobalKind::Uniform, conds)?;
+                }
                 ItemKind::Storage { elem, name, .. } => self.declare_global(name, Type::Array(Box::new(Type::Struct(elem.clone()))), GlobalKind::Storage, conds)?,
                 ItemKind::Texture { name, .. } => self.declare_global(name, Type::Texture, GlobalKind::Texture, conds)?,
                 ItemKind::Input { ty, name, .. } => self.declare_global(name, ty.clone(), GlobalKind::Input, conds)?,
                 ItemKind::Output { ty, name, .. } => self.declare_global(name, ty.clone(), GlobalKind::Output, conds)?,
                 ItemKind::Private { ty, name } => self.declare_global(name, ty.clone(), GlobalKind::Private, conds)?,
                 ItemKind::Const { ty, name, value } => {
-                    if !matches!(value.kind, ExprKind::Lit(_)) {
+                    let number = |e: &Expr| matches!(e.kind, ExprKind::Lit(_));
+                    let negative = matches!(&value.kind, ExprKind::Unary("-", a) if number(a));
+                    if !number(value) && !negative {
                         return Err(format!("the constant {name} must be a number"));
                     }
                     self.expr(value)?;

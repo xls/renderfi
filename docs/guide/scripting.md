@@ -230,6 +230,10 @@ language. The rules:
   load, and the error says what to do. See
   [porting from the web](porting-from-the-web.md#script-sections-and-javascript).
 
+- **`defer` and `async`** have the meaning of the web. A host with a
+  compile stage builds such a section in the background, and the markup
+  shows meanwhile. See [compile stages, defer and async](#compile-stages-defer-and-async).
+
 A page without script sections pays nothing for any of this: every hook
 starts with a check of an empty list.
 
@@ -285,6 +289,15 @@ registration of the AngelScript host:
         hi.unload = sectionUnload; // stop it and free its module
         hi.reload = sectionReload; // a new text: keep the state, or keep the old code
         hi.call = sectionCall;     // an action: call the script function of its name
+        hi.extensions = "as";      // .as files: editors and the language server ask this host
+        hi.extensionsLength = 2;
+        hi.complete = assistComplete;   // a completion list (completion.cpp)
+        hi.hover = assistHover;         // the doc of the thing at a place
+        hi.signature = assistSignature; // the signature of the call around a place
+        hi.compile = sectionCompile; // text -> a built module (any thread), or bytecode -> a module
+        hi.free = artifactFree;      // a module that was never started
+        hi.version = version_.data(); // the engine and the API: a part of the cache key
+        hi.versionLength = version_.size();
         if (rfRegisterScriptHost(ui, &hi) < 0) return false;
 ```
 
@@ -294,6 +307,7 @@ The four callbacks of the AngelScript host:
 // from: examples/angelscript/host.cpp#script-host-callbacks
     static RfResult RF_CALL sectionLoad(void* user, const RfScriptInfo* info) {
         Host* h = static_cast<Host*>(user);
+        h->discardPending();
         Section s;
         s.module = h->buildSection(*info, s);
         // (when it does not build, the messages are reported, and renderfi
@@ -513,6 +527,210 @@ with a script section. Owners are a mechanism of the C API. A Rust host
 keeps its own list of the things a section made, and removes them in
 `unload`.
 
+## Editor help: completion, hover and signature help
+
+A code editor can show script code. An editor such as VS Code can open a
+script file. Both ask the **host of the code** what fits at a place. The
+host knows its language and the code that runs. renderfi only carries the
+question and the answer. The error marks of the code do not change: they
+are the section's diagnostics, and the app puts them into the editor.
+
+| the editor asks | Rust (`ScriptHost`) | C (`RfScriptHostInfo`) | the answer |
+|---|---|---|---|
+| a completion list (a word starts, `.`, `::`, Ctrl+Space) | `complete` | `complete` | items with a kind, a detail, an insert text, a doc and `caret_back`, and where the replaced text starts |
+| the doc of the thing under the pointer | `hover` | `hover` | a range of the text and a doc |
+| signature help (`(` and `,`) | `signature` | `signature` | the declaration, the place of each parameter in it, the active parameter |
+
+All three are optional. The question is `ScriptQuery` (C: `RfScriptQuery`).
+It has the MIME type, the section (or 0 for a file) and the file. It also
+has the whole text as the editor has it now, and the byte offset of the
+place. The text can differ from the code that runs. A doc is rich text, as
+in the code editor: a line is a paragraph, and three backticks start a code
+block. A C host answers inside the callback with `rfAnswerScriptQuery`, one
+call per item. Then it returns `RF_SUCCESS`, or `RF_EMPTY` for no answer.
+
+**Script files.** A host names the file extensions of its script files
+(`ScriptHost::extensions`, C: `RfScriptHostInfo.extensions`). The
+AngelScript host names `as`. `Ui::script_type_of_file` finds the host of a
+file. A query for a file goes to that host, with the path of the file.
+
+**In the code editor.** `rf-complete` connects an editor to the host of the
+code that the editor shows:
+
+| | Rust | C |
+|---|---|---|
+| attach | `assist.attach_script(ui, editor, ScriptTarget::Section(id))` or `ScriptTarget::File(path)` | `rfCodeEditorAttachScript(ctx, editor, &info)` (a script, or a file) |
+| answer the requests | `assist.handle(ui, editor, &event)` with each event | `rfCodeEditorNextEvent` answers them before the app gets them |
+| ask without an editor | `ui.script_complete`, `ui.script_hover`, `ui.script_signature` | |
+
+The live demo of the AngelScript host attaches its editor like this:
+
+```cpp
+// from: examples/angelscript/host.cpp#attach-editor
+        // the editor asks this host: completion, the doc beside the list and
+        // on hover, signature help (rfCodeEditorNextEvent answers them)
+        RfCodeEditorScriptInfo attach{};
+        attach.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO;
+        attach.script = liveScript;
+        rfCodeEditorAttachScript(ui, liveEditor, &attach);
+```
+
+**In other editors.** The language server of `rf-lsp` is
+`rf_lsp::serve::run` (C: `rfRunLanguageServer`). It gives a script file the
+answers of its host: completion, hover docs and signature help
+(`textDocument/signatureHelp`). So an app that serves itself completes its
+scripts against the code that runs. That is the API of its host, the
+functions of its plugins, and the module built from the file. The
+AngelScript host does it with `--language-server`:
+
+```cpp
+// from: examples/angelscript/host.cpp#language-server
+// An editor (VS Code, Neovim) starts the host as its language server for .as
+// files: completion, hover docs and signature help come from this engine,
+// with the API of the bindings and the functions of the plugins. The
+// plugin files given are loaded, so their own declarations complete too.
+static int languageServer(const std::vector<std::string>& pluginFolders, const std::vector<std::string>& files) {
+    Host h;
+    h.quiet = true;
+    if (!h.init()) return 1;
+    for (const std::string& d : pluginFolders) h.loadNativePlugins(d);
+    for (const std::string& f : files) h.load(f);
+    return rfRunLanguageServer(h.ui) == RF_SUCCESS ? 0 : 1;
+}
+```
+
+In VS Code, use an extension that starts a language server from a command.
+Give it the files `*.as` and the command `rf_as_host --language-server
+--plugins plugins`. Add the script files to load, so that their own
+declarations complete too. In Neovim:
+
+```text
+vim.lsp.start({ name = "angelscript", cmd = { "rf_as_host", "--language-server" }, root_dir = vim.fn.getcwd() })
+```
+
+## Compile stages, defer and async
+
+Some languages compile. Their host can build a text apart from starting it.
+Such a host gives a **compile stage**. The engine then builds a section
+into an **artifact**, on any thread. It keeps artifacts in a cache. It
+gives the artifact to the host to start, on the owner thread. A host
+without a compile stage does not change: `load` and `reload` build and
+start in one step.
+
+| | Rust | C |
+|---|---|---|
+| the compile stage | `ScriptHost::compiler` gives a `ScriptCompiler` | the `compile` callback (`thread=any`) |
+| build a text | `ScriptCompiler::compile(job)` | `compile` with `RF_SCRIPT_COMPILE_SOURCE` |
+| the artifact as bytes, for the cache | `ScriptCompiler::save` | `RfScriptArtifact.pData` from the same call |
+| an artifact from bytes | `ScriptCompiler::restore` | `compile` with `RF_SCRIPT_COMPILE_CACHED` and `pCached` |
+| start it | `ScriptHost::start(ui, section, artifact, old_source)` | `load` and `reload` get it in `RfScriptInfo.artifact` |
+| an artifact that is not started | dropped | the `free` callback |
+| a part of the cache key | `ScriptCompiler::version` | `RfScriptHostInfo.version` |
+
+A compile stage can run on a worker thread while scripts run on the owner
+thread. It must not touch code that runs. A C callback must not call the
+library. Its problems come back with it (`Err` in Rust,
+`RfScriptArtifact.pDiagnostics` in C). They become the section's
+diagnostics with their lines, as from `load`.
+
+A compiler in Rust, from the tests. Each line of the toy language is a
+step, and the artifact is the list of steps:
+
+```rust
+// from: crates/renderfi/tests/script_stages.rs#compiler
+impl ScriptCompiler for Compiler {
+    fn version(&self) -> String {
+        "steps 1".into()
+    }
+
+    fn compile(&self, job: &ScriptJob) -> Result<ScriptArtifact, Vec<ScriptDiagnostic>> {
+        self.compiles.fetch_add(1, Ordering::SeqCst);
+        self.threads.lock().unwrap().push(std::thread::current().id());
+        if job.source.contains("slow") {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        Ok(Box::new(Program(parse(&job.source)?)))
+    }
+
+    fn save(&self, artifact: &ScriptArtifact) -> Option<Vec<u8>> {
+        let p = artifact.downcast_ref::<Program>()?;
+        Some(p.0.iter().map(|s| format!("{}: add {} {}\n", s.name, s.prop, s.by)).collect::<String>().into_bytes())
+    }
+
+    fn restore(&self, _job: &ScriptJob, bytes: &[u8]) -> Option<ScriptArtifact> {
+        self.restores.fetch_add(1, Ordering::SeqCst);
+        Some(Box::new(Program(parse(std::str::from_utf8(bytes).ok()?).ok()?)))
+    }
+}
+```
+
+The host starts what the compiler made:
+
+```rust
+// from: crates/renderfi/tests/script_stages.rs#start
+    fn compiler(&self) -> Option<Arc<dyn ScriptCompiler>> {
+        Some(self.compiler.clone())
+    }
+    fn start(&self, _: &mut Ui, s: &Arc<ScriptSection>, artifact: ScriptArtifact, _old: Option<&str>) -> Result<(), Vec<ScriptDiagnostic>> {
+        let program = artifact.downcast::<Program>().expect("the artifact of this host");
+        self.running.lock().unwrap().insert(s.id, program.0);
+        self.started.lock().unwrap().push(s.index);
+        Ok(())
+    }
+```
+
+### The cache of artifacts
+
+If the compiler can save an artifact, the engine keeps it. The key is made
+of the MIME type, the version of the compiler, and the text with its file
+and first line. So the lines of a cached artifact are right. A later build
+of the same text restores the artifact from the first place that has it:
+
+1. Memory: a reload with a text that was built before, or a second
+   document with the same component.
+2. The assets: `rf-script-cache/KEY.rfsc`, made ahead of time (see below).
+3. The cache folder: `ui.set_script_cache_dir(Some(dir))`
+   (C: `rfSetScriptCacheDirectory`). The next start of the app takes the
+   artifacts from there and compiles nothing.
+
+If the bytes do not fit, the text is built again: `restore` gives None, or
+the C callback returns a negative code. `ui.script_cache_stats()` counts
+the builds and the restores.
+
+### Ahead of time
+
+A release build compiles the sections of its markup before it ships:
+
+```sh
+rf-bundle pack ui -o app.rfb --compile-scripts "out/angelscript/rf_as_host --compile-scripts"
+```
+
+`rf-bundle` runs the command of the app with the asset folder and an empty
+folder. The app registers its hosts and calls `rfCompileScripts` (Rust:
+`ui.compile_scripts_ahead()`). This builds every section of every markup
+file and writes the artifacts. The bundle gets them under
+`rf-script-cache/`, and the app starts the sections from them. When a
+section does not build, the command stops and names the file and the line.
+
+### defer and async
+
+`<script>` uses the words of the web to say at which time it runs:
+
+| markup | what happens |
+|---|---|
+| `<script type="...">` | It is built and started before the markup around it is built, as before. |
+| `<script type="..." defer>` | A host with a compile stage builds it on a worker thread. The markup is built and shows meanwhile. After the build and after its markup is built, the section starts. It starts after the `defer` sections before it in the same document or component. A script of a document then gets `ready`. |
+| `<script type="..." async>` | It is built the same way. It starts as soon as it is built, in any order. |
+
+A section can be built in the background (`ui.script_building(id)`). Then
+the actions of the nodes of its document or component **wait**. When it
+starts, they go to it in their order. The actions that it has no function
+for go on to the app. A host without a compile stage starts `defer` and
+`async` sections right after their markup is built. Some sections
+register the widget types of their own markup. Do not make them `defer` or
+`async`: the markup is built before such a section runs.
+`RfScriptInfo.timing` tells which kind a section is.
+
 ## Writing a host for a new language
 
 The host for a language is about 150 lines on top of the language's
@@ -550,6 +768,15 @@ embedding API. The model is the part "script sections of markup" of
    its own nodes. See Security below.
 9. **Shut down.** `rfUnregisterScriptHost` first, then `rfDestroyContext`,
    then the language engine.
+10. **Editor help.** Answer `complete`, `hover` and `signature` from the
+    language's own knowledge of the code that runs, and name the extension
+    of the script files. See [editor help](#editor-help-completion-hover-and-signature-help).
+11. **A compile stage**, if the language compiles: `compile` (any thread)
+    with bytes for the cache, `free`, and `version`. See
+    [compile stages](#compile-stages-defer-and-async).
+
+The skill `add-script-language` has a checklist of all of it for a C#, Lua
+or JavaScript host.
 
 The engine side needs no change for a new language. No core crate
 depends on a host.
@@ -599,7 +826,13 @@ depends on a host.
   `void onAction(const Action &in)`;
 - aborts a script call that runs longer than 2 seconds (a line callback);
 - turns compiler errors and script exceptions into diagnostics
-  (`rfReportDiagnostic`) with the file and the line.
+  (`rfReportDiagnostic`) with the file and the line;
+- answers the editor help of its code: completion, hover docs and
+  signature help, with help to write native widgets (completion.cpp);
+- has a compile stage: a section becomes a module on any thread, and its
+  bytecode is the artifact of the cache;
+- runs the checklist of native widgets on the widget classes of the live
+  demo, and shows the problems in its editor.
 
 Build and run it (Linux):
 
@@ -608,6 +841,8 @@ scripts/build_angelscript_example.sh            # C library, AngelScript, the ho
 out/angelscript/rf_as_host --window examples/angelscript/scripts/hello.as
 out/angelscript/rf_as_host --window examples/angelscript/scripts/modeler.as examples/angelscript/scripts/plugin.as
 out/angelscript/rf_as_host --window --live examples/angelscript/live/counter.rfml    # the live-script demo
+out/angelscript/rf_as_host --language-server examples/angelscript/scripts/widget.as  # for an editor: stdin and stdout
+out/angelscript/rf_as_host --compile-scripts ui out/scripts                           # the sections of ui/, ahead of time
 ```
 
 On Windows (cmd.exe; in PowerShell use the `.ps1` file):
@@ -727,6 +962,251 @@ no more callbacks (it draws nothing) and a diagnostic names the owner, the
 node, the type, the callback and the script line. Registering the type
 again (a hot reload) brings it back.
 
+### Editor help in the AngelScript host
+
+`examples/angelscript/completion.cpp` answers the `complete`, `hover` and
+`signature` questions of the host. It is the part that a host of another
+language writes again for its language. Its answers come from three places:
+
+- **The engine.** AngelScript's reflection gives the object types with
+  their methods and properties, the global functions and properties, the
+  enums and the funcdefs. That includes the functions that native plugins
+  added while the app runs (`gaugeSetLevel`).
+- **The module** that was built from the code last: its classes, functions
+  and globals.
+- **A scanner of the text** as the editor has it now. It finds the classes
+  with their fields and methods, the functions and the globals, and the
+  parameters and local variables of the function at the place. It follows
+  chains such as `ui.querySelector(root, "#a").` and `w.getState().`, and it
+  knows `this` and `Enum::`.
+
+The docs of the API come from the spec. The generated binding has a table
+of them: `rfas::doc("Context::setProperty")`. The host adds the docs of its
+own names (`ui`, `print`) and of the plugin functions. Signature help finds
+the call around the place, also a constructor such as `Rect(`.
+
+```cpp
+// from: examples/angelscript/host.cpp#editor-help
+    static RfResult RF_CALL assistComplete(void* user, const RfScriptQuery* q) {
+        Host* h = static_cast<Host*>(user);
+        std::string text(q->text, q->textLength);
+        ascomplete::List list = ascomplete::complete(h->scopeOf(*q), text, q->offset, (char)q->trigger);
+        for (const ascomplete::Item& i : list.items) {
+            RfScriptAnswer a = answer(RF_SCRIPT_ANSWER_ITEM);
+            a.itemKind = itemKind(i.kind);
+            a.label = i.label.data();
+            a.labelLength = i.label.size();
+            a.detail = i.detail.data();
+            a.detailLength = i.detail.size();
+            a.insert = i.insert.data();
+            a.insertLength = i.insert.size();
+            a.doc = i.doc.data();
+            a.docLength = i.doc.size();
+            a.start = list.start;
+            a.caretBack = (uint32_t)i.caretBack;
+            rfAnswerScriptQuery(h->ui, &a);
+        }
+        return list.items.empty() ? RF_EMPTY : RF_SUCCESS;
+    }
+
+    static RfResult RF_CALL assistHover(void* user, const RfScriptQuery* q) {
+        Host* h = static_cast<Host*>(user);
+        ascomplete::Hover hv;
+        if (!ascomplete::hover(h->scopeOf(*q), std::string(q->text, q->textLength), q->offset, hv)) return RF_EMPTY;
+        RfScriptAnswer a = answer(RF_SCRIPT_ANSWER_HOVER);
+        a.doc = hv.text.data();
+        a.docLength = hv.text.size();
+        a.start = hv.start;
+        a.end = hv.end;
+        return rfAnswerScriptQuery(h->ui, &a);
+    }
+
+    static RfResult RF_CALL assistSignature(void* user, const RfScriptQuery* q) {
+        Host* h = static_cast<Host*>(user);
+        ascomplete::Signature sig;
+        if (!ascomplete::signature(h->scopeOf(*q), std::string(q->text, q->textLength), q->offset, sig)) return RF_EMPTY;
+        std::vector<uint32_t> ranges;
+        for (auto& p : sig.params) {
+            ranges.push_back((uint32_t)p.first);
+            ranges.push_back((uint32_t)p.second);
+        }
+        RfScriptAnswer a = answer(RF_SCRIPT_ANSWER_SIGNATURE);
+        a.label = sig.label.data();
+        a.labelLength = sig.label.size();
+        a.doc = sig.doc.data();
+        a.docLength = sig.doc.size();
+        a.pParamRanges = ranges.data();
+        a.paramRangeCount = (uint32_t)ranges.size();
+        a.activeParam = (uint32_t)sig.active;
+        return rfAnswerScriptQuery(h->ui, &a);
+    }
+```
+
+### Help for native widgets
+
+The hard part of a widget in script is to know what to write. The editor
+helps in four ways:
+
+- **Missing callbacks.** In a class that implements `NativeWidget`, the
+  callbacks that the class does not have yet complete with their full
+  declarations and docs. An item puts in a method skeleton, with the caret
+  in its body.
+- **Implement missing members.** The first item of that list puts in a
+  skeleton of every callback that is missing. It is a command, so it shows
+  for any word. `ascomplete::missingMembers` gives the same text to a menu.
+- **New native widget.** At the top level of a script this item puts in a
+  widget class and its registration that build and run. It keeps every
+  rule of the checklist.
+- **What the engine does.** The pointer on a callback, or on a method of
+  `Widget@`, shows its doc. The docs say what the engine does already. It
+  gives the focus on a press and with Tab, and CSS draws the focus ring. It
+  handles disabled and inert, user-select and copy, and the cursor. The
+  edit keys come as commands, and the node is in the accessibility tree.
+  The class only adds what is its own.
+
+**The checklist in the editor.** The live demo checks each text that
+builds. It runs the checklist of native widgets (`rfCheckNativeWidgets`) on
+the widget classes of the section. Each problem is a warning of the section at the
+line of the callback that the rule is about. A class without that callback
+gets the warning at its class line.
+
+```cpp
+// from: examples/angelscript/host.cpp#checklist
+    // Run the checklist on the widget classes of a section; their problems
+    // become warnings of the section at the lines of the class. Returns how
+    // many problems there are.
+    int checkSection(RfScript id) {
+        Section* s = section(id);
+        if (!s) return 0;
+        RfScriptInfo info{};
+        if (rfGetScriptInfo(ui, id, &info) != RF_SUCCESS) return 0;
+        std::string text(info.source, info.sourceLength);
+        std::vector<ascomplete::WidgetClass> classes = ascomplete::widgetClasses(text);
+        asIScriptFunction* load = s->module->GetFunctionByDecl("void load()");
+        if (classes.empty() || !load) return 0;
+        // the types of the classes: only they are checked
+        std::string types;
+        for (const ascomplete::WidgetClass& c : classes) {
+            std::string t = typeOfClass(text, c.name);
+            if (!t.empty()) types += (types.empty() ? "" : " ") + t;
+        }
+        if (types.empty()) return 0;
+        CheckRun run{this, load};
+        RfWidgetCheckInfo ci{};
+        ci.sType = RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO;
+        ci.setup = checkSetup;
+        ci.userData = &run;
+        ci.types = types.data();
+        ci.typesLength = types.size();
+        uint32_t count = 0;
+        RfContext app = ui;
+        RfResult r = rfCheckNativeWidgets(app, &ci, &count, nullptr);
+        ui = app;
+        if (r < 0) return 0;
+        std::vector<RfWidgetProblem> problems(count);
+        if (count) rfCheckNativeWidgets(ui, &ci, &count, problems.data());
+        for (uint32_t i = 0; i < count; i++) {
+            std::string type(problems[i].type, problems[i].typeLength);
+            // the class of the type, and the line of the callback the rule is about
+            const ascomplete::WidgetClass* cls = &classes[0];
+            for (const ascomplete::WidgetClass& c : classes)
+                if (typeOfClass(text, c.name) == type) cls = &c;
+            int line = cls->line;
+            std::string method = methodOf(problems[i].rule);
+            for (auto& m : cls->methods)
+                if (m.first == method) line = m.second;
+            std::string message = "the checklist of native widgets: <" + type + "> (class " + cls->name + ") breaks the " + ruleName(problems[i].rule) +
+                                  " rule: " + std::string(problems[i].message, problems[i].messageLength);
+            RfScriptDiagnostic d{};
+            d.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC;
+            d.severity = RF_SEVERITY_WARNING;
+            d.line = (uint32_t)line;
+            d.message = message.data();
+            d.messageLength = message.size();
+            rfReportScriptDiagnostic(ui, id, &d);
+        }
+        return (int)count;
+    }
+```
+
+### The compile stage of the AngelScript host
+
+The host builds a section into a module in its `compile` callback. Its
+bytecode is the artifact that the cache keeps, and `RF_SCRIPT_COMPILE_CACHED`
+loads it again. One build runs at a time. A build runs no script code: the
+engine property `asEP_INIT_GLOBAL_VARS_AFTER_BUILD` is off, and `load`
+makes the globals (`ResetGlobalVars`). So a build on a worker thread touches
+nothing that runs. A thread of renderfi that only compiled calls
+`asThreadCleanup`.
+
+```cpp
+// from: examples/angelscript/host.cpp#compile-stage
+    static RfResult RF_CALL sectionCompile(void* user, const RfScriptCompileInfo* info, RfScriptArtifact* out) {
+        Host* h = static_cast<Host*>(user);
+        // what is handed out stays valid until the next compile on this thread
+        static thread_local std::vector<uint8_t> bytes;
+        static thread_local CompileSink sink;
+        sink = CompileSink{};
+        sink.firstLine = (int)info->line;
+        std::string file = info->fileLength ? std::string(info->file, info->fileLength) : "script";
+        std::string name = "section" + std::to_string(info->script) + "#" + std::to_string(++h->moduleCount_);
+        int r = 0;
+        asIScriptModule* m = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(h->compileLock);
+            m = h->engine->GetModule(name.c_str(), asGM_ALWAYS_CREATE);
+            t_sink = &sink;
+            (info->mode == RF_SCRIPT_COMPILE_CACHED ? h->cachedBuilds : h->sourceBuilds)++;
+            if (info->mode == RF_SCRIPT_COMPILE_CACHED) {
+                ByteStream in;
+                in.data.assign(info->pCached, info->pCached + info->cachedSize);
+                r = m->LoadByteCode(&in);
+            } else {
+                // the line offset makes the module's lines the lines of the file
+                r = m->AddScriptSection(file.c_str(), info->source, info->sourceLength, (int)info->line - 1);
+                if (r >= 0) r = m->Build();
+            }
+            t_sink = nullptr;
+            if (r >= 0 && info->mode == RF_SCRIPT_COMPILE_SOURCE) {
+                ByteStream o;
+                if (m->SaveByteCode(&o) >= 0) bytes = std::move(o.data);
+                else bytes.clear();
+            }
+            if (r < 0) m->Discard();
+        }
+        // a thread of renderfi that only compiled: AngelScript's data of it goes
+        if (std::this_thread::get_id() != h->ownerThread) asThreadCleanup();
+        if (r < 0) {
+            for (size_t i = 0; i < sink.diags.size(); i++) {
+                sink.diags[i].message = sink.messages[i].data();
+                sink.diags[i].messageLength = sink.messages[i].size();
+            }
+            out->pDiagnostics = sink.diags.data();
+            out->diagnosticCount = (uint32_t)sink.diags.size();
+            return RF_ERROR_PARSE;
+        }
+        if (info->mode == RF_SCRIPT_COMPILE_SOURCE && !bytes.empty()) {
+            out->pData = bytes.data();
+            out->dataSize = bytes.size();
+        }
+        out->artifact = new BuiltSection{m};
+        return RF_SUCCESS;
+    }
+
+    // A module that was never started (it may come on any thread): it is
+    // discarded on the owner thread, at the next load or when the host ends.
+    static void RF_CALL artifactFree(void* user, void* artifact) {
+        Host* h = static_cast<Host*>(user);
+        BuiltSection* b = static_cast<BuiltSection*>(artifact);
+        std::lock_guard<std::mutex> lock(h->discardLock);
+        h->toDiscard.push_back(b->module);
+        delete b;
+    }
+```
+
+`rf_as_host --compile-scripts ASSETS OUT` builds the sections of an asset
+folder ahead of time, for `rf-bundle pack --compile-scripts`.
+
 ## Plugins and hot reload
 
 Each plugin has an owner. What it registers while its owner is current —
@@ -807,12 +1287,44 @@ builds the gauge plugin of `examples/plugins/gauge` into it):
 - After an unload the widget is gone, and a call is a script error that
   says the plugin is not loaded.
 
+Editor help and the compile stage:
+
+- `ui.` lists the methods of `Context` with the docs of the spec. A chain
+  (`ui.querySelector(...).`), a local variable, a parameter, `this.`,
+  `Result::` and the globals of the text complete. Nothing completes in a
+  comment or a string.
+- The functions of a native plugin complete, with their docs and signature
+  help.
+- Hover shows the doc of a method, of `ui`, and of a widget callback with
+  what the engine does. Signature help knows the active parameter.
+- In a widget class the missing callbacks complete as skeletons. "Implement
+  missing members" puts in all of them, and the class builds and registers.
+  The "New native widget" template builds, runs and keeps every rule of the
+  checklist.
+- The checklist finds a widget that has no name for screen readers and one
+  that keeps the Tab key, at their lines.
+- Typing a dot in the live editor shows the list of the host.
+- A second start takes the bytecode from the cache folder. A changed text
+  is compiled again.
+- A `<script defer>` section starts after its build. Two clicks wait for it
+  and run after the start. A compile error in the background is a
+  diagnostic with its line.
+- Artifacts made ahead of time start a section without a compile.
+
+The Rust test then starts `rf_as_host --language-server` and asks it for a
+completion list, the missing callbacks, signature help and a hover doc, as
+an editor does.
+
 `cargo test -p rf-gen` runs it (`tests/angelscript_host.rs`) when a C++
 compiler, `third_party/angelscript` and a current
 `target/release/librenderfi_c.a` are there; else it prints `skipped:` with
 what is missing. It never downloads anything and never runs cargo.
 
 ## Limits and next steps
+
+- The scanner of completion.cpp reads one file. It does not choose an
+  overload by the types of the arguments, and of the templates it knows
+  `array<T>`.
 
 - AngelScript keeps value types (`Value`, `Rect`, `string`, ...) on its
   own stack, which is aligned to 4 bytes. x86-64 and 64-bit ARM read such

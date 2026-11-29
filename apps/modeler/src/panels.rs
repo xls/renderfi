@@ -66,6 +66,7 @@ pub fn properties_schema() -> PropertySchema {
         .category(
             Category::new("material", "Material")
                 .title_key("panel.material")
+                .slot("prop-mat")
                 .field(Field::color("color", "Base Color").label_key("field.color").default(0xFF80_8080u32).doc("Base color"))
                 .field(Field::number("metallic", "Metallic").label_key("field.metallic").range(0.0, 1.0).step(0.05).slider().default(0.0))
                 .field(Field::number("roughness", "Roughness").label_key("field.roughness").range(0.0, 1.0).step(0.05).slider().default(0.5))

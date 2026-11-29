@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 51 | 16 | 29 | 3 |
+| 1. CSS | 52 | 16 | 28 | 3 |
 | 2. DOM and platform APIs | 19 | 18 | 6 | 1 |
 | 3. Library patterns | 15 | 5 | 4 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -48,7 +48,7 @@ The largest missing parts for a port of a React app:
 - **No router and no history.**
 - **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
 - **No video and no rich text editor** (`contenteditable`).
-- **CSS**: no `contain` and `content-visibility`, no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no counters, no `oklch()` and `lab()` colors, no `dvh` units, no single transform properties (`translate`, `rotate`, `scale`).
+- **CSS**: no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no counters, no `oklch()` and `lab()` colors, no `dvh` units, no single transform properties (`translate`, `rotate`, `scale`).
 
 ## 1. CSS
 
@@ -75,7 +75,7 @@ The largest missing parts for a port of a React app:
 | `scroll-behavior: smooth`, `overscroll-behavior: contain`, `scroll-snap-type: x mandatory`, `scroll-snap-align: center`, `scroll-padding: 8px` | the same: [Scrolling](guide/scrolling.md#the-css) | done | `crates/renderfi/src/scroll_tests.rs` | `scrolling/snap`, `scrolling/scroll-to`, `scrolling/overscroll` |
 | `scroll-margin: 8px`, `scrollbar-gutter: stable`, `scrollbar-width: thin`, `scrollbar-color: red blue` | scroll bars are styled as parts: [Scroll bars](guide/scrolling.md#scroll-bars) | missing | | |
 | `visibility: hidden` | the same, also `collapse`: [Paint](guide/css.md#paint) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/src/web_tests.rs` | |
-| `contain: paint`, `content-visibility: auto` | no property. Parts out of view are skipped by the engine; a long list uses `repeat` with `row-height` | missing | | |
+| `contain: paint`, `contain: strict`, `contain: layout`, `contain: size`, `contain: content`, `content-visibility: auto`, `contain-intrinsic-size: auto 24px` | the same: [Containment](guide/css.md#containment). The layout also stops by itself at the first box that keeps its size | done | `crates/renderfi/src/skip_tests.rs`, `crates/rf-layout/src/tests/incremental.rs` | |
 | `writing-mode: vertical-rl` | `direction` and the logical properties | missing | | |
 | `anchor-name: --a`, `position-anchor: --a` | anchor positioning: the widgets place their popups in code | missing | | |
 | `float: left`, `clear: both` | Flex or Grid; an inline box in a text node for a picture in text | not planned: legacy | | |

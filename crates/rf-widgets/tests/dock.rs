@@ -581,3 +581,33 @@ fn dragging_a_tab_or_a_splitter_does_not_select_text() {
     t.drag2((202.0, 300.0), (150.0, 300.0));
     assert!(t.ui.text_selection().is_empty(), "{:?}", t.ui.selected_text());
 }
+
+#[test]
+fn a_header_slot_sits_in_the_tab_strip_and_follows_its_panel() {
+    let mut t = Test::open(
+        r#"<dock id="dock"><dock-split>
+          <dock-area size="300"><dock-panel id="a" title="A" header-slot="pick"><box id="pick" style="width: 50; height: 16"/><box id="body"/></dock-panel><dock-panel id="b" title="B"/></dock-area>
+          <dock-area><dock-panel id="c" title="C"/></dock-area>
+        </dock-split></dock>"#,
+    );
+    let strip_of = |t: &Test, id: &str| t.rect_of(rf_widgets::tree::children(&t.ui, t.area(id))[0]);
+    // in the strip of its area: right of the tabs, left of the maximize button, no row of its own
+    let strip = strip_of(&t, "a");
+    let (pick, max) = (t.rect_of(t.by_id("pick")), t.rect_of(*rf_widgets::tree::children(&t.ui, t.area("a"))[0..1].iter().flat_map(|&s| rf_widgets::tree::children(&t.ui, s)).last().unwrap()));
+    assert!(pick.y >= strip.y && pick.y + pick.height <= strip.y + strip.height, "{pick:?} in {strip:?}");
+    assert!(pick.x >= strip.x + 120.0 && pick.x + pick.width <= max.x + 0.5, "{pick:?} before {max:?}");
+    assert_eq!(t.xywh(t.by_id("body")).1, 20.0, "the panel's other content starts below the strip");
+    // another tab is active: the slot is hidden with its panel
+    let b = t.tab("b");
+    t.click(b);
+    assert!(t.ui.layout(t.by_id("pick")).is_none_or(|l| l.rect.width == 0.0));
+    let a = t.tab("a");
+    t.click(a);
+    assert!(t.rect_of(t.by_id("pick")).width > 0.0);
+    // the panel moves to the other area: the slot goes with it
+    let (panel, target) = (t.by_id("a"), t.area("c"));
+    t.app.move_panel(&mut t.ui, panel, target, Zone::Center).unwrap();
+    t.update();
+    let (strip_c, pick) = (strip_of(&t, "c"), t.rect_of(t.by_id("pick")));
+    assert!(pick.x >= strip_c.x && pick.y >= strip_c.y && pick.y + pick.height <= strip_c.y + strip_c.height, "{pick:?} in {strip_c:?}");
+}

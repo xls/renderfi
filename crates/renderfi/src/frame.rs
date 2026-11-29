@@ -44,6 +44,12 @@ pub struct FrameStats {
     /// Of the matched nodes, those whose stable rules came from the match
     /// memo: alike nodes matched before (see match_memo.rs).
     pub memo_hits: usize,
+    /// Nodes laid out in the update. The others kept their layout: a
+    /// change ends at the first node above it that keeps its size.
+    pub laid_out: usize,
+    /// Texts shaped in the update: text that was not shaped before, or not
+    /// for a long time. Text that is in the text cache is not shaped again.
+    pub shaped: usize,
 }
 
 /// Layout result of one node.
@@ -758,6 +764,10 @@ pub(crate) struct FrameState {
     /// boxes moved on screen without a new layout.
     pub(crate) style_moved: bool,
     pub(crate) animator: Animator,
+    /// The layouts on the side that measured sizes sliding to `auto` (for
+    /// the tests: a slide is measured when it starts and when its content
+    /// changes, not in every frame).
+    pub(crate) auto_measures: u64,
     /// Moving nodes of which nothing can be seen (see `sleep_pass`): the
     /// style pass leaves them alone until they can be seen again. Their
     /// clocks run on: awake, they have the values of that time.
@@ -819,6 +829,8 @@ pub(crate) struct FrameState {
     filter: AncestorFilter,
     /// The nodes with a `container-type`.
     pub(crate) containers: Containers,
+    /// The nodes with `content-visibility: auto` or `hidden` (skip.rs).
+    pub(crate) skips: crate::skip::Skips,
     /// Nodes with an `inherit` that reads a declared value of a node
     /// above: they are styled again whenever their parent is.
     inheriting: FastSet<NodeId>,
@@ -860,6 +872,18 @@ pub(crate) struct FrameState {
     /// The scroll bar of a scroll container that is under the pointer or
     /// held (input.rs): it is drawn hovered or held.
     pub(crate) bar: Option<ContainerBar>,
+}
+
+/// `node` is inside `ancestor` (and is not it).
+fn is_below(ctx: &Context, node: NodeId, ancestor: NodeId) -> bool {
+    let mut up = ctx.node(node).and_then(|n| n.parent);
+    while let Some(a) = up {
+        if a == ancestor {
+            return true;
+        }
+        up = ctx.node(a).and_then(|n| n.parent);
+    }
+    false
 }
 
 /// The local layouts and what the running layout changed in them.
@@ -1264,6 +1288,18 @@ fn by_depth(ctx: &Context, nodes: impl Iterator<Item = NodeId>) -> Vec<NodeId> {
     list.into_iter().map(|e| e.1).collect()
 }
 
+/// The `contain` bits that make a node hold what is inside it: a
+/// `position: fixed` node inside is placed against it, and a `z-index`
+/// inside counts inside only (CSS: `contain: layout` and `paint`).
+const CONTAINS_ORDER: u8 = L::Style::CONTAIN_LAYOUT | style::CONTAIN_PAINT;
+
+/// A node with this style holds the fixed nodes inside it: they are placed
+/// against it, not against the window (CSS: a transform, `contain: layout`
+/// or `paint`).
+fn holds_fixed(cs: &ComputedStyle) -> bool {
+    cs.paint.transform.is_some() || cs.layout.contain & CONTAINS_ORDER != 0
+}
+
 /// True if a layout made for style `old` is still right for `new`.
 /// `whole_text`: any text property counts (native widgets may use them all).
 fn same_layout(old: &ComputedStyle, new: &ComputedStyle, whole_text: bool) -> bool {
@@ -1567,9 +1603,9 @@ fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle,
     }
 }
 
-/// Lay out pieces and boxes. `para` (the text node's style) gives the alignment.
-pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
-    let mut spans: Vec<Span> = pieces
+/// The spans rf-text shapes for `pieces`.
+fn spans_of<'a>(fonts: &FontCollection, set: &FontSet, pieces: &'a [Piece]) -> Vec<Span<'a>> {
+    pieces
         .iter()
         .map(|p| Span {
             text: &p.text,
@@ -1584,7 +1620,13 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
                 word_spacing: if p.style.rare != 0 { p.style.rare().word_spacing } else { 0.0 },
             },
         })
-        .collect();
+        .collect()
+}
+
+/// The layout options of a paragraph with the style `para` for the widths
+/// `w`. Shaping reads the direction and the breaking rules from them, the
+/// line breaker the widths, the alignment and the indent.
+fn layout_options(para: &TextStyle, w: Widths) -> LayoutOptions {
     let align = match para.align {
         TextAlign::Start => rf_text::TextAlign::Start,
         TextAlign::Center => rf_text::TextAlign::Center,
@@ -1607,19 +1649,18 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
         options.keep_words = para.bits & TextStyle::KEEP_WORDS != 0;
         options.break_spaces = para.bits & TextStyle::BREAK_SPACES != 0;
     }
-    if para.rare == 0 {
-        return rf_text::layout_inline(fonts, &spans, boxes, &options);
+    if para.rare != 0 {
+        options.no_hyphens = para.rare().flags & rf_core::style::TextRare::NO_HYPHENS != 0;
     }
-    rare_layout(fonts, &mut spans, boxes, &mut options, &para.rare())
+    options
 }
 
-/// [`text_layout`] for a paragraph with rare text values: `hyphens`,
-/// `font-feature-settings`, `font-variant-ligatures`, `text-wrap: balance`
-/// and `line-clamp`.
+/// The font features of a paragraph with rare text values
+/// (`font-feature-settings`, `font-variant-ligatures`); `tnum` is put on
+/// the spans.
 #[cold]
-fn rare_layout(fonts: &FontCollection, spans: &mut [Span], boxes: &[InlineBox], options: &mut LayoutOptions, rare: &rf_core::style::TextRare) -> TextLayout {
+fn rare_features(spans: &mut [Span], rare: &rf_core::style::TextRare) -> rf_text::Features {
     use rf_core::style::TextRare;
-    options.no_hyphens = rare.flags & TextRare::NO_HYPHENS != 0;
     let mut features = rf_text::Features::default();
     if rare.flags & TextRare::NO_LIGATURES != 0 {
         (features.liga, features.clig) = (false, false);
@@ -1635,7 +1676,50 @@ fn rare_layout(fonts: &FontCollection, spans: &mut [Span], boxes: &[InlineBox], 
             _ => {}
         }
     }
-    let run = |options: &LayoutOptions| rf_text::layout_inline_features(fonts, spans, boxes, options, &features);
+    features
+}
+
+/// Shape pieces and boxes, with no width: [`text_lines`] gives the lines
+/// for any widths. `para` (the text node's style) gives the direction and
+/// the breaking rules.
+pub(crate) fn text_shape(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle) -> rf_text::ShapedText {
+    let mut spans = spans_of(fonts, set, pieces);
+    let features = if para.rare == 0 { rf_text::Features::default() } else { rare_features(&mut spans, &para.rare()) };
+    rf_text::shape(fonts, &spans, boxes, &layout_options(para, Widths::default()), &features)
+}
+
+/// The lines of shaped text for the widths `w`: what [`text_layout`]
+/// gives for the same pieces, boxes, style and widths.
+pub(crate) fn text_lines(fonts: &FontCollection, shaped: &rf_text::ShapedText, para: &TextStyle, w: Widths) -> TextLayout {
+    let options = layout_options(para, w);
+    if para.rare == 0 {
+        return shaped.layout(fonts, &options);
+    }
+    rare_lines(fonts, &|options| shaped.layout(fonts, options), &options, &para.rare())
+}
+
+/// Lay out pieces and boxes. `para` (the text node's style) gives the alignment.
+pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
+    let mut spans = spans_of(fonts, set, pieces);
+    let options = layout_options(para, w);
+    if para.rare == 0 {
+        return rf_text::layout_inline(fonts, &spans, boxes, &options);
+    }
+    let rare = para.rare();
+    let features = rare_features(&mut spans, &rare);
+    // (these values lay the text out for more than one width: shaped once)
+    if rare.flags & rf_core::style::TextRare::BALANCE != 0 && w.wrap.is_some() {
+        let shaped = rf_text::shape(fonts, &spans, boxes, &options, &features);
+        return rare_lines(fonts, &|options| shaped.layout(fonts, options), &options, &rare);
+    }
+    rare_lines(fonts, &|options| rf_text::layout_inline_features(fonts, &spans, boxes, options, &features), &options, &rare)
+}
+
+/// The lines of a paragraph with rare text values: `text-wrap: balance`
+/// and `line-clamp`. `run` lays the text out for some options.
+#[cold]
+fn rare_lines(fonts: &FontCollection, run: &dyn Fn(&LayoutOptions) -> TextLayout, options: &LayoutOptions, rare: &rf_core::style::TextRare) -> TextLayout {
+    use rf_core::style::TextRare;
     let mut tl = run(options);
     // balance: the narrowest width that keeps the number of lines
     if rare.flags & TextRare::BALANCE != 0
@@ -1717,7 +1801,7 @@ pub(crate) fn words_together(fonts: &FontCollection, set: &FontSet, pieces: &[Pi
 
 /// Whether one-line text of this style depends on the width it is aligned
 /// in: not when it starts at the left.
-fn needs_width(para: &TextStyle) -> bool {
+pub(crate) fn needs_width(para: &TextStyle) -> bool {
     !matches!(para.align, TextAlign::Start | TextAlign::Left) || para.rtl || para.bidi == rf_core::style::UnicodeBidi::Plaintext
 }
 
@@ -1737,6 +1821,15 @@ fn text_direction(para: &TextStyle) -> (rf_text::Direction, bool) {
 /// change is never laid out again, and nothing needs invalidating (a change
 /// makes a different key).
 ///
+/// Text is shaped once, whatever widths it is laid out for:
+/// - One line that sits where it starts (a label, any text that is
+///   measured) is one layout. The same line aligned in a box is that
+///   layout moved (`TextLayout::aligned`), for every width of the box.
+/// - Text that is wrapped, or has more lines to align, keeps its shaped
+///   form (`rf_text::ShapedText`: the glyphs chosen, joined and kerned,
+///   with no width in it). The lines for each width are broken from it.
+/// - A line cut with "…" is kept by the width it was cut to.
+///
 /// The cache has a byte budget and two generations. New entries and the
 /// entries that are used go into the young one. When the young one is
 /// full, the old one is dropped and the young one becomes the old one. So
@@ -1746,19 +1839,43 @@ pub(crate) struct TextCache {
     old: TextGen,
     /// The bytes one generation may hold.
     budget: usize,
-    /// Entries dropped so far.
-    evicted: u64,
+    /// What the cache did so far.
+    stats: TextStats,
     /// The key being built (kept to reuse its allocation).
     key: Vec<u8>,
+}
+
+/// What the text cache holds and did (`Ui::text_stats`): counts since the
+/// `Ui` was made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextStats {
+    /// Entries in the cache now: layouts, shaped texts, widths of words.
+    pub entries: usize,
+    /// The bytes of the entries now. The cache holds at most twice its
+    /// budget (16 MB).
+    pub bytes: usize,
+    /// Texts shaped: the glyphs of a text were chosen, joined and kerned.
+    /// Text that is in the cache is not shaped again.
+    pub shaped: u64,
+    /// Layouts made from text that was shaped before: its lines broken
+    /// for another width, one line aligned in another width, a line cut
+    /// with "…".
+    pub derived: u64,
+    /// Layouts taken from the cache as they are.
+    pub hits: u64,
+    /// Entries dropped because the cache was full.
+    pub evicted: u64,
 }
 
 /// One generation of the text cache.
 #[derive(Default)]
 struct TextGen {
-    map: FastMap<u64, Vec<CachedText>>,
+    map: Buckets<Arc<TextLayout>>,
     /// The widest word of a text (`widest_word`), by key.
-    words: FastMap<u64, Vec<WordWidth>>,
-    /// The bytes of the entries (keys and layouts).
+    words: Buckets<f32>,
+    /// Shaped text, by key (with no width).
+    shaped: Buckets<Arc<rf_text::ShapedText>>,
+    /// The bytes of the entries (keys and values).
     bytes: usize,
     entries: usize,
 }
@@ -1766,15 +1883,54 @@ struct TextGen {
 /// The bytes one generation of the text cache may hold.
 const TEXT_CACHE_BUDGET: usize = 8 << 20;
 
+/// Text of this many bytes and more that may wrap keeps its shaped form
+/// from its first layout on (see `TextCache::layout`).
+const KEEP_SHAPED_FROM: usize = 64;
+
 impl Default for TextCache {
     fn default() -> TextCache {
-        TextCache { young: TextGen::default(), old: TextGen::default(), budget: TEXT_CACHE_BUDGET, evicted: 0, key: Vec::new() }
+        TextCache { young: TextGen::default(), old: TextGen::default(), budget: TEXT_CACHE_BUDGET, stats: TextStats::default(), key: Vec::new() }
     }
 }
 
-/// The bytes a text cache entry holds: its key and its layout.
-fn text_bytes(key: &[u8], layout: &TextLayout) -> usize {
-    key.len() + size_of::<CachedText>() + size_of::<TextLayout>() + layout.heap_bytes()
+/// The first byte of a key says what the entry is: a layout has the
+/// alignment there (a small number).
+const KEY_WORDS: u8 = u8::MAX;
+const KEY_SHAPED: u8 = u8::MAX - 1;
+const KEY_CUT: u8 = u8::MAX - 2;
+
+/// A kind of value in the text cache: where it is kept in a generation,
+/// and the bytes an entry holds (its key and its value).
+trait Cached: Clone {
+    fn map(g: &mut TextGen) -> &mut Buckets<Self>;
+    fn bytes(key: &[u8], value: &Self) -> usize;
+}
+
+impl Cached for Arc<TextLayout> {
+    fn map(g: &mut TextGen) -> &mut Buckets<Self> {
+        &mut g.map
+    }
+    fn bytes(key: &[u8], value: &Self) -> usize {
+        key.len() + size_of::<(Box<[u8]>, Self)>() + size_of::<TextLayout>() + value.heap_bytes()
+    }
+}
+
+impl Cached for f32 {
+    fn map(g: &mut TextGen) -> &mut Buckets<Self> {
+        &mut g.words
+    }
+    fn bytes(key: &[u8], _: &Self) -> usize {
+        key.len() + size_of::<(Box<[u8]>, Self)>()
+    }
+}
+
+impl Cached for Arc<rf_text::ShapedText> {
+    fn map(g: &mut TextGen) -> &mut Buckets<Self> {
+        &mut g.shaped
+    }
+    fn bytes(key: &[u8], value: &Self) -> usize {
+        key.len() + size_of::<(Box<[u8]>, Self)>() + size_of::<rf_text::ShapedText>() + value.heap_bytes()
+    }
 }
 
 /// Cache entries by the hash of their key: the keys with that hash and their values.
@@ -1795,25 +1951,32 @@ fn take_from<V>(map: &mut Buckets<V>, hash: u64, i: usize) -> (Box<[u8]>, V) {
     e
 }
 
-/// A text cache entry: its full key and the layout.
-type CachedText = (Box<[u8]>, Arc<TextLayout>);
-/// The widest word of a text: its full key and the width.
-type WordWidth = (Box<[u8]>, f32);
+/// The hash of a key.
+fn key_hash(sig: &[u8]) -> u64 {
+    use std::hash::Hasher as _;
+    let mut h = rf_util::FastHasher::default();
+    h.write(sig);
+    h.finish()
+}
+
 /// Text sizes by (node, known width, known height, available width).
 type Measured = FastMap<(NodeId, u32, u32, u32), L::Size<f32>>;
 
 impl TextCache {
-    /// For memory reports: the bytes of the entries (keys and layouts),
+    /// For memory reports: the bytes of the entries (keys and values),
     /// and how many there are. The layouts' addresses go into `seen`.
     fn memory(&self, seen: &mut FastSet<usize>) -> (usize, usize) {
         let mut bytes = self.key.capacity();
         for g in [&self.young, &self.old] {
-            bytes += rf_util::mem::map_bytes(&g.map) + rf_util::mem::map_bytes(&g.words);
-            for (key, _) in g.words.values().flatten() {
-                bytes += key.len() + size_of::<WordWidth>();
+            bytes += rf_util::mem::map_bytes(&g.map) + rf_util::mem::map_bytes(&g.words) + rf_util::mem::map_bytes(&g.shaped);
+            for (key, w) in g.words.values().flatten() {
+                bytes += <f32 as Cached>::bytes(key, w);
+            }
+            for (key, shaped) in g.shaped.values().flatten() {
+                bytes += Cached::bytes(key, shaped);
             }
             for (key, layout) in g.map.values().flatten() {
-                bytes += key.len() + size_of::<CachedText>();
+                bytes += key.len() + size_of::<(Box<[u8]>, Arc<TextLayout>)>();
                 if seen.insert(Arc::as_ptr(layout) as usize) {
                     bytes += size_of::<TextLayout>() + layout.heap_bytes();
                 }
@@ -1822,10 +1985,16 @@ impl TextCache {
         (bytes, self.young.entries + self.old.entries)
     }
 
+    /// What the cache holds and did.
+    pub(crate) fn stats(&self) -> TextStats {
+        TextStats { entries: self.young.entries + self.old.entries, bytes: self.young.bytes + self.old.bytes, ..self.stats }
+    }
+
     /// (entries, bytes of the entries, entries dropped so far): for tests.
     #[cfg(test)]
     pub(crate) fn counts(&self) -> (usize, usize, u64) {
-        (self.young.entries + self.old.entries, self.young.bytes + self.old.bytes, self.evicted)
+        let s = self.stats();
+        (s.entries, s.bytes, s.evicted)
     }
 
     /// Set the bytes one generation may hold (for tests).
@@ -1834,37 +2003,30 @@ impl TextCache {
         self.budget = bytes;
     }
 
-    /// The layout of `sig`: from the young generation, or from the old
+    /// The value of `sig`: from the young generation, or from the old
     /// one (it moves to the young one: it is used).
-    fn find(&mut self, hash: u64, sig: &[u8]) -> Option<Arc<TextLayout>> {
-        if let Some(i) = find_in(&self.young.map, hash, sig) {
-            return Some(self.young.map[&hash][i].1.clone());
+    fn find<V: Cached>(&mut self, hash: u64, sig: &[u8]) -> Option<V> {
+        let young = V::map(&mut self.young);
+        if let Some(i) = find_in(young, hash, sig) {
+            return Some(young[&hash][i].1.clone());
         }
-        let i = find_in(&self.old.map, hash, sig)?;
-        let e = take_from(&mut self.old.map, hash, i);
-        let bytes = text_bytes(&e.0, &e.1);
+        let old = V::map(&mut self.old);
+        let i = find_in(old, hash, sig)?;
+        let e = take_from(old, hash, i);
+        let bytes = V::bytes(&e.0, &e.1);
         self.old.bytes -= bytes;
         self.old.entries -= 1;
-        let tl = e.1.clone();
-        self.young.map.entry(hash).or_default().push(e);
+        let value = e.1.clone();
+        V::map(&mut self.young).entry(hash).or_default().push(e);
         self.added(bytes);
-        Some(tl)
+        Some(value)
     }
 
-    /// The widest word of `sig` (see `find`).
-    fn find_word(&mut self, hash: u64, sig: &[u8]) -> Option<f32> {
-        if let Some(i) = find_in(&self.young.words, hash, sig) {
-            return Some(self.young.words[&hash][i].1);
-        }
-        let i = find_in(&self.old.words, hash, sig)?;
-        let e = take_from(&mut self.old.words, hash, i);
-        let bytes = e.0.len() + size_of::<WordWidth>();
-        self.old.bytes -= bytes;
-        self.old.entries -= 1;
-        let w = e.1;
-        self.young.words.entry(hash).or_default().push(e);
+    /// Keep `value` for `sig` (in the young generation).
+    fn keep<V: Cached>(&mut self, hash: u64, sig: &[u8], value: V) {
+        let bytes = V::bytes(sig, &value);
+        V::map(&mut self.young).entry(hash).or_default().push((sig.into(), value));
         self.added(bytes);
-        Some(w)
     }
 
     /// The full key of a layout as bytes (numbers as raw bytes: no
@@ -1881,14 +2043,15 @@ impl TextCache {
         let indent = if para.rare != 0 { para.rare().indent } else { 0.0 };
         let extra = rules != 0 || indent != 0.0 || para.rare != 0;
         sig.push(para.rtl as u8 | (para.bidi as u8) << 1 | (extra as u8) << 7);
+        // (the widths are in the key at a fixed place: after the two bytes above)
+        sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
+        sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         if extra {
             sig.extend_from_slice(&rules.to_le_bytes());
             sig.extend_from_slice(&indent.to_bits().to_le_bytes());
             // (the rare values of the paragraph: clamp, balance, features ...)
             sig.extend_from_slice(&para.rare.to_le_bytes());
         }
-        sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
-        sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         for p in pieces {
             let st = &p.style;
             sig.extend_from_slice(&font_for(fonts, set, st).0.to_le_bytes());
@@ -1928,20 +2091,17 @@ impl TextCache {
     /// number is kept per text, not a layout per word. Plain text is
     /// measured with one layout for all its words (`words_together`).
     fn widest_word(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &TextStyle) -> f32 {
-        use std::hash::Hasher as _;
         let (mut sig, _) = self.sign(fonts, set, pieces, &[], para, Widths::default());
         // (no alignment has this number: the key is not a layout's)
-        sig[0] = u8::MAX;
-        let mut h = rf_util::FastHasher::default();
-        h.write(&sig);
-        let hash = h.finish();
-        if let Some(w) = self.find_word(hash, &sig) {
+        sig[0] = KEY_WORDS;
+        let hash = key_hash(&sig);
+        if let Some(w) = self.find::<f32>(hash, &sig) {
             self.key = sig;
             return w;
         }
+        self.stats.shaped += 1;
         let w = words_together(fonts, set, pieces, para).unwrap_or_else(|| words_alone(fonts, set, pieces, para));
-        self.young.words.entry(hash).or_default().push((sig.as_slice().into(), w));
-        self.added(sig.len() + size_of::<WordWidth>());
+        self.keep(hash, &sig, w);
         self.key = sig;
         w
     }
@@ -1953,12 +2113,11 @@ impl TextCache {
         self.young.entries += 1;
         if self.young.bytes > self.budget {
             let old = std::mem::replace(&mut self.old, std::mem::take(&mut self.young));
-            self.evicted += old.entries as u64;
+            self.stats.evicted += old.entries as u64;
         }
     }
 
-    fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> Arc<TextLayout> {
-        use std::hash::Hasher as _;
+    pub(crate) fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> Arc<TextLayout> {
         // Start-aligned text does not depend on the width it is aligned
         // in: measuring and the final layout of `nowrap` text share one entry.
         let w = if needs_width(para) { w } else { Widths { align: None, ..w } };
@@ -1967,35 +2126,126 @@ impl TextCache {
         // the bucket. Each piece has a fixed-size header with its length,
         // so text and numbers cannot be mistaken for each other.
         let (mut sig, extra) = self.sign(fonts, set, pieces, boxes, para, w);
-        let mut h = rf_util::FastHasher::default();
-        h.write(&sig);
-        let hash = h.finish();
-        if let Some(tl) = self.find(hash, &sig) {
+        let hash = key_hash(&sig);
+        if let Some(tl) = self.find::<Arc<TextLayout>>(hash, &sig) {
+            self.stats.hits += 1;
             self.key = sig;
             return tl;
         }
+        // (where the two widths are in the key, and a width that is not set)
+        const WRAP: std::ops::Range<usize> = 2..6;
+        const ALIGN: std::ops::Range<usize> = 6..10;
+        const NO_WIDTH: [u8; 4] = u32::MAX.to_le_bytes();
         // Start-aligned text that fits the wrap width is laid out as
         // without one: share that entry (a label is measured without a
         // width, then laid out in its box) instead of keeping a copy.
         if let Some(wrap) = w.wrap.filter(|_| !extra && !needs_width(para) && boxes.is_empty()) {
-            // (the wrap width is in the key at a fixed place: after the two flag bytes)
-            let at = 2;
-            sig[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-            let mut h = rf_util::FastHasher::default();
-            h.write(&sig);
-            let free = self.find(h.finish(), &sig);
-            sig[at..at + 4].copy_from_slice(&wrap.to_bits().to_le_bytes());
+            sig[WRAP].copy_from_slice(&NO_WIDTH);
+            let free = self.find::<Arc<TextLayout>>(key_hash(&sig), &sig);
+            sig[WRAP].copy_from_slice(&wrap.to_bits().to_le_bytes());
             if let Some(tl) = free.filter(|tl| tl.width <= wrap) {
+                self.stats.hits += 1;
                 self.key = sig;
                 return tl;
             }
         }
-        let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, w));
-        let bytes = text_bytes(&sig, &tl);
-        self.young.map.entry(hash).or_default().push((sig.as_slice().into(), tl.clone()));
-        self.added(bytes);
+        let tl = match (w.wrap, w.align) {
+            // One line per paragraph, where it starts: one layout, and no
+            // more is asked of most texts. A long text that may wrap most
+            // often does, in the box it gets: its shaped form is kept now.
+            (None, None) if para.nowrap || pieces.iter().map(|p| p.text.len()).sum::<usize>() < KEEP_SHAPED_FROM => {
+                self.stats.shaped += 1;
+                text_layout(fonts, set, pieces, boxes, para, w)
+            }
+            // One line aligned in a width: the line laid out where it
+            // starts (the measured one), moved. Text with more lines, and
+            // text whose indent comes from the width, is laid out from its
+            // shaped form.
+            (None, Some(width)) if !extra => {
+                sig[ALIGN].copy_from_slice(&NO_WIDTH);
+                let free_hash = key_hash(&sig);
+                let free = match self.find::<Arc<TextLayout>>(free_hash, &sig) {
+                    Some(tl) => tl,
+                    None => {
+                        self.stats.shaped += 1;
+                        let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, Widths::default()));
+                        self.keep(free_hash, &sig, tl.clone());
+                        tl
+                    }
+                };
+                sig[ALIGN].copy_from_slice(&width.to_bits().to_le_bytes());
+                match free.aligned(layout_options(para, w).align, width) {
+                    Some(tl) => {
+                        self.stats.derived += 1;
+                        tl
+                    }
+                    None => self.lines(fonts, set, pieces, boxes, para, w, &mut sig),
+                }
+            }
+            _ => self.lines(fonts, set, pieces, boxes, para, w, &mut sig),
+        };
+        let tl = Arc::new(tl);
+        self.keep(hash, &sig, tl.clone());
         self.key = sig;
         tl
+    }
+
+    /// The layout of text for the widths `w`, from its shaped form: taken
+    /// from the cache, or made and kept there. `sig` is the key of the
+    /// layout (it is the same after the call).
+    #[allow(clippy::too_many_arguments)]
+    fn lines(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths, sig: &mut [u8]) -> TextLayout {
+        // the key of the shaped text: the layout's, with no widths and no alignment
+        let (kind, widths) = (sig[0], <[u8; 8]>::try_from(&sig[2..10]).expect("eight bytes"));
+        sig[0] = KEY_SHAPED;
+        sig[2..10].fill(u8::MAX);
+        let hash = key_hash(sig);
+        let shaped = match self.find::<Arc<rf_text::ShapedText>>(hash, sig) {
+            Some(shaped) => {
+                self.stats.derived += 1;
+                shaped
+            }
+            None => {
+                self.stats.shaped += 1;
+                let shaped = Arc::new(text_shape(fonts, set, pieces, boxes, para));
+                self.keep(hash, sig, shaped.clone());
+                shaped
+            }
+        };
+        sig[0] = kind;
+        sig[2..10].copy_from_slice(&widths);
+        text_lines(fonts, &shaped, para, w)
+    }
+
+    /// `tl` (the layout of this text for `w`) cut to `width` with "…" at
+    /// its end (`TextLayout::ellipsize`), kept by that width. `None`: it
+    /// fits, or it is not text that is cut.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ellipsized(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths, tl: &TextLayout, width: f32) -> Option<Arc<TextLayout>> {
+        if !tl.overflows(width) {
+            return None;
+        }
+        let w = if needs_width(para) { w } else { Widths { align: None, ..w } };
+        let (mut sig, _) = self.sign(fonts, set, pieces, boxes, para, w);
+        // the key of the cut line: the layout's, with the alignment and the cut width after it
+        sig.push(sig[0]);
+        sig.extend_from_slice(&width.to_bits().to_le_bytes());
+        sig[0] = KEY_CUT;
+        let hash = key_hash(&sig);
+        let cut = match self.find::<Arc<TextLayout>>(hash, &sig) {
+            Some(cut) => {
+                self.stats.hits += 1;
+                Some(cut)
+            }
+            None => tl.ellipsize(fonts, width).map(|cut| {
+                self.stats.derived += 1;
+                let cut = Arc::new(cut);
+                self.keep(hash, &sig, cut.clone());
+                cut
+            }),
+        };
+        self.key = sig;
+        cut
     }
 }
 
@@ -2590,6 +2840,9 @@ struct Adapter<'a> {
     /// The window's size: what fixed nodes are placed against, also
     /// inside a widget that places its children.
     window: L::Size<f32>,
+    /// The nodes whose content is skipped (`content-visibility`): the
+    /// layout sees each as a leaf of a given content size.
+    skips: &'a crate::skip::Skips,
 }
 
 impl<'a> Adapter<'a> {
@@ -2610,6 +2863,7 @@ impl<'a> Adapter<'a> {
         out: &'a RefCell<Local>,
         scratch: &'a RefCell<Vec<L::LayoutCache<NodeId>>>,
         window: (f32, f32),
+        skips: &'a crate::skip::Skips,
     ) -> Adapter<'a> {
         Adapter {
             ctx,
@@ -2631,6 +2885,7 @@ impl<'a> Adapter<'a> {
             text_cache,
             native: inputs.native.map(|store| crate::native::LayoutHook::new(store, vars, sheets, scale, inputs.now, inputs.focused)),
             window: L::Size { width: window.0, height: window.1 },
+            skips,
         }
     }
 
@@ -3007,7 +3262,8 @@ impl L::LayoutTree for &Adapter<'_> {
 
     fn child_count(&self, node: NodeId) -> usize {
         // text nodes are leaves: their span children are part of the text
-        if is_kind(self.ctx, node, self.types.text) {
+        // (and a node whose content is skipped has nothing inside)
+        if is_kind(self.ctx, node, self.types.text) || self.skips.skipped(node) {
             return 0;
         }
         // so is a native widget that places its children itself
@@ -3037,6 +3293,11 @@ impl L::LayoutTree for &Adapter<'_> {
             || is_kind(self.ctx, node, self.svg_type)
             || self.native.as_ref().is_some_and(|n| n.store.borrow().has(node))
             || is_kind(self.ctx, node, self.image_type)
+            || self.skips.skipped(node)
+    }
+
+    fn left_out(&self, node: NodeId) -> bool {
+        self.skips.skipped(node)
     }
 
     /// Start-aligned plain text with nothing rare in it: wrapped at the
@@ -3053,6 +3314,10 @@ impl L::LayoutTree for &Adapter<'_> {
     }
 
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
+        // a node whose content is skipped: the size that content counts as
+        if let Some((w, h)) = self.skips.content_size(node, self.style(node)) {
+            return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
+        }
         if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
@@ -3241,6 +3506,7 @@ impl FrameState {
         // (FrameState has a Drop: no struct update syntax)
         let mut frame = FrameState::default();
         frame.flat = rf_util::env::on("RF_PAINT_FLAT");
+        frame.cache.set_checks(rf_util::env::flag("RF_LAYOUT_CHECKS") != Some(false));
         if frame.flat {
             // nothing is kept: no need to note what changed
             frame.kept.drop_all();
@@ -3296,6 +3562,13 @@ impl FrameState {
         }
     }
 
+    /// Turn the layout's checks off or on (`RF_LAYOUT_CHECKS`; see
+    /// `rf_layout::LayoutCache::set_checks`). The layout is the same.
+    #[cfg(test)]
+    pub(crate) fn set_layout_checks(&mut self, on: bool) {
+        self.cache.set_checks(on);
+    }
+
     // ---- hooks for native widgets (native.rs) ----
 
     /// Lay `node` out again on the next update (a native widget's wanted
@@ -3340,6 +3613,14 @@ impl FrameState {
         self.visual_version += 1;
         self.kept.touch(node);
         self.touch(ctx, node, true);
+    }
+
+    /// A child got another place from the widget that placed it. The kept
+    /// piece of the child holds its commands at the old place (the place
+    /// is applied inside the piece, not from above): it is made again. The
+    /// pictures of its layers stay.
+    pub(crate) fn child_moved(&mut self, child: NodeId) {
+        self.kept.touch(child);
     }
 
     /// A change the kept pictures of layers (layers.rs) do not follow by
@@ -3500,6 +3781,7 @@ impl FrameState {
         self.modals.clear();
         self.top.clear();
         self.containers.clear();
+        self.skips.clear();
         self.inheriting.clear();
         self.child_vars.clear();
         self.sheets.clear();
@@ -3582,6 +3864,7 @@ impl FrameState {
                 if !self.containers.is_empty() {
                     self.containers.remove(&n);
                 }
+                self.skips.forget(n);
                 if !self.inheriting.is_empty() {
                     self.inheriting.remove(&n);
                 }
@@ -4533,7 +4816,12 @@ impl FrameState {
         match &transition {
             Some(t) => {
                 let specs = self.animator.specs(t, &mut pass.warnings);
-                let last = self.layout(id).or_else(|| self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed)).map(|l| (l.rect.width, l.rect.height));
+                // (the size in the box that `width` and `height` measure)
+                let content_box = cs.layout.content_box;
+                let last = self
+                    .layout(id)
+                    .or_else(|| self.before.get(i)?.as_ref().filter(|l| l.id == id && l.placed))
+                    .map(|l| if content_box { (l.content.width, l.content.height) } else { (l.rect.width, l.rect.height) });
                 let r = self.animator.apply(id, Arc::make_mut(&mut cs), &specs, now, last);
                 pass.any_running |= r.any;
                 if r.any {
@@ -4598,13 +4886,23 @@ impl FrameState {
                 _ => !self.code_moves.is_empty() && self.code_moves.is_moving(id, now),
             };
         }
+        // `content-visibility` on a box (nearly no node has it): what is
+        // inside may be skipped. Text, pictures and native widgets have
+        // nothing inside that the layout sees.
+        if cs.content_visibility != style::ContentVisibility::Visible || !self.skips.is_empty() {
+            let leaf = is_kind(ctx, id, pass.types.text) || is_kind(ctx, id, pass.types.svg) || is_kind(ctx, id, ctx.registry().find(atoms::IMAGE)) || pass.inputs.native.is_some_and(|n| n.borrow().has(id));
+            let kind = if leaf { style::ContentVisibility::Visible } else { cs.content_visibility };
+            if self.skips.set(ctx, id, kind) {
+                self.layout_dirty.push(id);
+            }
+        }
         // a container for `@container` rules (nearly no node is one)
-        if cs.layout.contain != 0 {
+        if cs.layout.contain & style::CONTAIN_QUERY != 0 {
             let names = match explicit(atoms::CONTAINER_NAME) {
                 Some(Value::String(s)) => s,
                 _ => Arc::from(""),
             };
-            let inline_only = cs.layout.contain & 2 == 0;
+            let inline_only = cs.layout.contain & 0x02 == 0;
             match self.containers.get_mut(&id) {
                 Some(c) if c.names == names && c.inline_only == inline_only => {}
                 // (the next look at the sizes styles the nodes inside again)
@@ -4684,7 +4982,7 @@ impl FrameState {
             Arc::make_mut(&mut cs).layout.position = L::Position::Absolute;
         }
         let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
-        let has_transform = cs.paint.transform.is_some();
+        let has_transform = holds_fixed(&cs);
         // (a sticky node is drawn above what scrolls under it: it is lifted too)
         let sticky = cs.sticky && id != pass.root;
         let lifted = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
@@ -4746,7 +5044,7 @@ impl FrameState {
                 }
             };
         }
-        let had_transform = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| l.style.paint.transform.is_some());
+        let had_transform = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| holds_fixed(&l.style));
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
                 // The picture of the node changes only with what the display
@@ -4925,7 +5223,7 @@ impl FrameState {
         if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() {
             // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
-            (self.stats.styled, self.stats.matched) = (0, 0);
+            (self.stats.styled, self.stats.matched, self.stats.laid_out, self.stats.shaped) = (0, 0, 0, 0);
             return self.stats;
         }
         let t0 = Instant::now();
@@ -5114,21 +5412,60 @@ impl FrameState {
             self.animator.prune(|n| ctx.node(n).is_some());
         }
         let viewport = L::Size { width: L::AvailableSpace::Definite(width), height: L::AvailableSpace::Definite(height) };
-        // sizes animating to `auto`: measure them with one layout of the end
-        // styles, on the side (the kept layout is not touched)
-        let pending = self.animator.take_pending();
-        if !pending.is_empty() {
-            // every moving node is measured at its end, not where it is now
+        // Which nodes need a new layout: new ones, ones with a changed
+        // layout property or content, ones whose style changed in a way
+        // layout can see.
+        let mut relaid: Vec<NodeId> = std::mem::take(&mut self.layout_dirty);
+        relaid.retain(|&id| self.layout(id).is_some());
+        // `new_style[k]`: the node `relaid[k]` has another layout style or
+        // is new. The others changed only in what is in them (a text, a
+        // picture, the list of children): the layout checks whether they
+        // kept their sizes (rf-layout).
+        let mut new_style: Vec<bool> = vec![false; relaid.len()];
+        for &(id, same) in &restyled {
+            let Some(n) = ctx.node(id) else { continue };
+            if !(same == Some(true) && n.dirty & rf_core::tree::dirty::LAYOUT == 0) {
+                relaid.push(id);
+                new_style.push(same != Some(true));
+            }
+        }
+        // Sizes that slide to `auto` are measured with a layout on the side
+        // (the kept layout is not touched): when the slide starts, and again
+        // in each frame in which something inside the node got a new
+        // layout (a section that opens or shuts inside a section that
+        // slides, new content). So a slide follows its content, as `auto`
+        // does in CSS, and it does not jump at its end.
+        let mut measure = self.animator.take_pending();
+        let slides = self.animator.auto_slides();
+        if !slides.is_empty() {
+            for &id in &relaid {
+                let mut up = ctx.node(id).and_then(|n| n.parent);
+                while let Some(a) = up {
+                    if slides.contains(&a) && !measure.contains(&a) {
+                        measure.push(a);
+                    }
+                    up = ctx.node(a).and_then(|n| n.parent);
+                }
+            }
+        }
+        while !measure.is_empty() {
+            // the deepest first: a slide inside a slide is measured first,
+            // and the outer one is measured with it as it is now
+            let pass: Vec<NodeId> = measure.iter().copied().filter(|&n| !measure.iter().any(|&m| m != n && is_below(ctx, m, n))).collect();
+            measure.retain(|n| !pass.contains(n));
+            self.auto_measures += 1;
+            // each node of the pass is measured with its own end style
             let mut now_styles: Vec<(usize, Arc<ComputedStyle>)> = Vec::new();
-            for (id, end) in self.animator.ends() {
+            for &id in &pass {
                 if let Some(i) = id.index()
+                    && let Some(end) = self.animator.end_style(id)
                     && let Some(Some(nl)) = self.layouts.get_mut(i)
                 {
                     now_styles.push((i, std::mem::replace(&mut nl.style, Arc::new(end.clone()))));
                 }
             }
             let side = RefCell::new(Local::default());
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch, (width, height));
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch, (width, height), &self.skips);
             adapter.side(|cache| L::compute_layout_cached(&mut &adapter, root, viewport, cache));
             for t in by_depth(ctx, self.boxed.iter().copied()) {
                 adapter.final_text(t);
@@ -5142,24 +5479,12 @@ impl FrameState {
             }
             // the styles change now: nothing measured with them holds
             self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
-            for id in pending {
+            for id in pass {
                 let i = id.index().unwrap();
                 if let (Some(Some(l)), Some(Some(nl))) = (side.rects.get(i), self.layouts.get_mut(i)) {
                     self.kept.touch(id);
                     self.animator.resolve(id, (l.rect.width, l.rect.height), Arc::make_mut(&mut nl.style), inputs.now);
                 }
-            }
-        }
-
-        // Which nodes need a new layout: new ones, ones with a changed
-        // layout property or content, ones whose style changed in a way
-        // layout can see.
-        let mut relaid: Vec<NodeId> = std::mem::take(&mut self.layout_dirty);
-        relaid.retain(|&id| self.layout(id).is_some());
-        for &(id, same) in &restyled {
-            let Some(n) = ctx.node(id) else { continue };
-            if !(same == Some(true) && n.dirty & rf_core::tree::dirty::LAYOUT == 0) {
-                relaid.push(id);
             }
         }
         let styled = restyled.len();
@@ -5192,9 +5517,16 @@ impl FrameState {
         self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
         // text nodes whose boxes were laid out again, parents first
         let mut redo: Vec<NodeId> = Vec::new();
+        let laid_before = self.cache.counters().laid_out;
+        let laid_out;
+        let shaped_before = self.text_cache.borrow().stats.shaped;
         {
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height));
-            for &n in &relaid {
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height), &self.skips);
+            // (a node listed in both ways has another style: marked last)
+            for (&n, _) in relaid.iter().zip(&new_style).filter(|e| !*e.1) {
+                self.cache.mark_content(n.index().unwrap(), n);
+            }
+            for (&n, _) in relaid.iter().zip(&new_style).filter(|e| *e.1) {
                 self.cache.mark(n.index().unwrap());
             }
             // Some nodes lay out what is inside them on the side, not through
@@ -5230,10 +5562,27 @@ impl FrameState {
                     }
                 }
             }
+            // A changed node inside a node whose content is skipped: nothing
+            // is laid out there, so the results of it and of the nodes up
+            // to the skipped one are dropped (they are made when it shows).
+            if !self.skips.is_empty() {
+                let mut path = Vec::new();
+                for &n in &relaid {
+                    path.clear();
+                    for a in std::iter::successors(Some(n), |&n| parent(n)) {
+                        if a != n && self.skips.skipped(a) {
+                            path.drain(..).for_each(|p: NodeId| self.cache.mark(p.index().unwrap()));
+                            break;
+                        }
+                        path.push(a);
+                    }
+                }
+            }
             for &n in &relaid {
                 self.cache.propagate(&&adapter, n);
             }
             L::compute_layout_cached(&mut &adapter, root, viewport, &mut self.cache);
+            laid_out = (self.cache.counters().laid_out - laid_before) as usize;
             if any {
                 // Measuring laid the boxes in text out for some width. Now
                 // every text node has its size: lay its boxes out for that.
@@ -5275,6 +5624,17 @@ impl FrameState {
         rf_trace::zone!(_phase => "ui.text");
         let changed = std::mem::take(&mut self.local.get_mut().changed);
         self.last_changed = changed.len();
+        // (the groups of `content-visibility` nodes follow the boxes and the child lists)
+        if !self.skips.is_empty() {
+            for &n in &relaid {
+                self.skips.moved(n);
+            }
+            for &(n, _) in &changed {
+                if let Some(p) = ctx.node(n).and_then(|n| n.parent) {
+                    self.skips.moved(p);
+                }
+            }
+        }
         // incremental layout: how many boxes this update changed
         rf_trace::counter!("new boxes", changed.len());
         // nodes to build again (the others only move)
@@ -5309,6 +5669,11 @@ impl FrameState {
                 // a fixed node: its box is measured from the window's corner
                 // (when its parent has a place: else it has none either)
                 Some(p) if !self.fixed.is_empty() && self.fixed.contains(&id) => self.layout(p).filter(|l| !l.is_span).map(|_| (0.0, 0.0)),
+                // what is inside a node whose content is skipped has no place
+                Some(p) if self.skips.skipped(p) => {
+                    self.unplace(ctx, id);
+                    None
+                }
                 // (a span has no box: nothing in it has a place)
                 Some(p) => self.layout(p).filter(|l| !l.is_span).map(|l| (l.rect.x, l.rect.y)),
             };
@@ -5360,7 +5725,8 @@ impl FrameState {
             rf_trace::startup::add("layout", us(total - t_style), us(t_flex - t_style));
             rf_trace::startup::add("text and places", us(total - t_flex), us(total - t_flex));
         }
-        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, ..Default::default() };
+        let shaped = (self.text_cache.borrow().stats.shaped - shaped_before) as usize;
+        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, shaped, ..Default::default() };
         self.stats
     }
 
@@ -5429,7 +5795,7 @@ impl FrameState {
                         opacity *= pl.paint.opacity;
                     }
                     shown &= pl.layout.display != L::Display::None;
-                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) {
+                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) || pl.layout.contain & CONTAINS_ORDER != 0 {
                     context = p;
                     break;
                 }
@@ -5484,9 +5850,10 @@ impl FrameState {
         !self.contained.is_empty() && std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).any(|p| self.contained.contains_key(&p))
     }
 
-    /// Is there a node with a transform above `id`?
+    /// Is there a node above `id` that holds the fixed nodes inside it (a
+    /// transform, `contain: layout` or `paint`)?
     fn under_transform(&self, ctx: &Context, id: NodeId) -> bool {
-        std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).any(|p| self.layout_style(p).is_some_and(|s| s.paint.transform.is_some()))
+        std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).any(|p| self.layout_style(p).is_some_and(holds_fixed))
     }
 
     /// The offset `off` of a sticky node's box (see `display_list`) after
@@ -5624,9 +5991,9 @@ impl FrameState {
                         } else {
                             // text-overflow: ellipsis, for one line that is cut at the box
                             if own.bits & TextStyle::ELLIPSIS != 0 && w.wrap.is_none() && nl.style.paint.clip
-                                && let Some(cut) = tl.ellipsize(fonts, content.width)
+                                && let Some(cut) = self.text_cache.borrow_mut().ellipsized(fonts, &set, &p.list, &boxes, &own, w, &tl, content.width)
                             {
-                                tl = Arc::new(cut);
+                                tl = cut;
                             }
                             // a text broken across columns: its later lines move
                             if let Some(pieces) = self.pieces_of(ctx, &types, id) {
@@ -5725,6 +6092,11 @@ impl FrameState {
                         self.unplace(ctx, c);
                     }
                 }
+            }
+        } else if self.skips.skipped(id) {
+            // its content is skipped: what is inside has no place
+            for k in 0..ctx.node(id).map_or(0, |n| n.children.len()) {
+                self.unplace(ctx, ctx.node(id).unwrap().children[k]);
             }
         } else if let Some(n) = ctx.node(id) {
             // The children follow a move. After a rebuild they are looked at
@@ -6081,6 +6453,10 @@ impl FrameState {
         if none(id) || path.iter().any(|&p| none(p)) {
             return true;
         }
+        // (inside a node whose content is skipped: nothing of it is drawn)
+        if !self.skips.is_empty() && path.iter().any(|&p| self.skips.skipped(p)) {
+            return true;
+        }
         // (a node that has no box yet, and is not below `display: none`: not known)
         let Some(l) = self.layout(id) else { return false };
         if path.iter().any(|&p| self.layout(p).is_none()) {
@@ -6089,24 +6465,32 @@ impl FrameState {
         if l.style.text.hidden && ctx.node(id).is_none_or(|n| n.children.is_empty()) {
             return true;
         }
-        // where the display list does not cull (see `display_list`)
-        let moves = |n: NodeId, l: &NodeLayout| {
-            let ps = &l.style.paint;
-            ps.transform.is_some() || l.transform_animating || l.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&n) || self.glides.offset(n).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&n))
-        };
         // (the node itself is culled by its ink, which is `ALL` when it is drawn
         // somewhere else than its box: `own_ink`)
         if self.spaces || self.lift_path.contains(&id) {
             return false;
         }
+        let Some((clip, off)) = self.clip_of(scroll, &path) else { return false };
+        outside(self.ink_of(ctx, ink, id), off, clip)
+    }
+
+    /// What the nodes of `path` (a node and the nodes above it, up to the
+    /// root) leave to see of what is inside the first: the window cut by
+    /// every node of the path that clips, and the scroll offsets of those
+    /// nodes. A box inside shows where it is inside `clip` once it is
+    /// moved back by `off`. `None`: not known, because the display list
+    /// does not cull there (see `unseen`) or a node has no box.
+    fn clip_of(&self, scroll: &HashMap<NodeId, (f32, f32)>, path: &[NodeId]) -> Option<(Bounds, (f32, f32))> {
         let mut clip: Bounds = [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)];
         let mut off = (0.0f32, 0.0f32);
         for &p in path.iter().rev() {
-            let Some(pl) = self.layout(p) else { return false };
-            if moves(p, pl) {
-                return false;
+            let pl = self.layout(p)?;
+            let ps = &pl.style.paint;
+            // where the display list does not cull (see `display_list`)
+            if ps.transform.is_some() || pl.transform_animating || pl.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || pl.placing().is_some() || pl.child_space().is_some() || self.lifted.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p)) {
+                return None;
             }
-            if pl.style.paint.clip {
+            if ps.clip {
                 let r = pl.rect;
                 clip = intersection(clip, [r.x - off.0, r.y - off.1, r.x + r.width - off.0, r.y + r.height - off.1]);
                 if let Some(s) = scroll.get(&p) {
@@ -6114,7 +6498,47 @@ impl FrameState {
                 }
             }
         }
-        outside(self.ink_of(ctx, ink, id), off, clip)
+        Some((clip, off))
+    }
+
+    /// `content-visibility` (skip.rs): show the nodes that came near the
+    /// view or hold the focus, skip the ones that went far out of view.
+    /// `view` changes with the window, the scroll offsets and the focus.
+    /// True: a node changed its state, update again now.
+    pub(crate) fn skip_pass(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, focused: Option<NodeId>, view: u64, relayout: bool) -> bool {
+        let mut skips = std::mem::take(&mut self.skips);
+        let flipped = {
+            let local = self.local.borrow();
+            // what can be seen of the inside of a parent
+            let mut inside = |p: NodeId| {
+                use crate::skip::Inside;
+                let path: Vec<NodeId> = std::iter::successors(Some(p), |&n| ctx.node(n).and_then(|n| n.parent)).collect();
+                if self.root.is_none() || path.last().copied() != self.root {
+                    return Inside::Nothing; // not in the tree that shows
+                }
+                if path.iter().any(|&n| self.layout_style(n).is_none_or(|s| s.layout.display == L::Display::None)) {
+                    return Inside::Nothing;
+                }
+                // (inside a node whose content is skipped: no boxes there)
+                let Some(l) = self.layout(p) else { return Inside::Nothing };
+                if self.spaces || self.lift_path.contains(&p) {
+                    return Inside::All;
+                }
+                match self.clip_of(scroll, &path) {
+                    Some((clip, off)) => Inside::Clip { clip, off, origin: (l.rect.x, l.rect.y) },
+                    None => Inside::All,
+                }
+            };
+            let rect = |n: NodeId| local.rects.get(n.index()?)?.map(|l| [l.rect.x, l.rect.y, l.rect.x + l.rect.width, l.rect.y + l.rect.height]);
+            let content = |n: NodeId| self.layout(n).map(|l| (l.content.width, l.content.height));
+            skips.pass(ctx, focused, view, relayout, &mut inside, &rect, &content)
+        };
+        self.skips = skips;
+        for &n in &flipped {
+            self.layout_dirty.push(n);
+            self.kept.touch(n);
+        }
+        !flipped.is_empty()
     }
 
     /// Put the moving nodes to sleep that cannot be seen, and wake those

@@ -35,20 +35,25 @@
 //! are matched in order: a piece that was copied matches itself, and the
 //! instances between are compared one by one, from both ends and then in
 //! order (everything that the shader reads: the instance, its clip entry,
-//! the numbers of a box, and the pipeline its batch is drawn with). Take a pixel outside
-//! the box of every instance that is not matched. The same instances
-//! touch it in both frames, in the same order, drawn the same way. So it
-//! has the same color, and a backend may keep it.
+//! the numbers of a box, the pipeline its batch is drawn with and the
+//! atlas pages the batch reads). Take a pixel outside the box of every
+//! instance that is not matched. The same instances touch it in both
+//! frames, in the same order, drawn the same way. So it has the same
+//! color, and a backend may keep it.
 //!
 //! The whole target is damaged when that cannot be said: the first frame,
-//! another size or scale, a frame with effect layers, 3D transforms or
-//! sprites that live for one frame (now or before), and after the atlas
-//! gave up regions. An instance that shows a render target counts as
-//! changed in every frame.
+//! another size or scale, a frame with effect layers or 3D transforms, and
+//! after the atlas gave up regions. An instance that shows a render target
+//! counts as changed in every frame, and so does a sprite in a page of
+//! sprites that live for one frame (a path that changes in every frame, a
+//! wire being dragged, a video frame): its region holds another picture in
+//! the next frame. So such a sprite damages its old and its new box, not
+//! the whole target.
 
 use super::boxes::{BOX_SIDE_COLORS, KIND_BOX, KIND_BOX_SHADOW};
 use super::target::KIND_TARGET;
-use super::{Batch, Builder, Clip, Effect, Instance, KIND_BLUR, KIND_LAYER, KIND_LOCAL, NO_PAGE, NOTHING, PageRef, PipelineKind, Space, as_bytes, device_box, grown};
+use super::atlas::Pool;
+use super::{Batch, Builder, Clip, Effect, Instance, KIND_BLUR, KIND_COLOR, KIND_LAYER, KIND_LCD, KIND_LOCAL, KIND_MASK, NO_PAGE, NOTHING, PageRef, PipelineKind, Space, as_bytes, device_box, grown};
 use crate::DisplayList;
 use crate::damage::{PixelRect, add_rect, separate};
 use rf_text::FontCollection;
@@ -213,12 +218,12 @@ pub(super) struct Keep {
     bytes: usize,
     frame: u64,
     /// The frame before: its instances, clip entries, and for each run of
-    /// instances drawn with one pipeline its end and the pipeline.
+    /// instances drawn as one batch its end and how it is drawn.
     instances: Vec<Instance>,
     clips: Vec<Clip>,
-    runs: Vec<(u32, PipelineKind)>,
+    runs: Vec<(u32, Run)>,
     /// The runs of this frame (scratch).
-    new_runs: Vec<(u32, PipelineKind)>,
+    new_runs: Vec<(u32, Run)>,
     view: View,
     /// The frame before can be compared with (see the module text).
     plain: bool,
@@ -231,7 +236,6 @@ pub(super) struct Keep {
     passing: u32,
     /// This frame has a 3D transform.
     space: bool,
-    sprites_passing: u32,
     kept: usize,
     damage: Vec<PixelRect>,
     full: bool,
@@ -256,7 +260,6 @@ impl Keep {
             held: (0, 0),
             passing: 0,
             space: false,
-            sprites_passing: 0,
             kept: 0,
             damage: Vec::new(),
             full: true,
@@ -290,15 +293,35 @@ impl Keep {
     }
 }
 
-/// The pipeline of each instance of a frame, as runs.
+/// How the instances of one batch are drawn: the pipeline and the atlas
+/// pages it reads.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Run {
+    pipeline: PipelineKind,
+    /// The A8 page and the color page (`NO_PAGE`: none).
+    pages: [u32; 2],
+    /// A page holds sprites that live for one frame: what such a sprite
+    /// shows is not known from its instance (the region is used again
+    /// next frame for another picture).
+    passing: bool,
+}
+
+impl Run {
+    /// Instance kinds that read a page.
+    fn reads_page(kind: u32) -> bool {
+        matches!(kind & 0xFF, KIND_MASK | KIND_COLOR | KIND_LCD)
+    }
+}
+
+/// How each instance of a frame is drawn, as runs.
 struct Runs<'a> {
-    runs: &'a [(u32, PipelineKind)],
+    runs: &'a [(u32, Run)],
     at: usize,
 }
 
 impl Runs<'_> {
-    /// The pipeline instance `i` is drawn with (`None`: with none).
-    fn of(&mut self, i: u32) -> Option<PipelineKind> {
+    /// How instance `i` is drawn (`None`: not at all).
+    fn of(&mut self, i: u32) -> Option<Run> {
         if self.at >= self.runs.len() || self.runs[self.at].0 <= i || (self.at > 0 && self.runs[self.at - 1].0 > i) {
             self.at = self.runs.partition_point(|r| r.0 <= i);
         }
@@ -398,7 +421,6 @@ impl Builder {
         keep.copied.clear();
         keep.kept = 0;
         keep.space = false;
-        keep.sprites_passing = self.sprites.passing();
         if !keep.on {
             return;
         }
@@ -634,8 +656,9 @@ impl Builder {
     /// After the walk of a frame: what changed since the frame before.
     pub(super) fn keep_end(&mut self) {
         let frame_passes = self.fx.steps.len() > 1;
-        let passing = self.sprites.passing() != self.keep.sprites_passing;
-        let plain = !frame_passes && !passing && !self.keep.space;
+        // (sprites that live for one frame do not make the frame other:
+        // their instances count as changed, see `Run::passing`)
+        let plain = !frame_passes && !self.keep.space;
         let keep = &mut self.keep;
         keep.damage.clear();
         if !keep.on {
@@ -647,11 +670,14 @@ impl Builder {
             keep.view.generation = self.sprites.generation();
             keep.plain = false;
         }
-        // the pipeline of every instance
+        // how every instance is drawn
         keep.new_runs.clear();
         if plain {
+            let atlas = self.sprites.atlas();
+            let passing = |page: u32| page != NO_PAGE && atlas.pool(page) == Some(Pool::Transient);
             for b in self.fx.done.iter().filter(|b| b.count > 0) {
-                keep.new_runs.push((b.first + b.count, PipelineKind::of(b)));
+                let run = Run { pipeline: PipelineKind::of(b), pages: [b.mask_page, b.color_page], passing: passing(b.mask_page) || passing(b.color_page) };
+                keep.new_runs.push((b.first + b.count, run));
             }
         }
         // 1. the bytes that differ from the frame before, index by index
@@ -690,6 +716,8 @@ impl Builder {
             // instances `a..b` of the frame before against `x..y` of this one
             // (nearly always every run of instances has its old pipeline)
             let same_runs = keep.runs == keep.new_runs;
+            // (the quick way reads no runs: not with sprites that live for one frame)
+            let quick_runs = same_runs && !keep.new_runs.iter().any(|r| r.1.passing);
             // the clip entries before this one have the bytes they had
             let clips_same = changed.clips.0;
             let mut between = |a: usize, b: usize, x: usize, y: usize, rects: &mut Vec<PixelRect>| {
@@ -698,7 +726,7 @@ impl Builder {
                 // same bytes, with a clip entry that did not change, and
                 // the same pipeline. (Boxes, targets and layers read more:
                 // they are compared the long way.)
-                if same_runs && a == x {
+                if quick_runs && a == x {
                     let quick = |o: &Instance, n: &Instance| n.clip < clips_same && !matches!(n.kind & 0xFF, KIND_TARGET | KIND_LAYER | KIND_BLUR | KIND_BOX | KIND_BOX_SHADOW) && same_bytes(o, n);
                     while a < b && x < y && quick(&old[a], &new[x]) {
                         (a, x) = (a + 1, x + 1);
@@ -707,7 +735,10 @@ impl Builder {
                         (b, y) = (b - 1, y - 1);
                     }
                 }
-                let mut same = |o: usize, n: usize| same_instance(&old[o], old_clips, &new[n], new_clips) && old_runs.of(o as u32) == new_runs.of(n as u32);
+                let mut same = |o: usize, n: usize| {
+                    let run = new_runs.of(n as u32);
+                    same_instance(&old[o], old_clips, &new[n], new_clips) && old_runs.of(o as u32) == run && !(run.is_some_and(|r| r.passing) && Run::reads_page(new[n].kind))
+                };
                 while a < b && x < y && same(a, x) {
                     (a, x) = (a + 1, x + 1);
                 }

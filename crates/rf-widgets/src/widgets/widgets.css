@@ -41,6 +41,10 @@ popup-item:hover, popup-item.highlight { background-color: var(--accent, #4a8cff
 popup-item:disabled { opacity: 0.45 }
 .popup-shortcut { margin: 0 0 0 24; color: var(--muted, #9aa0aa) }
 popup-item:hover .popup-shortcut, popup-item.highlight .popup-shortcut { color: var(--accent-fg, #ffffff) }
+.popup-arrow { width: 10; height: 10; flex-shrink: 0; margin: 0 0 0 12 }
+[dir=rtl] .popup-arrow { transform: scaleX(-1) }
+/* a submenu: next to its row, a little up so its first item is level with it */
+.submenu-popup { --popup-gap: 2; margin: -5 0 0 0 }
 popup-separator { height: 1; margin: 4 2; background-color: var(--line, #3a3d44) }
 
 /* the popups of native widgets (a code editor's completion list, signature
@@ -204,9 +208,9 @@ accordion { gap: 4 }
 accordion-header { height: 24; padding: 0 8; gap: 6; border-radius: 3; background-color: var(--header, #2b2e34); font-weight: bold }
 accordion-header:hover { background-color: var(--button, #383b42) }
 accordion-arrow { color: var(--muted, #9aa0aa); transition: transform 220ms ease-in-out }
-accordion-section.closed accordion-arrow { transform: rotate(-90deg) }
+accordion-section.closed > accordion-header > accordion-arrow { transform: rotate(-90deg) }
 accordion-body { padding: 6 8; gap: 4; transition: height 220ms ease-in-out, padding 220ms ease-in-out, opacity 180ms ease-out }
-accordion-section.closed accordion-body { padding: 0 8; opacity: 0 }
+accordion-section.closed > accordion-body { padding: 0 8; opacity: 0 }
 
 /* radio, radio-group */
 radio-group { gap: 4 }

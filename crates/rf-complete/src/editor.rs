@@ -1,10 +1,12 @@
 //! The glue between a [`Provider`] and `code-editor` widgets (rf-widgets):
 //! completion lists, hover docs, color squares with the color picker,
-//! numbers that a drag changes, and image previews.
+//! numbers that a drag changes, and image previews. For an editor that
+//! shows script code, the glue between the script host of the code and
+//! the editor: the host answers ([`Assist::attach_script`]).
 
 use crate::{Item, ItemKind, Language, Provider, Scanner, SpanKind, color};
-use renderfi::{NodeId, Ui};
-use rf_widgets::code::{self, CodeEvent, CompletionItem, CompletionKind, Completions, HoverPicture, Inline, InlineKind, LineDecorator};
+use renderfi::{NodeId, ScriptItem, ScriptItemKind, ScriptTarget, Ui};
+use rf_widgets::code::{self, CodeEvent, CompletionItem, CompletionKind, Completions, HoverPicture, Inline, InlineKind, LineDecorator, SignatureHelp};
 use std::sync::Arc;
 
 /// The text before a place that a request looks at, at most.
@@ -61,6 +63,8 @@ struct Editor {
 pub struct Assist {
     provider: Provider,
     editors: Vec<Editor>,
+    /// Editors that show script code, and the code (its host answers).
+    scripts: Vec<(NodeId, ScriptTarget)>,
     /// Numbers can be changed with a sideways drag (on by default).
     numbers: bool,
 }
@@ -94,7 +98,7 @@ fn code_item(i: Item) -> CompletionItem {
 
 impl Assist {
     pub fn new() -> Assist {
-        Assist { provider: Provider::new(), editors: Vec::new(), numbers: true }
+        Assist { provider: Provider::new(), editors: Vec::new(), scripts: Vec::new(), numbers: true }
     }
 
     /// The provider: give it the markup a stylesheet is for
@@ -122,9 +126,28 @@ impl Assist {
         self.refresh(ui);
     }
 
+    /// Serve `editor`, which shows script code: a script section or a
+    /// script file of a host. The host of the code answers the requests
+    /// (`ScriptHost::complete`, `hover`, `signature`). The diagnostics of
+    /// the code stay the app's (the host's error marks).
+    pub fn attach_script(&mut self, ui: &mut Ui, editor: NodeId, target: ScriptTarget) {
+        // `.` and `::` ask for members; `(` and `,` ask for signature help by themselves
+        let _ = ui.set(editor, "completion-triggers", ".:");
+        self.editors.retain(|e| e.node != editor);
+        self.scripts.retain(|(n, _)| *n != editor);
+        self.scripts.push((editor, target));
+    }
+
+    /// The script code `editor` shows, when it is attached with
+    /// [`Assist::attach_script`].
+    pub fn script_of(&self, editor: NodeId) -> Option<&ScriptTarget> {
+        self.scripts.iter().find(|(n, _)| *n == editor).map(|(_, t)| t)
+    }
+
     /// Stop serving `editor`.
     pub fn detach(&mut self, ui: &mut Ui, editor: NodeId) {
         self.editors.retain(|e| e.node != editor);
+        self.scripts.retain(|(n, _)| *n != editor);
         code::set_line_decorator(ui, editor, None);
     }
 
@@ -197,6 +220,9 @@ impl Assist {
     }
 
     fn handle_inner(&mut self, ui: &mut Ui, widgets: Option<&mut rf_widgets::Widgets>, editor: NodeId, event: &CodeEvent) -> bool {
+        if let Some(target) = self.script_of(editor).cloned() {
+            return script_request(ui, editor, &target, event);
+        }
         let Some(at) = self.editors.iter().position(|e| e.node == editor) else { return false };
         let language = self.editors[at].language;
         match *event {
@@ -248,5 +274,60 @@ impl Assist {
             }
             _ => false,
         }
+    }
+}
+
+fn script_kind(kind: ScriptItemKind) -> CompletionKind {
+    match kind {
+        ScriptItemKind::Text => CompletionKind::Text,
+        ScriptItemKind::Keyword => CompletionKind::Keyword,
+        ScriptItemKind::Function => CompletionKind::Function,
+        ScriptItemKind::Method => CompletionKind::Method,
+        ScriptItemKind::Field => CompletionKind::Field,
+        ScriptItemKind::Property => CompletionKind::Property,
+        ScriptItemKind::Variable => CompletionKind::Variable,
+        ScriptItemKind::Type => CompletionKind::Class,
+        ScriptItemKind::Interface => CompletionKind::Interface,
+        ScriptItemKind::Enum => CompletionKind::Enum,
+        ScriptItemKind::EnumMember | ScriptItemKind::Constant => CompletionKind::Constant,
+        ScriptItemKind::Namespace => CompletionKind::Module,
+        ScriptItemKind::Snippet => CompletionKind::Snippet,
+    }
+}
+
+fn script_item(i: ScriptItem) -> CompletionItem {
+    CompletionItem { kind: script_kind(i.kind), detail: i.detail, insert: (!i.insert.is_empty()).then_some(i.insert), doc: i.doc, caret_back: i.caret_back, ..CompletionItem::new(i.label, CompletionKind::Text) }
+}
+
+/// A request of an editor that shows script code: the host of the code
+/// answers. True: it was a request (answered, or closed when the host had
+/// nothing).
+pub fn script_request(ui: &mut Ui, editor: NodeId, target: &ScriptTarget, event: &CodeEvent) -> bool {
+    match *event {
+        CodeEvent::Completion { offset, trigger } => {
+            let text = code::text(ui, editor).unwrap_or_default();
+            match ui.script_complete(target, &text, offset, trigger) {
+                Some(list) if !list.items.is_empty() => {
+                    let items = list.items.into_iter().map(script_item).collect();
+                    code::set_completions(ui, editor, Some(Completions { items, start: list.start, end: None }));
+                }
+                _ => code::set_completions(ui, editor, None),
+            }
+            true
+        }
+        CodeEvent::Hover { offset } => {
+            let text = code::text(ui, editor).unwrap_or_default();
+            if let Some(h) = ui.script_hover(target, &text, offset) {
+                code::set_hover(ui, editor, (h.start, h.end), &h.text);
+            }
+            true
+        }
+        CodeEvent::Signature { offset, trigger } => {
+            let text = code::text(ui, editor).unwrap_or_default();
+            let help = ui.script_signature(target, &text, offset, trigger).map(|s| SignatureHelp { label: s.label, params: s.params, active: s.active, doc: s.doc });
+            code::set_signature(ui, editor, help);
+            true
+        }
+        _ => false,
     }
 }

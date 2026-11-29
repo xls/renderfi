@@ -56,7 +56,16 @@
 //! dock.frame(&mut ui); // only needed for the `dock-animate` class
 //! ```
 //!
+//! # Your own controls in the tab strip
+//!
+//! `header-slot="node-id"` on a `dock-panel` names a node inside the panel
+//! (a select, a button). The dock moves it into the tab strip, at the right
+//! of the tabs and before the maximize button, so it needs no row of its
+//! own. It shows while the panel is the active one of its area. If the
+//! panel is moved to another area, the node goes with it.
+//!
 //! # Looks
+//!
 //!
 //! The dock sets no colors or sizes of its own, except the things it needs to
 //! work. Style it with CSS: `dock-tabs`, `dock-tab`, `dock-tab.active`,
@@ -115,6 +124,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
         prop("title", Kind::String, "", "Text on the panel's tab."),
         prop("title-key", Kind::String, "", "Language key for the tab text (like text-key)."),
         prop("hide-tab", Kind::Bool, false, "Hide the tab strip while this panel is alone in its area."),
+        prop("header-slot", Kind::String, "", "The id of a node inside this panel to show in the tab strip, at the right, before the maximize button, while the panel is the active one."),
     ])?;
     add_type(ctx, "dock-tabs", "box", "The tab strip of a dock-area. Made by the dock.", &[("flex-shrink", "0"), ("role", "tablist")], vec![])?;
     add_type(ctx, "dock-tab", "box", "One tab. Made by the dock.", &[("on-click", action::TAB), ("on-drag", action::TAB), ("cursor", "pointer"), ("role", "tab")], vec![])?;
@@ -141,6 +151,7 @@ struct Names {
     title: Atom,
     title_key: Atom,
     hide_tab: Atom,
+    header_slot: Atom,
 }
 
 impl Names {
@@ -160,6 +171,7 @@ impl Names {
             title: ctx.intern("title"),
             title_key: ctx.intern("title-key"),
             hide_tab: ctx.intern("hide-tab"),
+            header_slot: ctx.intern("header-slot"),
         })
     }
 }
@@ -385,6 +397,15 @@ impl Dock {
     fn sync_tabs(&self, ui: &mut Ui, area: NodeId) -> Result<(), Error> {
         let kids = children(ui, area).to_vec();
         let (strip, panels) = (kids[0], &kids[1..]);
+        // header slots belong to the app: back into their panels before the strip is rebuilt
+        // (also the ones of a panel that left this area: it may be in another one now)
+        let all: Vec<NodeId> = self.areas(ui).into_iter().flat_map(|a| self.panels(ui, a).to_vec()).collect();
+        for c in children(ui, strip).to_vec() {
+            let id = ui.context().get_set(c, atoms::ID).and_then(Value::as_str).map(str::to_string).unwrap_or_default();
+            if let Some(&owner) = all.iter().find(|&&p| !id.is_empty() && self.header_slot_id(ui, p) == id) {
+                ui.append_child(owner, c)?;
+            }
+        }
         for old in children(ui, strip).to_vec() {
             ui.destroy(old)?;
         }
@@ -393,6 +414,12 @@ impl Dock {
             self.title_text(ui, tab, panel)?;
         }
         ui.add(Some(strip), "box", "flex-grow: 1")?;
+        // the header slots of the panels, then the maximize button
+        for &panel in panels {
+            if let Some(node) = self.header_slot(ui, panel) {
+                ui.append_child(strip, node)?;
+            }
+        }
         ui.add(Some(strip), "dock-max", "")?;
         // `dock-area::part(tabs)`, `part(tab)`, `part(max)`
         crate::tree::mark_part(ui, strip, area, "dock-tabs", "")?;
@@ -411,8 +438,22 @@ impl Dock {
         for (i, (&panel, &tab)) in panels.iter().zip(&tabs).enumerate() {
             ui.set_class(tab, "active", i == active)?;
             ui.set(panel, atoms::DISPLAY, if i == active { Value::Null } else { Value::Atom(atoms::NONE) })?;
+            // the header slot of a panel that is not shown is hidden too
+            if let Some(slot) = self.header_slot(ui, panel) {
+                ui.set(slot, atoms::DISPLAY, if i == active { Value::Null } else { Value::Atom(atoms::NONE) })?;
+            }
         }
         Ok(())
+    }
+
+    /// The id in the `header-slot` of `panel` (empty: none).
+    fn header_slot_id(&self, ui: &Ui, panel: NodeId) -> String {
+        ui.context().get_set(panel, self.n.header_slot).and_then(Value::as_str).unwrap_or_default().to_string()
+    }
+
+    /// The node the `header-slot` of `panel` names.
+    fn header_slot(&self, ui: &Ui, panel: NodeId) -> Option<NodeId> {
+        Some(self.header_slot_id(ui, panel)).filter(|s| !s.is_empty()).and_then(|id| ui.find(&id))
     }
 
     /// Add a text node with the title of `panel` to `parent` (a tab or the drag ghost).

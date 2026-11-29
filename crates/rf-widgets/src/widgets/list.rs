@@ -5,7 +5,7 @@
 
 use super::{Anchor, Popup, PopupBody, Widgets, parts};
 use crate::tree::{children, copy_props, is, parent};
-use renderfi::{Atom, Error, Key, NodeId, Ui, Value, atoms};
+use renderfi::{Atom, Error, Key, NodeId, TypeId, Ui, Value, atoms};
 
 /// An open popup list.
 pub(crate) struct List {
@@ -23,6 +23,23 @@ pub(crate) struct List {
     item_role: String,
     current: Option<usize>,
     seen: u64,
+}
+
+/// An open submenu: a popup node inside the popup of the menu (or of the
+/// submenu) that holds its parent row.
+pub(crate) struct Sub {
+    pub node: NodeId,
+    pub list: List,
+    /// The row of the menu that opened it.
+    pub row: NodeId,
+    pub anchor: Anchor,
+    pub placed: bool,
+}
+
+/// The `menu-item`s and separators inside a menu-item: its submenu. Empty
+/// for an item that is a plain choice.
+fn submenu_kids(ui: &Ui, item: TypeId, sep: TypeId, src: NodeId) -> Vec<NodeId> {
+    children(ui, src).iter().copied().filter(|&c| is(ui, c, item) || is(ui, c, sep)).collect()
 }
 
 /// How to build a popup list ([`Widgets::open_list`]).
@@ -111,6 +128,13 @@ impl Widgets {
                 ui.set(key, atoms::TEXT, super::shortcut::shown(&s))?;
                 ui.set(key, atoms::CLASS, "popup-shortcut")?;
             }
+            if !submenu_kids(ui, self.n.menu_item, self.n.menu_separator, src).is_empty() {
+                // a submenu: an arrow at the end of the row
+                ui.add_class(row, "submenu")?;
+                ui.add(Some(row), "box", "flex-grow: 1")?;
+                let at = children(ui, row).len();
+                parts::icon(ui, row, at, "rf-right", "popup-arrow")?;
+            }
             list.rows.push((row, src));
         }
         (list.sources, list.item_role, list.current) = (spec.sources.to_vec(), spec.item_role.to_string(), spec.current);
@@ -151,6 +175,7 @@ impl Widgets {
         let highlighted = list.highlight.and_then(|h| list.rows.get(h)).map(|r| r.1);
         let item_role = list.item_role.clone();
         let Some(mut popup) = self.popup.take() else { return };
+        self.subs.clear();
         if let PopupBody::List(list) = &mut popup.body {
             let spec = ListSpec { sources: &sources, class: "", role: "", item_role: &item_role, current, keep_focus: false };
             let done = self.fill_list(ui, popup.node, list, &spec);
@@ -163,22 +188,43 @@ impl Widgets {
         self.popup = Some(popup);
     }
 
-    /// A row of the open list was clicked.
+    /// A row of the open list or of an open submenu was clicked.
     pub(crate) fn choose_row(&mut self, ui: &mut Ui, row: NodeId) -> Result<(), Error> {
-        let Some(Popup { body: PopupBody::List(list), .. }) = &self.popup else { return Ok(()) };
-        match list.rows.iter().position(|&(r, _)| r == row) {
-            Some(i) => self.choose(ui, i),
+        match self.find_row(row) {
+            Some((level, i)) => self.choose_at(ui, level, i),
             None => Ok(()),
         }
     }
 
-    /// Choose row `i` of the open list: close it, then set the select's
-    /// value or send the menu-item's action.
-    pub(crate) fn choose(&mut self, ui: &mut Ui, i: usize) -> Result<(), Error> {
-        let Some(Popup { owner, body: PopupBody::List(list), .. }) = &self.popup else { return Ok(()) };
-        let (owner, (row, src)) = (*owner, list.rows[i]);
+    /// Where a row of the open menu is: the level (0 is the menu, 1 and up
+    /// are its submenus) and the index in that level's list.
+    fn find_row(&self, row: NodeId) -> Option<(usize, usize)> {
+        let Some(Popup { body: PopupBody::List(root), .. }) = &self.popup else { return None };
+        let at = |list: &List| list.rows.iter().position(|&(r, _)| r == row);
+        at(root).map(|i| (0, i)).or_else(|| self.subs.iter().enumerate().find_map(|(k, s)| at(&s.list).map(|i| (k + 1, i))))
+    }
+
+    fn list_at(&mut self, level: usize) -> Option<&mut List> {
+        match level {
+            0 => match &mut self.popup {
+                Some(Popup { body: PopupBody::List(list), .. }) => Some(list),
+                _ => None,
+            },
+            k => self.subs.get_mut(k - 1).map(|s| &mut s.list),
+        }
+    }
+
+    /// Choose row `i` of the list at `level`. A row with a submenu opens it
+    /// and keeps the menu open.
+    fn choose_at(&mut self, ui: &mut Ui, level: usize, i: usize) -> Result<(), Error> {
+        let Some(Popup { owner, .. }) = &self.popup else { return Ok(()) };
+        let owner = *owner;
+        let Some(&(row, src)) = self.list_at(level).and_then(|l| l.rows.get(i)) else { return Ok(()) };
         if ui.get(row, atoms::DISABLED) == Ok(Value::Bool(true)) {
             return Ok(());
+        }
+        if !submenu_kids(ui, self.n.menu_item, self.n.menu_separator, src).is_empty() {
+            return self.open_sub(ui, level, i, true);
         }
         self.close_popup(ui);
         if is(ui, owner, self.n.select) {
@@ -198,6 +244,73 @@ impl Widgets {
         }
     }
 
+    /// Open the submenu of row `i` of the list at `level` (the submenus
+    /// of deeper levels close). With `first`, the first item is highlighted.
+    fn open_sub(&mut self, ui: &mut Ui, level: usize, i: usize, first: bool) -> Result<(), Error> {
+        let Some(root) = self.popup.as_ref().map(|p| p.node) else { return Ok(()) };
+        let Some(&(row, src)) = self.list_at(level).and_then(|l| l.rows.get(i)) else { return Ok(()) };
+        let kids = submenu_kids(ui, self.n.menu_item, self.n.menu_separator, src);
+        if kids.is_empty() || ui.get(row, atoms::DISABLED) == Ok(Value::Bool(true)) {
+            return Ok(());
+        }
+        let open = self.subs.get(level).is_some_and(|s| s.row == row);
+        if !open {
+            self.close_subs_from(ui, level);
+            let holder = if level == 0 { root } else { self.subs[level - 1].node };
+            let node = ui.add(Some(holder), "popup", "")?;
+            ui.set(node, atoms::CLASS, "menu-popup submenu-popup")?;
+            ui.set(node, atoms::ROLE, "menu")?;
+            let rect = crate::tree::screen_rect(ui, row).ok_or(Error::InvalidHandle { node: row })?;
+            crate::tree::place_at(ui, node, rect.x + rect.width, rect.y)?;
+            let mut list = List { rows: Vec::new(), highlight: None, active: None, sources: Vec::new(), item_role: String::new(), current: None, seen: 0 };
+            let spec = ListSpec { sources: &kids, class: "", role: "menu", item_role: "menuitem", current: None, keep_focus: false };
+            self.fill_list(ui, node, &mut list, &spec)?;
+            self.subs.push(Sub { node, list, row, anchor: Anchor::Submenu(rect), placed: false });
+        }
+        // the row that opened it stays lit
+        if let Some(list) = self.list_at(level) {
+            list.set_highlight(ui, Some(i))?;
+        }
+        if first && let Some(sub) = self.subs.get_mut(level) {
+            let n = sub.list.rows.len();
+            let at = (0..n).find(|&k| ui.get(sub.list.rows[k].0, atoms::DISABLED) != Ok(Value::Bool(true)));
+            sub.list.set_highlight(ui, at)?;
+        }
+        Ok(())
+    }
+
+    /// Close the submenu at index `from` and the ones inside it.
+    pub(crate) fn close_subs_from(&mut self, ui: &mut Ui, from: usize) {
+        if let Some(node) = self.subs.get(from).map(|s| s.node) {
+            self.subs.truncate(from);
+            // (the deeper submenus are inside its node)
+            let _ = ui.destroy(node);
+        }
+    }
+
+    /// The pointer came over a row of the open menu. A row with a submenu
+    /// opens it; any other row closes the submenus after its level. In a
+    /// plain list nothing happens (the style of `:hover` shows the row).
+    pub(crate) fn item_hover(&mut self, ui: &mut Ui, row: NodeId) -> Result<(), Error> {
+        let Some((level, i)) = self.find_row(row) else { return Ok(()) };
+        let src = self.list_at(level).map(|l| l.rows[i].1).ok_or(Error::NO_NODE)?;
+        let has_sub = !submenu_kids(ui, self.n.menu_item, self.n.menu_separator, src).is_empty();
+        if (!has_sub && self.subs.is_empty()) || ui.get(row, atoms::DISABLED) == Ok(Value::Bool(true)) {
+            return Ok(());
+        }
+        if let Some(list) = self.list_at(level)
+            && list.highlight != Some(i)
+        {
+            list.set_highlight(ui, Some(i))?;
+        }
+        if has_sub {
+            self.open_sub(ui, level, i, false)
+        } else {
+            self.close_subs_from(ui, level);
+            Ok(())
+        }
+    }
+
     /// Keys for the open popup. Escape is left to the core (it sends the
     /// popup's on-dismiss).
     pub(crate) fn popup_key(&mut self, ui: &mut Ui, key: &Key, mods: renderfi::Modifiers) -> bool {
@@ -206,11 +319,19 @@ impl Widgets {
         }
         let Some(p) = &mut self.popup else { return false };
         let owner = p.owner;
-        let list = match &mut p.body {
-            PopupBody::List(list) => list,
-            PopupBody::Custom => return self.composite_key(ui, owner, key, mods),
-            PopupBody::Color(_) | PopupBody::Calendar(_) => return false,
+        // keys go to the innermost open submenu
+        let level = self.subs.len();
+        let rtl = crate::tree::is_rtl(ui, p.node);
+        let (item, sep) = (self.n.menu_item, self.n.menu_separator);
+        let list = match (self.subs.last_mut(), &mut p.body) {
+            (Some(sub), _) => &mut sub.list,
+            (None, PopupBody::List(list)) => list,
+            (None, PopupBody::Custom) => return self.composite_key(ui, owner, key, mods),
+            (None, PopupBody::Color(_) | PopupBody::Calendar(_)) => return false,
         };
+        // the key that opens a submenu points the way the submenu opens
+        let forward = if rtl { Key::Left } else { Key::Right };
+        let sub_row = list.highlight.filter(|&h| !submenu_kids(ui, item, sep, list.rows[h].1).is_empty());
         let n = list.rows.len();
         // the next row in a direction that is not disabled
         let step = |from: Option<usize>, back: bool| -> Option<usize> {
@@ -243,9 +364,15 @@ impl Widgets {
                 list.set_highlight(ui, to)
             }
             Key::Enter | Key::Char(' ') => match list.highlight {
-                Some(i) => self.choose(ui, i),
+                Some(i) => self.choose_at(ui, level, i),
                 None => Ok(()),
             },
+            Key::Left | Key::Right if *key == forward && sub_row.is_some() => self.open_sub(ui, level, sub_row.unwrap_or(0), true),
+            // the other way closes the innermost submenu
+            Key::Left | Key::Right if *key != forward && level > 0 => {
+                self.close_subs_from(ui, level - 1);
+                Ok(())
+            }
             Key::Left | Key::Right if is(ui, owner, self.n.menu) => {
                 // the menu before or after this one in its bar
                 let Some(bar) = parent(ui, owner) else { return false };

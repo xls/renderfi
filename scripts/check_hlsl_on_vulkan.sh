@@ -33,6 +33,8 @@ glslangValidator -D -V --quiet -S vert -e main hlsl/ui.vs.hlsl -o "$out/d3d.spv"
 glslangValidator -D -V --quiet -S vert -e main hlsl/mesh3d.vs.hlsl -o "$out/d3d.spv"
 glslangValidator -D -V --quiet -S frag -e main hlsl/mesh3d.ps.hlsl -o "$out/d3d.spv"
 glslangValidator -D -V --quiet -S frag -e main -DTEXTURED hlsl/mesh3d.ps.hlsl -o "$out/d3d.spv"
+glslangValidator -D -V --quiet -S vert -e main -DMATERIAL hlsl/mesh3d.vs.hlsl -o "$out/d3d.spv"
+glslangValidator -D -V --quiet -S frag -e main hlsl/mesh3d.material.ps.hlsl -o "$out/d3d.spv"
 
 compile vert ui.vs.hlsl ui.vert.spv ""
 # rf-vulkan uses one fragment shader for the plain and the LCD pipeline
@@ -43,6 +45,8 @@ compile frag ui.ps.hlsl ui.effects.frag.spv -DEFFECTS
 compile vert mesh3d.vs.hlsl mesh3d.vert.spv ""
 compile frag mesh3d.ps.hlsl mesh3d.frag.spv ""
 compile frag mesh3d.ps.hlsl mesh3d.textured.frag.spv -DTEXTURED
+compile vert mesh3d.vs.hlsl mesh3d.material.vert.spv -DMATERIAL
+compile frag mesh3d.material.ps.hlsl mesh3d.material.frag.spv ""
 echo "HLSL: all variants compile"
 
 if [ "${1:-}" = "--run" ]; then
@@ -50,7 +54,7 @@ if [ "${1:-}" = "--run" ]; then
     mkdir "$keep"
     cp ./*.spv "$keep/"
     trap 'cp "$keep"/*.spv . ; rm -rf "$out"' EXIT
-    for f in ui.vert.spv ui.frag.spv ui.transform.frag.spv ui.effects.frag.spv mesh3d.vert.spv mesh3d.frag.spv mesh3d.textured.frag.spv; do
+    for f in ui.vert.spv ui.frag.spv ui.transform.frag.spv ui.effects.frag.spv mesh3d.vert.spv mesh3d.frag.spv mesh3d.textured.frag.spv mesh3d.material.vert.spv mesh3d.material.frag.spv; do
         cp "$out/$f" "$f"
     done
     (cd .. && cargo test --release -p rf-vulkan)

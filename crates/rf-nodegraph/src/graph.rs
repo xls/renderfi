@@ -608,6 +608,13 @@ impl NodeGraph {
 
     /// Read every child again (the tree changed).
     fn rebuild(&mut self, ctx: &Context, children: &Children) {
+        // (a drag ends here: what it moved is not live any more)
+        if matches!(self.drag, Drag::Nodes { .. }) {
+            let mut live = self.shared.live.lock().unwrap();
+            for n in &self.nodes {
+                live.remove(&n.node);
+            }
+        }
         let mut old_nodes: HashMap<NodeId, GNode> = std::mem::take(&mut self.nodes).into_iter().map(|n| (n.node, n)).collect();
         let mut old_edges: HashMap<NodeId, GEdge> = std::mem::take(&mut self.edges).into_iter().map(|e| (e.node, e)).collect();
         let front = self.front.and_then(|i| self.items.get(i).map(|_| i)).and_then(|i| self.index_of.iter().find(|(_, v)| **v == i).map(|(k, _)| *k));
@@ -873,7 +880,11 @@ impl NodeGraph {
         open.into_iter()
             .map(|o| {
                 let mut path = Path::new(o.verbs);
-                path.set_volatile(live);
+                // A dragged wire changes in every frame, and so do the
+                // dashes of an animated one (their offset): such a path is
+                // drawn for one frame, not kept in the atlas, where a new
+                // copy each frame would fill the pages until they are reset.
+                path.set_volatile(live || o.animated.is_some());
                 let heads = (!o.heads.is_empty()).then(|| {
                     let mut p = Path::new(o.heads);
                     p.set_volatile(live);
@@ -1103,8 +1114,13 @@ impl NodeGraph {
     /// Put node `k` at a place now, before any layout: the node is drawn
     /// there and its wires follow.
     fn move_node(&mut self, cx: &mut WidgetCx, k: usize, x: f32, y: f32) {
+        let visible = self.visible();
         let n = &mut self.nodes[k];
         (n.rect.x, n.rect.y) = (x, y);
+        // (the minimaps draw the node here until x and y are written)
+        self.shared.live.lock().unwrap().insert(n.node, (x, y));
+        // (a node dragged into view from outside it is drawn from now on)
+        n.shown = !self.lod && intersects(n.rect, visible);
         // (the child keeps the rectangle of the last layout: the matrix carries the rest)
         let laid = cx.rect_of(n.node).unwrap_or(n.rect);
         let z = self.view.zoom;
@@ -1112,7 +1128,8 @@ impl NodeGraph {
         cx.move_child(n.index, view.child_matrix(laid), if n.shown { 1.0 } else { 0.0 });
     }
 
-    /// The wires at the nodes that are dragged get new lines.
+    /// The wires at the nodes that are dragged get new lines, and the
+    /// minimaps show the nodes where they are now.
     fn reshape_live(&mut self, cx: &mut WidgetCx) {
         for k in 0..self.edges.len() {
             if self.edges[k].live {
@@ -1121,6 +1138,7 @@ impl NodeGraph {
             }
         }
         cx.request_repaint();
+        self.tell_panels(cx);
     }
 
     fn set_live(&mut self, nodes: &[usize], on: bool) {
@@ -1157,6 +1175,15 @@ impl NodeGraph {
         }
         if !parts.is_empty() {
             cx.emit("graph.move", parts.join(";"));
+        }
+        self.forget_live(items);
+    }
+
+    /// The nodes of a drag that ended: their x and y say where they are.
+    fn forget_live(&self, items: &[(usize, (f32, f32))]) {
+        let mut live = self.shared.live.lock().unwrap();
+        for &(k, _) in items {
+            live.remove(&self.nodes[k].node);
         }
     }
 
@@ -1426,6 +1453,7 @@ impl NodeGraph {
                 for &(k, (x, y)) in &items {
                     self.move_node(cx, k, x, y);
                 }
+                self.forget_live(&items);
                 self.set_live(&[], false);
                 self.reshape_all_at(cx, &items);
             }
@@ -1476,6 +1504,10 @@ impl Drop for NodeGraph {
     fn drop(&mut self) {
         // (the node is gone: the hook looks at it no more)
         self.shared.graphs.lock().unwrap().retain(|g| *g != self.me);
+        let mut live = self.shared.live.lock().unwrap();
+        for n in &self.nodes {
+            live.remove(&n.node);
+        }
     }
 }
 
