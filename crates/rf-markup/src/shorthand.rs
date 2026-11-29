@@ -443,10 +443,18 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "overscroll-behavior" => list(&["overscroll-behavior-x", "overscroll-behavior-y"]),
         "margin-inline" => list(&["margin-inline-start", "margin-inline-end"]),
         "padding-inline" => list(&["padding-inline-start", "padding-inline-end"]),
-        "margin-block" => list(&["margin-top", "margin-bottom"]),
-        "padding-block" => list(&["padding-top", "padding-bottom"]),
-        "inset-block" => list(&["top", "bottom"]),
+        "margin-block" => list(&["margin-block-start", "margin-block-end"]),
+        "padding-block" => list(&["padding-block-start", "padding-block-end"]),
+        "inset-block" => list(&["inset-block-start", "inset-block-end"]),
         "inset-inline" => list(&["inset-inline-start", "inset-inline-end"]),
+        // (the logical sides of the border: they follow direction and writing-mode)
+        "border-block" => list(&["border-block-start-width", "border-block-start-style", "border-block-start-color", "border-block-end-width", "border-block-end-style", "border-block-end-color"]),
+        "border-inline" => list(&["border-inline-start-width", "border-inline-start-style", "border-inline-start-color", "border-inline-end-width", "border-inline-end-style", "border-inline-end-color"]),
+        "border-block-start" | "border-block-end" | "border-inline-start" | "border-inline-end" => list(&["width", "style", "color"]).iter().map(|part| format!("{name}-{part}")).collect(),
+        "border-block-width" | "border-block-style" | "border-block-color" | "border-inline-width" | "border-inline-style" | "border-inline-color" => {
+            let (axis, part) = name.rsplit_once('-')?;
+            vec![format!("{axis}-start-{part}"), format!("{axis}-end-{part}")]
+        }
         "flex" => list(&["flex-grow", "flex-shrink", "flex-basis"]),
         "flex-flow" => list(&["flex-direction", "flex-wrap"]),
         "gap" => list(&["row-gap", "column-gap"]),
@@ -480,12 +488,6 @@ fn longhands(name: &str) -> Option<Vec<String>> {
 /// One name for another (the logical names of one side).
 fn alias(name: &str) -> Option<&'static str> {
     Some(match name {
-        "margin-block-start" => "margin-top",
-        "margin-block-end" => "margin-bottom",
-        "padding-block-start" => "padding-top",
-        "padding-block-end" => "padding-bottom",
-        "inset-block-start" => "top",
-        "inset-block-end" => "bottom",
         "scroll-padding-block-start" => "scroll-padding-top",
         "scroll-padding-block-end" => "scroll-padding-bottom",
         "scroll-margin-block-start" => "scroll-margin-top",
@@ -543,8 +545,9 @@ fn auto_flow_value(value: &str) -> Option<String> {
 /// renderfi form where the web has other names (`font-weight: 600`,
 /// `align-items: start`): then `out` gets the same name with the new value.
 ///
-/// The inline directions follow left-to-right text for `inset-inline`;
-/// the block directions are top and bottom.
+/// The logical sides (`margin-block`, `border-inline-start`, ...) become
+/// logical longhands: the engine puts them on the physical sides when it
+/// knows `direction` and `writing-mode`.
 pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Expanded {
     let value = value.trim();
     if name == "-webkit-mask" {
@@ -643,7 +646,7 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
         }
         // a width, a style and a color; a border keeps its color when
         // none is given, an outline then has the text color
-        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" => {
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "border-block-start" | "border-block-end" | "border-inline-start" | "border-inline-end" | "outline" => {
             let (width, style, color) = line(&t)?;
             set(0, width);
             set(1, style);
@@ -674,8 +677,19 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                 }
             }
         }
+        // both sides of an axis: a width, a style and a color
+        "border-block" | "border-inline" => {
+            let (width, style, color) = line(&t)?;
+            for at in [0, 3] {
+                set(at, width);
+                set(at + 1, style);
+                if let Some(c) = color {
+                    set(at + 2, c);
+                }
+            }
+        }
         // one or two values: start, end
-        "margin-inline" | "padding-inline" | "margin-block" | "padding-block" | "inset-block" | "inset-inline" | "overflow" | "scroll-padding-inline" | "scroll-margin-inline" | "scroll-padding-block" | "scroll-margin-block" | "overscroll-behavior" => {
+        "margin-inline" | "padding-inline" | "margin-block" | "padding-block" | "inset-block" | "inset-inline" | "overflow" | "scroll-padding-inline" | "scroll-margin-inline" | "scroll-padding-block" | "scroll-margin-block" | "overscroll-behavior" | "border-block-width" | "border-block-style" | "border-block-color" | "border-inline-width" | "border-inline-style" | "border-inline-color" => {
             if t.len() > 2 {
                 return None;
             }
@@ -994,6 +1008,20 @@ mod tests {
     }
 
     #[test]
+    fn logical_borders() {
+        assert_eq!(ex("border-block", "1px solid red"), "border-block-start-width: 1px; border-block-start-style: solid; border-block-start-color: red; border-block-end-width: 1px; border-block-end-style: solid; border-block-end-color: red");
+        assert_eq!(ex("border-inline-start", "2px dashed"), "border-inline-start-width: 2px; border-inline-start-style: dashed");
+        assert_eq!(ex("border-inline-end", "thin solid #fff"), "border-inline-end-width: 1; border-inline-end-style: solid; border-inline-end-color: #fff");
+        assert_eq!(ex("border-block-width", "1px 3px"), "border-block-start-width: 1px; border-block-end-width: 3px");
+        assert_eq!(ex("border-inline-color", "red"), "border-inline-start-color: red; border-inline-end-color: red");
+        assert_eq!(ex("border-inline-style", "solid dotted"), "border-inline-start-style: solid; border-inline-end-style: dotted");
+        assert_eq!(ex("border-block-width", "1px 2px 3px"), "invalid");
+        assert_eq!(ex("border-block", "1px solid red blue"), "invalid");
+        assert_eq!(ex("border-start-start-radius", "4px"), "no");
+        assert_eq!(ex("border-block", "var(--b)"), "border-block-start-width: \u{1}border-block\u{1}var(--b); border-block-start-style: \u{1}border-block\u{1}var(--b); border-block-start-color: \u{1}border-block\u{1}var(--b); border-block-end-width: \u{1}border-block\u{1}var(--b); border-block-end-style: \u{1}border-block\u{1}var(--b); border-block-end-color: \u{1}border-block\u{1}var(--b)");
+    }
+
+    #[test]
     fn boxes() {
         assert_eq!(ex("margin", "0 auto"), "margin-top: 0; margin-right: auto; margin-bottom: 0; margin-left: auto");
         assert_eq!(ex("padding", "1em"), "padding-top: 1em; padding-right: 1em; padding-bottom: 1em; padding-left: 1em");
@@ -1001,10 +1029,13 @@ mod tests {
         assert_eq!(ex("inset", "0 calc(1px + 2%) 3px 4px"), "top: 0; right: calc(1px + 2%); bottom: 3px; left: 4px");
         assert_eq!(ex("margin", "1 2 3 4 5"), "invalid");
         assert_eq!(ex("margin-inline", "1px 2px"), "margin-inline-start: 1px; margin-inline-end: 2px");
-        assert_eq!(ex("padding-block", "3px"), "padding-top: 3px; padding-bottom: 3px");
-        assert_eq!(ex("margin-block-start", "3px"), "margin-top: 3px");
+        assert_eq!(ex("padding-block", "3px"), "padding-block-start: 3px; padding-block-end: 3px");
+        assert_eq!(ex("margin-block", "auto 1px"), "margin-block-start: auto; margin-block-end: 1px");
+        assert_eq!(ex("margin-block-start", "3px"), "no");
         assert_eq!(ex("inset-inline", "1px 2px"), "inset-inline-start: 1px; inset-inline-end: 2px");
-        assert_eq!(ex("inset-block-end", "0"), "bottom: 0");
+        assert_eq!(ex("inset-block", "0"), "inset-block-start: 0; inset-block-end: 0");
+        assert_eq!(ex("inset-block-end", "0"), "no");
+        assert_eq!(ex("inline-size", "10px"), "no");
         assert_eq!(ex("margin-top", "3px"), "no");
         assert_eq!(ex("overflow", "hidden scroll"), "overflow-x: hidden; overflow-y: scroll");
         assert_eq!(ex("gap", "4px 1em"), "row-gap: 4px; column-gap: 1em");

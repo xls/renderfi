@@ -30,7 +30,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-use super::{AvailableSpace, Display, Inputs, LayoutTree, Mode, Output, Size};
+use super::{AvailableSpace, Display, Framed, Inputs, LayoutTree, Mode, Output, Size};
 use AvailableSpace::{Definite, MaxContent, MinContent};
 
 // ---------------------------------------------------------------------------
@@ -324,6 +324,15 @@ impl<N: Copy> LayoutCache<N> {
         self.viewport = viewport;
     }
 
+    /// The size of the window, for layouts that do not start at the root
+    /// ([`crate::measure_node`]): boxes whose writing mode turns the axes
+    /// wrap their lines at its height when nothing else gives the room.
+    /// [`crate::compute_layout_cached`] and [`crate::compute_layout_sized`]
+    /// set it themselves.
+    pub fn set_window(&mut self, window: Size<f32>) {
+        self.set_viewport(window);
+    }
+
     /// The space a fixed node is placed against; notes that there is one.
     pub(super) fn fixed_viewport(&mut self) -> Size<f32> {
         self.has_fixed = true;
@@ -422,13 +431,13 @@ impl<N: Copy> LayoutCache<N> {
             }
             // a box with `display: contents` keeps no results (its parent
             // lays out its children), but may be hidden with its subtree
-            if tree.style(parent).display == Display::Contents && tree.child_count(parent) > 0 {
+            if tree.st(parent).display == Display::Contents && tree.child_count(parent) > 0 {
                 self.show(tree.index(parent));
                 self.empty(tree.index(parent));
                 child = parent;
                 continue;
             }
-            let cs = tree.style(child);
+            let cs = tree.st(child);
             // An absolute child was and is out of the flow: it never sizes its
             // parent. (A parent that is a leaf for layout measures its
             // children itself, as content: then the flag is from another time.)

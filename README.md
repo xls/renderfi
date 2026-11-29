@@ -226,11 +226,11 @@ web build is in [web.md](docs/platforms/web.md).
 
   | part | done | partial | missing |
   |---|---|---|---|
-  | CSS | 79 | 20 | 32 |
+  | CSS | 80 | 22 | 29 |
   | DOM and platform APIs | 33 | 21 | 5 |
   | library patterns (React and the like) | 25 | 7 | 1 |
 
-  Missing are, for example: anchor positioning, `writing-mode`,
+  Missing are, for example: anchor positioning,
   `border-image`, counters, `oklch()`, scroll and animation events, touch
   events with many fingers, and video.
 

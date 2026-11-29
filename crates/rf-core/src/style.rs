@@ -1247,6 +1247,7 @@ impl ComputedStyle {
             Some(_) => self.paint.border_sides().map(|s| s.0),
         };
         self.layout.border = L::Edges { top: w[0], right: w[1], bottom: w[2], left: w[3] };
+        self.layout.reorient();
     }
 }
 
@@ -1876,10 +1877,53 @@ impl TextStyle {
     pub const NO_KERNING: u32 = 1 << 20;
     /// text-underline-position: under.
     pub const UNDERLINE_UNDER: u32 = 1 << 21;
+    /// writing-mode, in the three bits from [`TextStyle::WRITING_SHIFT`]:
+    /// 0 horizontal-tb, 1 vertical-rl, 2 vertical-lr, 3 sideways-rl,
+    /// 4 sideways-lr.
+    pub const WRITING_SHIFT: u32 = 22;
+    pub const WRITING: u32 = 7 << 22;
+    /// text-orientation, in the two bits from [`TextStyle::ORIENTATION_SHIFT`]:
+    /// 0 mixed, 1 upright, 2 sideways.
+    pub const ORIENTATION_SHIFT: u32 = 25;
+    pub const ORIENTATION: u32 = 3 << 25;
     /// The bits that change how text is laid out (the others only how it is drawn).
     pub const LAYOUT_BITS: u32 = Self::TRANSFORM | Self::BREAK_ALL | Self::KEEP_ALL | Self::KEEP_WORDS | Self::BREAK_SPACES | Self::TABULAR | Self::ELLIPSIS | Self::INDENT_PERCENT | Self::CAPS | Self::NO_KERNING;
 
     /// font-variant-caps as its number (see [`TextStyle::CAPS_SHIFT`]).
+    /// writing-mode as its number (see [`TextStyle::WRITING_SHIFT`]).
+    pub fn writing_mode(&self) -> u8 {
+        ((self.bits & Self::WRITING) >> Self::WRITING_SHIFT) as u8
+    }
+
+    /// The lines of text run from top to bottom (or, with `sideways-lr`,
+    /// from bottom to top): the text is drawn turned by 90 degrees.
+    pub fn vertical(&self) -> bool {
+        self.bits & Self::WRITING != 0
+    }
+
+    /// writing-mode as the layout sees it.
+    pub fn writing(&self) -> L::Writing {
+        match self.writing_mode() {
+            0 => L::Writing::HorizontalTb,
+            1 | 3 => L::Writing::VerticalRl,
+            _ => L::Writing::VerticalLr,
+        }
+    }
+
+    /// The physical sides (0 top, 1 right, 2 bottom, 3 left) of the
+    /// logical ones: inline start, inline end, block start, block end,
+    /// as `writing-mode` and `direction` put them.
+    pub fn logical_sides(&self) -> [usize; 4] {
+        let [is, ie, bs, be] = match self.writing_mode() {
+            0 => [3, 1, 0, 2],
+            1 | 3 => [0, 2, 1, 3],
+            2 => [0, 2, 3, 1],
+            // sideways-lr: the text runs from the bottom up
+            _ => [2, 0, 3, 1],
+        };
+        if self.rtl { [ie, is, bs, be] } else { [is, ie, bs, be] }
+    }
+
     pub fn caps(&self) -> u8 {
         ((self.bits & Self::CAPS) >> Self::CAPS_SHIFT) as u8
     }
@@ -2125,7 +2169,7 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
         if parent_text.bits & TextStyle::BARE != 0 && is_look_part(ctx, node) {
             cs.layout.display = L::Display::None;
         }
-        finish(&mut cs, late, &local, warnings);
+        finish(&mut cs, late, &local, parent_text.writing(), warnings);
     })
     .1;
     if read & crate::color::READ_SCHEME != 0 {
@@ -2165,6 +2209,9 @@ fn inherit_text(t: &mut TextStyle, parent: &TextStyle, name: Atom) {
         a::LETTER_SPACING => t.letter_spacing = parent.letter_spacing,
         a::TEXT_ALIGN => t.align = parent.align,
         a::VISIBILITY => t.hidden = parent.hidden,
+        a::DIRECTION => t.rtl = parent.rtl,
+        a::WRITING_MODE => t.bits = t.bits & !TextStyle::WRITING | parent.bits & TextStyle::WRITING,
+        a::TEXT_ORIENTATION => t.bits = t.bits & !TextStyle::ORIENTATION | parent.bits & TextStyle::ORIENTATION,
         _ => {}
     }
 }
@@ -2216,7 +2263,58 @@ fn is_deco(name: Atom) -> bool {
             | a::OUTLINE_STYLE
             | a::OUTLINE_COLOR
             | a::OUTLINE_OFFSET
-    )
+    ) || is_logical_border(name)
+}
+
+/// The border properties that name a side by the text (`border-block-start-width`, ...).
+fn is_logical_border(name: Atom) -> bool {
+    LOGICAL_BORDERS.iter().any(|l| l.contains(&name))
+}
+
+/// The logical border longhands, each in the order inline start, inline
+/// end, block start, block end; the corners start-start, start-end,
+/// end-start, end-end (block side first).
+const LOGICAL_BORDERS: [[Atom; 4]; 4] = [
+    [a::BORDER_INLINE_START_WIDTH, a::BORDER_INLINE_END_WIDTH, a::BORDER_BLOCK_START_WIDTH, a::BORDER_BLOCK_END_WIDTH],
+    [a::BORDER_INLINE_START_STYLE, a::BORDER_INLINE_END_STYLE, a::BORDER_BLOCK_START_STYLE, a::BORDER_BLOCK_END_STYLE],
+    [a::BORDER_INLINE_START_COLOR, a::BORDER_INLINE_END_COLOR, a::BORDER_BLOCK_START_COLOR, a::BORDER_BLOCK_END_COLOR],
+    [a::BORDER_START_START_RADIUS, a::BORDER_START_END_RADIUS, a::BORDER_END_START_RADIUS, a::BORDER_END_END_RADIUS],
+];
+
+/// The physical border properties, by side (top, right, bottom, left)
+/// and by corner (top left, clockwise).
+const PHYSICAL_BORDERS: [[Atom; 4]; 4] = [
+    [a::BORDER_TOP_WIDTH, a::BORDER_RIGHT_WIDTH, a::BORDER_BOTTOM_WIDTH, a::BORDER_LEFT_WIDTH],
+    [a::BORDER_TOP_STYLE, a::BORDER_RIGHT_STYLE, a::BORDER_BOTTOM_STYLE, a::BORDER_LEFT_STYLE],
+    [a::BORDER_TOP_COLOR, a::BORDER_RIGHT_COLOR, a::BORDER_BOTTOM_COLOR, a::BORDER_LEFT_COLOR],
+    [a::BORDER_TOP_LEFT_RADIUS, a::BORDER_TOP_RIGHT_RADIUS, a::BORDER_BOTTOM_RIGHT_RADIUS, a::BORDER_BOTTOM_LEFT_RADIUS],
+];
+
+/// The decoration values with the logical border properties put on the
+/// physical sides `sides` names (see [`TextStyle::logical_sides`]). Of two
+/// values for one side, the later one wins, as in the list.
+#[cold]
+fn physical_borders<'v>(set: Vec<(Atom, &'v Value)>, sides: [usize; 4]) -> Vec<(Atom, &'v Value)> {
+    // the corner of a block side and an inline side
+    let corner = |b: usize, i: usize| match (b.min(i), b.max(i)) {
+        (0, 3) => 0,
+        (0, 1) => 1,
+        (1, 2) => 2,
+        _ => 3,
+    };
+    let [is, ie, bs, be] = sides;
+    let corners = [corner(bs, is), corner(bs, ie), corner(be, is), corner(be, ie)];
+    let mut out: Vec<(Atom, &Value)> = Vec::with_capacity(set.len());
+    for (name, value) in set {
+        let name = LOGICAL_BORDERS
+            .iter()
+            .enumerate()
+            .find_map(|(k, l)| l.iter().position(|n| *n == name).map(|j| PHYSICAL_BORDERS[k][if k == 3 { corners[j] } else { sides[j] }]))
+            .unwrap_or(name);
+        out.retain(|e| e.0 != name);
+        out.push((name, value));
+    }
+    out
 }
 
 /// The effect properties (see `effects.rs`).
@@ -2238,7 +2336,8 @@ impl StyleBase {
                 a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY
                 | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC | a::FONT_VARIATION_SETTINGS | a::FONT_FEATURE_SETTINGS
                 | a::WORD_SPACING | a::LINE_CLAMP | a::HYPHENS | a::TEXT_WRAP | a::FONT_VARIANT_LIGATURES
-                | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR | a::CARET_COLOR | a::IMAGE_RENDERING | a::SCROLLBAR_COLOR => {
+                | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR | a::CARET_COLOR | a::IMAGE_RENDERING | a::SCROLLBAR_COLOR
+                | a::WRITING_MODE | a::TEXT_ORIENTATION => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -2271,8 +2370,9 @@ struct Late<'v> {
     transform: Option<&'v Value>,
     /// Only matters with a transform.
     origin: Option<&'v Value>,
-    /// The logical margins and paddings that are set (nearly no node has
-    /// one). Which side they are is known when the direction is.
+    /// The logical margins, paddings, insets and sizes that are set
+    /// (nearly no node has one). Which side they are is known when the
+    /// direction and the writing mode are.
     logical: Option<Box<Logical>>,
     /// The 3D properties that are set (`perspective`, `transform-style`,
     /// ...): nearly no node has one. The list and the origin are read at
@@ -2306,25 +2406,76 @@ struct Late<'v> {
     lines: [Option<L::GridLine>; 4],
 }
 
-/// `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and
-/// `padding-inline-end`, where set.
+/// The logical properties of the box, where set. A logical value wins
+/// over the physical value of its side: the values come to `apply` by
+/// name, not in the order they were declared in, so that order is not
+/// known here.
 #[derive(Default)]
 struct Logical {
-    margin: (Option<L::Dimension>, Option<L::Dimension>),
-    padding: (Option<L::Dimension>, Option<L::Dimension>),
-    inset: (Option<L::Dimension>, Option<L::Dimension>),
+    /// margin, padding, inset: inline start, inline end, block start, block end.
+    sides: [[Option<L::Dimension>; 4]; 3],
+    /// inline-size, block-size, min-inline-size, min-block-size,
+    /// max-inline-size, max-block-size.
+    sizes: [Option<L::Dimension>; 6],
 }
 
 impl Logical {
-    /// Put the values on the sides they mean in a style with direction `rtl`.
-    fn apply(&self, s: &mut L::Style) {
-        for (edges, (start, end)) in [(&mut s.margin, self.margin), (&mut s.padding, self.padding), (&mut s.inset, self.inset)] {
-            let (left, right) = if s.rtl { (end, start) } else { (start, end) };
-            if let Some(d) = left {
-                edges.left = d;
+    /// Note a logical value.
+    fn set(&mut self, name: Atom, d: L::Dimension) {
+        let v = Some(d);
+        match name {
+            a::MARGIN_INLINE_START => self.sides[0][0] = v,
+            a::MARGIN_INLINE_END => self.sides[0][1] = v,
+            a::MARGIN_BLOCK_START => self.sides[0][2] = v,
+            a::MARGIN_BLOCK_END => self.sides[0][3] = v,
+            a::PADDING_INLINE_START => self.sides[1][0] = v,
+            a::PADDING_INLINE_END => self.sides[1][1] = v,
+            a::PADDING_BLOCK_START => self.sides[1][2] = v,
+            a::PADDING_BLOCK_END => self.sides[1][3] = v,
+            a::INSET_INLINE_START => self.sides[2][0] = v,
+            a::INSET_INLINE_END => self.sides[2][1] = v,
+            a::INSET_BLOCK_START => self.sides[2][2] = v,
+            a::INSET_BLOCK_END => self.sides[2][3] = v,
+            a::INLINE_SIZE => self.sizes[0] = v,
+            a::BLOCK_SIZE => self.sizes[1] = v,
+            a::MIN_INLINE_SIZE => self.sizes[2] = v,
+            a::MIN_BLOCK_SIZE => self.sizes[3] = v,
+            a::MAX_INLINE_SIZE => self.sizes[4] = v,
+            _ => self.sizes[5] = v,
+        }
+    }
+
+    /// Put the values on the physical sides `sides` names (see
+    /// [`TextStyle::logical_sides`]); `vertical`: the inline size is the
+    /// height.
+    fn apply(&self, s: &mut L::Style, sides: [usize; 4], vertical: bool) {
+        for (k, edges) in [&mut s.margin, &mut s.padding, &mut s.inset].into_iter().enumerate() {
+            for (j, v) in self.sides[k].iter().enumerate() {
+                let Some(d) = *v else { continue };
+                let side = sides[j];
+                // (padding has no auto)
+                let d = if k == 1 { no_auto(d) } else { d };
+                match side {
+                    0 => edges.top = d,
+                    1 => edges.right = d,
+                    2 => edges.bottom = d,
+                    _ => edges.left = d,
+                }
             }
-            if let Some(d) = right {
-                edges.right = d;
+        }
+        for (j, v) in self.sizes.iter().enumerate() {
+            let Some(d) = *v else { continue };
+            // (even: an inline size, which is the width in horizontal-tb)
+            let width = (j % 2 == 0) != vertical;
+            let size = match j / 2 {
+                0 => &mut s.size,
+                1 => &mut s.min_size,
+                _ => &mut s.max_size,
+            };
+            if width {
+                size.width = d;
+            } else {
+                size.height = d;
             }
         }
     }
@@ -2448,20 +2599,41 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::COLUMN_RULE_WIDTH => late.rule.0 = num(value, env),
         a::COLUMN_RULE_STYLE => late.rule.1 = !matches!(atom(v()), a::NONE | a::HIDDEN),
         a::COLUMN_RULE_COLOR => late.rule.2 = Some(color(value, current)),
-        a::MARGIN_INLINE_START | a::MARGIN_INLINE_END | a::PADDING_INLINE_START | a::PADDING_INLINE_END | a::INSET_INLINE_START | a::INSET_INLINE_END => {
-            // (auto: not set; a later value that is auto takes an earlier one back)
-            let d = Some(len(value, env)).filter(|d| *d != L::Dimension::Auto);
-            if d.is_some() || late.logical.is_some() {
-                let l = late.logical.get_or_insert_default();
-                match name {
-                    a::MARGIN_INLINE_START => l.margin.0 = d,
-                    a::MARGIN_INLINE_END => l.margin.1 = d,
-                    a::PADDING_INLINE_START => l.padding.0 = d,
-                    a::PADDING_INLINE_END => l.padding.1 = d,
-                    a::INSET_INLINE_START => l.inset.0 = d,
-                    _ => l.inset.1 = d,
-                }
-            }
+        a::MARGIN_INLINE_START
+        | a::MARGIN_INLINE_END
+        | a::MARGIN_BLOCK_START
+        | a::MARGIN_BLOCK_END
+        | a::PADDING_INLINE_START
+        | a::PADDING_INLINE_END
+        | a::PADDING_BLOCK_START
+        | a::PADDING_BLOCK_END
+        | a::INSET_INLINE_START
+        | a::INSET_INLINE_END
+        | a::INSET_BLOCK_START
+        | a::INSET_BLOCK_END
+        | a::INLINE_SIZE
+        | a::BLOCK_SIZE
+        | a::MIN_INLINE_SIZE
+        | a::MIN_BLOCK_SIZE
+        | a::MAX_INLINE_SIZE
+        | a::MAX_BLOCK_SIZE => late.logical.get_or_insert_default().set(name, len(value, env)),
+        a::WRITING_MODE => {
+            let m = match atom(v()) {
+                a::VERTICAL_RL => 1,
+                a::VERTICAL_LR => 2,
+                a::SIDEWAYS_RL => 3,
+                a::SIDEWAYS_LR => 4,
+                _ => 0,
+            };
+            cs.text.bits = cs.text.bits & !TextStyle::WRITING | m << TextStyle::WRITING_SHIFT;
+        }
+        a::TEXT_ORIENTATION => {
+            let o = match atom(v()) {
+                a::UPRIGHT => 1,
+                a::SIDEWAYS => 2,
+                _ => 0,
+            };
+            cs.text.bits = cs.text.bits & !TextStyle::ORIENTATION | o << TextStyle::ORIENTATION_SHIFT;
         }
         a::BORDER_WIDTH => {
             let bw = num(value, env).unwrap_or(0.0).max(0.0);
@@ -3080,20 +3252,24 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
 
 /// What depends on several values: grid properties count on a grid only,
 /// the box clips when it does not show its overflow, and the transform.
-fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut Vec<String>) {
+fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, parent: L::Writing, warnings: &mut Vec<String>) {
     warnings.append(&mut late.space_warnings);
     // how far a span with this style is raised on its line
     cs.text.rise = cs.vertical_align.raise(cs.text.font_size, cs.text.line_height);
     let s = &mut cs.layout;
     // the layout mirrors with the text direction, and the logical sides
     // become real ones
-    s.rtl = cs.text.rtl;
+    // (sideways-lr: the text runs from the bottom up, so the turned
+    // frame's inline axis runs backwards)
+    s.rtl = cs.text.rtl != (cs.text.writing_mode() == 4);
+    s.writing = cs.text.writing();
+    let sides = cs.text.logical_sides();
     if let Some(logical) = &late.logical {
-        logical.apply(s);
+        logical.apply(s, sides, cs.text.vertical());
     }
     if let Some(l) = &late.scroll_logical {
-        // [start, end] become [left, right], or [right, left] in rtl
-        let sides = if s.rtl { [1, 3] } else { [3, 1] };
+        // [start, end] become the physical sides
+        let sides = [sides[0], sides[1]];
         for (i, side) in sides.into_iter().enumerate() {
             if let Some(px) = l[i] {
                 cs.scroll.padding[side] = px.max(0.0);
@@ -3162,6 +3338,7 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
     }
     cs.paint.effects = late.effects.and_then(|set| effects(&set, warnings));
     if let Some(set) = late.deco {
+        let set = if set.iter().any(|(n, _)| is_logical_border(*n)) { physical_borders(set, sides) } else { set };
         cs.paint.deco = deco(&set, env, warnings);
         fold_sides(&mut cs.paint);
         cs.sync_border();
@@ -3179,6 +3356,8 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
             Err(w) => warnings.push(w),
         }
     }
+    // the styles the layout reads in a vertical writing mode
+    cs.layout.orient(parent);
 }
 
 /// CSS `font-weight` from its enum value: `normal`, `bold` or 100 to 900.

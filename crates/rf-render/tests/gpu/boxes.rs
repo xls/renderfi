@@ -626,3 +626,73 @@ fn underline_offset_and_thickness_on_the_cpu_and_the_gpu() {
         }
     }
 }
+
+/// Text turned by a writing mode: drawn from other glyph pictures than
+/// upright text, so the edges of the letters differ a little more.
+const TURNED_TEXT: Limits = Limits { exact: 8, edge_fraction: 0.02, worst: 200 };
+
+/// Vertical writing modes from the UI to the picture: blocks that stack
+/// from the right (`vertical-rl`) and from the left (`vertical-lr`), and
+/// text turned clockwise and counter-clockwise (`sideways-lr`). fatmap's
+/// picture is checked, then the GPU's is compared with it.
+#[test]
+fn vertical_writing_modes_on_the_cpu_and_the_gpu() {
+    let markup = r#"<box style="display: block; width: 320px; height: 200px; background-color: #000000">
+      <box id="rl" style="display: block; position: absolute; left: 10px; top: 10px; writing-mode: vertical-rl; width: 90px; height: 80px">
+        <box style="display: block; inline-size: 60px; block-size: 20px; background-color: #ff0000"/>
+        <box style="display: block; inline-size: 40px; block-size: 20px; background-color: #00ff00"/>
+      </box>
+      <box id="lr" style="display: block; position: absolute; left: 110px; top: 10px; writing-mode: vertical-lr; width: 90px; height: 80px">
+        <box style="display: block; inline-size: 60px; block-size: 20px; background-color: #ff0000; margin-inline-start: 10px"/>
+        <box style="display: block; inline-size: 40px; block-size: 20px; background-color: #0000ff; border-block-start: 4px solid #ffffff"/>
+      </box>
+      <text id="down" style="position: absolute; left: 220px; top: 10px; height: 180px; writing-mode: vertical-rl; color: #ffffff; font-size: 20px">Turned text</text>
+      <text id="up" style="position: absolute; left: 270px; top: 10px; height: 180px; writing-mode: sideways-lr; color: #ffffff; font-size: 20px">Turned text</text>
+    </box>"#;
+    let mut ui = renderfi::Ui::with_threads(1);
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(320.0, 200.0);
+    // the text boxes (the rects of the layout, before the frame borrows the UI)
+    let rect = |ui: &renderfi::Ui, id: &str| ui.layout(ui.find(id).unwrap()).unwrap().rect;
+    let (down, up) = (rect(&ui, "down"), rect(&ui, "up"));
+    let (dl, fonts) = ui.prepare_frame(320.0, 200.0);
+    let mut cpu = Surface::new(320, 200);
+    rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, 1.0, 0xFF00_0000);
+    let rgb = |x: u32, y: u32| cpu.pixel(x, y) & 0x00FF_FFFF;
+    // vertical-rl: the first block is at the right edge (x 80..100), the
+    // second left of it; each is as high as its inline size
+    assert_eq!(rgb(90, 15), 0xFF_0000);
+    assert_eq!(rgb(90, 75), 0x00_0000, "the red block is 60 px high");
+    assert_eq!(rgb(70, 15), 0x00_FF00);
+    assert_eq!(rgb(70, 55), 0x00_0000, "the green block is 40 px high");
+    // vertical-lr: from the left; margin-inline-start moves down, the
+    // block-start border is on the left side
+    assert_eq!(rgb(120, 15), 0x00_0000, "10 px of margin above the red block");
+    assert_eq!(rgb(120, 25), 0xFF_0000);
+    assert_eq!(rgb(131, 15), 0xFF_FFFF, "the border is at the left of the blue block");
+    assert_eq!(rgb(140, 15), 0x00_00FF);
+    // the text: a tall, narrow column of white ink in each text box
+    let ink = |r: Rect| {
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+        for y in r.y as u32..(r.y + r.height).min(199.0) as u32 {
+            for x in r.x as u32..(r.x + r.width).min(319.0) as u32 {
+                if cpu.pixel(x, y) & 0xFF > 128 {
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                }
+            }
+        }
+        (x0, y0, x1, y1)
+    };
+    for (id, r) in [("down", down), ("up", up)] {
+        let (x0, y0, x1, y1) = ink(r);
+        assert!(y1 > y0 + 60 && x1 - x0 < 30, "{id} in {r:?}: ink from ({x0}, {y0}) to ({x1}, {y1})");
+    }
+    // clockwise text starts at the top, counter-clockwise text at the bottom
+    let (_, down_top, _, _) = ink(down);
+    let (_, _, _, up_bottom) = ink(up);
+    assert!(down_top < 20 && up_bottom > 180, "{down_top} {up_bottom}");
+    if let Some(mut gpu) = renderer() {
+        compare(&mut gpu, "writing-modes", dl, fonts, 320, 200, 1.0, TURNED_TEXT);
+    }
+}

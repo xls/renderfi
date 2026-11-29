@@ -407,6 +407,68 @@ pub struct Style {
     pub grid_row: GridPlacement,
     /// Grid item: overrides the parent's `justify_items`.
     pub justify_self: AlignSelf,
+    /// CSS `writing-mode`. Set it with the physical values in the other
+    /// fields, then call [`Style::orient`].
+    pub writing: Writing,
+    /// The style the layout works with when this box or its parent is in a
+    /// vertical writing mode (made by [`Style::orient`]; `None` for
+    /// horizontal boxes in horizontal parents, nearly all of them).
+    pub oriented: Option<Box<Oriented>>,
+}
+
+/// CSS `writing-mode` as the layout sees it (`sideways-rl` lays out as
+/// `vertical-rl`, `sideways-lr` as `vertical-lr`).
+///
+/// A box in a vertical mode is laid out with its axes turned: the layout
+/// works in a frame where x runs along the lines of text (down the
+/// screen) and y across them, so flex rows, grid columns and the inline
+/// sides follow the text. The rects that come out are turned back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Writing {
+    #[default]
+    HorizontalTb,
+    /// Lines run from top to bottom; the next line is to the left.
+    VerticalRl,
+    /// Lines run from top to bottom; the next line is to the right.
+    VerticalLr,
+}
+
+impl Writing {
+    /// Lines run from top to bottom.
+    pub fn vertical(self) -> bool {
+        self != Writing::HorizontalTb
+    }
+
+    /// The physical edges as the edges of the turned frame: top is the
+    /// side where lines start, left the side where text starts (before
+    /// `direction: rtl`).
+    pub fn edges<T: Copy>(self, e: Edges<T>) -> Edges<T> {
+        match self {
+            Writing::HorizontalTb => e,
+            Writing::VerticalRl => Edges { top: e.right, right: e.bottom, bottom: e.left, left: e.top },
+            Writing::VerticalLr => Edges { top: e.left, right: e.bottom, bottom: e.right, left: e.top },
+        }
+    }
+}
+
+/// The styles of a box in or next to a vertical writing mode, in the
+/// frames the layout uses (see [`Writing`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Oriented {
+    /// The style in the frame of the parent: what the parent reads (size,
+    /// margins, insets) and what sizes the box.
+    pub outer: Style,
+    /// For a box whose writing mode turns the axes against its parent's
+    /// (CSS: an orthogonal flow root): its style in its own frame, which
+    /// lays out its children. The box starts a formatting context of its
+    /// own.
+    pub inner: Option<Style>,
+    /// The parent is vertical: the rect and the content size the layout
+    /// works out are in the turned frame and are turned back before
+    /// [`LayoutTree::set_layout`].
+    pub placed: bool,
+    /// The writing mode of the parent it was made for.
+    pub parent: Writing,
 }
 
 /// The properties of a grid container ([`Style::grid`]).
@@ -547,7 +609,63 @@ impl Default for Style {
             grid_column: GridPlacement::AUTO,
             grid_row: GridPlacement::AUTO,
             justify_self: AlignSelf::Auto,
+            writing: Writing::HorizontalTb,
+            oriented: None,
         }
+    }
+}
+
+impl Style {
+    /// Make [`Style::oriented`] from the physical values, for a box whose
+    /// parent has writing mode `parent`. Call it after every change of the
+    /// style. Horizontal boxes in horizontal parents get none: nothing
+    /// changes for them.
+    pub fn orient(&mut self, parent: Writing) {
+        self.oriented = None;
+        let own = self.writing;
+        if !own.vertical() && !parent.vertical() {
+            return;
+        }
+        let o = if own.vertical() == parent.vertical() {
+            // the same axes: one frame; the margins and insets are the
+            // parent's to place (vertical-lr in vertical-rl)
+            let mut outer = self.turned(own);
+            if parent != own {
+                outer.margin = parent.edges(self.margin);
+                outer.inset = parent.edges(self.inset);
+            }
+            Oriented { outer, inner: None, placed: true, parent }
+        } else {
+            Oriented { outer: self.turned(parent), inner: Some(self.turned(own)), placed: parent.vertical(), parent }
+        };
+        self.oriented = Some(Box::new(o));
+    }
+
+    /// Make [`Style::oriented`] again after a change of the physical
+    /// values (an animation, say), for the parent it was made for. Does
+    /// nothing for a box that has none.
+    pub fn reorient(&mut self) {
+        if let Some(o) = &self.oriented {
+            let parent = o.parent;
+            self.orient(parent);
+        }
+    }
+
+    /// A copy in the frame of writing mode `w` (no [`Style::oriented`]).
+    fn turned(&self, w: Writing) -> Style {
+        let mut s = Style { oriented: None, grid: self.grid.clone(), ..*self };
+        if !w.vertical() {
+            return s;
+        }
+        let swap = |z: Size<Dimension>| Size { width: z.height, height: z.width };
+        (s.size, s.min_size, s.max_size) = (swap(self.size), swap(self.min_size), swap(self.max_size));
+        s.aspect_ratio = self.aspect_ratio.map(|r| 1.0 / r);
+        (s.margin, s.padding, s.inset, s.border) = (w.edges(self.margin), w.edges(self.padding), w.edges(self.inset), w.edges(self.border));
+        s.contain_size = Size { width: self.contain_size.height, height: self.contain_size.width };
+        // (the bits of the width and the height trade places)
+        let c = self.contain;
+        s.contain = c & !(Style::CONTAIN_WIDTH | Style::CONTAIN_HEIGHT) | (c & Style::CONTAIN_WIDTH) << 1 | (c & Style::CONTAIN_HEIGHT) >> 1;
+        s
     }
 }
 

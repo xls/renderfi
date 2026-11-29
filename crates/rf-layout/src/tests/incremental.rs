@@ -223,7 +223,14 @@ fn style(r: &mut Rng) -> Style {
         s.grid_row = placement(r);
         s.justify_self = *r.pick(&[AlignSelf::Auto, AlignSelf::Center, AlignSelf::FlexEnd]);
     }
+    // (made by `Tree::orient`, as the parent's writing mode says)
+    s.writing = writing(r);
+    s.rtl = r.one_in(8);
     s
+}
+
+fn writing(r: &mut Rng) -> Writing {
+    *r.pick(&[Writing::HorizontalTb, Writing::HorizontalTb, Writing::HorizontalTb, Writing::HorizontalTb, Writing::VerticalRl, Writing::VerticalLr])
 }
 
 impl Tree {
@@ -246,6 +253,20 @@ impl Tree {
             self.nodes[p].children.insert(at, id);
         }
         id
+    }
+
+    /// Give every node the styles of its writing mode in its parent's
+    /// (see `Style::orient`); a node whose styles change goes on `changed`
+    /// as a node with a new style.
+    fn orient(&mut self, changed: &mut Vec<(usize, bool)>) {
+        for i in 0..self.nodes.len() {
+            let parent = self.nodes[i].parent.map_or(Writing::HorizontalTb, |p| self.nodes[p].style.writing);
+            let before = self.nodes[i].style.oriented.clone();
+            self.nodes[i].style.orient(parent);
+            if self.nodes[i].style.oriented != before {
+                changed.push((i, true));
+            }
+        }
     }
 
     fn reachable(&self, root: usize) -> Vec<usize> {
@@ -293,12 +314,13 @@ impl Tree {
             // one field (the common kinds of change)
             2 | 3 => {
                 let s = &mut self.nodes[n].style;
-                match r.below(6) {
+                match r.below(7) {
                     0 => s.size.width = dim(r),
                     1 => s.size.height = dim(r),
                     2 => s.margin = edges(r, true, true),
                     3 => s.inset.left = dim(r),
                     4 => s.display = *r.pick(&[Display::Flex, Display::None, Display::Contents]),
+                    5 => s.writing = writing(r),
                     _ => s.flex_grow = *r.pick(&[0.0, 1.0]),
                 }
                 vec![(n, true)]
@@ -400,6 +422,7 @@ fn random_edits_match_a_full_layout() {
             let parent = r.below(t.nodes.len());
             t.add(&mut r, Some(parent));
         }
+        t.orient(&mut Vec::new());
         let mut space = avail(&mut r);
         let mut cache = LayoutCache::new();
         compute_layout_cached(&mut t, root, space, &mut cache);
@@ -409,6 +432,7 @@ fn random_edits_match_a_full_layout() {
             for _ in 0..1 + r.below(3) {
                 changed.extend(t.edit(&mut r, root));
             }
+            t.orient(&mut changed);
             if r.one_in(8) {
                 space = avail(&mut r);
             }

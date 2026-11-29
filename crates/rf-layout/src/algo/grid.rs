@@ -581,7 +581,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         });
         if ordered {
             let tree = self.tree;
-            items.sort_by_key(|it: &GridItem<T::NodeId>| tree.style(it.node).order); // (stable)
+            items.sort_by_key(|it: &GridItem<T::NodeId>| tree.st(it.node).order); // (stable)
         }
         let (count, off) = place_items(&mut items, explicit, gt.auto_flow);
         let mut tracks = [make_tracks(&cols.tracks, &gt.auto_columns, off[0], count[0], f.pct.width), make_tracks(&rows.tracks, &gt.auto_rows, off[1], count[1], f.pct.height)];
@@ -901,7 +901,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     fn contribution(&mut self, it: &GridItem<T::NodeId>, a: usize, kind: Kind, tracks: &[Track]) -> f32 {
         let outer = |v: f32| v.max(ax(it.pb, a)) + it.msum[a];
         let kind = if kind == Kind::Minimum {
-            let cs = self.tree.style(it.node);
+            let cs = self.tree.st(it.node);
             let (s, e) = it.span[a];
             let spanned = &tracks[s..e];
             if resolve(ax(cs.size, a), None).is_some() {
@@ -935,7 +935,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// Final border-box size of an item along axis `a`, inside its area:
     /// the set size, else stretched, else fit-content.
     fn item_size(&mut self, it: &GridItem<T::NodeId>, a: usize) -> f32 {
-        let cs = self.tree.style(it.node);
+        let cs = self.tree.st(it.node);
         let known = if a == 0 { NONE } else { Size { width: Some(it.size[0]), height: None } };
         let area = Size { width: Some(it.area[0]), height: (a == 1).then_some(it.area[1]) };
         let limits = self.content_limits(it.node, cs, known, area, Definite(it.area[0]), 0);

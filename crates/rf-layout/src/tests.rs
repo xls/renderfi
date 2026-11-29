@@ -14,6 +14,7 @@ mod multicol;
 mod overflow;
 mod rtl;
 mod web;
+mod writing;
 
 #[derive(Clone, Copy)]
 enum Measure {
