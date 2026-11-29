@@ -21,6 +21,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, node: NodeId, kind: WidgetKind) -> Re
         // synced by `Widgets::sync_kind`, which has the widget's code
         WidgetKind::Custom(_) => Ok(()),
         WidgetKind::Dialog => dialog::sync(ui, n, node),
+        WidgetKind::Drawer => super::drawer::sync(ui, n, node),
         WidgetKind::Combo => combo::sync(ui, n, node),
         WidgetKind::Date => date_picker::sync(ui, n, node),
         WidgetKind::Time => time_picker::sync(ui, n, node),

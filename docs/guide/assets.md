@@ -156,7 +156,7 @@ static RfResult use_assets(RfContext ctx, const char* dir) {
     }
 ```
 
-`scripts/build_c_assets_example.sh` packs `examples/c/assets` and builds this example. The `RF_ASSETS_DIR` variable works for C apps too: it wins over `rfSetAssetBundle`.
+`scripts/build_c_assets_example.sh` (Windows: `scripts\build_c_assets_example.cmd`) packs `examples/c/assets` and builds this example. The `RF_ASSETS_DIR` variable works for C apps too: it wins over `rfSetAssetBundle`.
 
 The `.rfb` format, all numbers little endian:
 

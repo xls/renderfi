@@ -374,12 +374,7 @@ impl<'a> Parser<'a> {
             }
         }
         match tag.as_str() {
-            "script" => {
-                self.error(pos, "renderfi markup has no scripting; handle events in host code via on-* attributes");
-                if !self_closing {
-                    self.raw_text("script", pos);
-                }
-            }
+            "script" => self.script(pos, attrs, self_closing),
             "style" => {
                 let scoped = attrs.iter().any(|a| a.name == "scoped" && a.value == AttrValue::Flag);
                 if attrs.len() > scoped as usize {
@@ -459,6 +454,32 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+    }
+
+    /// `<script type="text/x" src="file">text</script>`: a script section.
+    /// The parser runs nothing: it keeps the type, the text as written and
+    /// where it starts (`Document::scripts`). Like `<style>`, the element
+    /// makes no node and does not split a run of text.
+    fn script(&mut self, pos: Pos, attrs: Vec<Attr>, self_closing: bool) {
+        let (mut mime, mut src) = (String::new(), None);
+        for a in &attrs {
+            match (a.name.as_str(), &a.value) {
+                ("type", AttrValue::String(t)) => mime = t.trim().to_ascii_lowercase(),
+                ("src", AttrValue::String(f)) if !f.trim().is_empty() => src = Some(f.trim().to_string()),
+                ("src", _) => self.error(a.pos, "<script src> needs a file: src=\"file\""),
+                ("type", _) => self.error(a.pos, "<script type> needs a MIME type: type=\"text/angelscript\""),
+                // (an HTML page has more: async, defer, crossorigin ...)
+                _ if self.html => {}
+                _ => self.error(a.pos, format!("unknown attribute '{}' in <script>; it takes type and src", a.name)),
+            }
+        }
+        let component = self.stack.iter().rev().find(|o| o.tag == "component").map(|o| o.node);
+        let (text, text_pos) = if self_closing { ("", pos) } else { self.raw_text("script", pos) };
+        if src.is_some() && !text.trim().is_empty() {
+            self.error(pos, "a <script> with src takes its text from the file: remove the text inside it, or remove src");
+        }
+        let start = if self_closing { self.c.i } else { text.as_ptr() as usize - self.c.src.as_ptr() as usize };
+        self.doc.scripts.push(crate::ScriptBlock { mime, src, text: text.to_string(), pos: text_pos, tag_pos: pos, component, span: Span::new(start, start + text.len()) });
     }
 
     /// `<link rel="stylesheet" href="file.css"/>`: a stylesheet with one

@@ -1,7 +1,7 @@
 # Components
 
 A component is a piece of UI you design once in markup and then use by name, as many times as you want: `<card title="Mars">...</card>`.
-It is the markup way to make a widget. It is like an HTML custom element with a template, slots and a shadow root, but with no script: behavior stays in the app (actions), or in native code you attach.
+It is the markup way to make a widget. It is like an HTML custom element with a template, slots and a shadow root. Behavior stays in the app (actions), in native code you attach, or in a `<script>` section that a script host of the app runs.
 
 ```html
 <box style="flex-direction: row; gap: 8; padding: 8; align-items: flex-start">
@@ -269,11 +269,41 @@ More calls: `ui.component_type("card")`, `ui.components()`, `ui.component_host(n
 
 From C, a component's props are properties: `rfSetProperty`, `rfGetProperty`, `rfGetTypeInfo` and `rfGetPropertyInfo` work as for any type, and `rfEnumerateComponents` lists the component types.
 
+## A script in a component
+
+```html
+<box>
+  <component name="counter" props="count:int=0">
+    <script type="text/angelscript">
+      void inc(Node self) {
+          int n = int(ui.getProperty(self, "count").integer);
+          ui.setProperty(self, "count", Value(int64(n + 1)));
+      }
+    </script>
+    <text>{count}</text>
+    <button on-click="inc"><text>Add</text></button>
+  </component>
+  <counter count="2"/>
+</box>
+```
+
+A `<script type="...">` inside `<component>` is the script of the component. A script host of the app runs it ([scripting](scripting.md#script-sections-in-markup)). renderfi only keeps the text and says when to load, call and unload.
+
+- **One script for all instances.** The script is loaded once, when the component is defined. Instances load nothing.
+- **State is in the instance.** Each call gets the instance node. Keep the state of one instance in its props, as `count` above. The bindings of the template then follow by themselves.
+- **Actions call functions.** `on-click="inc"` in the template calls the script function `inc` with the instance. If the script has no such function, the action goes to the app, like any action. `on-click="@visit"` still sends the component's own action to the page.
+- **Loaded before the template.** The script is loaded before the template is built. So it can register a widget type that the template uses.
+- **`src="ui/counter.as"`** takes the text from an asset file (a path from the asset root).
+- **Defined again** (hot reload of the file): a script with the same text keeps running. A script with another text is reloaded, and the host keeps the state it can.
+
+The live-script demo of the AngelScript host shows all of this ([scripting](scripting.md#the-live-script-demo)).
+
 ## Behavior in code
 
-A component has no script. When it needs code:
+renderfi runs no code for a component. When a component needs code:
 
 - **Actions** are the default: the app reacts to `on-visit` and sets props.
+- **A script section**: a `<script>` inside the component, run by a script host of the app. See [A script in a component](#a-script-in-a-component).
 - **A native component**: `<component name="labelled-meter" base="meter">` on a type registered with `Ui::register_native` (C: `rfRegisterType` with an `RfNativeWidgetInfo`) is that native widget, with the template's nodes laid out and painted over its drawing. A script host does the same through the C API: register the native type, then define the component on it.
 - **A composite**: [rf-widgets](widgets.md)' `Widgets::attach_composite(ui, ty, code)` gives a component type a `Composite`. The template makes the parts (so `Composite::build` is not called), `widget:` actions of the template go to the code, and it can open popups and take keys like the built-in widgets.
 

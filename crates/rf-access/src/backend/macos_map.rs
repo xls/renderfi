@@ -67,6 +67,7 @@ pub fn role(item: &Item) -> (&'static str, Option<&'static str>) {
         "tooltip" => ("AXGroup", Some("AXUserInterfaceTooltip")),
         "navigation" => ("AXGroup", Some("AXLandmarkNavigation")),
         "region" => ("AXGroup", Some("AXLandmarkRegion")),
+        "complementary" => ("AXGroup", Some("AXLandmarkComplementary")),
         "math" => ("AXGroup", Some("AXDocumentMath")),
         _ => plain("AXGroup"),
     }
@@ -85,6 +86,7 @@ pub fn role_words(item: &Item) -> &'static str {
         "tooltip" => "help tag",
         "navigation" => "navigation",
         "region" => "region",
+        "complementary" => "complementary",
         "tabpanel" => "tab panel",
         "math" => "math",
         "terminal" => "terminal",

@@ -198,6 +198,36 @@ without making an image (an image pays from the second frame on), which
 would take the rest of the 65 MB and the work of making images for text
 that moves.
 
+### 5. rf-store: 100 000 records, a live query in a data grid (2026-11-28)
+
+`cargo run --release -p rf-store --example store_bench` (AMD Ryzen AI Max+
+395, release build). A collection of 100 000 orders with an index; a live
+query (`open == true`, sorted by amount, about 50 000 rows) shown in a
+data grid of 1000 x 700. Each frame, another thread changes some records
+(one transaction through a `Writer`); the UI thread applies it
+(`Store::apply`, which updates the live query), syncs the grid view and
+updates the UI. 60 frames each.
+
+| Step | Time |
+|---|---|
+| Insert 100 000 records (one transaction) | 47 ms (470 ns per record) |
+| Build the live query (filter and sort) | 16.5 ms |
+| The same query run once (what re-running a query per frame would cost) | 12.1 ms |
+
+| Records changed per frame | `apply` (commit + live query) | `GridView::sync` | UI update | Whole frame (median) |
+|---|---|---|---|---|
+| 100 (0.1 %) | 0.024 ms | 0.000 ms | 0.000 ms | 0.018 ms |
+| 1 000 (1 %) | 0.225 ms | 0.003 ms | 0.000 ms | 0.186 ms |
+| 10 000 (10 %) | 6.4 ms | 0.12 ms | 0.003 ms | 5.6 ms |
+| 1 (one commit on the UI thread, with the sync) | 0.002 ms | | | 0.001 ms |
+
+A frame costs what changed: 10 times more records cost about 10 times
+more (the 10 % row is a little worse: the changed records are no longer
+in the cache). The grid view costs almost nothing, because the grid reads
+only the rows in view, and a change of a row out of view is no paint at
+all. Without live queries, the app would run the 12 ms query in every
+frame that has a change.
+
 ## Tried, and what came of it
 
 | What | Result |

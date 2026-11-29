@@ -17,7 +17,7 @@ Nothing is written by hand twice, so a language binding cannot drift from the li
 
 Rebuild everything after a spec change with `cargo run -p rf-gen`. `cargo run -p rf-gen -- --check` fails if a generated file is stale.
 
-Build the library: `cargo build --release -p rf-capi`. The scripts `scripts/build_c_example.sh`, `scripts/build_cpp_example.sh` and `scripts/check_guide.sh` build and run the examples.
+Build the library: `cargo build --release -p rf-capi`. The scripts `scripts/build_c_example.sh`, `scripts/build_cpp_example.sh` and `scripts/check_guide.sh` build and run the examples. On Windows they are `scripts\build_c_example.cmd` and so on (`.cmd` for cmd.exe, `.ps1` for PowerShell; see [scripts/README.md](../../scripts/README.md)).
 
 ## What the C API can do
 
@@ -408,6 +408,15 @@ cargo build --release -p rf-capi
 cc -std=c11 -Iinclude my_app.c target/release/librenderfi_c.a -lpthread -ldl -lm -o my_app
 ```
 
+On Windows: `scripts\check_guide.cmd` (or `scripts\check_guide.ps1`), or by hand from a Visual Studio developer prompt:
+
+```bat
+cargo build --release -p rf-capi
+cl /std:c11 /MD /utf-8 /Iinclude my_app.c /link target\release\renderfi_c.lib kernel32.lib ws2_32.lib userenv.lib ntdll.lib ...
+```
+
+The list of system libraries is long. rustc prints it (`cargo rustc --release -p rf-capi --lib --crate-type staticlib -- --print native-static-libs`), and the scripts keep it in `target\release\renderfi_c.lib.native-libs.txt`. `clang-cl` takes the same options as `cl`.
+
 A larger example, with reflection (listing every type and property) and error handling, is `examples/c/hello.c`.
 
 ### Profiling from C
@@ -774,7 +783,7 @@ static void traced_frames(rf::Context& ui, std::string_view path) {
 }
 ```
 
-Build and run: `scripts/build_cpp_example.sh` for `examples/cpp/hello.cpp`, or `scripts/check_guide.sh` for the code above.
+Build and run: `scripts/build_cpp_example.sh` for `examples/cpp/hello.cpp`, or `scripts/check_guide.sh` for the code above (Windows: `scripts\build_cpp_example.cmd`, `scripts\check_guide.cmd`).
 
 ## Python
 
@@ -808,7 +817,8 @@ def marks():
 # from: examples/python/guide.py#py-helpers
 import renderfi as rf
 
-lib = rf.load(os.path.join(root_dir, "target", "release", "librenderfi_c.so"))  # every function has its types
+lib_name = {"darwin": "librenderfi_c.dylib", "win32": "renderfi_c.dll"}.get(sys.platform, "librenderfi_c.so")
+lib = rf.load(os.path.join(root_dir, "target", "release", lib_name))  # every function has its types
 
 def check(result):
     """Negative results are errors. rfGetLastError has the details of a parse error."""
@@ -1113,7 +1123,7 @@ static RfBool32 frame(void* user, RfApp app) {
     rfDestroyApp(app);
 ```
 
-Build and run it: `scripts/build_c_example.sh window` (`RF_AUTOCLOSE_MS=2000` closes it after two seconds). On macOS link `-framework AppKit -framework Metal -framework QuartzCore` and the others that `--print native-static-libs` lists.
+Build and run it: `scripts/build_c_example.sh window` (Windows: `scripts\build_c_example.cmd window`; `RF_AUTOCLOSE_MS=2000` closes it after two seconds). On macOS link `-framework AppKit -framework Metal -framework QuartzCore` and the others that `--print native-static-libs` lists.
 
 | create info | what |
 |---|---|

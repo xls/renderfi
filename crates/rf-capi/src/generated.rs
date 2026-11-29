@@ -168,6 +168,14 @@ pub const RF_STRUCTURE_TYPE_FETCH_INFO: RfStructureType = 44;
 pub const RF_STRUCTURE_TYPE_FETCH_EVENT: RfStructureType = 45;
 pub const RF_STRUCTURE_TYPE_SOCKET_INFO: RfStructureType = 46;
 pub const RF_STRUCTURE_TYPE_SOCKET_EVENT: RfStructureType = 47;
+pub const RF_STRUCTURE_TYPE_STORE_INFO: RfStructureType = 48;
+pub const RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO: RfStructureType = 49;
+pub const RF_STRUCTURE_TYPE_STORE_WRITE_INFO: RfStructureType = 50;
+pub const RF_STRUCTURE_TYPE_STORE_QUERY_INFO: RfStructureType = 51;
+pub const RF_STRUCTURE_TYPE_STORE_VIEW_INFO: RfStructureType = 52;
+pub const RF_STRUCTURE_TYPE_SCRIPT_INFO: RfStructureType = 53;
+pub const RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO: RfStructureType = 54;
+pub const RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC: RfStructureType = 55;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -1198,6 +1206,9 @@ pub struct RfDocumentPolicy {
     /// For script hosts: what a script of this document may use (rfGetDocumentCapabilities).
     pub capabilities: *const c_char,
     pub capabilitiesLength: usize,
+    /// The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows.
+    pub scripts: *const c_char,
+    pub scriptsLength: usize,
     /// NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused).
     pub pSignerKey: *const u8,
     /// Limits; 0 means the default. Bytes of one markup file (default 1 MiB).
@@ -1398,6 +1409,8 @@ pub const RF_FEATURE_PSD_BIT: RfFeatureFlags = 4194304;
 pub const RF_FEATURE_HDR_BIT: RfFeatureFlags = 8388608;
 /// DDS textures.
 pub const RF_FEATURE_DDS_BIT: RfFeatureFlags = 16777216;
+/// The local database rf-store (feature store): rfCreateStore and the other store functions.
+pub const RF_FEATURE_STORE_BIT: RfFeatureFlags = 134217728;
 /// The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail.
 pub const RF_FEATURE_CPU_RENDERER_BIT: RfFeatureFlags = 33554432;
 /// The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions.
@@ -2076,6 +2089,91 @@ pub struct RfDiagnostic {
     pub messageLength: usize,
 }
 
+/// A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section. [own: weak]
+pub type RfScript = u64;
+
+/// A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScriptInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub script: RfScript,
+    /// The MIME type in lower case: 'text/angelscript'.
+    pub r#type: *const c_char,
+    pub typeLength: usize,
+    /// The text, as written in the markup (or the text of the src file).
+    pub source: *const c_char,
+    pub sourceLength: usize,
+    /// The file the text is in: the markup file, or the src file. Empty: markup given in code.
+    pub file: *const c_char,
+    pub fileLength: usize,
+    /// The line of file where the text starts, from 1 (1 for a src file). Line n of the script is line (line + n - 1) of the file; rfReportScriptDiagnostic does this.
+    pub line: u32,
+    /// The column where the text starts, from 1.
+    pub column: u32,
+    /// The component it belongs to (one script for all its instances), or 0 for a script of a document.
+    pub component: RfTypeId,
+    /// A script of a document: the root node of the document (the container of a sandboxed one); 0 while the document is built. 0 for a script of a component.
+    pub root: RfNode,
+    /// The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities).
+    pub document: RfNode,
+    /// The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded.
+    pub owner: RfOwner,
+    /// The text came from a src file.
+    pub external: RfBool32,
+    /// The host has it loaded. 0 after a load that failed, until a reload builds.
+    pub running: RfBool32,
+}
+
+/// Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+pub type RfScriptLoadFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo) -> RfResult>;
+
+/// Stop a running section and free what the host keeps for it. After the call the library destroys the section's owner: everything the script registered goes away. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+pub type RfScriptUnloadFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo)>;
+
+/// A running section has a new text (pScript->source). Build it, keep the state of the old code where the language can, and run it. The call is between rfBeginOwnerReload and rfEndOwnerReload of the section's owner: what the new code does not register again goes away. Return a negative code when the new text does not build (say why with rfReportScriptDiagnostic): the old code must keep running, and nothing it registered is removed. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+pub type RfScriptReloadFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo, *const c_char, usize) -> RfResult>;
+
+/// Call the script function named pAction->name. An action of a node inside the section's component or document comes here before the app sees it (on-click="inc" calls inc); and when the tree of a document is built its scripts get the call 'ready' (the action's node is the root). The section's owner is current during the call. Return RF_SUCCESS when the script has the function (the app then does not get the action), RF_EMPTY when it has none (the action goes on to the next script, at last to the app). It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+pub type RfScriptCallFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo, RfNode, *const RfAction) -> RfResult>;
+
+/// A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScriptHostInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The MIME types it takes, separated by spaces: 'text/angelscript'.
+    pub types: *const c_char,
+    pub typesLength: usize,
+    /// Passed to the callbacks.
+    pub userData: *mut c_void,
+    pub load: RfScriptLoadFn,
+    pub unload: RfScriptUnloadFn,
+    pub reload: RfScriptReloadFn,
+    /// NULL: no action goes to the scripts.
+    pub call: RfScriptCallFn,
+}
+
+/// A problem in a script section, with its place in the section's text.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScriptDiagnostic {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub severity: RfSeverity,
+    /// The line in the section's text, from 1; 0 when it is not known.
+    pub line: u32,
+    /// The column, from 1; 0 when it is not known.
+    pub column: u32,
+    /// The node it is about (a widget that failed), or 0.
+    pub node: RfNode,
+    /// UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function.
+    pub message: *const c_char,
+    pub messageLength: usize,
+}
+
 /// One vertex of a mesh (rfCreateMesh).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -2482,6 +2580,257 @@ pub struct RfSocketEvent {
 /// An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited]
 pub type RfSocketFn = Option<unsafe extern "C" fn(*mut c_void, RfSocket, *const RfSocketEvent)>;
 
+/// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore]
+#[repr(C)]
+pub struct RfStore_T {
+    _private: [u8; 0],
+}
+pub type RfStore = *mut RfStore_T;
+
+/// A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread. [own: caller, destroy: rfDestroyStoreQuery]
+#[repr(C)]
+pub struct RfStoreQuery_T {
+    _private: [u8; 0],
+}
+pub type RfStoreQuery = *mut RfStoreQuery_T;
+
+/// Where a store is saved.
+pub type RfStoreBackend = i32;
+/// Not saved.
+pub const RF_STORE_BACKEND_MEMORY: RfStoreBackend = 0;
+/// An append log and a snapshot in the folder path (crash safe).
+pub const RF_STORE_BACKEND_LOG: RfStoreBackend = 1;
+/// The SQLite database file path, through the system's libsqlite3 (RF_ERROR_FEATURE_NOT_PRESENT when the system has none).
+pub const RF_STORE_BACKEND_SQLITE: RfStoreBackend = 2;
+/// The page's IndexedDB database named path (the web only). The saved records come at a later rfApplyStore.
+pub const RF_STORE_BACKEND_INDEXED_DB: RfStoreBackend = 3;
+
+/// What a field of a collection holds. Every field may also be empty (RF_VALUE_TYPE_NULL).
+pub type RfStoreFieldKind = i32;
+pub const RF_STORE_FIELD_KIND_BOOL: RfStoreFieldKind = 0;
+pub const RF_STORE_FIELD_KIND_INT: RfStoreFieldKind = 1;
+/// A number; ints are stored as numbers.
+pub const RF_STORE_FIELD_KIND_FLOAT: RfStoreFieldKind = 2;
+pub const RF_STORE_FIELD_KIND_TEXT: RfStoreFieldKind = 3;
+pub const RF_STORE_FIELD_KIND_COLOR: RfStoreFieldKind = 4;
+/// A bool, int, float, string or color.
+pub const RF_STORE_FIELD_KIND_ANY: RfStoreFieldKind = 5;
+
+/// One write of rfWriteStore.
+pub type RfStoreWriteKind = i32;
+/// Add the record or replace it; fields not given are empty.
+pub const RF_STORE_WRITE_PUT: RfStoreWriteKind = 0;
+/// Change the given fields of a record that exists.
+pub const RF_STORE_WRITE_PATCH: RfStoreWriteKind = 1;
+/// Remove the record (nothing happens when there is none).
+pub const RF_STORE_WRITE_DELETE: RfStoreWriteKind = 2;
+
+/// How a condition of a query compares a field with its value.
+pub type RfStoreCompare = i32;
+pub const RF_STORE_COMPARE_EQUAL: RfStoreCompare = 0;
+pub const RF_STORE_COMPARE_NOT_EQUAL: RfStoreCompare = 1;
+pub const RF_STORE_COMPARE_LESS: RfStoreCompare = 2;
+pub const RF_STORE_COMPARE_LESS_OR_EQUAL: RfStoreCompare = 3;
+pub const RF_STORE_COMPARE_GREATER: RfStoreCompare = 4;
+pub const RF_STORE_COMPARE_GREATER_OR_EQUAL: RfStoreCompare = 5;
+/// The field is empty (the value is not used).
+pub const RF_STORE_COMPARE_IS_NULL: RfStoreCompare = 6;
+
+/// One change of a live query's rows. Apply them in order, like edits of an array.
+pub type RfStoreChangeKind = i32;
+/// A row was put at index.
+pub const RF_STORE_CHANGE_INSERT: RfStoreChangeKind = 0;
+/// The row at index was taken out.
+pub const RF_STORE_CHANGE_REMOVE: RfStoreChangeKind = 1;
+/// The row at index was taken out and put at toIndex.
+pub const RF_STORE_CHANGE_MOVE: RfStoreChangeKind = 2;
+/// The row at index has other values; its place is the same.
+pub const RF_STORE_CHANGE_UPDATE: RfStoreChangeKind = 3;
+/// Everything changed (another order or window): read all rows again.
+pub const RF_STORE_CHANGE_RESET: RfStoreChangeKind = 4;
+
+/// What rfBindStoreQuery shows a query in.
+pub type RfStoreViewKind = i32;
+/// The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field.
+pub const RF_STORE_VIEW_LIST: RfStoreViewKind = 0;
+/// A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query.
+pub const RF_STORE_VIEW_DATA_GRID: RfStoreViewKind = 1;
+/// A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets.
+pub const RF_STORE_VIEW_TREE_VIEW: RfStoreViewKind = 2;
+
+/// How rfCreateStore makes a store.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub backend: RfStoreBackend,
+    /// The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB).
+    pub path: *const c_char,
+    pub pathLength: usize,
+}
+
+/// One field of a collection.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreField {
+    pub name: *const c_char,
+    pub nameLength: usize,
+    pub kind: RfStoreFieldKind,
+}
+
+/// An index of a collection.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreIndex {
+    /// The field names, separated by commas: 'status' or 'status,order' (a compound index).
+    pub fields: *const c_char,
+    pub fieldsLength: usize,
+    /// No two records may have the same values in these fields.
+    pub unique: RfBool32,
+}
+
+/// A collection for rfDefineStoreCollection.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreCollectionInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub name: *const c_char,
+    pub nameLength: usize,
+    pub pFields: *const RfStoreField,
+    pub fieldCount: u32,
+    /// May be NULL when indexCount is 0.
+    pub pIndexes: *const RfStoreIndex,
+    pub indexCount: u32,
+}
+
+/// One write of a transaction.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreWrite {
+    pub kind: RfStoreWriteKind,
+    pub collection: *const c_char,
+    pub collectionLength: usize,
+    /// The record key: an INT or a STRING.
+    pub key: RfValue,
+    /// PUT and PATCH: the field values (NULL when fieldCount is 0).
+    pub pFields: *const RfField,
+    pub fieldCount: u32,
+}
+
+/// A transaction for rfWriteStore: its writes happen together or not at all.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreWriteInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub pWrites: *const RfStoreWrite,
+    pub writeCount: u32,
+    /// Who made it, for the app's own bookkeeping: 0 the user (local), 1 a server, 2 undo; your own numbers from 100 on.
+    pub origin: u32,
+}
+
+/// What rfApplyStore did.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreApplyResult {
+    /// Transactions applied.
+    pub committed: u32,
+    /// Records changed.
+    pub changes: u32,
+    /// Transactions refused (rfGetLastError says why the last one was).
+    pub errors: u32,
+}
+
+/// A condition of a query: field compare value. All conditions must hold.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreCondition {
+    pub field: *const c_char,
+    pub fieldLength: usize,
+    pub compare: RfStoreCompare,
+    pub value: RfValue,
+}
+
+/// A sort key of a query.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreSortKey {
+    pub field: *const c_char,
+    pub fieldLength: usize,
+    pub descending: RfBool32,
+}
+
+/// A query for rfCreateStoreQuery: which records, in which order, which part.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreQueryInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub collection: *const c_char,
+    pub collectionLength: usize,
+    /// May be NULL when conditionCount is 0.
+    pub pConditions: *const RfStoreCondition,
+    pub conditionCount: u32,
+    /// Text match: every word must be in one of textFields, in any case. Empty: no text match.
+    pub text: *const c_char,
+    pub textLength: usize,
+    /// The fields the text is searched in, separated by commas.
+    pub textFields: *const c_char,
+    pub textFieldsLength: usize,
+    /// Most important first; equal records are in key order. May be NULL when sortKeyCount is 0.
+    pub pSortKeys: *const RfStoreSortKey,
+    pub sortKeyCount: u32,
+    /// Rows to skip.
+    pub offset: u32,
+    /// The most rows; 0: all.
+    pub limit: u32,
+}
+
+/// The size of a live query's result.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreQueryState {
+    /// Rows (after offset and limit).
+    pub rowCount: u32,
+    /// Records that pass the conditions.
+    pub total: u32,
+    /// Changes not taken with rfEnumerateStoreChanges yet.
+    pub pendingChanges: u32,
+    /// Changes whenever the rows change.
+    pub version: u64,
+}
+
+/// One change of a live query (rfEnumerateStoreChanges).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreChange {
+    pub kind: RfStoreChangeKind,
+    pub index: u32,
+    /// MOVE: where the row went.
+    pub toIndex: u32,
+    /// The record's key (a string is valid until the next rfEnumerateStoreChanges on the query).
+    pub key: RfValue,
+}
+
+/// Where rfBindStoreQuery shows a query.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfStoreViewInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub kind: RfStoreViewKind,
+    /// DATA_GRID and TREE_VIEW: the widget.
+    pub node: RfNode,
+    /// LIST: the data list path.
+    pub path: *const c_char,
+    pub pathLength: usize,
+    /// DATA_GRID: the fields shown as columns, separated by commas; TREE_VIEW: 'label' or 'label,parent'.
+    pub fields: *const c_char,
+    pub fieldsLength: usize,
+}
+
 pub type PFN_rfGetApiVersion = unsafe extern "C" fn() -> u32;
 pub type PFN_rfCreateContext = unsafe extern "C" fn(*const RfContextCreateInfo, *mut RfContext) -> RfResult;
 pub type PFN_rfDestroyContext = unsafe extern "C" fn(RfContext);
@@ -2673,6 +3022,7 @@ pub type PFN_rfPropertyGridPaste = unsafe extern "C" fn(RfContext, RfNode, *cons
 pub type PFN_rfOpenContextMenu = unsafe extern "C" fn(RfContext, RfNode, f32, f32) -> RfResult;
 pub type PFN_rfShowToast = unsafe extern "C" fn(RfContext, *const c_char, usize, RfToastKind, u32, *const c_char, usize, *const c_char, usize, *mut RfNode) -> RfResult;
 pub type PFN_rfDismissToast = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfSetDrawerOpen = unsafe extern "C" fn(RfContext, RfNode, RfBool32) -> RfResult;
 pub type PFN_rfInstallTools = unsafe extern "C" fn(RfContext, *const RfToolsInfo) -> RfResult;
 pub type PFN_rfCreateWindow = unsafe extern "C" fn(RfApp, *const RfWindowCreateInfo, *mut RfWindow) -> RfResult;
 pub type PFN_rfDestroyWindow = unsafe extern "C" fn(RfWindow);
@@ -2735,6 +3085,13 @@ pub type PFN_rfEndOwnerReload = unsafe extern "C" fn(RfContext, RfOwner) -> RfRe
 pub type PFN_rfSetOwnerBudget = unsafe extern "C" fn(RfContext, RfOwner, u32) -> RfResult;
 pub type PFN_rfReportDiagnostic = unsafe extern "C" fn(RfContext, *const RfDiagnostic) -> RfResult;
 pub type PFN_rfNextDiagnostic = unsafe extern "C" fn(RfContext, *mut RfDiagnostic) -> RfResult;
+pub type PFN_rfRegisterScriptHost = unsafe extern "C" fn(RfContext, *const RfScriptHostInfo) -> RfResult;
+pub type PFN_rfUnregisterScriptHost = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfEnumerateScripts = unsafe extern "C" fn(RfContext, *mut u32, *mut RfScript) -> RfResult;
+pub type PFN_rfGetScriptInfo = unsafe extern "C" fn(RfContext, RfScript, *mut RfScriptInfo) -> RfResult;
+pub type PFN_rfReloadScript = unsafe extern "C" fn(RfContext, RfScript, *const c_char, usize) -> RfResult;
+pub type PFN_rfReportScriptDiagnostic = unsafe extern "C" fn(RfContext, RfScript, *const RfScriptDiagnostic) -> RfResult;
+pub type PFN_rfGetScriptDiagnostics = unsafe extern "C" fn(RfContext, RfScript, *mut u32, *mut RfScriptDiagnostic) -> RfResult;
 pub type PFN_rfWidgetFail = unsafe extern "C" fn(RfWidget, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetTimer = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, RfBool32) -> RfResult;
 pub type PFN_rfCancelTimer = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
@@ -2765,6 +3122,18 @@ pub type PFN_rfStorageRemoveItem = unsafe extern "C" fn(RfContext, *const c_char
 pub type PFN_rfStorageClear = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfStorageGetKey = unsafe extern "C" fn(RfContext, u32, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfStorageGetCount = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
+pub type PFN_rfCreateStore = unsafe extern "C" fn(*const RfStoreInfo, *mut RfStore) -> RfResult;
+pub type PFN_rfDestroyStore = unsafe extern "C" fn(RfStore) -> RfResult;
+pub type PFN_rfDefineStoreCollection = unsafe extern "C" fn(RfStore, *const RfStoreCollectionInfo) -> RfResult;
+pub type PFN_rfWriteStore = unsafe extern "C" fn(RfStore, *const RfStoreWriteInfo) -> RfResult;
+pub type PFN_rfApplyStore = unsafe extern "C" fn(RfStore, *mut RfStoreApplyResult) -> RfResult;
+pub type PFN_rfFlushStore = unsafe extern "C" fn(RfStore) -> RfResult;
+pub type PFN_rfCreateStoreQuery = unsafe extern "C" fn(RfStore, *const RfStoreQueryInfo, *mut RfStoreQuery) -> RfResult;
+pub type PFN_rfDestroyStoreQuery = unsafe extern "C" fn(RfStoreQuery) -> RfResult;
+pub type PFN_rfGetStoreQueryState = unsafe extern "C" fn(RfStoreQuery, *mut RfStoreQueryState) -> RfResult;
+pub type PFN_rfGetStoreValue = unsafe extern "C" fn(RfStoreQuery, u32, *const c_char, usize, *mut RfValue) -> RfResult;
+pub type PFN_rfEnumerateStoreChanges = unsafe extern "C" fn(RfStoreQuery, *mut u32, *mut RfStoreChange) -> RfResult;
+pub type PFN_rfBindStoreQuery = unsafe extern "C" fn(RfContext, RfStoreQuery, *const RfStoreViewInfo) -> RfResult;
 
 // ---- functions of rf-capi features that are off ----
 
@@ -3010,6 +3379,13 @@ pub unsafe extern "C" fn rfShowToast(_: RfContext, _: *const c_char, _: usize, _
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDismissToast(_: RfContext, _: RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetDrawerOpen(_: RfContext, _: RfNode, _: RfBool32) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -3335,6 +3711,90 @@ pub unsafe extern "C" fn rfStorageGetCount(_: RfContext, _: *mut u32) -> RfResul
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCreateStore(_: *const RfStoreInfo, _: *mut RfStore) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDestroyStore(_: RfStore) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDefineStoreCollection(_: RfStore, _: *const RfStoreCollectionInfo) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWriteStore(_: RfStore, _: *const RfStoreWriteInfo) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfApplyStore(_: RfStore, _: *mut RfStoreApplyResult) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFlushStore(_: RfStore) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCreateStoreQuery(_: RfStore, _: *const RfStoreQueryInfo, _: *mut RfStoreQuery) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDestroyStoreQuery(_: RfStoreQuery) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetStoreQueryState(_: RfStoreQuery, _: *mut RfStoreQueryState) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetStoreValue(_: RfStoreQuery, _: u32, _: *const c_char, _: usize, _: *mut RfValue) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfEnumerateStoreChanges(_: RfStoreQuery, _: *mut u32, _: *mut RfStoreChange) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "store"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfBindStoreQuery(_: RfContext, _: RfStoreQuery, _: *const RfStoreViewInfo) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
 /// Compile-time check that every exported function matches the spec exactly.
 /// Invoke once in the crate that defines the `#[unsafe(no_mangle)] extern "C"` functions.
 #[macro_export]
@@ -3531,6 +3991,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfOpenContextMenu = rfOpenContextMenu;
         const _: $crate::generated::PFN_rfShowToast = rfShowToast;
         const _: $crate::generated::PFN_rfDismissToast = rfDismissToast;
+        const _: $crate::generated::PFN_rfSetDrawerOpen = rfSetDrawerOpen;
         const _: $crate::generated::PFN_rfInstallTools = rfInstallTools;
         const _: $crate::generated::PFN_rfCreateWindow = rfCreateWindow;
         const _: $crate::generated::PFN_rfDestroyWindow = rfDestroyWindow;
@@ -3593,6 +4054,13 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetOwnerBudget = rfSetOwnerBudget;
         const _: $crate::generated::PFN_rfReportDiagnostic = rfReportDiagnostic;
         const _: $crate::generated::PFN_rfNextDiagnostic = rfNextDiagnostic;
+        const _: $crate::generated::PFN_rfRegisterScriptHost = rfRegisterScriptHost;
+        const _: $crate::generated::PFN_rfUnregisterScriptHost = rfUnregisterScriptHost;
+        const _: $crate::generated::PFN_rfEnumerateScripts = rfEnumerateScripts;
+        const _: $crate::generated::PFN_rfGetScriptInfo = rfGetScriptInfo;
+        const _: $crate::generated::PFN_rfReloadScript = rfReloadScript;
+        const _: $crate::generated::PFN_rfReportScriptDiagnostic = rfReportScriptDiagnostic;
+        const _: $crate::generated::PFN_rfGetScriptDiagnostics = rfGetScriptDiagnostics;
         const _: $crate::generated::PFN_rfWidgetFail = rfWidgetFail;
         const _: $crate::generated::PFN_rfSetTimer = rfSetTimer;
         const _: $crate::generated::PFN_rfCancelTimer = rfCancelTimer;
@@ -3623,6 +4091,18 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfStorageClear = rfStorageClear;
         const _: $crate::generated::PFN_rfStorageGetKey = rfStorageGetKey;
         const _: $crate::generated::PFN_rfStorageGetCount = rfStorageGetCount;
+        const _: $crate::generated::PFN_rfCreateStore = rfCreateStore;
+        const _: $crate::generated::PFN_rfDestroyStore = rfDestroyStore;
+        const _: $crate::generated::PFN_rfDefineStoreCollection = rfDefineStoreCollection;
+        const _: $crate::generated::PFN_rfWriteStore = rfWriteStore;
+        const _: $crate::generated::PFN_rfApplyStore = rfApplyStore;
+        const _: $crate::generated::PFN_rfFlushStore = rfFlushStore;
+        const _: $crate::generated::PFN_rfCreateStoreQuery = rfCreateStoreQuery;
+        const _: $crate::generated::PFN_rfDestroyStoreQuery = rfDestroyStoreQuery;
+        const _: $crate::generated::PFN_rfGetStoreQueryState = rfGetStoreQueryState;
+        const _: $crate::generated::PFN_rfGetStoreValue = rfGetStoreValue;
+        const _: $crate::generated::PFN_rfEnumerateStoreChanges = rfEnumerateStoreChanges;
+        const _: $crate::generated::PFN_rfBindStoreQuery = rfBindStoreQuery;
     };
 }
 
@@ -3641,10 +4121,12 @@ macro_rules! rf_proc_table {
             ("rfAddSvg", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAddSvg, unsafe extern "C" fn()>(rfAddSvg) })),
             ("rfAppendChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAppendChild, unsafe extern "C" fn()>(rfAppendChild) })),
             ("rfApplyCommands", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfApplyCommands, unsafe extern "C" fn()>(rfApplyCommands) })),
+            ("rfApplyStore", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfApplyStore, unsafe extern "C" fn()>(rfApplyStore) })),
             ("rfAssetsPending", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAssetsPending, unsafe extern "C" fn()>(rfAssetsPending) })),
             ("rfBeginOwnerReload", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBeginOwnerReload, unsafe extern "C" fn()>(rfBeginOwnerReload) })),
             ("rfBeginTransaction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBeginTransaction, unsafe extern "C" fn()>(rfBeginTransaction) })),
             ("rfBind", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBind, unsafe extern "C" fn()>(rfBind) })),
+            ("rfBindStoreQuery", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBindStoreQuery, unsafe extern "C" fn()>(rfBindStoreQuery) })),
             ("rfCancelTimer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCancelTimer, unsafe extern "C" fn()>(rfCancelTimer) })),
             ("rfChildrenGetCount", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenGetCount, unsafe extern "C" fn()>(rfChildrenGetCount) })),
             ("rfChildrenGetNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenGetNode, unsafe extern "C" fn()>(rfChildrenGetNode) })),
@@ -3672,6 +4154,8 @@ macro_rules! rf_proc_table {
             ("rfCreateMesh", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateMesh, unsafe extern "C" fn()>(rfCreateMesh) })),
             ("rfCreateNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateNode, unsafe extern "C" fn()>(rfCreateNode) })),
             ("rfCreateOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateOwner, unsafe extern "C" fn()>(rfCreateOwner) })),
+            ("rfCreateStore", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateStore, unsafe extern "C" fn()>(rfCreateStore) })),
+            ("rfCreateStoreQuery", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateStoreQuery, unsafe extern "C" fn()>(rfCreateStoreQuery) })),
             ("rfCreateTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateTarget, unsafe extern "C" fn()>(rfCreateTarget) })),
             ("rfCreateWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateWindow, unsafe extern "C" fn()>(rfCreateWindow) })),
             ("rfDataGridGetCell", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridGetCell, unsafe extern "C" fn()>(rfDataGridGetCell) })),
@@ -3682,11 +4166,14 @@ macro_rules! rf_proc_table {
             ("rfDataGridSetCell", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridSetCell, unsafe extern "C" fn()>(rfDataGridSetCell) })),
             ("rfDataGridSetColumnTemplate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridSetColumnTemplate, unsafe extern "C" fn()>(rfDataGridSetColumnTemplate) })),
             ("rfDataGridSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridSetData, unsafe extern "C" fn()>(rfDataGridSetData) })),
+            ("rfDefineStoreCollection", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDefineStoreCollection, unsafe extern "C" fn()>(rfDefineStoreCollection) })),
             ("rfDestroyApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyApp, unsafe extern "C" fn()>(rfDestroyApp) })),
             ("rfDestroyContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyContext, unsafe extern "C" fn()>(rfDestroyContext) })),
             ("rfDestroyMesh", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyMesh, unsafe extern "C" fn()>(rfDestroyMesh) })),
             ("rfDestroyNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyNode, unsafe extern "C" fn()>(rfDestroyNode) })),
             ("rfDestroyOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyOwner, unsafe extern "C" fn()>(rfDestroyOwner) })),
+            ("rfDestroyStore", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyStore, unsafe extern "C" fn()>(rfDestroyStore) })),
+            ("rfDestroyStoreQuery", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyStoreQuery, unsafe extern "C" fn()>(rfDestroyStoreQuery) })),
             ("rfDestroyTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyTarget, unsafe extern "C" fn()>(rfDestroyTarget) })),
             ("rfDestroyWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyWindow, unsafe extern "C" fn()>(rfDestroyWindow) })),
             ("rfDetachNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDetachNode, unsafe extern "C" fn()>(rfDetachNode) })),
@@ -3705,6 +4192,8 @@ macro_rules! rf_proc_table {
             ("rfEndOwnerReload", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEndOwnerReload, unsafe extern "C" fn()>(rfEndOwnerReload) })),
             ("rfEnumerateComponents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateComponents, unsafe extern "C" fn()>(rfEnumerateComponents) })),
             ("rfEnumerateExtensions", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateExtensions, unsafe extern "C" fn()>(rfEnumerateExtensions) })),
+            ("rfEnumerateScripts", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateScripts, unsafe extern "C" fn()>(rfEnumerateScripts) })),
+            ("rfEnumerateStoreChanges", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateStoreChanges, unsafe extern "C" fn()>(rfEnumerateStoreChanges) })),
             ("rfEnumerateTypes", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateTypes, unsafe extern "C" fn()>(rfEnumerateTypes) })),
             ("rfFetch", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetch, unsafe extern "C" fn()>(rfFetch) })),
             ("rfFetchCancel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchCancel, unsafe extern "C" fn()>(rfFetchCancel) })),
@@ -3714,6 +4203,7 @@ macro_rules! rf_proc_table {
             ("rfFetchGetState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchGetState, unsafe extern "C" fn()>(rfFetchGetState) })),
             ("rfFetchRelease", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchRelease, unsafe extern "C" fn()>(rfFetchRelease) })),
             ("rfFindType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFindType, unsafe extern "C" fn()>(rfFindType) })),
+            ("rfFlushStore", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFlushStore, unsafe extern "C" fn()>(rfFlushStore) })),
             ("rfFocus", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFocus, unsafe extern "C" fn()>(rfFocus) })),
             ("rfFocusWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFocusWindow, unsafe extern "C" fn()>(rfFocusWindow) })),
             ("rfGetApiVersion", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetApiVersion, unsafe extern "C" fn()>(rfGetApiVersion) })),
@@ -3743,6 +4233,10 @@ macro_rules! rf_proc_table {
             ("rfGetPropertyInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetPropertyInfo, unsafe extern "C" fn()>(rfGetPropertyInfo) })),
             ("rfGetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetRoot, unsafe extern "C" fn()>(rfGetRoot) })),
             ("rfGetSchemaJson", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetSchemaJson, unsafe extern "C" fn()>(rfGetSchemaJson) })),
+            ("rfGetScriptDiagnostics", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetScriptDiagnostics, unsafe extern "C" fn()>(rfGetScriptDiagnostics) })),
+            ("rfGetScriptInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetScriptInfo, unsafe extern "C" fn()>(rfGetScriptInfo) })),
+            ("rfGetStoreQueryState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetStoreQueryState, unsafe extern "C" fn()>(rfGetStoreQueryState) })),
+            ("rfGetStoreValue", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetStoreValue, unsafe extern "C" fn()>(rfGetStoreValue) })),
             ("rfGetText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetText, unsafe extern "C" fn()>(rfGetText) })),
             ("rfGetTextContent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetTextContent, unsafe extern "C" fn()>(rfGetTextContent) })),
             ("rfGetTypeInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetTypeInfo, unsafe extern "C" fn()>(rfGetTypeInfo) })),
@@ -3794,11 +4288,14 @@ macro_rules! rf_proc_table {
             ("rfQuerySelectorAll", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfQuerySelectorAll, unsafe extern "C" fn()>(rfQuerySelectorAll) })),
             ("rfQuit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfQuit, unsafe extern "C" fn()>(rfQuit) })),
             ("rfRedo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRedo, unsafe extern "C" fn()>(rfRedo) })),
+            ("rfRegisterScriptHost", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterScriptHost, unsafe extern "C" fn()>(rfRegisterScriptHost) })),
             ("rfRegisterType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterType, unsafe extern "C" fn()>(rfRegisterType) })),
+            ("rfReloadScript", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReloadScript, unsafe extern "C" fn()>(rfReloadScript) })),
             ("rfRenderNodeToTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderNodeToTarget, unsafe extern "C" fn()>(rfRenderNodeToTarget) })),
             ("rfRenderToImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderToImage, unsafe extern "C" fn()>(rfRenderToImage) })),
             ("rfRenderWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderWindow, unsafe extern "C" fn()>(rfRenderWindow) })),
             ("rfReportDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReportDiagnostic, unsafe extern "C" fn()>(rfReportDiagnostic) })),
+            ("rfReportScriptDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReportScriptDiagnostic, unsafe extern "C" fn()>(rfReportScriptDiagnostic) })),
             ("rfRequestClipboardText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRequestClipboardText, unsafe extern "C" fn()>(rfRequestClipboardText) })),
             ("rfResizeTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfResizeTarget, unsafe extern "C" fn()>(rfResizeTarget) })),
             ("rfRun", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRun, unsafe extern "C" fn()>(rfRun) })),
@@ -3812,6 +4309,7 @@ macro_rules! rf_proc_table {
             ("rfSetCurrentOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCurrentOwner, unsafe extern "C" fn()>(rfSetCurrentOwner) })),
             ("rfSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetData, unsafe extern "C" fn()>(rfSetData) })),
             ("rfSetDebugOverlay", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDebugOverlay, unsafe extern "C" fn()>(rfSetDebugOverlay) })),
+            ("rfSetDrawerOpen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDrawerOpen, unsafe extern "C" fn()>(rfSetDrawerOpen) })),
             ("rfSetDrawing", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDrawing, unsafe extern "C" fn()>(rfSetDrawing) })),
             ("rfSetImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetImage, unsafe extern "C" fn()>(rfSetImage) })),
             ("rfSetImageBudget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetImageBudget, unsafe extern "C" fn()>(rfSetImageBudget) })),
@@ -3892,6 +4390,7 @@ macro_rules! rf_proc_table {
             ("rfUndoSeal", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoSeal, unsafe extern "C" fn()>(rfUndoSeal) })),
             ("rfUndoSetClean", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUndoSetClean, unsafe extern "C" fn()>(rfUndoSetClean) })),
             ("rfUnloadDocument", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnloadDocument, unsafe extern "C" fn()>(rfUnloadDocument) })),
+            ("rfUnregisterScriptHost", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUnregisterScriptHost, unsafe extern "C" fn()>(rfUnregisterScriptHost) })),
             ("rfUpdate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUpdate, unsafe extern "C" fn()>(rfUpdate) })),
             ("rfUseLanguage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUseLanguage, unsafe extern "C" fn()>(rfUseLanguage) })),
             ("rfWakeApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWakeApp, unsafe extern "C" fn()>(rfWakeApp) })),
@@ -3916,6 +4415,7 @@ macro_rules! rf_proc_table {
             ("rfWidgetSetImeArea", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetImeArea, unsafe extern "C" fn()>(rfWidgetSetImeArea) })),
             ("rfWidgetSetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetProperty, unsafe extern "C" fn()>(rfWidgetSetProperty) })),
             ("rfWidgetSetRegionError", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetSetRegionError, unsafe extern "C" fn()>(rfWidgetSetRegionError) })),
+            ("rfWriteStore", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWriteStore, unsafe extern "C" fn()>(rfWriteStore) })),
         ];
     };
 }
@@ -4113,6 +4613,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfOpenContextMenu", "owner"),
     ("rfShowToast", "owner"),
     ("rfDismissToast", "owner"),
+    ("rfSetDrawerOpen", "owner"),
     ("rfInstallTools", "owner"),
     ("rfCreateWindow", "owner"),
     ("rfDestroyWindow", "owner"),
@@ -4175,6 +4676,13 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetOwnerBudget", "owner"),
     ("rfReportDiagnostic", "owner"),
     ("rfNextDiagnostic", "owner"),
+    ("rfRegisterScriptHost", "owner"),
+    ("rfUnregisterScriptHost", "owner"),
+    ("rfEnumerateScripts", "owner"),
+    ("rfGetScriptInfo", "owner"),
+    ("rfReloadScript", "owner"),
+    ("rfReportScriptDiagnostic", "owner"),
+    ("rfGetScriptDiagnostics", "owner"),
     ("rfWidgetFail", "owner"),
     ("rfSetTimer", "owner"),
     ("rfCancelTimer", "owner"),
@@ -4205,6 +4713,18 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfStorageClear", "owner"),
     ("rfStorageGetKey", "owner"),
     ("rfStorageGetCount", "owner"),
+    ("rfCreateStore", "free"),
+    ("rfDestroyStore", "owner"),
+    ("rfDefineStoreCollection", "owner"),
+    ("rfWriteStore", "any"),
+    ("rfApplyStore", "owner"),
+    ("rfFlushStore", "owner"),
+    ("rfCreateStoreQuery", "owner"),
+    ("rfDestroyStoreQuery", "owner"),
+    ("rfGetStoreQueryState", "owner"),
+    ("rfGetStoreValue", "owner"),
+    ("rfEnumerateStoreChanges", "owner"),
+    ("rfBindStoreQuery", "owner"),
 ];
 
 /// The struct layouts of spec/renderfi.abi, checked at compile time.
@@ -4502,7 +5022,7 @@ const _: () = {
     assert!(offset_of!(RfNodeCreateInfo, pProperties) == 112);
     assert!(offset_of!(RfNodeCreateInfo, propertyCount) == 120);
     assert!(offset_of!(RfNodeCreateInfo, userData) == 128);
-    assert!(size_of::<RfDocumentPolicy>() == 200 && align_of::<RfDocumentPolicy>() == 8);
+    assert!(size_of::<RfDocumentPolicy>() == 216 && align_of::<RfDocumentPolicy>() == 8);
     assert!(offset_of!(RfDocumentPolicy, sType) == 0);
     assert!(offset_of!(RfDocumentPolicy, pNext) == 8);
     assert!(offset_of!(RfDocumentPolicy, flags) == 16);
@@ -4520,17 +5040,19 @@ const _: () = {
     assert!(offset_of!(RfDocumentPolicy, badgeLength) == 112);
     assert!(offset_of!(RfDocumentPolicy, capabilities) == 120);
     assert!(offset_of!(RfDocumentPolicy, capabilitiesLength) == 128);
-    assert!(offset_of!(RfDocumentPolicy, pSignerKey) == 136);
-    assert!(offset_of!(RfDocumentPolicy, maxMarkupBytes) == 144);
-    assert!(offset_of!(RfDocumentPolicy, maxStylesheetBytes) == 152);
-    assert!(offset_of!(RfDocumentPolicy, maxImagePixels) == 160);
-    assert!(offset_of!(RfDocumentPolicy, maxDecodedBytes) == 168);
-    assert!(offset_of!(RfDocumentPolicy, maxNodes) == 176);
-    assert!(offset_of!(RfDocumentPolicy, maxDepth) == 180);
-    assert!(offset_of!(RfDocumentPolicy, maxIncludes) == 184);
-    assert!(offset_of!(RfDocumentPolicy, maxIncludeDepth) == 188);
-    assert!(offset_of!(RfDocumentPolicy, maxSelectorParts) == 192);
-    assert!(offset_of!(RfDocumentPolicy, reserved) == 196);
+    assert!(offset_of!(RfDocumentPolicy, scripts) == 136);
+    assert!(offset_of!(RfDocumentPolicy, scriptsLength) == 144);
+    assert!(offset_of!(RfDocumentPolicy, pSignerKey) == 152);
+    assert!(offset_of!(RfDocumentPolicy, maxMarkupBytes) == 160);
+    assert!(offset_of!(RfDocumentPolicy, maxStylesheetBytes) == 168);
+    assert!(offset_of!(RfDocumentPolicy, maxImagePixels) == 176);
+    assert!(offset_of!(RfDocumentPolicy, maxDecodedBytes) == 184);
+    assert!(offset_of!(RfDocumentPolicy, maxNodes) == 192);
+    assert!(offset_of!(RfDocumentPolicy, maxDepth) == 196);
+    assert!(offset_of!(RfDocumentPolicy, maxIncludes) == 200);
+    assert!(offset_of!(RfDocumentPolicy, maxIncludeDepth) == 204);
+    assert!(offset_of!(RfDocumentPolicy, maxSelectorParts) == 208);
+    assert!(offset_of!(RfDocumentPolicy, reserved) == 212);
     assert!(size_of::<RfDocumentInfo>() == 64 && align_of::<RfDocumentInfo>() == 8);
     assert!(offset_of!(RfDocumentInfo, sType) == 0);
     assert!(offset_of!(RfDocumentInfo, pNext) == 8);
@@ -4777,6 +5299,43 @@ const _: () = {
     assert!(offset_of!(RfDiagnostic, r#type) == 40);
     assert!(offset_of!(RfDiagnostic, message) == 48);
     assert!(offset_of!(RfDiagnostic, messageLength) == 56);
+    assert!(size_of::<RfScriptInfo>() == 120 && align_of::<RfScriptInfo>() == 8);
+    assert!(offset_of!(RfScriptInfo, sType) == 0);
+    assert!(offset_of!(RfScriptInfo, pNext) == 8);
+    assert!(offset_of!(RfScriptInfo, script) == 16);
+    assert!(offset_of!(RfScriptInfo, r#type) == 24);
+    assert!(offset_of!(RfScriptInfo, typeLength) == 32);
+    assert!(offset_of!(RfScriptInfo, source) == 40);
+    assert!(offset_of!(RfScriptInfo, sourceLength) == 48);
+    assert!(offset_of!(RfScriptInfo, file) == 56);
+    assert!(offset_of!(RfScriptInfo, fileLength) == 64);
+    assert!(offset_of!(RfScriptInfo, line) == 72);
+    assert!(offset_of!(RfScriptInfo, column) == 76);
+    assert!(offset_of!(RfScriptInfo, component) == 80);
+    assert!(offset_of!(RfScriptInfo, root) == 88);
+    assert!(offset_of!(RfScriptInfo, document) == 96);
+    assert!(offset_of!(RfScriptInfo, owner) == 104);
+    assert!(offset_of!(RfScriptInfo, external) == 112);
+    assert!(offset_of!(RfScriptInfo, running) == 116);
+    assert!(size_of::<RfScriptHostInfo>() == 72 && align_of::<RfScriptHostInfo>() == 8);
+    assert!(offset_of!(RfScriptHostInfo, sType) == 0);
+    assert!(offset_of!(RfScriptHostInfo, pNext) == 8);
+    assert!(offset_of!(RfScriptHostInfo, types) == 16);
+    assert!(offset_of!(RfScriptHostInfo, typesLength) == 24);
+    assert!(offset_of!(RfScriptHostInfo, userData) == 32);
+    assert!(offset_of!(RfScriptHostInfo, load) == 40);
+    assert!(offset_of!(RfScriptHostInfo, unload) == 48);
+    assert!(offset_of!(RfScriptHostInfo, reload) == 56);
+    assert!(offset_of!(RfScriptHostInfo, call) == 64);
+    assert!(size_of::<RfScriptDiagnostic>() == 56 && align_of::<RfScriptDiagnostic>() == 8);
+    assert!(offset_of!(RfScriptDiagnostic, sType) == 0);
+    assert!(offset_of!(RfScriptDiagnostic, pNext) == 8);
+    assert!(offset_of!(RfScriptDiagnostic, severity) == 16);
+    assert!(offset_of!(RfScriptDiagnostic, line) == 20);
+    assert!(offset_of!(RfScriptDiagnostic, column) == 24);
+    assert!(offset_of!(RfScriptDiagnostic, node) == 32);
+    assert!(offset_of!(RfScriptDiagnostic, message) == 40);
+    assert!(offset_of!(RfScriptDiagnostic, messageLength) == 48);
     assert!(size_of::<RfMeshVertex>() == 36 && align_of::<RfMeshVertex>() == 4);
     assert!(offset_of!(RfMeshVertex, position) == 0);
     assert!(offset_of!(RfMeshVertex, normal) == 12);
@@ -4911,4 +5470,87 @@ const _: () = {
     assert!(offset_of!(RfSocketEvent, code) == 72);
     assert!(offset_of!(RfSocketEvent, clean) == 76);
     assert!(offset_of!(RfSocketEvent, error) == 80);
+    assert!(size_of::<RfStoreInfo>() == 40 && align_of::<RfStoreInfo>() == 8);
+    assert!(offset_of!(RfStoreInfo, sType) == 0);
+    assert!(offset_of!(RfStoreInfo, pNext) == 8);
+    assert!(offset_of!(RfStoreInfo, backend) == 16);
+    assert!(offset_of!(RfStoreInfo, path) == 24);
+    assert!(offset_of!(RfStoreInfo, pathLength) == 32);
+    assert!(size_of::<RfStoreField>() == 24 && align_of::<RfStoreField>() == 8);
+    assert!(offset_of!(RfStoreField, name) == 0);
+    assert!(offset_of!(RfStoreField, nameLength) == 8);
+    assert!(offset_of!(RfStoreField, kind) == 16);
+    assert!(size_of::<RfStoreIndex>() == 24 && align_of::<RfStoreIndex>() == 8);
+    assert!(offset_of!(RfStoreIndex, fields) == 0);
+    assert!(offset_of!(RfStoreIndex, fieldsLength) == 8);
+    assert!(offset_of!(RfStoreIndex, unique) == 16);
+    assert!(size_of::<RfStoreCollectionInfo>() == 64 && align_of::<RfStoreCollectionInfo>() == 8);
+    assert!(offset_of!(RfStoreCollectionInfo, sType) == 0);
+    assert!(offset_of!(RfStoreCollectionInfo, pNext) == 8);
+    assert!(offset_of!(RfStoreCollectionInfo, name) == 16);
+    assert!(offset_of!(RfStoreCollectionInfo, nameLength) == 24);
+    assert!(offset_of!(RfStoreCollectionInfo, pFields) == 32);
+    assert!(offset_of!(RfStoreCollectionInfo, fieldCount) == 40);
+    assert!(offset_of!(RfStoreCollectionInfo, pIndexes) == 48);
+    assert!(offset_of!(RfStoreCollectionInfo, indexCount) == 56);
+    assert!(size_of::<RfStoreWrite>() == 104 && align_of::<RfStoreWrite>() == 8);
+    assert!(offset_of!(RfStoreWrite, kind) == 0);
+    assert!(offset_of!(RfStoreWrite, collection) == 8);
+    assert!(offset_of!(RfStoreWrite, collectionLength) == 16);
+    assert!(offset_of!(RfStoreWrite, key) == 24);
+    assert!(offset_of!(RfStoreWrite, pFields) == 88);
+    assert!(offset_of!(RfStoreWrite, fieldCount) == 96);
+    assert!(size_of::<RfStoreWriteInfo>() == 32 && align_of::<RfStoreWriteInfo>() == 8);
+    assert!(offset_of!(RfStoreWriteInfo, sType) == 0);
+    assert!(offset_of!(RfStoreWriteInfo, pNext) == 8);
+    assert!(offset_of!(RfStoreWriteInfo, pWrites) == 16);
+    assert!(offset_of!(RfStoreWriteInfo, writeCount) == 24);
+    assert!(offset_of!(RfStoreWriteInfo, origin) == 28);
+    assert!(size_of::<RfStoreApplyResult>() == 12 && align_of::<RfStoreApplyResult>() == 4);
+    assert!(offset_of!(RfStoreApplyResult, committed) == 0);
+    assert!(offset_of!(RfStoreApplyResult, changes) == 4);
+    assert!(offset_of!(RfStoreApplyResult, errors) == 8);
+    assert!(size_of::<RfStoreCondition>() == 88 && align_of::<RfStoreCondition>() == 8);
+    assert!(offset_of!(RfStoreCondition, field) == 0);
+    assert!(offset_of!(RfStoreCondition, fieldLength) == 8);
+    assert!(offset_of!(RfStoreCondition, compare) == 16);
+    assert!(offset_of!(RfStoreCondition, value) == 24);
+    assert!(size_of::<RfStoreSortKey>() == 24 && align_of::<RfStoreSortKey>() == 8);
+    assert!(offset_of!(RfStoreSortKey, field) == 0);
+    assert!(offset_of!(RfStoreSortKey, fieldLength) == 8);
+    assert!(offset_of!(RfStoreSortKey, descending) == 16);
+    assert!(size_of::<RfStoreQueryInfo>() == 104 && align_of::<RfStoreQueryInfo>() == 8);
+    assert!(offset_of!(RfStoreQueryInfo, sType) == 0);
+    assert!(offset_of!(RfStoreQueryInfo, pNext) == 8);
+    assert!(offset_of!(RfStoreQueryInfo, collection) == 16);
+    assert!(offset_of!(RfStoreQueryInfo, collectionLength) == 24);
+    assert!(offset_of!(RfStoreQueryInfo, pConditions) == 32);
+    assert!(offset_of!(RfStoreQueryInfo, conditionCount) == 40);
+    assert!(offset_of!(RfStoreQueryInfo, text) == 48);
+    assert!(offset_of!(RfStoreQueryInfo, textLength) == 56);
+    assert!(offset_of!(RfStoreQueryInfo, textFields) == 64);
+    assert!(offset_of!(RfStoreQueryInfo, textFieldsLength) == 72);
+    assert!(offset_of!(RfStoreQueryInfo, pSortKeys) == 80);
+    assert!(offset_of!(RfStoreQueryInfo, sortKeyCount) == 88);
+    assert!(offset_of!(RfStoreQueryInfo, offset) == 92);
+    assert!(offset_of!(RfStoreQueryInfo, limit) == 96);
+    assert!(size_of::<RfStoreQueryState>() == 24 && align_of::<RfStoreQueryState>() == 8);
+    assert!(offset_of!(RfStoreQueryState, rowCount) == 0);
+    assert!(offset_of!(RfStoreQueryState, total) == 4);
+    assert!(offset_of!(RfStoreQueryState, pendingChanges) == 8);
+    assert!(offset_of!(RfStoreQueryState, version) == 16);
+    assert!(size_of::<RfStoreChange>() == 80 && align_of::<RfStoreChange>() == 8);
+    assert!(offset_of!(RfStoreChange, kind) == 0);
+    assert!(offset_of!(RfStoreChange, index) == 4);
+    assert!(offset_of!(RfStoreChange, toIndex) == 8);
+    assert!(offset_of!(RfStoreChange, key) == 16);
+    assert!(size_of::<RfStoreViewInfo>() == 64 && align_of::<RfStoreViewInfo>() == 8);
+    assert!(offset_of!(RfStoreViewInfo, sType) == 0);
+    assert!(offset_of!(RfStoreViewInfo, pNext) == 8);
+    assert!(offset_of!(RfStoreViewInfo, kind) == 16);
+    assert!(offset_of!(RfStoreViewInfo, node) == 24);
+    assert!(offset_of!(RfStoreViewInfo, path) == 32);
+    assert!(offset_of!(RfStoreViewInfo, pathLength) == 40);
+    assert!(offset_of!(RfStoreViewInfo, fields) == 48);
+    assert!(offset_of!(RfStoreViewInfo, fieldsLength) == 56);
 };

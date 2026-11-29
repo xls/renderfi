@@ -27,6 +27,8 @@ pub(crate) enum Use {
     Markup(NodeId),
     /// A file of markup components: defined again, instances made again.
     Components,
+    /// The `src` file of a script section: reloaded in its host (script.rs).
+    Script(crate::script::ScriptId),
 }
 
 #[derive(Default)]
@@ -148,6 +150,7 @@ impl Ui {
                 }
             }
             Use::Markup(root) => self.reload_markup_file(root),
+            Use::Script(id) => self.script_file_changed(id, path),
             Use::Components => self.reload_components_file(path),
         }
     }

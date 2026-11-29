@@ -12,6 +12,7 @@
 //!   (Blender style), [`color`] picker, tooltips and `button`, and the
 //!   [`tree_view`] outliner (100,000 items stay fast), the [`property_grid`]
 //!   inspector, [`dialog`]s (modal or not, with `confirm` and `prompt`),
+//!   [`drawer`]s (sheets that slide in from an edge),
 //!   [`toast`] notifications, the [`combo`]-box, the [`date_picker`] and
 //!   [`time_picker`] ([`date`] has the calendar math); [`toolbar`]s, [`tabs`],
 //!   [`accordion`], [`radio`] groups and segmented controls, [`progress`]
@@ -66,7 +67,7 @@ pub mod widgets;
 
 #[cfg(feature = "basic")]
 pub use widgets::{
-    ACTION_PREFIX, Anchor, Composite, CompositeCx, LANG_DE, LANG_EN, ListSpec, STYLE, Syncer, TOOLTIP_DELAY, Widgets, accordion, icon_names, breadcrumbs, check, combo, dialog, menu, number,
+    ACTION_PREFIX, Anchor, Composite, CompositeCx, LANG_DE, LANG_EN, ListSpec, STYLE, Syncer, TOOLTIP_DELAY, Widgets, accordion, icon_names, breadcrumbs, check, combo, dialog, drawer, menu, number,
     password, progress, radio, ruler, search, select, shortcut, slider, snap, tabs, toast, toolbar,
 };
 #[cfg(feature = "pickers")]

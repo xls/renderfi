@@ -1,10 +1,10 @@
 //! What `search-field` and `password-field` share: a box around an
-//! `input` part. The input's text is the truth; the field's `value`
-//! follows it after every edit, and setting `value` from code sets the text.
+//! `input` part. The input's text is the truth; the field's `text`
+//! follows it after every edit, and setting `text` from code sets the input's.
 
 use super::{Names, Widgets};
 use crate::tree::{children, copy_props, string};
-use renderfi::{Atom, Error, NodeId, TypeId, Ui, atoms};
+use renderfi::{Error, NodeId, TypeId, Ui, atoms};
 
 /// The input part of a field.
 pub(crate) fn input_of(ui: &Ui, field: NodeId, input: TypeId) -> Option<NodeId> {
@@ -16,11 +16,11 @@ pub(crate) fn text(ui: &Ui, input: NodeId) -> String {
     string(ui, input, atoms::TEXT)
 }
 
-/// Show the field's placeholder in the input, and its `value` when code
+/// Show the field's placeholder in the input, and its `text` when code
 /// changed it (after an edit the two are the same).
-pub(crate) fn sync_input(ui: &mut Ui, field: NodeId, input: NodeId, value: Atom) -> Result<(), Error> {
+pub(crate) fn sync_input(ui: &mut Ui, field: NodeId, input: NodeId) -> Result<(), Error> {
     copy_props(ui, field, input, &[(atoms::PLACEHOLDER, atoms::PLACEHOLDER), (atoms::PLACEHOLDER_KEY, atoms::PLACEHOLDER_KEY)])?;
-    let v = string(ui, field, value);
+    let v = string(ui, field, atoms::TEXT);
     if text(ui, input) != v {
         ui.set(input, atoms::TEXT, v)?;
     }
@@ -40,11 +40,11 @@ pub(crate) fn focus_moved(ui: &mut Ui, n: &Names, old: Option<NodeId>, new: Opti
 }
 
 impl Widgets {
-    /// The input was edited: the field's `value` follows. Returns the field.
+    /// The input was edited: the field's `text` follows. Returns the field.
     pub(crate) fn field_typed(&mut self, ui: &mut Ui, input: NodeId) -> Result<Option<NodeId>, Error> {
         let Some(field) = crate::tree::parent(ui, input) else { return Ok(None) };
         let t = text(ui, input);
-        ui.set(field, self.n.value, t)?;
+        ui.set(field, atoms::TEXT, t)?;
         Ok(Some(field))
     }
 

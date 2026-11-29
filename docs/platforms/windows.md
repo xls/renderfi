@@ -73,6 +73,8 @@ powershell -ExecutionPolicy Bypass -File scripts\compile_shaders_hlsl.ps1
 cargo build -p rf-d3d12 --features precompiled-shaders
 ```
 
+From cmd.exe, `scripts\compile_shaders_hlsl.cmd` runs the same script.
+
 The script needs `fxc.exe` (Windows SDK) and writes `shaders\hlsl\*.cso`.
 
 ### How it maps to Vulkan
@@ -243,6 +245,40 @@ Needs Windows 10 version 1703 or later (per-monitor DPI, version 2).
 If the build of `fatmap-sys` fails, the message shows the compiler's own
 output. "failed to run the C compiler": neither `clang-cl` nor `cl` is on
 `PATH`.
+
+#### The scripts on Windows
+
+Each script in `scripts/` that applies on Windows has a twin for PowerShell
+(`.ps1`) and one for cmd.exe (`.cmd`), with the same name, the same
+arguments, the same output and the same exit code as the `.sh` file:
+
+| Linux, macOS | Windows, cmd.exe | Windows, PowerShell |
+|---|---|---|
+| `scripts/bootstrap.sh` | `scripts\bootstrap.cmd` | `scripts\bootstrap.ps1` |
+| `scripts/build_c_example.sh window` | `scripts\build_c_example.cmd window` | `scripts\build_c_example.ps1 window` |
+| `scripts/build_cpp_example.sh` | `scripts\build_cpp_example.cmd` | `scripts\build_cpp_example.ps1` |
+| `scripts/build_angelscript_example.sh --no-test` | `scripts\build_angelscript_example.cmd --no-test` | `scripts\build_angelscript_example.ps1 --no-test` |
+| `scripts/check_guide.sh` | `scripts\check_guide.cmd` | `scripts\check_guide.ps1` |
+| `scripts/check_features.sh size` | `scripts\check_features.cmd size` | `scripts\check_features.ps1 size` |
+| `scripts/build_web.sh showcase` | `scripts\build_web.cmd showcase` | `scripts\build_web.ps1 showcase` |
+
+[scripts/README.md](../../scripts/README.md) has the full list. The scripts
+work from any folder and need no administrator rights. The ones that
+compile C or C++ find the compiler as `fatmap-sys` does (`CC` or `CXX`,
+else `clang-cl`, else `cl`; Visual Studio through `vswhere.exe`), also
+outside a developer prompt.
+
+When PowerShell does not allow scripts ("running scripts is disabled on
+this system"), use the `.cmd` file, or run the script for this one time
+with the policy passed on the command line. That changes no setting:
+
+```bat
+powershell -ExecutionPolicy Bypass -File scripts\build_c_example.ps1 window
+```
+
+**State: written on Linux, never run** (there is no PowerShell there). A
+test (`cargo test -p rf-util --test script_twins`) checks only that the
+twins are there and name the same options. Run each one once on Windows.
 
 #### Checking Windows code on Linux or macOS
 

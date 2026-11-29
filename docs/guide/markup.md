@@ -1,6 +1,6 @@
 # Markup
 
-Markup is the way to write the UI tree. It looks like HTML. It has no scripts and no logic.
+Markup is the way to write the UI tree. It looks like HTML. It has no logic of its own, and renderfi runs no code: a `<script>` section goes to a script host of the app ([script sections](#script-sections)).
 Every element makes one node, and every attribute sets one property of that node.
 Anything markup can do, code can do with `Ui::add` and `Ui::set` (see [the Rust API by example](#the-same-tree-in-code)).
 
@@ -18,7 +18,8 @@ Anything markup can do, code can do with `Ui::add` and `Ui::set` (see [the Rust 
 - `<style>` holds CSS. Its rules apply to the whole UI, not only to this markup. `<style scoped>` inside a `<component>` applies to the component only.
 - `<component name="...">` defines a reusable piece of UI, used by its name: see [Components](components.md). It does not count as the root.
 - `<!-- comments -->`, and the entities `&amp; &lt; &gt; &quot; &apos; &nbsp; &#NN; &#xNN;`.
-- No `<script>`, no `<!DOCTYPE>`, no bare `&`, no unquoted values.
+- `<script type="...">` holds code for a script host of the app: see [Script sections](#script-sections). It makes no node.
+- No `<!DOCTYPE>`, no bare `&`, no unquoted values.
 
 ```html
 <box id="app" class="panel" style="flex-direction: column; padding: 16; gap: 8">
@@ -494,6 +495,7 @@ Rules to know:
 - Name actions like `area.verb` (`file.save`, `tool.move`). Names starting with `widget:` and `dock:` belong to [rf-widgets](widgets.md); `Widgets::input` and `Dock::handle` take them.
 - To tell rows apart, bind the handler to a field of the row (`on-click={item.open}`), or read the `id` of `a.node`.
 - `disabled` nodes and nodes with `pointer-events: none` (and their children) get no input.
+- A `disabled` node still shows its own `cursor` when it has one (set on it or by a stylesheet, such as `button:disabled { cursor: not-allowed }`; the default cursor of its type does not count). rf-widgets sets `not-allowed` on its disabled widgets.
 - Tab and Shift+Tab move the focus through nodes with `on-click`, `on-key` or `focusable`, and inputs. `focusable="false"` opts out. The focused node matches `:focus`.
 - Hover, press and focus are CSS states (`:hover`, `:active`, `:focus`). Use them for looks: they cost no app code.
 - Escape during a drag sends `drag-cancel`.
@@ -517,9 +519,20 @@ Rules to know:
 ```
 
 - When a `modal` node shows (it is added, or `modal` is set), the focus moves to its first focusable node, unless the app has already put it inside. When it goes away (destroyed, hidden, or `modal` unset), the focus goes back to the node that had it before.
-- Only the last showing `modal` node in tree order is active, so scopes stack: a dialog opened from a dialog traps the focus; closing it makes the first one active again. `ui.modal_scope()` returns the active one.
+- Only the last showing `modal` node in tree order is active (a scope in a newer top layer counts as later), so scopes stack: a dialog opened from a dialog traps the focus; closing it makes the first one active again. `ui.modal_scope()` returns the active one.
 - Outside the active scope, presses hit nothing (and keep the focus), Escape dismisses only `on-dismiss` nodes inside it, and keys go to the scope's `on-key` when nothing inside has the focus.
 - `ui.is_inert(node)` and `ui.in_scope(node)` tell if a node takes input. Popups opened from inside a scope must be added inside it ([rf-widgets](widgets.md) does this).
+
+### The top layer
+
+| attribute | meaning |
+|---|---|
+| `top-layer` | The node is drawn in the top layer, as browsers draw popovers and modal dialogs: above everything else (every `z-index`), placed against the window like `position: fixed` (also under a transform), with none of the clips, scroll offsets, transforms and opacity of the nodes above it, and hit by the pointer first. |
+
+- The node stays where it is in the tree, so it is styled from there: selectors such as `.panel .menu` match it, and it inherits colors, fonts and variables from the nodes above it. That is the difference to moving it to the end of the root.
+- Nodes in the top layer are drawn in the order they joined it (set `top-layer`, or were added with it): the newest on top.
+- The actions of a node in the top layer go to its own handlers, then to the root's: a click in a list does not reach the button the list lies in.
+- `ui.in_top_layer(node)` tells if a node is in the top layer. [rf-widgets](widgets.md) puts its popups, tooltips, dialogs and modal drawers there.
 
 ## Accessibility attributes
 
@@ -571,6 +584,27 @@ An app runs in one of three modes: `release` (for users), `debug` (for the devel
 ## Hot reload
 
 `ui.reload_markup(old_root, src)` builds `src` and, if it loads, puts it in place of `old_root` (same position, same root status). On errors the old UI stays. Markup loaded with `ui.load_markup_file(path)` from a folder does this by itself when the file changes: see [files and hot reload](assets.md#hot-reload) and [the cookbook](cookbook.md#hot-reload).
+
+## Script sections
+
+```html
+<box id="page">
+  <script type="text/angelscript">
+    void save() { /* ... */ }
+  </script>
+  <button on-click="save"><text>Save</text></button>
+</box>
+```
+
+A `<script>` holds code in a script language. renderfi does not run it. It keeps the section and gives it to the script host that the app registered for the `type` ([scripting](scripting.md#script-sections-in-markup)).
+
+- `type` is the MIME type of the language (`text/angelscript`). It is required. A type without a registered host is a load error that names the type.
+- `src` takes the text from an asset file: `<script type="text/angelscript" src="page.as"/>`. The element then has no text.
+- The text is kept as written. Nothing is trimmed, and entities are not decoded: `a < b` and `&` are fine inside. The text ends at `</script>`.
+- A script in a document belongs to the document. A script inside `<component>` belongs to the component ([components](components.md#a-script-in-a-component)).
+- An action of the document (`on-click="save"`) calls the script function of that name. If there is none, the app gets the action.
+- A `<script>` in a file that `<include>` loads is not loaded.
+- A document that is not trusted (`load_document`) loads no script, unless its policy allows the type ([security](../security.md)).
 
 ## The same tree in code
 

@@ -39,3 +39,10 @@ rf-testkit = { path = "../../crates/rf-testkit" }
 # The 3D demos are drawn by the CPU renderer and by Vulkan, frame by frame.
 rf-render = { path = "../../crates/rf-render" }
 rf-vulkan = { path = "../../crates/rf-vulkan" }
+
+# the tiny window test (tests/tiny_sizes.rs) also draws the tools
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rf-profiler = { path = "../../crates/rf-profiler" }
+rf-inspector = { path = "../../crates/rf-inspector" }
+rf-timeline = { path = "../../crates/rf-timeline" }
+rf-trace = { path = "../../crates/rf-trace" }

@@ -179,6 +179,35 @@ A scriptable editor is one use case, not the product. The core supports it with:
   `update`.
 - Next: computed values.
 
+### 2.4.1.1 The local data store (`rf-store`, 2026-11-28)
+
+Apps ported from the web keep a local database that REST calls feed, and
+the UI shows queries of it. `rf-store` is that database, as an optional
+crate (the core does not know it).
+
+- Records are immutable (`Arc<Record>`): a write makes a new record, so a
+  reader always holds a whole one. A collection is a hash map by key plus
+  its indexes (B-trees of (values, key)).
+- A live query keeps its result in a chunked sorted list (chunks of at most
+  512 records, with the start index of each chunk). A write costs one
+  filter test and one sorted insert or remove per changed record, and
+  gives each subscriber exact diffs (insert, remove, move, update, reset)
+  in the rows of its window (offset and limit). No query runs again.
+- One owner thread (the UI thread) reads and writes directly; other
+  threads send whole transactions through a `Writer`, applied in order by
+  `Store::apply` once per frame. A failed write undoes the whole
+  transaction. Commits give change sets for undo and for observers.
+- Views (`rf_store::view`) turn diffs into the smallest widget changes,
+  through small hooks that cost nothing when unused:
+  `Ui::splice_list`/`move_list_row` (a `<repeat>` changes only the rows
+  named), `datagrid::refresh_rows` (no paint for rows out of view) and
+  `Series::set_y` (O(log n) in the chart's min/max pyramid).
+- Persistence runs on its own thread with group commit. The built-in
+  backend is an append log of CRC framed transactions plus a snapshot,
+  with generation numbers so a crash during compaction is safe; SQLite is
+  opened with rf-syslib at run time; the web uses IndexedDB through the
+  loader. No crates.io dependencies.
+
 ### 2.4.2 Built-in behaviour
 
 - `input`: a one-line text field with caret, selection, typing,

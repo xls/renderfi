@@ -364,7 +364,9 @@ fn set_rate(dev: AudioObjectID, want: Option<u32>) -> f64 {
 fn set_buffer(dev: AudioObjectID, want: Option<u32>) -> u32 {
     let mut b = want.unwrap_or(DEFAULT_BUFFER).max(1);
     if let Ok(r) = get::<AudioValueRange>(dev, kAudioDevicePropertyBufferFrameSizeRange, GLOBAL) {
-        b = b.clamp(r.mMinimum.max(1.0) as u32, r.mMaximum.max(1.0) as u32);
+        // (min, then max: a driver that gives a crossed range must not panic)
+        let lo = r.mMinimum.max(1.0) as u32;
+        b = b.min((r.mMaximum.max(1.0) as u32).max(lo)).max(lo);
     }
     let _ = set(dev, kAudioDevicePropertyBufferFrameSize, GLOBAL, &b);
     get::<u32>(dev, kAudioDevicePropertyBufferFrameSize, GLOBAL).unwrap_or(b).max(1)

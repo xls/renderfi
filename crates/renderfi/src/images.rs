@@ -419,7 +419,7 @@ fn decode_source(registry: &Registry, src: &Source<'static>, cancel: &CancelToke
             let preview = (job.preview > 0).then(|| {
                 let (w, h) = (img.width(), img.height());
                 let s = job.preview as f64 / w.max(h) as f64;
-                let size = |n: u32| ((n as f64 * s).round() as u32).clamp(1, n);
+                let size = |n: u32| ((n as f64 * s).round() as u32).clamp(1, n.max(1));
                 if s >= 1.0 { img.clone() } else { rf_image::resize::downscale(&img, size(w), size(h)) }
             });
             Ok(Decoded::Still(img, natural, preview))

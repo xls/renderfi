@@ -218,6 +218,7 @@ dependencies = [
  "rf-net",
  "rf-platform",
  "rf-render",
+ "rf-store",
  "rf-trace",
  "rf-util",
  "rf-widgets",
@@ -456,6 +457,19 @@ name = "rf-shadergen"
 version = "0.1.0"
 
 [[package]]
+name = "rf-store"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-charts",
+ "rf-core",
+ "rf-syslib",
+ "rf-testkit",
+ "rf-util",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-svg"
 version = "0.1.0"
 dependencies = [
@@ -573,11 +587,15 @@ dependencies = [
  "rf-app",
  "rf-bundle",
  "rf-charts",
+ "rf-inspector",
  "rf-markdown",
  "rf-math",
  "rf-platform",
+ "rf-profiler",
  "rf-render",
  "rf-testkit",
+ "rf-timeline",
+ "rf-trace",
  "rf-util",
  "rf-vulkan",
  "rf-widgets",
@@ -602,6 +620,19 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-platform",
+ "rf-widgets",
+]
+
+[[package]]
+name = "store-sync"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+ "rf-store",
+ "rf-testkit",
+ "rf-util",
  "rf-widgets",
 ]
 

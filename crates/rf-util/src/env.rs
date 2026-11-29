@@ -169,6 +169,7 @@ pub const VARS: &[Var] = &[
     // ---- the example apps
     var(Apps, "RF_SKIN", Choice(&["default", "harbor", "mono", "slate", "platform"]), "default", "`rf_widgets::skin::set`", "The showcase and the skins app: the widget skin."),
     var(Apps, "RF_SKIN_FILE", Path, "not set", "`rf_widgets::skin::set_file`", "The skins app: a skin from a CSS file. The file loads again when it changes."),
+    var(Apps, "RF_STORE_DIR", Path, "`renderfi-store-sync` in the temporary folder", "none", "The store_sync example: the folder where it keeps its data."),
     var(Apps, "RF_SYSTEM_FONTS", Flag, "1 in the showcase, 0 in the skins app", "`Ui::enable_system_fonts`", "The showcase and the skins app: use the fonts of the system too (color emoji, other scripts)."),
     var(Apps, "RF_VERBOSE", Flag, "0", "none", "The modeler, the node graph and the terminal print what they do (the renderer, frame times)."),
     // ---- tests, benchmarks and examples
