@@ -6702,7 +6702,16 @@ impl FrameState {
                     parted.push(Parted { children: children.to_vec(), starts: Vec::with_capacity(children.len()), parts: parts.map(|(child, cut)| (child, cut.map(|c| Box::new(*c)))).collect() });
                     stack.push((id, op, child_off, CLOSE_PARTS, snapping, NodeId::NULL, quiet, ALL));
                 }
+                // A child that draws only outside the clip is not put on
+                // the stack: the test of the loop's start, made here, so
+                // that a long list costs little for the rows out of view.
+                // (Not for children drawn in parts: each one notes where
+                // its commands start when it is taken from the stack.)
+                let cull = clip != ALL && !ordered.as_ref().is_some_and(|o| o.parts().is_some());
                 for &c in ordered.as_ref().map_or(&n.children, |o| &o.order).iter().rev() {
+                    if cull && !(layered && self.lift_path.contains(&c)) && outside(self.ink_of(ctx, &mut ink, c), child_off, clip) {
+                        continue;
+                    }
                     stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet, clip));
                 }
                 if let Some(layer) = layer {

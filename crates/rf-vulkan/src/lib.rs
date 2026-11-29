@@ -124,6 +124,14 @@ struct Offscreen {
     image: Image,
     width: u32,
     height: u32,
+    /// See `Attachment::surface`.
+    surface: u64,
+}
+
+/// A number no other surface of this process has (see `Attachment::surface`).
+pub(crate) fn new_surface() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Where a frame is drawn.
@@ -137,6 +145,11 @@ pub struct Attachment {
     final_layout: VkImageLayout,
     /// The index of a swapchain image (0 for other images).
     image_index: u32,
+    /// Names the images this one belongs to (a swapchain, the offscreen
+    /// image) when they keep their picture from frame to frame: a frame
+    /// may then draw only what changed. 0: the picture is not kept (the
+    /// texture of a render target is drawn in full).
+    surface: u64,
 }
 
 /// The Vulkan calls of [`VulkanRenderer`] (see [`rf_render::gpu::Device`]).
@@ -590,6 +603,8 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
         OFFSCREEN_FORMAT
     }
 
+    const KEEPS_PICTURES: bool = true;
+
     fn attachment_format(attachment: &Attachment) -> VkFormat {
         attachment.format
     }
@@ -666,11 +681,12 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
             self.gpu.wait_idle();
             let usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
             let image = self.gpu.create_image(width, height, OFFSCREEN_FORMAT, usage)?;
-            if let Some(old) = self.offscreen.replace(Offscreen { image, width, height }) {
+            if let Some(old) = self.offscreen.replace(Offscreen { image, width, height, surface: new_surface() }) {
                 self.gpu.destroy_image(&old.image);
             }
         }
-        let image = self.offscreen.as_ref().expect("made above").image;
+        let offscreen = self.offscreen.as_ref().expect("made above");
+        let image = offscreen.image;
         Ok(Attachment {
             image: image.image,
             view: image.view,
@@ -679,7 +695,21 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
             height,
             final_layout: VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             image_index: 0,
+            surface: offscreen.surface,
         })
+    }
+
+    fn retained(&self, attachment: &Attachment) -> Option<(u64, u32)> {
+        // Swapchain images and the offscreen image keep what was drawn
+        // into them. (Vulkan does not promise it for a swapchain image
+        // that was shown, but the window systems here do keep it, and
+        // other toolkits rely on it too. `RF_GPU_RETAIN=0` draws every
+        // frame in full.)
+        (attachment.surface != 0).then_some((attachment.surface, attachment.image_index))
+    }
+
+    fn present_damage(&mut self, window: &mut SwapchainTarget, rects: &[[u32; 4]]) {
+        window.set_damage(rects);
     }
 
     // ---- textures ----
@@ -832,11 +862,17 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
         }
     }
 
-    fn write_frame(&mut self, slot: usize, instances: &[u8], clips: &[u8], _steps: &[Step]) -> Result<(), Error> {
+    fn write_frame(&mut self, slot: usize, instances: &[u8], clips: &[u8], steps: &[Step]) -> Result<(), Error> {
+        self.write_frame_part(slot, instances, clips, [(0, instances.len()), (0, clips.len())], steps).map(drop)
+    }
+
+    fn write_frame_part(&mut self, slot: usize, instances: &[u8], clips: &[u8], changed: [(usize, usize); 2], _steps: &[Step]) -> Result<usize, Error> {
         let gpu = &self.gpu;
         let s = &mut self.slots[slot];
-        gpu.grow_host_buffer(&mut s.instances, instances.len().max(1), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, false)?;
-        if gpu.grow_host_buffer(&mut s.clips, clips.len(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false)? {
+        // (a buffer that had to grow is new: all of it is written)
+        let new_instances = gpu.grow_host_buffer(&mut s.instances, instances.len().max(1), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, false)?;
+        let new_clips = gpu.grow_host_buffer(&mut s.clips, clips.len(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false)?;
+        if new_clips {
             let info = VkDescriptorBufferInfo { buffer: s.clips.buffer, offset: 0, range: s.clips.size as u64 };
             let write = VkWriteDescriptorSet {
                 dstSet: s.clip_set,
@@ -847,15 +883,38 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
             };
             unsafe { (gpu.fns.vkUpdateDescriptorSets)(gpu.device, 1, &write, 0, null()) };
         }
-        s.instances.write(0, instances);
-        s.clips.write(0, clips);
-        Ok(())
+        let mut written = 0;
+        for (buffer, bytes, new, (from, to)) in [(&mut s.instances, instances, new_instances, changed[0]), (&mut s.clips, clips, new_clips, changed[1])] {
+            let (from, to) = if new { (0, bytes.len()) } else { (from.min(bytes.len()), to.min(bytes.len())) };
+            if from < to {
+                buffer.write(from, &bytes[from..to]);
+                written += to - from;
+            }
+        }
+        Ok(written)
+    }
+
+    fn begin_part(&mut self, slot: usize, rect: [u32; 4], clear: [f32; 4]) {
+        let area = VkRect2D {
+            offset: VkOffset2D { x: rect[0] as i32, y: rect[1] as i32 },
+            extent: VkExtent2D { width: rect[2].saturating_sub(rect[0]), height: rect[3].saturating_sub(rect[1]) },
+        };
+        let attachment = VkClearAttachment { aspectMask: VK_IMAGE_ASPECT_COLOR_BIT, colorAttachment: 0, clearValue: VkClearValue { color: clear } };
+        let rects = VkClearRect { rect: area, baseArrayLayer: 0, layerCount: 1 };
+        let (f, cmd) = (&self.gpu.fns, self.cmd(slot));
+        unsafe {
+            (f.vkCmdSetScissor)(cmd, 0, 1, &area);
+            if area.extent.width > 0 && area.extent.height > 0 {
+                (f.vkCmdClearAttachments)(cmd, 1, &attachment, 1, &rects);
+            }
+        }
     }
 
     fn begin_pass(&mut self, slot: usize, _step: usize, to: PassTarget<Self>, clear: Option<[f32; 4]>, size: [u32; 2]) -> Result<bool, Error> {
         // the image, its view, the layouts before and after
         let (image, view, before, after) = match to {
-            PassTarget::Frame(target) => (target.image, target.view, VK_IMAGE_LAYOUT_UNDEFINED, target.final_layout),
+            // (a frame that keeps the picture finds the image as the last frame left it)
+            PassTarget::Frame(target) => (target.image, target.view, if clear.is_none() { target.final_layout } else { VK_IMAGE_LAYOUT_UNDEFINED }, target.final_layout),
             PassTarget::Pool(texture) => {
                 let before = if texture.ready { VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } else { VK_IMAGE_LAYOUT_UNDEFINED };
                 texture.ready = true;

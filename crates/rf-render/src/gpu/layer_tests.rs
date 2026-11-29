@@ -70,7 +70,7 @@ fn a_frame_without_effects_is_one_step_with_the_same_batches() {
     let f = b.build(&dl, &fonts, 200, 200, 1.0);
     assert_eq!(f.steps, &[Step::Draw { target: None, first: 0, count: 1, clear: Clear::Frame, size: [200, 200] }]);
     assert!(f.layers.is_empty());
-    assert_eq!(f.batches, &[Batch { first: 0, count: 6, mask_page: 0, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None }]);
+    assert_eq!(crate::gpu::tests::unmeasured(f.batches), [Batch { first: 0, count: 6, mask_page: 0, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None, bounds: crate::gpu::NOTHING }]);
     assert_eq!(b.stats().steps, 1);
     // a layer with nothing to show adds nothing
     in_layer(&mut dl, Rect::new(0.0, 0.0, 50.0, 50.0), |l| l.opacity = 0.0, |dl| dl.rect(Rect::new(0.0, 0.0, 5.0, 5.0), 0.0, Fill::Solid(0xFFFF_FFFF)));
@@ -409,4 +409,54 @@ fn a_backdrop_with_a_radius_per_corner_has_its_radii_in_the_parameters() {
     let e = f.clips[i.uv[0] as usize];
     assert_eq!(([e.offset[0], e.offset[1], e.radius, e.transformed], e.round_space), (rx, ry));
     assert!(rx[2] < 400.0 && rx[0] > 0.0);
+}
+
+/// A frame with `count` kept layers of 100 x 100 pixels (one pool texture
+/// of 128 x 128 each), the ones in `shown`.
+fn kept_layers(shown: &[u64]) -> DisplayList {
+    let mut dl = DisplayList::new();
+    for &key in shown {
+        let at = Rect::new(10.0 + 110.0 * key as f32, 10.0, 100.0, 100.0);
+        dl.push_layer(Layer { opacity: 0.5, cache: Some((key, 1)), ..Layer::new(at) });
+        dl.rect(at, 0.0, Fill::Solid(0xFF20_60C0));
+        dl.rect(Rect::new(at.x + 10.0, at.y + 10.0, 30.0, 30.0), 0.0, Fill::Solid(0xFFC0_6020));
+        dl.pop_layer();
+    }
+    dl
+}
+
+#[test]
+fn kept_layers_stay_inside_the_budget_and_the_least_recently_shown_go_first() {
+    let none = FontCollection::new();
+    let texture = 128 * 128 * 4;
+    // room for two pictures
+    let mut b = Builder::new(BuilderOptions { layer_budget: 2 * texture + 100, ..Default::default() });
+    // passes that draw a layer's content again
+    let drawn = |f: &Frame| f.steps.iter().filter(|s| matches!(s, Step::Draw { target: Some(_), .. })).count();
+    let mut build = |shown: &[u64]| {
+        let f = b.build(&kept_layers(shown), &none, 800, 200, 1.0);
+        let stats = (drawn(&f), b.stats().layers_kept, b.stats().layer_bytes);
+        assert!(stats.2 <= 2 * texture + 100, "{} bytes are kept, the budget is {}", stats.2, 2 * texture + 100);
+        stats
+    };
+    // two layers: both drawn once, then kept
+    assert_eq!(build(&[0, 1]), (2, 2, 2 * texture));
+    assert_eq!(build(&[0, 1]), (0, 2, 2 * texture));
+    // only layer 1 is shown for a while: layer 0 is the one shown least recently
+    assert_eq!(build(&[1]), (0, 2, 2 * texture));
+    // a third layer needs room: layer 0 goes, layer 1 stays
+    assert_eq!(build(&[1, 2]), (1, 2, 2 * texture));
+    assert_eq!(build(&[1, 2]), (0, 2, 2 * texture));
+    // Three layers shown, room for two. In the first frame each new one
+    // takes the room of one that this frame has not shown yet. From then
+    // on the first two are kept, and the third is drawn in every frame.
+    assert_eq!(build(&[0, 1, 2]), (3, 2, 2 * texture));
+    assert_eq!(build(&[0, 1, 2]), (1, 2, 2 * texture));
+    assert_eq!(build(&[0, 1, 2]), (1, 2, 2 * texture));
+    // a budget that fits no picture: nothing is kept, every frame draws
+    let mut none_kept = Builder::new(BuilderOptions { layer_budget: texture - 1, ..Default::default() });
+    for _ in 0..3 {
+        let f = none_kept.build(&kept_layers(&[0, 1]), &none, 800, 200, 1.0);
+        assert_eq!((drawn(&f), none_kept.stats().layers_kept, none_kept.stats().layer_bytes), (2, 0, 0));
+    }
 }

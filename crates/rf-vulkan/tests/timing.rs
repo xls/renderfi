@@ -63,17 +63,19 @@ mod vulkan {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let mut list = DisplayList::new();
         list.rect(Rect::new(0.0, 0.0, 256.0, 256.0), 0.0, Fill::Solid(0xFF18_1A1E));
-        let mut over = DisplayList::new();
-        for i in 0..50 {
-            over.rect(Rect::new(10.0 + i as f32 * 4.0, 10.0, 3.0, 200.0), 1.0, Fill::Solid(0xC04A_8CFF));
-        }
         let fonts = FontCollection::new();
         rf_trace::set_enabled(true);
         rf_trace::set_thread_name("overlay-test");
         let mut tool = rf_trace::Lane::new("overlay-tool", LaneKind::Tool);
         let mut collector = rf_trace::Collector::new(60.0);
         rf_trace::frame_mark();
-        for _ in 0..3 {
+        for frame in 0..3 {
+            // (the overlay moves: a frame that shows the same picture as
+            // the one before draws nothing, also not the overlay)
+            let mut over = DisplayList::new();
+            for i in 0..50 {
+                over.rect(Rect::new(10.0 + i as f32 * 4.0 + frame as f32, 10.0, 3.0, 200.0), 1.0, Fill::Solid(0xC04A_8CFF));
+            }
             let overlay = rf_vulkan::Overlay { list: &over, lane: &mut tool };
             gpu.draw_offscreen_with_overlay(&list, Some(overlay), &fonts, 256, 256, 1.0, 0xFF00_0000, false).unwrap();
             rf_trace::frame_mark();

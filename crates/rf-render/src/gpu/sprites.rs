@@ -182,6 +182,13 @@ pub struct Sprites {
     upload_spent: std::time::Duration,
     /// New pictures left out of this frame: over the budget.
     waiting: usize,
+    /// Counts the sprites that hold for one frame only (in pages that are
+    /// used again in the next frame) and the pictures left out: instances
+    /// made from them cannot be used again (`keep.rs`).
+    passing: u32,
+    /// Counts the times regions of the atlas were given up: the sprites
+    /// handed out before may be gone.
+    generation: u64,
 }
 
 impl Sprites {
@@ -203,6 +210,8 @@ impl Sprites {
             upload_budget: None,
             upload_spent: std::time::Duration::ZERO,
             waiting: 0,
+            passing: 0,
+            generation: 0,
         }
     }
 
@@ -243,6 +252,21 @@ impl Sprites {
         std::mem::take(&mut self.waiting)
     }
 
+    /// The number of the frame being built.
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+
+    /// See the field `passing`.
+    pub fn passing(&self) -> u32 {
+        self.passing
+    }
+
+    /// See the field `generation`.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn atlas(&self) -> &Atlas {
         &self.atlas
     }
@@ -279,6 +303,7 @@ impl Sprites {
         self.paths.clear();
         self.images.clear();
         self.page_images.clear();
+        self.generation += 1;
         self.atlas.reset();
     }
 
@@ -316,7 +341,11 @@ impl Sprites {
             && self.upload_spent > budget
         {
             self.waiting += 1;
+            self.passing += 1;
             return;
+        }
+        if !steady {
+            self.passing += 1;
         }
         let started = timed.map(|_| rf_util::time::Instant::now());
         let (small, scaled);
@@ -384,6 +413,7 @@ impl Sprites {
                 self.images.remove(&key);
             }
             self.atlas.clear_page(page);
+            self.generation += 1;
             if let Some(r) = self.atlas.try_alloc(PageFormat::Bgra8, width, height, Pool::Images) {
                 return r;
             }
@@ -483,6 +513,7 @@ impl Sprites {
             return;
         }
         // Too large to keep: draw only what can show, in tiles, into pages reused next frame.
+        self.passing += 1;
         let x0 = b[0].max(visible[0].floor() as i32 - ix);
         let y0 = b[1].max(visible[1].floor() as i32 - iy);
         let x1 = b[2].min(visible[2].ceil() as i32 - ix);

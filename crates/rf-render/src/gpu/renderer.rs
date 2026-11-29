@@ -16,6 +16,31 @@
 //! 4. The frame goes to the GPU: submitted (offscreen and target frames)
 //!    or presented to a window.
 //!
+//! # Work that follows the change
+//!
+//! The builder keeps the instances of the parts of the display list that
+//! did not change, and says what changed since the frame before
+//! (`keep.rs`). The renderer uses that in two ways. Both give the same
+//! pixels as a frame drawn in full.
+//!
+//! - **Buffers.** The instance and clip buffers of a slot stay as the
+//!   slot's last frame wrote them. A frame writes only the bytes that
+//!   changed since (`Device::write_frame_part`).
+//! - **Pixels.** A window image (or the offscreen image) keeps the picture
+//!   of the last frame drawn into it, when the device says so
+//!   (`Device::retained`). A frame then draws only the damage: the pixels
+//!   that changed since that image was drawn. The pass keeps the image,
+//!   and for each box of damage it clears the box and draws the batches
+//!   that can touch it, with the scissor at the box. A swapchain has
+//!   several images: each one gets the damage of all frames since it was
+//!   drawn. The damage of the frame against the frame shown before goes to
+//!   the window system (`Device::present_damage`).
+//!
+//! A frame draws everything when nothing is known about the image: the
+//! first frame, a new size, scale or clear color, after a frame for
+//! another surface (a render target), and whenever the builder says that
+//! all of the target is damaged. `RF_GPU_RETAIN=0` turns all of it off.
+//!
 //! The backend crates name the renderer of their device:
 //! `rf_vulkan::VulkanRenderer` is `GpuRenderer<rf_vulkan::VulkanDevice>`.
 
@@ -25,6 +50,8 @@ use super::{
     ReadSource, RenderTargets, Step, TargetFill, TargetPixels, TargetReads, TargetRenderer, TargetTable, TargetWork, as_bytes, clear_color, draws,
     pipelines_needed, plan_uploads, read_back, straight_pixels,
 };
+use super::keep::Changed;
+use crate::damage::{PixelRect, add_rect, separate};
 use crate::scene3d::Scene3d;
 use crate::{DisplayList, Overlay, Surface};
 use rf_text::FontCollection;
@@ -59,7 +86,39 @@ pub struct GpuRenderer<D: Device> {
     read_buffers: Vec<D::ReadBuffer>,
     /// Gets the pixels of offscreen frames.
     offscreen_read: Option<D::ReadBuffer>,
+    /// What the images and buffers still hold of earlier frames.
+    kept: Kept,
     stats: FrameStats,
+}
+
+/// What is known about the pictures and buffers of earlier frames (see the
+/// module text).
+#[derive(Default)]
+struct Kept {
+    /// The surface and the view (size, scale, clear color) the builder's
+    /// last frame was drawn for. `None`: for something that keeps no
+    /// picture.
+    last: Option<(u64, (u32, u32), u32, u32)>,
+    /// For each image of that surface: the pixels that changed since it
+    /// was drawn. `None`: all of them, or nothing is known.
+    images: Vec<Option<Vec<PixelRect>>>,
+    /// For each slot: the instances and clip entries that changed since
+    /// its buffers were written. `None`: all of them.
+    slots: [Option<Changed>; FRAMES_IN_FLIGHT],
+}
+
+impl Kept {
+    /// Nothing is known any more: the next frames draw and write everything.
+    fn forget(&mut self) {
+        self.last = None;
+        self.images.clear();
+        self.slots = [None; FRAMES_IN_FLIGHT];
+    }
+}
+
+/// The union of two ranges (`start..end`; empty when `start >= end`).
+fn join(a: (u32, u32), b: (u32, u32)) -> (u32, u32) {
+    (a.0.min(b.0), a.1.max(b.1))
 }
 
 // SAFETY: see the safety text of `Device`: its objects may move between
@@ -101,8 +160,18 @@ impl<D: Device> GpuRenderer<D> {
             reads: TargetReads::default(),
             read_buffers: Vec::new(),
             offscreen_read: None,
+            kept: Kept::default(),
             stats: FrameStats::default(),
         }
+    }
+
+    /// Keep nothing from frame to frame (`false`): every frame is built,
+    /// written and drawn in full. The pictures are the same either way;
+    /// this is for comparing the two, and for finding out whether a wrong
+    /// picture comes from something kept.
+    pub fn set_keep(&mut self, on: bool) {
+        self.builder.set_keep(on);
+        self.kept.forget();
     }
 
     /// The device, for what only its API has.
@@ -306,7 +375,13 @@ impl<D: Device> GpuRenderer<D> {
         let slot = self.begin_frame()?;
         // No image in time: nothing is recorded, the caller draws again later.
         let Some(attachment) = self.device.acquire(window, slot, size, scale, clear)? else { return Ok(()) };
+        // (was the frame built before this one shown by the same window?)
+        let before = self.kept.last;
         self.record(slot, &attachment, list, overlay, fonts, scale, clear)?;
+        if let Some(rects) = self.builder.damage().filter(|_| before.is_some() && before == self.kept.last) {
+            let rects: Vec<[u32; 4]> = rects.iter().map(|r| [r.x0, r.y0, r.x1, r.y1].map(|v| v.max(0) as u32)).collect();
+            self.device.present_damage(window, &rects);
+        }
         let t0 = Instant::now();
         {
             rf_trace::zone!("gpu.submit");
@@ -461,6 +536,12 @@ impl<D: Device> GpuRenderer<D> {
         self.builder.set_clear(clear);
         self.builder.build_with_overlay(list, overlay.as_mut(), fonts, width, height, scale);
         let build = self.builder.stats();
+        let damage = self.frame_damage(target, scale, clear);
+        // the buffers of every slot are one more frame behind
+        let changed = self.builder.changed();
+        for slot in self.kept.slots.iter_mut().flatten() {
+            *slot = Changed { instances: join(slot.instances, changed.instances), clips: join(slot.clips, changed.clips) };
+        }
         // The plain pipeline, and the ones for batches with a transform,
         // with LCD text or of effect instances. Those are only made when a
         // frame first needs them. `[0]`: for the frame's attachment, `[1]`:
@@ -487,9 +568,14 @@ impl<D: Device> GpuRenderer<D> {
             self.prepare_targets()?;
         }
         self.device.begin_commands(slot)?;
-        match self.record_commands(slot, target, clear, &pipelines, shows_targets, reads_targets) {
-            Ok((atlas_bytes, target_fills)) => {
+        match self.record_commands(slot, target, clear, &pipelines, shows_targets, reads_targets, damage.as_deref()) {
+            Ok((atlas_bytes, target_fills, written, draws)) => {
                 self.stats = FrameStats::recorded(build, &self.builder.frame(), atlas_bytes, target_fills, t0);
+                (self.stats.bytes_written, self.stats.draws_recorded) = (written, draws);
+                self.stats.drawn_pixels = match &damage {
+                    Some(rects) => rects.iter().map(PixelRect::area).sum(),
+                    None => width as u64 * height as u64,
+                };
                 if rf_util::mem::watched() {
                     self.device.report_memory();
                 }
@@ -497,13 +583,51 @@ impl<D: Device> GpuRenderer<D> {
             }
             Err(e) => {
                 self.device.abandon(slot);
+                // (what the image and the buffers hold now is not known)
+                self.kept.forget();
                 Err(e)
             }
         }
     }
 
-    /// The commands of a frame. Returns the atlas bytes uploaded and the
-    /// number of render targets filled.
+    /// The pixels of `target` this frame must draw: the boxes that changed
+    /// since the image behind `target` was drawn (they do not overlap), or
+    /// `None` for all of it. Call it once per frame, right after the build:
+    /// it also notes what the other images of the surface miss now.
+    fn frame_damage(&mut self, target: &D::Attachment, scale: f32, clear: u32) -> Option<Vec<PixelRect>> {
+        let image = if D::KEEPS_PICTURES { self.device.retained(target) } else { None };
+        let this = image.map(|(surface, _)| (surface, D::attachment_size(target), scale.to_bits(), clear));
+        // The builder compared this frame with the one it built before.
+        // Was that the frame this surface showed last?
+        let follows = this.is_some() && self.kept.last == this;
+        if !follows {
+            self.kept.images.clear();
+        }
+        self.kept.last = this;
+        let (_, image) = image?;
+        match self.builder.damage().filter(|_| follows) {
+            // every image misses what this frame changed
+            Some(rects) => {
+                for missed in self.kept.images.iter_mut().flatten() {
+                    rects.iter().for_each(|r| add_rect(missed, *r));
+                    separate(missed);
+                }
+            }
+            None => self.kept.images.iter_mut().for_each(|i| *i = None),
+        }
+        let image = image as usize;
+        if self.kept.images.len() <= image {
+            self.kept.images.resize(image + 1, None);
+        }
+        // after this frame the image is up to date
+        self.kept.images[image].replace(Vec::new())
+    }
+
+    /// The commands of a frame. `damage`: the boxes of the frame's target
+    /// to draw (`None`: all of it). Returns the atlas bytes uploaded, the
+    /// number of render targets filled, the bytes of instances and clips
+    /// written, and the draw calls.
+    #[allow(clippy::too_many_arguments)]
     fn record_commands(
         &mut self,
         slot: usize,
@@ -512,7 +636,8 @@ impl<D: Device> GpuRenderer<D> {
         pipelines: &[[D::Pipeline; PipelineKind::COUNT]; 2],
         shows_targets: bool,
         reads_targets: bool,
-    ) -> Result<(usize, usize), D::Error> {
+        damage: Option<&[PixelRect]>,
+    ) -> Result<(usize, usize, usize, usize), D::Error> {
         self.device.zone_begin(slot, rf_trace::site!("gpu.upload"));
         let atlas_bytes = self.upload_atlas(slot);
         self.device.zone_end(slot);
@@ -525,7 +650,20 @@ impl<D: Device> GpuRenderer<D> {
         // The frame borrows the builder; it was built by `record`, so this is only a view.
         let frame = self.builder.frame();
         let device = &mut self.device;
-        device.write_frame(slot, as_bytes(frame.instances), as_bytes(frame.clips), frame.steps)?;
+        let (instances, clips) = (as_bytes(frame.instances), as_bytes(frame.clips));
+        let written = match self.kept.slots[slot].replace(Changed { instances: (u32::MAX, 0), clips: (u32::MAX, 0) }) {
+            Some(changed) => {
+                // (as bytes, inside what the frame has)
+                let bytes = |range: (u32, u32), size: usize, len: usize| ((range.0 as usize).saturating_mul(size).min(len), (range.1 as usize).saturating_mul(size).min(len));
+                let ranges = [bytes(changed.instances, size_of::<super::Instance>(), instances.len()), bytes(changed.clips, size_of::<super::Clip>(), clips.len())];
+                device.write_frame_part(slot, instances, clips, ranges, frame.steps)?
+            }
+            None => {
+                device.write_frame(slot, instances, clips, frame.steps)?;
+                instances.len() + clips.len()
+            }
+        };
+        let mut draw_calls = 0;
         let empty = [device.empty_binding(0), device.empty_binding(1)];
         let (pages, layers, frame_bindings) = (&self.pages, &mut self.layers, &self.frame_bindings);
         // the overlay's draws come last: a tool's GPU time
@@ -558,43 +696,58 @@ impl<D: Device> GpuRenderer<D> {
                     None => continue,
                 },
             };
-            if !device.begin_pass(slot, index, pass, clear_color(clear_to, clear), size)? {
+            // the frame's own target, when only its damage is drawn: the
+            // pass keeps the picture, and each box of damage is a part
+            let parts = damage.filter(|_| to.is_none());
+            let cleared = clear_color(clear_to, clear);
+            if !device.begin_pass(slot, index, pass, if parts.is_some() { None } else { cleared }, size)? {
                 continue;
             }
-            // What is bound now: the mask and the color texture. A texture
-            // cannot be bound while it is drawn into, so each pass binds
-            // its textures anew.
+            let batches = &frame.batches[first as usize..(first + count) as usize];
+            // What is bound now: the pipeline, the mask and the color
+            // texture. A texture cannot be bound while it is drawn into,
+            // so each pass binds its textures anew.
             let mut bound: [Option<D::Binding>; 2] = [None; 2];
-            let mut overlay_open = false;
-            for draw in draws(&frame.batches[first as usize..(first + count) as usize]) {
-                if !overlay_open && overlay_first.is_some_and(|first| draw.first >= first) {
-                    device.zone_begin_tool(slot, rf_trace::site!("gpu.overlay"));
-                    overlay_open = true;
-                }
-                if draw.bind_pipeline {
-                    device.set_pipeline(slot, pipelines[draw.pipeline as usize]);
-                }
-                for (index, page) in [draw.mask, draw.color].into_iter().enumerate() {
-                    let binding = match page {
-                        PageRef::None => empty[index],
-                        PageRef::Target(i) => frame_bindings[i],
-                        PageRef::Page(i) => D::binding(&pages[i], index),
-                        PageRef::Layer(i) => layers.get(i).map_or(empty[index], |t| D::binding(t, index)),
-                    };
-                    if bound[index] != Some(binding) {
-                        device.bind(slot, index, binding);
-                        bound[index] = Some(binding);
+            let mut bound_pipeline = None;
+            for part in 0..parts.map_or(1, <[PixelRect]>::len) {
+                let rect = parts.map(|rects| {
+                    let r = rects[part];
+                    device.begin_part(slot, [r.x0, r.y0, r.x1, r.y1].map(|v| v.max(0) as u32), cleared.unwrap_or_default());
+                    [r.x0, r.y0, r.x1, r.y1].map(|v| v as f32)
+                });
+                let mut overlay_open = false;
+                for batch in batches.iter().filter(|b| b.count > 0 && rect.is_none_or(|r| b.touches(r))) {
+                    let Some(draw) = draws(std::slice::from_ref(batch)).next() else { continue };
+                    if !overlay_open && overlay_first.is_some_and(|first| draw.first >= first) {
+                        device.zone_begin_tool(slot, rf_trace::site!("gpu.overlay"));
+                        overlay_open = true;
                     }
+                    if bound_pipeline.replace(draw.pipeline) != Some(draw.pipeline) {
+                        device.set_pipeline(slot, pipelines[draw.pipeline as usize]);
+                    }
+                    for (index, page) in [draw.mask, draw.color].into_iter().enumerate() {
+                        let binding = match page {
+                            PageRef::None => empty[index],
+                            PageRef::Target(i) => frame_bindings[i],
+                            PageRef::Page(i) => D::binding(&pages[i], index),
+                            PageRef::Layer(i) => layers.get(i).map_or(empty[index], |t| D::binding(t, index)),
+                        };
+                        if bound[index] != Some(binding) {
+                            device.bind(slot, index, binding);
+                            bound[index] = Some(binding);
+                        }
+                    }
+                    device.draw(slot, draw.first, draw.count);
+                    draw_calls += 1;
                 }
-                device.draw(slot, draw.first, draw.count);
-            }
-            if overlay_open {
-                device.zone_end(slot);
+                if overlay_open {
+                    device.zone_end(slot);
+                }
             }
             device.end_pass(slot);
         }
         device.zone_end(slot);
-        Ok((atlas_bytes, target_fills))
+        Ok((atlas_bytes, target_fills, written, draw_calls))
     }
 
     /// Make the pool textures the frame needs (`Frame::layers`) and free

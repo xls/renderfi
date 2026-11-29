@@ -135,6 +135,7 @@ impl TargetTexture {
             height,
             final_layout: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             image_index: 0,
+            surface: 0,
         }
     }
 
