@@ -98,7 +98,7 @@ pub const DEMOS: &[Demo] = &[
     live("scrolling/snap", "Snapping carousel", "scroll-snap-type, mouse drags (scroll-drag) and smooth scroll_into_view"),
     live("scrolling/scroll-to", "Smooth scroll_to", "scroll-behavior: smooth"),
     live("scrolling/sticky", "Sticky headers", "position: sticky in a long list"),
-    live("scrolling/parallax", "Parallax", "layers at three speeds"),
+    live("scrolling/parallax", "Parallax", "a night scene in layers: stars, moon, mountains, fog, fireflies"),
     live("scrolling/overscroll", "Overscroll", "overscroll-behavior and the rubber band"),
     live("scrolling/observers", "Observers", "in-view, content-width and intersect-once: rows that fade in, a size in a signal"),
     live("scrolling/virtual-list", "Virtual list", "100 000 rows of many heights: repeat virtual, sticky headers, scroll to a row"),
