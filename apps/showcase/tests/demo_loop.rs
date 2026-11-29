@@ -95,6 +95,46 @@ fn contrast(a: u32, b: u32) -> f32 {
     (l(a) - l(b)).abs()
 }
 
+/// The ink (sum of the green channel, in thousands) of `r` in `s`.
+fn ink(s: &renderfi::Surface, r: renderfi::Rect) -> f64 {
+    let (x0, x1) = (r.x.max(0.0) as u32, (r.x + r.width).min(s.width() as f32 - 1.0) as u32);
+    (r.y as u32..(r.y + r.height) as u32).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| ((s.pixel(x, y) >> 8) & 0xFF) as f64).sum::<f64>() / 1000.0
+}
+
+/// The fonts demo: the weight goes from 100 to 900 in small steps, the
+/// same on the CPU renderer and on Vulkan (when the machine has a device):
+/// the ink of the text grows in every frame or stays, and never jumps.
+#[test]
+fn the_font_weight_animation_is_smooth_on_cpu_and_vulkan() {
+    let mut t = T::open("text/fonts");
+    let mut gpu = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()).map_err(|e| eprintln!("SKIPPED Vulkan: no device ({e})")).ok();
+    // (from the start of a pass: the animation alternates every 2.4 s)
+    let vary = t.node(".vary");
+    t.ui().replay_animations(Some(vary));
+    let mut cpu_inks = Vec::new();
+    for _ in 0..140 {
+        t.turns(1);
+        let r = t.ui().screen_rect(vary).unwrap();
+        let (list, fonts) = t.ui().prepare_frame(1280.0, 720.0);
+        let mut whole = renderfi::Surface::new(1280, 720);
+        rf_render::FatmapRenderer::new(0).render(list, fonts, &mut whole, 1.0, 0xFF00_0000);
+        let cpu = ink(&whole, r);
+        if let Some(gpu) = gpu.as_mut() {
+            let v = gpu.render_to_surface(list, fonts, 1280, 720, 1.0, 0xFF00_0000).expect("Vulkan renders");
+            let g = ink(&v, r);
+            assert!((g - cpu).abs() < cpu * 0.02, "Vulkan {g} and CPU {cpu} draw the same weight");
+        }
+        cpu_inks.push(cpu);
+    }
+    t.save("fonts-heavy");
+    let (first, top) = (cpu_inks[0], cpu_inks.iter().copied().fold(0.0, f64::max));
+    assert!(top > first * 1.5, "the text gets much heavier: {first} to {top}");
+    let rise: Vec<f64> = cpu_inks.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(rise.iter().all(|d| *d >= -0.5), "the weight only grows in the first pass: {cpu_inks:?}");
+    let biggest = rise.iter().copied().fold(0.0, f64::max);
+    assert!(biggest < (top - first) / 10.0, "a jump of {biggest}: {cpu_inks:?}");
+}
+
 /// The scroll-to demo: the button scrolls to row 30, and row 30 shows
 /// highlighted (the accent background and its readable text colour). The
 /// rows 30 and 60 are even rows: the rule of the even rows was more
