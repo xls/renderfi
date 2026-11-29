@@ -752,6 +752,8 @@ pub(crate) struct FrameState {
     kept: crate::kept::Kept,
     /// The stack of the display list's walk, kept for the next list.
     walk: Vec<WalkEntry>,
+    /// The stack of `ink_of`, kept for the next call.
+    ink_todo: RefCell<Vec<(NodeId, bool)>>,
     /// Glyph lists of the last display list, empty, for the text of the
     /// next one: a list that records the same text again allocates nothing.
     spare_glyphs: RefCell<Vec<Vec<rf_render::GlyphInstance>>>,
@@ -6956,8 +6958,11 @@ impl FrameState {
             return b;
         }
         let canvas = ctx.registry().find(atoms::CANVAS);
-        // (children first: (node, its children are done))
-        let mut todo = vec![(id, false)];
+        // (children first: (node, its children are done); the stack of the
+        // last call when it is free, so a frame allocates nothing here)
+        let mut todo = self.ink_todo.try_borrow_mut().map(|mut t| std::mem::take(&mut *t)).unwrap_or_default();
+        todo.clear();
+        todo.push((id, false));
         while let Some((n, done)) = todo.pop() {
             let Some(i) = n.index() else { continue };
             if get(ink, n).is_some() {
@@ -6988,6 +6993,9 @@ impl FrameState {
                 ink.resize(i + 1, (0, NO_INK));
             }
             ink[i] = (INK_VALID, b);
+        }
+        if let Ok(mut t) = self.ink_todo.try_borrow_mut() {
+            *t = todo;
         }
         get(ink, id).unwrap_or(ALL)
     }
