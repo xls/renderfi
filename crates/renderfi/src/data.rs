@@ -158,6 +158,16 @@ impl Ui {
         self.data.values.get(path)
     }
 
+    /// Every data path that has a value, a binding or a list, sorted. For
+    /// tools: code completion offers them inside `{...}`.
+    pub fn data_paths(&self) -> Vec<String> {
+        let d = &self.data;
+        let mut out: Vec<String> = d.values.keys().chain(d.bindings.keys()).chain(d.lists.keys()).cloned().collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// Bind `prop` of `node` to `path`. Applies the current value now, if any.
     pub fn bind(&mut self, node: NodeId, prop: &str, path: &str) -> Result<(), Error> {
         if !valid_path(path) {

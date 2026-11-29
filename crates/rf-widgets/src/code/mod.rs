@@ -64,6 +64,7 @@
 mod aids;
 mod find;
 mod fold;
+mod inline;
 mod model;
 mod services;
 mod view;
@@ -71,8 +72,14 @@ mod view;
 pub use find::FindOptions;
 pub use fold::Folds;
 pub use model::{ChangeEvent, Diagnostic, Doc, EditKind, InlayHint, Marker, MarkerKind, Metrics, Mono, Pos, Sel, SemanticToken, Severity, TextEdit, col_from_utf16, utf16_col};
-pub use services::{CompletionItem, CompletionKind, Completions, SignatureHelp};
-pub use view::CodeEditor;
+pub use services::{CompletionItem, CompletionKind, Completions, HoverPicture, Inline, InlineKind, LineDecorator, SignatureHelp};
+pub use view::{CodeEditor, ColorEdit};
+
+/// The action the editor sends when a color square is clicked: the
+/// widgets open the color picker for it ([`Widgets::open_code_color`]).
+///
+/// [`Widgets::open_code_color`]: crate::Widgets
+pub(crate) const COLOR_ACTION: &str = "widget:code-color";
 
 use renderfi::native::prop;
 use renderfi::{Error, Kind, NodeId, TypeId, Ui, Value, WidgetCx};
@@ -159,6 +166,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<TypeId, Error> {
         b("use-tabs", false),
         s("multi-cursor-modifier", "ctrl"),
         s("completion-triggers", "."),
+        s("completion-word-chars", ""),
         s("on-change", ""),
         s("on-cursor", ""),
         s("on-save", ""),
@@ -389,6 +397,10 @@ pub struct Popups {
     pub completions: Vec<String>,
     pub signature: Option<SignatureHelp>,
     pub hover: Option<String>,
+    /// The picture of the hover tooltip ([`set_hover_picture`]).
+    pub picture: Option<HoverPicture>,
+    /// What the selected item of the completion list is ("" for nothing).
+    pub completion_doc: String,
 }
 
 pub fn popups(ui: &mut Ui, node: NodeId) -> Popups {
@@ -396,6 +408,8 @@ pub fn popups(ui: &mut Ui, node: NodeId) -> Popups {
         completions: e.completion.as_ref().map(|c| c.shown.iter().map(|&i| c.list.items[i].label.clone()).collect()).unwrap_or_default(),
         signature: e.signature.clone(),
         hover: e.hover_text().map(str::to_string),
+        picture: e.hover_picture().cloned(),
+        completion_doc: e.completion.as_ref().and_then(|c| c.current()).map(|i| i.doc.clone()).unwrap_or_default(),
     })
     .unwrap_or_default()
 }
@@ -403,7 +417,67 @@ pub fn popups(ui: &mut Ui, node: NodeId) -> Popups {
 /// What to show for the place the pointer rests on (the answer to
 /// [`CodeEvent::Hover`]): the byte range it is about and the text ("" for nothing).
 pub fn set_hover(ui: &mut Ui, node: NodeId, range: (usize, usize), text: &str) {
-    with(ui, node, |e, cx| e.set_hover(cx, range, text.to_string()));
+    with(ui, node, |e, cx| e.set_hover(cx, range, text.to_string(), None));
+}
+
+/// Like [`set_hover`], with a picture over the text: an image preview.
+/// The picture is an image the UI has (`Ui::set_image`, a loaded image) or
+/// an SVG, drawn at the size given.
+pub fn set_hover_picture(ui: &mut Ui, node: NodeId, range: (usize, usize), text: &str, picture: HoverPicture) {
+    with(ui, node, |e, cx| e.set_hover(cx, range, text.to_string(), Some(picture)));
+}
+
+/// Decorate the lines: color squares before color values (a click opens
+/// the color picker, which writes the picked color over the value) and
+/// numbers that a sideways drag changes. The decorator is asked for the
+/// lines in view only. None: no decorations.
+pub fn set_line_decorator(ui: &mut Ui, node: NodeId, decorator: Option<std::sync::Arc<dyn LineDecorator>>) {
+    with(ui, node, |e, cx| {
+        e.deco.set(decorator);
+        e.color_edit = None;
+        cx.request_repaint();
+    });
+}
+
+/// The decorations of line `line` (from 0), as the decorator gave them.
+pub fn inlines(ui: &mut Ui, node: NodeId, line: usize) -> Vec<Inline> {
+    with(ui, node, |e, _| if line < e.doc.line_count() { e.deco.of(line, e.doc.line(line)).map(|v| v.to_vec()).unwrap_or_default() } else { Vec::new() }).unwrap_or_default()
+}
+
+/// The color value the color picker edits now, if any.
+pub fn color_edit(ui: &mut Ui, node: NodeId) -> Option<ColorEdit> {
+    ui.with_native::<CodeEditor, _>(node, |e, _| e.color_edit).flatten()
+}
+
+/// Edit the color value at `offset` with the color picker, as a click on
+/// its square does. This only marks the value: [`pick_color`] also opens
+/// the picker. False: no color value is there.
+pub fn begin_color_edit(ui: &mut Ui, node: NodeId, offset: usize) -> bool {
+    with(ui, node, |e, cx| {
+        let edit = e.color_value_at(cx, offset);
+        e.color_edit = edit;
+        if edit.is_some() {
+            e.doc.seal();
+        }
+        edit.is_some()
+    })
+    .unwrap_or(false)
+}
+
+/// Open the color picker for the color value at `offset` (the widgets
+/// must live in the UI: `Widgets::attach`). False: no color value is
+/// there, or no picker opened.
+#[cfg(feature = "pickers")]
+pub fn pick_color(ui: &mut Ui, node: NodeId, offset: usize) -> bool {
+    begin_color_edit(ui, node, offset) && crate::Widgets::with(ui, |w, ui| w.open_code_color(ui, node).is_ok() && w.popup_open()).unwrap_or(false)
+}
+
+/// The answer of the color picker: write `argb` (0xAARRGGBB) over the
+/// color value being edited, in the value's own notation (the decorator's
+/// `recolor`). The value keeps its alpha. All answers of one picker are
+/// one undo step. False: no color value is being edited.
+pub fn recolor(ui: &mut Ui, node: NodeId, argb: u32) -> bool {
+    ui.with_native::<CodeEditor, _>(node, |e, cx| e.recolor(cx, argb)).unwrap_or(false)
 }
 
 /// Show signature help over the caret (None hides it).

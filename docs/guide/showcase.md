@@ -53,6 +53,14 @@ The CSS tab is the demo's stylesheet. An edit applies 0.3 seconds after the last
 
 The Markup tab is the demo's markup. An edit builds the stage again: errors show in the editor and the status line, and the old stage stays until the markup is right.
 
+Both editors have code completion from the running app (`rf-complete`, see [Completion for RFML and CSS](code-editor.md#completion-for-rfml-and-css)):
+
+- Typing shows lists: tags, attributes and their values in the Markup tab; properties, values, selectors and `var()` names in the CSS tab. The classes and ids of the demo's markup complete in the CSS tab.
+- The pointer on a tag, an attribute or a property shows its doc.
+- Every color has a small square before it. A click on the square opens the color picker, and the stage follows each pick.
+- A number can be dragged sideways. The stage follows the drag.
+- The pointer on an image path shows the picture.
+
 ### Skins
 
 The skin switch calls `skin::set`, which replaces one stylesheet; the Dark switch moves the class `dark` or `light` on the root. Nothing is built again: the demo on the stage keeps its nodes and its state, and the editors keep their text. The next frame styles the app again. A switch takes about 1 to 3 ms for the new sheet, the styles and the layout of the whole app with a widget demo open, before drawing (the test `a_skin_switch_restyles_without_building_again` prints the times).
@@ -134,6 +142,7 @@ The files are in the binary (`build.rs` embeds `assets/` with rf-bundle). While 
 - every demo opens, has no CSS warnings, does not panic and changes its picture over time; demos that wait show their card;
 - golden frames (`tests/golden`: a text of the stage's nodes and a pixel hash, no PNG files) of the easings, the spinner, the filtered grid and the container queries at fixed times;
 - typing into the CSS editor applies the CSS after the pause, shows a warning and a parse error, and Reset puts the demo's CSS back;
+- typing in the two editors shows completion lists from the registry, and a pick of the color picker changes the CSS and the stage (`tests/assist.rs`);
 - a broken markup edit shows its problem;
 - the stress switch makes 200 copies and back;
 - with reduced motion the easings demo stands still but the spinners still turn, and the switch makes the easings move again;

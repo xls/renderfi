@@ -245,8 +245,10 @@ impl From<Color> for Value {
     }
 }
 
+pub use crate::color::named_colors;
+
 /// "#rgb", "#rgba", "#rrggbb", "#rrggbbaa", "rgb()", "rgba()", "hsl()",
-/// "hsla()", "hwb()", "color-mix(in srgb, ...)", "transparent" and every
+/// "hsla()", "hwb()", "oklch()", "oklab()", "color-mix(in srgb, ...)", "transparent" and every
 /// CSS named color. Returns straight alpha 0xAARRGGBB. (`currentColor` is
 /// not a color by itself: see [`crate::types::coerce`].)
 pub fn parse_color(s: &str) -> Option<u32> {

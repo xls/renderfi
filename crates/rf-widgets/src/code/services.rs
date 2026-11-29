@@ -88,6 +88,15 @@ pub struct CompletionItem {
     /// Bytes after the caret that accepting the item also replaces (the
     /// rest of the word, for a server's "replace" range). 0: none.
     pub replace_after: usize,
+    /// What the item is, in a sentence or two: shown beside the list while
+    /// the item is the selected one. May be empty.
+    pub doc: String,
+    /// Bytes before the end of the inserted text where the caret goes
+    /// (1 for `name=""`: between the quotes). 0: at the end.
+    pub caret_back: usize,
+    /// A color (0xAARRGGBB) drawn as a small square in the place of the
+    /// kind's icon: the item is that color.
+    pub color: Option<u32>,
 }
 
 impl CompletionItem {
@@ -121,6 +130,56 @@ pub struct SignatureHelp {
     pub active: usize,
     /// More text shown under the signature. May be empty.
     pub doc: String,
+}
+
+/// A picture in the hover tooltip, over its text (an image preview).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HoverPicture {
+    /// The name of an app image (`Ui::set_image`, a loaded image), or for
+    /// `vector` the name or the source of an SVG.
+    pub src: String,
+    pub vector: bool,
+    /// The size it is drawn at.
+    pub width: f32,
+    pub height: f32,
+}
+
+/// What an [`Inline`] is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InlineKind {
+    /// A color value (0xAARRGGBB, straight alpha): a small square filled
+    /// with the color is drawn before it. A click on the square opens the
+    /// color picker, which writes the picked color over the value.
+    Color(u32),
+    /// A number: a sideways drag that starts on it changes it.
+    Number,
+}
+
+/// A range of one line that the editor decorates. `start..end` are byte
+/// columns of the line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Inline {
+    pub start: usize,
+    pub end: usize,
+    pub kind: InlineKind,
+}
+
+/// Finds the color values and the numbers of a line
+/// ([`super::set_line_decorator`]). The editor asks for the lines it
+/// shows, when it shows them, and keeps the answer while the line's text
+/// stays the same. The decorations are drawn only: the text, the columns
+/// and the events of the editor are the same with and without them.
+pub trait LineDecorator: Send + Sync {
+    /// Add the decorations of `line`, sorted by `start`; they must not overlap.
+    fn decorate(&self, line: &str, out: &mut Vec<Inline>);
+
+    /// The text for the color `argb` (0xAARRGGBB) in the place of the
+    /// color value `old`, in the notation of `old` where it can be kept.
+    /// The default writes `#rrggbb` (or `#rrggbbaa`).
+    fn recolor(&self, old: &str, argb: u32) -> String {
+        let _ = old;
+        if argb >> 24 == 0xFF { format!("#{:06x}", argb & 0x00FF_FFFF) } else { format!("#{:06x}{:02x}", argb & 0x00FF_FFFF, argb >> 24) }
+    }
 }
 
 /// How well `query` matches `text`: None when its characters are not all

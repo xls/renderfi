@@ -117,9 +117,40 @@ pub fn parse_hex(s: &str) -> Option<u32> {
     Some(0xFF00_0000 | rgb)
 }
 
+/// An opaque color from what a user types into the picker's field: hex
+/// with or without `#`, `rgb(...)`, `hsl(...)`, `hwb(...)`, `oklch(...)`,
+/// a color name, and `hsb(h s% b%)` (or `hsv`), the picker's own model.
+pub fn parse_typed(s: &str) -> Option<u32> {
+    let t = s.trim();
+    if let Some(c) = parse_hex(t) {
+        return Some(c);
+    }
+    let lower = t.to_ascii_lowercase();
+    if let Some(inner) = lower.strip_prefix("hsb(").or_else(|| lower.strip_prefix("hsv(")).and_then(|r| r.strip_suffix(')')) {
+        let parts: Vec<f32> = inner.split([',', ' ', '/']).filter(|p| !p.is_empty()).map(|p| p.trim_end_matches(['%', '°']).trim_end_matches("deg").parse::<f32>()).collect::<Result<_, _>>().ok()?;
+        let [h, sat, v, ..] = parts[..] else { return None };
+        return Some(hsv_to_argb(h, (sat / 100.0).clamp(0.0, 1.0), (v / 100.0).clamp(0.0, 1.0)));
+    }
+    // a name needs three letters, so half-typed hex stays hex
+    renderfi::parse_color(t).filter(|_| lower.ends_with(')') || t.len() >= 3).map(|c| c | 0xFF00_0000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_formats() {
+        assert_eq!(parse_typed("#ff8000"), Some(0xFFFF_8000));
+        assert_eq!(parse_typed("rgb(255, 128, 0)"), Some(0xFFFF_8000));
+        assert_eq!(parse_typed("rgb(255 128 0 / 0.5)"), Some(0xFFFF_8000), "the picker has no alpha");
+        assert_eq!(parse_typed("hsl(120 100% 50%)"), Some(0xFF00_FF00));
+        assert_eq!(parse_typed("hsb(240, 100%, 100%)"), Some(0xFF00_00FF));
+        assert_eq!(parse_typed("HSV(0 0% 50%)"), Some(0xFF80_8080));
+        assert_eq!(parse_typed("tomato"), Some(0xFFFF_6347));
+        assert_eq!(parse_typed("hsb(1 2)"), None);
+        assert_eq!(parse_typed("zz"), None);
+    }
 
     #[test]
     fn hex() {

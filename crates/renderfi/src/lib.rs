@@ -99,7 +99,7 @@ pub use rf_markup::Diagnostic;
 /// What changed in a node (`Context::take_changes`).
 pub use rf_core::tree::dirty;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
-pub use rf_core::value::parse_color;
+pub use rf_core::value::{named_colors, parse_color};
 pub use native::{NativeWidget, VarsStamp, WidgetCx};
 pub use material::Material;
 pub use regions::{InspectBuilder, Region, RegionEdit, RegionPath, RegionProp, RegionSelector, RegionSet, RegionState, Picked};
@@ -652,6 +652,20 @@ impl Ui {
 
     pub fn stylesheet_names(&self) -> impl Iterator<Item = &str> {
         self.sheets.iter().map(|(n, _)| n.as_str())
+    }
+
+    /// The stylesheets in cascade order: the name and the parsed sheet.
+    /// For tools: code completion reads the custom properties, classes
+    /// and parts they name. A sheet that is replaced is another `Arc`.
+    pub fn stylesheets(&self) -> impl Iterator<Item = (&str, &Arc<rf_markup::Stylesheet>)> {
+        self.sheets.iter().map(|(n, s)| (n.as_str(), s))
+    }
+
+    /// The natural size of the SVG `src`: a name registered with
+    /// [`Ui::add_svg`], or inline source (`<svg ...>`). The error says
+    /// what is wrong (no such image, broken source).
+    pub fn svg_size(&self, src: &str) -> Result<(f32, f32), String> {
+        self.vectors.get(src).map(|v| (v.width, v.height))
     }
 
     fn put_stylesheet(&mut self, name: &str, sheet: Arc<rf_markup::Stylesheet>) {

@@ -24,6 +24,8 @@ rf-util = { path = "../../crates/rf-util" }
 renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "bidi", "components", "html-preset", "animations"] }
 rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic", "skins", "code-editor", "tree-view", "data-grid", "property-grid", "dock", "pickers", "node-graph"] }
 rf-app = { path = "../../crates/rf-app", default-features = false }
+# Code completion, hover docs, color squares and image previews in the two editors.
+rf-complete = { path = "../../crates/rf-complete", features = ["editor"] }
 rf-platform = { path = "../../crates/rf-platform" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

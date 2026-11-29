@@ -322,6 +322,12 @@ pub fn completion_list(result: &Json, lines: &impl Lines, enc: Encoding, offset:
             label,
             replace_start,
             replace_after,
+            doc: {
+                let d = it.get("documentation");
+                d.as_str().or(d.get("value").as_str()).unwrap_or("").to_string()
+            },
+            caret_back: 0,
+            color: None,
         });
         out.raw.push(it.clone());
     }

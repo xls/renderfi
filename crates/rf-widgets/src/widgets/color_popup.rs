@@ -1,6 +1,7 @@
-//! The popup of a color-picker: saturation/value square, hue strip, hex field.
+//! The popup of a color-picker: saturation/value square, hue strip, and a
+//! text field that takes hex, `rgb()`, `hsl()`, `hsb()` and color names.
 
-use super::color::{argb_to_hsv, hsv_to_argb, parse_hex, to_hex};
+use super::color::{argb_to_hsv, hsv_to_argb, parse_typed, to_hex};
 use super::{Anchor, Popup, PopupBody, Widgets};
 use crate::tree::{local_point, screen_rect};
 use renderfi::{Action, Error, Length, NodeId, Ui, Value, atoms};
@@ -26,6 +27,24 @@ pub(crate) struct Picker {
 impl Widgets {
     pub(crate) fn open_color(&mut self, ui: &mut Ui, picker: NodeId) -> Result<(), Error> {
         let anchor = Anchor::Below(screen_rect(ui, picker).ok_or(Error::InvalidHandle { node: picker })?);
+        let color = super::color::value(ui, picker);
+        self.open_color_at(ui, picker, anchor, color)
+    }
+
+    /// Open the picker for the color value a code editor edits (a click
+    /// on a color square, `code::begin_color_edit`), under the square.
+    /// Each pick is written over the value in the text (`code::recolor`).
+    /// [`Widgets::input`] calls this by itself.
+    #[cfg(feature = "code-editor")]
+    pub fn open_code_color(&mut self, ui: &mut Ui, editor: NodeId) -> Result<(), Error> {
+        let Some(edit) = crate::code::color_edit(ui, editor) else { return Ok(()) };
+        let o = screen_rect(ui, editor).ok_or(Error::InvalidHandle { node: editor })?;
+        let anchor = Anchor::Below(renderfi::Rect::new(o.x + edit.rect.x, o.y + edit.rect.y, edit.rect.width, edit.rect.height));
+        self.open_color_at(ui, editor, anchor, edit.color)
+    }
+
+    /// The picker popup of `picker`, starting at `color`.
+    fn open_color_at(&mut self, ui: &mut Ui, picker: NodeId, anchor: Anchor, color: u32) -> Result<(), Error> {
         let popup = self.new_popup(ui, picker, "color-popup", "dialog", anchor)?;
         let main = ui.add(Some(popup), "box", "flex-direction: row")?;
         ui.set(main, atoms::CLASS, "color-main")?;
@@ -48,7 +67,7 @@ impl Widgets {
         let preview = ui.add(Some(bottom), "box", "")?;
         ui.set(preview, atoms::CLASS, "color-preview")?;
         let hex = ui.add(Some(bottom), "color-hex", "")?;
-        let (h, s, v) = argb_to_hsv(super::color::value(ui, picker));
+        let (h, s, v) = argb_to_hsv(color);
         let mut p = Picker { h, s, v, hue, columns, sv_cursor, hue_cursor, preview, hex };
         p.show(ui, true, true)?;
         self.show_popup(ui, popup, picker, anchor, PopupBody::Color(p));
@@ -76,7 +95,8 @@ impl Widgets {
     pub(crate) fn color_hex(&mut self, ui: &mut Ui, a: &Action) -> Result<(), Error> {
         let Some(Popup { owner, body: PopupBody::Color(p), .. }) = &mut self.popup else { return Ok(()) };
         let text = ui.get(a.node, atoms::TEXT)?;
-        let Some(color) = text.as_str().and_then(parse_hex) else { return Ok(()) };
+        // hex, or a typed rgb(), hsl(), hsb(), a name
+        let Some(color) = text.as_str().and_then(parse_typed) else { return Ok(()) };
         let (h, s, v) = argb_to_hsv(color);
         // a gray has no hue: keep the one shown
         if s > 0.0 {
@@ -91,6 +111,14 @@ impl Widgets {
 
     /// Set the picker's color from the user and send `on-change` if it changed.
     fn set_color(&mut self, ui: &mut Ui, picker: NodeId, color: u32) -> Result<(), Error> {
+        // a color value in a code editor: the text changes
+        #[cfg(feature = "code-editor")]
+        if crate::code::color_edit(ui, picker).is_some() {
+            if !crate::code::recolor(ui, picker, color) {
+                self.close_popup(ui);
+            }
+            return Ok(());
+        }
         if super::color::value(ui, picker) == color {
             return Ok(());
         }

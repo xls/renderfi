@@ -1,6 +1,6 @@
 # Code editor
 
-`code-editor` is a code editor for IDEs, shader editors and tools: syntax colors, line numbers, folding, many carets, find and replace with regexes, a minimap, diagnostics, and the hooks a language server needs.
+`code-editor` is a code editor for IDEs, shader editors and tools: syntax colors, line numbers, folding, many carets, find and replace with regexes, a minimap, diagnostics, and the hooks a language server needs. For RFML markup and CSS it has [code completion from the live UI](#completion-for-rfml-and-css), with color squares, a color picker and image previews.
 
 It is a [native widget](native-widgets.md) in `rf-widgets` (`rf_widgets::code`). One node draws the gutter, the text, the selections, the scroll bar and the popups. The text is an `rf_text::TextBuffer`, so typing, Ctrl+D and scrolling cost the same in ten lines and in a million.
 
@@ -26,6 +26,7 @@ It is a [native widget](native-widgets.md) in `rf-widgets` (`rf_widgets::code`).
 | `use-tabs` | false | Tab inserts a tab character, not spaces |
 | `multi-cursor-modifier` | `ctrl` | `ctrl`: Ctrl/Cmd+click adds a caret and Alt+click goes to the definition. `alt`: the other way round |
 | `completion-triggers` | `.` | characters that ask for completions when typed |
+| `completion-word-chars` | | characters that are part of a word for the completion list, beside letters, digits and `_`. With `-`, the list stays open over `align-items` |
 | `on-change` | | the text changed (payload `change`, or `resync`) |
 | `on-cursor` | | a caret or selection moved (`cursor`) |
 | `on-save` | | Ctrl+S (`save`) |
@@ -206,8 +207,9 @@ Everything a language server gives goes through the editor's API, so an LSP clie
 
 | the editor sends | the app answers with |
 |---|---|
-| `CodeEvent::Completion { offset, trigger }`: a word started, a trigger character, or Ctrl+Space | `code::set_completions`: items with a label, kind (the icon), detail, insert text and filter text, and the range they replace (the list's, or the item's own: `replace_start`, `replace_after`). Typing goes on filtering the list (fuzzy); Enter or Tab puts the item in and sends `CodeEvent::CompletionAccepted { index }` |
-| `CodeEvent::Hover { offset }`: the pointer rests | `code::set_hover(range, text)`: shown in a tooltip, with the diagnostics there |
+| `CodeEvent::Completion { offset, trigger }`: a word started, a trigger character, or Ctrl+Space | `code::set_completions`: items with a label, kind (the icon), detail, insert text and filter text, and the range they replace (the list's, or the item's own: `replace_start`, `replace_after`). Typing goes on filtering the list (fuzzy); Enter or Tab puts the item in and sends `CodeEvent::CompletionAccepted { index }`. An item can also have a `doc` (shown beside the list while the item is selected), a `color` (a square in the place of the icon) and `caret_back` (the caret goes that many bytes before the end of the inserted text: 1 for `name=""`) |
+| `CodeEvent::Hover { offset }`: the pointer rests | `code::set_hover(range, text)`: shown in a tooltip, with the diagnostics there. `code::set_hover_picture` adds a picture over the text: an image of the UI or an SVG, at a size you give |
+| | `code::set_line_decorator`: a `LineDecorator` names the color values and the numbers of a line. A color gets a square before it, and a click on the square opens the color picker. A number can be dragged sideways. See [Colors](#colors) and [Numbers](#numbers) |
 | `CodeEvent::Signature { offset, trigger }`: `(` or `,` was typed | `code::set_signature`: the signature with the current parameter in color |
 | `CodeEvent::Definition { offset }`: Alt+click (or Ctrl+click) or F12 | `code::go_to_line` or `code::set_selections` on the definition |
 | `CodeEvent::Change`: the range replaced (bytes, line and byte column, and UTF-16 columns) and the new text, in the order applied | `textDocument/didChange` with incremental changes |
@@ -265,6 +267,191 @@ pub fn format_document(ui: &mut Ui, src: NodeId) {
 ```
 
 Inlay hints are kept and moved with edits, but not drawn yet.
+
+## Completion for RFML and CSS
+
+`rf-complete` gives the editor code completion ("intellisense") for RFML markup and CSS. It reads the UI that the app runs. Nothing is a fixed list:
+
+| what completes | where it comes from |
+|---|---|
+| element types with their docs: built-in, rf-widgets, widgets of the app or a plugin, components | the type registry of the `Ui` |
+| the attributes of each type, with kind, default, enum words and doc | the type registry |
+| CSS properties and their values | the style properties of the registry, and the shorthands the CSS parser splits |
+| `var(--name)` names, classes, ids, `::part()` names | the loaded stylesheets and the running tree |
+| action names for `on-*` attributes, data paths for `{...}` | the running tree, `Ui::data_paths`, and names the app gives |
+| image, font, markup and CSS paths | the asset source (`Ui::asset_list`) |
+
+A widget can be registered while the app runs. It completes from the next request on, because a registration makes a new registry and the provider then makes its catalog again.
+
+```rust
+// from: crates/renderfi/examples/guide_code.rs#code-complete
+const SHEET_EDITOR: &str = r##"
+<box class="app">
+  <code-editor id="sheet" class="grow" language="css" on-change="sheet.change" on-request="sheet.ask"/>
+</box>"##;
+
+/// Completion, hover docs, color squares and image previews for an editor
+/// that holds CSS (`Language::Markup` for RFML). Once, when the editor is
+/// there:
+pub fn start_assist(ui: &mut Ui, editor: NodeId) -> Assist {
+    let mut assist = Assist::new();
+    assist.attach(ui, editor, Language::Css);
+    assist
+}
+
+/// With every action of the editor (event "emit"). The requests are
+/// answered from the registry, the stylesheets and the assets of the UI.
+/// This app applies the text as a stylesheet when it changes, so the
+/// assist looks at the stylesheets again.
+pub fn on_sheet_action(ui: &mut Ui, assist: &mut Assist, editor: NodeId) {
+    let mut changed = false;
+    for event in code::take_events(ui, editor) {
+        match event {
+            CodeEvent::Change(_) | CodeEvent::Resync => changed = true,
+            // a completion list, a hover doc, an image preview
+            other => {
+                assist.handle(ui, editor, &other);
+            }
+        }
+    }
+    if changed {
+        let text = code::text(ui, editor).unwrap_or_default();
+        if ui.set_stylesheet("edited", &text).is_ok() {
+            assist.refresh(ui);
+        }
+    }
+}
+```
+
+`Assist::attach` sets three things on the editor:
+
+- `completion-triggers`: the characters that ask for a list.
+- `completion-word-chars`: the characters that are part of a word. A list stays open over the `-` of `align-items`.
+- The line decorator, for colors and numbers.
+
+Some apps keep their `Widgets` themselves and do not call `Widgets::attach`. Such an app calls `handle_with(ui, &mut widgets, editor, &event)`.
+
+### In markup
+
+| place | the list |
+|---|---|
+| after `<` | The closing tag of the open element comes first. Then the element types. The nodes that a widget makes for itself are left out. |
+| after `</` | The open elements, the innermost first. |
+| inside a tag | The attributes of the type that the tag does not have yet, then the CSS properties. Every element takes CSS properties as attributes. An item puts in `name=""` with the caret between the quotes. Then the values show. A bool can stand alone. |
+| in a value | The words of an enum: `align-items="` shows `flex-start`, `center` and the others. `true` and `false` for a bool. Colors for a color. Units after a number: `12px`, `12%`. Asset paths for `src`, `icon` and `href`. Class names for `class`. Action names for `on-*`. |
+| in `style="..."` and in a `<style>` block | As in CSS. |
+| in `{...}` | The data paths. |
+
+### In CSS
+
+| place | the list |
+|---|---|
+| a selector | Types, also the part types such as `slider-thumb`. Classes after `.` and ids after `#`. Pseudo-classes after `:` and pseudo-elements after `::`. The parts of a widget or component in `widget::part(`. At-rules after `@`. |
+| a property name | The CSS properties, each with its kind. `--` shows the custom properties. |
+| a value | The words of the property. Then `var()`, `calc()` and the other functions. Then `inherit`, `initial` and `unset`. |
+| a color value | "Pick a color...", the color functions, the variables that are colors, and the named colors. Each color has its square. |
+| after a number | The units. |
+| in `var(` | The custom properties with their values. |
+| in `url(` | The image files. In `@font-face`: the font files. |
+
+The doc of an item shows beside the list. The tooltip shows the doc of the thing under the pointer: a tag, an attribute, a property, a value, a pseudo-class or a `--variable`.
+
+### Colors
+
+Every color value has a small square before it, filled with the color. Light and dark squares show through a color with alpha. These values get a square:
+
+- hex colors: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`
+- `rgb()`, `hsl()`, `hwb()`, `oklch()`, `oklab()` and `color-mix()`
+- color names
+- a `var()` whose value at the root is a color
+
+The squares follow the text as you type. They are drawn only. The text, its columns and the events of the editor are the same with and without them.
+
+A click on a square opens the color picker under it. Each pick is written over the value in the text. The value keeps its notation:
+
+- A hex color stays hex. If no digit is lost, the short form stays. Capital letters stay capital.
+- `rgb(1, 2, 3)` keeps its commas.
+- `hsl()`, `hwb()` and `oklch()` stay what they are.
+- A name or a `var()` becomes hex.
+
+The value keeps its alpha. All picks of one picker are one undo step.
+
+The picker's text field takes typed colors: hex, `rgb()`, `hsl()`, `hwb()`, `oklch()` and color names. It also takes `hsb(h s% b%)`, which is the picker's own model.
+
+"Pick a color..." in a completion list puts `#808080` in and opens the picker on it.
+
+### Numbers
+
+A number in a CSS value or in a number attribute can be dragged like a number field. Press on it and move sideways.
+
+- Four pixels are one step of the last digit: `12` moves by 1, and `0.50` moves by 0.01.
+- Shift makes ten steps.
+- The unit stays.
+- A drag is one undo step.
+- Each step is a change event. An app that applies its stylesheet on each change shows the drag live.
+
+A click without a drag puts the caret there. A drag that starts beside the number selects text. `Assist::set_number_drag(false)` turns the drag off.
+
+### Image previews
+
+Put the pointer on the name in `src="..."`, `icon="..."` or `url(...)` and let it rest. The tooltip shows the picture, with its size in pixels and its format.
+
+The picture is found the way the app finds it:
+
+1. An SVG that the UI has under that name: `Ui::add_svg`, the icons of the widgets.
+2. An image that the UI has: `Ui::set_image`, a loaded image, a file that an `<image>` shows.
+3. A file of the asset source, decoded with the UI's own decoders.
+
+The longer side of the preview is between 48 and 256 pixels. A small icon is drawn larger by a whole factor, so its pixels stay sharp. A big picture is drawn smaller.
+
+A file can be missing or broken. Then the tooltip shows the reason: `img/nope.png: no such file in the assets`.
+
+### The provider alone
+
+`Assist` is glue. The work is in `rf_complete::Provider`: a text and a place go in, a list or a doc comes out. It needs no editor. The language server uses it too.
+
+```rust
+// from: crates/renderfi/examples/guide_code.rs#code-provider
+/// The provider alone: what fits after `<slider value="3" `, and the doc
+/// of the tag.
+pub fn what_fits(ui: &Ui) -> Vec<String> {
+    let mut provider = Provider::new();
+    let text = "<slider value=\"3\" ";
+    let list = provider.complete(ui, Language::Markup, text, text.len()).expect("the attributes of a slider");
+    let doc = provider.hover(ui, Language::Markup, text, 3).expect("the doc of the tag");
+    assert!(doc.text.starts_with("<slider>"));
+    // "min", "max", "step", "on-change", ... and every CSS property
+    list.items.into_iter().map(|item| item.label).collect()
+}
+```
+
+More parts of the crate:
+
+- `Provider::scanner` gives the scanner that finds the colors and numbers of a line.
+- `rf_complete::color` reads and writes the color notations.
+- `Provider::image_at` makes an image preview.
+
+For another language, give the editor a decorator of your own. `code::set_line_decorator` takes a `LineDecorator`. The decorator names the color values and numbers of one line. Its `recolor` writes a picked color back.
+
+### What it costs
+
+- An app with no editor pays nothing, because the crate is not in the app. An editor with no decorator checks one `None` per line.
+- Nothing runs per frame. A request reads at most 64 KiB of text before the caret. It costs the same in a small file and in a huge file.
+- The catalog of the registry is made once per registry and kept. When a stylesheet is replaced, the names of the stylesheets are read again.
+- The decorator is asked for the lines in view. The answer is kept while the text of the line stays the same. Lines longer than 2000 bytes get no decorations.
+
+Measured on a Ryzen in release mode (`cargo test --release -p rf-complete --test editor -- --nocapture numbers`):
+
+| what | time |
+|---|---:|
+| the catalog of a registry with the widgets (165 types, 197 CSS properties), once per registry | 7 ms |
+| a list of values, at the end of a file of 200,000 lines | 0.08 ms |
+| the list of all CSS properties | 0.08 ms |
+| the list of all tags | 0.02 ms |
+| the list of the attributes of a tag | 0.10 ms |
+| the colors and numbers of one line | 0.5 µs |
+| a painted frame of the 200,000 line file, with color squares | 0.024 ms |
+| the same frame with no decorator | 0.021 ms |
 
 ## Language servers
 
@@ -396,6 +583,54 @@ The folder's file can change `languages`, `options`, `settings` and `enabled`, b
 ### The code app
 
 `cargo run --release -p code -- FOLDER` opens a folder with language servers: a file tree, tabs, live diagnostics, completion, hover, F12 (a definition in another file opens in a tab, through `Ui::load_file`), References, Rename, Format and Fixes in the tool bar, and the server's state in the status bar. Without a folder it shows the sample project in the binary, with the word-list service.
+
+### A language server for RFML and CSS
+
+`rf-lsp` is also a server. The program `rfml-language-server` gives other editors what the code editor has: VS Code, Neovim, Helix, Zed and every editor with an LSP client. It answers from the same provider as the code editor ([Completion for RFML and CSS](#completion-for-rfml-and-css)). It talks on stdin and stdout.
+
+```sh
+cargo install --path crates/rf-lsp --features widgets
+rfml-language-server --assets assets --components assets/components.rfml --css assets/theme.css
+```
+
+| option | meaning |
+|---|---|
+| `--assets DIR` | The asset folder. Image, font, markup and CSS paths complete from it. Default: the workspace folder that the editor names. |
+| `--components FILE` | A markup file with `<component>` definitions. The components complete as tags. Can be given more than once. |
+| `--css FILE` | A stylesheet. Its variables, classes and parts complete. Can be given more than once. |
+
+| the editor asks | the server answers |
+|---|---|
+| `textDocument/completion` | The lists of the code editor. An attribute is a snippet with the caret between its quotes. In VS Code the values show right after. |
+| `textDocument/hover` | The docs. For an image path: the picture (a file of the asset folder), its size and its format. |
+| `textDocument/documentColor` | Every color value of the document. The editor draws its own color squares. |
+| `textDocument/colorPresentation` | The texts for a color that the editor's picker picked. The notation of the value comes first, then hex, `rgb()`, `hsl()`, `hwb()` and `oklch()`. |
+
+The editor sends the whole text with each change. The open documents work together:
+
+- An open CSS document is a stylesheet of the server's UI. Its variables complete in the other documents. A text with an error keeps the sheet of before.
+- The classes and ids of the open markup documents complete in CSS selectors.
+
+In Neovim, this starts the server for a buffer:
+
+```text
+vim.lsp.start({ name = "rfml", cmd = { "rfml-language-server" }, root_dir = vim.fn.getcwd() })
+```
+
+In VS Code, use an extension that starts a language server from a command, and give it `rfml-language-server` for the languages `css` and `xml` (or `rfml`).
+
+The program knows the element types of rf-widgets. An app with widgets and components of its own serves its own registry. It makes its `Ui` as always. Then it calls `rf_lsp::serve::run` in place of opening a window, for example when it is started with `--language-server`:
+
+```rust
+// from: crates/renderfi/examples/guide_code.rs#code-serve
+/// An app as the language server of its own widgets and components. Make
+/// the `Ui` as always, then serve on stdin and stdout in place of a
+/// window. True: the editor ended the session in the right way.
+pub fn serve_own_registry(ui: &mut Ui) -> std::io::Result<bool> {
+    let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
+    rf_lsp::serve::run(ui, &mut stdin.lock(), &mut stdout.lock())
+}
+```
 
 ### From C
 
