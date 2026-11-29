@@ -156,6 +156,12 @@ static NAMED: &[(&str, u32)] = &[
     ("yellowgreen", 0x9ACD32),
 ];
 
+/// The named colors with their 0xRRGGBB values, in the order of the
+/// alphabet (`transparent` is not in the list).
+pub fn named_colors() -> &'static [(&'static str, u32)] {
+    NAMED
+}
+
 /// A named color (lowercase name), or `transparent`.
 pub(crate) fn named(name: &str) -> Option<u32> {
     if name == "transparent" {
@@ -230,6 +236,24 @@ pub(crate) fn function(s: &str) -> Option<u32> {
             (w, k) = (w / (w + k), k / (w + k));
         }
         let [r, g, b] = hue_rgb(h).map(|v| v * (1.0 - w - k) + w);
+        return Some(pack(r, g, b, a));
+    }
+    // a number, or a percentage of `full`; `none` is 0
+    let part = |s: &str, full: f32| match s.strip_suffix('%') {
+        Some(pc) => pc.parse::<f32>().ok().map(|v| v / 100.0 * full),
+        None if s == "none" => Some(0.0),
+        None => s.parse::<f32>().ok(),
+    }
+    .filter(|v| v.is_finite());
+    if let Some((p, a)) = args(s, &["oklch"]) {
+        // lightness (0 to 1, or a percentage), chroma (100% is 0.4), hue
+        let (l, c, h) = (part(p[0], 1.0)?.clamp(0.0, 1.0), part(p[1], 0.4)?.max(0.0), if p[2] == "none" { 0.0 } else { hue(p[2])? });
+        let [r, g, b] = Space::Oklch.to_srgb([l, c, h]);
+        return Some(pack(r, g, b, a));
+    }
+    if let Some((p, a)) = args(s, &["oklab"]) {
+        let (l, ca, cb) = (part(p[0], 1.0)?.clamp(0.0, 1.0), part(p[1], 0.4)?, part(p[2], 0.4)?);
+        let [r, g, b] = Space::Oklab.to_srgb([l, ca, cb]);
         return Some(pack(r, g, b, a));
     }
     color_mix(s)
@@ -497,6 +521,23 @@ mod tests {
         assert_eq!(parse_color("hwb(120 20% 40%)"), Some(0xFF33_9933));
         assert_eq!(parse_color("hwb(0 80% 80% / 0.5)"), Some(0x8080_8080));
         assert_eq!(parse_color("hsl(0, 100%)"), None);
+    }
+
+    #[test]
+    fn ok_spaces() {
+        // lightness from 0 to 1 or as a percentage, chroma, hue
+        assert_eq!(parse_color("oklch(0.628 0.2577 29.23)"), Some(0xFFFF_0000));
+        assert_eq!(parse_color("oklch(62.8% 0.2577 29.23deg / 50%)"), Some(0x80FF_0000));
+        assert_eq!(parse_color("oklch(1 0 0)"), Some(0xFFFF_FFFF));
+        assert_eq!(parse_color("oklch(0 0 0)"), Some(0xFF00_0000));
+        assert_eq!(parse_color("oklch(0.452 0.3132 264.05)"), Some(0xFF00_00FF));
+        assert_eq!(parse_color("oklch(50% 0 none)"), parse_color("oklab(0.5 0 0)"));
+        assert_eq!(parse_color("oklab(0.628 0.2249 0.1258)"), Some(0xFFFF_0000));
+        assert_eq!(parse_color("oklab(100% 0 0 / 0.5)"), Some(0x80FF_FFFF));
+        // a color outside sRGB is cut to it
+        assert_eq!(parse_color("oklch(0.7 0.4 150)").map(|c| c >> 24), Some(0xFF));
+        assert_eq!(parse_color("oklch(0.5 0.1)"), None);
+        assert_eq!(parse_color("oklch(2 5 NaN)"), None);
     }
 
     #[test]
