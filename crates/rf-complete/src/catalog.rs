@@ -33,6 +33,9 @@ impl Group {
     }
 }
 
+/// How many values of an enum a doc lists (then "and 20 more").
+const VALUES_SHOWN: usize = 12;
+
 /// One property: an attribute of an element type, or a CSS property.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prop {
@@ -54,25 +57,35 @@ pub struct Prop {
 }
 
 impl Prop {
-    /// The kind, the values and the default in one line: `enum: start |
-    /// center | end = start`.
-    pub fn detail(&self) -> String {
-        let mut s = self.kind.to_string();
-        if self.kind == "enum" && !self.values.is_empty() {
-            s.push_str(": ");
-            s.push_str(&self.values.join(" | "));
-        }
+    /// The text of a hover and of a completion item's doc, Markdown-like:
+    /// a short head (the name, the kind, the default), the values of an
+    /// enum as a compact list, then the doc.
+    ///
+    /// ```text
+    /// align-items: enum, default `stretch`
+    ///
+    /// Values: `stretch`, `flex-start`, `center`, `flex-end`, `baseline`
+    ///
+    /// How the children are placed across the main axis.
+    /// ```
+    pub fn hover(&self) -> String {
+        let mut s = format!("{}: {}", self.name, self.kind);
         if !self.default.is_empty() {
-            s.push_str(" = ");
-            s.push_str(&self.default);
+            s.push_str(&format!(", default `{}`", self.default));
+        }
+        if self.kind == "enum" && !self.values.is_empty() {
+            let shown: Vec<String> = self.values.iter().take(VALUES_SHOWN).map(|v| format!("`{v}`")).collect();
+            s.push_str("\n\nValues: ");
+            s.push_str(&shown.join(", "));
+            if self.values.len() > VALUES_SHOWN {
+                s.push_str(&format!(" and {} more", self.values.len() - VALUES_SHOWN));
+            }
+        }
+        if !self.doc.is_empty() {
+            s.push_str("\n\n");
+            s.push_str(&self.doc);
         }
         s
-    }
-
-    /// The text of a hover: the name with its detail, then the doc.
-    pub fn hover(&self) -> String {
-        let head = format!("{}: {}", self.name, self.detail());
-        if self.doc.is_empty() { head } else { format!("{head}\n{}", self.doc) }
     }
 
     pub fn takes_color(&self) -> bool {
@@ -108,8 +121,9 @@ impl Type {
         if !self.base.is_empty() {
             s.push_str(&format!(", a {}", self.base));
         }
+        // (a paragraph of its own: the doc is Markdown-like)
         if !self.doc.is_empty() {
-            s.push('\n');
+            s.push_str("\n\n");
             s.push_str(&self.doc);
         }
         s
