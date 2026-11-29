@@ -11,7 +11,7 @@ description = "renderfi: GPU-first retained UI engine (milestone 1: CPU backend 
 # nothing when it is off: the code it gates is not in the program.
 default = [
     "cpu-renderer", "default-fonts", "bidi", "color-emoji", "system-fonts", "components", "sandbox", "html-preset", "inspect",
-    "accessibility", "animations", "images",
+    "accessibility", "animations", "images", "contenteditable",
 ]
 # The CPU renderer (fatmap): `Ui::render`, `render_to_png`, `render_into`,
 # `FatmapRenderer` and the CPU 3D renderer. Without it fatmap (C code) is
@@ -41,6 +41,9 @@ components = []
 sandbox = []
 # The HTML preset (`<link rel="preset" href="html">`, `use_html_preset`).
 html-preset = []
+# Rich text editing in place: the contenteditable property, `Ui::text_edit`
+# and the Selection API (rich/). Without it contenteditable does nothing.
+contenteditable = []
 # What tools read: source positions of nodes and rules, live style edits.
 # Without it the inspect API gives no source positions.
 inspect = []

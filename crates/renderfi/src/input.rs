@@ -334,6 +334,7 @@ impl Ui {
         self.sync_two_way(); // `{bind path}`: what the user changed is in the signal before the actions (signals.rs)
         self.route_component_actions(&mut out); // `@name` actions of components (component.rs)
         if self.html.is_some() {
+            self.rich_filter_actions(&mut out); // links in editable content are not followed (rich/)
             self.html_actions(&mut out); // links, details, dialogs and forms of the HTML preset (html_forms.rs)
         }
         self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
@@ -513,6 +514,8 @@ impl Ui {
             }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.input.edit.is_none() && self.dismiss_last(&mut actions) => {}
             // a textarea with tab-inserts types the tab
+            // editable content (rich/) takes the keys while it has the focus
+            Input::Key { key, pressed: true, mods } if self.input.edit.is_none() && self.rich_focused().is_some() => actions.extend(self.rich_key(&key, mods)),
             Input::Key { key: Key::Tab, pressed: true, mods } if !mods.shift && !mods.ctrl && self.tab_inserts() => actions.extend(self.edit_key(&Key::Tab, mods)),
             Input::Key { key: Key::Tab, pressed: true, mods } => self.focus_step(!mods.shift),
             Input::Key { key, pressed: true, mods } if self.input.edit.is_some() => actions.extend(self.edit_key(&key, mods)),
@@ -712,7 +715,7 @@ impl Ui {
         let Some((n, c)) = self.input.hovered.and_then(|n| Some((n, self.frame.layout(n)?.cursor))) else { return atoms::DEFAULT };
         match c {
             // (a native widget that is selected as a whole keeps the arrow, like an image)
-            atoms::AUTO if self.is_input(n) || (self.text_selectable(n) && !self.native_selects_whole(n)) => atoms::TEXT,
+            atoms::AUTO if self.is_input(n) || self.rich_host_of(n).is_some() || (self.text_selectable(n) && !self.native_selects_whole(n)) => atoms::TEXT,
             atoms::AUTO => atoms::DEFAULT,
             c => c,
         }
@@ -869,7 +872,7 @@ impl Ui {
         // :focus-visible: the focus came from the keyboard or from code,
         // or the node takes text (as browsers do)
         let input = self.ctx.registry().find(atoms::INPUT);
-        let takes_text = |n: NodeId| matches!((self.ctx.node(n), input), (Some(x), Some(t)) if self.ctx.registry().is_a(x.ty, t));
+        let takes_text = |n: NodeId| matches!((self.ctx.node(n), input), (Some(x), Some(t)) if self.ctx.registry().is_a(x.ty, t)) || self.is_contenteditable(n);
         // (focus given again to the focused node, as a widget does after a
         // click, keeps how it shows)
         let visible = if node.is_some() && node == old {
@@ -888,6 +891,7 @@ impl Ui {
         // (one pass over the rules for the three states)
         self.restyle(&changed, state::FOCUS | state::FOCUS_VISIBLE | state::FOCUS_WITHIN);
         self.native_focus_changed(old, node); // native widgets (native.rs)
+        self.rich_focus_changed(old, node); // editable nodes (rich/): the caret
     }
 
     /// Give :focus-within to the focused node and the nodes above it, when
@@ -915,7 +919,7 @@ impl Ui {
         visible
             && match self.ctx.get_set(n, atoms::FOCUSABLE).cloned().or_else(|| self.ctx.type_default(n, atoms::FOCUSABLE)) {
                 Some(Value::Bool(b)) => b,
-                _ => self.is_input(n) || self.handler_of(n, atoms::ON_CLICK).is_some() || self.handler_of(n, atoms::ON_KEY).is_some(),
+                _ => self.is_input(n) || self.is_contenteditable(n) || self.handler_of(n, atoms::ON_CLICK).is_some() || self.handler_of(n, atoms::ON_KEY).is_some(),
             }
     }
 
@@ -959,7 +963,7 @@ impl Ui {
     /// Inside a focus scope, the focus goes round inside it. From a node
     /// Tab does not stop at, it goes on from the stop the node belongs to
     /// ([`Ui::tab_stop`]).
-    fn focus_step(&mut self, forward: bool) {
+    pub(crate) fn focus_step(&mut self, forward: bool) {
         let list = self.focus_order(None);
         if list.is_empty() {
             return;
@@ -1239,6 +1243,12 @@ impl Ui {
 
     /// `Drop`: send "drop" to the target under (x, y) that takes `mime`.
     pub(crate) fn drop(&mut self, x: f32, y: f32, mime: String, data: Vec<u8>, out: &mut Vec<Action>) {
+        // text dropped on editable content goes in at the drop point (rich/)
+        if let Some(actions) = self.rich_drop(x, y, &mime, &data) {
+            self.input.dnd = None;
+            out.extend(actions);
+            return;
+        }
         let found = self.find_drop_target(x, y, std::slice::from_ref(&mime));
         let hit = found.as_ref().map(|f| f.4);
         let kind = found.as_ref().map(|f| f.3);

@@ -159,6 +159,10 @@ RF_STRUCTURE_TYPE_NAVIGATE_INFO = 81
 RF_STRUCTURE_TYPE_ROUTE_INFO = 82
 RF_STRUCTURE_TYPE_OBSERVER_INFO = 83
 RF_STRUCTURE_TYPE_OBSERVER_ENTRY = 84
+RF_STRUCTURE_TYPE_TEXT_EDIT_INFO = 85
+RF_STRUCTURE_TYPE_TEXT_FORMAT = 86
+RF_STRUCTURE_TYPE_TEXT_SELECTION = 87
+RF_STRUCTURE_TYPE_BEFORE_INPUT = 88
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -262,6 +266,9 @@ RF_ACTION_MOTION_END = 36
 RF_ACTION_NAVIGATE = 37
 RF_ACTION_RESIZE = 38
 RF_ACTION_INTERSECT = 39
+RF_ACTION_BEFORE_INPUT = 40
+RF_ACTION_INPUT = 41
+RF_ACTION_SELECTION_CHANGE = 42
 
 RfMotionKind = ctypes.c_int32
 RF_MOTION_KIND_SET = 0
@@ -1221,6 +1228,7 @@ RF_FEATURE_CPU_RENDERER_BIT = 33554432
 RF_FEATURE_NET_BIT = 67108864
 RF_FEATURE_NODE_GRAPH_BIT = 268435456
 RF_FEATURE_ROUTER_BIT = 536870912
+RF_FEATURE_CONTENTEDITABLE_BIT = 1073741824
 
 RfRendererPreference = ctypes.c_int32
 RF_RENDERER_PREFERENCE_AUTO = 0
@@ -2845,6 +2853,156 @@ class RfStoreViewInfo(_Struct):
     _strings_ = ("path", "fields",)
     __setattr__ = _Struct._set_field
 
+RfTextCommand = ctypes.c_int32
+RF_TEXT_COMMAND_INSERT_TEXT = 0
+RF_TEXT_COMMAND_INSERT_PARAGRAPH = 1
+RF_TEXT_COMMAND_INSERT_LINE_BREAK = 2
+RF_TEXT_COMMAND_DELETE_BACKWARD = 3
+RF_TEXT_COMMAND_DELETE_FORWARD = 4
+RF_TEXT_COMMAND_BOLD = 5
+RF_TEXT_COMMAND_ITALIC = 6
+RF_TEXT_COMMAND_UNDERLINE = 7
+RF_TEXT_COMMAND_STRIKETHROUGH = 8
+RF_TEXT_COMMAND_CODE = 9
+RF_TEXT_COMMAND_LINK = 10
+RF_TEXT_COMMAND_REMOVE_FORMAT = 11
+RF_TEXT_COMMAND_PARAGRAPH = 12
+RF_TEXT_COMMAND_HEADING = 13
+RF_TEXT_COMMAND_BLOCKQUOTE = 14
+RF_TEXT_COMMAND_BULLET_LIST = 15
+RF_TEXT_COMMAND_NUMBERED_LIST = 16
+RF_TEXT_COMMAND_INDENT = 17
+RF_TEXT_COMMAND_OUTDENT = 18
+RF_TEXT_COMMAND_ALIGN_START = 19
+RF_TEXT_COMMAND_ALIGN_CENTER = 20
+RF_TEXT_COMMAND_ALIGN_END = 21
+RF_TEXT_COMMAND_ALIGN_JUSTIFY = 22
+RF_TEXT_COMMAND_UNDO = 23
+RF_TEXT_COMMAND_REDO = 24
+RF_TEXT_COMMAND_SELECT_ALL = 25
+RF_TEXT_COMMAND_COPY = 26
+RF_TEXT_COMMAND_CUT = 27
+RF_TEXT_COMMAND_PASTE = 28
+RF_TEXT_COMMAND_PASTE_PLAIN = 29
+RF_TEXT_COMMAND_SET_MARKUP = 30
+
+RfTextMarkFlags = ctypes.c_uint32
+RF_TEXT_MARK_BOLD_BIT = 1
+RF_TEXT_MARK_ITALIC_BIT = 2
+RF_TEXT_MARK_UNDERLINE_BIT = 4
+RF_TEXT_MARK_STRIKETHROUGH_BIT = 8
+RF_TEXT_MARK_CODE_BIT = 16
+RF_TEXT_MARK_LINK_BIT = 32
+
+RfTextBlockKind = ctypes.c_int32
+RF_TEXT_BLOCK_PARAGRAPH = 0
+RF_TEXT_BLOCK_HEADING = 1
+RF_TEXT_BLOCK_QUOTE = 2
+RF_TEXT_BLOCK_BULLET_ITEM = 3
+RF_TEXT_BLOCK_NUMBERED_ITEM = 4
+
+RfTextAlign = ctypes.c_int32
+RF_TEXT_ALIGN_START = 0
+RF_TEXT_ALIGN_CENTER = 1
+RF_TEXT_ALIGN_END = 2
+RF_TEXT_ALIGN_JUSTIFY = 3
+
+RfEditInputType = ctypes.c_int32
+RF_EDIT_INPUT_INSERT_TEXT = 0
+RF_EDIT_INPUT_INSERT_REPLACEMENT_TEXT = 1
+RF_EDIT_INPUT_INSERT_LINE_BREAK = 2
+RF_EDIT_INPUT_INSERT_PARAGRAPH = 3
+RF_EDIT_INPUT_INSERT_ORDERED_LIST = 4
+RF_EDIT_INPUT_INSERT_UNORDERED_LIST = 5
+RF_EDIT_INPUT_INSERT_FROM_PASTE = 6
+RF_EDIT_INPUT_INSERT_FROM_DROP = 7
+RF_EDIT_INPUT_INSERT_COMPOSITION_TEXT = 8
+RF_EDIT_INPUT_INSERT_LINK = 9
+RF_EDIT_INPUT_DELETE_CONTENT_BACKWARD = 10
+RF_EDIT_INPUT_DELETE_CONTENT_FORWARD = 11
+RF_EDIT_INPUT_DELETE_WORD_BACKWARD = 12
+RF_EDIT_INPUT_DELETE_WORD_FORWARD = 13
+RF_EDIT_INPUT_DELETE_BY_CUT = 14
+RF_EDIT_INPUT_DELETE_BY_DRAG = 15
+RF_EDIT_INPUT_HISTORY_UNDO = 16
+RF_EDIT_INPUT_HISTORY_REDO = 17
+RF_EDIT_INPUT_FORMAT_BOLD = 18
+RF_EDIT_INPUT_FORMAT_ITALIC = 19
+RF_EDIT_INPUT_FORMAT_UNDERLINE = 20
+RF_EDIT_INPUT_FORMAT_STRIKE_THROUGH = 21
+RF_EDIT_INPUT_FORMAT_CODE = 22
+RF_EDIT_INPUT_FORMAT_REMOVE = 23
+RF_EDIT_INPUT_FORMAT_BLOCK = 24
+RF_EDIT_INPUT_FORMAT_INDENT = 25
+RF_EDIT_INPUT_FORMAT_OUTDENT = 26
+RF_EDIT_INPUT_FORMAT_JUSTIFY_LEFT = 27
+RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER = 28
+RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT = 29
+RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL = 30
+
+
+class RfTextEditInfo(_Struct):
+    """What rfTextEdit does, and where."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("node", RfNode),
+        ("command", RfTextCommand),
+        ("pText", ctypes.POINTER(ctypes.c_char)),
+        ("pTextLength", ctypes.c_size_t),
+        ("level", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_TEXT_EDIT_INFO
+    _strings_ = ("pText",)
+    __setattr__ = _Struct._set_field
+
+
+class RfTextFormat(_Struct):
+    """The styles at the selection of editable content, for the state of a toolbar (is the selection bold?)."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("marks", RfTextMarkFlags),
+        ("block", RfTextBlockKind),
+        ("level", ctypes.c_uint32),
+        ("indent", ctypes.c_uint32),
+        ("align", RfTextAlign),
+        ("canUndo", RfBool32),
+        ("canRedo", RfBool32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_TEXT_FORMAT
+
+
+class RfTextSelection(_Struct):
+    """A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("editable", RfNode),
+        ("anchorNode", RfNode),
+        ("anchorOffset", ctypes.c_uint32),
+        ("focusNode", RfNode),
+        ("focusOffset", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_TEXT_SELECTION
+
+
+class RfBeforeInput(_Struct):
+    """An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("editable", RfNode),
+        ("inputType", RfEditInputType),
+        ("pData", ctypes.POINTER(ctypes.c_char)),
+        ("pDataLength", ctypes.c_size_t),
+        ("target", RfTextSelection),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_BEFORE_INPUT
+    _strings_ = ("pData",)
+    __setattr__ = _Struct._set_field
+
+RfBeforeInputFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, ctypes.POINTER(RfBeforeInput))
 
 _SIGNATURES = {
     "rfGetApiVersion": (ctypes.c_uint32, []),
@@ -3195,6 +3353,11 @@ _SIGNATURES = {
     "rfGetStoreValue": (RfResult, [RfStoreQuery, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfEnumerateStoreChanges": (RfResult, [RfStoreQuery, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfStoreChange)]),
     "rfBindStoreQuery": (RfResult, [RfContext, RfStoreQuery, ctypes.POINTER(RfStoreViewInfo)]),
+    "rfTextEdit": (RfResult, [RfContext, ctypes.POINTER(RfTextEditInfo)]),
+    "rfGetTextFormat": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfTextFormat)]),
+    "rfGetTextSelection": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfTextSelection)]),
+    "rfSetTextSelection": (RfResult, [RfContext, ctypes.POINTER(RfTextSelection)]),
+    "rfSetBeforeInputCallback": (RfResult, [RfContext, RfNode, RfBeforeInputFn, ctypes.c_void_p]),
 }
 
 def load(path):
@@ -3452,6 +3615,13 @@ def get_route(lib, context):
     if _ok(lib, context, lib.rfGetRoute(context, ctypes.byref(pInfo)), "rfGetRoute") == RF_EMPTY:
         return None
     return pInfo
+
+def get_text_selection(lib, context, node):
+    """The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection. Returns None for RF_EMPTY."""
+    pSelection = RfTextSelection()
+    if _ok(lib, context, lib.rfGetTextSelection(context, node, ctypes.byref(pSelection)), "rfGetTextSelection") == RF_EMPTY:
+        return None
+    return pSelection
 
 def create_context(lib, pCreateInfo):
     """Create a context. The calling thread becomes its owner. Returns an Owned: `with` (or close()) frees it with rfDestroyContext."""

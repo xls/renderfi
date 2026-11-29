@@ -187,6 +187,10 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_ROUTE_INFO = 82,
     RF_STRUCTURE_TYPE_OBSERVER_INFO = 83,
     RF_STRUCTURE_TYPE_OBSERVER_ENTRY = 84,
+    RF_STRUCTURE_TYPE_TEXT_EDIT_INFO = 85,
+    RF_STRUCTURE_TYPE_TEXT_FORMAT = 86,
+    RF_STRUCTURE_TYPE_TEXT_SELECTION = 87,
+    RF_STRUCTURE_TYPE_BEFORE_INPUT = 88,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -309,6 +313,9 @@ typedef enum RfActionEvent {
     RF_ACTION_NAVIGATE = 37, /* The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it) */
     RF_ACTION_RESIZE = 38, /* on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it) */
     RF_ACTION_INTERSECT = 39, /* on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it) */
+    RF_ACTION_BEFORE_INPUT = 40, /* on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can */
+    RF_ACTION_INPUT = 41, /* on-input: editable content changed; payload is the inputType */
+    RF_ACTION_SELECTION_CHANGE = 42, /* on-selectionchange: the selection or the caret of editable content moved */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -1224,6 +1231,7 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_NET_BIT = 0x04000000, /* The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions. */
     RF_FEATURE_NODE_GRAPH_BIT = 0x10000000, /* The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions. */
     RF_FEATURE_ROUTER_BIT = 0x20000000, /* The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types. */
+    RF_FEATURE_CONTENTEDITABLE_BIT = 0x40000000, /* Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions. */
     RF_FEATURE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
 } RfFeatureFlagBits;
 typedef uint32_t RfFeatureFlags;
@@ -2800,6 +2808,158 @@ typedef struct RfStoreViewInfo {
     size_t fieldsLength;
 } RfStoreViewInfo;
 
+/* What rfTextEdit does to editable content (a node with contenteditable): the commands of a toolbar, of the keys and of scripts. Each one is one undo step and sends beforeinput and input like the user's own edits. */
+typedef enum RfTextCommand {
+    RF_TEXT_COMMAND_INSERT_TEXT = 0, /* Put pText in place of the selection, in the style typing gives. */
+    RF_TEXT_COMMAND_INSERT_PARAGRAPH = 1, /* Split the block at the caret (Enter). */
+    RF_TEXT_COMMAND_INSERT_LINE_BREAK = 2, /* A line break inside the block (Shift+Enter, a br). */
+    RF_TEXT_COMMAND_DELETE_BACKWARD = 3, /* Backspace. */
+    RF_TEXT_COMMAND_DELETE_FORWARD = 4, /* Delete. */
+    RF_TEXT_COMMAND_BOLD = 5, /* Bold on for the selection, or off when all of it is bold. With only a caret: for the next typed text. */
+    RF_TEXT_COMMAND_ITALIC = 6, /* Italic on or off, as RF_TEXT_COMMAND_BOLD. */
+    RF_TEXT_COMMAND_UNDERLINE = 7, /* Underline on or off. */
+    RF_TEXT_COMMAND_STRIKETHROUGH = 8, /* A line through the text on or off. */
+    RF_TEXT_COMMAND_CODE = 9, /* Inline code on or off. */
+    RF_TEXT_COMMAND_LINK = 10, /* Make the selection a link to pText. An empty pText takes the links away. */
+    RF_TEXT_COMMAND_REMOVE_FORMAT = 11, /* Take every inline style (and link) off the selection. */
+    RF_TEXT_COMMAND_PARAGRAPH = 12, /* Make the selected blocks plain paragraphs. */
+    RF_TEXT_COMMAND_HEADING = 13, /* Make the selected blocks headings of level (1 to 6). */
+    RF_TEXT_COMMAND_BLOCKQUOTE = 14, /* Make the selected blocks quotes, or paragraphs again when all are quotes. */
+    RF_TEXT_COMMAND_BULLET_LIST = 15, /* Make the selected blocks items of a bullet list (ul), or paragraphs again when all are. */
+    RF_TEXT_COMMAND_NUMBERED_LIST = 16, /* Make the selected blocks items of a numbered list (ol), or paragraphs again when all are. */
+    RF_TEXT_COMMAND_INDENT = 17, /* One level in: a list item goes into a list inside the list, another block moves in by 40 px. */
+    RF_TEXT_COMMAND_OUTDENT = 18, /* One level out. A list item at the first level becomes a paragraph. */
+    RF_TEXT_COMMAND_ALIGN_START = 19, /* text-align: start for the selected blocks. */
+    RF_TEXT_COMMAND_ALIGN_CENTER = 20, /* text-align: center. */
+    RF_TEXT_COMMAND_ALIGN_END = 21, /* text-align: end. */
+    RF_TEXT_COMMAND_ALIGN_JUSTIFY = 22, /* text-align: justify. */
+    RF_TEXT_COMMAND_UNDO = 23, /* Take back the last edit. */
+    RF_TEXT_COMMAND_REDO = 24, /* Do the edit taken back last again. */
+    RF_TEXT_COMMAND_SELECT_ALL = 25, /* Select all the content. */
+    RF_TEXT_COMMAND_COPY = 26, /* Copy the selection (markup and plain text) to the clipboard. */
+    RF_TEXT_COMMAND_CUT = 27, /* Copy, then delete the selection. */
+    RF_TEXT_COMMAND_PASTE = 28, /* Ask the host for the clipboard, with its styles. */
+    RF_TEXT_COMMAND_PASTE_PLAIN = 29, /* Ask the host for the clipboard as plain text (Ctrl+Shift+V). */
+    RF_TEXT_COMMAND_SET_MARKUP = 30, /* Replace all the content with the markup in pText, as one undo step. */
+    RF_TEXT_COMMAND_MAX_ENUM = 0x7FFFFFFF
+} RfTextCommand;
+
+/* The inline styles of text in editable content. */
+typedef enum RfTextMarkFlagBits {
+    RF_TEXT_MARK_BOLD_BIT = 0x00000001, /* strong (b without the HTML preset). */
+    RF_TEXT_MARK_ITALIC_BIT = 0x00000002, /* em (i). */
+    RF_TEXT_MARK_UNDERLINE_BIT = 0x00000004, /* u. */
+    RF_TEXT_MARK_STRIKETHROUGH_BIT = 0x00000008, /* s. */
+    RF_TEXT_MARK_CODE_BIT = 0x00000010, /* code. */
+    RF_TEXT_MARK_LINK_BIT = 0x00000020, /* a with href. */
+    RF_TEXT_MARK_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfTextMarkFlagBits;
+typedef uint32_t RfTextMarkFlags;
+
+/* What a block of editable content is. */
+typedef enum RfTextBlockKind {
+    RF_TEXT_BLOCK_PARAGRAPH = 0, /* p. */
+    RF_TEXT_BLOCK_HEADING = 1, /* h1 to h6 (RfTextFormat.level). */
+    RF_TEXT_BLOCK_QUOTE = 2, /* blockquote. */
+    RF_TEXT_BLOCK_BULLET_ITEM = 3, /* li in a ul. */
+    RF_TEXT_BLOCK_NUMBERED_ITEM = 4, /* li in an ol. */
+    RF_TEXT_BLOCK_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfTextBlockKind;
+
+/* text-align of a block of editable content. */
+typedef enum RfTextAlign {
+    RF_TEXT_ALIGN_START = 0,
+    RF_TEXT_ALIGN_CENTER = 1,
+    RF_TEXT_ALIGN_END = 2,
+    RF_TEXT_ALIGN_JUSTIFY = 3,
+    RF_TEXT_ALIGN_MAX_ENUM = 0x7FFFFFFF
+} RfTextAlign;
+
+/* The inputType of a beforeinput or input event, as in the Input Events spec of the web (rfGetEditInputTypeName gives the web name, such as insertText). */
+typedef enum RfEditInputType {
+    RF_EDIT_INPUT_INSERT_TEXT = 0, /* insertText */
+    RF_EDIT_INPUT_INSERT_REPLACEMENT_TEXT = 1, /* insertReplacementText */
+    RF_EDIT_INPUT_INSERT_LINE_BREAK = 2, /* insertLineBreak */
+    RF_EDIT_INPUT_INSERT_PARAGRAPH = 3, /* insertParagraph */
+    RF_EDIT_INPUT_INSERT_ORDERED_LIST = 4, /* insertOrderedList */
+    RF_EDIT_INPUT_INSERT_UNORDERED_LIST = 5, /* insertUnorderedList */
+    RF_EDIT_INPUT_INSERT_FROM_PASTE = 6, /* insertFromPaste */
+    RF_EDIT_INPUT_INSERT_FROM_DROP = 7, /* insertFromDrop */
+    RF_EDIT_INPUT_INSERT_COMPOSITION_TEXT = 8, /* insertCompositionText: the input method committed its text. */
+    RF_EDIT_INPUT_INSERT_LINK = 9, /* insertLink */
+    RF_EDIT_INPUT_DELETE_CONTENT_BACKWARD = 10, /* deleteContentBackward */
+    RF_EDIT_INPUT_DELETE_CONTENT_FORWARD = 11, /* deleteContentForward */
+    RF_EDIT_INPUT_DELETE_WORD_BACKWARD = 12, /* deleteWordBackward */
+    RF_EDIT_INPUT_DELETE_WORD_FORWARD = 13, /* deleteWordForward */
+    RF_EDIT_INPUT_DELETE_BY_CUT = 14, /* deleteByCut */
+    RF_EDIT_INPUT_DELETE_BY_DRAG = 15, /* deleteByDrag */
+    RF_EDIT_INPUT_HISTORY_UNDO = 16, /* historyUndo */
+    RF_EDIT_INPUT_HISTORY_REDO = 17, /* historyRedo */
+    RF_EDIT_INPUT_FORMAT_BOLD = 18, /* formatBold */
+    RF_EDIT_INPUT_FORMAT_ITALIC = 19, /* formatItalic */
+    RF_EDIT_INPUT_FORMAT_UNDERLINE = 20, /* formatUnderline */
+    RF_EDIT_INPUT_FORMAT_STRIKE_THROUGH = 21, /* formatStrikeThrough */
+    RF_EDIT_INPUT_FORMAT_CODE = 22, /* formatCode (not in the web's list; editors use it for inline code) */
+    RF_EDIT_INPUT_FORMAT_REMOVE = 23, /* formatRemove */
+    RF_EDIT_INPUT_FORMAT_BLOCK = 24, /* formatBlock (not in the web's list; a heading, a quote or a paragraph) */
+    RF_EDIT_INPUT_FORMAT_INDENT = 25, /* formatIndent */
+    RF_EDIT_INPUT_FORMAT_OUTDENT = 26, /* formatOutdent */
+    RF_EDIT_INPUT_FORMAT_JUSTIFY_LEFT = 27, /* formatJustifyLeft */
+    RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER = 28, /* formatJustifyCenter */
+    RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT = 29, /* formatJustifyRight */
+    RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL = 30, /* formatJustifyFull */
+    RF_EDIT_INPUT_TYPE_MAX_ENUM = 0x7FFFFFFF
+} RfEditInputType;
+
+/* What rfTextEdit does, and where. */
+typedef struct RfTextEditInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfNode node; /* The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus. */
+    RfTextCommand command;
+    const char* pText; /* RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL. [nullable] */
+    size_t pTextLength;
+    uint32_t level; /* RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0. */
+} RfTextEditInfo;
+
+/* The styles at the selection of editable content, for the state of a toolbar (is the selection bold?). */
+typedef struct RfTextFormat {
+    RfStructureType sType;
+    const void* pNext;
+    RfTextMarkFlags marks; /* The styles all of the selected text has; with only a caret, what typing there gives. */
+    RfTextBlockKind block; /* The kind of the block of the selection's focus. */
+    uint32_t level; /* Its heading level (1 to 6), else 0. */
+    uint32_t indent; /* Its indent: the depth of a list item (0 at the first level), else the steps of 40 px. */
+    RfTextAlign align;
+    RfBool32 canUndo;
+    RfBool32 canRedo;
+} RfTextFormat;
+
+/* A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret. */
+typedef struct RfTextSelection {
+    RfStructureType sType;
+    const void* pNext;
+    RfNode editable; /* The editable node (contenteditable). */
+    RfNode anchorNode;
+    uint32_t anchorOffset; /* Bytes in the text of anchorNode. */
+    RfNode focusNode;
+    uint32_t focusOffset; /* Bytes in the text of focusNode. */
+} RfTextSelection;
+
+/* An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn. */
+typedef struct RfBeforeInput {
+    RfStructureType sType;
+    const void* pNext;
+    RfNode editable; /* The editable node. */
+    RfEditInputType inputType;
+    const char* pData; /* The text it inserts (insertText, insertFromPaste as plain text, insertLink: the target), else NULL. [nullable] */
+    size_t pDataLength;
+    RfTextSelection target; /* The range it changes (the web's getTargetRanges): from the anchor to the focus, in text order. */
+} RfBeforeInput;
+
+/* Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library. [thread: owner, reenter: none] */
+typedef RfBool32 (RF_CALL *RfBeforeInputFn)(void* userData, const RfBeforeInput* pInput);
+
 /* ---- functions ---------------------------------------------------------- */
 
 typedef uint32_t (RF_CALL *PFN_rfGetApiVersion)(void);
@@ -3150,6 +3310,11 @@ typedef RfResult (RF_CALL *PFN_rfGetStoreQueryState)(RfStoreQuery query, RfStore
 typedef RfResult (RF_CALL *PFN_rfGetStoreValue)(RfStoreQuery query, uint32_t row, const char* field, size_t fieldLength, RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfEnumerateStoreChanges)(RfStoreQuery query, uint32_t* pCount, RfStoreChange* pChanges);
 typedef RfResult (RF_CALL *PFN_rfBindStoreQuery)(RfContext context, RfStoreQuery query, const RfStoreViewInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfTextEdit)(RfContext context, const RfTextEditInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfGetTextFormat)(RfContext context, RfNode node, RfTextFormat* pFormat);
+typedef RfResult (RF_CALL *PFN_rfGetTextSelection)(RfContext context, RfNode node, RfTextSelection* pSelection);
+typedef RfResult (RF_CALL *PFN_rfSetTextSelection)(RfContext context, const RfTextSelection* pSelection);
+typedef RfResult (RF_CALL *PFN_rfSetBeforeInputCallback)(RfContext context, RfNode node, RfBeforeInputFn callback, void* userData);
 
 /* Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works. [thread: free, read] */
 RF_API uint32_t RF_CALL rfGetApiVersion(void);
@@ -4788,6 +4953,28 @@ RF_API RfResult RF_CALL rfEnumerateStoreChanges(RfStoreQuery query, uint32_t* pC
 
 /* Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed. [thread: owner] [feature: store] */
 RF_API RfResult RF_CALL rfBindStoreQuery(RfContext context, RfStoreQuery query, const RfStoreViewInfo* pInfo);
+
+/* Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus. [thread: owner] [feature: contenteditable] */
+RF_API RfResult RF_CALL rfTextEdit(RfContext context, const RfTextEditInfo* pInfo);
+
+/* The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable. [thread: owner, read] [feature: contenteditable]
+ * pFormat (out)
+ */
+RF_API RfResult RF_CALL rfGetTextFormat(RfContext context, RfNode node, RfTextFormat* pFormat);
+
+/* The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection. [thread: owner, read] [feature: contenteditable] [may return RF_EMPTY]
+ * pSelection (out)
+ */
+RF_API RfResult RF_CALL rfGetTextSelection(RfContext context, RfNode node, RfTextSelection* pSelection);
+
+/* Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus. [thread: owner] [feature: contenteditable] */
+RF_API RfResult RF_CALL rfSetTextSelection(RfContext context, const RfTextSelection* pSelection);
+
+/* Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it. [thread: owner] [feature: contenteditable]
+ * callback (in, optional)
+ * userData (in, optional): Given back to the callback.
+ */
+RF_API RfResult RF_CALL rfSetBeforeInputCallback(RfContext context, RfNode node, RfBeforeInputFn callback, void* userData);
 
 #ifdef __cplusplus
 }

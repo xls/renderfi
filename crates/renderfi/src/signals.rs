@@ -300,6 +300,11 @@ pub const ENV_SIGNALS: &[(&str, &str)] = &[
 ];
 
 impl Signals {
+    /// True when property `prop` of `node` has a two-way binding (`{bind path}`).
+    pub(crate) fn is_bound(&self, node: NodeId, prop: Atom) -> bool {
+        self.two_way > 0 && self.bound.get(&node).is_some_and(|b| b.props.iter().any(|&(p, _, two)| p == prop && two))
+    }
+
     /// Some of `props` of `node` are bound to a signal (`in-view={bind
     /// path}`): observers (observe.rs) look for nodes that want them.
     pub(crate) fn binds_any(&self, node: NodeId, props: &[Atom]) -> bool {

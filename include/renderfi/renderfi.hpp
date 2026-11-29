@@ -117,6 +117,10 @@ template <> inline RfStoreCollectionInfo init<RfStoreCollectionInfo>() { RfStore
 template <> inline RfStoreWriteInfo init<RfStoreWriteInfo>() { RfStoreWriteInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO; return v; }
 template <> inline RfStoreQueryInfo init<RfStoreQueryInfo>() { RfStoreQueryInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_QUERY_INFO; return v; }
 template <> inline RfStoreViewInfo init<RfStoreViewInfo>() { RfStoreViewInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO; return v; }
+template <> inline RfTextEditInfo init<RfTextEditInfo>() { RfTextEditInfo v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_EDIT_INFO; return v; }
+template <> inline RfTextFormat init<RfTextFormat>() { RfTextFormat v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT; return v; }
+template <> inline RfTextSelection init<RfTextSelection>() { RfTextSelection v{}; v.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION; return v; }
+template <> inline RfBeforeInput init<RfBeforeInput>() { RfBeforeInput v{}; v.sType = RF_STRUCTURE_TYPE_BEFORE_INPUT; return v; }
 
 /// Bytes the library owns (valid as long as its function says).
 struct Bytes {
@@ -3309,6 +3313,119 @@ struct StoreViewInfo {
     operator RfStoreViewInfo() const { return c(); }
 };
 
+/// What rfTextEdit does, and where.
+/// The C++ form of RfTextEditInfo: `c()` gives the C struct.
+struct TextEditInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TEXT_EDIT_INFO;
+    const void* pNext = nullptr;
+    /// The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus.
+    RfNode node{};
+    RfTextCommand command{};
+    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL.
+    std::string_view pText{};
+    /// RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0.
+    uint32_t level{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfTextEditInfo c() const {
+        RfTextEditInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.node = node;
+        v.command = command;
+        v.pText = pText.data(); v.pTextLength = pText.size();
+        v.level = level;
+        return v;
+    }
+    operator RfTextEditInfo() const { return c(); }
+};
+
+/// The styles at the selection of editable content, for the state of a toolbar (is the selection bold?).
+/// The C++ form of RfTextFormat: `c()` gives the C struct.
+struct TextFormat {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TEXT_FORMAT;
+    const void* pNext = nullptr;
+    /// The styles all of the selected text has; with only a caret, what typing there gives.
+    RfTextMarkFlags marks{};
+    /// The kind of the block of the selection's focus.
+    RfTextBlockKind block{};
+    /// Its heading level (1 to 6), else 0.
+    uint32_t level{};
+    /// Its indent: the depth of a list item (0 at the first level), else the steps of 40 px.
+    uint32_t indent{};
+    RfTextAlign align{};
+    RfBool32 canUndo{};
+    RfBool32 canRedo{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfTextFormat c() const {
+        RfTextFormat v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.marks = marks;
+        v.block = block;
+        v.level = level;
+        v.indent = indent;
+        v.align = align;
+        v.canUndo = canUndo;
+        v.canRedo = canRedo;
+        return v;
+    }
+    operator RfTextFormat() const { return c(); }
+};
+
+/// A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret.
+/// The C++ form of RfTextSelection: `c()` gives the C struct.
+struct TextSelection {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TEXT_SELECTION;
+    const void* pNext = nullptr;
+    /// The editable node (contenteditable).
+    RfNode editable{};
+    RfNode anchorNode{};
+    /// Bytes in the text of anchorNode.
+    uint32_t anchorOffset{};
+    RfNode focusNode{};
+    /// Bytes in the text of focusNode.
+    uint32_t focusOffset{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfTextSelection c() const {
+        RfTextSelection v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.editable = editable;
+        v.anchorNode = anchorNode;
+        v.anchorOffset = anchorOffset;
+        v.focusNode = focusNode;
+        v.focusOffset = focusOffset;
+        return v;
+    }
+    operator RfTextSelection() const { return c(); }
+};
+
+/// An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn.
+/// The C++ form of RfBeforeInput: `c()` gives the C struct.
+struct BeforeInput {
+    RfStructureType sType = RF_STRUCTURE_TYPE_BEFORE_INPUT;
+    const void* pNext = nullptr;
+    /// The editable node.
+    RfNode editable{};
+    RfEditInputType inputType{};
+    /// The text it inserts (insertText, insertFromPaste as plain text, insertLink: the target), else NULL.
+    std::string_view pData{};
+    /// The range it changes (the web's getTargetRanges): from the anchor to the focus, in text order.
+    RfTextSelection target{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfBeforeInput c() const {
+        RfBeforeInput v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.editable = editable;
+        v.inputType = inputType;
+        v.pData = pData.data(); v.pDataLength = pData.size();
+        v.target = target;
+        return v;
+    }
+    operator RfBeforeInput() const { return c(); }
+};
+
 /// A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch.
 /// Owns the handle: rfDestroyWatch frees it when this goes (`release()` keeps it).
 class Watch {
@@ -3966,6 +4083,18 @@ public:
     /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     RfResult bindStoreQuery(RfStoreQuery query, const RfStoreViewInfo* pInfo) { return check(ctx_, rfBindStoreQuery(ctx_, query, pInfo), "rfBindStoreQuery"); }
     RfResult bindStoreQuery(RfStoreQuery query, const rf::StoreViewInfo& pInfo) { RfStoreViewInfo pInfo_ = pInfo.c(); return bindStoreQuery(query, &pInfo_); }
+    /// Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus.
+    RfResult textEdit(const RfTextEditInfo* pInfo) { return check(ctx_, rfTextEdit(ctx_, pInfo), "rfTextEdit"); }
+    RfResult textEdit(const rf::TextEditInfo& pInfo) { RfTextEditInfo pInfo_ = pInfo.c(); return textEdit(&pInfo_); }
+    /// The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable.
+    RfTextFormat getTextFormat(RfNode node) { RfTextFormat pFormat{}; pFormat.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT; check(ctx_, rfGetTextFormat(ctx_, node, &pFormat), "rfGetTextFormat"); return pFormat; }
+    /// The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection.
+    std::optional<RfTextSelection> getTextSelection(RfNode node) { RfTextSelection pSelection{}; pSelection.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION; if (check(ctx_, rfGetTextSelection(ctx_, node, &pSelection), "rfGetTextSelection") == RF_EMPTY) return std::nullopt; return pSelection; }
+    /// Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus.
+    RfResult setTextSelection(const RfTextSelection* pSelection) { return check(ctx_, rfSetTextSelection(ctx_, pSelection), "rfSetTextSelection"); }
+    RfResult setTextSelection(const rf::TextSelection& pSelection) { RfTextSelection pSelection_ = pSelection.c(); return setTextSelection(&pSelection_); }
+    /// Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it.
+    RfResult setBeforeInputCallback(RfNode node, RfBeforeInputFn callback, void* userData = nullptr) { return check(ctx_, rfSetBeforeInputCallback(ctx_, node, callback, userData), "rfSetBeforeInputCallback"); }
 
 private:
     RfContext ctx_ = nullptr;

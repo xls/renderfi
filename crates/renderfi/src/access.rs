@@ -320,7 +320,7 @@ impl Ui {
         match explicit {
             Some(r) if r == "none" => None,
             Some(r) => Some(r),
-            None if self.is_type(node, atoms::INPUT) => Some("textbox".into()),
+            None if self.is_type(node, atoms::INPUT) || self.is_contenteditable(node) => Some("textbox".into()),
             None if self.is_type(node, atoms::SPLITTER) => Some("splitter".into()),
             None if self.is_type(node, atoms::REPEAT) => Some("list".into()),
             None if self.is_type(node, atoms::SVG) => None, // decorative unless labelled
@@ -361,7 +361,8 @@ impl Ui {
         if self.has_handler(node, atoms::ON_DISMISS) {
             actions.push("dismiss");
         }
-        let is_input = self.is_type(node, atoms::INPUT);
+        let editable = self.is_contenteditable(node);
+        let is_input = self.is_type(node, atoms::INPUT) || editable;
         if is_input {
             actions.push("edit");
         }
@@ -370,7 +371,13 @@ impl Ui {
             let t = self.get(node, atoms::TEXT).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
             if self.is_password(node) { crate::frame::mask_text(&t) } else { t }
         };
-        let value = if is_input { Some(field_text()) } else { self.own_string(node, atoms::VALUE_TEXT) };
+        let value = if editable {
+            self.rich_access_text(node)
+        } else if is_input {
+            Some(field_text())
+        } else {
+            self.own_string(node, atoms::VALUE_TEXT)
+        };
         // label-key (translated) or label first. A node with a value is not
         // named by the text inside (that is the value): a label next to it
         // names it, else an input's placeholder. Containers are not named
@@ -432,7 +439,7 @@ impl Ui {
         n.name = name;
         n.description = described.map(|d| self.text_content(d)).unwrap_or_default();
         n.value = value;
-        n.multiline = self.is_textarea(node);
+        n.multiline = self.is_textarea(node) || editable;
         n.focused = self.focused() == Some(node) || self.editing() == Some(node) || active == Some(node);
         n.disabled = self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true)) || self.html_aria(node, "aria-disabled");
         n.checked = checked;
@@ -441,7 +448,7 @@ impl Ui {
         n.selected = self.ctx.get_set(node, atoms::SELECTED) == Some(&Value::Bool(true));
         n.actions = actions;
         n.relations = relations;
-        n.caret = int(atoms::CARET_OFFSET).map(|c| c as usize);
+        n.caret = int(atoms::CARET_OFFSET).map(|c| c as usize).or_else(|| if editable { self.rich_access_caret(node) } else { None });
         n.table = TableInfo { rows: int(atoms::ROW_COUNT), cols: int(atoms::COL_COUNT), row: int(atoms::ROW_INDEX), col: int(atoms::COL_INDEX) };
         Some(n)
     }

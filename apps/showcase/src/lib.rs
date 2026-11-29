@@ -25,6 +25,7 @@ pub mod app;
 pub mod demos;
 mod feature_demo;
 mod gesture_demo;
+mod rich_demo;
 mod motion_demo;
 mod own_widget;
 mod tree_demo;
@@ -732,7 +733,7 @@ impl Showcase {
             }
             return true;
         }
-        if self.trees.handle(ui, &mut self.widgets, a) || self.extras.handle(ui, &mut self.widgets, a) || gesture_demo::handle(ui, a) || motion_demo::handle(ui, a) {
+        if self.trees.handle(ui, &mut self.widgets, a) || self.extras.handle(ui, &mut self.widgets, a) || gesture_demo::handle(ui, a) || rich_demo::handle(ui, a) || motion_demo::handle(ui, a) {
             return true;
         }
         if let Some(selector) = name.strip_prefix("scroll:") {

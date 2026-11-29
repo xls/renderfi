@@ -17,7 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 default = [
     "cpu-renderer", "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
-    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "net", "store", "node-graph", "router",
+    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "net", "store", "node-graph", "router", "contenteditable",
 ]
 # The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
@@ -51,6 +51,7 @@ bidi = ["renderfi/bidi"]
 color-emoji = ["renderfi/color-emoji"]
 system-fonts = ["renderfi/system-fonts"]
 html-preset = ["renderfi/html-preset"]
+contenteditable = ["renderfi/contenteditable"]
 inspect = ["renderfi/inspect"]
 animations = ["renderfi/animations"]
 images = ["renderfi/images"]
