@@ -3881,7 +3881,7 @@ public:
     RfMode getMode() { RfMode pMode{}; check(ctx_, rfGetMode(ctx_, &pMode), "rfGetMode"); return pMode; }
     /// Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once.
     RfResult setMode(RfMode mode) { return check(ctx_, rfSetMode(ctx_, mode), "rfSetMode"); }
-    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)
+    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)
     RfResult setPreferredColorScheme(RfPreferredColorScheme scheme) { return check(ctx_, rfSetPreferredColorScheme(ctx_, scheme), "rfSetPreferredColorScheme"); }
     /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
     RfResult setSubpixelOrder(RfSubpixelOrder order) { return check(ctx_, rfSetSubpixelOrder(ctx_, order), "rfSetSubpixelOrder"); }

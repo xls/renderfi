@@ -179,6 +179,8 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("sandbox", cfg!(feature = "sandbox")),
     ("html-preset", cfg!(feature = "html-preset")),
     ("contenteditable", cfg!(feature = "contenteditable")),
+    ("observers", cfg!(feature = "observers")),
+    ("virtual-lists", cfg!(feature = "virtual-lists")),
     ("inspect", cfg!(feature = "inspect")),
     ("accessibility", cfg!(feature = "accessibility")),
     ("animations", cfg!(feature = "animations")),
@@ -872,9 +874,18 @@ impl Ui {
     /// (prefers-color-scheme)`: `Some(Dark)` or `Some(Light)` whatever the
     /// system says, `None` to follow the system again. (The C API calls
     /// it `rfSetPreferredColorScheme`. The light or dark side of a widget
-    /// skin is another thing: `rf_widgets::skin::set_scheme`.)
+    /// skin is another thing: `rf_widgets::skin::set_scheme`.) In a window
+    /// of rf-app the system's dialogs and menus follow it too (Windows).
     pub fn set_preferred_color_scheme(&mut self, scheme: Option<ColorScheme>) {
         self.set_look(Look { forced_scheme: scheme, ..self.look });
+    }
+
+    /// The app's own choice of color scheme
+    /// ([`Ui::set_preferred_color_scheme`]): `None` follows the system.
+    /// rf-app's `AppWindow` gives it to the platform, so the system's
+    /// dialogs and menus (Windows) use the same scheme.
+    pub fn chosen_color_scheme(&self) -> Option<ColorScheme> {
+        self.look.forced_scheme
     }
 
     /// The color scheme `@media (prefers-color-scheme)` sees now.
