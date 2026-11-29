@@ -119,7 +119,8 @@ The expression language is a **strict subset of JavaScript**: an expression that
 | `min(a, b, ...)`, `max(a, b, ...)`, `abs(x)`, `round(x)`, `floor(x)`, `ceil(x)`, `clamp(x, low, high)` | numbers |
 | `fixed(x, digits)` | a number as text with that many decimals |
 | `upper(text)`, `lower(text)`, `trim(text)`, `contains(text, part)` | text |
-| `plural(n, "item", "items")` | the first text when n is 1 |
+| `plural(n)`, `plural(n, {one: "# item", other: "# items"})`, `plural(n, "item", "items")` | the plural form of n in the locale, the text of that form, or the first text when n is 1 |
+| `formatNumber(x, {...})`, `formatDate(d, {...})`, `formatDateRange(a, b, {...})`, `relativeTime(v, "day", {...})`, `formatList(list, "field", {...})` | Intl's formats in `env.locale`, with Intl's options: [Locale formatting](locale-formatting.md) |
 
 ```html
 <box style="flex-direction: column; gap: 4">
@@ -348,13 +349,14 @@ pub fn component_state() {
 
 ## The environment
 
-The core writes five read-only signals. Use them in expressions; CSS media queries stay the way for styles.
+The core writes six signals. Use them in expressions; CSS media queries stay the way for styles. Only `env.language` and `env.locale` can be written (a handler, `set_data`): that is the app's choice of [the locale](locale-formatting.md#the-locale-of-the-ui), and `"system"` goes back to the system's.
 
 | signal | value |
 |---|---|
 | `env.dark` | true when the color scheme is dark |
 | `env.reduced_motion` | true when the user asked for less motion |
-| `env.locale` | the code of the language of the UI, like `"de"` |
+| `env.locale` | the locale of numbers and dates, like `"de-AT"` (the system's regional format, or the app's choice) |
+| `env.language` | the code of the language table the UI shows, like `"de"`; `""` for none |
 | `env.width`, `env.height` | the size of the UI in pixels |
 
 ```html

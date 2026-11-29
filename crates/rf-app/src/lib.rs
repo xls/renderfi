@@ -288,6 +288,8 @@ pub struct AppWindow<U: WindowUi = Ui> {
     /// Copy and paste of the UI through the window's clipboard.
     pub clipboard: ClipboardHost,
     last_cursor: pf::CursorIcon,
+    /// The system's locales as last given to the UI (`pf::locales_serial`).
+    locales_serial: u64,
 }
 
 /// How a window draws. [`AppOptions::from_env`] reads the environment, so
@@ -369,8 +371,9 @@ impl<U: WindowUi> AppWindow<U> {
 
     fn assemble(platform: &pf::Platform, window: pf::Window, renderer: Renderer, desc: &pf::WindowDesc, mut ui: U) -> AppWindow<U> {
         apply_appearance(ui.ui_mut(), &platform.appearance());
+        let locales_serial = apply_locales(ui.ui_mut());
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
-        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default }
+        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial }
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -447,6 +450,11 @@ impl<U: WindowUi> AppWindow<U> {
         }
         // what the app, the tools or a timer asked of the clipboard
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
+        // the user changed the system's languages or regional format
+        // (the UI draws again when that changed what it shows)
+        if pf::locales_serial() != self.locales_serial {
+            self.locales_serial = apply_locales(self.ui.ui_mut());
+        }
         // the frame rate overlay says "idle" once frames stopped (one frame)
         self.force |= fps::idle_due(self.id());
         if !self.clock.begin(&mut self.window, &mut self.renderer, self.ui.ui_mut()) {
@@ -1650,6 +1658,18 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
     rf_access::Bridge::start(rf_access::Options::new(app_name), move || waker.wake())
 }
 
+/// Give the UI the system's languages and regional format
+/// ([`pf::system_locales`]): the UI shows the language table that matches
+/// best and formats numbers and dates in the regional format, unless the
+/// app chose ([`Ui::set_locale`]). `AppWindow` does it when it opens and
+/// when the user changes the setting. Gives the serial it read.
+pub fn apply_locales(ui: &mut Ui) -> u64 {
+    let serial = pf::locales_serial();
+    let l = pf::system_locales();
+    ui.set_system_locales(&l.languages, &l.format);
+    serial
+}
+
 /// `Bridge::update` for an app with one window, plus the window's place
 /// on the screen (X11), so screen readers get screen coordinates. Call it
 /// after each turn of the loop; it costs nothing while no screen reader
@@ -1797,6 +1817,33 @@ impl ProfilerFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pretend system changes its languages while the app runs: the UI
+    /// follows, until the app chooses; the headless system has none at first.
+    #[test]
+    fn the_ui_follows_the_system_locales() {
+        let mut p = pf::Platform::headless();
+        let mut ui = Ui::with_threads(1);
+        ui.set_language_text("en", "hi = Hello");
+        ui.set_language_text("de", "hi = Hallo");
+        ui.set_locale(&renderfi::LocaleInfo { language: renderfi::LocaleChoice::System, ..Default::default() }).unwrap();
+        let first = apply_locales(&mut ui);
+        assert_eq!(ui.system_locales(), Vec::<String>::new());
+        p.inject_locales(Some(pf::SystemLocales { languages: vec!["de-AT".into(), "en".into()], format: "de-AT".into() }));
+        assert_ne!(pf::locales_serial(), first, "a change counts the serial up");
+        apply_locales(&mut ui);
+        assert_eq!(ui.language(), Some("de"));
+        assert_eq!(ui.format_locale(), "de-AT");
+        p.inject_locales(Some(pf::SystemLocales { languages: vec!["en-GB".into()], format: "en-GB".into() }));
+        apply_locales(&mut ui);
+        assert_eq!(ui.language(), Some("en"));
+        ui.use_language("de").unwrap();
+        p.inject_locales(Some(pf::SystemLocales { languages: vec!["en-US".into()], format: "en-US".into() }));
+        apply_locales(&mut ui);
+        assert_eq!(ui.language(), Some("de"), "the app chose");
+        assert_eq!(ui.format_locale(), "en-US");
+        p.inject_locales(None);
+    }
 
     #[test]
     fn number_pad_keys_are_characters() {

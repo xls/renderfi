@@ -30,7 +30,7 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | a conditional (`cond && <X/>`) | `<show when={cond}>` | [state.md](../../../docs/guide/state.md#parts-that-are-there-or-not) |
 | a node that animates in when it mounts | `@starting-style` with a `transition` | [css.md](../../../docs/guide/css.md#starting-style) |
 | a node that animates out before it unmounts | `:exiting` rules; `<show>` and `<repeat>` remove their nodes this way, code uses `ui.remove(node)` | [css.md](../../../docs/guide/css.md#exit-motion-of-removed-nodes) |
-| a context | a shared signal path or a prop of kind `bind`; `env.dark`, `env.width`, `env.locale` for the system | [state.md](../../../docs/guide/state.md#the-environment) |
+| a context | a shared signal path or a prop of kind `bind`; `env.dark`, `env.width`, `env.locale`, `env.language` for the system | [state.md](../../../docs/guide/state.md#the-environment) |
 | a context for the theme | CSS variables on `:root`, one stylesheet per theme | [themes-and-languages.md](../../../docs/guide/themes-and-languages.md) |
 | a portal for a dialog or a menu | the `dialog`, menu and tooltip widgets | [widgets.md](../../../docs/guide/widgets.md#dialog) |
 | React Router: `<Routes>`, `<Route path element>`, nested routes, `<Outlet/>`, `index`, `path="*"` | rf-router: `<routes>`, `<route path>` with the page's markup inside (or `component=`, or `src=` for a lazy page), `<outlet/>`, `index`, `path="*"`, `redirect=` | [navigation.md](../../../docs/guide/navigation.md#porting-react-router) |
@@ -78,6 +78,11 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | `getBoundingClientRect` | `ui.layout(node)` | [scrolling.md](../../../docs/guide/scrolling.md#scrolling-from-code) |
 | `scrollIntoView`, `scrollTo` | `ui.scroll_into_view`, `ui.scroll_to` | [scrolling.md](../../../docs/guide/scrolling.md#scrolling-from-code) |
 | `matchMedia("(prefers-color-scheme: dark)")` | `@media` in CSS; `ui.set_preferred_color_scheme` to choose | [css.md](../../../docs/guide/css.md#media) |
+| `Intl.NumberFormat`, `toLocaleString()`, `toFixed` for money | `formatNumber(x, {style: "currency", currency: "EUR"})` in the markup, with the same options | [locale-formatting.md](../../../docs/guide/locale-formatting.md#in-markup) |
+| `Intl.DateTimeFormat`, `toLocaleDateString()`, `formatRange` | `formatDate(d, {dateStyle: "medium", timeZone: "..."})`, `formatDateRange(a, b, {...})`; `d` is ms since 1970 or ISO text | [locale-formatting.md](../../../docs/guide/locale-formatting.md#in-markup) |
+| `Intl.RelativeTimeFormat`, `Intl.PluralRules`, `Intl.ListFormat` | `relativeTime(-3, "day", {numeric: "auto"})`, `plural(n, {one: "# item", other: "# items"})`, `formatList(list, "field")` | [locale-formatting.md](../../../docs/guide/locale-formatting.md) |
+| date-fns, dayjs, moment (`format`, `fromNow`, time zones) | `formatDate` with a style or the parts; `relativeTime` with a difference computed in code; `{timeZone: ...}`. A fixed pattern string has no Intl form: pick the parts | [locale-formatting.md](../../../docs/guide/locale-formatting.md#from-date-fns-dayjs-and-moment) |
+| react-i18next, i18next (`t`, plurals with `count`), `navigator.language` | language files with `text-key`; plurals as `key.one`, `key.other` and `text-args="count=.."`; the UI picks the table that matches the system's languages; `env.locale`, `ui.set_locale` | [themes-and-languages.md](../../../docs/guide/themes-and-languages.md#languages), [locale-formatting.md](../../../docs/guide/locale-formatting.md#the-locale-of-the-ui) |
 | a Web Worker | a thread; it sends changes with `ui.data_sender()` or `ui.remote()` | [app-loop.md](../../../docs/guide/app-loop.md#threads) |
 | `<canvas>` drawing | the `canvas` node with a `Drawing`, or a native widget | [drawing.md](../../../docs/guide/drawing.md#canvas) |
 

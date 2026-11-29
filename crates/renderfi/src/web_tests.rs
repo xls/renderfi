@@ -1998,15 +1998,42 @@ fn standard_forms_of_renderfi_properties() {
 }
 
 /// A name that the engine knows for another reason (an event like
-/// `rotate`, a keyword like `all` or `fill`) is still an unknown property:
+/// `pinch`, a keyword like `all` or `fill`) is still an unknown property:
 /// it gives a warning, not silence.
 #[test]
 fn a_name_that_is_no_property_warns() {
-    let (mut ui, _, _) = page(".a { rotate: 10deg; all: unset; fill: red; width: 4px }", "", &[("box", "class: a")]);
+    let (mut ui, _, _) = page(".a { pinch: 10deg; all: unset; fill: red; width: 4px }", "", &[("box", "class: a")]);
     ui.update(100.0, 100.0);
     let w = ui.take_warnings();
-    for name in ["rotate", "all", "fill"] {
+    for name in ["pinch", "all", "fill"] {
         assert!(w.iter().any(|x| x.contains(&format!("unknown property '{name}'"))), "{name}: {w:?}");
     }
     assert_eq!(w.len(), 3, "{w:?}");
+}
+
+/// The `-webkit-` names that web CSS still writes give the same style as
+/// the standard properties.
+#[test]
+fn webkit_names_are_read_as_the_standard_properties() {
+    let text = "one two three four five six seven eight nine ten eleven twelve thirteen";
+    let style_of = |css: &str| {
+        let (mut ui, _, k) = page(css, "width: 60px", &[("text", "class: a")]);
+        ui.set(k[0], "text", text).unwrap();
+        ui.update(200.0, 200.0);
+        assert!(ui.take_warnings().is_empty(), "{css}");
+        let l = ui.layout(k[0]).unwrap();
+        (l.style.clone(), l.text.as_ref().map_or(0, |t| t.lines.len()))
+    };
+    let webkit = style_of(
+        ".a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; \
+         background-image: linear-gradient(red, blue); -webkit-background-clip: text; -webkit-text-fill-color: transparent; \
+         -webkit-backdrop-filter: blur(4px); -webkit-mask: linear-gradient(black, transparent); -webkit-user-select: none }",
+    );
+    let standard = style_of(
+        ".a { display: block; line-clamp: 2; overflow: hidden; \
+         background-image: linear-gradient(red, blue); background-clip: text; color: transparent; \
+         backdrop-filter: blur(4px); mask-image: linear-gradient(black, transparent); user-select: none }",
+    );
+    assert_eq!(webkit.1, 2, "two lines");
+    assert_eq!(webkit, standard);
 }

@@ -376,6 +376,8 @@ typedef struct RfPluginApi {
     PFN_rfStorageGetCount rfStorageGetCount;
     PFN_rfNavigate rfNavigate;
     PFN_rfGetRoute rfGetRoute;
+    PFN_rfSetLocale rfSetLocale;
+    PFN_rfFormat rfFormat;
     PFN_rfCreateStore rfCreateStore;
     PFN_rfDestroyStore rfDestroyStore;
     PFN_rfDefineStoreCollection rfDefineStoreCollection;
@@ -736,6 +738,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfStorageGetCount = (PFN_rfStorageGetCount)pContext->getProcAddress("rfStorageGetCount", 17);
     rf_plugin_api.rfNavigate = (PFN_rfNavigate)pContext->getProcAddress("rfNavigate", 10);
     rf_plugin_api.rfGetRoute = (PFN_rfGetRoute)pContext->getProcAddress("rfGetRoute", 10);
+    rf_plugin_api.rfSetLocale = (PFN_rfSetLocale)pContext->getProcAddress("rfSetLocale", 11);
+    rf_plugin_api.rfFormat = (PFN_rfFormat)pContext->getProcAddress("rfFormat", 8);
     rf_plugin_api.rfCreateStore = (PFN_rfCreateStore)pContext->getProcAddress("rfCreateStore", 13);
     rf_plugin_api.rfDestroyStore = (PFN_rfDestroyStore)pContext->getProcAddress("rfDestroyStore", 14);
     rf_plugin_api.rfDefineStoreCollection = (PFN_rfDefineStoreCollection)pContext->getProcAddress("rfDefineStoreCollection", 23);
@@ -1088,6 +1092,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfStorageGetCount rf_plugin_api.rfStorageGetCount
 #define rfNavigate rf_plugin_api.rfNavigate
 #define rfGetRoute rf_plugin_api.rfGetRoute
+#define rfSetLocale rf_plugin_api.rfSetLocale
+#define rfFormat rf_plugin_api.rfFormat
 #define rfCreateStore rf_plugin_api.rfCreateStore
 #define rfDestroyStore rf_plugin_api.rfDestroyStore
 #define rfDefineStoreCollection rf_plugin_api.rfDefineStoreCollection

@@ -1,9 +1,16 @@
 <box class="demo p-fit">
-  <text class="hint">The fit attribute of image does the job of CSS object-fit: contain, cover, fill or none. The boxes grow and shrink, so you see what each one does. object-fit and object-position are not CSS properties here: contain and none center the picture.</text>
+  <text class="hint">CSS object-fit says how a picture fills its box: fill, contain, cover, none or scale-down. object-position says where it sits. The boxes grow and shrink, so you see what each one does. The fit attribute of image is the markup spelling of object-fit.</text>
   <box class="row">
-    <box class="frame"><image src="showcase-photo" fit="contain"/><text class="label">fit="contain" (the default)</text></box>
-    <box class="frame"><image src="showcase-photo" fit="cover"/><text class="label">fit="cover"</text></box>
-    <box class="frame"><image src="showcase-photo" fit="fill"/><text class="label">fit="fill"</text></box>
-    <box class="frame"><image src="showcase-photo" fit="none"/><text class="label">fit="none"</text></box>
+    <box class="frame"><image class="fill" src="showcase-photo"/><text class="label">object-fit: fill</text></box>
+    <box class="frame"><image class="contain" src="showcase-photo"/><text class="label">contain</text></box>
+    <box class="frame"><image class="cover" src="showcase-photo"/><text class="label">cover</text></box>
+    <box class="frame"><image class="none" src="showcase-photo"/><text class="label">none</text></box>
+    <box class="frame"><image class="down" src="showcase-photo"/><text class="label">scale-down</text></box>
+    <box class="frame"><image class="corner" src="showcase-photo"/><text class="label">cover, object-position: right top</text></box>
+  </box>
+  <text class="hint">image-rendering: pixelated takes the nearest pixel, so pixel art stays sharp. auto filters it.</text>
+  <box class="row">
+    <box class="frame still"><image class="sprite" src="showcase-pixels"/><text class="label">image-rendering: auto</text></box>
+    <box class="frame still"><image class="sprite pixelated" src="showcase-pixels"/><text class="label">pixelated</text></box>
   </box>
 </box>

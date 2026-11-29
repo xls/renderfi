@@ -342,7 +342,7 @@ impl Ui {
     /// The translation of the `key` property in the active language, else the `plain` property.
     fn translated(&self, node: NodeId, key: Atom, plain: Atom) -> Option<String> {
         self.own_string(node, key)
-            .and_then(|k| self.languages.active_table().and_then(|t| t.get(&k).cloned()))
+            .and_then(|k| self.languages.active_table().and_then(|t| t.table.get(&k).cloned()))
             .or_else(|| self.own_string(node, plain))
     }
 

@@ -1,0 +1,302 @@
+
+
+,| |%|+|-|E|∞|NaN|‰|||≈
+
+
+
+
+
+
+
+
+
+
+
+3:other=0 k|4:other=00 k|5:other=000 k|6:other=0 M|7:other=00 M|8:other=000 M|9:other=0 G|10:other=00 G|11:other=000 G|12:other=0 T|13:other=00 T|14:other=000 T
+3:1=0 mille|3:other=0 mille|4:other=00 mille|5:other=000 mille|6:one=0 million|6:other=0 millions|7:one=00 million|7:other=00 millions|8:one=000 million|8:other=000 millions|9:one=0 milliard|9:other=0 milliards|10:one=00 milliard|10:other=00 milliards|11:one=000 milliard|11:other=000 milliards|12:one=0 billion|12:other=0 billions|13:one=00 billion|13:other=00 billions|14:one=000 billion|14:other=000 billions
+3:other=0 k ¤|4:other=00 k ¤|5:other=000 k ¤|6:other=0 M ¤|7:other=00 M ¤|8:other=000 M ¤|9:other=0 G ¤|10:other=00 G ¤|11:other=000 G ¤|12:other=0 T ¤|13:other=00 T ¤|14:other=000 T ¤
+
+other={0} {1}
+janv.|févr.|mars|avr.|mai|juin|juill.|août|sept.|oct.|nov.|déc.
+
+
+
+
+
+
+janv.|févr.|mars|avr.|mai|juin|juill.|août|sept.|oct.|nov.|déc.
+
+
+
+
+
+
+a.m.|p.m.
+^
+a|p
+
+
+
+
+
+
+y-MM-dd
+HH 'h' mm 'min' ss 's' zzzz
+HH 'h' mm 'min' ss 's' z
+HH 'h' mm 'min' ss 's'
+HH 'h' mm
+
+
+
+
+
+
+
+
+d=d|E=E|Ed=E d|Eh=E h 'h' a|Ehm=E h 'h' mm a|EHm=E HH 'h' mm|Ehms=E h 'h' mm 'min' ss 's' a|EHms=E HH 'h' mm 'min' ss 's'|Gy=y G|GyM=y-MM G|GyMd=y-MM-dd GGGGG|GyMEd=E y-MM-dd G|GyMMM=MMM y G|GyMMMd=d MMM y G|GyMMMEd=E d MMM y G|h=h 'h' a|H=HH 'h'|hm=h 'h' mm a|Hm=HH 'h' mm|hms=h 'h' mm 'min' ss 's' a|Hms=HH 'h' mm 'min' ss 's'|hmsv=h 'h' mm 'min' ss 's' a v|Hmsv=HH 'h' mm 'min' ss 's' v|hmv=h 'h' mm a v|Hmv=HH 'h' mm v|hv=h 'h' a v|Hv=H 'h' v|M=L|Md=MM-dd|MEd=E MM-dd|MMd=MM-dd|MMdd=MM-dd|MMM=LLL|MMMd=d MMM|MMMEd=E d MMM|MMMMd=d MMMM|ms=mm 'min' ss 's'|y=y|yM=y-MM|yMd=y-MM-dd|yMEd=E y-MM-dd|yMM=y-MM|yMMM=MMM y|yMMMd=d MMM y|yMMMEd=E d MMM y|yMMMM=MMMM y|yQQQ=QQQ y|yQQQQ=QQQQ y
+d:d=d – d|h:a=h 'h' a – h 'h' a|h:h=h 'h' – h 'h' a|H:H=H 'h' – H 'h'|hm:a=h 'h' mm a – h 'h' mm a|hm:h=h 'h' mm – h 'h' mm a|hm:m=h 'h' mm – h 'h' mm a|Hm:H=H 'h' mm – H 'h' mm|Hm:m=H 'h' mm – H 'h' mm|hmv:a=h 'h' mm a – h 'h' mm a v|hmv:h=h 'h' mm – h 'h' mm a v|hmv:m=h 'h' mm – h 'h' mm a v|Hmv:H=H 'h' mm – H 'h' mm v|Hmv:m=H 'h' mm – H 'h' mm v|M:M=MM – MM|Md:d=MM-dd – MM-dd|Md:M=MM-dd – MM-dd|MEd:d=E MM-dd – E MM-dd|MEd:M=E MM-dd – E MM-dd|MMM:M=MMM – MMM|MMMd:d=d – d MMM|MMMd:M=d MMM – d MMM|MMMEd:d=E d MMM – E d MMM|MMMEd:M=E d MMM – E d MMM|y:y=y – y|yM:M=y-MM – y-MM|yM:y=y-MM – y-MM|yMd:d=y-MM-dd – y-MM-dd|yMd:M=y-MM-dd – y-MM-dd|yMd:y=y-MM-dd – y-MM-dd|yMEd:d=E y-MM-dd – E y-MM-dd|yMEd:M=E y-MM-dd – E y-MM-dd|yMEd:y=E y-MM-dd – E y-MM-dd|yMMM:M=MMM – MMM y|yMMM:y=MMM y – MMM y|yMMMd:d=d–d MMM y|yMMMd:M=d MMM – d MMM y|yMMMd:y=d MMM y – d MMM y|yMMMEd:d=E d MMM – E d MMM y|yMMMEd:M=E d MMM – E d MMM y|yMMMEd:y=E d MMM y – E d MMM y|yMMMM:M=MMMM – MMMM y|yMMMM:y=MMMM y – MMMM y
+
+
+
+
+
+|heure avancée britannique||||
+|heure avancée irlandaise||||
+
+
+
+
+
+
+
+
+
+
+symbol=$ US|narrow=$|name=dollar des États-Unis|one=dollar des États-Unis|other=dollars des États-Unis
+
+symbol=£|name=livre sterling|one=livre sterling|other=livres sterling
+symbol=¥|name=yen japonais|one=yen japonais|other=yens japonais
+symbol=CN¥|narrow=¥|name=yuan renminbi chinois|one=yuan renminbi chinois|other=yuans renminbi chinois
+
+symbol=$|name=dollar canadien|one=dollar canadien|other=dollars canadiens
+symbol=$ AU|narrow=$|name=dollar australien|one=dollar australien|other=dollars australiens
+symbol=$ NZ|narrow=$|name=dollar néo-zélandais|one=dollar néo-zélandais|other=dollars néo-zélandais
+
+
+
+
+
+
+
+
+
+narrow=₹|name=roupie indienne|one=roupie indienne|other=roupies indiennes
+narrow=₪|name=nouveau shekel israélien|one=nouveau shekel israélien|other=nouveaux shekels israéliens
+name=rial iranien|one=rial iranien|other=rials iraniens
+name=rial saoudien|one=rial saoudien|other=rials saoudiens
+
+
+narrow=₩|name=won sud-coréen|one=won sud-coréen|other=wons sud-coréens
+
+narrow=$|name=peso mexicain|one=peso mexicain|other=pesos mexicains
+symbol=$ HK|narrow=$|name=dollar de Hong Kong|one=dollar de Hong Kong|other=dollars de Hong Kong
+
+symbol=$ SG|narrow=$|name=dollar de Singapour|one=dollar de Singapour|other=dollars de Singapour
+
+
+one={0} acre|other={0} acres
+other={0} ac
+
+
+other={0} bit
+
+
+other={0} o
+
+
+other={0} °C
+
+
+other={0} cm|per={0}/cm
+
+
+other={0} j|per={0}/j
+
+
+
+
+
+other={0} °F
+
+one={0} once liquide|other={0} onces liquides
+other={0} oz liq.
+other={0}oz liq.
+one={0} pied|other={0} pieds|per={0} par pied
+other={0} pi|per={0}/pi
+other={0}pi|per={0}/pi
+one={0} gallon|other={0} gallons|per={0} par gallon
+other={0} gal|per={0}/gal
+
+
+other={0} Gb
+other={0}Gb
+
+other={0} Go
+
+one={0} gramme|other={0} grammes|per={0} par gramme
+other={0} g|per={0}/g
+
+
+other={0} ha
+
+
+other={0} h|per={0}/h
+
+
+other={0} po|per={0}/po
+other={0}po|per={0}/po
+
+other={0} kb
+other={0}kb
+
+other={0} ko
+
+
+other={0} kg|per={0}/kg
+
+
+other={0} km|per={0}/km
+
+
+other={0} l|per={0}/l
+
+
+other={0} Mb
+other={0}Mb
+
+other={0} Mo
+
+
+other={0} m|per={0}/m
+
+
+other={0} μs
+
+one={0} mille|other={0} milles
+other={0} mi
+
+
+other={0} smi
+other={0}smi
+one={0} millilitre|other={0} millilitres
+other={0} ml
+
+
+other={0} mm
+
+
+other={0} ms
+
+one={0} minute|other={0} minutes|per={0} par minute
+
+other={0}m|per={0}/m
+
+other={0} m.|per={0}/m.
+other={0}m|per={0}/m.
+
+other={0} ns
+
+one={0} once|other={0} onces|per={0} par once
+other={0} oz|per={0}/oz
+
+
+other={0} %
+other={0}%
+
+other={0} Po
+
+
+other={0} lb|per={0}/lb
+
+one={0} seconde|other={0} secondes|per={0} à la seconde
+other={0} s|per={0}/s
+
+other={0} stone
+
+other={0}st
+
+other={0} Tb
+other={0}Tb
+
+other={0} To
+
+
+other={0} sem.|per={0}/sem.
+other={0}sem|per={0}/sem
+one={0} verge|other={0} verges
+other={0} vg
+other={0}vg
+one={0} an|other={0} ans|per={0} par an
+
+
+one={0} kilomètre par heure|other={0} kilomètres par heure
+other={0} km/h
+
+one={0} mille à l’heure|other={0} milles à l’heure
+other={0} mi/h
+^
+one={0} mètre par seconde|other={0} mètres par seconde
+other={0} m/s
+
+
+
+
+-1=le trimestre dernier|0=ce trimestre-ci|1=le trimestre prochain|f.one=dans {0} trimestre|f.other=dans {0} trimestres|p.one=il y a {0} trimestre|p.other=il y a {0} trimestres
+-1=trim. dernier|0=ce trim.|1=trim. prochain|f.other=dans {0} trim.|p.other=il y a {0} trim.
+-1=trim. dernier|0=ce trim.|1=trim.prochain|f.other=+{0} trim.|p.other=-{0} trim.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+0=maintenant|f.one=+ {0} s|f.other=+{0} s|p.other=-{0} s
+
+heure normale de l’Europe centrale|heure avancée de l’Europe centrale|heure de l’Europe centrale|||
+heure normale de l’Europe de l’Est|heure avancée de l’Europe de l’Est|heure de l’Europe de l’Est|||
+heure normale de l’Europe de l’Ouest|heure avancée de l’Europe de l’Ouest|heure de l’Europe de l’Ouest|||
+heure normale de l’Est|heure avancée de l’Est|heure de l’Est|HNE|HAE|HE
+heure normale du Centre|heure avancée du Centre|heure du Centre|HNC|HAC|HC
+heure normale des Rocheuses|heure avancée des Rocheuses|heure des Rocheuses|HNR|HAR|HR
+heure normale du Pacifique|heure avancée du Pacifique|heure du Pacifique|HNP|HAP|HP
+heure normale de l’Alaska|heure avancée de l’Alaska|heure de l’Alaska|||
+heure normale d’Hawaï-Aléoutiennes|heure avancée d’Hawaï-Aléoutiennes|heure d’Hawaï-Aléoutiennes|||
+heure normale de l’Atlantique|heure avancée de l’Atlantique|heure de l’Atlantique|HNA|HAA|HA
+heure normale de Brasilia|heure avancée de Brasilia|heure de Brasilia|||
+heure normale du Japon|heure avancée du Japon|heure du Japon|||
+heure normale de Chine|heure avancée de Chine|heure de Chine|||
+heure normale de la Corée|heure avancée de Corée|heure de la Corée|||
+
+heure normale de l’Est de l’Australie|heure avancée de l’Est de l’Australie|heure de l’Est de l’Australie|||
+heure normale du centre de l’Australie|heure avancée du centre de l’Australie|heure du centre de l’Australie|||
+heure normale de l’Ouest de l’Australie|heure avancée de l’Ouest de l’Australie|heure de l’Ouest de l’Australie|||
+heure normale de la Nouvelle-Zélande|heure avancée de la Nouvelle-Zélande|heure de la Nouvelle-Zélande|||
+heure normale de Moscou|heure avancée de Moscou|heure de Moscou|||
+heure normale d’Israël|heure avancée d’Israël|heure d’Israël|||
+heure normale d’Iran|heure avancée d’Iran|heure de l’Iran|||
+heure normale de l’Arabie|heure avancée de l’Arabie|heure de l’Arabie|||
+
+heure d’Afrique centrale|||||
+heure d’Afrique orientale|||||
+heure normale d’Afrique du Sud|||||
