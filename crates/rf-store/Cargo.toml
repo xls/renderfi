@@ -1,0 +1,44 @@
+[package]
+name = "rf-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A local database for renderfi apps: typed collections, indexes, live queries that update by what changed, transactions from any thread, views for lists, data grids, tree views and charts, and persistence (append log, SQLite, IndexedDB)"
+
+# The store itself needs only rf-core (for Value). The views are features,
+# so an app that does not show a store in a widget does not build them.
+[features]
+# Everything: an app shows its store in widgets anyway. A program that
+# wants only the database (a server tool, a worker) turns the defaults off:
+# then rf-store needs only rf-core. SQLite costs nothing until it is used
+# (the library is opened at run time).
+default = ["sqlite", "widgets", "charts"]
+# Show live queries in <repeat> lists (renderfi data lists).
+ui = ["dep:renderfi"]
+# Show live queries in the data grid and the tree view of rf-widgets.
+widgets = ["ui", "dep:rf-widgets"]
+# Show live queries as the series of a chart (rf-charts).
+charts = ["ui", "dep:rf-charts"]
+# The SQLite adapter: opens the system's libsqlite3 at run time. A missing
+# library is a normal error.
+sqlite = ["dep:rf-syslib"]
+# Link libsqlite3 at build time instead (iOS, static builds).
+sqlite-linked = ["sqlite"]
+
+[dependencies]
+rf-core = { path = "../rf-core" }
+rf-util = { path = "../rf-util" }
+renderfi = { path = "../renderfi", default-features = false, optional = true }
+rf-widgets = { path = "../rf-widgets", default-features = false, features = ["data-grid", "tree-view"], optional = true }
+rf-charts = { path = "../rf-charts", optional = true }
+rf-syslib = { path = "../rf-syslib", optional = true }
+
+[dev-dependencies]
+renderfi = { path = "../renderfi" }
+rf-widgets = { path = "../rf-widgets" }
+rf-charts = { path = "../rf-charts" }
+rf-testkit = { path = "../rf-testkit" }
+
+[[example]]
+name = "store_bench"
+required-features = ["widgets"]

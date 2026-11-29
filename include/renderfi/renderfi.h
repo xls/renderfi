@@ -150,9 +150,14 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_FETCH_EVENT = 45,
     RF_STRUCTURE_TYPE_SOCKET_INFO = 46,
     RF_STRUCTURE_TYPE_SOCKET_EVENT = 47,
-    RF_STRUCTURE_TYPE_SCRIPT_INFO = 48,
-    RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO = 49,
-    RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 50,
+    RF_STRUCTURE_TYPE_STORE_INFO = 48,
+    RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO = 49,
+    RF_STRUCTURE_TYPE_STORE_WRITE_INFO = 50,
+    RF_STRUCTURE_TYPE_STORE_QUERY_INFO = 51,
+    RF_STRUCTURE_TYPE_STORE_VIEW_INFO = 52,
+    RF_STRUCTURE_TYPE_SCRIPT_INFO = 53,
+    RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO = 54,
+    RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 55,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -1010,6 +1015,7 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_PSD_BIT = 0x00400000, /* PSD images. */
     RF_FEATURE_HDR_BIT = 0x00800000, /* Radiance HDR images. */
     RF_FEATURE_DDS_BIT = 0x01000000, /* DDS textures. */
+    RF_FEATURE_STORE_BIT = 0x08000000, /* The local database rf-store (feature store): rfCreateStore and the other store functions. */
     RF_FEATURE_CPU_RENDERER_BIT = 0x02000000, /* The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail. */
     RF_FEATURE_NET_BIT = 0x04000000, /* The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions. */
     RF_FEATURE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
@@ -1883,6 +1889,192 @@ typedef struct RfSocketEvent {
 /* An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited] */
 typedef void (RF_CALL *RfSocketFn)(void* userData, RfSocket socket, const RfSocketEvent* pEvent);
 
+/* A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore] */
+typedef struct RfStore_T* RfStore;
+
+/* A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread. [own: caller, destroy: rfDestroyStoreQuery] */
+typedef struct RfStoreQuery_T* RfStoreQuery;
+
+/* Where a store is saved. */
+typedef enum RfStoreBackend {
+    RF_STORE_BACKEND_MEMORY = 0, /* Not saved. */
+    RF_STORE_BACKEND_LOG = 1, /* An append log and a snapshot in the folder path (crash safe). */
+    RF_STORE_BACKEND_SQLITE = 2, /* The SQLite database file path, through the system's libsqlite3 (RF_ERROR_FEATURE_NOT_PRESENT when the system has none). */
+    RF_STORE_BACKEND_INDEXED_DB = 3, /* The page's IndexedDB database named path (the web only). The saved records come at a later rfApplyStore. */
+    RF_STORE_BACKEND_MAX_ENUM = 0x7FFFFFFF
+} RfStoreBackend;
+
+/* What a field of a collection holds. Every field may also be empty (RF_VALUE_TYPE_NULL). */
+typedef enum RfStoreFieldKind {
+    RF_STORE_FIELD_KIND_BOOL = 0,
+    RF_STORE_FIELD_KIND_INT = 1,
+    RF_STORE_FIELD_KIND_FLOAT = 2, /* A number; ints are stored as numbers. */
+    RF_STORE_FIELD_KIND_TEXT = 3,
+    RF_STORE_FIELD_KIND_COLOR = 4,
+    RF_STORE_FIELD_KIND_ANY = 5, /* A bool, int, float, string or color. */
+    RF_STORE_FIELD_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfStoreFieldKind;
+
+/* One write of rfWriteStore. */
+typedef enum RfStoreWriteKind {
+    RF_STORE_WRITE_PUT = 0, /* Add the record or replace it; fields not given are empty. */
+    RF_STORE_WRITE_PATCH = 1, /* Change the given fields of a record that exists. */
+    RF_STORE_WRITE_DELETE = 2, /* Remove the record (nothing happens when there is none). */
+    RF_STORE_WRITE_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfStoreWriteKind;
+
+/* How a condition of a query compares a field with its value. */
+typedef enum RfStoreCompare {
+    RF_STORE_COMPARE_EQUAL = 0,
+    RF_STORE_COMPARE_NOT_EQUAL = 1,
+    RF_STORE_COMPARE_LESS = 2,
+    RF_STORE_COMPARE_LESS_OR_EQUAL = 3,
+    RF_STORE_COMPARE_GREATER = 4,
+    RF_STORE_COMPARE_GREATER_OR_EQUAL = 5,
+    RF_STORE_COMPARE_IS_NULL = 6, /* The field is empty (the value is not used). */
+    RF_STORE_COMPARE_MAX_ENUM = 0x7FFFFFFF
+} RfStoreCompare;
+
+/* One change of a live query's rows. Apply them in order, like edits of an array. */
+typedef enum RfStoreChangeKind {
+    RF_STORE_CHANGE_INSERT = 0, /* A row was put at index. */
+    RF_STORE_CHANGE_REMOVE = 1, /* The row at index was taken out. */
+    RF_STORE_CHANGE_MOVE = 2, /* The row at index was taken out and put at toIndex. */
+    RF_STORE_CHANGE_UPDATE = 3, /* The row at index has other values; its place is the same. */
+    RF_STORE_CHANGE_RESET = 4, /* Everything changed (another order or window): read all rows again. */
+    RF_STORE_CHANGE_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfStoreChangeKind;
+
+/* What rfBindStoreQuery shows a query in. */
+typedef enum RfStoreViewKind {
+    RF_STORE_VIEW_LIST = 0, /* The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. */
+    RF_STORE_VIEW_DATA_GRID = 1, /* A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query. */
+    RF_STORE_VIEW_TREE_VIEW = 2, /* A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets. */
+    RF_STORE_VIEW_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfStoreViewKind;
+
+/* How rfCreateStore makes a store. */
+typedef struct RfStoreInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfStoreBackend backend;
+    const char* path; /* The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB). */
+    size_t pathLength;
+} RfStoreInfo;
+
+/* One field of a collection. */
+typedef struct RfStoreField {
+    const char* name;
+    size_t nameLength;
+    RfStoreFieldKind kind;
+} RfStoreField;
+
+/* An index of a collection. */
+typedef struct RfStoreIndex {
+    const char* fields; /* The field names, separated by commas: 'status' or 'status,order' (a compound index). */
+    size_t fieldsLength;
+    RfBool32 unique; /* No two records may have the same values in these fields. */
+} RfStoreIndex;
+
+/* A collection for rfDefineStoreCollection. */
+typedef struct RfStoreCollectionInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* name;
+    size_t nameLength;
+    const RfStoreField* pFields;
+    uint32_t fieldCount;
+    const RfStoreIndex* pIndexes; /* May be NULL when indexCount is 0. [nullable] */
+    uint32_t indexCount;
+} RfStoreCollectionInfo;
+
+/* One write of a transaction. */
+typedef struct RfStoreWrite {
+    RfStoreWriteKind kind;
+    const char* collection;
+    size_t collectionLength;
+    RfValue key; /* The record key: an INT or a STRING. */
+    const RfField* pFields; /* PUT and PATCH: the field values (NULL when fieldCount is 0). [nullable] */
+    uint32_t fieldCount;
+} RfStoreWrite;
+
+/* A transaction for rfWriteStore: its writes happen together or not at all. */
+typedef struct RfStoreWriteInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const RfStoreWrite* pWrites;
+    uint32_t writeCount;
+    uint32_t origin; /* Who made it, for the app's own bookkeeping: 0 the user (local), 1 a server, 2 undo; your own numbers from 100 on. */
+} RfStoreWriteInfo;
+
+/* What rfApplyStore did. */
+typedef struct RfStoreApplyResult {
+    uint32_t committed; /* Transactions applied. */
+    uint32_t changes; /* Records changed. */
+    uint32_t errors; /* Transactions refused (rfGetLastError says why the last one was). */
+} RfStoreApplyResult;
+
+/* A condition of a query: field compare value. All conditions must hold. */
+typedef struct RfStoreCondition {
+    const char* field;
+    size_t fieldLength;
+    RfStoreCompare compare;
+    RfValue value;
+} RfStoreCondition;
+
+/* A sort key of a query. */
+typedef struct RfStoreSortKey {
+    const char* field;
+    size_t fieldLength;
+    RfBool32 descending;
+} RfStoreSortKey;
+
+/* A query for rfCreateStoreQuery: which records, in which order, which part. */
+typedef struct RfStoreQueryInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* collection;
+    size_t collectionLength;
+    const RfStoreCondition* pConditions; /* May be NULL when conditionCount is 0. [nullable] */
+    uint32_t conditionCount;
+    const char* text; /* Text match: every word must be in one of textFields, in any case. Empty: no text match. */
+    size_t textLength;
+    const char* textFields; /* The fields the text is searched in, separated by commas. */
+    size_t textFieldsLength;
+    const RfStoreSortKey* pSortKeys; /* Most important first; equal records are in key order. May be NULL when sortKeyCount is 0. [nullable] */
+    uint32_t sortKeyCount;
+    uint32_t offset; /* Rows to skip. */
+    uint32_t limit; /* The most rows; 0: all. */
+} RfStoreQueryInfo;
+
+/* The size of a live query's result. */
+typedef struct RfStoreQueryState {
+    uint32_t rowCount; /* Rows (after offset and limit). */
+    uint32_t total; /* Records that pass the conditions. */
+    uint32_t pendingChanges; /* Changes not taken with rfEnumerateStoreChanges yet. */
+    uint64_t version; /* Changes whenever the rows change. */
+} RfStoreQueryState;
+
+/* One change of a live query (rfEnumerateStoreChanges). */
+typedef struct RfStoreChange {
+    RfStoreChangeKind kind;
+    uint32_t index;
+    uint32_t toIndex; /* MOVE: where the row went. */
+    RfValue key; /* The record's key (a string is valid until the next rfEnumerateStoreChanges on the query). */
+} RfStoreChange;
+
+/* Where rfBindStoreQuery shows a query. */
+typedef struct RfStoreViewInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfStoreViewKind kind;
+    RfNode node; /* DATA_GRID and TREE_VIEW: the widget. */
+    const char* path; /* LIST: the data list path. */
+    size_t pathLength;
+    const char* fields; /* DATA_GRID: the fields shown as columns, separated by commas; TREE_VIEW: 'label' or 'label,parent'. */
+    size_t fieldsLength;
+} RfStoreViewInfo;
+
 /* ---- functions ---------------------------------------------------------- */
 
 typedef uint32_t (RF_CALL *PFN_rfGetApiVersion)(void);
@@ -2076,6 +2268,7 @@ typedef RfResult (RF_CALL *PFN_rfPropertyGridPaste)(RfContext context, RfNode gr
 typedef RfResult (RF_CALL *PFN_rfOpenContextMenu)(RfContext context, RfNode menu, float x, float y);
 typedef RfResult (RF_CALL *PFN_rfShowToast)(RfContext context, const char* text, size_t textLength, RfToastKind kind, uint32_t timeoutMs, const char* actionLabel, size_t actionLabelLength, const char* actionName, size_t actionNameLength, RfNode* pToast);
 typedef RfResult (RF_CALL *PFN_rfDismissToast)(RfContext context, RfNode toast);
+typedef RfResult (RF_CALL *PFN_rfSetDrawerOpen)(RfContext context, RfNode drawer, RfBool32 open);
 typedef RfResult (RF_CALL *PFN_rfInstallTools)(RfContext context, const RfToolsInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfCreateWindow)(RfApp app, const RfWindowCreateInfo* pCreateInfo, RfWindow* pWindow);
 typedef void (RF_CALL *PFN_rfDestroyWindow)(RfWindow window);
@@ -2175,6 +2368,18 @@ typedef RfResult (RF_CALL *PFN_rfStorageRemoveItem)(RfContext context, const cha
 typedef RfResult (RF_CALL *PFN_rfStorageClear)(RfContext context);
 typedef RfResult (RF_CALL *PFN_rfStorageGetKey)(RfContext context, uint32_t index, const char** pKey, size_t* pKeyLength);
 typedef RfResult (RF_CALL *PFN_rfStorageGetCount)(RfContext context, uint32_t* pCount);
+typedef RfResult (RF_CALL *PFN_rfCreateStore)(const RfStoreInfo* pInfo, RfStore* pStore);
+typedef RfResult (RF_CALL *PFN_rfDestroyStore)(RfStore store);
+typedef RfResult (RF_CALL *PFN_rfDefineStoreCollection)(RfStore store, const RfStoreCollectionInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfWriteStore)(RfStore store, const RfStoreWriteInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfApplyStore)(RfStore store, RfStoreApplyResult* pResult);
+typedef RfResult (RF_CALL *PFN_rfFlushStore)(RfStore store);
+typedef RfResult (RF_CALL *PFN_rfCreateStoreQuery)(RfStore store, const RfStoreQueryInfo* pInfo, RfStoreQuery* pQuery);
+typedef RfResult (RF_CALL *PFN_rfDestroyStoreQuery)(RfStoreQuery query);
+typedef RfResult (RF_CALL *PFN_rfGetStoreQueryState)(RfStoreQuery query, RfStoreQueryState* pState);
+typedef RfResult (RF_CALL *PFN_rfGetStoreValue)(RfStoreQuery query, uint32_t row, const char* field, size_t fieldLength, RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfEnumerateStoreChanges)(RfStoreQuery query, uint32_t* pCount, RfStoreChange* pChanges);
+typedef RfResult (RF_CALL *PFN_rfBindStoreQuery)(RfContext context, RfStoreQuery query, const RfStoreViewInfo* pInfo);
 
 /* Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works. [thread: free, read] */
 RF_API uint32_t RF_CALL rfGetApiVersion(void);
@@ -3098,6 +3303,9 @@ RF_API RfResult RF_CALL rfShowToast(RfContext context, const char* text, size_t 
 /* Close a toast now. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfDismissToast(RfContext context, RfNode toast);
 
+/* Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfSetDrawerOpen(RfContext context, RfNode drawer, RfBool32 open);
+
 /* Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md. [thread: owner] [feature: tools]
  * pInfo (in, optional): NULL: all of them, the protocol in debug builds only.
  */
@@ -3567,6 +3775,56 @@ RF_API RfResult RF_CALL rfStorageGetKey(RfContext context, uint32_t index, const
  * pCount (out)
  */
 RF_API RfResult RF_CALL rfStorageGetCount(RfContext context, uint32_t* pCount);
+
+/* Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. [thread: free] [feature: store]
+ * pStore (out, destroy=rfDestroyStore)
+ */
+RF_API RfResult RF_CALL rfCreateStore(const RfStoreInfo* pInfo, RfStore* pStore);
+
+/* Wait until what was written is saved, then free the store. Destroy its queries first. [thread: owner] [feature: store] */
+RF_API RfResult RF_CALL rfDestroyStore(RfStore store);
+
+/* Add a collection. RF_ERROR_INVALID_ARGUMENT for a name defined already or an index of a field that does not exist. [thread: owner] [feature: store] */
+RF_API RfResult RF_CALL rfDefineStoreCollection(RfStore store, const RfStoreCollectionInfo* pInfo);
+
+/* Commit a transaction. On the owner thread it is applied now (RF_ERROR_INVALID_ARGUMENT, and nothing of it is applied, when a write fails: a unique index, a value that does not fit, a patch of a missing record; rfGetLastError says why). From another thread it is queued and applied at the next rfApplyStore (RF_QUEUED). [thread: any] [feature: store] */
+RF_API RfResult RF_CALL rfWriteStore(RfStore store, const RfStoreWriteInfo* pInfo);
+
+/* Apply the transactions other threads queued, in order. Call it once per frame, before rfUpdate (whose views then follow the queries). The first call after the collections are defined also reads the saved records. [thread: owner] [feature: store]
+ * pResult (out, optional)
+ */
+RF_API RfResult RF_CALL rfApplyStore(RfStore store, RfStoreApplyResult* pResult);
+
+/* Wait until every committed change is on disk (fsync). Saving runs on its own thread; this is the only call that waits for it. [thread: owner] [feature: store] */
+RF_API RfResult RF_CALL rfFlushStore(RfStore store);
+
+/* Make a live query. Its rows follow every write; a write costs what it changed, not a new query. RF_ERROR_INVALID_ARGUMENT for an unknown collection or field. [thread: owner] [feature: store]
+ * pQuery (out, destroy=rfDestroyStoreQuery)
+ */
+RF_API RfResult RF_CALL rfCreateStoreQuery(RfStore store, const RfStoreQueryInfo* pInfo, RfStoreQuery* pQuery);
+
+/* Free a live query; its views stop following it. [thread: owner] [feature: store] */
+RF_API RfResult RF_CALL rfDestroyStoreQuery(RfStoreQuery query);
+
+/* The number of rows of a live query and how many changes wait. [thread: owner, read] [feature: store]
+ * pState (out)
+ */
+RF_API RfResult RF_CALL rfGetStoreQueryState(RfStoreQuery query, RfStoreQueryState* pState);
+
+/* A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field. [thread: owner, read] [feature: store]
+ * field (in, len=fieldLength)
+ * pValue (out, life=next)
+ */
+RF_API RfResult RF_CALL rfGetStoreValue(RfStoreQuery query, uint32_t row, const char* field, size_t fieldLength, RfValue* pValue);
+
+/* Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait). [thread: owner] [feature: store]
+ * pCount (inout)
+ * pChanges (out, len=pCount, optional, life=next)
+ */
+RF_API RfResult RF_CALL rfEnumerateStoreChanges(RfStoreQuery query, uint32_t* pCount, RfStoreChange* pChanges);
+
+/* Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed. [thread: owner] [feature: store] */
+RF_API RfResult RF_CALL rfBindStoreQuery(RfContext context, RfStoreQuery query, const RfStoreViewInfo* pInfo);
 
 #ifdef __cplusplus
 }

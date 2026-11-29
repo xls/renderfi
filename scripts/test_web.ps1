@@ -1,0 +1,162 @@
+# Test the web build without a browser, on Windows. The same as
+# scripts/test_web.sh.
+#
+#   scripts\test_web.ps1           # build and test hello, the effects gallery, the showcase, the game HUD
+#                                  # and the showcase's screen reader copy (showcase-access)
+#   scripts\test_web.ps1 web-hello # one app
+#
+# When scripts are not allowed to run:
+#   powershell -ExecutionPolicy Bypass -File scripts\test_web.ps1
+#
+# What runs (see web\tests\):
+# 1. The apps are built for wasm32-unknown-unknown (scripts\build_web.ps1).
+#    The hello app is built twice: with its fonts in the program, and
+#    without (web-hello-slim), where it fetches its font from the page.
+# 2. Node (or Deno) runs each app with a host of the test in the place of
+#    the page and a GPU that only records: the app starts, takes pointer,
+#    wheel and key input through the exported functions, and draws frames.
+#    A probe app (web-events) writes every event it gets: the test sends
+#    what a page sends for DOM events (pointer, wheel, keys, text, IME,
+#    focus, clipboard, drops, size, look) and checks each event.
+#    For the hello app the bytes it gives the GPU (instances, clips, draw
+#    calls) must be the bytes the native GPU builder makes for the same UI
+#    and the same input (examples\web_hello\examples\reference.rs).
+# 3. With Deno, which has a real WebGPU: the WGSL shaders are compiled and
+#    the apps are drawn by the GPU into a texture. The hello app's pixels
+#    are compared with the native picture of the same frames, and so are
+#    the effects gallery's (web-effects): blur, backdrop-filter, blend
+#    modes, masks, group opacity, 3D (web\tests\effects.mjs).
+#    Pictures to look at are in out\web\test\.
+# 4. Screen reader support (showcase-access: the showcase with rf-app's
+#    `accessibility` feature): the loader's own DOM host runs on a small
+#    fake DOM; the test turns the copy of the tree on, as a screen reader
+#    user does, and checks roles, names, clicks, the focus, typing, a
+#    slider and the live region (web\tests\access.mjs).
+#
+# Nothing here opens a window. Without a toolchain for the target, or
+# without node and deno, the script says what it skips and ends with success.
+#
+# RF_NATIVE_CARGO names the cargo that builds the native reference (the
+# system's cargo when not set).
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "win_common.ps1")
+
+$root = Split-Path -Parent $PSScriptRoot
+$apps = @(Get-ArgList $args)
+if ($apps.Count -eq 0) {
+    $apps = @("web-events", "web-hello", "web-hello-slim", "web-effects", "showcase", "showcase-access", "game-hud")
+}
+
+# (the native build must not see the web toolchain's RUSTC and PATH)
+$native_env = @{ PATH = $env:PATH; RUSTC = $env:RUSTC }
+$native_cargo = "cargo"
+if ($env:RF_NATIVE_CARGO) { $native_cargo = $env:RF_NATIVE_CARGO }
+# this PowerShell, to run build_web.ps1 with its output in a file
+$powershell = (Get-Process -Id $PID).Path
+
+Push-Location $root
+try {
+    & (Join-Path $PSScriptRoot "web_env.ps1")
+    if ($LASTEXITCODE -ne 0) {
+        Write-Output "test_web: SKIPPED (no toolchain for the web)"
+        exit 0
+    }
+    $node = Find-Program "node.exe"
+    $deno = Find-Program "deno.exe"
+    if (-not $node -and -not $deno) {
+        Write-Output "test_web: SKIPPED (neither node nor deno is installed)"
+        exit 0
+    }
+    # Deno runs the same scripts as Node, and has WebGPU. The result is in $LASTEXITCODE.
+    function Invoke-Js([string[]]$List) {
+        if ($deno) {
+            & $deno (@("run", "--allow-all", "--quiet") + $List)
+        } else {
+            & $node $List
+        }
+    }
+    # Run the native reference of a package; what it prints goes to a file
+    # (UTF-8, as the tests read it).
+    function Write-Reference([string]$Package, [string[]]$Features, [string]$Folder) {
+        $list = @("run", "--release", "-q", "-p", $Package, "--example", "reference") + $Features + @("--", "--pixels", $Folder)
+        $lines = @(Invoke-WithEnv $native_env { & $native_cargo $list })
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        [IO.File]::WriteAllText((Join-Path $root "$Folder\reference.txt"), (($lines -join "`n") + "`n"))
+    }
+
+    $shots = "out\web\test"
+    New-Item -ItemType Directory -Force -Path $shots | Out-Null
+
+    $status = 0
+    Write-Output "== the WGSL shaders"
+    Invoke-Js @("web/tests/shaders.mjs")
+    if ($LASTEXITCODE -ne 0) { $status = 1 }
+    foreach ($app in $apps) {
+        Write-Output "== $app"
+        # web-hello-slim: the hello app without the fonts in the program; it
+        # fetches its font from the page (here: from the test's host)
+        # web-events: the probe of the window backend, a second program of
+        # the hello package
+        # showcase-access: the showcase with the screen reader bridge
+        $slim = @()
+        $package = $app
+        $binary = $app
+        switch -CaseSensitive ($app) {
+            "web-hello-slim" {
+                $slim = @("--no-default-features")
+                $package = "web-hello"
+                $binary = "web-hello"
+            }
+            "web-events" {
+                $package = "web-hello"
+            }
+            "showcase-access" {
+                $slim = @("--features", "rf-app/accessibility")
+                $package = "showcase"
+                $binary = "showcase"
+            }
+        }
+        # build_web.ps1 in a PowerShell of its own: cmd writes all it prints to the log
+        $log = "$shots\$app.build.log"
+        $script = Join-Path $PSScriptRoot "build_web.ps1"
+        $line = "`"$powershell`" -NoProfile -ExecutionPolicy Bypass -File `"$script`" " + ((@($package, $binary) + $slim) -join " ") + " > `"$log`" 2>&1"
+        # (cmd takes away the outer quotes that PowerShell puts around the line)
+        Invoke-WithEnv @{ RF_WEB_NAME = $app } { cmd /s /c $line }
+        if ($LASTEXITCODE -ne 0) {
+            Get-Content $log
+            exit 1
+        }
+        Get-Content $log | Select-Object -Last 2 | Select-Object -First 1
+        $wasm = "out/web/$app/app.wasm"
+        switch -CaseSensitive ($app) {
+            "web-events" {
+                Invoke-Js @("web/tests/events.mjs", $wasm)
+            }
+            { $_ -ceq "web-hello" -or $_ -ceq "web-hello-slim" } {
+                New-Item -ItemType Directory -Force -Path "$shots\$app" | Out-Null
+                Write-Reference "web-hello" $slim "$shots\$app"
+                Invoke-Js @("web/tests/hello.mjs", $wasm, "$shots\$app\reference.txt", "--pixels", "$shots\$app")
+            }
+            "web-effects" {
+                New-Item -ItemType Directory -Force -Path "$shots\$app" | Out-Null
+                Write-Reference "web-effects" @() "$shots\$app"
+                Invoke-Js @("web/tests/effects.mjs", $wasm, "$shots\$app")
+            }
+            "showcase" {
+                Invoke-Js @("web/tests/smoke.mjs", $wasm, "1280", "820", "--pixels", $shots)
+            }
+            "showcase-access" {
+                Invoke-Js @("web/tests/access.mjs", $wasm)
+            }
+            default {
+                Invoke-Js @("web/tests/smoke.mjs", $wasm, "1280", "720", "--pixels", $shots)
+            }
+        }
+        if ($LASTEXITCODE -ne 0) { $status = 1 }
+    }
+    if ($status -eq 0) { Write-Output "test_web: passed" } else { Write-Output "test_web: FAILED" }
+    exit $status
+} finally {
+    Pop-Location
+}

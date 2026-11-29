@@ -4,7 +4,7 @@
 //! <password-field placeholder="Password" on-change="pw" on-submit="login"/>
 //! ```
 //!
-//! The field's `value` is the typed text; `on-change` is sent after every
+//! The field's `text` is the typed text (as on an `input`); `on-change` is sent after every
 //! edit, `on-submit` on Enter. The input has the core `password` flag:
 //! it shows a dot per character, and its text cannot be copied. The eye
 //! button (or Enter or Space on it) sets `revealed`, which shows the text.
@@ -23,7 +23,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     add_type(ctx, "password-field", "box", "A text field that shows dots, with a button that shows the text.",
         &[("on-click", action::FIELD), ("on-key", core_action::KEY), ("focusable", "false"), ("cursor", "text"), ("flex-direction", "row"), ("align-items", "center"), ("overflow", "hidden")],
         vec![
-            s("value", "The typed text."),
+            s("text", "The typed text (as on an input)."),
             s("placeholder", "Shown while the field is empty."),
             s("placeholder-key", "Language key of the placeholder."),
             prop("revealed", Kind::Bool, false, "The text shows instead of dots."),
@@ -38,13 +38,13 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
 }
 
 /// The typed text of a password-field.
-pub fn value(ui: &Ui, field: NodeId) -> String {
-    crate::tree::string(ui, field, ui.context().intern("value"))
+pub fn text(ui: &Ui, field: NodeId) -> String {
+    crate::tree::string(ui, field, atoms::TEXT)
 }
 
 /// Set the text of a password-field. Sends no action.
-pub fn set_value(ui: &mut Ui, field: NodeId, v: &str) -> Result<(), Error> {
-    ui.set(field, "value", v)?;
+pub fn set_text(ui: &mut Ui, field: NodeId, v: &str) -> Result<(), Error> {
+    ui.set(field, atoms::TEXT, v)?;
     sync(ui, &Names::new(ui)?, field)
 }
 
@@ -62,7 +62,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     }
     let input = parts::part(ui, field, 0)?;
     let toggle = parts::part(ui, field, 1)?;
-    sync_input(ui, field, input, n.value)?;
+    sync_input(ui, field, input)?;
     let shown = flag(ui, field, n.pack.revealed);
     ui.set(input, atoms::PASSWORD, !shown)?;
     ui.set(toggle, atoms::CHECKED, shown)?;

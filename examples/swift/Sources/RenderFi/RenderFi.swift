@@ -99,9 +99,14 @@ public enum StructureType: Int32 {
     case fetchEvent = 45
     case socketInfo = 46
     case socketEvent = 47
-    case scriptInfo = 48
-    case scriptHostInfo = 49
-    case scriptDiagnostic = 50
+    case storeInfo = 48
+    case storeCollectionInfo = 49
+    case storeWriteInfo = 50
+    case storeQueryInfo = 51
+    case storeViewInfo = 52
+    case scriptInfo = 53
+    case scriptHostInfo = 54
+    case scriptDiagnostic = 55
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -649,6 +654,7 @@ public struct FeatureFlags: OptionSet {
     public static let psd = FeatureFlags(rawValue: 4194304)
     public static let hdr = FeatureFlags(rawValue: 8388608)
     public static let dds = FeatureFlags(rawValue: 16777216)
+    public static let store = FeatureFlags(rawValue: 134217728)
     public static let cpuRenderer = FeatureFlags(rawValue: 33554432)
     public static let net = FeatureFlags(rawValue: 67108864)
 }
@@ -1233,6 +1239,100 @@ public enum SocketEventType: Int32 {
     public init?(_ c: RfSocketEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// Where a store is saved.
+public enum StoreBackend: Int32 {
+    /// Not saved.
+    case memory = 0
+    /// An append log and a snapshot in the folder path (crash safe).
+    case log = 1
+    /// The SQLite database file path, through the system's libsqlite3 (RF_ERROR_FEATURE_NOT_PRESENT when the system has none).
+    case sqlite = 2
+    /// The page's IndexedDB database named path (the web only). The saved records come at a later rfApplyStore.
+    case indexedDb = 3
+    /// The C value, for the C functions.
+    public var c: RfStoreBackend { RfStoreBackend(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfStoreBackend) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What a field of a collection holds. Every field may also be empty (RF_VALUE_TYPE_NULL).
+public enum StoreFieldKind: Int32 {
+    case bool = 0
+    case int = 1
+    /// A number; ints are stored as numbers.
+    case float = 2
+    case text = 3
+    case color = 4
+    /// A bool, int, float, string or color.
+    case any = 5
+    /// The C value, for the C functions.
+    public var c: RfStoreFieldKind { RfStoreFieldKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfStoreFieldKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// One write of rfWriteStore.
+public enum StoreWriteKind: Int32 {
+    /// Add the record or replace it; fields not given are empty.
+    case put = 0
+    /// Change the given fields of a record that exists.
+    case patch = 1
+    /// Remove the record (nothing happens when there is none).
+    case delete = 2
+    /// The C value, for the C functions.
+    public var c: RfStoreWriteKind { RfStoreWriteKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfStoreWriteKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How a condition of a query compares a field with its value.
+public enum StoreCompare: Int32 {
+    case equal = 0
+    case notEqual = 1
+    case less = 2
+    case lessOrEqual = 3
+    case greater = 4
+    case greaterOrEqual = 5
+    /// The field is empty (the value is not used).
+    case isNull = 6
+    /// The C value, for the C functions.
+    public var c: RfStoreCompare { RfStoreCompare(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfStoreCompare) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// One change of a live query's rows. Apply them in order, like edits of an array.
+public enum StoreChangeKind: Int32 {
+    /// A row was put at index.
+    case insert = 0
+    /// The row at index was taken out.
+    case remove = 1
+    /// The row at index was taken out and put at toIndex.
+    case move = 2
+    /// The row at index has other values; its place is the same.
+    case update = 3
+    /// Everything changed (another order or window): read all rows again.
+    case reset = 4
+    /// The C value, for the C functions.
+    public var c: RfStoreChangeKind { RfStoreChangeKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfStoreChangeKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What rfBindStoreQuery shows a query in.
+public enum StoreViewKind: Int32 {
+    /// The data list path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field.
+    case list = 0
+    /// A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query.
+    case dataGrid = 1
+    /// A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets.
+    case treeView = 2
+    /// The C value, for the C functions.
+    public var c: RfStoreViewKind { RfStoreViewKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfStoreViewKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// A failed call: the RfResult code and the message of rfGetLastError.
 public struct RenderFiError: Error, CustomStringConvertible {
     public let code: Int32
@@ -1653,6 +1753,40 @@ public struct ScriptDiagnostic {
         self.column = column
         self.node = node
         self.message = message
+    }
+}
+
+/// How rfCreateStore makes a store. (the Swift form of RfStoreInfo: sType is set by the functions that take it)
+public struct StoreInfo {
+    public var pNext: UnsafeRawPointer?
+    public var backend: StoreBackend
+    /// The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB).
+    public var path: String
+
+    public init(pNext: UnsafeRawPointer? = nil, backend: StoreBackend = .memory, path: String = "") {
+        self.pNext = pNext
+        self.backend = backend
+        self.path = path
+    }
+}
+
+/// Where rfBindStoreQuery shows a query. (the Swift form of RfStoreViewInfo: sType is set by the functions that take it)
+public struct StoreViewInfo {
+    public var pNext: UnsafeRawPointer?
+    public var kind: StoreViewKind
+    /// DATA_GRID and TREE_VIEW: the widget.
+    public var node: Node
+    /// LIST: the data list path.
+    public var path: String
+    /// DATA_GRID: the fields shown as columns, separated by commas; TREE_VIEW: 'label' or 'label,parent'.
+    public var fields: String
+
+    public init(pNext: UnsafeRawPointer? = nil, kind: StoreViewKind = .list, node: Node = Node.null, path: String = "", fields: String = "") {
+        self.pNext = pNext
+        self.kind = kind
+        self.node = node
+        self.path = path
+        self.fields = fields
     }
 }
 
@@ -2655,6 +2789,12 @@ public final class Context {
         return res__
     }
 
+    /// Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer.
+    @discardableResult public func setDrawerOpen(_ drawer: Node, _ open: RfBool32) throws -> Int32 {
+        let res__ = try check(rfSetDrawerOpen(handle, drawer.handle, open), "rfSetDrawerOpen")
+        return res__
+    }
+
     /// Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.
     @discardableResult public func installTools(_ pInfo: ToolsInfo) throws -> Int32 {
         var pInfo_ = RfToolsInfo()
@@ -3206,6 +3346,25 @@ public final class Context {
         return pCount_
     }
 
+    /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
+    @discardableResult public func bindStoreQuery(_ query: OpaquePointer?, _ pInfo: StoreViewInfo) throws -> Int32 {
+        var pInfo_ = RfStoreViewInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.kind = pInfo.kind.c
+        pInfo_.node = pInfo.node.handle
+        let pInfo_path_ = copyString(pInfo.path)
+        defer { pInfo_path_.0.deallocate() }
+        pInfo_.path = UnsafePointer(pInfo_path_.0)
+        pInfo_.pathLength = pInfo_path_.1
+        let pInfo_fields_ = copyString(pInfo.fields)
+        defer { pInfo_fields_.0.deallocate() }
+        pInfo_.fields = UnsafePointer(pInfo_fields_.0)
+        pInfo_.fieldsLength = pInfo_fields_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO
+        let res__ = try check(rfBindStoreQuery(handle, query, &pInfo_), "rfBindStoreQuery")
+        return res__
+    }
+
 }
 
 /// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed.
@@ -3523,6 +3682,89 @@ public final class Window {
 
 }
 
+/// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread.
+public final class Store {
+    public let handle: OpaquePointer
+    /// Closures given to the C API, kept alive while it may call them.
+    var callbacks: [String: AnyObject] = [:]
+
+    deinit {
+        rfDestroyStore(handle)
+    }
+
+    func check(_ r: RfResult, _ what: String) throws -> Int32 {
+        try RenderFi.check(nil, r, what)
+    }
+
+    /// Add a collection. RF_ERROR_INVALID_ARGUMENT for a name defined already or an index of a field that does not exist.
+    @discardableResult public func defineCollection(_ pInfo: RfStoreCollectionInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO
+        let res__ = try check(rfDefineStoreCollection(handle, &pInfo_), "rfDefineStoreCollection")
+        return res__
+    }
+
+    /// Commit a transaction. On the owner thread it is applied now (RF_ERROR_INVALID_ARGUMENT, and nothing of it is applied, when a write fails: a unique index, a value that does not fit, a patch of a missing record; rfGetLastError says why). From another thread it is queued and applied at the next rfApplyStore (RF_QUEUED).
+    @discardableResult public func write(_ pInfo: RfStoreWriteInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO
+        let res__ = try check(rfWriteStore(handle, &pInfo_), "rfWriteStore")
+        return res__
+    }
+
+    // rfApplyStore: not wrapped by the rules, call the C function.
+    /// Wait until every committed change is on disk (fsync). Saving runs on its own thread; this is the only call that waits for it.
+    @discardableResult public func flush() throws -> Int32 {
+        let res__ = try check(rfFlushStore(handle), "rfFlushStore")
+        return res__
+    }
+
+    // rfCreateStoreQuery: not wrapped by the rules, call the C function.
+}
+
+/// A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread.
+public final class StoreQuery {
+    public let handle: OpaquePointer
+    /// Closures given to the C API, kept alive while it may call them.
+    var callbacks: [String: AnyObject] = [:]
+
+    deinit {
+        rfDestroyStoreQuery(handle)
+    }
+
+    func check(_ r: RfResult, _ what: String) throws -> Int32 {
+        try RenderFi.check(nil, r, what)
+    }
+
+    /// The number of rows of a live query and how many changes wait.
+    public func getState() throws -> RfStoreQueryState {
+        var pState_ = RfStoreQueryState()
+        let res__ = try check(rfGetStoreQueryState(handle, &pState_), "rfGetStoreQueryState")
+        _ = res__
+        return pState_
+    }
+
+    /// A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field.
+    public func getStoreValue(_ row: UInt32, _ field: String) throws -> RfValue {
+        let field_ = Array(field.utf8CString)
+        var pValue_ = RfValue()
+        let res__ = try check(rfGetStoreValue(handle, row, field_, field_.count - 1, &pValue_), "rfGetStoreValue")
+        _ = res__
+        return pValue_
+    }
+
+    /// Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait).
+    public func enumerateStoreChanges() throws -> [RfStoreChange] {
+        var pCount_: UInt32 = 0
+        _ = try check(rfEnumerateStoreChanges(handle, &pCount_, nil), "rfEnumerateStoreChanges")
+        var buf__ = [RfStoreChange](repeating: RfStoreChange(), count: Int(pCount_))
+        let res__ = try check(rfEnumerateStoreChanges(handle, &pCount_, &buf__), "rfEnumerateStoreChanges")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+}
+
 /// The functions that take no handle.
 extension RenderFi {
     /// Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works.
@@ -3590,4 +3832,5 @@ extension RenderFi {
     }
 
     // rfCreateApp: not wrapped by the rules, call the C function.
+    // rfCreateStore: not wrapped by the rules, call the C function.
 }

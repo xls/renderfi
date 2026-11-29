@@ -210,6 +210,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
 | [scripting.md](scripting.md) | script sections in markup (`<script type="...">`), the script host registry, how to write a host for a language, generated script bindings, the AngelScript host, plugins and hot reload |
 | [code-editor.md](code-editor.md) | `code-editor`: a code editor with syntax colors, folding, many carets, find, a minimap and editor services for language servers |
+| [data-store.md](data-store.md) | `rf-store`: a local database with live queries, transactions from any thread, views for lists, grids, trees and charts, and crash-safe saving; the sync pattern (outbox, optimistic writes, rollback, offline) |
 | [data-grid.md](data-grid.md) | `data-grid`: a table for a million rows with selection, editing, sorting, copy and paste |
 | [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): node graphs, huge grids, scopes |
 | [custom-widgets-modeler.md](custom-widgets-modeler.md) | building a large widget of your own, shown on the modeler's 3D view: the picture, overlays, input, the gizmo, picking, undo by snapshot, a shared document, pointer lock, tests |
@@ -247,6 +248,16 @@ cargo test --release -p renderfi --test guide       # check the guide
 RF_GUIDE_SYNC=1 cargo test --release -p renderfi --test guide   # after you change an example: copy it into the guide
 scripts/check_guide.sh                              # build and run the C, C++ and Python code
 ```
+
+On Windows: `scripts\check_guide.cmd` (cmd.exe) or `scripts\check_guide.ps1` (PowerShell).
+
+## The scripts on Windows
+
+Each script in `scripts/` that applies on Windows has two twins with the same name, the same arguments and the same results: a `.ps1` file for PowerShell and a `.cmd` file for cmd.exe. Where this guide shows `scripts/build_c_example.sh`, run `scripts\build_c_example.cmd` or `scripts\build_c_example.ps1`. The twins find Visual Studio's compiler by themselves (`clang-cl`, else `cl`), also outside a developer prompt.
+
+When PowerShell does not allow scripts, use the `.cmd` file, or run the `.ps1` file for this one time with `powershell -ExecutionPolicy Bypass -File scripts\build_c_example.ps1`. That changes no setting.
+
+[scripts/README.md](../../scripts/README.md) lists every script with its twins, the scripts that are not for Windows, and what is different there.
 
 ## Coming soon
 

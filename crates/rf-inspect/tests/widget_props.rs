@@ -78,6 +78,7 @@ const NEEDS_CONTENT: &[(&str, &str, &str)] = &[
     ("option", "*", "a select around it (the cases)"),
     ("dialog", "*", "an open dialog"),
     ("dialog-button", "*", "an open dialog"),
+    ("drawer", "*", "an open drawer (crates/rf-widgets/tests/drawer.rs tests each property)"),
     ("grid-template", "*", "a data grid with rows"),
     ("data-grid", "*", "a model with rows"),
     ("tree-view", "*", "a model with rows"),
