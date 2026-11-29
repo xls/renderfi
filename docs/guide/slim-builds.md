@@ -35,7 +35,7 @@ and degrades in a clear way:
 
 ## Sizes
 
-Linux x86-64, 2026-11-28. The small builds use the `slim` profile
+Linux x86-64, 2026-11-30. The small builds use the `slim` profile
 (`cargo build --profile slim`: LTO, one codegen unit, no symbols,
 `opt-level = "z"`, `panic = "abort"`), the modeler and the full C library
 the `dist` profile. "Resident" is the peak memory of the app in its first
@@ -45,14 +45,24 @@ when hello, slim or the game HUD grows over its limit.
 
 | build | what is in | binary | resident |
 |---|---|---|---|
-| hello | core only: `font-sans`, PNG; rf-app without tools, GPU renderer only | 4.09 MB | 6 MB |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 4.11 MB | 7 MB |
-| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 4.43 MB | 10 MB |
-| full | the modeler: every feature, every widget, the tools (`dist`) | 13.59 MB | 78 MB |
+| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 4.46 MB | 7 MB |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 4.47 MB | 7 MB |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 4.87 MB | 12 MB |
+| full | the modeler: every feature, every widget, the tools (`dist`) | 15.68 MB | 81 MB |
 
-The C library: `librenderfi_c.so` is 14.6 MB with every feature (`dist`)
-and 8.25 MB with `--no-default-features --features font-sans,animations`
+The C library: `librenderfi_c.so` is 18.7 MB with every feature (`dist`)
+and 9.9 MB with `--no-default-features --features font-sans,animations`
 (`slim`).
+
+The small builds grew by about 0.37 MB on 2026-11-29 (hello from 4.09 MB).
+Most of it is signals (about 0.18 MB: the state by name and expressions in
+markup), which belong in the smallest build: `<text>Hello {name}</text>`
+and `set_data` are how even hello world shows its state. The rest is
+motion between states (`@starting-style`, exit motion) and small parts of
+the other new features. Observers and virtual lists, which a minimal app
+does not need, are the features `observers` and `virtual-lists` (about
+0.08 MB together with their unwinding tables), and view transitions are
+part of `animations`.
 
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.
@@ -116,9 +126,11 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `sandbox` | documents that are not trusted: `load_document` and its policies |
 | `html-preset` | the HTML preset: `div`, `p`, `ul` and friends as elements |
 | `contenteditable` | rich text editing in place: `contenteditable`, `Ui::text_edit`, the Selection API of editable content ([rich-text.md](rich-text.md)); without it `contenteditable` does nothing |
+| `observers` | resize and intersection observers ([observers.md](observers.md)): `Ui::create_observer`, `on-resize`, `on-intersect`, `in-view`, `content-width`, `content-height`, and `loading="lazy"` images. Without it `create_observer` fails with an error that names the feature, the markup properties do nothing and lazy images load at once. The C library always has it |
+| `virtual-lists` | virtual lists ([virtual-lists.md](virtual-lists.md)): a `<repeat>` with `item-size`, `estimate-size` or `virtual` builds only the rows in view. Without it such a repeat builds every row, and `scroll_to_index` and `virtual_range` find no virtual repeat. The C library always has it |
 | `inspect` | source positions of nodes and rules for the inspector and the layout editor |
 | `accessibility` | the accessibility tree for screen readers (`accessibility_tree`) |
-| `animations` | CSS `transition` and `animation`; without them style changes jump |
+| `animations` | CSS `transition` and `animation`, and view transitions; without them style changes jump, and `start_view_transition` makes its change with no motion |
 | `images` | all image decoders below |
 | `intl` | locale formatting like JavaScript's `Intl` (rf-intl): `formatNumber`, `formatDate`, `relativeTime`, `plural`, `formatList` in expressions and the plural rules of language tables, in English. Without it the functions write plain numbers and dates ([locale-formatting.md](locale-formatting.md)) |
 | `intl-locales` | `intl` with the tables of 34 locales (about 360 KB of text) |
