@@ -1,8 +1,8 @@
 //! The parts of a code editor for tools (the inspector, `rf-inspect`,
 //! tests): the gutter with its markers and fold arrows, the lines in view,
-//! the carets and selections, the problems, the minimap, the completion
-//! list and the scroll bar thumbs. Only what is in view is described, and
-//! only when a tool asks.
+//! the carets and selections, the problems, the minimap and the scroll bar
+//! thumbs. Only what is in view is described, and only when a tool asks.
+//! The completion list is not here: it is nodes in the top layer.
 //!
 //! A line's id is its index in the text (from 0, as in the API); its
 //! `number` property is what the gutter shows. Carets and selections are
@@ -10,7 +10,7 @@
 
 use super::super::model::{EditKind, Metrics, Pos, Sel, TextEdit};
 use super::super::services::InlineKind;
-use super::{CodeEditor, MINIMAP_W, POPUP_ROWS};
+use super::{CodeEditor, MINIMAP_W};
 use renderfi::native::{Rect, WidgetCx};
 use renderfi::{InspectBuilder, RegionPath, Value};
 
@@ -19,7 +19,6 @@ const LINE_VARS: &[&str] = &["--code-bg", "--code-fg", "--code-current-line", "-
 const FOLD_VARS: &[&str] = &["--code-fold", "--code-icon-fold-open", "--code-icon-fold-closed", "--icon-size"];
 const SEL_VARS: &[&str] = &["--code-selection", "--code-selection-other"];
 const MINIMAP_VARS: &[&str] = &["--code-minimap", "--code-minimap-slider"];
-const POPUP_VARS: &[&str] = &["--code-popup", "--code-popup-fg", "--code-popup-border", "--code-popup-selected", "--code-popup-radius"];
 const THUMB_VARS: &[&str] = &["--code-scrollbar", "--code-scrollbar-color", "--code-scrollbar-hover-color", "--code-scrollbar-active-color", "--code-scrollbar-track-color", "--code-scrollbar-size", "--code-scrollbar-hover-size", "--code-scrollbar-radius"];
 const BARS: [&str; 2] = ["vertical", "horizontal"];
 
@@ -222,23 +221,7 @@ impl CodeEditor {
             b.end();
         }
 
-        // ---- the completion list and its rows
-        if let (Some(r), Some(c)) = (self.popup_rect(), &self.completion) {
-            b.begin("completion", "", r);
-            b.prop("items", c.shown.len() as i64);
-            b.vars(POPUP_VARS);
-            for (k, &idx) in c.shown.iter().enumerate().skip(c.top).take(POPUP_ROWS) {
-                let item = &c.list.items[idx];
-                let y = r.y + 2.0 + (k - c.top) as f32 * self.lh;
-                b.begin("item", idx, Rect::new(r.x + 2.0, y, r.width - 4.0, self.lh).intersect(&r));
-                b.label(&item.label);
-                b.selected(k == c.selected);
-                b.prop("kind", word(item.kind));
-                b.prop("detail", item.detail.as_str());
-                b.end();
-            }
-            b.end();
-        }
+        // (the completion list is nodes in the top layer: `code-editor::part(completion)`)
 
         // ---- the scroll bar thumbs
         for (i, name) in BARS.into_iter().enumerate() {

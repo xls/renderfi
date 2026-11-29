@@ -40,7 +40,7 @@ pub(crate) const BUTTON: &str = "widget:code-find-button";
 pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     let row = [("flex-direction", "row"), ("align-items", "center"), ("flex-shrink", "0")];
     add_type(ctx, "code-find-bar", "box", "The find bar of a code-editor (Ctrl+F). Made by the widgets.",
-        &[("role", "search"), ("label", "Find"), ("flex-direction", "column"), ("on-press", BUTTON), ("cursor", "default")], vec![])?;
+        &[("role", "group"), ("label", "Find"), ("flex-direction", "column"), ("on-press", BUTTON), ("cursor", "default")], vec![])?;
     add_type(ctx, "code-find-row", "box", "The row of the find field in the find bar. Made by the widgets.", &row, vec![])?;
     add_type(ctx, "code-replace-row", "box", "The row of the replace field in the find bar. Made by the widgets.", &row, vec![])?;
     add_type(ctx, "code-goto-row", "box", "The row of the line field (Ctrl+G) in the find bar. Made by the widgets.", &row, vec![])?;
@@ -87,14 +87,20 @@ pub(crate) struct FindBar {
 /// The toggles in their order: case, whole word, regex.
 const TOGGLES: [(&str, &str, &str); 3] = [("case", "Aa", "Match Case (Alt+C)"), ("word", "ab", "Match Whole Word (Alt+W)"), ("regex", ".*", "Use Regular Expression (Alt+R)")];
 
+/// What a button shows: an icon (by name) or a short text.
+enum Face<'a> {
+    Icon(&'a str),
+    Text(&'a str),
+}
+
 /// A button with an icon or a short text.
-fn button(ui: &mut Ui, parent: NodeId, index: usize, ty: &str, class: &str, icon_src: Option<&str>, text: &str, tip: &str) -> Result<NodeId, Error> {
+fn button(ui: &mut Ui, parent: NodeId, index: usize, ty: &str, class: &str, face: Face, tip: &str) -> Result<NodeId, Error> {
     let b = add(ui, parent, index, ty, class)?;
-    match icon_src {
-        Some(src) => {
+    match face {
+        Face::Icon(src) => {
             icon(ui, b, 0, src, "")?;
         }
-        None => {
+        Face::Text(text) => {
             let t = ui.add(Some(b), "text", "")?;
             ui.set(t, atoms::TEXT, text)?;
             ui.set(t, atoms::POINTER_EVENTS, "none")?;
@@ -116,30 +122,30 @@ impl FindBar {
         let find_row = add(ui, bar, 0, "code-find-row", "")?;
         let replace_row = add(ui, bar, 1, "code-replace-row", "")?;
         let goto_row = add(ui, bar, 2, "code-goto-row", "")?;
-        let expand = button(ui, find_row, 0, "code-find-expand", "", Some("rf-right"), "", &format!("Toggle Replace ({})", keys::shortcut(keys, CodeCommand::Replace)))?;
+        let expand = button(ui, find_row, 0, "code-find-expand", "", Face::Icon("rf-right"), &format!("Toggle Replace ({})", keys::shortcut(keys, CodeCommand::Replace)))?;
         let input = add(ui, find_row, 1, "code-find-input", "")?;
         ui.set(input, atoms::PLACEHOLDER, "Find")?;
         ui.set(input, atoms::PLACEHOLDER_KEY, "rf.code.find")?;
         ui.set(input, atoms::LABEL, "Find")?;
         let mut toggles = [NodeId::default(); 3];
         for (i, (class, text, tip)) in TOGGLES.into_iter().enumerate() {
-            toggles[i] = button(ui, find_row, 2 + i, "code-find-toggle", class, None, text, tip)?;
+            toggles[i] = button(ui, find_row, 2 + i, "code-find-toggle", class, Face::Text(text), tip)?;
             ui.set(toggles[i], atoms::CHECKED, false)?;
         }
         let count = add(ui, find_row, 5, "code-find-count", "")?;
         ui.set(count, atoms::TEXT, "No results")?;
         let next = keys::shortcut(keys, CodeCommand::FindNext);
         let prev = keys::shortcut(keys, CodeCommand::FindPrevious);
-        button(ui, find_row, 6, "code-find-button", "prev", Some("rf-up"), "", &format!("Previous Match (Shift+Enter, {prev})"))?;
-        button(ui, find_row, 7, "code-find-button", "next", Some("rf-down"), "", &format!("Next Match (Enter, {next})"))?;
-        button(ui, find_row, 8, "code-find-button", "close", Some("rf-close"), "", "Close (Escape)")?;
+        button(ui, find_row, 6, "code-find-button", "prev", Face::Icon("rf-up"), &format!("Previous Match (Shift+Enter, {prev})"))?;
+        button(ui, find_row, 7, "code-find-button", "next", Face::Icon("rf-down"), &format!("Next Match (Enter, {next})"))?;
+        button(ui, find_row, 8, "code-find-button", "close", Face::Icon("rf-close"), "Close (Escape)")?;
         let replace = add(ui, replace_row, 0, "code-replace-input", "")?;
         ui.set(replace, atoms::PLACEHOLDER, "Replace")?;
         ui.set(replace, atoms::PLACEHOLDER_KEY, "rf.code.replace")?;
         ui.set(replace, atoms::LABEL, "Replace")?;
         let all = if keys == EditKeys::Mac { "Cmd+Alt+Enter" } else { "Ctrl+Alt+Enter" };
-        button(ui, replace_row, 1, "code-find-button", "replace", None, "Replace", "Replace (Enter)")?;
-        button(ui, replace_row, 2, "code-find-button", "replace-all", None, "All", &format!("Replace All ({all})"))?;
+        button(ui, replace_row, 1, "code-find-button", "replace", Face::Text("Replace"), "Replace (Enter)")?;
+        button(ui, replace_row, 2, "code-find-button", "replace-all", Face::Text("All"), &format!("Replace All ({all})"))?;
         let goto = add(ui, goto_row, 0, "code-goto-input", "")?;
         ui.set(goto, atoms::LABEL, "Go to line")?;
         Ok(FindBar { editor, bar, find_row, replace_row, goto_row, input, replace, goto, count, expand, toggles, mode: FindMode::Find, open: false, error: None })

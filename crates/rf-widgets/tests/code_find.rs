@@ -114,7 +114,7 @@ fn toggles_case_word_and_regex() {
     // the toggles are checkboxes for a screen reader
     let toggle = t.ui.select("code-find-toggle.regex").unwrap()[0];
     assert_eq!(t.ui.get(toggle, "checked").unwrap(), renderfi::Value::Bool(true));
-    assert_eq!(t.ui.get(toggle, "role").unwrap().as_str(), Some("checkbox"));
+    assert_eq!(t.access(&rf_testkit::node(toggle)).role, "checkbox");
 }
 
 #[test]
@@ -252,6 +252,7 @@ fn the_bar_keeps_the_caret_line_visible() {
     let b = bar(&t, ed);
     let br = t.rect_of(b.bar);
     // the match is in view, below the bar
+    t.ui.display_list();
     let parts = t.ui.regions(ed).unwrap();
     let s = parts.iter().find(|r| r.kind == "selection").expect("the match is selected and in view");
     assert!(s.rect.y >= br.y + br.height - 1.0, "match {:?} under the bar {br:?}", s.rect);
@@ -421,9 +422,9 @@ fn the_edit_menu_has_the_find_commands_with_keys() {
     for c in [CodeCommand::Find, CodeCommand::Replace, CodeCommand::GoToLine, CodeCommand::ToggleComment] {
         assert!(items.contains(&want(c)), "{c:?} in {items:?}");
     }
-    // choosing Find opens the bar
-    let find = t.ui.select("#rf-edit-menu menu-item").unwrap().into_iter().find(|&n| t.ui.get(n, "text").unwrap().as_str() == Some("Find")).unwrap();
-    t.update();
+    // choosing Find in the open menu opens the bar
+    let rows = t.rows();
+    let find = rows.into_iter().find(|&r| t.row_text(r) == "Find").expect("a Find row");
     let at = t.center_of(find);
     t.click(at);
     t.update();

@@ -88,6 +88,9 @@ pub(crate) const COLOR_ACTION: &str = "widget:code-color";
 /// "replace", "goto" or "close"): the widgets open or close the bar.
 pub(crate) const FIND_ACTION: &str = "widget:code-find";
 
+/// The editor's popups as nodes in the top layer (see `crate::overlay`).
+pub const POPUPS: crate::overlay::OverlaySource = view::popups::SOURCE;
+
 use renderfi::native::prop;
 use renderfi::{Error, Kind, NodeId, TypeId, Ui, Value, WidgetCx};
 

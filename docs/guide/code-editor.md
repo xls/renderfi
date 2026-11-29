@@ -177,7 +177,7 @@ Ctrl+F (Cmd+F on macOS) opens the find bar at the top right of the editor, over 
 - **Go to line.** Ctrl+G shows a line field in the same place. Type `42`, or `42:7` for a column. The editor shows the line while you type. Enter goes there and closes the bar.
 - **Closing.** Escape (in the bar or in the text) closes the bar. The matches go and the focus goes back to the text. The next Ctrl+F shows the last search again.
 
-The bar keeps the caret's line out from under it: the editor scrolls so that the selected match is below the bar. For a screen reader the bar is a `search` group. The fields are a `searchbox` and text boxes with labels. The buttons have names with their keys. The count is a `status`, so a screen reader reads it when it changes.
+The bar keeps the caret's line out from under it: the editor scrolls so that the selected match is below the bar. For a screen reader the bar is a group named Find. The fields are a `searchbox` and text boxes with labels. The buttons have names with their keys. The count is a `status`, so a screen reader reads it when it changes.
 
 Each part has a `::part()` name, so a skin styles it like any widget:
 
@@ -213,6 +213,29 @@ An app with a find bar of its own sets `find-bar="none"`. The keys then only sen
 - **Diagnostics.** `code::set_diagnostics` draws squiggly lines (errors, warnings, info; hints get a thin line) and shows the message when the pointer rests on them.
 
 Markers, diagnostics, folds and find matches move with the text when it changes.
+
+## Popups
+
+The editor has four popups: the completion list, the doc of the selected item, signature help and the hover tooltip with its picture. They are nodes in the top layer, not drawings of the editor. So the editor's box and the scroll containers around it never cut them. A list that has no room below its line opens above it, and every popup stays inside the window. The keys stay with the editor: Up, Down, Page Up and Page Down move in the list, Enter and Tab put the item in, and Escape closes it. A click on a row puts that item in, and the editor keeps the focus. When the editor loses the focus, the popups close. When their line scrolls out of view, they close too.
+
+The popups need the widgets in the UI, as the find bar does. They are parts of the editor:
+
+| part | what it is |
+|---|---|
+| `popup` | every popup. It also has the class of what it shows: `completion`, `signature` or `hover` (so `code-editor::part(completion)` is the list) |
+| `popup-row` | a row of the list (class `selected`) |
+| `popup-icon`, `popup-swatch` | the mark of the item's kind, or its color square |
+| `popup-label`, `popup-detail` | the text of the item, and the text at its right |
+| `popup-line`, `popup-text` | the line of signature help and its pieces (class `active` for the current parameter) |
+| `popup-doc` | the doc: beside the list (class `side`) or under the line |
+| `popup-picture` | the picture of a tooltip |
+
+```css
+code-editor::part(completion) { border-radius: 8 }
+code-editor::part(popup-row) { height: 22 }
+```
+
+The default look uses the editor's variables: `--code-popup`, `--code-popup-fg`, `--code-popup-border`, `--code-popup-selected` and `--code-popup-radius`. The popups are a general mechanism of rf-widgets: another native widget gives its popups the same way (`rf_widgets::overlay`, `Widgets::register_overlays`).
 
 ## Themes
 

@@ -1140,6 +1140,7 @@ enum RfCodeEventType
   RF_CODE_EVENT_DEFINITION 12
   RF_CODE_EVENT_GUTTER_CLICK 13
   RF_CODE_EVENT_COMPLETION_ACCEPTED 14
+  RF_CODE_EVENT_GO_TO_LINE 15
 struct RfCodePosition size=8 align=4
   line offset=0 size=4
   column offset=4 size=4

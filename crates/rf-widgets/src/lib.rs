@@ -51,6 +51,7 @@ pub mod datagrid;
 #[cfg(feature = "dock")]
 pub mod dock;
 mod missing;
+pub mod overlay;
 #[cfg(feature = "basic")]
 mod off;
 #[cfg(all(feature = "basic", not(feature = "data-grid")))]

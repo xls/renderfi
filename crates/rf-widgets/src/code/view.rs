@@ -23,6 +23,9 @@ use std::sync::Arc;
 /// The parts for tools (`NativeWidget::inspect`).
 #[path = "parts.rs"]
 mod parts;
+/// The popups as nodes in the top layer.
+#[path = "popups.rs"]
+pub(crate) mod popups;
 
 /// Lines longer than this (bytes) are laid out and drawn up to here only.
 const MAX_LAYOUT: usize = 10_000;
@@ -151,8 +154,6 @@ struct Colors {
     deleted: u32,
     /// The scroll bars.
     scrollbar: ScrollbarStyle,
-    /// Radius of the popups.
-    popup_radius: f32,
     /// Icons of the fold arrows (names or inline SVG). None: the built-in arrows.
     fold_open: Option<std::sync::Arc<str>>,
     fold_closed: Option<std::sync::Arc<str>>,
@@ -174,10 +175,6 @@ struct Colors {
     guide: u32,
     fold: u32,
     folded: u32,
-    popup: u32,
-    popup_fg: u32,
-    popup_border: u32,
-    popup_sel: u32,
     slider: u32,
     tokens: [u32; Kind::ALL.len()],
 }
@@ -203,7 +200,6 @@ fn colors(cx: &WidgetCx) -> Colors {
         added: c("--code-added"),
         modified: c("--code-modified"),
         deleted: c("--code-deleted"),
-        popup_radius: px("--code-popup-radius", 4.0),
         fold_open: crate::skin::icon(cx, "--code-icon-fold-open"),
         fold_closed: crate::skin::icon(cx, "--code-icon-fold-closed"),
         icon_size: crate::skin::px_or(cx, "--icon-size", 12.0).clamp(4.0, 64.0),
@@ -223,10 +219,6 @@ fn colors(cx: &WidgetCx) -> Colors {
         guide: c("--code-indent-guide"),
         fold: c("--code-fold"),
         folded: c("--code-folded"),
-        popup: c("--code-popup"),
-        popup_fg: c("--code-popup-fg"),
-        popup_border: c("--code-popup-border"),
-        popup_sel: c("--code-popup-selected"),
         slider: c("--code-minimap-slider"),
         tokens,
     }
@@ -387,6 +379,10 @@ pub struct CodeEditor {
     bar_h: f32,
     /// Word wrap is on (`word-wrap`, Alt+Z).
     pub(crate) wrap: bool,
+    /// The popups the widgets last asked for (`popups.rs`), and whether
+    /// any shows: a paint that finds others asks for a frame.
+    pub(crate) popups_fetched: Vec<crate::overlay::OverlaySpec>,
+    popups_shown: bool,
     /// The rows of each line when word wrap is on.
     wrapping: Wrap,
     /// Lines changed that the minimap has not drawn again yet.
@@ -441,6 +437,8 @@ impl CodeEditor {
             wrap: false,
             wrapping: Wrap::default(),
             minimap_change: None,
+            popups_fetched: Vec::new(),
+            popups_shown: false,
         };
         let text = cx.prop_string("text");
         if !text.is_empty() {
@@ -1085,14 +1083,6 @@ impl CodeEditor {
         cx.focus();
         self.tooltip = None;
         let (w, h) = (self.size.width, self.size.height);
-        // the completion list
-        if let Some(i) = self.popup_row_at(x, y) {
-            if let Some(c) = &mut self.completion {
-                c.selected = i;
-            }
-            self.accept_completion(cx);
-            return Handled::Yes;
-        }
         // the scroll bars (renderfi::scrollbar): drag the thumb, page on the track
         for i in 0..2 {
             let Some(g) = self.bar_geom(i).filter(|_| button == PointerButton::Primary) else { continue };
@@ -1617,20 +1607,6 @@ impl CodeEditor {
 
     // ---- painting ---------------------------------------------------------------
 
-    /// The rectangle of the completion list (local), if open.
-    fn popup_rect(&self) -> Option<Rect> {
-        let c = self.completion.as_ref()?;
-        let rows = c.shown.len().min(POPUP_ROWS) as f32;
-        let p = self.doc.pos(c.list.start.min(self.doc.len()));
-        let row = self.place(p).0;
-        let w = 320.0f32.min(self.size.width - 8.0);
-        let h = rows * self.lh + 4.0;
-        let below = self.row_y(row) + self.lh;
-        let y = if below + h > self.size.height && self.row_y(row) - h > 0.0 { self.row_y(row) - h } else { below };
-        let x = (self.text_x() + self.col_x_estimate(p) - self.scroll_x - 20.0).clamp(0.0, (self.size.width - w).max(0.0));
-        Some(Rect::new(x, y, w, h))
-    }
-
     /// About the x of a place in its row (cells times the width of a character).
     fn col_x_estimate(&self, p: Pos) -> f32 {
         let t = self.doc.line(p.line);
@@ -1638,37 +1614,34 @@ impl CodeEditor {
         t[a.min(p.col)..t.floor_char_boundary(p.col)].chars().map(|c| if c == '\t' { 4.0 } else { 1.0 }).sum::<f32>() * self.cw
     }
 
-    fn popup_row_at(&self, x: f32, y: f32) -> Option<usize> {
-        let r = self.popup_rect()?;
-        let c = self.completion.as_ref()?;
-        if x < r.x || x > r.x + r.width || y < r.y + 2.0 || y > r.y + r.height - 2.0 {
-            return None;
-        }
-        let i = c.top + ((y - r.y - 2.0) / self.lh) as usize;
-        (i < c.shown.len()).then_some(i)
-    }
-
-    fn paint_impl(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+    /// The sizes of the font and the box now, the rows, and the scroll
+    /// that shows the caret: what painting and the popups start from.
+    pub(crate) fn measure_now(&mut self, cx: &mut WidgetCx) {
         let mut style = cx.text_style();
         style.nowrap = true;
         self.style = style;
-        let m = p.text_layout("M", &style, None);
+        let m = cx.text_layout("M", &style, None);
         self.lh = m.height().ceil().max(4.0);
         self.cw = m.width().max(1.0);
         self.deco.sw = (self.lh - 2.0).max(8.0);
         self.size = cx.size();
-        self.now = cx.time();
-        self.skin.refresh(cx, colors);
-        // (taken out while painting: the code below borrows `self`)
-        let Some(col) = self.skin.take() else { return };
-        (self.m, self.bar_style) = (col.m, col.scrollbar);
-        let (w, h) = (self.size.width, self.size.height);
         self.sync_rows();
         if self.reveal {
             self.reveal = false;
             self.scroll_to_caret(cx);
         }
         self.clamp_scroll();
+    }
+
+    fn paint_impl(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+        self.now = cx.time();
+        self.skin.refresh(cx, colors);
+        // (taken out while painting: the code below borrows `self`)
+        let Some(col) = self.skin.take() else { return };
+        (self.m, self.bar_style) = (col.m, col.scrollbar);
+        self.measure_now(cx);
+        let style = self.style;
+        let (w, h) = (self.size.width, self.size.height);
         let focused = cx.is_focused();
         let (r0, r1) = self.rows_in_view();
         // each row in view: its line, the columns it shows, and if it is
@@ -2015,101 +1988,15 @@ impl CodeEditor {
             }
         }
 
-        // ---- popups: signature help, completions, the tooltip
+        // the popups (completions, signature help, the tooltip) are nodes
+        // in the top layer (popups.rs): when what they show changed, the
+        // widgets make them again at the next frame
         let (prim_row, prim_a) = self.place(self.doc.pos(prim.head));
-        // (the text of the popups wraps; the lines of the editor do not)
-        let wrapped = TextStyle { nowrap: false, ..style };
-        if let Some(sig) = &self.signature {
-            let lay = p.text_layout(&sig.label, &style, None);
-            let pw = (lay.width() + 16.0).min(w - 8.0);
-            let doc_lay = (!sig.doc.is_empty()).then(|| p.text_layout(&sig.doc, &style, Some(pw - 16.0)));
-            let ph = self.lh + 8.0 + doc_lay.as_ref().map_or(0.0, |d| d.height() + 4.0);
-            let x = (ox + self.col_x_estimate(self.doc.pos(prim.head))).clamp(0.0, (w - pw).max(0.0));
-            let y = (self.row_y(prim_row) - ph - 2.0).max(0.0);
-            p.shadow(Rect::new(x, y, pw, ph), 4.0, 8.0, 0x6000_0000);
-            p.rounded_rect(Rect::new(x, y, pw, ph), 4.0, col.popup);
-            p.border(Rect::new(x, y, pw, ph), 4.0, 1.0, col.popup_border);
-            let mut runs = vec![(sig.label.len(), col.popup_fg)];
-            if let Some(&(a, b)) = sig.params.get(sig.active) {
-                runs = vec![(a, col.popup_fg), (b, col.tokens[Kind::Function as usize]), (sig.label.len(), col.popup_fg)];
-            }
-            p.draw_text_runs(&lay, x + 8.0, y + 4.0, &runs);
-            if let Some(d) = doc_lay {
-                p.draw_text(&d, x + 8.0, y + 8.0 + self.lh, col.num);
-            }
-        }
-        if let (Some(r), Some(c)) = (self.popup_rect(), &self.completion) {
-            p.shadow(r, 4.0, 10.0, 0x7000_0000);
-            p.rounded_rect(r, col.popup_radius, col.popup);
-            p.border(r, col.popup_radius, 1.0, col.popup_border);
-            p.push_clip(r, col.popup_radius);
-            for (k, &idx) in c.shown.iter().enumerate().skip(c.top).take(POPUP_ROWS) {
-                let item = &c.list.items[idx];
-                let y = r.y + 2.0 + (k - c.top) as f32 * self.lh;
-                if k == c.selected {
-                    p.rect(Rect::new(r.x + 2.0, y, r.width - 4.0, self.lh), col.popup_sel);
-                }
-                let (letter, var) = item.kind.icon();
-                // the kind's color is the color of a token
-                let ic = Kind::ALL.iter().find(|k| k.css_var() == var).map_or(col.fg, |k| col.tokens[*k as usize]);
-                if let Some(color) = item.color {
-                    // a color item: the color itself
-                    swatch(p, Rect::new(r.x + 5.0, y, self.lh, self.lh), color, col.popup_fg);
-                } else {
-                    p.rounded_rect(Rect::new(r.x + 6.0, y + 3.0, self.lh - 6.0, self.lh - 6.0), 2.0, (ic & 0x00FF_FFFF) | 0x3300_0000);
-                    let il = p.text_layout(&letter.to_string(), &style, None);
-                    p.draw_text(&il, r.x + 6.0 + (self.lh - 6.0 - il.width()) / 2.0, y, ic);
-                }
-                let lay = p.text_layout(&item.label, &style, None);
-                p.draw_text(&lay, r.x + self.lh + 4.0, y, col.popup_fg);
-                if !item.detail.is_empty() {
-                    let dl = p.text_layout(&item.detail, &style, None);
-                    let dx = (r.x + r.width - dl.width() - 8.0).max(r.x + self.lh + 12.0 + lay.width());
-                    p.draw_text(&dl, dx, y, col.num);
-                }
-            }
-            p.pop_clip();
-            // what the selected item is, beside the list (under it when there is no room)
-            if let Some(item) = c.current().filter(|i| !i.doc.is_empty()) {
-                let dw = 300.0f32.min(w - 8.0);
-                let dl = p.text_layout(&item.doc, &wrapped, Some(dw - 16.0));
-                let dh = dl.height() + 10.0;
-                let (dx, dy) = if r.x + r.width + 2.0 + dw <= w {
-                    (r.x + r.width + 2.0, r.y)
-                } else if r.x - dw - 2.0 >= 0.0 {
-                    (r.x - dw - 2.0, r.y)
-                } else {
-                    (r.x, r.y + r.height + 2.0)
-                };
-                let dr = Rect::new(dx, dy, dw, dh);
-                p.shadow(dr, 4.0, 10.0, 0x7000_0000);
-                p.rounded_rect(dr, col.popup_radius, col.popup);
-                p.border(dr, col.popup_radius, 1.0, col.popup_border);
-                p.draw_text(&dl, dx + 8.0, dy + 5.0, col.popup_fg);
-            }
-        }
-        if let Some((x, y, text, picture)) = &self.tooltip {
-            let lay = p.text_layout(text, &wrapped, Some(420.0));
-            let (pw, ph) = picture.as_ref().map_or((0.0, 0.0), |q| (q.width, q.height + 6.0));
-            let (tw, th) = (lay.width().max(pw) + 16.0, if text.is_empty() { ph + 4.0 } else { lay.height() + ph + 10.0 });
-            let tx0 = x.min(w - tw - 4.0).max(0.0);
-            let row_top = self.row_y(((*y as f64 + self.scroll_y) / self.lh as f64) as usize);
-            let ty = if row_top - th - 2.0 > 0.0 { row_top - th - 2.0 } else { row_top + self.lh + 2.0 };
-            p.shadow(Rect::new(tx0, ty, tw, th), 4.0, 8.0, 0x6000_0000);
-            p.rounded_rect(Rect::new(tx0, ty, tw, th), 4.0, col.popup);
-            p.border(Rect::new(tx0, ty, tw, th), 4.0, 1.0, col.popup_border);
-            if let Some(q) = picture {
-                // (squares behind it: a picture with clear parts shows what is clear)
-                let r = Rect::new(tx0 + 8.0, ty + 5.0, q.width, q.height);
-                checker(p, r, 8.0);
-                if q.vector {
-                    p.svg(&q.src, r, 0xFF20_2020);
-                } else {
-                    p.image(&q.src, r);
-                }
-            }
-            if !text.is_empty() {
-                p.draw_text(&lay, tx0 + 8.0, ty + 5.0 + ph, col.popup_fg);
+        if self.completion.is_some() || self.signature.is_some() || self.tooltip.is_some() || self.popups_shown {
+            let now = self.overlays(cx);
+            self.popups_shown = !now.is_empty();
+            if now != self.popups_fetched {
+                cx.request_frame();
             }
         }
 
