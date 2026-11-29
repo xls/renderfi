@@ -290,10 +290,10 @@ declare namespace rf {
     type StoreViewKind = "list" | "dataGrid" | "treeView" | "record";
 
     /** What rfTextEdit does to editable content (a node with contenteditable): the commands of a toolbar, of the keys and of scripts. Each one is one undo step and sends beforeinput and input like the user's own edits. */
-    type TextCommand = "insertText" | "insertParagraph" | "insertLineBreak" | "deleteBackward" | "deleteForward" | "bold" | "italic" | "underline" | "strikethrough" | "code" | "link" | "removeFormat" | "paragraph" | "heading" | "blockquote" | "bulletList" | "numberedList" | "indent" | "outdent" | "alignStart" | "alignCenter" | "alignEnd" | "alignJustify" | "undo" | "redo" | "selectAll" | "copy" | "cut" | "paste" | "pastePlain" | "setMarkup";
+    type TextCommand = "insertText" | "insertParagraph" | "insertLineBreak" | "deleteBackward" | "deleteForward" | "bold" | "italic" | "underline" | "strikethrough" | "code" | "link" | "removeFormat" | "paragraph" | "heading" | "blockquote" | "bulletList" | "numberedList" | "indent" | "outdent" | "alignStart" | "alignCenter" | "alignEnd" | "alignJustify" | "undo" | "redo" | "selectAll" | "copy" | "cut" | "paste" | "pastePlain" | "setMarkup" | "textColor" | "highlight" | "fontSize" | "fontFamily";
 
     /** The inline styles of text in editable content. */
-    type TextMarkFlagsBit = "bold" | "italic" | "underline" | "strikethrough" | "code" | "link";
+    type TextMarkFlagsBit = "bold" | "italic" | "underline" | "strikethrough" | "code" | "link" | "color" | "highlight" | "fontSize" | "fontFamily";
     type TextMarkFlags = number | TextMarkFlagsBit[];
 
     /** What a block of editable content is. */
@@ -303,7 +303,7 @@ declare namespace rf {
     type TextAlign = "start" | "center" | "end" | "justify";
 
     /** The inputType of a beforeinput or input event, as in the Input Events spec of the web (rfGetEditInputTypeName gives the web name, such as insertText). */
-    type EditInputType = "insertText" | "insertReplacementText" | "insertLineBreak" | "insertParagraph" | "insertOrderedList" | "insertUnorderedList" | "insertFromPaste" | "insertFromDrop" | "insertCompositionText" | "insertLink" | "deleteContentBackward" | "deleteContentForward" | "deleteWordBackward" | "deleteWordForward" | "deleteByCut" | "deleteByDrag" | "historyUndo" | "historyRedo" | "formatBold" | "formatItalic" | "formatUnderline" | "formatStrikeThrough" | "formatCode" | "formatRemove" | "formatBlock" | "formatIndent" | "formatOutdent" | "formatJustifyLeft" | "formatJustifyCenter" | "formatJustifyRight" | "formatJustifyFull";
+    type EditInputType = "insertText" | "insertReplacementText" | "insertLineBreak" | "insertParagraph" | "insertOrderedList" | "insertUnorderedList" | "insertFromPaste" | "insertFromDrop" | "insertCompositionText" | "insertLink" | "deleteContentBackward" | "deleteContentForward" | "deleteWordBackward" | "deleteWordForward" | "deleteByCut" | "deleteByDrag" | "historyUndo" | "historyRedo" | "formatBold" | "formatItalic" | "formatUnderline" | "formatStrikeThrough" | "formatCode" | "formatRemove" | "formatBlock" | "formatIndent" | "formatOutdent" | "formatJustifyLeft" | "formatJustifyCenter" | "formatJustifyRight" | "formatJustifyFull" | "formatFontColor" | "formatBackColor" | "formatFontName" | "formatFontSize";
 
     /** A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch. [own: caller, destroy: rfDestroyWatch] */
     type Watch = number;
@@ -1844,7 +1844,7 @@ declare namespace rf {
         /** The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus. */
         node: Node;
         command: TextCommand;
-        /** RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL. */
+        /** RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup; RF_TEXT_COMMAND_TEXT_COLOR and RF_TEXT_COMMAND_HIGHLIGHT: a CSS color; RF_TEXT_COMMAND_FONT_SIZE: a CSS size; RF_TEXT_COMMAND_FONT_FAMILY: a font-family list. Else NULL. */
         text: string | null;
         /** RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0. */
         level: number;
@@ -1852,8 +1852,16 @@ declare namespace rf {
 
     /** The styles at the selection of editable content, for the state of a toolbar (is the selection bold?). */
     interface TextFormat {
-        /** The styles all of the selected text has; with only a caret, what typing there gives. */
+        /** The styles all of the selected text has; with only a caret, what typing there gives. RF_TEXT_MARK_COLOR_BIT and the other value bits: all of it has the same value. */
         marks: TextMarkFlags;
+        /** The value styles (RF_TEXT_MARK_COLOR_BIT, RF_TEXT_MARK_HIGHLIGHT_BIT, RF_TEXT_MARK_FONT_SIZE_BIT, RF_TEXT_MARK_FONT_FAMILY_BIT) that differ over the selection: a toolbar shows them as mixed. */
+        mixed: TextMarkFlags;
+        /** The text color (0xAARRGGBB, straight alpha) when marks has RF_TEXT_MARK_COLOR_BIT, else 0. */
+        color: number;
+        /** The highlight color (0xAARRGGBB) when marks has RF_TEXT_MARK_HIGHLIGHT_BIT, else 0. */
+        highlight: number;
+        /** The font size in CSS pixels when marks has RF_TEXT_MARK_FONT_SIZE_BIT, else 0. */
+        fontSize: number;
         /** The kind of the block of the selection's focus. */
         block: TextBlockKind;
         /** Its heading level (1 to 6), else 0. */
