@@ -58,9 +58,17 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:focus-within` | `.field:focus-within` | the node or a node inside it has the focus |
 | `:focus-visible` | `.btn:focus-visible` | the node has the focus and should show a ring: the focus came from the keyboard or from code, or the node is a text field |
 | `:enabled` | `input:enabled` | not `:disabled` |
-| `:read-write` | `input:read-write` | a text field (`input`, `textarea`) the user can change: not `readonly`, not `disabled` |
+| `:read-write` | `input:read-write` | a text field (`input`, `textarea`) the user can change: not `readonly`, not `disabled`; also the node with `contenteditable` (not the nodes inside it) |
 | `:read-only` | `input:read-only` | not `:read-write` (every other node, too) |
 | `:placeholder-shown` | `input:placeholder-shown` | a field with a `placeholder` and no text |
+| `:user-valid` | `input:user-valid` | `validity` is `user-valid`: right after the user changed it, or after a submit. It also matches `:valid` |
+| `:required`, `:optional` | `input:required` | a control that has the property `required` (`input`, the widgets with form rules), with `required` set, or not set |
+| `:indeterminate` | `checkbox:indeterminate` | `indeterminate` is set: a checkbox in the mixed state, a `progress` with no known value |
+| `:in-range`, `:out-of-range` | `input:out-of-range` | a control that has a `min` (`input`, `number-field`, `slider`, `date-picker`) with a `min` or a `max`: its value (`value`, else the text) is inside, or outside. Numbers compare as numbers, dates (`2026-01-31`) as text. An empty value is in range |
+| `:default` | `dialog-button:default` | `default` is set: the button of a dialog that Enter picks, a `checkbox` or `toggle` the markup marks as checked at first (`checked default`) |
+| `:modal` | `dialog:modal` | `modal` is set (an open modal dialog or drawer) |
+| `:popover-open` | `.menu:popover-open` | a node in the top layer that is not modal: the popups, menus and tooltips of the widgets, a dialog that is not modal. A `backdrop` is not |
+| `:fullscreen` | `:fullscreen .bar` | never yet: the window's fullscreen state does not reach the styles |
 | `:first-child`, `:last-child`, `:only-child` | `.row:last-child` | |
 | `:nth-child()`, `:nth-last-child()` | `.row:nth-child(odd)`, `:nth-child(3n+1)`, `:nth-child(-n+3)`, `:nth-child(2 of .on)` | a number, `odd`, `even` or `an+b`, counted from 1; `of S` counts only the siblings `S` matches |
 | `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()` | `text:first-of-type` | like the `child` forms, counting only siblings of the node's type |
@@ -208,6 +216,7 @@ What it costs: nothing when no sheet has a `::before` or `::after` rule. With on
 | `:visited` | never: an app has no history of visits |
 | `:target` | the node the app named: `ui.set_target(Some(node))` (for a link with `href="#id"`: `ui.set_target(ui.find("id"))`) |
 | `:exiting` | a node removed with `ui.remove(node)` that stays until its exit motion ends (only renderfi has it, see [Exit motion](#exit-motion-of-removed-nodes)) |
+| `dialog::backdrop` | the `backdrop` node around a node in the top layer: it covers the window under the node. The rule matches the backdrop whose first child matches the rest of the selector. rf-widgets puts each modal dialog and modal drawer in one and dims it with `dialog::backdrop { background-color: var(--backdrop) }`; with no rule a backdrop is transparent. It is a real node, so transitions, `@starting-style` and animations work on it. The popups of the widgets have none |
 
 `::placeholder` and `::selection` rules become rules for the node itself, so they cost what a plain rule costs. A rule that mixes them with other selectors in one list is an error.
 
@@ -215,15 +224,13 @@ What it costs: nothing when no sheet has a `::before` or `::after` rule. With on
 
 ```css bad
 .a::first-line { color: #ff0000 }
-.b::backdrop { color: #ff0000 }
 @import url(theme.css);
 @page { margin: 1cm }
 ```
 
 ```text
-1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-2:3: the pseudo-element '::backdrop' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-4:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; there is no printing: leave it out
+1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; there is no printing: leave it out
 ```
 
 ## Properties
@@ -381,11 +388,20 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | property | values | default |
 |---|---|---|
 | `scroll-behavior` | `auto`, `smooth` (programmatic scrolls glide) | `auto` |
-| `overscroll-behavior` | `auto`, `contain`, `none` (chaining to the parent and the rubber band) | `auto` |
+| `overscroll-behavior` | `auto`, `contain`, `none` (chaining to the parent and the rubber band); two values: x, then y | `auto` |
+| `overscroll-behavior-x`, `overscroll-behavior-y` | the same for one axis (also `-inline` and `-block`) | `auto` |
 | `overflow-anchor` | `auto`, `none`. `auto`: when rows of a [virtual list](virtual-lists.md) above the view change their size or come and go, the scroll offset moves with them, so the view stays on what it showed (scroll anchoring) | `auto` |
 | `scroll-snap-type` | `none`, or `x`, `y`, `both`, then `mandatory` or `proximity` | `none` |
 | `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
 | `scroll-padding` | edges: 1 to 4 numbers | `0` |
+| `scroll-padding-top`, `scroll-padding-right`, `scroll-padding-bottom`, `scroll-padding-left` | one side of `scroll-padding` | `0` |
+| `scroll-padding-inline-start`, `scroll-padding-inline-end` | the side where text starts or ends (left or right by `direction`). The shorthands `scroll-padding-inline` and `scroll-padding-block`, and `scroll-padding-block-start` and `-block-end` (top and bottom), work too | `auto` (not set) |
+| `scroll-margin` | edges on an item: scrolling to it keeps that much room around it, and its snap area grows by it | `0` |
+| `scroll-margin-top`, `scroll-margin-right`, `scroll-margin-bottom`, `scroll-margin-left` | one side of `scroll-margin` | `0` |
+| `scroll-margin-inline-start`, `scroll-margin-inline-end` | the side where text starts or ends; also `scroll-margin-inline`, `scroll-margin-block`, `scroll-margin-block-start`, `scroll-margin-block-end` | `auto` (not set) |
+| `scroll-snap-stop` | `normal`, `always` (a fling stops at this item) | `normal` |
+| `scrollbar-width` | `auto`, `thin`, `none` (no bar, but it still scrolls) | `auto` |
+| `scrollbar-color` | `auto`, or two colors: the thumb, then the track. Inherited | `auto` |
 | `scroll-drag` | `none`, `mouse` (a mouse drag scrolls the container, and it flings on) | `none` |
 | `scrollbar-gutter` | `auto`, `stable`, `stable both-edges` (room for the scroll bar as padding, so the bar never covers content) | `auto` |
 | `touch-action` | `auto`, `none`, `pan-x`, `pan-y`, `pan-x pan-y`, `manipulation` (the pans a scroll container may take from a drag that starts on the node: a mouse drag of a `scroll-drag` container, a finger on a touch screen) | `auto` |
@@ -1870,7 +1886,7 @@ Each row says what you write, what happens, and what to use.
 
 | you write | what happens | use instead |
 |---|---|---|
-| `::first-line`, `::first-letter`, `::backdrop` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::marker`, `::placeholder`, `::selection`, `::part(name)` or a real child |
+| `::first-line`, `::first-letter` and other pseudo-elements | the rule is skipped with an error | `::before`, `::after`, `::marker`, `::placeholder`, `::selection`, `::backdrop`, `::part(name)` or a real child |
 | `:visited` | never matches | a class |
 | `content: counter(n)`, `counters()`, `url()`, `open-quote` | no generated node | `attr()` and strings or `ol` markers of the HTML preset |
 | `@namespace`, `@page`, `@charset` | the rule is skipped with an error | leave them out |
@@ -1915,7 +1931,7 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 ```
 
 ```text
-1:6: the pseudo-element '::first-letter' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
+1:6: the pseudo-element '::first-letter' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
 2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; renderfi has no XML namespaces: leave it out
 3:8: unsupported media feature '(min-resolution)': pictures follow the scale by themselves (image-set and svg); supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
 ```

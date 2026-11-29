@@ -316,7 +316,7 @@ A window inside the window: a title bar, content and a row of buttons. A `modal`
 | `dialog-button` `default` | Enter picks it (also Enter in a one-line input without its own `on-submit`) |
 | `dialog-button` `cancel` | Escape and the close button pick it. Without one, the result is `"cancel"` |
 
-- A dialog in markup is hidden until it opens. It stays where it is in the tree, so the rules and variables of its part of the page style it, and it shows in the top layer, above everything: a modal one in a `dialog-backdrop` that takes its place, which it leaves again when it closes.
+- A dialog in markup is hidden until it opens. It stays where it is in the tree, so the rules and variables of its part of the page style it, and it shows in the top layer, above everything: a modal one in a `backdrop` that takes its place (style it with `dialog::backdrop`), which it leaves again when it closes.
 - Enter or Space on a focused `dialog-button` picks it. Keys no widget inside takes go to the dialog.
 - Dialogs stack: a dialog opened from a dialog is on top, Escape closes only the top one, and the focus goes back to the first one.
 - Popups opened inside a modal dialog (a select's list, a calendar) go inside it, so they still work, and lie over it (the newer one in the top layer is on top).
@@ -391,7 +391,7 @@ pub fn answer(a: &Action, answers: &mut Answers) {
 | `close_dialog(&mut ui, node, value)` | close it as if `value` was picked (sends the action) |
 | `open_dialogs() -> Vec<NodeId>` | the open dialogs, the top one last |
 
-`dialog::result(&action)` reads the payload. `rf_widgets::dialog::CLOSE_TIME` is the length of the closing animation. Parts: `dialog-header` (drag it), `dialog-title`, `dialog-close`, `dialog-message` (the message of dialogs made by code), `dialog-buttons`, `dialog-backdrop`.
+`dialog::result(&action)` reads the payload. `rf_widgets::dialog::CLOSE_TIME` is the length of the closing animation. Parts: `dialog-header` (drag it), `dialog-title`, `dialog-close`, `dialog-message` (the message of dialogs made by code), `dialog-buttons`; the `backdrop` around a modal dialog is `dialog::backdrop`.
 
 ## drawer
 
@@ -422,7 +422,7 @@ A panel that slides in from an edge (also called a sheet): navigation, filters, 
 - A `push` drawer keeps its size while it slides, so the text in it does not wrap again and its content is not laid out again in any frame. Its margin at the edge of the parent it lies at goes from minus its size to 0: it comes in from beyond that edge, and the content next to it moves aside. The widget gives it the class `edge-left`, `edge-right`, `edge-top` or `edge-bottom` (the edge it lies at, from the layout: in a right-to-left row the first child lies at the right) and sets `--drawer-push` to minus its size. Give its parent `overflow: hidden`, else the drawer shows beyond the parent's edge while it slides.
 - `--drawer-time` is the length of the slide and `--drawer-close-time` the time the widget waits before it hides the drawer; with reduced motion both are 0. While a swipe runs, the drawer has the class `dragging`.
 - Roles: `dialog` when modal, `complementary` when not.
-- Parts: `drawer-handle`; the `dialog-backdrop` of a modal drawer has the class `drawer-backdrop` and is `drawer::part(backdrop)`.
+- Parts: `drawer-handle`; the `backdrop` of a modal drawer has the class `drawer-backdrop` and is `drawer::backdrop` (also `drawer::part(backdrop)`).
 
 | `Widgets` function | what it does |
 |---|---|
@@ -1834,7 +1834,7 @@ The tables below list the parts per widget. The columns are:
 | `accordion` | `accordion`, `accordion-section`, `accordion-header`, `accordion-arrow`, `accordion-title`, `accordion-body` | `accordion-section.closed`. `accordion-header:hover` | `accordion-arrow` (`rf-down`, turned by the default look when closed) | all CSS. the slide is the `transition` of `accordion-body` | nothing |
 | `breadcrumbs` | `breadcrumbs`, `crumb`, `crumb-separator` (`.more`), `crumb-more` | `crumb:hover`, `:focus`, `.current`. `crumb-more.open` | `crumb-separator` (`rf-right`) | all CSS | crumbs that do not fit go into the `crumb-more` menu |
 | `time-ruler` | `time-ruler`, `ruler-ticks`, `ruler-tick` (`.major`), `ruler-label`, `ruler-badge` | none | none | all CSS. `time-ruler { label-room: 64. tick-room: 7 }` | ticks are placed in percent |
-| `dialog` | `dialog`, `dialog-backdrop`, `dialog-header`, `dialog-title`, `dialog-close`, `dialog-message`, `dialog-buttons`, `dialog-button`, `.dialog-input` | `.open`, `.closing`, `.modal`. `dialog-button[default]`, `:focus`, `:focus-visible` | `dialog-close` (`rf-close`) | all CSS. `--dialog-close-time`, `--dialog-shadow`, `--backdrop` | a modal dialog is in the middle of the window |
+| `dialog` | `dialog`, `dialog::backdrop`, `dialog-header`, `dialog-title`, `dialog-close`, `dialog-message`, `dialog-buttons`, `dialog-button`, `.dialog-input` | `.open`, `.closing`, `.modal`. `dialog-button[default]`, `:focus`, `:focus-visible` | `dialog-close` (`rf-close`) | all CSS. `--dialog-close-time`, `--dialog-shadow`, `--backdrop` | a modal dialog is in the middle of the window |
 | toasts | `toast-stack`, `toast` (`.info`, `.success`, `.warning`, `.error`), `.toast-icon`, `toast-text`, `toast-action`, `toast-close` | `.closing` | `.toast-icon` (`rf-info`, `rf-ok`, `rf-warn`, `rf-error`), `toast-close` (`rf-close`) | all CSS. `--toast-close-time`, `--toast-shadow` | at most 5 show |
 | `tree-view` | `tree-view`, `tree-body`, `tree-row`, `tree-indent`, `tree-guide`, `tree-twirl`, `tree-icon`, `tree-label`, `tree-match`, `tree-toggle`, `tree-drop-line` (`.before`, `.after`), `tree-rename`. with columns `tree-columns`, `tree-column`, `.tree-column-arrow`, `tree-column-grip`, `tree-cell` | `tree-row:hover`, `.selected`, `.active`, `.open`, `.leaf`, `.odd`, `.drop-into`, `.loading`, the item's kind. `tree-toggle.off`. `tree-column[order=asc]`, `[order=desc]` | `tree-twirl` (`rf-right`. `rf-down` in `tree-row.open`), `tree-toggle` (the model's icons), `tree-icon` (the model's icons), `.tree-column-arrow` (`rf-up`, `rf-down`) | `tree-view { row-height: 20. indent: 16 }` (an attribute wins). all CSS on the parts | every row has one height. rows are placed with `top` |
 | `property-grid` | `property-grid`, `prop-search`, `prop-category`, `prop-title`, `.prop-twirl`, `prop-body` (`.nested`), `prop-row` (`.group`, `.read-only`), `prop-label`, `prop-cells`, `.prop-input`, `.prop-browse`. the editors are the widgets above | `.closed`, `.mixed`. `prop-category:focus` | `.prop-twirl` (`rf-down`, turned when closed) | all CSS (the row height is `prop-row { height }`) | which editor a field kind gets |

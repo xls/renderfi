@@ -735,7 +735,7 @@ fn selector_sheet(r: &mut Rng) -> String {
         3 => format!("{}:hover", c(r)),
         4 => format!("{}:focus", c(r)),
         5 => format!("{}{}", r.pick(&["box", "text", "tagged"]), c(r)),
-        6 => format!("{}{}", c(r), r.pick(&[":checked", ":disabled", ":first-child", ":last-child", ":only-child", ":empty", ":first-of-type", ":focus-within"])),
+        6 => format!("{}{}", c(r), r.pick(&[":checked", ":disabled", ":first-child", ":last-child", ":only-child", ":empty", ":first-of-type", ":focus-within", ":indeterminate", ":modal", ":popover-open", ":read-write", ":optional"])),
         7 => format!("{}:not({})", c(r), c(r)),
         8 => format!(":is({}, #{})", c(r), r.pick(SEL_IDS)),
         // :has() below, among the children, and after the node
@@ -839,7 +839,7 @@ fn selector_change(r: &mut Rng, uis: &mut [&mut Ui], size: (f32, f32)) {
             all(&|ui| drop(ui.set(n, "kind", kind)));
         }
         10 => {
-            let (prop, on) = (*r.pick(&["checked", "disabled"]), r.one_in(2));
+            let (prop, on) = (*r.pick(&["checked", "disabled", "indeterminate", "modal", "readonly"]), r.one_in(2));
             all(&|ui| drop(ui.set(n, prop, on)));
         }
         11 | 12 => {

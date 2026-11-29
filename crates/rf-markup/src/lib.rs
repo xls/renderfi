@@ -548,7 +548,25 @@ pub enum PseudoClass {
     /// makes the starting style of a node that appears. It has no name in
     /// CSS.
     Starting,
+    /// The pseudo-classes of form controls and of the top layer
+    /// (`:required`, `:modal`, ...): one of the bits of [`state::FORM`],
+    /// read with [`Element::form_state`]. [`FORM_PSEUDO`] has their names.
+    Form(u32),
 }
+
+/// The names of the [`PseudoClass::Form`] pseudo-classes and their bits.
+pub const FORM_PSEUDO: [(&str, u32); 10] = [
+    ("required", state::REQUIRED),
+    ("optional", state::OPTIONAL),
+    ("indeterminate", state::INDETERMINATE),
+    ("in-range", state::IN_RANGE),
+    ("out-of-range", state::OUT_OF_RANGE),
+    ("default", state::DEFAULT),
+    ("user-valid", state::USER_VALID),
+    ("popover-open", state::POPOVER_OPEN),
+    ("modal", state::MODAL),
+    ("fullscreen", state::FULLSCREEN),
+];
 
 /// The argument of `:nth-child(2n+1 of .x)` and its relatives: the
 /// element is number `a*n + b` (n = 0, 1, ...) counting from 1.
@@ -639,7 +657,10 @@ pub struct Compound {
 /// list item (`li-marker`, which the HTML preset makes). `::placeholder`
 /// and `::selection` never reach the index: the sheet's rules for them
 /// become rules for the element itself, with `placeholder-color`,
-/// `selection-color` and `selection-background-color`.
+/// `selection-color` and `selection-background-color`. `::backdrop` is
+/// the `backdrop` node around an element in the top layer (a modal
+/// dialog): it matches that node when the rest of the selector matches its
+/// first child.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Generated {
     Before,
@@ -647,6 +668,7 @@ pub enum Generated {
     Marker,
     Placeholder,
     Selection,
+    Backdrop,
 }
 
 impl Generated {
@@ -656,6 +678,7 @@ impl Generated {
             Generated::Before => "pseudo-before",
             Generated::After => "pseudo-after",
             Generated::Marker => "li-marker",
+            Generated::Backdrop => "backdrop",
             Generated::Placeholder | Generated::Selection => "",
         }
     }
@@ -1179,6 +1202,32 @@ pub mod state {
     pub const EXITING: u32 = 1 << 17;
     /// Only while the starting style of a node is made (`@starting-style`).
     pub const STARTING: u32 = 1 << 18;
+    /// `:required`: a form control with `required`.
+    pub const REQUIRED: u32 = 1 << 19;
+    /// `:optional`: a form control that can be required and is not.
+    pub const OPTIONAL: u32 = 1 << 20;
+    /// `:indeterminate`: `indeterminate` is set (a checkbox in the mixed
+    /// state, a progress bar with no value, a radio of a group with no
+    /// choice).
+    pub const INDETERMINATE: u32 = 1 << 21;
+    /// `:in-range`: a control with a `min` or `max` whose value is inside.
+    pub const IN_RANGE: u32 = 1 << 22;
+    /// `:out-of-range`: the same with a value outside.
+    pub const OUT_OF_RANGE: u32 = 1 << 23;
+    /// `:default`: `default` is set (the default button of a dialog, a box
+    /// that was checked at first).
+    pub const DEFAULT: u32 = 1 << 24;
+    /// `:user-valid`: valid after the user changed it, or after a submit.
+    pub const USER_VALID: u32 = 1 << 25;
+    /// `:popover-open`: a popup in the top layer that is not modal.
+    pub const POPOVER_OPEN: u32 = 1 << 26;
+    /// `:modal`: a node with `modal` (a modal dialog).
+    pub const MODAL: u32 = 1 << 27;
+    /// `:fullscreen`: the root while the window is fullscreen.
+    pub const FULLSCREEN: u32 = 1 << 28;
+    /// The bits of [`crate::PseudoClass::Form`], which
+    /// [`crate::Element::form_state`] gives.
+    pub const FORM: u32 = REQUIRED | OPTIONAL | INDETERMINATE | IN_RANGE | OUT_OF_RANGE | DEFAULT | USER_VALID | POPOVER_OPEN | MODAL | FULLSCREEN;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).
@@ -1219,6 +1268,11 @@ pub trait Element: Copy {
     /// element. Default: the `PLACEHOLDER_SHOWN` bit of `state`.
     fn placeholder_shown(&self) -> bool {
         self.state() & state::PLACEHOLDER_SHOWN != 0
+    }
+    /// The [`state::FORM`] bits (`:required`, `:in-range`, `:modal`, ...).
+    /// Asked only for those pseudo-classes. Default: the same bits of `state`.
+    fn form_state(&self) -> u32 {
+        self.state() & state::FORM
     }
     /// The component node whose inside (its template) this element belongs
     /// to; None for the elements of a document (also for the children a

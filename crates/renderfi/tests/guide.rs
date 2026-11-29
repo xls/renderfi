@@ -669,7 +669,7 @@ fn every_type_and_property_is_documented() {
     rf_markdown::Markdown::register(&mut ui).unwrap();
     let ctx = ui.context();
     let reg = ctx.registry();
-    let builtin = ["node", "box", "text", "svg", "input", "textarea", "splitter", "span", "b", "code", "repeat", "image", "canvas", "include"];
+    let builtin = ["node", "box", "text", "svg", "input", "textarea", "splitter", "span", "b", "code", "repeat", "image", "canvas", "include", "backdrop"];
     // parts the widgets make themselves are listed as part names in the styling table
     let mut missing = Vec::new();
     for id in reg.ids() {
@@ -941,7 +941,7 @@ fn parity_rows(text: &str) -> Vec<ParityRow> {
 /// that are markup attributes (the web has them as HTML or ARIA attributes).
 /// Every other property of these groups is CSS or renderfi-only.
 const MARKUP_ATTRIBUTES: &[&str] = &[
-    "disabled", "draggable", "drag-data", "drag-preview", "checked", "focusable", "role", "label", "label-key", "value-text", "level", "expanded", "selected", "inert", "modal", "top-layer",
+    "disabled", "draggable", "drag-data", "drag-preview", "checked", "indeterminate", "focusable", "role", "label", "label-key", "value-text", "level", "expanded", "selected", "inert", "modal", "top-layer",
     "active-descendant", "labelled-by", "controls", "row-count", "col-count", "row-index", "col-index", "set-size", "pos-in-set",
     "contenteditable", "markup", "spellcheck", "on-beforeinput", "on-input", "on-selectionchange",
 ];

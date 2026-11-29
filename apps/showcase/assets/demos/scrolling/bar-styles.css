@@ -1,0 +1,18 @@
+/* scrollbar-width and scrollbar-color on the built-in bars; scroll-margin
+   and scroll-snap-stop on the items of a snapping list. The first line of
+   the first list glows, so the demo moves by itself. */
+.s-bars .row { flex-direction: row; gap: 16 }
+.s-bars .col { flex-direction: column; gap: 6 }
+.s-bars .title { font-weight: bold }
+.s-bars .list { flex-direction: column; width: 150; height: 220; overflow: scroll; gap: 4; padding: 6;
+                border-radius: 8; background-color: var(--panel) }
+.s-bars .thin { scrollbar-width: thin; scrollbar-color: var(--accent) #4a8cff33 }
+.s-bars .hidden-bar { scrollbar-width: none }
+.s-bars .line { height: 26; padding: 0 8; align-items: center; flex-shrink: 0; border-radius: 4;
+                background-color: var(--bg) }
+.s-bars .try .line:first-child { animation: s-bars-glow 1.6s ease-in-out infinite alternate }
+@keyframes s-bars-glow { to { background-color: var(--accent) } }
+.s-bars .sections { scroll-snap-type: y mandatory; scroll-behavior: smooth; gap: 10 }
+.s-bars .section { height: 90; flex-shrink: 0; padding: 8; border-radius: 6; background-color: var(--bg);
+                   scroll-snap-align: start; scroll-margin-top: 12 }
+.s-bars .stop { scroll-snap-stop: always; background-color: #d9a40044 }

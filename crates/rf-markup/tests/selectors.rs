@@ -134,6 +134,56 @@ fn states() {
 }
 
 #[test]
+fn form_and_top_layer_states() {
+    let (mut t, n) = tree();
+    t.nodes[n[1]].state = state::REQUIRED | state::IN_RANGE | state::USER_VALID | state::VALID;
+    t.nodes[n[2]].state = state::OPTIONAL | state::OUT_OF_RANGE | state::INDETERMINATE | state::DEFAULT;
+    t.nodes[n[4]].state = state::MODAL;
+    t.nodes[n[5]].state = state::POPOVER_OPEN;
+    t.nodes[n[0]].state = state::FULLSCREEN;
+    assert_eq!(hits(&t, &n, ":required"), "a");
+    assert_eq!(hits(&t, &n, ":optional"), "b");
+    assert_eq!(hits(&t, &n, ":in-range"), "a");
+    assert_eq!(hits(&t, &n, ":out-of-range"), "b");
+    assert_eq!(hits(&t, &n, ":indeterminate"), "b");
+    assert_eq!(hits(&t, &n, ":default"), "b");
+    assert_eq!(hits(&t, &n, ":user-valid"), "a");
+    assert_eq!(hits(&t, &n, ":valid:user-valid"), "a");
+    assert_eq!(hits(&t, &n, ":modal"), "c");
+    assert_eq!(hits(&t, &n, ":popover-open"), "d");
+    assert_eq!(hits(&t, &n, ":fullscreen item"), "a b c d");
+    assert_eq!(hits(&t, &n, "item:not(:required, :optional)"), "c d");
+    // a change of one of these states restyles the element
+    let ix = StyleIndex::new(&[parse_stylesheet(":required { x: 1 } .c:modal + item { x: 2 }").unwrap()]);
+    assert!(ix.reacts_to_state(t.el(n[1]), state::REQUIRED));
+    assert!(!ix.reacts_to_state(t.el(n[1]), state::OPTIONAL));
+    assert!(ix.is_sibling_state_source(t.el(n[4])));
+    assert_eq!(ix.state_bits() & (state::REQUIRED | state::MODAL), state::REQUIRED | state::MODAL);
+}
+
+#[test]
+fn backdrop() {
+    // a backdrop around a dialog, as rf-widgets makes it
+    let mut t = Tree::new();
+    let root = t.add(None, "box", None, "");
+    let back = t.add(Some(root), "backdrop", None, "");
+    let dialog = t.add(Some(back), "dialog", None, "open");
+    let other = t.add(Some(root), "backdrop", None, "");
+    let n = vec![root, back, dialog, other];
+    assert_eq!(hits(&t, &n, "dialog::backdrop"), "backdrop");
+    assert_eq!(hits(&t, &n, ".open::backdrop"), "backdrop");
+    assert_eq!(hits(&t, &n, "::backdrop"), "backdrop");
+    assert_eq!(hits(&t, &n, "dialog.closing::backdrop"), "");
+    assert_eq!(parse_selectors("dialog.open::backdrop").unwrap()[0].to_string(), "dialog.open::backdrop");
+    assert_eq!(parse_selectors("dialog::backdrop").unwrap()[0].specificity, (0, 0, 2));
+    // a change of the dialog restyles its backdrop (the parent)
+    let ix = StyleIndex::new(&[parse_stylesheet("dialog.closing::backdrop { x: 1 }").unwrap()]);
+    let mut inv = rf_markup::Invalidation::default();
+    ix.invalidation(t.el(dialog), rf_markup::Change::Class("closing"), &mut inv);
+    assert!(inv.parent && !inv.own);
+}
+
+#[test]
 fn specificity() {
     let spec = |s: &str| parse_selectors(s).unwrap()[0].specificity;
     assert_eq!(spec(":where(#a .b) c"), (0, 0, 1));
@@ -158,6 +208,7 @@ fn printing_round_trips() {
         ":nth-of-type(-1n+2):nth-last-of-type(2n+0)",
         "[a^=\"b\"][c$=\"d\" i][e*=\"f\"][g~=\"h\"][i|=\"j\"][k=\"l\" i]",
         ":focus-within:focus-visible:placeholder-shown:enabled:only-child:first-of-type:last-of-type:only-of-type:empty",
+        ":required:optional:indeterminate:in-range:out-of-range:default:user-valid:popover-open:modal:fullscreen",
     ] {
         let parsed = parse_selectors(s).unwrap_or_else(|e| panic!("{s}: {e}"));
         let text = parsed[0].to_string();

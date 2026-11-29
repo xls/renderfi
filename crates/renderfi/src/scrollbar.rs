@@ -35,6 +35,9 @@ pub const REPEAT_DELAY: f64 = 0.35;
 pub const REPEAT_EVERY: f64 = 0.06;
 /// A page keeps a little of the old view in sight (as Page Down does).
 const PAGE: f64 = 0.875;
+/// The thumb of `scrollbar-width: thin` when the skin sets no
+/// `--scrollbar-thin-size` (px).
+pub const THIN_SIZE: f32 = 3.0;
 /// Space between the thumb and the ends of the track (px).
 const END_PAD: f32 = 2.0;
 /// A thumb squeezed by a rubber band gets no shorter than this (px).
@@ -144,6 +147,30 @@ impl ScrollbarStyle {
         }
         if let Some(v) = px("radius") {
             s.radius = Some(v);
+        }
+        s
+    }
+
+    /// The style with the CSS `scrollbar-width` and `scrollbar-color` of a
+    /// scroll container on top. `thin`: the skin's thin size
+    /// (`--scrollbar-thin-size`), else [`THIN_SIZE`]. The hover and active
+    /// colors follow a thumb color of CSS; the track of CSS shows while
+    /// the pointer is over the bar, as the skin's track does.
+    pub fn with_css(self, width: rf_core::style::BarWidth, colors: Option<(u32, u32)>, thin: Option<f32>) -> ScrollbarStyle {
+        use rf_core::style::BarWidth;
+        let size = match width {
+            BarWidth::Auto => self.size,
+            BarWidth::Thin => thin.unwrap_or(THIN_SIZE).min(self.size.max(1.0)),
+            BarWidth::None => 0.0,
+        };
+        let mut s = self;
+        if size != self.size {
+            s.size = size;
+            s.hover_size = if size > 0.0 { (self.hover_size - self.size + size).max(size) } else { 0.0 };
+        }
+        if let Some((thumb, track)) = colors {
+            let c = ScrollbarStyle::from_color_size(thumb, s.size, s.radius, s.gap, s.min_thumb);
+            (s.color, s.hover_color, s.active_color, s.track_color) = (c.color, c.hover_color, c.active_color, track);
         }
         s
     }

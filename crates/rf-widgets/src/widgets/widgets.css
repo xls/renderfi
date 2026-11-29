@@ -279,8 +279,8 @@ code-find-toggle.word > text { text-decoration: underline }
 code-find-button.replace, code-find-button.replace-all { padding: 0 6 }
 code-find-expand { width: 20; height: 20; padding: 0 }
 /* dialogs: the backdrop fades, the dialog scales in */
-dialog-backdrop { background-color: var(--backdrop, rgba(0, 0, 0, 0.45)); animation: rf-backdrop-in 160ms ease-out }
-dialog-backdrop.closing { animation: rf-backdrop-out 120ms ease-in forwards }
+dialog::backdrop, drawer::backdrop { background-color: var(--backdrop, rgba(0, 0, 0, 0.45)); animation: rf-backdrop-in 160ms ease-out }
+dialog.closing::backdrop, drawer.closing::backdrop { animation: rf-backdrop-out 120ms ease-in forwards }
 @keyframes rf-backdrop-in { from { background-color: rgba(0, 0, 0, 0) } }
 @keyframes rf-backdrop-out { to { background-color: rgba(0, 0, 0, 0) } }
 dialog { min-width: 280; max-width: 520; padding: 0 16 14 16; gap: 10; border-radius: 8; border-width: 1; border-color: var(--line, #3a3d44);
@@ -438,7 +438,7 @@ prop-row.read-only > prop-cells { opacity: 0.55 }
 /* a value that differs between the objects */
 slider.mixed slider-fill, slider.mixed slider-thumb { opacity: 0.35 }
 color-picker.mixed color-swatch { opacity: 0.25 }
-checkbox.mixed check-box { background-color: var(--muted, #9aa0aa); border-color: var(--muted, #9aa0aa) }
+checkbox.mixed check-box, checkbox:indeterminate check-box { background-color: var(--muted, #9aa0aa); border-color: var(--muted, #9aa0aa) }
 /* data-grid: the editor over the cell being edited */
 .grid-editor { border-radius: 0; border-width: 2; border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }
 input.grid-editor { padding: 0 6; justify-content: center; overflow: hidden; cursor: text }

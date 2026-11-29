@@ -1228,7 +1228,15 @@ pub struct ScrollStyle {
     pub snap_align: (SnapAlign, SnapAlign),
     /// `scroll-padding`: top, right, bottom, left.
     pub padding: [f32; 4],
-    pub overscroll: Overscroll,
+    /// `scroll-margin` of an item: a handle for [`ScrollStyle::margin`]
+    /// (0: none, nearly every node).
+    pub margin_handle: u32,
+    /// `overscroll-behavior-x` and `overscroll-behavior-y`.
+    pub overscroll: [Overscroll; 2],
+    /// `scroll-snap-stop: always` of an item.
+    pub snap_stop: bool,
+    /// `scrollbar-width`.
+    pub bar_width: BarWidth,
     /// `scroll-behavior: smooth`.
     pub smooth: bool,
     /// `scroll-drag: mouse`: a mouse drag scrolls the container.
@@ -1238,6 +1246,33 @@ pub struct ScrollStyle {
     pub touch: TouchAction,
     /// `scrollbar-gutter`: room kept for the scroll bar.
     pub gutter: Gutter,
+}
+
+/// `scrollbar-width`: the thickness of the built-in scroll bars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BarWidth {
+    /// The skin's size.
+    #[default]
+    Auto,
+    /// The skin's thin size.
+    Thin,
+    /// No bar; the container still scrolls.
+    None,
+}
+
+/// The `scroll-margin` values of the nodes that have one: few nodes do,
+/// so a style holds a handle. Values are kept (they come from sheets).
+static SCROLL_MARGINS: LazyLock<Table<Margins>> = LazyLock::new(|| Table::keeping("scroll margins", &MARGIN_BYTES));
+static MARGIN_BYTES: Counter = Counter::new("styles/scroll margins");
+
+/// Four sides (top, right, bottom, left) in px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Margins([f32; 4]);
+
+impl Interned for Margins {
+    fn hash_key(&self) -> u64 {
+        crate::intern::hash_bytes(self.0.map(|v| v.to_bits() as u64))
+    }
 }
 
 /// `scrollbar-gutter`: does a scroll container keep room for its bar?
@@ -1326,6 +1361,16 @@ impl TouchAction {
 }
 
 impl ScrollStyle {
+    /// `scroll-margin`: top, right, bottom, left (px).
+    pub fn margin(&self) -> [f32; 4] {
+        if self.margin_handle == 0 { [0.0; 4] } else { SCROLL_MARGINS.get(self.margin_handle).map_or([0.0; 4], |m| m.0) }
+    }
+
+    /// Set `scroll-margin`.
+    pub fn set_margin(&mut self, m: [f32; 4]) {
+        self.margin_handle = if m == [0.0; 4] { 0 } else { SCROLL_MARGINS.intern(Margins(m)) };
+    }
+
     /// `scroll-snap-type`: `none`, or `x`, `y`, `both`, `block`, `inline`,
     /// then `mandatory` or `proximity` (the default). None: not valid.
     pub fn parse_snap_type(s: &str) -> Option<(bool, bool, bool)> {
@@ -1519,6 +1564,10 @@ pub struct TextRare {
     pub flags: u8,
     /// `accent-color`, used when [`TextRare::ACCENT`] is set (else `auto`).
     pub accent_color: u32,
+    /// `scrollbar-color` (the thumb, the track), used when
+    /// [`TextRare::SCROLLBAR`] is set (else `auto`).
+    pub scrollbar_thumb: u32,
+    pub scrollbar_track: u32,
 }
 
 impl TextRare {
@@ -1536,6 +1585,8 @@ impl TextRare {
     pub const SCHEME_DARK: u8 = 32;
     /// `accent-color` is a color (`accent_color`), not `auto`.
     pub const ACCENT: u8 = 64;
+    /// `scrollbar-color` is two colors, not `auto`.
+    pub const SCROLLBAR: u8 = 128;
 
     /// The used color scheme is dark: `color-scheme` names only `dark`, or
     /// names both or none (`normal`) and the app's scheme is dark.
@@ -1550,6 +1601,11 @@ impl TextRare {
     /// `accent-color`; None: `auto`.
     pub fn accent(&self) -> Option<u32> {
         (self.flags & Self::ACCENT != 0).then_some(self.accent_color)
+    }
+
+    /// `scrollbar-color` (the thumb, the track); None: `auto`.
+    pub fn scrollbar_color(&self) -> Option<(u32, u32)> {
+        (self.flags & Self::SCROLLBAR != 0).then_some((self.scrollbar_thumb, self.scrollbar_track))
     }
 
     /// The caret color for text of the color `text`.
@@ -1631,6 +1687,7 @@ impl Interned for TextRare {
             r.variations as u64 | (r.features as u64) << 32,
             r.placeholder_color as u64 | (r.selection_color as u64) << 32,
             r.selection_background as u64 | (r.line_clamp as u64) << 32 | (r.flags as u64) << 48,
+            r.scrollbar_thumb as u64 | (r.scrollbar_track as u64) << 32,
         ])
     }
 }
@@ -2011,7 +2068,7 @@ impl StyleBase {
                 a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING | a::VISIBILITY
                 | a::TEXT_DECORATION_LINE | a::TEXT_DECORATION_STYLE | a::TEXT_DECORATION_COLOR | a::TEXT_DECORATION_THICKNESS | a::TEXT_TRANSFORM | a::WORD_BREAK | a::OVERFLOW_WRAP | a::TEXT_INDENT | a::FONT_VARIANT_NUMERIC | a::FONT_VARIATION_SETTINGS | a::FONT_FEATURE_SETTINGS
                 | a::WORD_SPACING | a::LINE_CLAMP | a::HYPHENS | a::TEXT_WRAP | a::FONT_VARIANT_LIGATURES
-                | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR | a::CARET_COLOR | a::IMAGE_RENDERING => {
+                | a::PLACEHOLDER_COLOR | a::SELECTION_COLOR | a::SELECTION_BACKGROUND_COLOR | a::CARET_COLOR | a::IMAGE_RENDERING | a::SCROLLBAR_COLOR => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -2022,6 +2079,7 @@ impl StyleBase {
                 // so do the longhands of margin, padding, gap and overflow:
                 // their defaults must not undo the shorthand of a type
                 a::MARGIN_TOP | a::MARGIN_RIGHT | a::MARGIN_BOTTOM | a::MARGIN_LEFT | a::PADDING_TOP | a::PADDING_RIGHT | a::PADDING_BOTTOM | a::PADDING_LEFT | a::ROW_GAP | a::COLUMN_GAP | a::OVERFLOW_X | a::OVERFLOW_Y => {}
+                a::SCROLL_PADDING_TOP | a::SCROLL_PADDING_RIGHT | a::SCROLL_PADDING_BOTTOM | a::SCROLL_PADDING_LEFT | a::SCROLL_MARGIN_TOP | a::SCROLL_MARGIN_RIGHT | a::SCROLL_MARGIN_BOTTOM | a::SCROLL_MARGIN_LEFT | a::OVERSCROLL_BEHAVIOR_X | a::OVERSCROLL_BEHAVIOR_Y => {}
                 a::TRANSFORM | a::TRANSFORM_ORIGIN | a::PERSPECTIVE | a::PERSPECTIVE_ORIGIN | a::TRANSFORM_STYLE | a::BACKFACE_VISIBILITY | a::TRANSLATE | a::ROTATE | a::SCALE if !declared => {}
                 // set only where declared: an image without them uses its `fit`
                 a::OBJECT_FIT | a::OBJECT_POSITION if !declared => {}
@@ -2062,6 +2120,9 @@ struct Late<'v> {
     radius: Option<crate::effects::Len>,
     /// See `StyleBase::own`.
     own: &'v [Atom],
+    /// `scroll-padding-inline-start`, `-end`, `scroll-margin-inline-start`,
+    /// `-end` (px), where set (nearly never).
+    scroll_logical: Option<Box<[Option<f32>; 4]>>,
     /// `overflow-x` and `overflow-y`, where set after `overflow`.
     overflow: (Option<L::Overflow>, Option<L::Overflow>),
     /// A column gap was declared (else it is 1em between columns).
@@ -2685,11 +2746,86 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
         }
         a::SCROLL_BEHAVIOR => cs.scroll.smooth = atom(v()) == a::SMOOTH,
-        a::OVERSCROLL_BEHAVIOR => {
-            cs.scroll.overscroll = match atom(v()) {
+        a::OVERSCROLL_BEHAVIOR | a::OVERSCROLL_BEHAVIOR_X | a::OVERSCROLL_BEHAVIOR_Y => {
+            let o = match atom(v()) {
                 x if x == a::CONTAIN => Overscroll::Contain,
                 x if x == a::NONE => Overscroll::None,
                 _ => Overscroll::Auto,
+            };
+            match name {
+                a::OVERSCROLL_BEHAVIOR_X => cs.scroll.overscroll[0] = o,
+                a::OVERSCROLL_BEHAVIOR_Y => cs.scroll.overscroll[1] = o,
+                _ => cs.scroll.overscroll = [o; 2],
+            }
+        }
+        a::SCROLL_SNAP_STOP => cs.scroll.snap_stop = atom(v()) == a::ALWAYS,
+        a::SCROLLBAR_WIDTH => {
+            cs.scroll.bar_width = match atom(v()) {
+                x if x == a::THIN => BarWidth::Thin,
+                x if x == a::NONE => BarWidth::None,
+                _ => BarWidth::Auto,
+            }
+        }
+        a::SCROLLBAR_COLOR => {
+            let t = text().trim();
+            let colors = match t {
+                "" | "auto" => None,
+                _ => crate::color::with_current(current, || {
+                    let mut parts = split_spaces(t).into_iter().map(crate::value::parse_color);
+                    match (parts.next(), parts.next(), parts.next()) {
+                        (Some(Some(thumb)), Some(Some(track)), None) => Some((thumb, track)),
+                        _ => None,
+                    }
+                }),
+            };
+            if colors.is_none() && !matches!(t, "" | "auto") {
+                late.space_warnings.push(format!("scrollbar-color: '{t}' is not auto or two colors (the thumb, then the track)"));
+            }
+            if colors.is_some() || cs.text.rare != 0 {
+                cs.text.set_rare(|r| {
+                    (r.scrollbar_thumb, r.scrollbar_track) = colors.unwrap_or((0, 0));
+                    r.flags = if colors.is_some() { r.flags | TextRare::SCROLLBAR } else { r.flags & !TextRare::SCROLLBAR };
+                });
+            }
+        }
+        a::SCROLL_MARGIN => {
+            let m = edges(v());
+            cs.scroll.set_margin(m);
+        }
+        a::SCROLL_MARGIN_TOP | a::SCROLL_MARGIN_RIGHT | a::SCROLL_MARGIN_BOTTOM | a::SCROLL_MARGIN_LEFT => {
+            let px = num(value, env).filter(|v| v.is_finite()).unwrap_or(0.0);
+            let mut m = cs.scroll.margin();
+            m[match name {
+                a::SCROLL_MARGIN_TOP => 0,
+                a::SCROLL_MARGIN_RIGHT => 1,
+                a::SCROLL_MARGIN_BOTTOM => 2,
+                _ => 3,
+            }] = px;
+            cs.scroll.set_margin(m);
+        }
+        a::SCROLL_PADDING_TOP | a::SCROLL_PADDING_RIGHT | a::SCROLL_PADDING_BOTTOM | a::SCROLL_PADDING_LEFT => {
+            let px = num(value, env).filter(|v| v.is_finite()).unwrap_or(0.0).max(0.0);
+            cs.scroll.padding[match name {
+                a::SCROLL_PADDING_TOP => 0,
+                a::SCROLL_PADDING_RIGHT => 1,
+                a::SCROLL_PADDING_BOTTOM => 2,
+                _ => 3,
+            }] = px;
+        }
+        a::SCROLL_PADDING_INLINE_START | a::SCROLL_PADDING_INLINE_END | a::SCROLL_MARGIN_INLINE_START | a::SCROLL_MARGIN_INLINE_END => {
+            // (auto: not set; the side is known when the direction is)
+            let px = match len(value, env) {
+                L::Dimension::Px(p) if p.is_finite() => Some(p),
+                _ => None,
+            };
+            if px.is_some() || late.scroll_logical.is_some() {
+                let l = late.scroll_logical.get_or_insert_default();
+                l[match name {
+                    a::SCROLL_PADDING_INLINE_START => 0,
+                    a::SCROLL_PADDING_INLINE_END => 1,
+                    a::SCROLL_MARGIN_INLINE_START => 2,
+                    _ => 3,
+                }] = px;
             }
         }
         // a value that cannot be read counts as none
@@ -2716,6 +2852,22 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
     s.rtl = cs.text.rtl;
     if let Some(logical) = &late.logical {
         logical.apply(s);
+    }
+    if let Some(l) = &late.scroll_logical {
+        // [start, end] become [left, right], or [right, left] in rtl
+        let sides = if s.rtl { [1, 3] } else { [3, 1] };
+        for (i, side) in sides.into_iter().enumerate() {
+            if let Some(px) = l[i] {
+                cs.scroll.padding[side] = px.max(0.0);
+            }
+        }
+        let mut m = cs.scroll.margin();
+        for (i, side) in sides.into_iter().enumerate() {
+            if let Some(px) = l[2 + i] {
+                m[side] = px;
+            }
+        }
+        cs.scroll.set_margin(m);
     }
     let lines = late.lines;
     for (side, line) in [&mut s.grid_row.start, &mut s.grid_row.end, &mut s.grid_column.start, &mut s.grid_column.end].into_iter().zip(lines) {

@@ -138,7 +138,7 @@ fn states_messages_and_submit() {
     t.type_into("email", "me@example");
     assert_eq!(t.error("email-error").as_deref(), Some("Use the format asked for."));
     t.type_into("email", "me@example.com");
-    assert_eq!(t.validity("email"), "valid");
+    assert_eq!(t.validity("email"), "user-valid"); // (right after the user changed it: also :user-valid)
     assert_eq!(t.error("email-error"), None);
     t.type_into("name", "Al");
     assert_eq!(t.forms.error(t.node("name")).map(|m| m.key.as_str()), Some("validation.min-length"));
@@ -155,7 +155,7 @@ fn states_messages_and_submit() {
     t.frame();
     assert_eq!(t.error("age-error").as_deref(), Some("Mindestens 2,5."));
     t.type_into("age", "2,5"); // German numbers are read too
-    assert_eq!(t.validity("age"), "valid");
+    assert_eq!(t.validity("age"), "user-valid");
 
     // custom validators, and message-key on the error element
     t.type_into("user", "admin");
@@ -169,7 +169,7 @@ fn states_messages_and_submit() {
     t.ui.set(n, "value", 4.0).unwrap();
     t.frame();
     for id in ["plan", "terms", "n"] {
-        assert_eq!(t.validity(id), "valid", "{id}");
+        assert_eq!(t.validity(id), "user-valid", "{id}");
     }
     assert!(t.forms.is_valid(t.node("f")));
 
@@ -299,7 +299,7 @@ fn pickers_combo_and_radios_are_fields() {
     t.set("day", "2026-06-30");
     t.set("size", "m");
     for id in ["city", "day", "at", "size"] {
-        assert_eq!(t.validity(id), "valid", "{id}");
+        assert_eq!(t.validity(id), "user-valid", "{id}");
         assert_eq!(t.error(&format!("{id}-error")), None);
     }
     let out = t.click("go");
@@ -321,7 +321,7 @@ fn fields_added_later_are_found() {
     t.frame();
     assert_eq!(t.validity("late"), "invalid");
     t.type_into("late", "x");
-    assert_eq!(t.validity("late"), "valid");
+    assert_eq!(t.validity("late"), "user-valid");
 }
 
 // ---- an HTML page (the HTML preset) ---------------------------------------------

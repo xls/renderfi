@@ -1,7 +1,7 @@
 /* dialog: dialog-header (dialog-title, dialog-close), your content,
    dialog-message, dialog-buttons and dialog-button ([default], [cancel]).
    An open dialog has the class open, a modal one also modal, and a
-   dialog-backdrop covers the window behind it. While open it lies at
+   backdrop (dialog::backdrop) covers the window behind it. While open it lies at
    the end of the root, so these rules name no demo class. */
 dialog.save { width: 340 }
 dialog.settings { width: 300 }

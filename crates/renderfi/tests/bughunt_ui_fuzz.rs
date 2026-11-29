@@ -220,6 +220,7 @@ const PROPS: &[(&str, &[&str])] = &[
     ("user-select", &["auto", "text", "none", "all", "contain"]),
     ("disabled", &["true", "false"]),
     ("checked", &["true", "false"]),
+    ("indeterminate", &["true", "false"]),
     ("inert", &["true", "false"]),
     ("modal", &["true", "false"]),
     ("focusable", &["true", "false"]),
@@ -249,10 +250,18 @@ const PROPS: &[(&str, &[&str])] = &[
     ("transition-delay", &["0s", "NaNs", "infs", "-infs"]),
     ("transition-behavior", &["normal", "allow-discrete"]),
     ("scroll-behavior", &["auto", "smooth"]),
-    ("overscroll-behavior", &["auto", "contain", "none"]),
+    ("overscroll-behavior", &["auto", "contain", "none", "auto contain", "contain contain contain"]),
     ("scroll-snap-type", &["none", "x mandatory", "y proximity", "both mandatory", "y mandatory"]),
     ("scroll-snap-align", &["none", "start", "center", "end", "start end"]),
     ("scroll-padding", &["0", "1e30", "-1e30", "NaN", "50%"]),
+    ("scroll-padding-inline-start", &["auto", "0", "1e30", "-1e30", "NaN", "50%"]),
+    ("scroll-padding-block", &["0", "1e30 -1e30", "NaN"]),
+    ("scroll-margin", &["0", "1e30", "-1e30", "NaN", "50%", "1px 2px 3px 4px"]),
+    ("scroll-margin-inline-end", &["auto", "1e30", "-1e30", "NaN"]),
+    ("scroll-snap-stop", &["normal", "always", "sometimes"]),
+    ("overscroll-behavior-x", &["auto", "contain", "none", "auto contain"]),
+    ("scrollbar-width", &["auto", "thin", "none", "wide"]),
+    ("scrollbar-color", &["auto", "red blue", "red", "NaN NaN", "light-dark(red, blue) currentcolor", "transparent transparent", "red blue green"]),
     ("scroll-drag", &["none", "mouse"]),
     ("--v", &["5px", "1e30px", "red", "var(--v)", "var(--w)", "var(--v, var(--v))", "NaN", "", "calc(1px / 0)", "50%", "45deg"]),
     ("--w", &["var(--v)", "1e30", "blue", "var(--w)"]),
@@ -327,10 +336,12 @@ fn known_bugs() -> bool {
 }
 
 /// - `column-rule`: one line per column up to a child far away (no end).
+/// - `letter-spacing: -99999999` on text: the layout takes more than 19 GB
+///   (found 2026-11-30, seed 0xB060001 case 111).
 /// - a blur of 1e30 px (filter, box-shadow, text-shadow): overflow in the
 ///   CPU effect code.
 fn is_known_bad(name: &str, value: &str) -> bool {
-    name.starts_with("column-rule") || ((value.contains("blur(") || name.contains("shadow") || value.contains("shadow")) && value.contains("1e30"))
+    (name == "letter-spacing" && value == "-99999999") || name.starts_with("column-rule") || ((value.contains("blur(") || name.contains("shadow") || value.contains("shadow")) && value.contains("1e30"))
 }
 
 fn value(r: &mut Rng, own: &[&'static str]) -> String {

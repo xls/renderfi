@@ -142,7 +142,7 @@ fn recovery_per_declaration_and_rule() {
         vec![
             "1:6: missing value for 'color'; write 'color: <value>'",
             "1:35: expected ':' after property name 'height', found '5'",
-            "2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped",
+            "2:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped",
         ]
     );
 }

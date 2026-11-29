@@ -455,5 +455,5 @@ When a look needs another structure of the whole widget, write the widget as a [
 - Harbor's `.sidebar` class is a half-transparent color, not glass. A skin of your own can use `backdrop-filter: blur(...)` there.
 - The "open" state is the class `.open`, not a pseudo-class.
 - A part template is made when the part is made. Parts that exist do not get a template that is defined later.
-- A few parts that the widgets make without the shared helpers have no `::part()` name yet (rows of the property grid made for groups, the `dialog-backdrop`). Their type names and classes work.
+- A few parts that the widgets make without the shared helpers have no `::part()` name yet (rows of the property grid made for groups). The backdrop of a modal dialog is styled with `dialog::backdrop`. Their type names and classes work.
 - The width of the code editor's minimap is fixed.

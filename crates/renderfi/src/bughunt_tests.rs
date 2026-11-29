@@ -51,6 +51,8 @@ const EXTRA_CSS: &str = "
     .rtl { direction: rtl }
     .snap { overflow: scroll; scroll-snap-type: y mandatory; max-height: 70px }
     .snap > * { scroll-snap-align: start }
+    .snap:modal, .snap:popover-open { scrollbar-color: #ff0000 #0000ff; scrollbar-width: thin }
+    :indeterminate, :read-write { outline: 1px solid #00ff00 }
     .smooth { overflow: auto; scroll-behavior: smooth; max-height: 50px; max-width: 120px }
     .g2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); grid-auto-rows: 20px; gap: 2px }
     .g3 { display: grid; grid-template-areas: 'a a b' 'c d b'; grid-template-rows: auto 1fr }
@@ -121,6 +123,13 @@ const EXTRA_PROPS: &[(&str, &[&str])] = &[
     ("scroll-snap-align", &["none", "start", "center"]),
     ("scroll-behavior", &["auto", "smooth"]),
     ("overscroll-behavior", &["auto", "contain"]),
+    ("overscroll-behavior-y", &["auto", "none"]),
+    ("scroll-snap-stop", &["normal", "always"]),
+    ("scroll-margin", &["0", "10px", "4px 8px"]),
+    ("scroll-padding-top", &["0", "12px"]),
+    ("scroll-padding-inline", &["0", "6px 2px"]),
+    ("scrollbar-width", &["auto", "thin", "none"]),
+    ("scrollbar-color", &["auto", "#ff0000 #00ff00", "currentcolor transparent"]),
     ("user-select", &["auto", "none", "text"]),
     ("text-wrap", &["wrap", "balance", "nowrap"]),
     ("hyphens", &["manual", "auto"]),

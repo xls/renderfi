@@ -971,6 +971,30 @@ impl Ui {
         if self.style_index.as_ref().is_some_and(|i| i.reach().placeholder) {
             props.push(atoms::TEXT);
         }
+        // the properties the state pseudo-classes read (`:read-only`,
+        // `:required`, `:in-range`, `:modal`, ...)
+        let bits = self.style_index.as_ref().map_or(0, |i| i.state_bits());
+        {
+            use rf_markup::state as st;
+            if bits & st::READ_WRITE != 0 {
+                props.extend([atoms::READONLY, atoms::CONTENTEDITABLE]);
+            }
+            if bits & (st::REQUIRED | st::OPTIONAL) != 0 {
+                props.push(atoms::REQUIRED);
+            }
+            if bits & st::INDETERMINATE != 0 {
+                props.push(atoms::INDETERMINATE);
+            }
+            if bits & st::DEFAULT != 0 {
+                props.push(atoms::DEFAULT);
+            }
+            if bits & (st::MODAL | st::POPOVER_OPEN) != 0 {
+                props.extend([atoms::MODAL, atoms::TOP_LAYER]);
+            }
+            if bits & (st::IN_RANGE | st::OUT_OF_RANGE) != 0 {
+                props.extend([atoms::MIN, atoms::MAX, atoms::TEXT, self.ctx.intern("value")]);
+            }
+        }
         // ::before and ::after: the attributes their content reads (generated.rs)
         self.generated_setup(&mut props);
         props.sort_unstable();

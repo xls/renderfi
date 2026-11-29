@@ -23,12 +23,11 @@ use crate::tree::{add_type, flag, number, prop};
 use renderfi::{Context, Error, Kind, Length, NodeId, Ui, Value, atoms};
 
 pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
-    add_type(ctx, "progress", "box", "A progress bar: value / max of it is filled, or a running fill when indeterminate.",
+    add_type(ctx, "progress", "box", "A progress bar: value / max of it is filled, or a running fill when indeterminate (the core property, which matches :indeterminate).",
         &[("role", "progressbar"), ("overflow", "hidden"), ("flex-shrink", "0")],
         vec![
             prop("value", Kind::Float, 0.0, "How far, from 0 to max."),
             prop("max", Kind::Float, 1.0, "The value when done."),
-            prop("indeterminate", Kind::Bool, false, "Unknown progress: the fill runs along the bar."),
         ])?;
     add_type(ctx, "progress-fill", "box", "The filled part of a progress bar. Made by the widget.",
         &[("position", "absolute"), ("left", "0"), ("top", "0"), ("bottom", "0"), ("pointer-events", "none"), ("role", "none")], vec![])?;

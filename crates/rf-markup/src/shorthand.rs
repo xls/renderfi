@@ -56,7 +56,7 @@ pub const ANIMATION_LONGHANDS: [&str; 8] = [
 ];
 
 /// The shorthands that are also properties of their own, with their longhands.
-const FAMILIES: [(&str, &[&str]); 12] = [
+const FAMILIES: [(&str, &[&str]); 15] = [
     ("margin", &["margin-top", "margin-right", "margin-bottom", "margin-left"]),
     ("padding", &["padding-top", "padding-right", "padding-bottom", "padding-left"]),
     ("gap", &["row-gap", "column-gap"]),
@@ -69,10 +69,13 @@ const FAMILIES: [(&str, &[&str]); 12] = [
     ("border-style", &["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"]),
     ("border-color", &["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"]),
     ("border-radius", &["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"]),
+    ("scroll-padding", &["scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"]),
+    ("scroll-margin", &["scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"]),
+    ("overscroll-behavior", &["overscroll-behavior-x", "overscroll-behavior-y"]),
 ];
-/// The first of the [`FAMILIES`] whose own property holds one value only:
-/// several values (`border-radius: 8px 0`) always need the longhands.
-const ONE_VALUE: usize = 8;
+/// The [`FAMILIES`] whose own property holds one value only: several
+/// values (`border-radius: 8px 0`) always need the longhands.
+const ONE_VALUE: std::ops::Range<usize> = 8..12;
 
 /// Which of the [`FAMILIES`] must be expanded, as bits, given every
 /// declaration of the sheets: a family whose longhand is declared
@@ -124,7 +127,7 @@ pub(crate) fn expand_keyframes(frames: &mut [(f32, Vec<Declaration>)]) {
     let decls = || frames.iter().flat_map(|(_, d)| d);
     let mut mask = families(decls());
     for d in decls() {
-        if let Some(f) = family_of(&d.name).filter(|f| *f >= ONE_VALUE)
+        if let Some(f) = family_of(&d.name).filter(|f| ONE_VALUE.contains(f))
             && tokens(&d.value, "/").len() > 1
         {
             mask |= 1 << f;
@@ -423,6 +426,13 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "margin" => sides("margin-"),
         "padding" => sides("padding-"),
         "inset" => sides(""),
+        "scroll-padding" => sides("scroll-padding-"),
+        "scroll-margin" => sides("scroll-margin-"),
+        "scroll-padding-inline" => list(&["scroll-padding-inline-start", "scroll-padding-inline-end"]),
+        "scroll-margin-inline" => list(&["scroll-margin-inline-start", "scroll-margin-inline-end"]),
+        "scroll-padding-block" => list(&["scroll-padding-top", "scroll-padding-bottom"]),
+        "scroll-margin-block" => list(&["scroll-margin-top", "scroll-margin-bottom"]),
+        "overscroll-behavior" => list(&["overscroll-behavior-x", "overscroll-behavior-y"]),
         "margin-inline" => list(&["margin-inline-start", "margin-inline-end"]),
         "padding-inline" => list(&["padding-inline-start", "padding-inline-end"]),
         "margin-block" => list(&["margin-top", "margin-bottom"]),
@@ -467,6 +477,12 @@ fn alias(name: &str) -> Option<&'static str> {
         "padding-block-end" => "padding-bottom",
         "inset-block-start" => "top",
         "inset-block-end" => "bottom",
+        "scroll-padding-block-start" => "scroll-padding-top",
+        "scroll-padding-block-end" => "scroll-padding-bottom",
+        "scroll-margin-block-start" => "scroll-margin-top",
+        "scroll-margin-block-end" => "scroll-margin-bottom",
+        "overscroll-behavior-inline" => "overscroll-behavior-x",
+        "overscroll-behavior-block" => "overscroll-behavior-y",
         // (the old name)
         "word-wrap" => "overflow-wrap",
         "-webkit-line-clamp" => "line-clamp",
@@ -598,7 +614,7 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
     let mut set = |i: usize, v: &str| out(&names[i], v.to_string());
     match name {
         // one to four values: all; top-bottom, left-right; top, sides, bottom; each
-        "margin" | "padding" | "inset" | "border-width" | "border-style" | "border-color" => {
+        "margin" | "padding" | "inset" | "border-width" | "border-style" | "border-color" | "scroll-padding" | "scroll-margin" => {
             four(&t)?.iter().enumerate().for_each(|(i, v)| set(i, v));
         }
         // the corners from the top left, clockwise; after a `/` how far
@@ -648,7 +664,7 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             }
         }
         // one or two values: start, end
-        "margin-inline" | "padding-inline" | "margin-block" | "padding-block" | "inset-block" | "inset-inline" | "overflow" => {
+        "margin-inline" | "padding-inline" | "margin-block" | "padding-block" | "inset-block" | "inset-inline" | "overflow" | "scroll-padding-inline" | "scroll-margin-inline" | "scroll-padding-block" | "scroll-margin-block" | "overscroll-behavior" => {
             if t.len() > 2 {
                 return None;
             }

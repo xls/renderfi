@@ -441,6 +441,54 @@ const MASKED_MARKUP: &str = r#"<box class="root"><box class="list">
     <box class="line"><text>WWWWWWWWWWWW</text></box><box class="line"><text>WWWWWWWWWWWW</text></box>
     </box><text class="shine">WWWWWWWW</text></box>"#;
 
+/// Three lists with styled bars (a red thumb, a thin yellow one, none)
+/// and a backdrop styled with `::backdrop` (kept out of the top layer, so
+/// it stays in its place in the row).
+const BARS_UI: &str = "
+    .root { flex-direction: row; width: 240; height: 160; background-color: #202020 }
+    .list { width: 100; height: 160; overflow: scroll; flex-direction: column; flex-shrink: 0; scrollbar-color: #ff0000 #00ff00 }
+    .thin { width: 20; scrollbar-width: thin; scrollbar-color: #ffff00 #00ff00 }
+    .none { width: 20; scrollbar-width: none }
+    .row { height: 40; flex-shrink: 0 }
+    .back { top-layer: false; position: relative; left: auto; top: auto; width: 100; height: 160 }
+    .dlg { width: 40; height: 40; background-color: #ffffff }
+    .dlg::backdrop { background-color: #0000ff }";
+
+const BARS_MARKUP: &str = r#"<box class="root"><box class="list">
+    <box class="row"/><box class="row"/><box class="row"/><box class="row"/><box class="row"/><box class="row"/></box>
+    <box class="list thin"><box class="row"/><box class="row"/><box class="row"/><box class="row"/><box class="row"/><box class="row"/></box>
+    <box class="list none"><box class="row"/><box class="row"/><box class="row"/><box class="row"/><box class="row"/><box class="row"/></box>
+    <backdrop class="back"><box class="dlg"/></backdrop></box>"#;
+
+/// `scrollbar-color` and `scrollbar-width` on the built-in bars, and a
+/// backdrop styled with `::backdrop`: the GPU and fatmap agree, and both
+/// show the colors of the CSS.
+#[test]
+fn styled_scroll_bars_and_a_backdrop_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut ui = renderfi::Ui::with_threads(0);
+    ui.set_stylesheet("bars", BARS_UI).unwrap();
+    let root = ui.load_markup(BARS_MARKUP).unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    let (list, fonts) = ui.prepare_frame(240.0, 160.0);
+    let (_, got) = compare_on(&mut gpu, "fx-styled-bars", list, fonts, 240, 160, 1.0, CLEAR, SHAPES);
+    let mut want = rf_render::Surface::new(240, 160);
+    rf_render::FatmapRenderer::new(0).render(list, fonts, &mut want, 1.0, CLEAR);
+    for (who, s) in [("fatmap", &want), ("gpu", &got)] {
+        // the thumb of the first list (5 px wide, 3 px from the edge): red
+        assert_eq!(s.pixel(94, 12) & 0xFF_FFFF, 0xFF_0000, "{who}: the thumb has the scrollbar-color");
+        // the thin thumb (3 px) of the second list (x 100 to 120): yellow, and thin
+        assert_eq!(s.pixel(115, 12) & 0xFF_FFFF, 0xFF_FF00, "{who}: the thin thumb");
+        assert_eq!(s.pixel(112, 12) & 0xFF_FFFF, 0x20_2020, "{who}: the thin thumb is thin");
+        // the third list (x 120 to 140) has no bar
+        assert_eq!(s.pixel(135, 12) & 0xFF_FFFF, 0x20_2020, "{who}: scrollbar-width: none");
+        // the backdrop (x 140 to 240) is blue, the dialog at its middle white
+        assert_eq!(s.pixel(145, 150) & 0xFF_FFFF, 0x00_00FF, "{who}: the ::backdrop color");
+        assert_eq!(s.pixel(190, 80) & 0xFF_FFFF, 0xFF_FFFF, "{who}: the dialog");
+    }
+}
+
 /// The brightest green channel in the rows `y0..y1` and columns `x0..x1`.
 fn brightest(s: &rf_render::Surface, x0: u32, x1: u32, y0: u32, y1: u32) -> u32 {
     (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| (s.pixel(x, y) >> 8) & 0xFF).max().unwrap_or(0)

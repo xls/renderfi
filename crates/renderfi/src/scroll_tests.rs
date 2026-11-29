@@ -457,7 +457,7 @@ fn scroll_css_is_read() {
     let (l, rows) = list(&mut ui, 2, "scroll-snap-type: both mandatory; overscroll-behavior: contain; scroll-behavior: smooth; scroll-padding: 1 2 3 4", "scroll-snap-align: center end");
     let s = ui.layout(l).unwrap().style.scroll;
     assert!(s.snap_x && s.snap_y && s.snap_mandatory && s.smooth);
-    assert_eq!((s.overscroll, s.padding), (Overscroll::Contain, [1.0, 2.0, 3.0, 4.0]));
+    assert_eq!((s.overscroll, s.padding), ([Overscroll::Contain; 2], [1.0, 2.0, 3.0, 4.0]));
     assert_eq!(ui.layout(rows[0]).unwrap().style.scroll.snap_align, (SnapAlign::Center, SnapAlign::End));
     assert_eq!(rf_core::style::ScrollStyle::parse_snap_type("y proximity"), Some((false, true, false)));
     assert_eq!(rf_core::style::ScrollStyle::parse_snap_type("sideways"), None);
@@ -663,4 +663,168 @@ fn a_stable_gutter_keeps_room_for_the_bar_also_when_it_is_not_shown() {
     assert_eq!(row("scrollbar-gutter: stable; direction: rtl", 10), (14.0, 86.0), "the left side in rtl");
     assert_eq!(row("scrollbar-gutter: stable; padding: 0 6 0 0", 10), (0.0, 80.0), "added to the padding");
     assert_eq!(row("scrollbar-gutter: sideways", 10), (0.0, 100.0), "a value that cannot be read is auto");
+}
+
+// ---- scroll-margin, scroll-padding longhands, snap-stop, per axis -----------
+
+#[test]
+fn scroll_margin_and_padding_longhands_are_read() {
+    use rf_core::style::{BarWidth, Overscroll};
+    let mut ui = Ui::with_threads(1);
+    let style = |ui: &mut Ui, css: &str| {
+        let (l, _) = list(ui, 2, css, "");
+        ui.layout(l).unwrap().style.scroll
+    };
+    let s = style(&mut ui, "scroll-padding: 1 2 3 4; scroll-padding-top: 9; scroll-padding-inline-start: 7");
+    assert_eq!(s.padding, [9.0, 2.0, 3.0, 7.0], "a side and the start side (left)");
+    let s = style(&mut ui, "scroll-padding: 1 2 3 4; scroll-padding-inline-start: 7; direction: rtl");
+    assert_eq!(s.padding, [1.0, 7.0, 3.0, 4.0], "the start side is the right one in rtl");
+    let s = style(&mut ui, "scroll-padding-block: 5 6; scroll-padding-inline: 8");
+    assert_eq!(s.padding, [5.0, 8.0, 6.0, 8.0]);
+    let s = style(&mut ui, "scroll-margin: 4; scroll-margin-bottom: 1; scroll-margin-inline-end: 2");
+    assert_eq!(s.margin(), [4.0, 2.0, 1.0, 4.0]);
+    let s = style(&mut ui, "scroll-margin-block-start: 3");
+    assert_eq!(s.margin(), [3.0, 0.0, 0.0, 0.0]);
+    assert_eq!(style(&mut ui, "").margin_handle, 0, "none: no table value");
+    let s = style(&mut ui, "overscroll-behavior: auto contain");
+    assert_eq!(s.overscroll, [Overscroll::Auto, Overscroll::Contain], "x, then y");
+    let s = style(&mut ui, "overscroll-behavior-x: none; scroll-snap-stop: always; scrollbar-width: thin");
+    assert_eq!((s.overscroll, s.snap_stop, s.bar_width), ([Overscroll::None, Overscroll::Auto], true, BarWidth::Thin));
+    let s = style(&mut ui, "overscroll-behavior-block: none; scrollbar-width: none");
+    assert_eq!((s.overscroll, s.bar_width), ([Overscroll::Auto, Overscroll::None], BarWidth::None));
+}
+
+#[test]
+fn the_longhands_follow_the_cascade_of_a_sheet() {
+    use rf_core::style::Overscroll;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".l { scroll-padding: 10; overscroll-behavior: contain } .l.a { scroll-padding-left: 2; overscroll-behavior-y: none } .l.b.c { scroll-padding: 6 }").unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    let a = ui.add(Some(root), "box", "width: 50; height: 50; overflow: scroll").unwrap();
+    let b = ui.add(Some(root), "box", "width: 50; height: 50; overflow: scroll").unwrap();
+    ui.set(a, atoms::CLASS, "l a").unwrap();
+    ui.set(b, atoms::CLASS, "l a b c").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    let s = |n| ui.layout(n).unwrap().style.scroll;
+    assert_eq!((s(a).padding, s(a).overscroll), ([10.0, 10.0, 10.0, 2.0], [Overscroll::Contain, Overscroll::None]));
+    assert_eq!(s(b).padding, [6.0; 4], "a later, more specific shorthand wins over the longhand");
+}
+
+#[test]
+fn scroll_margin_grows_the_box_that_scrolls_into_view() {
+    let mut ui = Ui::with_threads(1);
+    let (l, rows) = list(&mut ui, 20, "", "");
+    let row = ui.add(None, "box", "height: 30; flex-shrink: 0; scroll-margin: 10 0 6 0").unwrap();
+    ui.insert_child(l, 5, row).unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.layout(rows[5]).unwrap().rect.y, 180.0);
+    // the new row is at y 150..180; with its margin 140..186
+    ui.scroll_into_view(row, ScrollIntoView { block: ScrollAlign::Start, ..Default::default() });
+    assert_eq!(ui.scroll_offset(l).1, 140.0);
+    ui.scroll_into_view(row, ScrollIntoView { block: ScrollAlign::End, ..Default::default() });
+    assert_eq!(ui.scroll_offset(l).1, 86.0);
+}
+
+#[test]
+fn scroll_margin_moves_the_snap_place() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 20, "scroll-snap-type: y mandatory", "scroll-snap-align: start; scroll-margin-top: 10");
+    // the places are 30 k - 10: a burst to 48 rests at 50
+    ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+    at(&mut ui, scroll::BURST_GAP, l);
+    assert_eq!(at(&mut ui, 1.0, l), (0.0, 50.0));
+}
+
+#[test]
+fn scroll_snap_stop_always_stops_a_fling() {
+    let mut ui = Ui::with_threads(1);
+    let (l, rows) = list(&mut ui, 200, "scroll-snap-type: y mandatory", "scroll-snap-align: start");
+    let stop = ui.add(None, "box", "height: 30; flex-shrink: 0; scroll-snap-align: start; scroll-snap-stop: always").unwrap();
+    ui.insert_child(l, 8, stop).unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.layout(rows[8]).unwrap().rect.y, 270.0);
+    let lift = swipe(&mut ui, 0.0, 13.0, 10);
+    // without the stop it would rest near 130 + 1300 * tau, far past y 240
+    assert!(130.0 + 1300.0 * scroll::FLING_TAU as f32 > 300.0);
+    assert_eq!(at(&mut ui, lift + 5.0, l), (0.0, 240.0), "it stops at the item with always");
+    // from there the next fling goes on
+    let lift = swipe(&mut ui, lift + 6.0, 13.0, 10);
+    assert!(at(&mut ui, lift + 5.0, l).1 > 370.0);
+}
+
+#[test]
+fn overscroll_behavior_is_per_axis() {
+    let mut ui = Ui::with_threads(1);
+    rubber(&mut ui, false);
+    // y contains: a vertical scroll stays in the inner list
+    let (outer, inner) = nested(&mut ui, "overscroll-behavior-y: contain");
+    ui.input(Input::Scroll { dx: 0.0, dy: 100.0, source: ScrollSource::Touchpad });
+    ui.input(Input::Scroll { dx: 0.0, dy: 20.0, source: ScrollSource::Touchpad });
+    assert_eq!((ui.scroll_offset(inner).1, ui.scroll_offset(outer).1), (30.0, 0.0));
+    // x contains: a vertical scroll still goes on to the outer list
+    let (outer, inner) = nested(&mut ui, "overscroll-behavior-x: contain");
+    ui.input(Input::Scroll { dx: 0.0, dy: 100.0, source: ScrollSource::Touchpad });
+    ui.input(Input::Scroll { dx: 0.0, dy: 20.0, source: ScrollSource::Touchpad });
+    assert_eq!((ui.scroll_offset(inner).1, ui.scroll_offset(outer).1), (30.0, 20.0));
+    // two values: x, then y
+    let (outer, _) = nested(&mut ui, "overscroll-behavior: auto none");
+    ui.input(Input::Scroll { dx: 0.0, dy: 100.0, source: ScrollSource::Touchpad });
+    ui.input(Input::Scroll { dx: 0.0, dy: 20.0, source: ScrollSource::Touchpad });
+    assert_eq!(ui.scroll_offset(outer).1, 0.0);
+}
+
+// ---- scrollbar-width, scrollbar-color ---------------------------------------
+
+#[test]
+fn scrollbar_width_and_color_style_the_bar() {
+    use crate::scrollbar::{ScrollbarStyle, THIN_SIZE};
+    let bar = |css: &str| {
+        let mut ui = Ui::with_threads(1);
+        let (l, _) = list(&mut ui, 10, css, "");
+        let b = ui.frame.layout(l).unwrap().bar();
+        let shown = ui.frame.bars(ui.frame.layout(l).unwrap(), (0.0, 0.0))[0].is_some();
+        (b, shown)
+    };
+    assert_eq!(bar(""), (ScrollbarStyle::DEFAULT, true));
+    let (thin, shown) = bar("scrollbar-width: thin");
+    assert!(shown);
+    assert_eq!((thin.size, thin.hover_size), (THIN_SIZE, THIN_SIZE + 3.0));
+    let (none, shown) = bar("scrollbar-width: none");
+    assert!(!shown && none.size == 0.0 && none.strip() == 0.0, "no bar, and it takes nothing");
+    let (c, _) = bar("scrollbar-color: #ff0000 #00ff0080");
+    assert_eq!((c.color, c.track_color), (0xFFFF_0000, 0x8000_FF00));
+    assert_ne!(c.hover_color, c.color, "the hover color follows the thumb");
+    assert_eq!(bar("scrollbar-color: auto").0, ScrollbarStyle::DEFAULT);
+    // none keeps no gutter: the rows get the whole width
+    let mut ui = Ui::with_threads(1);
+    let (_, rows) = list(&mut ui, 10, "scrollbar-gutter: stable; scrollbar-width: none", "");
+    assert_eq!(ui.screen_rect(rows[0]).unwrap().width, 100.0);
+    // the skin's thin size
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("skin", ":root { --scrollbar-thin-size: 2 }").unwrap();
+    let (l, _) = list(&mut ui, 10, "scrollbar-width: thin", "");
+    assert_eq!(ui.frame.layout(l).unwrap().bar().size, 2.0);
+}
+
+#[test]
+fn scrollbar_color_is_inherited_and_restyles_the_bars_inside() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".blue { scrollbar-color: #0000ff #000000 } .green { scrollbar-color: #00ff00 #000000 }").unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    ui.set(root, atoms::CLASS, "blue").unwrap();
+    let outer = ui.add(Some(root), "box", "width: 100; height: 100").unwrap();
+    let l = ui.add(Some(outer), "box", "flex-direction: column; width: 100; height: 100; overflow: scroll").unwrap();
+    for _ in 0..10 {
+        ui.add(Some(l), "box", "height: 30; flex-shrink: 0").unwrap();
+    }
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.frame.layout(l).unwrap().bar().color, 0xFF00_00FF, "from the root");
+    ui.set(root, atoms::CLASS, "green").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.frame.layout(l).unwrap().bar().color, 0xFF00_FF00, "a change reaches the bar below");
+    ui.set(root, atoms::CLASS, "").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.frame.layout(l).unwrap().bar(), crate::scrollbar::ScrollbarStyle::DEFAULT);
 }

@@ -2601,13 +2601,20 @@ fn selector_change(index: &StyleIndex, el: El, prop: Atom, old: &Value, now: Opt
         }
         atoms::CHECKED => index.invalidation(el, Change::State(rf_markup::state::CHECKED), inv),
         atoms::DISABLED => index.invalidation(el, Change::State(rf_markup::state::DISABLED | rf_markup::state::READ_WRITE), inv),
-        atoms::READONLY => index.invalidation(el, Change::State(rf_markup::state::READ_WRITE), inv),
+        atoms::READONLY | atoms::CONTENTEDITABLE => index.invalidation(el, Change::State(rf_markup::state::READ_WRITE), inv),
         atoms::VALIDITY => {
-            use rf_markup::state::{INVALID, USER_INVALID, VALID};
-            index.invalidation(el, Change::State(VALID | INVALID | USER_INVALID), inv);
+            use rf_markup::state::{INVALID, USER_INVALID, USER_VALID, VALID};
+            index.invalidation(el, Change::State(VALID | INVALID | USER_INVALID | USER_VALID), inv);
         }
-        // :placeholder-shown reads the text of a field
-        atoms::TEXT => index.invalidation(el, Change::State(rf_markup::state::PLACEHOLDER_SHOWN), inv),
+        // :placeholder-shown reads the text of a field, :in-range its number
+        atoms::TEXT => index.invalidation(el, Change::State(rf_markup::state::PLACEHOLDER_SHOWN | rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv),
+        atoms::REQUIRED => index.invalidation(el, Change::State(rf_markup::state::REQUIRED | rf_markup::state::OPTIONAL), inv),
+        atoms::INDETERMINATE => index.invalidation(el, Change::State(rf_markup::state::INDETERMINATE), inv),
+        atoms::DEFAULT => index.invalidation(el, Change::State(rf_markup::state::DEFAULT), inv),
+        atoms::MODAL | atoms::TOP_LAYER => index.invalidation(el, Change::State(rf_markup::state::MODAL | rf_markup::state::POPOVER_OPEN), inv),
+        atoms::MIN | atoms::MAX => index.invalidation(el, Change::State(rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv),
+        // (`value` is a property of the widgets, not an atom of the core)
+        _ if name == "value" => index.invalidation(el, Change::State(rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv),
         _ => {}
     }
 }
@@ -2815,11 +2822,10 @@ impl Element for El<'_> {
         if self.node().get_set(atoms::CHECKED) == Some(&Value::Bool(true)) {
             s |= rf_markup::state::CHECKED;
         }
-        // :read-write: a text field that is not readonly and not disabled
+        // :read-write: a text field that is not readonly and not disabled,
+        // or the host of editable content (`contenteditable`)
         if s & rf_markup::state::DISABLED == 0
-            && self.node().get_set(atoms::READONLY) != Some(&Value::Bool(true))
-            && let Some(input) = self.ctx.registry().find(atoms::INPUT)
-            && self.ctx.registry().is_a(self.node().ty, input)
+            && ((self.node().get_set(atoms::READONLY) != Some(&Value::Bool(true)) && self.ctx.registry().find(atoms::INPUT).is_some_and(|input| self.ctx.registry().is_a(self.node().ty, input))) || editable(self.node().get_set(atoms::CONTENTEDITABLE)))
         {
             s |= rf_markup::state::READ_WRITE;
         }
@@ -2829,10 +2835,101 @@ impl Element for El<'_> {
                 atoms::VALID => VALID,
                 atoms::INVALID => INVALID,
                 atoms::USER_INVALID => INVALID | USER_INVALID,
+                atoms::USER_VALID => VALID,
                 _ => 0,
             };
         }
         s
+    }
+    fn form_state(&self) -> u32 {
+        use rf_markup::state as st;
+        let (ctx, n) = (self.ctx, self.node());
+        let info = ctx.type_info(self.id);
+        // the value set on the node, else its type's default
+        let get = |a: Atom| n.get_set(a).cloned().or_else(|| info.and_then(|t| t.property(a)).map(|p| p.default.clone()));
+        let on = |a: Atom| matches!(get(a), Some(Value::Bool(true)));
+        let mut s = 0;
+        // :required and :optional: a control that has the `required` property
+        if info.is_some_and(|t| t.property(atoms::REQUIRED).is_some()) {
+            s |= if on(atoms::REQUIRED) { st::REQUIRED } else { st::OPTIONAL };
+        }
+        if on(atoms::INDETERMINATE) {
+            s |= st::INDETERMINATE;
+        }
+        if n.get_set(atoms::DEFAULT) == Some(&Value::Bool(true)) {
+            s |= st::DEFAULT;
+        }
+        if let Some(Value::Atom(atoms::USER_VALID)) = n.get_set(atoms::VALIDITY) {
+            s |= st::USER_VALID;
+        }
+        // :modal, and :popover-open for the other nodes in the top layer
+        // (popups, menus, tooltips, dialogs that are not modal); a
+        // backdrop is neither
+        let modal = on(atoms::MODAL);
+        if modal {
+            s |= st::MODAL;
+        } else if on(atoms::TOP_LAYER) && !ctx.registry().find(atoms::BACKDROP).is_some_and(|b| ctx.registry().is_a(n.ty, b)) {
+            s |= st::POPOVER_OPEN;
+        }
+        // :in-range and :out-of-range: a control that takes a `min` (not a
+        // progress bar), with a `min` or a `max`
+        let ranged = info.is_some_and(|t| t.property(atoms::MIN).is_some());
+        let (min, max) = if ranged { (range_bound(get(atoms::MIN)), range_bound(get(atoms::MAX))) } else { (None, None) };
+        if min.is_some() || max.is_some() {
+            let value = ctx.lookup_atom("value").and_then(&get).filter(|v| !matches!(v, Value::Null)).or_else(|| n.get_set(atoms::TEXT).cloned());
+            let out = match range_bound(value) {
+                None => false, // (no value: not out of range, as on the web)
+                Some(v) => min.is_some_and(|m| v.below(&m)) || max.is_some_and(|m| m.below(&v)),
+            };
+            s |= if out { st::OUT_OF_RANGE } else { st::IN_RANGE };
+        }
+        s
+    }
+}
+
+/// A `contenteditable` value that makes the node editable (true, empty or
+/// plaintext-only).
+fn editable(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::String(t)) => matches!(t.trim().to_ascii_lowercase().as_str(), "" | "true" | "plaintext-only"),
+        Some(Value::Bool(b)) => *b,
+        _ => false,
+    }
+}
+
+/// A limit or a value of a control for `:in-range`: a number, or text
+/// (an ISO date compares as text).
+enum Bound {
+    Number(f64),
+    Text(Arc<str>),
+}
+
+impl Bound {
+    /// True when `self` comes before `other` (values of other kinds never do).
+    fn below(&self, other: &Bound) -> bool {
+        match (self, other) {
+            (Bound::Number(a), Bound::Number(b)) => a < b,
+            (Bound::Text(a), Bound::Text(b)) => a < b,
+            _ => false,
+        }
+    }
+}
+
+/// The limit or value in `v`: None when there is none (empty text, not a
+/// number and not a date-like text).
+fn range_bound(v: Option<Value>) -> Option<Bound> {
+    match v? {
+        Value::Float(f) if f.is_finite() => Some(Bound::Number(f)),
+        Value::Int(i) => Some(Bound::Number(i as f64)),
+        Value::String(t) => {
+            let t = t.trim();
+            match t.parse::<f64>() {
+                _ if t.is_empty() => None,
+                Ok(f) if f.is_finite() => Some(Bound::Number(f)),
+                _ => Some(Bound::Text(Arc::from(t))),
+            }
+        }
+        _ => None,
     }
 }
 
@@ -4160,6 +4257,11 @@ impl FrameState {
         if inv.own {
             mark(node, MATCH);
         }
+        if inv.parent
+            && let Some(p) = ctx.node(node).and_then(|n| n.parent)
+        {
+            mark(p, MATCH);
+        }
         // the nodes in `from`'s subtree, `depth` levels down at most, that `t` can match
         let below = |from: NodeId, t: &Targets, depth: u32, mark: &mut dyn FnMut(NodeId, u8)| {
             let mut stack = vec![(from, 0u32)];
@@ -5152,7 +5254,15 @@ impl FrameState {
             _ => None,
         };
         // the scroll bar of a scroll container: from the skin's variables
-        let bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollbarStyle::read(|n| vars.get(n).map(String::as_str), "", ScrollbarStyle::DEFAULT) } else { ScrollbarStyle::DEFAULT };
+        let mut bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollbarStyle::read(|n| vars.get(n).map(String::as_str), "", ScrollbarStyle::DEFAULT) } else { ScrollbarStyle::DEFAULT };
+        // `scrollbar-width` and `scrollbar-color` (inherited: a text value)
+        if cs.layout.overflow == L::Overflow::Scroll {
+            let colors = if cs.text.rare != 0 { cs.text.rare().scrollbar_color() } else { None };
+            if colors.is_some() || cs.scroll.bar_width != style::BarWidth::Auto {
+                let thin = vars.get("--scrollbar-thin-size").and_then(|v| v.trim().trim_end_matches("px").trim().parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
+                bar = bar.with_css(cs.scroll.bar_width, colors, thin);
+            }
+        }
         // `scrollbar-gutter`: the room of the bar is padding, so content never lies under it
         if cs.scroll.gutter != style::Gutter::Auto && cs.layout.overflow == L::Overflow::Scroll {
             let t = bar.strip();

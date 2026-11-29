@@ -158,6 +158,7 @@ pub(crate) fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::Target => state::TARGET,
         PseudoClass::Exiting => state::EXITING,
         PseudoClass::Starting => state::STARTING,
+        PseudoClass::Form(bit) => *bit,
         // the states the selectors inside read on this same element
         PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => same_element_bits(list.iter()),
         PseudoClass::Nth(n) => same_element_bits(n.of.iter().flatten()),
@@ -610,16 +611,19 @@ impl Index {
 /// True when what `sel` matches can depend on more than the element's and
 /// its ancestors' own names, attributes and states (see
 /// [`crate::StableInputs`]): siblings (`+`, `~`, `:nth-*`, `*-of-type`),
-/// children (`:has()`), the text of a field (`:placeholder-shown`), a link
+/// children (`:has()`), the text of a field (`:placeholder-shown`), the
+/// value of a form control or its top layer (`:required`, `:in-range`,
+/// `:modal` and the other [`PseudoClass::Form`] ones), a link
 /// (`:any-link`), or the component around a part (`::part()`).
 fn volatile(sel: &Selector) -> bool {
-    if sel.parts.last().is_some_and(|c| c.part.is_some()) {
+    // (`::backdrop` looks at the child of the node it styles)
+    if sel.parts.last().is_some_and(|c| c.part.is_some() || c.generated == Some(crate::Generated::Backdrop)) {
         return true;
     }
     let sibling = |c: &Combinator| matches!(c, Combinator::NextSibling | Combinator::SubsequentSibling);
     sel.combinators.iter().any(sibling)
         || sel.parts.iter().flat_map(|c| &c.pseudo).any(|p| match p {
-            PseudoClass::Nth(_) | PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::OnlyOfType | PseudoClass::Has(_) | PseudoClass::PlaceholderShown | PseudoClass::AnyLink => true,
+            PseudoClass::Nth(_) | PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::OnlyOfType | PseudoClass::Has(_) | PseudoClass::PlaceholderShown | PseudoClass::Form(_) | PseudoClass::AnyLink => true,
             PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().any(volatile),
             _ => false,
         })

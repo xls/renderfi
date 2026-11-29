@@ -450,6 +450,7 @@ pub const ATOMS: &[&str] = &[
     "on-input",
     "on-selectionchange",
     "focusable",
+    "indeterminate",
     "on-click",
     "on-press",
     "on-release",
@@ -485,6 +486,7 @@ pub const ATOMS: &[&str] = &[
     "valid",
     "invalid",
     "user-invalid",
+    "user-valid",
     "described-by",
     "scroll-behavior",
     "overflow-anchor",
@@ -496,6 +498,26 @@ pub const ATOMS: &[&str] = &[
     "scrollbar-gutter",
     "scroll-drag",
     "mouse",
+    "scroll-padding-top",
+    "scroll-padding-right",
+    "scroll-padding-bottom",
+    "scroll-padding-left",
+    "scroll-padding-inline-start",
+    "scroll-padding-inline-end",
+    "scroll-margin",
+    "scroll-margin-top",
+    "scroll-margin-right",
+    "scroll-margin-bottom",
+    "scroll-margin-left",
+    "scroll-margin-inline-start",
+    "scroll-margin-inline-end",
+    "scroll-snap-stop",
+    "always",
+    "overscroll-behavior-x",
+    "overscroll-behavior-y",
+    "scrollbar-width",
+    "thin",
+    "scrollbar-color",
     "click",
     "press",
     "release",
@@ -530,6 +552,7 @@ pub const ATOMS: &[&str] = &[
     "selectionchange",
     "intersect",
     "box",
+    "backdrop",
     "text-key",
     "text-args",
     "svg",
@@ -1041,149 +1064,172 @@ pub mod atoms {
     pub const ON_INPUT: Atom = Atom(441);
     pub const ON_SELECTIONCHANGE: Atom = Atom(442);
     pub const FOCUSABLE: Atom = Atom(443);
-    pub const ON_CLICK: Atom = Atom(444);
-    pub const ON_PRESS: Atom = Atom(445);
-    pub const ON_RELEASE: Atom = Atom(446);
-    pub const ON_DOUBLE_CLICK: Atom = Atom(447);
-    pub const ON_KEY: Atom = Atom(448);
-    pub const ON_HOVER: Atom = Atom(449);
-    pub const ON_DISMISS: Atom = Atom(450);
-    pub const ON_DRAG: Atom = Atom(451);
-    pub const ON_PAN: Atom = Atom(452);
-    pub const ON_SWIPE: Atom = Atom(453);
-    pub const ON_TAP: Atom = Atom(454);
-    pub const ON_DOUBLE_TAP: Atom = Atom(455);
-    pub const ON_LONG_PRESS: Atom = Atom(456);
-    pub const ON_PINCH: Atom = Atom(457);
-    pub const ON_ROTATE: Atom = Atom(458);
-    pub const GESTURE_AXIS: Atom = Atom(459);
-    pub const BOTH: Atom = Atom(460);
-    pub const X: Atom = Atom(461);
-    pub const Y: Atom = Atom(462);
-    pub const GESTURE_THRESHOLD: Atom = Atom(463);
-    pub const ON_DROP: Atom = Atom(464);
-    pub const DROP_ACCEPT: Atom = Atom(465);
-    pub const ON_RESIZE: Atom = Atom(466);
-    pub const ON_INTERSECT: Atom = Atom(467);
-    pub const IN_VIEW: Atom = Atom(468);
-    pub const CONTENT_WIDTH: Atom = Atom(469);
-    pub const CONTENT_HEIGHT: Atom = Atom(470);
-    pub const INTERSECT_ROOT: Atom = Atom(471);
-    pub const INTERSECT_MARGIN: Atom = Atom(472);
-    pub const INTERSECT_THRESHOLD: Atom = Atom(473);
-    pub const INTERSECT_ONCE: Atom = Atom(474);
-    pub const VALIDITY: Atom = Atom(475);
-    pub const VALID: Atom = Atom(476);
-    pub const INVALID: Atom = Atom(477);
-    pub const USER_INVALID: Atom = Atom(478);
-    pub const DESCRIBED_BY: Atom = Atom(479);
-    pub const SCROLL_BEHAVIOR: Atom = Atom(480);
-    pub const OVERFLOW_ANCHOR: Atom = Atom(481);
-    pub const OVERSCROLL_BEHAVIOR: Atom = Atom(482);
-    pub const SCROLL_SNAP_TYPE: Atom = Atom(483);
-    pub const SCROLL_SNAP_ALIGN: Atom = Atom(484);
-    pub const SCROLL_PADDING: Atom = Atom(485);
-    pub const TOUCH_ACTION: Atom = Atom(486);
-    pub const SCROLLBAR_GUTTER: Atom = Atom(487);
-    pub const SCROLL_DRAG: Atom = Atom(488);
-    pub const MOUSE: Atom = Atom(489);
-    pub const CLICK: Atom = Atom(490);
-    pub const PRESS: Atom = Atom(491);
-    pub const RELEASE: Atom = Atom(492);
-    pub const DOUBLE_CLICK: Atom = Atom(493);
-    pub const KEY: Atom = Atom(494);
-    pub const ENTER: Atom = Atom(495);
-    pub const LEAVE: Atom = Atom(496);
-    pub const DISMISS: Atom = Atom(497);
-    pub const DRAG_START: Atom = Atom(498);
-    pub const DRAG: Atom = Atom(499);
-    pub const DRAG_END: Atom = Atom(500);
-    pub const DRAG_CANCEL: Atom = Atom(501);
-    pub const PAN_START: Atom = Atom(502);
-    pub const PAN: Atom = Atom(503);
-    pub const PAN_END: Atom = Atom(504);
-    pub const PAN_CANCEL: Atom = Atom(505);
-    pub const SWIPE: Atom = Atom(506);
-    pub const TAP: Atom = Atom(507);
-    pub const DOUBLE_TAP: Atom = Atom(508);
-    pub const LONG_PRESS: Atom = Atom(509);
-    pub const PINCH_START: Atom = Atom(510);
-    pub const PINCH: Atom = Atom(511);
-    pub const PINCH_END: Atom = Atom(512);
-    pub const ROTATE_START: Atom = Atom(513);
-    pub const ROTATE_END: Atom = Atom(514);
-    pub const DROP_ENTER: Atom = Atom(515);
-    pub const DROP_LEAVE: Atom = Atom(516);
-    pub const DROP: Atom = Atom(517);
-    pub const RESIZE: Atom = Atom(518);
-    pub const BEFOREINPUT: Atom = Atom(519);
-    pub const INPUT: Atom = Atom(520);
-    pub const SELECTIONCHANGE: Atom = Atom(521);
-    pub const INTERSECT: Atom = Atom(522);
-    pub const BOX: Atom = Atom(523);
-    pub const TEXT_KEY: Atom = Atom(524);
-    pub const TEXT_ARGS: Atom = Atom(525);
-    pub const SVG: Atom = Atom(526);
-    pub const SRC: Atom = Atom(527);
-    pub const PLACEHOLDER: Atom = Atom(528);
-    pub const ICON: Atom = Atom(529);
-    pub const ON_LOAD: Atom = Atom(530);
-    pub const ON_ERROR: Atom = Atom(531);
-    pub const LOAD: Atom = Atom(532);
-    pub const ERROR: Atom = Atom(533);
-    pub const PLACEHOLDER_KEY: Atom = Atom(534);
-    pub const ON_CHANGE: Atom = Atom(535);
-    pub const ON_SUBMIT: Atom = Atom(536);
-    pub const PASSWORD: Atom = Atom(537);
-    pub const REQUIRED: Atom = Atom(538);
-    pub const MIN_LENGTH: Atom = Atom(539);
-    pub const MAX_LENGTH: Atom = Atom(540);
-    pub const PATTERN: Atom = Atom(541);
-    pub const MIN: Atom = Atom(542);
-    pub const MAX: Atom = Atom(543);
-    pub const VALIDATE: Atom = Atom(544);
-    pub const READONLY: Atom = Atom(545);
-    pub const STEP: Atom = Atom(546);
-    pub const CHANGE: Atom = Atom(547);
-    pub const SUBMIT: Atom = Atom(548);
-    pub const TEXTAREA: Atom = Atom(549);
-    pub const TAB_INSERTS: Atom = Atom(550);
-    pub const RESIZES: Atom = Atom(551);
-    pub const AXIS: Atom = Atom(552);
-    pub const HORIZONTAL: Atom = Atom(553);
-    pub const VERTICAL: Atom = Atom(554);
-    pub const INVERT: Atom = Atom(555);
-    pub const SPAN: Atom = Atom(556);
-    pub const B: Atom = Atom(557);
-    pub const CODE: Atom = Atom(558);
-    pub const I: Atom = Atom(559);
-    pub const REPEAT: Atom = Atom(560);
-    pub const ITEM_SIZE: Atom = Atom(561);
-    pub const VIRTUAL: Atom = Atom(562);
-    pub const ESTIMATE_SIZE: Atom = Atom(563);
-    pub const LANES: Atom = Atom(564);
-    pub const LANE_SIZE: Atom = Atom(565);
-    pub const OVERSCAN: Atom = Atom(566);
-    pub const KEEP_ROWS: Atom = Atom(567);
-    pub const STICKY_FIELD: Atom = Atom(568);
-    pub const STICK_TO_END: Atom = Atom(569);
-    pub const THRESHOLD: Atom = Atom(570);
-    pub const ON_END_REACHED: Atom = Atom(571);
-    pub const ON_START_REACHED: Atom = Atom(572);
-    pub const ON_RANGE: Atom = Atom(573);
-    pub const END_REACHED: Atom = Atom(574);
-    pub const START_REACHED: Atom = Atom(575);
-    pub const RANGE: Atom = Atom(576);
-    pub const SHOW: Atom = Atom(577);
-    pub const WHEN: Atom = Atom(578);
-    pub const FIT: Atom = Atom(579);
-    pub const PLAYING: Atom = Atom(580);
-    pub const LOADING: Atom = Atom(581);
-    pub const EAGER: Atom = Atom(582);
-    pub const LAZY: Atom = Atom(583);
-    pub const INCLUDE: Atom = Atom(584);
-    pub const CANVAS: Atom = Atom(585);
-    pub const CURRENTCOLOR: Atom = Atom(586);
+    pub const INDETERMINATE: Atom = Atom(444);
+    pub const ON_CLICK: Atom = Atom(445);
+    pub const ON_PRESS: Atom = Atom(446);
+    pub const ON_RELEASE: Atom = Atom(447);
+    pub const ON_DOUBLE_CLICK: Atom = Atom(448);
+    pub const ON_KEY: Atom = Atom(449);
+    pub const ON_HOVER: Atom = Atom(450);
+    pub const ON_DISMISS: Atom = Atom(451);
+    pub const ON_DRAG: Atom = Atom(452);
+    pub const ON_PAN: Atom = Atom(453);
+    pub const ON_SWIPE: Atom = Atom(454);
+    pub const ON_TAP: Atom = Atom(455);
+    pub const ON_DOUBLE_TAP: Atom = Atom(456);
+    pub const ON_LONG_PRESS: Atom = Atom(457);
+    pub const ON_PINCH: Atom = Atom(458);
+    pub const ON_ROTATE: Atom = Atom(459);
+    pub const GESTURE_AXIS: Atom = Atom(460);
+    pub const BOTH: Atom = Atom(461);
+    pub const X: Atom = Atom(462);
+    pub const Y: Atom = Atom(463);
+    pub const GESTURE_THRESHOLD: Atom = Atom(464);
+    pub const ON_DROP: Atom = Atom(465);
+    pub const DROP_ACCEPT: Atom = Atom(466);
+    pub const ON_RESIZE: Atom = Atom(467);
+    pub const ON_INTERSECT: Atom = Atom(468);
+    pub const IN_VIEW: Atom = Atom(469);
+    pub const CONTENT_WIDTH: Atom = Atom(470);
+    pub const CONTENT_HEIGHT: Atom = Atom(471);
+    pub const INTERSECT_ROOT: Atom = Atom(472);
+    pub const INTERSECT_MARGIN: Atom = Atom(473);
+    pub const INTERSECT_THRESHOLD: Atom = Atom(474);
+    pub const INTERSECT_ONCE: Atom = Atom(475);
+    pub const VALIDITY: Atom = Atom(476);
+    pub const VALID: Atom = Atom(477);
+    pub const INVALID: Atom = Atom(478);
+    pub const USER_INVALID: Atom = Atom(479);
+    pub const USER_VALID: Atom = Atom(480);
+    pub const DESCRIBED_BY: Atom = Atom(481);
+    pub const SCROLL_BEHAVIOR: Atom = Atom(482);
+    pub const OVERFLOW_ANCHOR: Atom = Atom(483);
+    pub const OVERSCROLL_BEHAVIOR: Atom = Atom(484);
+    pub const SCROLL_SNAP_TYPE: Atom = Atom(485);
+    pub const SCROLL_SNAP_ALIGN: Atom = Atom(486);
+    pub const SCROLL_PADDING: Atom = Atom(487);
+    pub const TOUCH_ACTION: Atom = Atom(488);
+    pub const SCROLLBAR_GUTTER: Atom = Atom(489);
+    pub const SCROLL_DRAG: Atom = Atom(490);
+    pub const MOUSE: Atom = Atom(491);
+    pub const SCROLL_PADDING_TOP: Atom = Atom(492);
+    pub const SCROLL_PADDING_RIGHT: Atom = Atom(493);
+    pub const SCROLL_PADDING_BOTTOM: Atom = Atom(494);
+    pub const SCROLL_PADDING_LEFT: Atom = Atom(495);
+    pub const SCROLL_PADDING_INLINE_START: Atom = Atom(496);
+    pub const SCROLL_PADDING_INLINE_END: Atom = Atom(497);
+    pub const SCROLL_MARGIN: Atom = Atom(498);
+    pub const SCROLL_MARGIN_TOP: Atom = Atom(499);
+    pub const SCROLL_MARGIN_RIGHT: Atom = Atom(500);
+    pub const SCROLL_MARGIN_BOTTOM: Atom = Atom(501);
+    pub const SCROLL_MARGIN_LEFT: Atom = Atom(502);
+    pub const SCROLL_MARGIN_INLINE_START: Atom = Atom(503);
+    pub const SCROLL_MARGIN_INLINE_END: Atom = Atom(504);
+    pub const SCROLL_SNAP_STOP: Atom = Atom(505);
+    pub const ALWAYS: Atom = Atom(506);
+    pub const OVERSCROLL_BEHAVIOR_X: Atom = Atom(507);
+    pub const OVERSCROLL_BEHAVIOR_Y: Atom = Atom(508);
+    pub const SCROLLBAR_WIDTH: Atom = Atom(509);
+    pub const THIN: Atom = Atom(510);
+    pub const SCROLLBAR_COLOR: Atom = Atom(511);
+    pub const CLICK: Atom = Atom(512);
+    pub const PRESS: Atom = Atom(513);
+    pub const RELEASE: Atom = Atom(514);
+    pub const DOUBLE_CLICK: Atom = Atom(515);
+    pub const KEY: Atom = Atom(516);
+    pub const ENTER: Atom = Atom(517);
+    pub const LEAVE: Atom = Atom(518);
+    pub const DISMISS: Atom = Atom(519);
+    pub const DRAG_START: Atom = Atom(520);
+    pub const DRAG: Atom = Atom(521);
+    pub const DRAG_END: Atom = Atom(522);
+    pub const DRAG_CANCEL: Atom = Atom(523);
+    pub const PAN_START: Atom = Atom(524);
+    pub const PAN: Atom = Atom(525);
+    pub const PAN_END: Atom = Atom(526);
+    pub const PAN_CANCEL: Atom = Atom(527);
+    pub const SWIPE: Atom = Atom(528);
+    pub const TAP: Atom = Atom(529);
+    pub const DOUBLE_TAP: Atom = Atom(530);
+    pub const LONG_PRESS: Atom = Atom(531);
+    pub const PINCH_START: Atom = Atom(532);
+    pub const PINCH: Atom = Atom(533);
+    pub const PINCH_END: Atom = Atom(534);
+    pub const ROTATE_START: Atom = Atom(535);
+    pub const ROTATE_END: Atom = Atom(536);
+    pub const DROP_ENTER: Atom = Atom(537);
+    pub const DROP_LEAVE: Atom = Atom(538);
+    pub const DROP: Atom = Atom(539);
+    pub const RESIZE: Atom = Atom(540);
+    pub const BEFOREINPUT: Atom = Atom(541);
+    pub const INPUT: Atom = Atom(542);
+    pub const SELECTIONCHANGE: Atom = Atom(543);
+    pub const INTERSECT: Atom = Atom(544);
+    pub const BOX: Atom = Atom(545);
+    pub const BACKDROP: Atom = Atom(546);
+    pub const TEXT_KEY: Atom = Atom(547);
+    pub const TEXT_ARGS: Atom = Atom(548);
+    pub const SVG: Atom = Atom(549);
+    pub const SRC: Atom = Atom(550);
+    pub const PLACEHOLDER: Atom = Atom(551);
+    pub const ICON: Atom = Atom(552);
+    pub const ON_LOAD: Atom = Atom(553);
+    pub const ON_ERROR: Atom = Atom(554);
+    pub const LOAD: Atom = Atom(555);
+    pub const ERROR: Atom = Atom(556);
+    pub const PLACEHOLDER_KEY: Atom = Atom(557);
+    pub const ON_CHANGE: Atom = Atom(558);
+    pub const ON_SUBMIT: Atom = Atom(559);
+    pub const PASSWORD: Atom = Atom(560);
+    pub const REQUIRED: Atom = Atom(561);
+    pub const MIN_LENGTH: Atom = Atom(562);
+    pub const MAX_LENGTH: Atom = Atom(563);
+    pub const PATTERN: Atom = Atom(564);
+    pub const MIN: Atom = Atom(565);
+    pub const MAX: Atom = Atom(566);
+    pub const VALIDATE: Atom = Atom(567);
+    pub const READONLY: Atom = Atom(568);
+    pub const STEP: Atom = Atom(569);
+    pub const CHANGE: Atom = Atom(570);
+    pub const SUBMIT: Atom = Atom(571);
+    pub const TEXTAREA: Atom = Atom(572);
+    pub const TAB_INSERTS: Atom = Atom(573);
+    pub const RESIZES: Atom = Atom(574);
+    pub const AXIS: Atom = Atom(575);
+    pub const HORIZONTAL: Atom = Atom(576);
+    pub const VERTICAL: Atom = Atom(577);
+    pub const INVERT: Atom = Atom(578);
+    pub const SPAN: Atom = Atom(579);
+    pub const B: Atom = Atom(580);
+    pub const CODE: Atom = Atom(581);
+    pub const I: Atom = Atom(582);
+    pub const REPEAT: Atom = Atom(583);
+    pub const ITEM_SIZE: Atom = Atom(584);
+    pub const VIRTUAL: Atom = Atom(585);
+    pub const ESTIMATE_SIZE: Atom = Atom(586);
+    pub const LANES: Atom = Atom(587);
+    pub const LANE_SIZE: Atom = Atom(588);
+    pub const OVERSCAN: Atom = Atom(589);
+    pub const KEEP_ROWS: Atom = Atom(590);
+    pub const STICKY_FIELD: Atom = Atom(591);
+    pub const STICK_TO_END: Atom = Atom(592);
+    pub const THRESHOLD: Atom = Atom(593);
+    pub const ON_END_REACHED: Atom = Atom(594);
+    pub const ON_START_REACHED: Atom = Atom(595);
+    pub const ON_RANGE: Atom = Atom(596);
+    pub const END_REACHED: Atom = Atom(597);
+    pub const START_REACHED: Atom = Atom(598);
+    pub const RANGE: Atom = Atom(599);
+    pub const SHOW: Atom = Atom(600);
+    pub const WHEN: Atom = Atom(601);
+    pub const FIT: Atom = Atom(602);
+    pub const PLAYING: Atom = Atom(603);
+    pub const LOADING: Atom = Atom(604);
+    pub const EAGER: Atom = Atom(605);
+    pub const LAZY: Atom = Atom(606);
+    pub const INCLUDE: Atom = Atom(607);
+    pub const CANVAS: Atom = Atom(608);
+    pub const CURRENTCOLOR: Atom = Atom(609);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -1422,6 +1468,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-input", kind: PropKind::String, default: "", flags: 0, category: "Behavior", doc: "Action name sent as input after an edit of editable content (payload: the inputType)." },
             BuiltinProp { name: "on-selectionchange", kind: PropKind::String, default: "", flags: 0, category: "Behavior", doc: "Action name sent as selectionchange when the selection or the caret of editable content moved." },
             BuiltinProp { name: "focusable", kind: PropKind::Bool, default: "false", flags: 0, category: "Behavior", doc: "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false." },
+            BuiltinProp { name: "indeterminate", kind: PropKind::Bool, default: "false", flags: flags::PAINT, category: "Behavior", doc: "The state is not known: a checkbox that is neither checked nor not (a mixed state), a progress bar with no value. Matches :indeterminate." },
             BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent when the node (or a child without its own handler) is clicked." },
             BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent when a pointer button goes down on the node." },
             BuiltinProp { name: "on-release", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent when a pointer button goes up on the node." },
@@ -1450,7 +1497,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "intersect-margin", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "For on-intersect and in-view: grows (or with negative values shrinks) the view, like rootMargin: '200px', '0px 0px -50% 0px' (top right bottom left; % of the view's height for top and bottom, of its width for left and right). Empty: 0px." },
             BuiltinProp { name: "intersect-threshold", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "For on-intersect: the parts of the node (0 to 1, separated by spaces or commas) at which an intersect action is sent when the visible part crosses one, like threshold: '0 0.5 1'. Empty: 0 (sent when the node comes into view and when it leaves)." },
             BuiltinProp { name: "intersect-once", kind: PropKind::Bool, default: "false", flags: 0, category: "Events", doc: "For on-intersect and in-view: stop watching the node after it came into view once, so in-view stays true (triggerOnce). For content that loads once." },
-            BuiltinProp { name: "validity", kind: PropKind::Enum(&["none", "valid", "invalid", "user-invalid"]), default: "none", flags: flags::PAINT, category: "Events", doc: "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid." },
+            BuiltinProp { name: "validity", kind: PropKind::Enum(&["none", "valid", "invalid", "user-invalid", "user-valid"]), default: "none", flags: flags::PAINT, category: "Events", doc: "Set by form validation (rf-app-kit). valid and user-valid match :valid; user-valid (right after the user changed it, or after a submit) also matches :user-valid. invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid." },
             BuiltinProp { name: "described-by", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "id of a node whose text describes this one, such as an error message; screen readers read it after the name." },
             BuiltinProp { name: "scroll-behavior", kind: PropKind::Enum(&["auto", "smooth"]), default: "auto", flags: 0, category: "Scrolling", doc: "smooth: Ui::scroll_to and Ui::scroll_into_view (with the auto behavior) glide to the new place. The wheel and keys glide either way. Never animated when the system asks for reduced motion." },
             BuiltinProp { name: "overflow-anchor", kind: PropKind::Enum(&["auto", "none"]), default: "auto", flags: 0, category: "Scrolling", doc: "auto: when rows of a virtual list above the view change their size or are added or removed, the scroll offset moves with them, so that what you look at stays in place (scroll anchoring). none: the offset stays." },
@@ -1461,6 +1508,24 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "touch-action", kind: PropKind::String, default: "auto", flags: 0, category: "Scrolling", doc: "Which pans a scroll container may take from a drag that starts on the node: auto (all), none, pan-x, pan-y, or pan-x pan-y. It counts for mouse drags of scroll-drag containers and for finger scrolls (RF_INPUT_SCROLL_TOUCH). The values of the node and of the nodes up to the container count together. manipulation is auto." },
             BuiltinProp { name: "scrollbar-gutter", kind: PropKind::String, default: "auto", flags: 0, category: "Scrolling", doc: "Space for the scroll bar of a scroll container. auto: the bar floats over the content. stable: the container keeps room for the bar at the end of the lines (the right side, the left with direction: rtl), so the bar never covers content, also while the bar is not shown. stable both-edges: the same room at both sides." },
             BuiltinProp { name: "scroll-drag", kind: PropKind::Enum(&["none", "mouse"]), default: "none", flags: 0, category: "Scrolling", doc: "mouse: a press and drag with the mouse scrolls this scroll container, and it flings on when you let go (a carousel). A press that moves less than a few pixels is still a click. Text fields, sliders and other children that take their own drag keep it. Plain text in it cannot be selected with the mouse. none: only the wheel, touchpads and touch screens scroll it." },
+            BuiltinProp { name: "scroll-padding-top", kind: PropKind::Length, default: "0", flags: 0, category: "Scrolling", doc: "The scroll-padding of one side. In CSS, scroll-padding is the shorthand of the four sides, and scroll-padding-inline, scroll-padding-block and their -start and -end forms name the sides by the text direction, as on the web." },
+            BuiltinProp { name: "scroll-padding-right", kind: PropKind::Length, default: "0", flags: 0, category: "Scrolling", doc: "" },
+            BuiltinProp { name: "scroll-padding-bottom", kind: PropKind::Length, default: "0", flags: 0, category: "Scrolling", doc: "" },
+            BuiltinProp { name: "scroll-padding-left", kind: PropKind::Length, default: "0", flags: 0, category: "Scrolling", doc: "" },
+            BuiltinProp { name: "scroll-padding-inline-start", kind: PropKind::Length, default: "auto", flags: 0, category: "Scrolling", doc: "The scroll-padding on the side where text starts: left, or right with direction: rtl. Replaces that side. auto: not set." },
+            BuiltinProp { name: "scroll-padding-inline-end", kind: PropKind::Length, default: "auto", flags: 0, category: "Scrolling", doc: "The scroll-padding on the side where text ends. auto: not set." },
+            BuiltinProp { name: "scroll-margin", kind: PropKind::Edges, default: "0", flags: 0, category: "Scrolling", doc: "Space around this node that scrolling to it keeps in view: Ui::scroll_into_view, the focus scrolling and snapping (the snap area grows by it). top right bottom left." },
+            BuiltinProp { name: "scroll-margin-top", kind: PropKind::Length, default: "0", flags: 0, category: "Scrolling", doc: "The scroll-margin of one side. In CSS, scroll-margin is the shorthand of the four sides, and scroll-margin-inline, scroll-margin-block and their -start and -end forms name the sides by the text direction, as on the web." },
+            BuiltinProp { name: "scroll-margin-right", kind: PropKind::Length, default: "0", flags: 0, category: "Scrolling", doc: "" },
+            BuiltinProp { name: "scroll-margin-bottom", kind: PropKind::Length, default: "0", flags: 0, category: "Scrolling", doc: "" },
+            BuiltinProp { name: "scroll-margin-left", kind: PropKind::Length, default: "0", flags: 0, category: "Scrolling", doc: "" },
+            BuiltinProp { name: "scroll-margin-inline-start", kind: PropKind::Length, default: "auto", flags: 0, category: "Scrolling", doc: "The scroll-margin on the side where text starts: left, or right with direction: rtl. Replaces that side. auto: not set." },
+            BuiltinProp { name: "scroll-margin-inline-end", kind: PropKind::Length, default: "auto", flags: 0, category: "Scrolling", doc: "The scroll-margin on the side where text ends. auto: not set." },
+            BuiltinProp { name: "scroll-snap-stop", kind: PropKind::Enum(&["normal", "always"]), default: "normal", flags: 0, category: "Scrolling", doc: "always: a fling in a snapping container does not pass this item: it stops at the first item with always on its way. normal: a fling can pass it." },
+            BuiltinProp { name: "overscroll-behavior-x", kind: PropKind::Enum(&["auto", "contain", "none"]), default: "auto", flags: 0, category: "Scrolling", doc: "overscroll-behavior for horizontal scrolls. In CSS, overscroll-behavior with two values sets x, then y." },
+            BuiltinProp { name: "overscroll-behavior-y", kind: PropKind::Enum(&["auto", "contain", "none"]), default: "auto", flags: 0, category: "Scrolling", doc: "overscroll-behavior for vertical scrolls." },
+            BuiltinProp { name: "scrollbar-width", kind: PropKind::Enum(&["auto", "thin", "none"]), default: "auto", flags: flags::LAYOUT | flags::PAINT, category: "Scrolling", doc: "The thickness of the built-in scroll bars of this scroll container. auto: the skin's size (--scrollbar-size). thin: the skin's thin size (--scrollbar-thin-size, default 3). none: no bar, but the container still scrolls (wheel, keys, touch, code), and scrollbar-gutter keeps no room." },
+            BuiltinProp { name: "scrollbar-color", kind: PropKind::String, default: "auto", flags: flags::PAINT | flags::INHERITED, category: "Scrolling", doc: "The colors of the built-in scroll bars: the thumb, then the track (the track shows while the pointer is over the bar), e.g. 'red #0002'. auto: the skin's colors (--scrollbar-color). Inherited, as on the web." },
         ],
         events: &[
             BuiltinEvent { name: "click", handler: "on-click", payload: None, doc: "The node (or a child without its own handler) was clicked." },
@@ -1504,6 +1569,23 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("node"),
         doc: "A rectangle that lays out its children (like an HTML div).",
         props: &[
+        ],
+        events: &[
+        ],
+    },
+    BuiltinType {
+        name: "backdrop",
+        base: Some("box"),
+        doc: "The ::backdrop of the node inside it (a modal dialog, a modal drawer): a box in the top layer that covers the window under that node and centers it. A rule for x::backdrop styles the backdrop whose first child matches x, so @starting-style, transitions and animations work on it as on any node. It has no look of its own (transparent, as a browser draws the ::backdrop of a popover); rf-widgets dims the backdrop of its modal dialogs, as a browser does.",
+        props: &[
+            BuiltinProp { name: "position", kind: PropKind::Enum(&["relative", "absolute", "fixed", "sticky", "static"]), default: "absolute", flags: flags::LAYOUT, category: "", doc: "Covers the window." },
+            BuiltinProp { name: "top-layer", kind: PropKind::Bool, default: "true", flags: flags::LAYOUT, category: "", doc: "In the top layer, under the node inside it." },
+            BuiltinProp { name: "left", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "", doc: "" },
+            BuiltinProp { name: "top", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "", doc: "" },
+            BuiltinProp { name: "width", kind: PropKind::Length, default: "100%", flags: flags::LAYOUT | flags::ANIMATABLE, category: "", doc: "" },
+            BuiltinProp { name: "height", kind: PropKind::Length, default: "100%", flags: flags::LAYOUT | flags::ANIMATABLE, category: "", doc: "" },
+            BuiltinProp { name: "justify-content", kind: PropKind::Enum(&["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"]), default: "center", flags: flags::LAYOUT, category: "", doc: "Centers the node inside." },
+            BuiltinProp { name: "align-items", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center", "baseline"]), default: "center", flags: flags::LAYOUT, category: "", doc: "" },
         ],
         events: &[
         ],
