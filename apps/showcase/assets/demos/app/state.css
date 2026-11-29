@@ -1,0 +1,17 @@
+/* Signals: the markup of this demo reads and writes them; the CSS only
+   gives the rows their look. A done task gets the class "done" from an
+   expression: class={["todo", item.done && "done"]}. */
+.a-state .top { align-items: flex-start }
+.a-state .widget-card { width: 330; gap: 10 }
+.a-state .big { font-size: 22; font-weight: bold; width: 44; text-align: center }
+.a-state .field { width: 150 }
+.a-state .hello { flex-grow: 1 }
+.a-state .rows { flex-direction: column; gap: 4 }
+.a-state .todo { flex-direction: row; gap: 8; align-items: center; padding: 4 6; border-radius: 6 }
+.a-state .todo:hover { background-color: var(--bg) }
+.a-state .todo .title { flex-grow: 1 }
+.a-state .todo.done .title { color: var(--muted); text-decoration: line-through }
+.a-state .ok { color: var(--ok, #3fb950) }
+.a-state .more-head { flex-direction: row; gap: 6; align-items: center; cursor: pointer; padding: 4 0 }
+.a-state .more-head .mark { width: 12 }
+.a-state state-more { flex-direction: column }
