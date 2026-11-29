@@ -936,6 +936,7 @@ Style them with CSS: `tree-columns`, `tree-column` (class `asc` or `desc` while 
 
 - `widgets.set_tree_loader(tree, |model, item| { ...; model.set_loaded(item) })`: the loader adds them at once (from your data);
 - else the view sends `on-load` (payload: the item id). Add the children through `tree_model_mut` and call `set_loaded(item)` when they come, from a file or the network. They replace the loading row. No children: just `set_loaded`.
+- A tree with neither a loader nor `on-load` has nobody to bring the children. The view then logs a warning that names the tree and the item (`ui.take_warnings()`: `tree-view #files: the lazy item 'Disk' (item 3) was opened, but the tree has no loader ...`) and shows the item as empty. It does not show the loading row for ever.
 
 **From code.** `widgets.tree_expand(&mut ui, tree, item, open, all)` opens or closes an item as the user does (it slides and sends `on-expand`); `tree_reveal(&mut ui, tree, item)` opens its closed parents and scrolls to it. `tree_rename(&mut ui, tree, item)` starts renaming.
 
@@ -1433,8 +1434,8 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 | `index` | 0 | the current slide, from 0. Set it from code or a binding and the carousel glides there |
 | `loop` | false | after the last slide comes the first one |
 | `autoplay` | 0 | seconds between slides. 0 is off |
-| `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides. `mode` is another name for it |
 | `pause-on-hover` | true | autoplay waits while the pointer is over the carousel |
+| `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides. `mode` is another name for it |
 | `arrows` | true | show the two arrows |
 | `dots` | true | show one dot per slide |
 | `indicator` | | how the dots show where the slides are: `dots` or `worm` (`blob` is another name). Empty: the CSS variable `--carousel-indicator` decides, else `dots` |
@@ -1459,8 +1460,8 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 ```css
 carousel { --carousel-effect: coverflow; --carousel-indicator: worm; perspective: 900 }
 carousel { --carousel-dot-size: 10; --carousel-dot-gap: 8; --carousel-dot-active-color: #ffcc00 }
-carousel-arrow { background-color: #00000080; border-radius: 4 }
 carousel.calm { transition-duration: 900ms; transition-timing-function: ease-in-out }
+carousel-arrow { background-color: #00000080; border-radius: 4 }
 carousel::part(dots) { background-color: transparent }
 ```
 

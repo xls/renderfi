@@ -115,7 +115,10 @@
 //! `loading-text` property) and the view asks for the children once: by
 //! the loader of [`Widgets::set_tree_loader`], or else with `on-load`
 //! ([`TreeEvent::Load`], payload the item id). Add the children and call
-//! [`TreeModel::set_loaded`], now or later (an async load).
+//! [`TreeModel::set_loaded`], now or later (an async load). A tree with
+//! neither a loader nor `on-load` cannot get the children: it logs a
+//! warning that names the tree and the item ([`Ui::take_warnings`]) and
+//! shows the item as empty.
 //!
 //! # Events
 //!
@@ -1915,6 +1918,27 @@ impl Widgets {
                     for &item in &loads {
                         if t.model.contains(item) {
                             load(&mut t.model, item);
+                        }
+                    }
+                    t.dirty = true;
+                    changed |= t.frame(ui, &tn)?;
+                }
+                // no loader and no `on-load`: nobody will ever bring the
+                // children. Say so, and show the item as empty (not a
+                // loading row for ever)
+                None if string(ui, t.node, tn.on_load).is_empty() => {
+                    let tree = match string(ui, t.node, atoms::ID) {
+                        id if id.is_empty() => format!("{:?}", t.node),
+                        id => format!("#{id}"),
+                    };
+                    for &item in &loads {
+                        if t.model.contains(item) {
+                            ui.warn(format!(
+                                "tree-view {tree}: the lazy item '{}' (item {}) was opened, but the tree has no loader (Widgets::set_tree_loader) and no on-load action: the item shows as empty",
+                                t.model.item(item).label,
+                                item.0
+                            ));
+                            t.model.set_loaded(item);
                         }
                     }
                     t.dirty = true;

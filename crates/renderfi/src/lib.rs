@@ -1339,6 +1339,13 @@ impl Ui {
         self.ctx.take_errors()
     }
 
+    /// Report a problem the way styling does: [`Ui::take_warnings`] gives
+    /// it, once (the same message again is dropped). For widgets and app
+    /// code that find a mistake in how they are used.
+    pub fn warn(&mut self, message: impl Into<String>) {
+        self.frame.warn(message.into());
+    }
+
     /// Problems found while styling (unknown CSS properties, bad values).
     /// Each message is reported once.
     pub fn take_warnings(&mut self) -> Vec<String> {

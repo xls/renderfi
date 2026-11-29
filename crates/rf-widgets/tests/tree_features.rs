@@ -221,6 +221,37 @@ fn lazy_items_show_a_loading_row_and_ask_once() {
 }
 
 #[test]
+fn a_lazy_item_with_nobody_to_load_it_warns_and_shows_as_empty() {
+    // no `on-load` and no loader
+    let mut t = Test::open(r#"<box style="padding: 10"><tree-view id="files" style="width: 300; height: 200" row-height="20"/></box>"#);
+    let tree = t.by_id("files");
+    let mut m = TreeModel::new();
+    let disk = m.add_lazy(None, "Disk");
+    m.add(None, "After");
+    t.app.set_tree_model(&mut t.ui, tree, m).unwrap();
+    t.update();
+    assert!(t.ui.take_warnings().is_empty(), "closed: nothing to say yet");
+    t.app.tree_expand(&mut t.ui, tree, disk, true, false).unwrap();
+    frames(&mut t, 30, |_| ());
+    let warnings = t.ui.take_warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let w = &warnings[0];
+    assert!(w.contains("tree-view #files") && w.contains("'Disk'") && w.contains(&format!("item {}", disk.0)), "it names the tree and the item: {w}");
+    assert!(w.contains("set_tree_loader") && w.contains("on-load"), "it says what is missing: {w}");
+    // no loading row: the item is open and empty
+    let shown = |t: &Test| t.ui.find_by_class("loading").iter().filter(|&&n| t.ui.layout(n).is_some() && t.ui.get(n, "display") != Ok(Value::Atom(renderfi::atoms::NONE))).count();
+    assert_eq!(shown(&t), 0, "no loading row stays");
+    assert_eq!(t.app.tree_visible(tree).len(), 2);
+    assert!(!model(&t, tree).item(disk).lazy, "it counts as loaded, with no children");
+    // closed and opened again: nothing more to say
+    t.app.tree_expand(&mut t.ui, tree, disk, false, false).unwrap();
+    t.app.tree_expand(&mut t.ui, tree, disk, true, false).unwrap();
+    frames(&mut t, 30, |_| ());
+    assert!(t.ui.take_warnings().is_empty());
+    assert_eq!(shown(&t), 0);
+}
+
+#[test]
 fn templates_per_kind_guides_and_filter_marks() {
     let markup = r#"
 <box id="root" style="padding: 10">
