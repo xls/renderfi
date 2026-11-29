@@ -246,6 +246,19 @@ If the callbacks themselves are low (60 or less on a 120 Hz screen) until
 the mouse moves, macOS runs the link slowly: check the range line and Low
 Power Mode (it caps the screen at 60 Hz).
 
+### The app lifecycle
+
+What macOS tells about the app's life (`rf_platform::Lifecycle`, see [the guide](../guide/app-lifecycle.md)):
+
+| change | from |
+|---|---|
+| `Hidden`, `Shown` | `windowDidChangeOcclusionState:`: `-[NSWindow occlusionState]` without `NSWindowOcclusionStateVisible` (minimized, covered, on another Space) |
+| `Freeze`, `Resume` | `NSWorkspaceWillSleepNotification` and `NSWorkspaceDidWakeNotification` |
+| `QuitRequested` | `applicationShouldTerminate:` (Cmd+Q, Quit in the Dock, log out). The windows get `CloseRequested` too and the quit is cancelled, as before; with `Platform::set_prevent_quit(true)` it is cancelled also when no window is open. |
+| `LowMemory`, `Online`, `Offline` | not sent yet (they need a dispatch source and the network framework) |
+
+Maximize is the window's zoom (`zoom:`, `isZoomed`). `Platform::monitors` gives `+[NSScreen screens]`: the frame in points from the bottom left of the main screen (the units of `Window::position`), `localizedName` and `backingScaleFactor`; the first screen is the main one.
+
 ### Known limits
 
 - **Live resize.** renderfi apps own their loop (`wait_events`). While the

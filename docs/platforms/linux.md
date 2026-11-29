@@ -15,6 +15,23 @@ their libraries at run time (`libwayland-client`, `libxkbcommon`, `libX11`),
 so a program starts on a machine without them and gets an error from
 `Platform::new`.
 
+## The app lifecycle
+
+What Linux tells about the app's life (`rf_platform::Lifecycle`, see [the guide](../guide/app-lifecycle.md)). Nothing here uses the session bus, and nothing polls: each source is one file descriptor in the loop's `poll`.
+
+| change | Wayland | X11 |
+|---|---|---|
+| `Hidden`, `Shown` | the `suspended` state of xdg-shell 6 (the compositor says nobody can see the window: minimized, another workspace, covered), and `set_visible(false)` | `UnmapNotify` and `MapNotify` (a minimized window is unmapped), and `VisibilityNotify` fully obscured (a compositing manager never says that) |
+| `Resume` | a `timerfd` on the wall clock with `TFD_TIMER_CANCEL_ON_SET`: the kernel ends it when the clock jumps at a wake, and `CLOCK_BOOTTIME` minus `CLOCK_MONOTONIC` tells a sleep of 2 s or more from a clock that was only set | the same |
+| `Freeze` | not sent: only logind says the system goes to sleep (`PrepareForSleep` on the system bus) | the same |
+| `LowMemory` | a PSI trigger on `/proc/pressure/memory` (150 ms of stall within 2 s); kernels before 6.4 allow it only to root, then nothing comes | the same |
+| `Online`, `Offline` | a netlink socket hears of changes of links, addresses and routes; online means a default route in `/proc/net/route` or `/proc/net/ipv6_route` | the same |
+| `QuitRequested` | not sent: a log out ends the app without asking it | the same |
+| maximize | `xdg_toplevel.set_maximized`; the `maximized` state of the configure | `_NET_WM_STATE_MAXIMIZED_VERT` and `_HORZ` |
+| screens (`Platform::monitors`) | empty: a Wayland client cannot place its windows | RandR 1.5 monitors (`XRRGetMonitors`), else the whole screen |
+
+The test `the_suspended_state_hides_the_window` sends the configure states through the fake compositor of the Wayland tests.
+
 ## How the Wayland backend reads the socket
 
 The compositor sends events (input, frame callbacks, configures, pings)

@@ -3604,14 +3604,25 @@ example of each step.
    gives the exact size (Windows).
    `raw_handle` gives the GPU backend what it needs; `rf-app` maps it to a
    renderer in one place (`RendererKind::order` and `Renderer::on_window`).
-10. **The other crates with OS code.** `rf-term` (pty), `rf-access` (the
+10. **The app's life.** `Event::Lifecycle`: `Hidden` and `Shown` for a
+    window that nobody can see (minimized at least; covered and other
+    desktops where the system says so), and for the whole app
+    (`WindowId::APP`) what the system tells without polling: `Freeze`
+    and `Resume` for sleep, `QuitRequested` (refused while
+    `crate::quit_prevented()` where the system allows it), `LowMemory`,
+    `Online` and `Offline` (`BackendImpl::online`). Tell each change
+    once, not once per window. Also `set_maximized` and
+    `BackendImpl::monitors` in the units of `Window::position`. The
+    table in `docs/platforms/<os>.md` says what is sent
+    (`docs/guide/app-lifecycle.md`).
+11. **The other crates with OS code.** `rf-term` (pty), `rf-access` (the
     screen reader bridge, one module per OS in `backend/`), `fatmap-sys`
     (the C build). Each has one gated module or branch per OS.
-11. **Check it without the OS.** `RF_CHECK_ONLY=1` skips the C build, so
+12. **Check it without the OS.** `RF_CHECK_ONLY=1` skips the C build, so
     `cargo check --target <triple>` type-checks the backend on any machine
     (`scripts/check-apple.sh` does it for macOS, `scripts/check_windows.sh`
     for Windows). Keep clippy clean for the target too.
-12. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
+13. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
     done, and a manual test list for things a machine cannot check (IME,
     screens with different scales, the look of the system).
 

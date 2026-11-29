@@ -675,6 +675,22 @@ impl Showcase {
         true
     }
 
+    /// Keep the dock layouts of the demos in `saved` between runs (the
+    /// window app does; the tests do not).
+    pub fn remember(&mut self, saved: rf_app::SavedState) {
+        self.extras.remember(saved);
+    }
+
+    /// The saved state of [`Showcase::remember`].
+    pub fn saved(&mut self) -> Option<&mut rf_app::SavedState> {
+        self.extras.saved()
+    }
+
+    /// When the saved state writes its changes (add it to the loop's timeout).
+    pub fn saved_timeout(&self) -> Option<Duration> {
+        self.extras.saved_timeout()
+    }
+
     /// When the loop must run without input: a waiting edit, a tooltip.
     pub fn wake_at(&self) -> Option<f64> {
         [self.pending.map(|(_, at)| at), self.widgets.wake_at(), self.trees.wake_at(), self.extras.wake_at()].into_iter().flatten().reduce(f64::min)

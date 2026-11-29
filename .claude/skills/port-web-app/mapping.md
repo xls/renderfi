@@ -35,7 +35,7 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | a conditional (`cond && <X/>`) | `<show when={cond}>` | [state.md](../../../docs/guide/state.md#parts-that-are-there-or-not) |
 | a node that animates in when it mounts | `@starting-style` with a `transition` | [css.md](../../../docs/guide/css.md#starting-style) |
 | a node that animates out before it unmounts | `:exiting` rules; `<show>` and `<repeat>` remove their nodes this way, code uses `ui.remove(node)` | [css.md](../../../docs/guide/css.md#exit-motion-of-removed-nodes) |
-| a context | a shared signal path or a prop of kind `bind`; `env.dark`, `env.width`, `env.locale`, `env.language` for the system | [state.md](../../../docs/guide/state.md#the-environment) |
+| a context | a shared signal path or a prop of kind `bind`; `env.dark`, `env.width`, `env.locale`, `env.language`, `env.visible`, `env.focused`, `env.online` for the system | [state.md](../../../docs/guide/state.md#the-environment) |
 | a context for the theme | CSS variables on `:root`, one stylesheet per theme | [themes-and-languages.md](../../../docs/guide/themes-and-languages.md) |
 | a portal for a dialog or a menu | the `dialog`, menu and tooltip widgets | [widgets.md](../../../docs/guide/widgets.md#dialog) |
 | React Router: `<Routes>`, `<Route path element>`, nested routes, `<Outlet/>`, `index`, `path="*"` | rf-router: `<routes>`, `<route path>` with the page's markup inside (or `component=`, or `src=` for a lazy page), `<outlet/>`, `index`, `path="*"`, `redirect=` | [navigation.md](../../../docs/guide/navigation.md#porting-react-router) |
@@ -70,6 +70,12 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | `EventSource` | `client.event_source(url)` | [networking.md](../../../docs/guide/networking.md#server-sent-events) |
 | `localStorage` | `rf_net::Storage::open("my-app")`: `get_item`, `set_item`, `remove_item` | [networking.md](../../../docs/guide/networking.md#storage) |
 | `sessionStorage` | a map in your state | |
+| `document.visibilityState`, `document.hidden`, `visibilitychange`; `usePageVisibility` | `env.visible` in markup; `Event::Lifecycle` with `Lifecycle::Shown` and `Hidden` in the loop. A hidden window stops drawing and animating by itself: delete code that pauses animations or `requestAnimationFrame` loops while hidden | [app-lifecycle.md](../../../docs/guide/app-lifecycle.md#a-hidden-window-rests) |
+| `freeze`, `resume`, `pagehide`, `pageshow` | `Lifecycle::Freeze` and `Resume` (system sleep and wake); `QuitRequested` for a `pagehide` that saves | [app-lifecycle.md](../../../docs/guide/app-lifecycle.md#the-events) |
+| `beforeunload` with `preventDefault` ("you have unsaved changes") | `Lifecycle::QuitRequested`: save there; `platform.set_prevent_quit(dirty)` for the warning | [app-lifecycle.md](../../../docs/guide/app-lifecycle.md#before-the-app-quits) |
+| `navigator.onLine`, `online`, `offline`; `useOnline` | `env.online` in markup; `Lifecycle::Online` and `Offline`; `platform.online()` | [app-lifecycle.md](../../../docs/guide/app-lifecycle.md#the-events) |
+| `document.hasFocus()`, `window` `focus` and `blur` | `env.focused`; `Event::Focused` | [app-lifecycle.md](../../../docs/guide/app-lifecycle.md#the-events) |
+| a layout (panel sizes, open tabs, react-resizable-panels `autoSaveId`, a window size) kept in `localStorage` | `rf_app::SavedState`: `set_dock` with `Dock::save`, `restore_window` and `observe` for the window, autosave | [app-lifecycle.md](../../../docs/guide/app-lifecycle.md#window-places-and-dock-layouts) |
 | IndexedDB | not in renderfi (a store crate, rf-store, is planned): use files of your own and write a gap | |
 | the clipboard | text fields do it; other formats through the window | [app-loop.md](../../../docs/guide/app-loop.md#clipboard) |
 | a file input, a file dialog | `rf-services`, or `HtmlFiles` of rf-app for `<input type="file">` | [app-loop.md](../../../docs/guide/app-loop.md#desktop-services) |

@@ -349,7 +349,7 @@ pub fn component_state() {
 
 ## The environment
 
-The core writes six signals. Use them in expressions; CSS media queries stay the way for styles. Only `env.language` and `env.locale` can be written (a handler, `set_data`): that is the app's choice of [the locale](locale-formatting.md#the-locale-of-the-ui), and `"system"` goes back to the system's.
+The core writes these signals. Use them in expressions; CSS media queries stay the way for styles. Only `env.language` and `env.locale` can be written (a handler, `set_data`): that is the app's choice of [the locale](locale-formatting.md#the-locale-of-the-ui), and `"system"` goes back to the system's.
 
 | signal | value |
 |---|---|
@@ -358,6 +358,9 @@ The core writes six signals. Use them in expressions; CSS media queries stay the
 | `env.locale` | the locale of numbers and dates, like `"de-AT"` (the system's regional format, or the app's choice) |
 | `env.language` | the code of the language table the UI shows, like `"de"`; `""` for none |
 | `env.width`, `env.height` | the size of the UI in pixels |
+| `env.visible` | true while the window can be seen (`document.visibilityState`); see [the app lifecycle](app-lifecycle.md) |
+| `env.focused` | true while the window has the keyboard focus (`document.hasFocus()`) |
+| `env.online` | true while the network can be reached (`navigator.onLine`) |
 
 ```html
 <box>
