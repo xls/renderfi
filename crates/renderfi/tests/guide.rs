@@ -909,8 +909,18 @@ fn parity_rows(text: &str) -> Vec<ParityRow> {
     out
 }
 
-/// The CSS properties of the spec that a web page can use: the properties of
-/// `type node` in the CSS groups.
+/// Properties of `type node` in the groups "Behavior" and "Accessibility"
+/// that are markup attributes (the web has them as HTML or ARIA attributes).
+/// Every other property of these groups is CSS or renderfi-only.
+const MARKUP_ATTRIBUTES: &[&str] = &[
+    "disabled", "draggable", "checked", "focusable", "role", "label", "label-key", "value-text", "level", "expanded", "selected", "inert", "modal", "top-layer",
+    "active-descendant", "labelled-by", "controls", "row-count", "col-count", "row-index", "col-index",
+];
+
+/// The CSS properties of the spec: the properties of `type node` in the CSS
+/// groups, and the ones of the groups "Behavior" and "Accessibility" that are
+/// not markup attributes. Each is a web property (part 1 of docs/parity.md),
+/// or renderfi-only (part 4).
 fn spec_css_properties() -> Vec<String> {
     let spec = std::fs::read_to_string(repo().join("spec/renderfi.rfspec")).unwrap();
     let mut out = Vec::new();
@@ -919,7 +929,7 @@ fn spec_css_properties() -> Vec<String> {
         let mut words = line.split_whitespace();
         match (words.next(), words.next()) {
             (Some("category"), Some(name)) => category = name,
-            (Some("prop"), Some(name)) if matches!(category, "Layout" | "Flex" | "Grid" | "Appearance" | "Text" | "Animation" | "Scrolling") || matches!(name, "cursor" | "pointer-events" | "user-select") => {
+            (Some("prop"), Some(name)) if matches!(category, "Layout" | "Flex" | "Grid" | "Appearance" | "Text" | "Animation" | "Scrolling" | "Behavior" | "Accessibility") && !MARKUP_ATTRIBUTES.contains(&name) => {
                 out.push(name.to_string());
             }
             _ => {}
@@ -984,23 +994,32 @@ fn the_parity_matrix_is_true() {
     let text = std::fs::read_to_string(&path).expect("docs/parity.md");
     let rows = parity_rows(&text);
     assert!(rows.len() >= 100, "docs/parity.md has {} rows: did the tables change?", rows.len());
-    let mut counts = [[0usize; 4]; 4];
+    let mut counts = [[0usize; 4]; 5];
     let mut named = std::collections::HashSet::new();
+    let mut renderfi_only = std::collections::HashSet::new();
     let mut wrong = Vec::new();
     for row in &rows {
         let at = format!("docs/parity.md:{}", row.line);
         let status = STATUSES.iter().position(|s| *s == row.status).unwrap_or_else(|| panic!("{at}: the status `{}` is not one of {STATUSES:?}", row.status));
-        assert!((1..=3).contains(&row.part), "{at}: a table is in part 1, 2 or 3");
+        assert!((1..=4).contains(&row.part), "{at}: a table is in part 1, 2, 3 or 4");
         counts[row.part][status] += 1;
         if status < 2 {
             assert!(row.equivalent.contains("](guide/"), "{at}: a `{}` row links to the guide page of the equivalent", row.status);
             assert!(code_spans(&row.proof).any(|s| repo_path(s).is_some()), "{at}: a `{}` row names a test or an example (a path in `backticks`)", row.status);
         }
-        if row.part != 1 {
+        if row.part == 4 {
+            assert_eq!(status, 0, "{at}: a renderfi-only row is `done`");
+        }
+        if row.part != 1 && row.part != 4 {
             continue;
         }
         for span in code_spans(&row.feature) {
-            named.extend(span.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map(str::to_string));
+            if row.part == 4 {
+                // (the property a span starts with is the one the row is about)
+                renderfi_only.extend(span.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).next().map(str::to_string));
+            } else {
+                named.extend(span.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map(str::to_string));
+            }
             let sheet = if span.contains('{') {
                 span.to_string()
             } else if span.contains(": ") {
@@ -1017,14 +1036,17 @@ fn the_parity_matrix_is_true() {
         }
     }
     assert!(wrong.is_empty(), "docs/parity.md does not match the code:\n{}", wrong.join("\n"));
-    let missing: Vec<String> = spec_css_properties().into_iter().filter(|p| !named.contains(p)).collect();
-    assert!(missing.is_empty(), "docs/parity.md, part 1 does not name these CSS properties of spec/renderfi.rfspec: {missing:?}");
+    let missing: Vec<String> = spec_css_properties().into_iter().filter(|p| !named.contains(p) && !renderfi_only.contains(p)).collect();
+    assert!(
+        missing.is_empty(),
+        "docs/parity.md does not name these CSS properties of spec/renderfi.rfspec: {missing:?}. A web property goes into part 1, a property that only renderfi has goes into part 4 (a markup attribute goes into MARKUP_ATTRIBUTES in this test)"
+    );
 
     // the summary
     const BEGIN: &str = "<!-- the summary is made from the tables; RF_GUIDE_SYNC=1 cargo test -p renderfi --test guide writes it new -->\n";
     const END: &str = "<!-- end of the summary -->";
     let mut want = String::from("\n| part | done | partial | missing | not planned: legacy |\n|---|---|---|---|---|\n");
-    for (part, name) in [(1, "1. CSS"), (2, "2. DOM and platform APIs"), (3, "3. Library patterns")] {
+    for (part, name) in [(1, "1. CSS"), (2, "2. DOM and platform APIs"), (3, "3. Library patterns"), (4, "4. Renderfi-only features")] {
         let c = counts[part];
         want.push_str(&format!("| {name} | {} | {} | {} | {} |\n", c[0], c[1], c[2], c[3]));
     }

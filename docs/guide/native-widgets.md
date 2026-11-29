@@ -37,6 +37,7 @@ A widget made of nodes (a button, a list) gets the rules of the engine for free.
 | selection and copy | `user-select` decides whether the user may select. The engine starts the selection on a press, joins it with the text selection around the widget, paints it (`::selection`) and copies it: Ctrl+C, the edit menu, Select All, the primary selection on Linux, `Ui::copy_selection` | `selectable` (what it offers) and `copy` (the content) |
 | the cursor | the node's `cursor`; the text cursor over text the user can select | `cursor(x, y)`, only where a part needs another one |
 | drops | `on-drop` and `drop-accept` on the node make it a drop target, with `:drop-target` and the actions of any node | nothing. `Event::DropOver` says where the drag is, to show where a drop would land |
+| popups in the top layer | a widget's drawing is cut at its box. rf-widgets makes a popup as nodes in the top layer, places it, keeps it in the window and gives the widget the click on a row | a description of the popup (`rf_widgets::overlay::OverlaySpec`): see [Popups in the top layer](#popups-in-the-top-layer). No drawing of a popup in `paint` |
 | screen readers | the node is in the tree with its `role`, its name (`label`) and its states | a `role` and a `label` default, and the parts inside in `access` |
 
 The checklist test runs every native widget type through these rules: see [The checklist](#the-checklist).
@@ -433,6 +434,10 @@ impl NativeWidget for Masonry {
 - With `overflow: scroll` on the node, the engine scrolls over the placed children.
 - For the layout around it the widget is one box: give it a CSS size, let its parent stretch it, or implement `measure`. Without any of these it is 0 high.
 - Every child goes through the widget, also one with `position: absolute`.
+
+### Popups in the top layer
+
+A native widget's drawing is cut at its box and at every scroll container around it. A popup (a completion list, a tooltip) must not be cut, so the widget does not draw it. It describes it as an `rf_widgets::overlay::OverlaySpec`: a place in its own coordinates, rows, text pieces, a doc, a picture. `Widgets::register_overlays` gives a type an `OverlaySource`: `fetch` returns the specs of a node, and `pick` gets a click on a row. The widgets make nodes in the top layer from the specs, place them below the place (or above it when there is no room), keep them inside the window, and make them again when the specs change. The widget keeps the keyboard focus. The code editor's popups work this way ([Code editor](code-editor.md#popups)).
 
 ### Children with a transform: a custom carousel
 

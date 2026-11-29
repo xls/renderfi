@@ -7,7 +7,7 @@
               animation: promo-in 500ms ease-out }
       :host(:hover) { transform: translateY(-6px) scale(1.02); box-shadow: 0 12px 24px rgba(0, 0, 0, 0.4) }
       :host(:focus-visible) { box-shadow: 0 0 0 3px var(--accent) }
-      .art { height: 90; background-color: var(--tint, #4a8cff); background-gradient-to: #8a5cff }
+      .art { height: 90; background-image: linear-gradient(var(--tint, #4a8cff), #8a5cff) }
       .body { flex-direction: column; gap: 4; padding: 10 12 }
       .title { font-weight: bold }
       .note { color: var(--muted); font-size: 12 }

@@ -9,11 +9,11 @@
 .s-snap .slide { width: 300; height: 170; margin: 15 0; flex-shrink: 0; border-radius: 10;
                  scroll-snap-align: center; align-items: center; justify-content: center }
 .s-snap .slide text { color: #ffffff; font-size: 22; font-weight: bold }
-.s-snap .s1 { background-color: #4a8cff; background-gradient-to: #2a4fb0 }
-.s-snap .s2 { background-color: #3fb950; background-gradient-to: #1d6b30 }
-.s-snap .s3 { background-color: #f0b429; background-gradient-to: #a86b00 }
-.s-snap .s4 { background-color: #e5534b; background-gradient-to: #8f2a24 }
-.s-snap .s5 { background-color: #8a5cff; background-gradient-to: #4b2aa8 }
-.s-snap .s6 { background-color: #1fb5b0; background-gradient-to: #0d6663 }
+.s-snap .s1 { background-image: linear-gradient(#4a8cff, #2a4fb0) }
+.s-snap .s2 { background-image: linear-gradient(#3fb950, #1d6b30) }
+.s-snap .s3 { background-image: linear-gradient(#f0b429, #a86b00) }
+.s-snap .s4 { background-image: linear-gradient(#e5534b, #8f2a24) }
+.s-snap .s5 { background-image: linear-gradient(#8a5cff, #4b2aa8) }
+.s-snap .s6 { background-image: linear-gradient(#1fb5b0, #0d6663) }
 .s-snap .dots { flex-direction: row; gap: 6 }
 .s-snap .dot { width: 30; padding: 0 }

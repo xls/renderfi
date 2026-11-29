@@ -101,6 +101,7 @@ A native widget is a node, and the engine applies the rules of nodes to it befor
 | `user-select`, the selection on a press and a drag, its highlight, Ctrl+C, Select All, the clipboard | `selectable()`: `Whole` (selected as one unit), `Text(text)` (ranges of its text), `Own` (it keeps its own selection) or nothing; and `copy(cx, range)` for the content |
 | the node's `cursor` | `cursor(x, y)`, only where a part needs another one |
 | drop targets (`on-drop`, `drop-accept`, `:drop-target`) | nothing (`Event::DropOver` says where the drag is) |
+| popups in the top layer, not cut at the widget's box (rf-widgets makes them as nodes) | a description of the popup: `rf_widgets::overlay::OverlaySpec` and `Widgets::register_overlays` |
 | the node in the accessibility tree | the defaults `role` and `label`, and the parts inside in `access` |
 
 `math` is selected as a whole. This is all its code for selection and copy:

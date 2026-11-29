@@ -2749,14 +2749,15 @@ enum RfCodeEventType int32_t "What the user did in a code editor (rfCodeEditorNe
   RF_CODE_EVENT_COPY 4 "Ctrl+C: put text on the clipboard."
   RF_CODE_EVENT_CUT 5 "Ctrl+X: put text on the clipboard (it was removed)."
   RF_CODE_EVENT_PASTE 6 "Ctrl+V: read the clipboard and call rfCodeEditorPaste."
-  RF_CODE_EVENT_FIND 7 "Ctrl+F: show a find bar."
-  RF_CODE_EVENT_REPLACE 8 "Ctrl+H: show a find and replace bar."
+  RF_CODE_EVENT_FIND 7 "Ctrl+F (Cmd+F on macOS). The editor's own find bar opens unless find-bar is none; then show your own."
+  RF_CODE_EVENT_REPLACE 8 "Ctrl+H (Cmd+Alt+F on macOS): like RF_CODE_EVENT_FIND, with the replace field."
   RF_CODE_EVENT_COMPLETION 9 "A completion list is wanted at offset (trigger: the typed character, or 0)."
   RF_CODE_EVENT_HOVER 10 "The pointer rests on offset."
   RF_CODE_EVENT_SIGNATURE 11 "Signature help is wanted at offset (trigger: an opening bracket or a comma)."
   RF_CODE_EVENT_DEFINITION 12 "Go to the definition of what is at offset (Alt+click, F12)."
   RF_CODE_EVENT_GUTTER_CLICK 13 "The marker column was clicked on line (toggle a breakpoint)."
   RF_CODE_EVENT_COMPLETION_ACCEPTED 14 "An item of the completion list went in: offset is its index in the list."
+  RF_CODE_EVENT_GO_TO_LINE 15 "Ctrl+G: go to a line. Like RF_CODE_EVENT_FIND: the editor's own bar asks for the line unless find-bar is none."
 end
 
 struct RfCodePosition "A place in a code editor's text: line (from 0) and byte column."

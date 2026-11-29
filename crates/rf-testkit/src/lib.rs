@@ -57,7 +57,7 @@ pub use contract::{NativeCase, Rule, check_native_widgets, widget_cases};
 pub use contrast::{Contrast, LowContrast, low_contrast, ratio as contrast_ratio};
 pub use driver::Driver;
 pub use expect::Expect;
-pub use golden::{BLESS, Check, Golden, Tolerance, crop};
+pub use golden::{BLESS, Check, Golden, crop};
 pub use locator::{Found, Locator, Need, aim, css, id, is_disabled, is_visible, node, role, scroll_into_view, text, text_contains};
 pub use record::Recorder;
 pub use report::{describe, excerpt, overview};

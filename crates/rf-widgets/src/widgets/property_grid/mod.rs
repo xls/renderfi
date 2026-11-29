@@ -1048,6 +1048,8 @@ impl Widgets {
     /// Per frame: every grid follows its properties, values and the view.
     pub(crate) fn prop_grids_frame(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
+        // (a grid whose node was destroyed since the last frame has no parts to follow)
+        self.prop_grids.retain(|g| ui.context().node(g.node).is_some());
         for i in 0..self.prop_grids.len() {
             let r = self.prop_grids[i].sync(ui, &self.n);
             debug_assert!(r.is_ok(), "property-grid: {r:?}");

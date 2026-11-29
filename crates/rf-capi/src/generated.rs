@@ -1942,9 +1942,9 @@ pub const RF_CODE_EVENT_COPY: RfCodeEventType = 4;
 pub const RF_CODE_EVENT_CUT: RfCodeEventType = 5;
 /// Ctrl+V: read the clipboard and call rfCodeEditorPaste.
 pub const RF_CODE_EVENT_PASTE: RfCodeEventType = 6;
-/// Ctrl+F: show a find bar.
+/// Ctrl+F (Cmd+F on macOS). The editor's own find bar opens unless find-bar is none; then show your own.
 pub const RF_CODE_EVENT_FIND: RfCodeEventType = 7;
-/// Ctrl+H: show a find and replace bar.
+/// Ctrl+H (Cmd+Alt+F on macOS): like RF_CODE_EVENT_FIND, with the replace field.
 pub const RF_CODE_EVENT_REPLACE: RfCodeEventType = 8;
 /// A completion list is wanted at offset (trigger: the typed character, or 0).
 pub const RF_CODE_EVENT_COMPLETION: RfCodeEventType = 9;
@@ -1958,6 +1958,8 @@ pub const RF_CODE_EVENT_DEFINITION: RfCodeEventType = 12;
 pub const RF_CODE_EVENT_GUTTER_CLICK: RfCodeEventType = 13;
 /// An item of the completion list went in: offset is its index in the list.
 pub const RF_CODE_EVENT_COMPLETION_ACCEPTED: RfCodeEventType = 14;
+/// Ctrl+G: go to a line. Like RF_CODE_EVENT_FIND: the editor's own bar asks for the line unless find-bar is none.
+pub const RF_CODE_EVENT_GO_TO_LINE: RfCodeEventType = 15;
 
 /// A place in a code editor's text: line (from 0) and byte column.
 #[repr(C)]

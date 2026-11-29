@@ -469,6 +469,8 @@ The display list already has kept pieces (`Cmd::List`). The builder does not use
 1. Cache the instances of each kept piece by piece id. A reused piece is a `memcpy` of its instances with an offset fix. **Size** M.
 2. Use the existing `damage.rs` (1287 lines, today used by the CPU renderer) to set a scissor and keep the old swapchain content where the platform allows it. **Size** M. **Risk** medium: buffer age differs per platform.
 
+**Done** (2026-11-29). Step 1: the builder keeps the instances, clip entries and batches of each kept piece and copies them (`rf-render/src/gpu/keep.rs`); the frame is equal to the byte. Step 2: the builder finds the damage from the instances of two frames, and the Vulkan backend keeps the picture of each window image, draws only the damage and writes only the changed bytes of its buffers. Direct3D 12, Metal and WebGPU still draw in full (three device calls are missing there). DESIGN 4.4, perf-log 6.
+
 Also [A]: a blurred layer that is not cached costs 3 + levels render passes, each with one draw (`crates/rf-render/src/gpu/layers.rs:624-647`). Small per-frame allocations remain at `boxes.rs:104` (a stops `Vec` per styled box) and `mod.rs:779, 787` (paint and stroke clones per path).
 
 ### 6.7 Start time [D]

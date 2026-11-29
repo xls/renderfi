@@ -26,6 +26,11 @@ pub(super) fn text(fonts: &FontCollection, font: FontId, s: &str, x: f32, y: f32
         .collect()
 }
 
+/// The batches without their bounds, to compare with ones written by hand.
+pub(crate) fn unmeasured(batches: &[Batch]) -> Vec<Batch> {
+    batches.iter().map(|b| Batch { bounds: crate::gpu::NOTHING, ..*b }).collect()
+}
+
 fn triangle() -> Arc<Path> {
     Arc::new(Path::new(vec![PathVerb::MoveTo(0.0, 0.0), PathVerb::LineTo(20.0, 0.0), PathVerb::LineTo(10.0, 16.0), PathVerb::Close]))
 }
@@ -46,7 +51,7 @@ fn rects_make_one_batch_in_painters_order() {
     dl.border(Rect::new(50.0, 50.0, 10.0, 10.0), 100.0, 9.0, 0xFF00_0003);
     let mut b = Builder::new(BuilderOptions::default());
     let f = b.build(&dl, &FontCollection::new(), 200, 200, 2.0);
-    assert_eq!(f.batches, &[Batch { first: 0, count: 3, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None }]);
+    assert_eq!(crate::gpu::tests::unmeasured(f.batches), [Batch { first: 0, count: 3, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None, bounds: crate::gpu::NOTHING }]);
     let i = f.instances;
     assert_eq!((i[0].rect, i[0].radius, i[0].color0, i[0].color1), ([20.0, 40.0, 80.0, 120.0], 8.0, 0xFF11_2233, 0xFF11_2233));
     assert_eq!((i[1].color0, i[1].color1, i[1].kind), (0xFF00_0001, 0xFF00_0002, KIND_RECT));
@@ -111,7 +116,7 @@ fn glyphs_are_cached_and_snapped() {
     let f = b.build(&dl, &fonts, 200, 100, 1.0);
     // the space has no outline: 4 quads
     assert_eq!(f.instances.len(), 4);
-    assert_eq!(f.batches, &[Batch { first: 0, count: 4, mask_page: 0, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None }]);
+    assert_eq!(crate::gpu::tests::unmeasured(f.batches), [Batch { first: 0, count: 4, mask_page: 0, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None, bounds: crate::gpu::NOTHING }]);
     for i in f.instances {
         assert_eq!((i.kind, i.color0), (KIND_MASK, 0xFFAA_BBCC));
         assert!(i.rect.iter().all(|v| v.fract() == 0.0), "quads sit on whole pixels: {:?}", i.rect);
@@ -201,7 +206,7 @@ fn solid_paths_use_masks_and_gradients_use_color() {
     assert_eq!(f.instances[0].uv, f.instances[3].uv);
     assert_eq!(f.instances[0].rect, [5.0, 5.0, 25.0, 21.0]);
     assert!(f.instances[1].rect[0] < 5.0 && f.instances[1].rect[2] > 25.0);
-    assert_eq!(f.batches, &[Batch { first: 0, count: 4, mask_page: 0, color_page: 1, transformed: false, lcd: false, effect: Effect::None }]);
+    assert_eq!(crate::gpu::tests::unmeasured(f.batches), [Batch { first: 0, count: 4, mask_page: 0, color_page: 1, transformed: false, lcd: false, effect: Effect::None, bounds: crate::gpu::NOTHING }]);
     assert_eq!(b.stats().sprites_drawn, 3);
     assert_eq!((b.atlas().pages()[0].format(), b.atlas().pages()[1].format()), (PageFormat::A8, PageFormat::Bgra8));
 
@@ -224,11 +229,11 @@ fn a_page_change_splits_the_batch() {
     let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: usize::MAX, ..Default::default() });
     let f = b.build(&dl, &FontCollection::new(), 100, 100, 1.0);
     assert_eq!(
-        f.batches,
-        &[
-            Batch { first: 0, count: 3, mask_page: 0, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None },
-            Batch { first: 3, count: 2, mask_page: 1, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None },
-            Batch { first: 5, count: 1, mask_page: 2, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None },
+        unmeasured(f.batches),
+        [
+            Batch { first: 0, count: 3, mask_page: 0, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None, bounds: crate::gpu::NOTHING },
+            Batch { first: 3, count: 2, mask_page: 1, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None, bounds: crate::gpu::NOTHING },
+            Batch { first: 5, count: 1, mask_page: 2, color_page: NO_PAGE, transformed: false, lcd: false, effect: Effect::None, bounds: crate::gpu::NOTHING },
         ]
     );
     assert_eq!(f.batches.iter().map(|b| b.count).sum::<u32>() as usize, f.instances.len());
@@ -635,4 +640,19 @@ fn new_pictures_over_the_upload_budget_wait_for_later_frames() {
     let mut b = Builder::new(BuilderOptions::default());
     b.build(&dl, &FontCollection::new(), 200, 50, 1.0);
     assert_eq!((b.stats().instances, b.stats().images_waiting), (4, 0));
+}
+
+/// A path squashed to nothing (an icon animated to scale 0, as in the
+/// showcase morph demo) draws nothing and does not panic.
+#[test]
+fn a_path_squashed_to_nothing_draws_nothing() {
+    let mut sprites = Sprites::new(256);
+    let mut out = Vec::new();
+    let visible = [0.0, 0.0, 800.0, 600.0];
+    for device in [[0.0, 0.0, 0.0, 0.0, 10.0, 10.0], [1.0, 0.0, 0.0, 0.0, 10.0, 10.0], [0.0, 0.0, 0.0, 1.0, 10.0, 10.0]] {
+        for part in [PathPart::Fill(FillRule::NonZero), PathPart::Stroke(stroke(2.0))] {
+            sprites.path(&triangle(), &device, part, &visible, &mut out);
+        }
+    }
+    assert!(out.iter().all(|(r, _)| r.width > 0 && r.height > 0), "only real sprites are drawn: {out:?}");
 }

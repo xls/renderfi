@@ -1007,9 +1007,9 @@ public enum CodeEventType: Int32 {
     case cut = 5
     /// Ctrl+V: read the clipboard and call rfCodeEditorPaste.
     case paste = 6
-    /// Ctrl+F: show a find bar.
+    /// Ctrl+F (Cmd+F on macOS). The editor's own find bar opens unless find-bar is none; then show your own.
     case find = 7
-    /// Ctrl+H: show a find and replace bar.
+    /// Ctrl+H (Cmd+Alt+F on macOS): like RF_CODE_EVENT_FIND, with the replace field.
     case replace = 8
     /// A completion list is wanted at offset (trigger: the typed character, or 0).
     case completion = 9
@@ -1023,6 +1023,8 @@ public enum CodeEventType: Int32 {
     case gutterClick = 13
     /// An item of the completion list went in: offset is its index in the list.
     case completionAccepted = 14
+    /// Ctrl+G: go to a line. Like RF_CODE_EVENT_FIND: the editor's own bar asks for the line unless find-bar is none.
+    case goToLine = 15
     /// The C value, for the C functions.
     public var c: RfCodeEventType { RfCodeEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.

@@ -265,6 +265,29 @@ fn the_page_looks_like_a_browser_page_until_the_app_says_otherwise() {
 }
 
 #[test]
+fn the_background_of_body_paints_the_whole_page() {
+    let (mut ui, root) = load(r#"<link rel="preset" href="html"><html><body id="b" style="background-color: #f6f7f9"><div style="margin: 32px; height: 100px">x</div></body></html>"#);
+    let bg = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().style.paint.background;
+    let body = ui.find("b").unwrap();
+    // the root fills the window and has the color; the body paints none of its own
+    assert_eq!(bg(&ui, root), 0xFFF6_F7F9);
+    assert_eq!(bg(&ui, body), 0);
+    // a color on the root element wins, and the body paints its own box
+    ui.set_stylesheet("app", "html { background-color: #112233 }").unwrap();
+    ui.update(600.0, 900.0);
+    assert_eq!((bg(&ui, root), bg(&ui, body)), (0xFF11_2233, 0xFFF6_F7F9));
+    // no color on either: white, like a browser
+    let (ui, root) = load(r#"<link rel="preset" href="html"><html><body><p>x</p></body></html>"#);
+    assert_eq!(ui.layout(root).unwrap().style.paint.background, 0xFFFF_FFFF);
+    // a new color of the body from code reaches the root
+    let (mut ui, root) = load(r#"<link rel="preset" href="html"><html><body id="b"><p>x</p></body></html>"#);
+    let body = ui.find("b").unwrap();
+    ui.set(body, "background-color", "#ff0000").unwrap();
+    ui.update(600.0, 900.0);
+    assert_eq!((bg(&ui, root), bg(&ui, body)), (0xFFFF_0000, 0));
+}
+
+#[test]
 fn form_widgets_need_rf_widgets() {
     let mut ui = Ui::with_threads(1);
     let cases = [

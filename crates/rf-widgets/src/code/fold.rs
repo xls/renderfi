@@ -51,6 +51,12 @@ impl Folds {
         }
     }
 
+    /// The hidden runs: (first hidden line, last hidden line, lines
+    /// hidden before the run). Word wrap counts its rows from them.
+    pub(crate) fn runs(&self) -> &[(usize, usize, usize)] {
+        &self.runs
+    }
+
     /// The folded ranges.
     pub fn folded(&self) -> &[(usize, usize)] {
         &self.folded

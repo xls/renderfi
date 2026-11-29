@@ -2278,14 +2278,15 @@
       {"name": "RF_CODE_EVENT_COPY", "value": 4, "doc": "Ctrl+C: put text on the clipboard."},
       {"name": "RF_CODE_EVENT_CUT", "value": 5, "doc": "Ctrl+X: put text on the clipboard (it was removed)."},
       {"name": "RF_CODE_EVENT_PASTE", "value": 6, "doc": "Ctrl+V: read the clipboard and call rfCodeEditorPaste."},
-      {"name": "RF_CODE_EVENT_FIND", "value": 7, "doc": "Ctrl+F: show a find bar."},
-      {"name": "RF_CODE_EVENT_REPLACE", "value": 8, "doc": "Ctrl+H: show a find and replace bar."},
+      {"name": "RF_CODE_EVENT_FIND", "value": 7, "doc": "Ctrl+F (Cmd+F on macOS). The editor's own find bar opens unless find-bar is none; then show your own."},
+      {"name": "RF_CODE_EVENT_REPLACE", "value": 8, "doc": "Ctrl+H (Cmd+Alt+F on macOS): like RF_CODE_EVENT_FIND, with the replace field."},
       {"name": "RF_CODE_EVENT_COMPLETION", "value": 9, "doc": "A completion list is wanted at offset (trigger: the typed character, or 0)."},
       {"name": "RF_CODE_EVENT_HOVER", "value": 10, "doc": "The pointer rests on offset."},
       {"name": "RF_CODE_EVENT_SIGNATURE", "value": 11, "doc": "Signature help is wanted at offset (trigger: an opening bracket or a comma)."},
       {"name": "RF_CODE_EVENT_DEFINITION", "value": 12, "doc": "Go to the definition of what is at offset (Alt+click, F12)."},
       {"name": "RF_CODE_EVENT_GUTTER_CLICK", "value": 13, "doc": "The marker column was clicked on line (toggle a breakpoint)."},
-      {"name": "RF_CODE_EVENT_COMPLETION_ACCEPTED", "value": 14, "doc": "An item of the completion list went in: offset is its index in the list."}
+      {"name": "RF_CODE_EVENT_COMPLETION_ACCEPTED", "value": 14, "doc": "An item of the completion list went in: offset is its index in the list."},
+      {"name": "RF_CODE_EVENT_GO_TO_LINE", "value": 15, "doc": "Ctrl+G: go to a line. Like RF_CODE_EVENT_FIND: the editor's own bar asks for the line unless find-bar is none."}
     ]},
     {"kind": "struct", "name": "RfCodePosition", "sType": null, "doc": "A place in a code editor's text: line (from 0) and byte column.", "fields": [
       {"name": "line", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},

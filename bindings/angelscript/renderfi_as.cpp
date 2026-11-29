@@ -6785,6 +6785,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CodeEventType", "RF_CODE_EVENT_DEFINITION", 12},
         {"CodeEventType", "RF_CODE_EVENT_GUTTER_CLICK", 13},
         {"CodeEventType", "RF_CODE_EVENT_COMPLETION_ACCEPTED", 14},
+        {"CodeEventType", "RF_CODE_EVENT_GO_TO_LINE", 15},
         {"GridColumnKind", "RF_GRID_COLUMN_TEXT", 0},
         {"GridColumnKind", "RF_GRID_COLUMN_NUMBER", 1},
         {"GridColumnKind", "RF_GRID_COLUMN_BOOL", 2},

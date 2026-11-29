@@ -332,6 +332,16 @@ impl Doc {
     /// Shift+Alt+Down: copy the selected lines below themselves; the
     /// carets go to the copy.
     pub fn duplicate_lines(&mut self) {
+        self.copy_lines(false);
+    }
+
+    /// Shift+Alt+Up: copy the selected lines above themselves; the carets
+    /// stay on the upper copy.
+    pub fn duplicate_lines_up(&mut self) {
+        self.copy_lines(true);
+    }
+
+    fn copy_lines(&mut self, up: bool) {
         let blocks = line_blocks(self);
         let mut edits = Vec::new();
         let mut shift = 0usize;
@@ -341,7 +351,7 @@ impl Doc {
             let text = self.slice(s, e);
             edits.push(TextEdit::new(e, e, format!("\n{text}")));
             for sel in self.sels.iter().filter(|x| x.start() >= s && x.start() <= e) {
-                let d = shift + text.len() + 1;
+                let d = shift + if up { 0 } else { text.len() + 1 };
                 sels.push(Sel::new(sel.anchor + d, sel.head + d));
             }
             shift += text.len() + 1;
@@ -570,6 +580,13 @@ mod tests {
         assert_eq!(d.text(), "a\na\nb\nc");
         assert_eq!(carets(&d), vec![2]);
         d.delete_lines();
+        assert_eq!(d.text(), "a\nb\nc");
+        // Shift+Alt+Up: the copy goes below, the caret stays on the upper line
+        d.select(3, 3);
+        d.duplicate_lines_up();
+        assert_eq!(d.text(), "a\nb\nb\nc");
+        assert_eq!(carets(&d), vec![3]);
+        d.undo();
         assert_eq!(d.text(), "a\nb\nc");
         // a block comment for CSS
         let mut c = Doc::new("a { color: red }");
