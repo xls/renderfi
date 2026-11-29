@@ -337,7 +337,9 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `z-index` | a whole number, or `auto` (see [Position and stacking](#position-and-stacking)) | `auto` |
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
-| `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion` | `normal` |
+| `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`, `plus-lighter` | `normal` |
+| `background-attachment` | `scroll`, `fixed`, `local`, one per layer (see [Backgrounds](#backgrounds)) | `scroll` |
+| `background-blend-mode` | a blend mode per layer | `normal` |
 | `isolation` | `auto`, `isolate`: a stacking context and a group for the blend modes inside (see [Effects](#effects)) | `auto` |
 | `object-fit` | `fill`, `contain`, `cover`, `none`, `scale-down`: how an image's picture fills its box. Not set: the `fit` attribute (see [drawing](drawing.md#image)) | `fill` |
 | `object-position` | like `background-position`: where the picture sits in the box | the center |
@@ -1152,7 +1154,23 @@ The background follows the corners of the box. Things to know:
 - A gradient with a `background-size` is drawn as tiles. More than 1024 tiles in one box are not drawn: make the tiles larger, or use a repeating gradient.
 - A background changes in a transition or in keyframes. Two gradients of the same kind with the same number of stops blend stop by stop. All other backgrounds cross-fade.
 - A gradient that fills the box fills the clip box (CSS sizes it to the origin box).
-- Not supported: `background-attachment` and the sizes `closest-side` and `farthest-side` of a radial gradient.
+- Not supported: the sizes `closest-side` and `farthest-side` of a radial gradient.
+
+`background-attachment` says how a layer moves, one value per layer:
+
+- `scroll` (the default): with the box.
+- `fixed`: the layer stays still in the window while the page scrolls. Its place and its size measure from the window; it shows only inside the box.
+- `local`: in a scroll container, the layer scrolls with the content. Its place and its size measure from the scrolled content, so it can be as tall as the content.
+
+`background-blend-mode` mixes each layer with the layers below it and with `background-color`, with the modes of `mix-blend-mode`, one value per layer. Only the box's own background takes part, not what is behind the box.
+
+```css
+.hero { background: url(sky.png) center / cover fixed }
+.chat { overflow: auto; background: linear-gradient(#fff, #eef) local }
+.duotone { background-image: url(photo.png), linear-gradient(#f06, #08f); background-blend-mode: luminosity, normal }
+```
+
+A box with a `fixed` or `local` layer is drawn again in each frame in which something scrolls; other boxes are not.
 
 ### Borders and outlines
 
@@ -1700,7 +1718,7 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 .dim-behind { backdrop-filter: brightness(0.6) }
 ```
 
-**`mix-blend-mode`** mixes the node's picture with what is behind it. The values are `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference` and `exclusion`.
+**`mix-blend-mode`** mixes the node's picture with what is behind it. The values are `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference` and `exclusion`, which mix each color channel; `hue`, `saturation`, `color` and `luminosity`, which take that part of the node's color and the rest of the color behind it; and `plus-lighter`, which adds the two pictures (a cross-fade without a dark middle).
 
 ```css
 .tint { mix-blend-mode: multiply; background-color: #ffcc00 }
@@ -1792,7 +1810,6 @@ Things to know:
 - Text inside a layer is drawn gray, not with LCD smoothing.
 - `filter`, `backdrop-filter` and `clip-path` animate. Filter lists blend function by function. A function that is missing in one list counts as one that changes nothing, so `filter: none` blends to `blur(8px)`. Lists with different functions at the same place switch at the end. Shapes of the same kind in the same box blend: polygons need the same number of points, `path()` and `shape()` the same commands. `rect()`, `xywh()` and `inset()` blend with each other.
 - A node type with a property of its own that is called `filter` (the search text of `tree-view`, `property-grid` and `combo-box`) keeps that meaning. Put the CSS filter on a `box` around it.
-- Not supported: the blend modes `hue`, `saturation`, `color` and `luminosity`.
 
 ### Transitions
 
@@ -2097,7 +2114,6 @@ Each row says what you write, what happens, and what to use.
 | you write | what happens | use instead |
 |---|---|---|
 | `shape-outside` | unknown property | it shapes the text around a float: renderfi has no floats |
-| `background-attachment` | unknown property | not supported |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed, or an `@font-face` names it | `ui.enable_system_fonts()` or `@font-face`, and end the list with `sans` or `mono` |
 | `font-feature-settings` other than `liga`, `clig`, `rlig`, `tnum`, `kern`, `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl` | read, no effect | not supported |
 | `hyphens: auto` | works like `manual` (soft hyphens only) | put `&shy;` in long words |

@@ -256,12 +256,35 @@ pub enum Blend {
     SoftLight,
     Difference,
     Exclusion,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+    /// The two pictures added.
+    PlusLighter,
 }
 
 impl Blend {
-    pub const NAMES: [&'static str; 12] =
-        ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion"];
-    const ALL: [Blend; 12] = [
+    pub const NAMES: [&'static str; 17] = [
+        "normal",
+        "multiply",
+        "screen",
+        "overlay",
+        "darken",
+        "lighten",
+        "color-dodge",
+        "color-burn",
+        "hard-light",
+        "soft-light",
+        "difference",
+        "exclusion",
+        "hue",
+        "saturation",
+        "color",
+        "luminosity",
+        "plus-lighter",
+    ];
+    const ALL: [Blend; 17] = [
         Blend::Normal,
         Blend::Multiply,
         Blend::Screen,
@@ -274,6 +297,11 @@ impl Blend {
         Blend::SoftLight,
         Blend::Difference,
         Blend::Exclusion,
+        Blend::Hue,
+        Blend::Saturation,
+        Blend::Color,
+        Blend::Luminosity,
+        Blend::PlusLighter,
     ];
 
     pub fn parse(s: &str) -> Option<Blend> {

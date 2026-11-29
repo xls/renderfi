@@ -727,6 +727,10 @@ pub(crate) struct FrameState {
     declared_fixed: FastSet<NodeId>,
     /// The `position: sticky` nodes.
     sticky: FastSet<NodeId>,
+    /// Nodes with a background that does not move with the box
+    /// (`background-attachment: fixed` or `local`): they are drawn again
+    /// in every list, as sticky nodes are. Empty in nearly every app.
+    attached: FastSet<NodeId>,
     /// SVG documents with a `clipPath`, by name, for `clip-path: url()`.
     pub(crate) clip_svgs: FastMap<String, Arc<str>>,
     /// The shapes of `clip-path: url()` made so far: (url, box size) to
@@ -4189,6 +4193,7 @@ impl FrameState {
         self.fixed.clear();
         self.declared_fixed.clear();
         self.sticky.clear();
+        self.attached.clear();
         self.layers.clear();
         self.modal_set.clear();
         self.modals.clear();
@@ -4290,6 +4295,9 @@ impl FrameState {
                 self.modal_set.remove(&n);
                 if !self.top.is_empty() {
                     self.top.remove(&n);
+                }
+                if !self.attached.is_empty() {
+                    self.attached.remove(&n);
                 }
                 if !self.lifted.is_empty() {
                     self.lifted.remove(&n);
@@ -5604,7 +5612,8 @@ impl FrameState {
         // (a sticky node is drawn above what scrolls under it: it is lifted too)
         let sticky = cs.sticky && id != pass.root;
         let lifted = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
-        for (set, on) in [(&mut self.lifted, lifted), (&mut self.fixed, fixed), (&mut self.sticky, sticky), (&mut self.declared_fixed, declared_fixed)] {
+        let attached = cs.paint.deco.as_ref().is_some_and(|d| !d.attach.is_empty());
+        for (set, on) in [(&mut self.lifted, lifted), (&mut self.fixed, fixed), (&mut self.sticky, sticky), (&mut self.declared_fixed, declared_fixed), (&mut self.attached, attached)] {
             if on {
                 set.insert(id);
             } else if !set.is_empty() {
@@ -7818,7 +7827,7 @@ impl FrameState {
             // whose scroll bar the pointer is on (their looks are not in the
             // tree), and sticky nodes (where one is drawn follows the
             // scrolling and the boxes around it).
-            let always = edit.map(|e| e.node).into_iter().chain(self.bar.map(|b| b.node)).chain(self.sticky.iter().copied());
+            let always = edit.map(|e| e.node).into_iter().chain(self.bar.map(|b| b.node)).chain(self.sticky.iter().copied()).chain(self.attached.iter().copied());
             keep = kept.begin(ctx, scroll, always, fresh);
         }
         if let Some(root) = self.paint_root.or(ctx.root()) {
@@ -8086,7 +8095,7 @@ impl FrameState {
                         let changed = self.content_at.get(id.index().unwrap_or(usize::MAX)).copied().unwrap_or(u64::MAX).max(self.content_all);
                         // (where a sticky node inside is drawn follows boxes
                         // outside the layer and the scrolling: recorded every time)
-                        let sticky_inside = || !self.sticky.is_empty() && self.sticky.iter().any(|&s| is_under(ctx, s, id));
+                        let sticky_inside = || (!self.sticky.is_empty() && self.sticky.iter().any(|&s| is_under(ctx, s, id))) || (!self.attached.is_empty() && self.attached.iter().any(|&s| is_under(ctx, s, id)));
                         if let Some(chunk) = chunks.get_mut(&id).filter(|c| c.recorded >= changed && c.grid == grid && same_phase(c) && !sticky_inside()) {
                             // nothing inside changed: the kept picture, and the
                             // subtree is not visited
@@ -8127,7 +8136,14 @@ impl FrameState {
                         Some(d) => {
                             let content = Rect::new(l.content.x - off.0, l.content.y - off.1, l.content.width, l.content.height);
                             let text_mask = crate::deco::wants_text(d).then(|| self.text_mask(l, scroll, crate::textfield::TextAt { at: (l.content.x, l.content.y), off }, !snapping)).flatten();
-                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask };
+                            // (`background-attachment`: the window and the scrolled content, only when a layer needs them)
+                            let (mut viewport, mut scrolled) = (None, None);
+                            if !d.attach.is_empty() {
+                                let corner = open.iter().fold((0.0, 0.0), |c, o| (c.0 + o.at.0, c.1 + o.at.1));
+                                viewport = Some(Rect::new(-corner.0, -corner.1, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)));
+                                scrolled = Some((scroll.get(&id).copied().unwrap_or((0.0, 0.0)), l.content_size));
+                            }
+                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask, viewport, scrolled };
                             if crate::deco::is_styled(d) {
                                 crate::deco::paint(&mut dl, ps, d, &args);
                             } else {

@@ -2194,6 +2194,8 @@ fn is_deco(name: Atom) -> bool {
             | a::BACKGROUND_REPEAT
             | a::BACKGROUND_CLIP
             | a::BACKGROUND_ORIGIN
+            | a::BACKGROUND_ATTACHMENT
+            | a::BACKGROUND_BLEND_MODE
             | a::BOX_SHADOW
             | a::BORDER_STYLE
             | a::BORDER_TOP_WIDTH
@@ -3253,6 +3255,26 @@ fn deco(set: &[(Atom, &Value)], env: &LenEnv, warnings: &mut Vec<String>) -> Opt
     if !clips.is_empty() {
         d.color_clip = clips[(d.layers.len().max(1) - 1) % clips.len()];
     }
+    // how each layer moves and blends (comma lists that repeat)
+    if !d.layers.is_empty() {
+        let list = |name: Atom| -> Vec<String> { let t = text(name).trim(); if t.is_empty() { Vec::new() } else { crate::effects::split_top(t, ',').into_iter().map(|w| w.to_ascii_lowercase()).collect() } };
+        let attach = list(a::BACKGROUND_ATTACHMENT);
+        if !attach.is_empty() {
+            match attach.iter().map(|w| crate::deco::Attach::parse(w)).collect::<Option<Vec<_>>>() {
+                Some(v) if v.iter().any(|a| *a != crate::deco::Attach::Scroll) => d.attach = (0..d.layers.len()).map(|i| v[i % v.len()]).collect(),
+                Some(_) => {}
+                None => warnings.push(format!("background-attachment: '{}' is not a list of scroll, fixed and local", text(a::BACKGROUND_ATTACHMENT))),
+            }
+        }
+        let blends = list(a::BACKGROUND_BLEND_MODE);
+        if !blends.is_empty() {
+            match blends.iter().map(|w| crate::effects::Blend::parse(w)).collect::<Option<Vec<_>>>() {
+                Some(v) if v.iter().any(|b| *b != crate::effects::Blend::Normal) => d.blends = (0..d.layers.len()).map(|i| v[i % v.len()]).collect(),
+                Some(_) => {}
+                None => warnings.push(format!("background-blend-mode: '{}' is not a list of blend modes", text(a::BACKGROUND_BLEND_MODE))),
+            }
+        }
+    }
     let source = text(a::BORDER_IMAGE_SOURCE);
     if !source.is_empty() {
         match crate::border_image::BorderImage::parse("border-image", source, text(a::BORDER_IMAGE_SLICE), text(a::BORDER_IMAGE_WIDTH), text(a::BORDER_IMAGE_OUTSET), text(a::BORDER_IMAGE_REPEAT), "") {
@@ -3459,6 +3481,11 @@ fn blend_of(x: Atom) -> Blend {
         a::SOFT_LIGHT => Blend::SoftLight,
         a::DIFFERENCE => Blend::Difference,
         a::EXCLUSION => Blend::Exclusion,
+        a::HUE => Blend::Hue,
+        a::SATURATION => Blend::Saturation,
+        a::COLOR => Blend::Color,
+        a::LUMINOSITY => Blend::Luminosity,
+        a::PLUS_LIGHTER => Blend::PlusLighter,
         _ => Blend::Normal,
     }
 }

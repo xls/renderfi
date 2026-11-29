@@ -893,3 +893,96 @@ fn mask_border_masks_the_node_with_a_border_image() {
     assert!((s.pixel(15, 118) >> 8) & 0xFF < 0x20, "{:08x}", s.pixel(15, 118));
     assert!(ui.take_warnings().is_empty());
 }
+
+#[test]
+fn background_blend_mode_mixes_the_layers_of_one_box_only() {
+    // a red layer that multiplies with a yellow background color: red;
+    // the page behind (blue) takes no part
+    let css = "#b { width: 100; height: 100; background-color: #ffff00; background-image: linear-gradient(#ff00ff, #ff00ff); background-blend-mode: multiply }
+               #s { width: 100; height: 100; background-color: #808080; background-image: linear-gradient(#ff0000, #ff0000); background-blend-mode: luminosity }";
+    let markup = r#"<box style="width: 400; height: 300; background-color: #0000ff; flex-direction: row"><box id="b"/><box id="s"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let s = ui.render(400, 300, 1.0);
+    assert_eq!(s.pixel(50, 50), 0xFFFF_0000, "magenta times yellow is red");
+    // luminosity: the luminosity of red on gray: a gray
+    let p = s.pixel(150, 50);
+    let (r, g, b) = ((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF);
+    assert!(r == g && g == b && (60..90).contains(&r), "{p:08x}");
+    let d = ui.layout(node(&ui, "b")).unwrap().style.paint.deco.clone().unwrap();
+    assert_eq!(d.blends, [rf_core::effects::Blend::Multiply]);
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn fixed_and_local_backgrounds_follow_the_window_and_the_content() {
+    // a scroll container 100 px high with 400 px of content; its
+    // background is a 50 px stripe at the top of what it is placed in
+    let css = ".list { width: 100; height: 100; overflow: scroll; scrollbar-width: none; flex-direction: column;
+                       background-image: linear-gradient(#ff0000, #ff0000); background-size: 100% 50px; background-repeat: no-repeat }
+               .row { height: 400; flex-shrink: 0 }
+               #fixed { background-attachment: fixed }
+               #local { background: linear-gradient(#ff0000, #ff0000) 0 0 / 100% 50px no-repeat local }";
+    let markup = r#"<box style="width: 400; height: 300; background-color: #ffffff; flex-direction: row; gap: 10; padding-top: 20">
+        <box class="list" id="scroll"><box class="row"/></box><box class="list" id="fixed"><box class="row"/></box><box class="list" id="local"><box class="row"/></box></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let red = |ui: &mut Ui, id: &str, y: f32| {
+        let r = ui.layout(node(ui, id)).unwrap().rect;
+        ui.render(400, 300, 1.0).pixel((r.x + 50.0) as u32, y as u32) == 0xFFFF_0000
+    };
+    // the boxes start at y 20: `scroll` and `local` are red from 20 to 70,
+    // `fixed` from 0 to 50 of the window (cut to the box: 20 to 50)
+    assert!(red(&mut ui, "scroll", 60.0) && red(&mut ui, "local", 60.0));
+    assert!(red(&mut ui, "fixed", 40.0) && !red(&mut ui, "fixed", 60.0), "fixed: placed in the window");
+    for id in ["scroll", "fixed", "local"] {
+        let n = node(&ui, id);
+        ui.set_scroll_offset(n, 0.0, 30.0);
+    }
+    ui.update(400.0, 300.0);
+    assert!(red(&mut ui, "scroll", 60.0), "scroll: the background stays with the box");
+    assert!(red(&mut ui, "local", 35.0) && !red(&mut ui, "local", 45.0), "local: it moved up with the content");
+    assert!(red(&mut ui, "fixed", 40.0) && !red(&mut ui, "fixed", 60.0), "fixed: it stays");
+    assert!(ui.take_warnings().is_empty());
+
+    // a fixed background on a box in a page that scrolls: the box moves,
+    // the stripe stays at the top of the window
+    let markup = r#"<box id="page" style="width: 400; height: 300; overflow: scroll; scrollbar-width: none; flex-direction: column; background-color: #ffffff">
+        <box style="height: 20; flex-shrink: 0"/><box class="list" id="f" style="background-attachment: fixed; flex-shrink: 0"/><box style="height: 600; flex-shrink: 0"/></box>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let at = |ui: &mut Ui, y: u32| ui.render(400, 300, 1.0).pixel(50, y);
+    assert_eq!((at(&mut ui, 15), at(&mut ui, 40), at(&mut ui, 60)), (0xFFFF_FFFF, 0xFFFF_0000, 0xFFFF_FFFF));
+    let page = node(&ui, "page");
+    ui.set_scroll_offset(page, 0.0, 10.0);
+    ui.update(400.0, 300.0);
+    assert_eq!((at(&mut ui, 15), at(&mut ui, 40), at(&mut ui, 60)), (0xFFFF_0000, 0xFFFF_0000, 0xFFFF_FFFF), "the box moved up 10 px, the stripe did not");
+}
+
+#[test]
+fn mix_blend_mode_takes_the_modes_of_whole_colors_and_plus_lighter() {
+    // a red child over a gray page with `luminosity`: a gray (the red's luminosity)
+    let markup = |mode: &str| format!(r#"<box style="width: 400; height: 300; background-color: #808080"><box style="width: 100; height: 100; background-color: #ff0000; mix-blend-mode: {mode}"/></box>"#);
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(&markup("luminosity")).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let p = ui.render(400, 300, 1.0).pixel(50, 50);
+    assert!((p >> 16) & 0xFF == (p >> 8) & 0xFF && (60..90).contains(&(p & 0xFF)), "{p:08x}");
+    // plus-lighter: the two added
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(&markup("plus-lighter")).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.render(400, 300, 1.0).pixel(50, 50), 0xFFFF_8080);
+    assert!(ui.take_warnings().is_empty());
+}

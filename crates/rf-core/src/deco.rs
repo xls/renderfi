@@ -409,6 +409,29 @@ pub struct BgLayer {
     pub origin: BgBox,
 }
 
+/// `background-attachment`: how a background layer moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Attach {
+    /// With the box.
+    #[default]
+    Scroll,
+    /// Still in the window; placed and sized in the window.
+    Fixed,
+    /// With the scrolled content of the box; placed and sized in it.
+    Local,
+}
+
+impl Attach {
+    pub fn parse(s: &str) -> Option<Attach> {
+        Some(match s.trim() {
+            "scroll" => Attach::Scroll,
+            "fixed" => Attach::Fixed,
+            "local" => Attach::Local,
+            _ => return None,
+        })
+    }
+}
+
 /// A box of a node for `background-clip` and `background-origin`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BgBox {
@@ -634,6 +657,10 @@ pub struct BoxDeco {
     /// What single sides set: top, right, bottom, left.
     pub sides: [Side; 4],
     pub outline: Outline,
+    /// `background-attachment` of each layer; empty: all `scroll`.
+    pub attach: Vec<Attach>,
+    /// `background-blend-mode` of each layer; empty: all `normal`.
+    pub blends: Vec<crate::effects::Blend>,
     /// `border-image`: drawn over the border area instead of the border.
     pub border_image: Option<Box<crate::border_image::BorderImage>>,
 }

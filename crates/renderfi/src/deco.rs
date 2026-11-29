@@ -5,7 +5,7 @@
 //! A node without decorations never comes here: `frame.rs` draws it with
 //! one `Rect` and one `Border`.
 
-use rf_core::deco::{BgBox, BgLayer, BgSize, BoxDeco, Image as CssImage, Line, Repeat};
+use rf_core::deco::{Attach, BgBox, BgLayer, BgSize, BoxDeco, Image as CssImage, Line, Repeat};
 use rf_core::effects::{Len, MaskImage};
 use rf_core::style::PaintStyle;
 use rf_render::{BorderSide, BorderStyle, BoxFill, BoxShadow, DisplayList, Image, Layer, Radii, Rect, Stops, StyledBox, with_opacity};
@@ -309,6 +309,12 @@ pub(crate) struct BoxArgs<'a> {
     /// The node's text as a drawing, for `background-clip: text` (its
     /// alpha is where the background shows). `None`: no text.
     pub text_mask: Option<Arc<DisplayList>>,
+    /// The window in the list's coordinates, for `background-attachment:
+    /// fixed` (`None`: no such layer).
+    pub viewport: Option<Rect>,
+    /// How far the node's content is scrolled, and the size of what
+    /// scrolls in its padding box, for `background-attachment: local`.
+    pub scrolled: Option<((f32, f32), (f32, f32))>,
 }
 
 /// Some layer of `d` (or its color) is clipped to the text.
@@ -378,11 +384,43 @@ pub(crate) fn paint(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, args: &B
             (area, cut, inner_radii(&radii, &r, &cut))
         };
         let (_, color_box, color_radii) = cut(d.color_clip);
+        // `background-blend-mode`: the background is a group of its own,
+        // so the layers mix with what is below them in it, not behind the node
+        let blended = !d.blends.is_empty();
+        if blended {
+            dl.push_layer(Layer::new(r));
+        }
         clipped_to(dl, d.color_clip, args, |dl| dl.styled_box(StyledBox { rect: color_box, radii: color_radii, fill: base, border: [BorderSide::NONE; 4] }));
-        for layer in d.layers.iter().rev() {
-            let (area, clip, clip_radii) = cut(layer.clip);
-            let origin = bg_box(ps, args, layer.origin);
+        for (i, layer) in d.layers.iter().enumerate().rev() {
+            let (mut area, clip, clip_radii) = cut(layer.clip);
+            let mut origin = bg_box(ps, args, layer.origin);
+            // `background-attachment`: placed in the window, or in the scrolled content
+            match d.attach.get(i) {
+                Some(Attach::Fixed) => {
+                    if let Some(v) = args.viewport {
+                        (origin, area) = (v, v);
+                    }
+                }
+                Some(Attach::Local) => {
+                    if let Some(((sx, sy), (w, h))) = args.scrolled {
+                        let pad = padding_box(ps, &r);
+                        origin = Rect::new(origin.x - sx, origin.y - sy, origin.width + (w - pad.width).max(0.0), origin.height + (h - pad.height).max(0.0));
+                        area = origin;
+                    }
+                }
+                _ => {}
+            }
+            let blend = d.blends.get(i).copied().filter(|b| *b != rf_core::effects::Blend::Normal);
+            if let Some(b) = blend {
+                dl.push_layer(Layer { blend: crate::layers::blend_mode(b), ..Layer::new(r) });
+            }
             clipped_to(dl, layer.clip, args, |dl| paint_layer(dl, layer, &area, (&clip, &clip_radii), &origin, args));
+            if blend.is_some() {
+                dl.pop_layer();
+            }
+        }
+        if blended {
+            dl.pop_layer();
         }
         inset_shadows(dl, ps, d, args);
         // a border image is drawn instead of the border (while its picture is not loaded, the border)

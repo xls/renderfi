@@ -102,7 +102,7 @@ pub(crate) fn to_filter(list: &FilterList) -> Filter {
     }))
 }
 
-fn blend_mode(b: Blend) -> BlendMode {
+pub(crate) fn blend_mode(b: Blend) -> BlendMode {
     match b {
         Blend::Normal => BlendMode::Normal,
         Blend::Multiply => BlendMode::Multiply,
@@ -116,6 +116,11 @@ fn blend_mode(b: Blend) -> BlendMode {
         Blend::SoftLight => BlendMode::SoftLight,
         Blend::Difference => BlendMode::Difference,
         Blend::Exclusion => BlendMode::Exclusion,
+        Blend::Hue => BlendMode::Hue,
+        Blend::Saturation => BlendMode::Saturation,
+        Blend::Color => BlendMode::Color,
+        Blend::Luminosity => BlendMode::Luminosity,
+        Blend::PlusLighter => BlendMode::PlusLighter,
     }
 }
 

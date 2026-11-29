@@ -370,16 +370,18 @@ fn four<'a>(t: &[&'a str]) -> Option<[&'a str; 4]> {
 /// (`/` a size) and a repeat in any order; the last layer may have the
 /// color. The values are in the order of the longhands of `background`.
 /// Without a picture the size, place and repeat are left out.
-fn background(value: &str) -> Option<[Option<String>; 8]> {
+fn background(value: &str) -> Option<[Option<String>; 9]> {
     let t = tokens(value, ",/");
     let layers: Vec<&[&str]> = t.split(|x| *x == ",").collect();
     let (mut images, mut sizes, mut places, mut repeats) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut origins, mut clips) = (Vec::new(), Vec::new());
+    let (mut origins, mut clips, mut attach) = (Vec::new(), Vec::new(), Vec::new());
+    let mut any_attach = false;
     let mut any_box = false;
     let mut color = None;
     let last = layers.len() - 1;
     for (i, layer) in layers.iter().enumerate() {
         let (mut image, mut repeat, mut place, mut size) = (None, Vec::new(), Vec::new(), Vec::new());
+        let mut moves = None;
         // one box: origin and clip; two: origin, then clip
         let mut boxes: Vec<String> = Vec::new();
         let mut in_size = false;
@@ -391,6 +393,8 @@ fn background(value: &str) -> Option<[Option<String>; 8]> {
                 if image.replace(*tok).is_some() {
                     return None;
                 }
+            } else if matches!(low.as_str(), "scroll" | "fixed" | "local") && moves.is_none() {
+                moves = Some(low);
             } else if matches!(low.as_str(), "repeat" | "no-repeat" | "repeat-x" | "repeat-y" | "space" | "round") {
                 repeat.push(low);
             } else if matches!(low.as_str(), "border-box" | "padding-box" | "content-box" | "text") && boxes.len() < 2 {
@@ -410,6 +414,8 @@ fn background(value: &str) -> Option<[Option<String>; 8]> {
         places.push(if place.is_empty() { "0 0".to_string() } else { place.join(" ") });
         repeats.push(if repeat.is_empty() { "repeat".to_string() } else { repeat.join(" ") });
         any_box |= !boxes.is_empty();
+        any_attach |= moves.is_some();
+        attach.push(moves.unwrap_or_else(|| "scroll".to_string()));
         let origin = boxes.first().filter(|b| *b != "text").cloned().unwrap_or_else(|| "padding-box".to_string());
         clips.push(boxes.last().cloned().unwrap_or_else(|| "border-box".to_string()));
         origins.push(origin);
@@ -419,10 +425,11 @@ fn background(value: &str) -> Option<[Option<String>; 8]> {
     let gradient_to = Some("none".to_string());
     // (only when a box is written: most backgrounds stay two declarations)
     let (origins, clips) = if any_box { (Some(origins.join(", ")), Some(clips.join(", "))) } else { (None, None) };
+    let attach = any_attach.then(|| attach.join(", "));
     if images.iter().all(|i| *i == "none") {
-        return Some([color, Some("none".to_string()), None, None, None, gradient_to, origins, clips]);
+        return Some([color, Some("none".to_string()), None, None, None, gradient_to, origins, clips, attach]);
     }
-    Some([color, Some(images.join(", ")), Some(sizes.join(", ")), Some(places.join(", ")), Some(repeats.join(", ")), gradient_to, origins, clips])
+    Some([color, Some(images.join(", ")), Some(sizes.join(", ")), Some(places.join(", ")), Some(repeats.join(", ")), gradient_to, origins, clips, attach])
 }
 
 /// `border-image` (and `mask-border` with `mask`): a picture, the slice
@@ -544,7 +551,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "border" => list(&["border-width", "border-style", "border-color"]),
         "border-top" | "border-right" | "border-bottom" | "border-left" => list(&["width", "style", "color"]).iter().map(|part| format!("{name}-{part}")).collect(),
         "outline" => list(&["outline-width", "outline-style", "outline-color"]),
-        "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip"]),
+        "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip", "background-attachment"]),
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family", "font-variant-caps", "font-stretch"]),
         "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric"]),
         "list-style" => list(&["list-style-type"]),
