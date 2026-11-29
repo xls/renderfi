@@ -167,6 +167,7 @@ RF_STRUCTURE_TYPE_TEXT_EDIT_INFO = 89
 RF_STRUCTURE_TYPE_TEXT_FORMAT = 90
 RF_STRUCTURE_TYPE_TEXT_SELECTION = 91
 RF_STRUCTURE_TYPE_BEFORE_INPUT = 92
+RF_STRUCTURE_TYPE_SAVED_STATE_INFO = 93
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1322,9 +1323,11 @@ class RfWindowCreateInfo(_Struct):
         ("parent", RfWindow),
         ("anchor", RfRect),
         ("grab", RfBool32),
+        ("stateKey", ctypes.POINTER(ctypes.c_char)),
+        ("stateKeyLength", ctypes.c_size_t),
     ]
     _stype_ = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO
-    _strings_ = ("title",)
+    _strings_ = ("title", "stateKey",)
     __setattr__ = _Struct._set_field
 
 
@@ -1345,6 +1348,8 @@ class RfWindowState(_Struct):
         ("gpu", RfBool32),
         ("transparent", RfBool32),
         ("material", RfWindowMaterial),
+        ("maximized", RfBool32),
+        ("shown", RfBool32),
     ]
     _stype_ = RF_STRUCTURE_TYPE_WINDOW_STATE
 
@@ -1360,6 +1365,17 @@ RF_APP_EVENT_REOPEN = 7
 RF_APP_EVENT_CLIPBOARD_TEXT = 8
 RF_APP_EVENT_FILES_CHOSEN = 9
 RF_APP_EVENT_REQUEST_FAILED = 10
+RF_APP_EVENT_LIFECYCLE = 11
+
+RfLifecycle = ctypes.c_int32
+RF_LIFECYCLE_SHOWN = 0
+RF_LIFECYCLE_HIDDEN = 1
+RF_LIFECYCLE_FREEZE = 2
+RF_LIFECYCLE_RESUME = 3
+RF_LIFECYCLE_LOW_MEMORY = 4
+RF_LIFECYCLE_QUIT_REQUESTED = 5
+RF_LIFECYCLE_ONLINE = 6
+RF_LIFECYCLE_OFFLINE = 7
 
 
 class RfAppEvent(_Struct):
@@ -1382,9 +1398,26 @@ class RfAppEvent(_Struct):
         ("request", ctypes.c_uint64),
         ("text", ctypes.POINTER(ctypes.c_char)),
         ("textLength", ctypes.c_size_t),
+        ("lifecycle", RfLifecycle),
     ]
     _stype_ = RF_STRUCTURE_TYPE_APP_EVENT
     _strings_ = ("text",)
+    __setattr__ = _Struct._set_field
+
+
+class RfSavedStateInfo(_Struct):
+    """Parameters for rfOpenSavedState."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("folder", ctypes.POINTER(ctypes.c_char)),
+        ("folderLength", ctypes.c_size_t),
+        ("path", ctypes.POINTER(ctypes.c_char)),
+        ("pathLength", ctypes.c_size_t),
+        ("autosaveMs", ctypes.c_uint32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SAVED_STATE_INFO
+    _strings_ = ("folder", "path",)
     __setattr__ = _Struct._set_field
 
 RfFileDialogType = ctypes.c_int32
@@ -3318,6 +3351,12 @@ _SIGNATURES = {
     "rfSetWindowVisible": (RfResult, [RfWindow, RfBool32]),
     "rfFocusWindow": (RfResult, [RfWindow]),
     "rfSetWindowFullscreen": (RfResult, [RfWindow, RfBool32]),
+    "rfSetWindowMaximized": (RfResult, [RfWindow, RfBool32]),
+    "rfSetPreventQuit": (RfResult, [RfApp, RfBool32]),
+    "rfOpenSavedState": (RfResult, [RfApp, ctypes.POINTER(RfSavedStateInfo)]),
+    "rfGetSavedValue": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfSetSavedValue": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfSaveState": (RfResult, [RfApp]),
     "rfSetWindowMaterial": (RfResult, [RfWindow, RfWindowMaterial]),
     "rfSetClipboardText": (RfResult, [RfWindow, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfRequestClipboardText": (RfResult, [RfWindow]),
@@ -4620,14 +4659,16 @@ class Model:
             name = rf.signal("form.name", "")
             agree = rf.signal("form.agree", False)
 
-        m = SignUp(lib, ctx)
+        m = SignUp(ui)          # a Context (or lib, ctx)
         m.name = "Ada"
 
         @m.watch("form.name")
         def save(change): ...
 
     A signal that has a value keeps it; one with no value gets its default."""
-    def __init__(self, lib, ctx):
+    def __init__(self, lib, ctx=None):
+        if ctx is None:  # a Context
+            lib, ctx = lib.lib, lib.handle
         self._lib, self._ctx, self._watches = lib, ctx, []
         for cls in type(self).__mro__:
             for s in vars(cls).values():
@@ -4715,3 +4756,2515 @@ def set_locale(lib, ctx, language=None, format=None):
     if format is not None:
         info.format = format
     return _ok(lib, ctx, lib.rfSetLocale(ctx, ctypes.byref(info)), "rfSetLocale")
+
+# ---- the objects (from the spec's groups) ----
+
+def handle_of(v):
+    # the handle of a Node, an App, a Window... or a raw handle, as a plain value
+    v = getattr(v, "handle", v)
+    return getattr(v, "value", v) or 0
+
+def _atom_of(ui, v):
+    # an atom, or the atom of a name
+    return ui.atom(v) if isinstance(v, str) else v
+
+class UiData:
+    """Data the markup shows (signals), watches and live store queries. (`ui.data`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def write(self, pWrites):
+        """Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which. (rfWriteSignals)"""
+        ui = self._ui
+        lib = ui.lib
+        pWrites_ = (RfSignalWrite * len(pWrites))(*pWrites)
+        writeCount_n = len(pWrites)
+        return _ok(lib, ui.handle, lib.rfWriteSignals(ui.handle, pWrites_, writeCount_n), "rfWriteSignals")
+
+    def get(self, path):
+        """Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes. (rfGetSignal)"""
+        ui = self._ui
+        lib = ui.lib
+        path_ = utf8(path)
+        pValue = RfValue()
+        if _ok(lib, ui.handle, lib.rfGetSignal(ui.handle, path_[0], path_[1], ctypes.byref(pValue)), "rfGetSignal") == RF_EMPTY:
+            return None
+        return pValue
+
+    def destroy_watch(self, watch):
+        """End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there. (rfDestroyWatch)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDestroyWatch(ui.handle, watch), "rfDestroyWatch")
+
+    def next_change(self):
+        """Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange. (rfNextSignalChange)"""
+        ui = self._ui
+        lib = ui.lib
+        pChange = RfSignalChange()
+        if _ok(lib, ui.handle, lib.rfNextSignalChange(ui.handle, ctypes.byref(pChange)), "rfNextSignalChange") == RF_EMPTY:
+            return None
+        return pChange
+
+    def dump(self):
+        """The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call. (rfDumpSignals)"""
+        ui = self._ui
+        lib = ui.lib
+        pText = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfDumpSignals(ui.handle, ctypes.byref(pText), ctypes.byref(pLength)), "rfDumpSignals")
+        return ctypes.string_at(pText, pLength.value).decode("utf-8") if pText else ""
+
+    def set_property_schema(self, name, pFields):
+        """Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust. (rfSetPropertySchema)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        pFields_ = (RfPropertyField * len(pFields))(*pFields)
+        fieldCount_n = len(pFields)
+        return _ok(lib, ui.handle, lib.rfSetPropertySchema(ui.handle, name_[0], name_[1], pFields_, fieldCount_n), "rfSetPropertySchema")
+
+    def bind_store_query(self, query, pInfo):
+        """Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed. (rfBindStoreQuery)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfBindStoreQuery(ui.handle, handle_of(query), ctypes.byref(pInfo)), "rfBindStoreQuery")
+
+    def set(self, path, value):
+        """Write one signal (a str, number, bool or None)."""
+        set_signal(self._ui.lib, self._ui.handle, path, value)
+
+    def signal(self, path, default=None):
+        """The value of a signal as a Python value (default when it has none)."""
+        return get_signal(self._ui.lib, self._ui.handle, path, default)
+
+    def set_computed(self, path, expression):
+        """Make path a computed signal of an expression ('cart.price * cart.qty')."""
+        set_computed(self._ui.lib, self._ui.handle, path, expression)
+
+    def set_list(self, path, rows):
+        """A list signal: rows of (key, {field: value})."""
+        set_list(self._ui.lib, self._ui.handle, path, rows)
+
+    def splice_list(self, path, index, remove=0, rows=()):
+        """Remove rows of a list signal at index and insert others."""
+        splice_list(self._ui.lib, self._ui.handle, path, index, remove, rows)
+
+    def patch_row(self, path, key, values):
+        """Change fields of the row with this key."""
+        patch_row(self._ui.lib, self._ui.handle, path, key, values)
+
+    def watch(self, text, fn, kind="path"):
+        """A Watch: fn runs when the signal text changed. close() ends it."""
+        return Watch(self._ui.lib, self._ui.handle, text, fn, kind)
+
+class UiUndo:
+    """The undo stack of the context. (`ui.undo`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def undo(self):
+        """Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo. (rfUndo)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfUndo(ui.handle), "rfUndo")
+
+    def redo(self):
+        """Do the step taken back last again. RF_EMPTY when there is nothing to redo. (rfRedo)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfRedo(ui.handle), "rfRedo")
+
+    def seal(self):
+        """The newest step takes no more merges (a drag ended, a field lost the focus). (rfUndoSeal)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfUndoSeal(ui.handle), "rfUndoSeal")
+
+    def begin_group(self, label):
+        """Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step. (rfUndoBeginGroup)"""
+        ui = self._ui
+        lib = ui.lib
+        label_ = utf8(label)
+        return _ok(lib, ui.handle, lib.rfUndoBeginGroup(ui.handle, label_[0], label_[1]), "rfUndoBeginGroup")
+
+    def end_group(self, cancel):
+        """End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open. (rfUndoEndGroup)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfUndoEndGroup(ui.handle, cancel), "rfUndoEndGroup")
+
+    def set_clean(self):
+        """The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it. (rfUndoSetClean)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfUndoSetClean(ui.handle), "rfUndoSetClean")
+
+    def clear(self):
+        """Drop every step (a new document). The state is clean. (rfUndoClear)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfUndoClear(ui.handle), "rfUndoClear")
+
+    def get_state(self):
+        """What can be undone and redone, with the labels, and whether the document is clean. (rfUndoGetState)"""
+        ui = self._ui
+        lib = ui.lib
+        pState = RfUndoState()
+        _ok(lib, ui.handle, lib.rfUndoGetState(ui.handle, ctypes.byref(pState)), "rfUndoGetState")
+        return pState
+
+class UiStyles:
+    """Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`). (`ui.styles`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def set(self, name, css):
+        """Add or replace a named stylesheet (replacing keeps its cascade position: themes). (rfSetStylesheet)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        css_ = utf8(css)
+        return _ok(lib, ui.handle, lib.rfSetStylesheet(ui.handle, name_[0], name_[1], css_[0], css_[1]), "rfSetStylesheet")
+
+    def set_file(self, name, path):
+        """Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings. (rfSetStylesheetFile)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        path_ = utf8(path)
+        return _ok(lib, ui.handle, lib.rfSetStylesheetFile(ui.handle, name_[0], name_[1], path_[0], path_[1]), "rfSetStylesheetFile")
+
+    def set_preferred_color_scheme(self, scheme):
+        """Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.) (rfSetPreferredColorScheme)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetPreferredColorScheme(ui.handle, scheme), "rfSetPreferredColorScheme")
+
+    def set_subpixel_order(self, order):
+        """Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). (rfSetSubpixelOrder)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetSubpixelOrder(ui.handle, order), "rfSetSubpixelOrder")
+
+    def set_text_contrast(self, contrast):
+        """How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5. (rfSetTextContrast)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetTextContrast(ui.handle, contrast), "rfSetTextContrast")
+
+    def set_skin(self, skin):
+        """Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets. (rfSetSkin)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetSkin(ui.handle, skin), "rfSetSkin")
+
+    def set_skin_css(self, css):
+        """Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets. (rfSetSkinCss)"""
+        ui = self._ui
+        lib = ui.lib
+        css_ = utf8(css)
+        return _ok(lib, ui.handle, lib.rfSetSkinCss(ui.handle, css_[0], css_[1]), "rfSetSkinCss")
+
+    def set_skin_scheme(self, scheme):
+        """Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. (rfSetSkinScheme)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetSkinScheme(ui.handle, scheme), "rfSetSkinScheme")
+
+class UiAssets:
+    """Files, images, SVGs, drawings and markup components: where they come from and the image cache. (`ui.assets`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def set_bundle(self, pBytes):
+        """Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken. (rfSetAssetBundle)"""
+        ui = self._ui
+        lib = ui.lib
+        pBytes_ = (ctypes.c_uint8 * len(pBytes))(*pBytes)
+        byteCount_n = len(pBytes)
+        return _ok(lib, ui.handle, lib.rfSetAssetBundle(ui.handle, pBytes_, byteCount_n), "rfSetAssetBundle")
+
+    def set_bundle_signed(self, pBytes, pPublicKey):
+        """Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken. (rfSetAssetBundleSigned)"""
+        ui = self._ui
+        lib = ui.lib
+        pBytes_ = (ctypes.c_uint8 * len(pBytes))(*pBytes)
+        byteCount_n = len(pBytes)
+        pPublicKey_ = (ctypes.c_uint8 * 32)(*pPublicKey)
+        return _ok(lib, ui.handle, lib.rfSetAssetBundleSigned(ui.handle, pBytes_, byteCount_n, pPublicKey_), "rfSetAssetBundleSigned")
+
+    def set_directory(self, path):
+        """Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle. (rfSetAssetDirectory)"""
+        ui = self._ui
+        lib = ui.lib
+        path_ = utf8(path)
+        return _ok(lib, ui.handle, lib.rfSetAssetDirectory(ui.handle, path_[0], path_[1]), "rfSetAssetDirectory")
+
+    def load_components(self, source):
+        """Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template. (rfLoadComponents)"""
+        ui = self._ui
+        lib = ui.lib
+        source_ = utf8(source)
+        return _ok(lib, ui.handle, lib.rfLoadComponents(ui.handle, source_[0], source_[1]), "rfLoadComponents")
+
+    def load_components_file(self, path):
+        """Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing. (rfLoadComponentsFile)"""
+        ui = self._ui
+        lib = ui.lib
+        path_ = utf8(path)
+        return _ok(lib, ui.handle, lib.rfLoadComponentsFile(ui.handle, path_[0], path_[1]), "rfLoadComponentsFile")
+
+    def enumerate_components(self):
+        """The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo. (rfEnumerateComponents)"""
+        ui = self._ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfEnumerateComponents(ui.handle, ctypes.byref(pCount), None), "rfEnumerateComponents")
+        pTypes = (RfTypeId * pCount.value)()
+        _ok(lib, ui.handle, lib.rfEnumerateComponents(ui.handle, ctypes.byref(pCount), pTypes), "rfEnumerateComponents")
+        return [x for x in pTypes[:pCount.value]]
+
+    def pending(self):
+        """How many asset files are still loading (from the network or decoding). (rfAssetsPending)"""
+        ui = self._ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32()
+        _ok(lib, ui.handle, lib.rfAssetsPending(ui.handle, ctypes.byref(pCount)), "rfAssetsPending")
+        return pCount.value
+
+    def set_image_budget(self, bytes):
+        """The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back. (rfSetImageBudget)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetImageBudget(ui.handle, bytes), "rfSetImageBudget")
+
+    def add_svg(self, name, source):
+        """Register an SVG under a name for <svg src='name'/>. (rfAddSvg)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        source_ = utf8(source)
+        return _ok(lib, ui.handle, lib.rfAddSvg(ui.handle, name_[0], name_[1], source_[0], source_[1]), "rfAddSvg")
+
+    def set_image(self, name, width, height, pPixels):
+        """Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only. (rfSetImage)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        pPixels_ = (ctypes.c_uint32 * len(pPixels))(*pPixels)
+        pixelCount_n = len(pPixels)
+        return _ok(lib, ui.handle, lib.rfSetImage(ui.handle, name_[0], name_[1], width, height, pPixels_, pixelCount_n), "rfSetImage")
+
+    def load_image(self, name, pBytes):
+        """Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason. (rfLoadImage)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        pBytes_ = (ctypes.c_uint8 * len(pBytes))(*pBytes)
+        byteCount_n = len(pBytes)
+        return _ok(lib, ui.handle, lib.rfLoadImage(ui.handle, name_[0], name_[1], pBytes_, byteCount_n), "rfLoadImage")
+
+    def set_drawing(self, name, pCommands):
+        """Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout. (rfSetDrawing)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        pCommands_ = (RfDrawCommand * len(pCommands))(*pCommands)
+        commandCount_n = len(pCommands)
+        return _ok(lib, ui.handle, lib.rfSetDrawing(ui.handle, name_[0], name_[1], pCommands_, commandCount_n), "rfSetDrawing")
+
+class UiTargets:
+    """Render targets: images the app or a 3D scene draws into (like a canvas). (`ui.targets`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def create(self, name, width, height):
+        """Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content. (rfCreateTarget)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfCreateTarget(ui.handle, name_[0], name_[1], width, height), "rfCreateTarget")
+
+    def resize(self, name, width, height):
+        """Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target. (rfResizeTarget)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfResizeTarget(ui.handle, name_[0], name_[1], width, height), "rfResizeTarget")
+
+    def destroy(self, name):
+        """Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target. (rfDestroyTarget)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfDestroyTarget(ui.handle, name_[0], name_[1]), "rfDestroyTarget")
+
+    def render_node(self, name, node, scale, clearColor):
+        """Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate. (rfRenderNodeToTarget)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfRenderNodeToTarget(ui.handle, name_[0], name_[1], handle_of(node), scale, clearColor), "rfRenderNodeToTarget")
+
+    def create_mesh(self, name, pVertices, pIndices):
+        """Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied. (rfCreateMesh)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        pVertices_ = (RfMeshVertex * len(pVertices))(*pVertices)
+        vertexCount_n = len(pVertices)
+        pIndices_ = (ctypes.c_uint32 * len(pIndices))(*pIndices)
+        indexCount_n = len(pIndices)
+        return _ok(lib, ui.handle, lib.rfCreateMesh(ui.handle, name_[0], name_[1], pVertices_, vertexCount_n, pIndices_, indexCount_n), "rfCreateMesh")
+
+    def destroy_mesh(self, name):
+        """Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name. (rfDestroyMesh)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfDestroyMesh(ui.handle, name_[0], name_[1]), "rfDestroyMesh")
+
+    def set_scene(self, name, pScene, pDraws):
+        """Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes. (rfSetTargetScene)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        pDraws_ = (RfDraw3d * len(pDraws))(*pDraws)
+        drawCount_n = len(pDraws)
+        return _ok(lib, ui.handle, lib.rfSetTargetScene(ui.handle, name_[0], name_[1], ctypes.byref(pScene), pDraws_, drawCount_n), "rfSetTargetScene")
+
+    def mark_dirty(self, name):
+        """The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window. (rfMarkTargetDirty)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfMarkTargetDirty(ui.handle, name_[0], name_[1]), "rfMarkTargetDirty")
+
+class UiLocale:
+    """Languages, the locale and formatting of numbers and times (like `Intl`). (`ui.locale`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def set_language_text(self, code, table):
+        """Use a language table given as 'key = value' lines for text-key properties. (rfSetLanguageText)"""
+        ui = self._ui
+        lib = ui.lib
+        code_ = utf8(code)
+        table_ = utf8(table)
+        return _ok(lib, ui.handle, lib.rfSetLanguageText(ui.handle, code_[0], code_[1], table_[0], table_[1]), "rfSetLanguageText")
+
+    def use_language(self, code):
+        """Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code. (rfUseLanguage)"""
+        ui = self._ui
+        lib = ui.lib
+        code_ = utf8(code)
+        return _ok(lib, ui.handle, lib.rfUseLanguage(ui.handle, code_[0], code_[1]), "rfUseLanguage")
+
+    def load_language_file(self, code, path):
+        """Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing. (rfLoadLanguageFile)"""
+        ui = self._ui
+        lib = ui.lib
+        code_ = utf8(code)
+        path_ = utf8(path)
+        return _ok(lib, ui.handle, lib.rfLoadLanguageFile(ui.handle, code_[0], code_[1], path_[0], path_[1]), "rfLoadLanguageFile")
+
+    def set(self, pInfo):
+        """Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust. (rfSetLocale)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetLocale(ui.handle, ctypes.byref(pInfo)), "rfSetLocale")
+
+    def format(self, pInfo):
+        """Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat. (rfFormat)"""
+        ui = self._ui
+        lib = ui.lib
+        pText = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfFormat(ui.handle, ctypes.byref(pInfo), ctypes.byref(pText), ctypes.byref(pLength)), "rfFormat")
+        return ctypes.string_at(pText, pLength.value).decode("utf-8") if pText else ""
+
+    def format_number(self, x, locale=None, **options):
+        """A number as text, as Intl.NumberFormat (options as keywords)."""
+        return format_number(self._ui.lib, self._ui.handle, x, locale, **options)
+
+    def format_date(self, t, locale=None, **options):
+        """A time as text, as Intl.DateTimeFormat."""
+        return format_date(self._ui.lib, self._ui.handle, t, locale, **options)
+
+    def format_date_range(self, start, end, locale=None, **options):
+        """A range of times as text."""
+        return format_date_range(self._ui.lib, self._ui.handle, start, end, locale, **options)
+
+    def relative_time(self, value, unit, locale=None, **options):
+        """'yesterday', 'in 3 hours', as Intl.RelativeTimeFormat."""
+        return relative_time(self._ui.lib, self._ui.handle, value, unit, locale, **options)
+
+    def plural(self, n, locale=None, **options):
+        """The plural category of a number, as Intl.PluralRules."""
+        return plural(self._ui.lib, self._ui.handle, n, locale, **options)
+
+    def format_list(self, items, locale=None, **options):
+        """'a, b, and c', as Intl.ListFormat."""
+        return format_list(self._ui.lib, self._ui.handle, items, locale, **options)
+
+class UiEditing:
+    """Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`). (`ui.editing`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def edit(self, pInfo):
+        """Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus. (rfTextEdit)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfTextEdit(ui.handle, ctypes.byref(pInfo)), "rfTextEdit")
+
+    def get_format(self, node):
+        """The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable. (rfGetTextFormat)"""
+        ui = self._ui
+        lib = ui.lib
+        pFormat = RfTextFormat()
+        _ok(lib, ui.handle, lib.rfGetTextFormat(ui.handle, handle_of(node), ctypes.byref(pFormat)), "rfGetTextFormat")
+        return pFormat
+
+    def get_selection(self, node):
+        """The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection. (rfGetTextSelection)"""
+        ui = self._ui
+        lib = ui.lib
+        pSelection = RfTextSelection()
+        if _ok(lib, ui.handle, lib.rfGetTextSelection(ui.handle, handle_of(node), ctypes.byref(pSelection)), "rfGetTextSelection") == RF_EMPTY:
+            return None
+        return pSelection
+
+    def set_selection(self, pSelection):
+        """Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus. (rfSetTextSelection)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetTextSelection(ui.handle, ctypes.byref(pSelection)), "rfSetTextSelection")
+
+class UiMotion:
+    """Motion values, transitions and view transitions (like the Web Animations API). (`ui.motion`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def start_view_transition(self):
+        """Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust. (rfStartViewTransition)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfStartViewTransition(ui.handle), "rfStartViewTransition")
+
+    def skip_view_transition(self):
+        """End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust. (rfSkipViewTransition)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSkipViewTransition(ui.handle), "rfSkipViewTransition")
+
+    def finish_transitions(self, node):
+        """End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust. (rfFinishTransitions)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfFinishTransitions(ui.handle, handle_of(node)), "rfFinishTransitions")
+
+    def set(self, pInfo):
+        """Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust. (rfSetMotion)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetMotion(ui.handle, ctypes.byref(pInfo)), "rfSetMotion")
+
+    def get_value(self, node, channel):
+        """The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1. (rfGetMotionValue)"""
+        ui = self._ui
+        lib = ui.lib
+        pValue = ctypes.c_float()
+        _ok(lib, ui.handle, lib.rfGetMotionValue(ui.handle, handle_of(node), channel, ctypes.byref(pValue), None), "rfGetMotionValue")
+        return pValue.value
+
+class UiObservers:
+    """Resize, intersection and mutation observers. (`ui.observers`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def create(self, pInfo):
+        """Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist. (rfCreateObserver)"""
+        ui = self._ui
+        lib = ui.lib
+        pObserver = RfObserver()
+        _ok(lib, ui.handle, lib.rfCreateObserver(ui.handle, ctypes.byref(pInfo), ctypes.byref(pObserver)), "rfCreateObserver")
+        return pObserver.value
+
+    def observe(self, observer, node):
+        """Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing. (rfObserve)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfObserve(ui.handle, observer, handle_of(node)), "rfObserve")
+
+    def unobserve(self, observer, node):
+        """Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it. (rfUnobserve)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfUnobserve(ui.handle, observer, handle_of(node)), "rfUnobserve")
+
+    def disconnect(self, observer):
+        """Stop watching all nodes (observer.disconnect). The observer can watch nodes again. (rfDisconnectObserver)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDisconnectObserver(ui.handle, observer), "rfDisconnectObserver")
+
+    def destroy(self, observer):
+        """End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid. (rfDestroyObserver)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDestroyObserver(ui.handle, observer), "rfDestroyObserver")
+
+    def next_entry(self):
+        """Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order. (rfNextObserverEntry)"""
+        ui = self._ui
+        lib = ui.lib
+        pEntry = RfObserverEntry()
+        if _ok(lib, ui.handle, lib.rfNextObserverEntry(ui.handle, ctypes.byref(pEntry)), "rfNextObserverEntry") == RF_EMPTY:
+            return None
+        return pEntry
+
+class UiRouter:
+    """The router: the URL and the route of the app (like `location` and `history`). (`ui.router`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def navigate(self, pInfo):
+        """Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move. (rfNavigate)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfNavigate(ui.handle, ctypes.byref(pInfo)), "rfNavigate")
+
+    def get_route(self):
+        """Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START. (rfGetRoute)"""
+        ui = self._ui
+        lib = ui.lib
+        pInfo = RfRouteInfo()
+        if _ok(lib, ui.handle, lib.rfGetRoute(ui.handle, ctypes.byref(pInfo)), "rfGetRoute") == RF_EMPTY:
+            return None
+        return pInfo
+
+class UiNet:
+    """Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`). (`ui.net`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def create_cancel_group(self, pInfo):
+        """Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel. (rfCreateCancelGroup)"""
+        ui = self._ui
+        lib = ui.lib
+        pGroup = RfCancelGroup()
+        _ok(lib, ui.handle, lib.rfCreateCancelGroup(ui.handle, ctypes.byref(pInfo), ctypes.byref(pGroup)), "rfCreateCancelGroup")
+        return pGroup.value
+
+    def cancel(self, group):
+        """End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason. (rfCancel)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfCancel(ui.handle, group), "rfCancel")
+
+    def get_cancel_reason(self, group):
+        """Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs. (rfGetCancelReason)"""
+        ui = self._ui
+        lib = ui.lib
+        pReason = RfCancelReason()
+        _ok(lib, ui.handle, lib.rfGetCancelReason(ui.handle, group, ctypes.byref(pReason)), "rfGetCancelReason")
+        return pReason.value
+
+    def destroy_cancel_group(self, group):
+        """Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid. (rfDestroyCancelGroup)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDestroyCancelGroup(ui.handle, group), "rfDestroyCancelGroup")
+
+    def fetch_async(self, *args):
+        """Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. A future of an Answer (see fetch_async)."""
+        ui = self._ui
+        return fetch_async(ui.lib, ui.handle, *args)
+
+    def fetch_get_state(self, fetch):
+        """Where a request is now: type is DONE once it ended. (rfFetchGetState)"""
+        ui = self._ui
+        lib = ui.lib
+        pState = RfFetchEvent()
+        _ok(lib, ui.handle, lib.rfFetchGetState(ui.handle, fetch, ctypes.byref(pState)), "rfFetchGetState")
+        return pState
+
+    def fetch_get_header(self, fetch, name):
+        """A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function. (rfFetchGetHeader)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        pValue = ctypes.POINTER(ctypes.c_char)()
+        pValueLength = ctypes.c_size_t()
+        if _ok(lib, ui.handle, lib.rfFetchGetHeader(ui.handle, fetch, name_[0], name_[1], ctypes.byref(pValue), ctypes.byref(pValueLength)), "rfFetchGetHeader") == RF_EMPTY:
+            return None
+        return ctypes.string_at(pValue, pValueLength.value).decode("utf-8") if pValue else ""
+
+    def fetch_get_body(self, fetch):
+        """The body of a finished response (gzip and deflate are decoded). Empty before DONE and with RF_FETCH_STREAM_BIT. Valid until rfFetchRelease. (rfFetchGetBody)"""
+        ui = self._ui
+        lib = ui.lib
+        ppData = ctypes.POINTER(ctypes.c_uint8)()
+        pSize = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfFetchGetBody(ui.handle, fetch, ctypes.byref(ppData), ctypes.byref(pSize)), "rfFetchGetBody")
+        return ctypes.string_at(ppData, pSize.value) if ppData else b""
+
+    def fetch_get_data(self, fetch):
+        """RF_FETCH_STREAM_BIT: the body as it comes. With a callback: the piece of the last RF_FETCH_EVENT_DATA, valid until the next event. Without one: every piece since the last call (the call takes them), valid until the next call. (rfFetchGetData)"""
+        ui = self._ui
+        lib = ui.lib
+        ppData = ctypes.POINTER(ctypes.c_uint8)()
+        pSize = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfFetchGetData(ui.handle, fetch, ctypes.byref(ppData), ctypes.byref(pSize)), "rfFetchGetData")
+        return ctypes.string_at(ppData, pSize.value) if ppData else b""
+
+    def fetch_cancel(self, fetch):
+        """Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is). (rfFetchCancel)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfFetchCancel(ui.handle, fetch), "rfFetchCancel")
+
+    def fetch_release(self, fetch):
+        """Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid. (rfFetchRelease)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfFetchRelease(ui.handle, fetch), "rfFetchRelease")
+
+    def socket_next_event(self, socket):
+        """Take the next event of a socket that has no callback. RF_EMPTY when there is none. (rfSocketNextEvent)"""
+        ui = self._ui
+        lib = ui.lib
+        pEvent = RfSocketEvent()
+        if _ok(lib, ui.handle, lib.rfSocketNextEvent(ui.handle, socket, ctypes.byref(pEvent)), "rfSocketNextEvent") == RF_EMPTY:
+            return None
+        return pEvent
+
+    def socket_get_data(self, socket):
+        """The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event. (rfSocketGetData)"""
+        ui = self._ui
+        lib = ui.lib
+        ppData = ctypes.POINTER(ctypes.c_uint8)()
+        pSize = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfSocketGetData(ui.handle, socket, ctypes.byref(ppData), ctypes.byref(pSize)), "rfSocketGetData")
+        return ctypes.string_at(ppData, pSize.value) if ppData else b""
+
+    def socket_get_state(self, socket):
+        """Where a socket is. (rfSocketGetState)"""
+        ui = self._ui
+        lib = ui.lib
+        pState = RfSocketState()
+        _ok(lib, ui.handle, lib.rfSocketGetState(ui.handle, socket, ctypes.byref(pState)), "rfSocketGetState")
+        return pState.value
+
+    def socket_send(self, socket, pData, binary):
+        """Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed. (rfSocketSend)"""
+        ui = self._ui
+        lib = ui.lib
+        pData_ = (ctypes.c_uint8 * len(pData))(*pData)
+        dataLength_n = len(pData)
+        return _ok(lib, ui.handle, lib.rfSocketSend(ui.handle, socket, pData_, dataLength_n, binary), "rfSocketSend")
+
+    def socket_ping(self, socket, pData):
+        """Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows. (rfSocketPing)"""
+        ui = self._ui
+        lib = ui.lib
+        pData_ = (ctypes.c_uint8 * len(pData))(*pData)
+        dataLength_n = len(pData)
+        return _ok(lib, ui.handle, lib.rfSocketPing(ui.handle, socket, pData_, dataLength_n), "rfSocketPing")
+
+    def socket_close(self, socket, code, reason):
+        """Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once. (rfSocketClose)"""
+        ui = self._ui
+        lib = ui.lib
+        reason_ = utf8(reason)
+        return _ok(lib, ui.handle, lib.rfSocketClose(ui.handle, socket, code, reason_[0], reason_[1]), "rfSocketClose")
+
+    def socket_release(self, socket):
+        """Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid. (rfSocketRelease)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSocketRelease(ui.handle, socket), "rfSocketRelease")
+
+class UiStorage:
+    """The key/value store of the app (like `localStorage`). (`ui.storage`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def open(self, appName):
+        """Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read. (rfStorageOpen)"""
+        ui = self._ui
+        lib = ui.lib
+        appName_ = utf8(appName)
+        return _ok(lib, ui.handle, lib.rfStorageOpen(ui.handle, appName_[0], appName_[1]), "rfStorageOpen")
+
+    def get_item(self, key):
+        """The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen. (rfStorageGetItem)"""
+        ui = self._ui
+        lib = ui.lib
+        key_ = utf8(key)
+        pValue = ctypes.POINTER(ctypes.c_char)()
+        pValueLength = ctypes.c_size_t()
+        if _ok(lib, ui.handle, lib.rfStorageGetItem(ui.handle, key_[0], key_[1], ctypes.byref(pValue), ctypes.byref(pValueLength)), "rfStorageGetItem") == RF_EMPTY:
+            return None
+        return ctypes.string_at(pValue, pValueLength.value).decode("utf-8") if pValue else ""
+
+    def set_item(self, key, value):
+        """Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB. (rfStorageSetItem)"""
+        ui = self._ui
+        lib = ui.lib
+        key_ = utf8(key)
+        value_ = utf8(value)
+        return _ok(lib, ui.handle, lib.rfStorageSetItem(ui.handle, key_[0], key_[1], value_[0], value_[1]), "rfStorageSetItem")
+
+    def remove_item(self, key):
+        """Remove a key. RF_EMPTY when it was not there. (rfStorageRemoveItem)"""
+        ui = self._ui
+        lib = ui.lib
+        key_ = utf8(key)
+        return _ok(lib, ui.handle, lib.rfStorageRemoveItem(ui.handle, key_[0], key_[1]), "rfStorageRemoveItem")
+
+    def clear(self):
+        """Remove every key. (rfStorageClear)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfStorageClear(ui.handle), "rfStorageClear")
+
+    def get_key(self, index):
+        """The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function. (rfStorageGetKey)"""
+        ui = self._ui
+        lib = ui.lib
+        pKey = ctypes.POINTER(ctypes.c_char)()
+        pKeyLength = ctypes.c_size_t()
+        if _ok(lib, ui.handle, lib.rfStorageGetKey(ui.handle, index, ctypes.byref(pKey), ctypes.byref(pKeyLength)), "rfStorageGetKey") == RF_EMPTY:
+            return None
+        return ctypes.string_at(pKey, pKeyLength.value).decode("utf-8") if pKey else ""
+
+    def get_count(self):
+        """How many keys the store has. (rfStorageGetCount)"""
+        ui = self._ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32()
+        _ok(lib, ui.handle, lib.rfStorageGetCount(ui.handle, ctypes.byref(pCount)), "rfStorageGetCount")
+        return pCount.value
+
+class UiDocuments:
+    """Documents that are not trusted, in a sandbox (like an iframe). (`ui.documents`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def load(self, container, pInfo):
+        """Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md. (rfLoadDocument)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfLoadDocument(ui.handle, handle_of(container), ctypes.byref(pInfo)), "rfLoadDocument")
+
+    def unload(self, container):
+        """Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document. (rfUnloadDocument)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfUnloadDocument(ui.handle, handle_of(container)), "rfUnloadDocument")
+
+    def get(self, node):
+        """The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node. (rfGetDocument)"""
+        ui = self._ui
+        lib = ui.lib
+        pContainer = RfNode()
+        if _ok(lib, ui.handle, lib.rfGetDocument(ui.handle, handle_of(node), ctypes.byref(pContainer)), "rfGetDocument") == RF_EMPTY:
+            return None
+        return Node(ui, pContainer.value)
+
+class UiEngine:
+    """The engine under the document: types, plugins, scripts and owners. (`ui.engine`)"""
+    __slots__ = ("_ui", "types", "plugins", "scripts", "owners",)
+
+    def __init__(self, ui):
+        self._ui = ui
+        self.types = UiEngineTypes(ui)
+        self.plugins = UiEnginePlugins(ui)
+        self.scripts = UiEngineScripts(ui)
+        self.owners = UiEngineOwners(ui)
+
+class UiEngineTypes:
+    """Node types and reflection: register, find and describe types, atoms, the schema. (`ui.engine.types`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def get_schema_json(self):
+        """The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime. (rfGetSchemaJson)"""
+        ui = self._ui
+        lib = ui.lib
+        pJson = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfGetSchemaJson(ui.handle, ctypes.byref(pJson), ctypes.byref(pLength)), "rfGetSchemaJson")
+        return ctypes.string_at(pJson, pLength.value).decode("utf-8") if pJson else ""
+
+    def intern(self, name):
+        """Intern a UTF-8 string. Returns 0 on invalid arguments. (rfIntern)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        return lib.rfIntern(ui.handle, name_[0], name_[1])
+
+    def get_atom_name(self, atom):
+        """The string of an atom; the pointer is valid for the context's lifetime. (rfGetAtomName)"""
+        ui = self._ui
+        lib = ui.lib
+        pName = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfGetAtomName(ui.handle, _atom_of(ui, atom), ctypes.byref(pName), ctypes.byref(pLength)), "rfGetAtomName")
+        return ctypes.string_at(pName, pLength.value).decode("utf-8") if pName else ""
+
+    def enumerate(self):
+        """Two-call idiom: pass NULL to get the count, then an array. (rfEnumerateTypes)"""
+        ui = self._ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfEnumerateTypes(ui.handle, ctypes.byref(pCount), None), "rfEnumerateTypes")
+        pTypes = (RfTypeId * pCount.value)()
+        _ok(lib, ui.handle, lib.rfEnumerateTypes(ui.handle, ctypes.byref(pCount), pTypes), "rfEnumerateTypes")
+        return [x for x in pTypes[:pCount.value]]
+
+    def register_type(self, pCreateInfo):
+        """Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT. (rfRegisterType)"""
+        ui = self._ui
+        lib = ui.lib
+        pType = RfTypeId()
+        _ok(lib, ui.handle, lib.rfRegisterType(ui.handle, ctypes.byref(pCreateInfo), ctypes.byref(pType)), "rfRegisterType")
+        return pType.value
+
+    def find(self, name):
+        """Look a type up by name. (rfFindType)"""
+        ui = self._ui
+        lib = ui.lib
+        pType = RfTypeId()
+        _ok(lib, ui.handle, lib.rfFindType(ui.handle, _atom_of(ui, name), ctypes.byref(pType)), "rfFindType")
+        return pType.value
+
+    def get_info(self, type_):
+        """ (rfGetTypeInfo)"""
+        ui = self._ui
+        lib = ui.lib
+        pInfo = RfTypeInfo()
+        _ok(lib, ui.handle, lib.rfGetTypeInfo(ui.handle, type_, ctypes.byref(pInfo)), "rfGetTypeInfo")
+        return pInfo
+
+    def get_property_info(self, type_, index):
+        """Property `index` (0..propertyCount) of a type, base type properties first. (rfGetPropertyInfo)"""
+        ui = self._ui
+        lib = ui.lib
+        pInfo = RfPropertyInfo()
+        _ok(lib, ui.handle, lib.rfGetPropertyInfo(ui.handle, type_, index, ctypes.byref(pInfo)), "rfGetPropertyInfo")
+        return pInfo
+
+    def get_event_info(self, type_, index):
+        """Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first. (rfGetEventInfo)"""
+        ui = self._ui
+        lib = ui.lib
+        pInfo = RfEventInfo()
+        _ok(lib, ui.handle, lib.rfGetEventInfo(ui.handle, type_, index, ctypes.byref(pInfo)), "rfGetEventInfo")
+        return pInfo
+
+    def register_code_editor(self):
+        """Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. (rfCodeEditorRegister)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfCodeEditorRegister(ui.handle), "rfCodeEditorRegister")
+
+class UiEnginePlugins:
+    """Plugins: load, unload, reload, their functions and the text and image providers. (`ui.engine.plugins`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def install(self, pInfo):
+        """Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays). (rfInstallPlugin)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfInstallPlugin(ui.handle, ctypes.byref(pInfo)), "rfInstallPlugin")
+
+    def load(self, pInfo):
+        """Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web). (rfLoadPlugins)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfLoadPlugins(ui.handle, ctypes.byref(pInfo), None), "rfLoadPlugins")
+
+    def unload(self, name):
+        """Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name. (rfUnloadPlugin)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfUnloadPlugin(ui.handle, name_[0], name_[1]), "rfUnloadPlugin")
+
+    def reload(self, name):
+        """Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name. (rfReloadPlugin)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfReloadPlugin(ui.handle, name_[0], name_[1]), "rfReloadPlugin")
+
+    def enumerate(self):
+        """The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array. (rfEnumeratePlugins)"""
+        ui = self._ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfEnumeratePlugins(ui.handle, ctypes.byref(pCount), None), "rfEnumeratePlugins")
+        pPlugins = (RfPluginState * pCount.value)()
+        _ok(lib, ui.handle, lib.rfEnumeratePlugins(ui.handle, ctypes.byref(pCount), pPlugins), "rfEnumeratePlugins")
+        return [x for x in pPlugins[:pCount.value]]
+
+    def register_function(self, pInfo):
+        """Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give. (rfRegisterFunction)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfRegisterFunction(ui.handle, ctypes.byref(pInfo)), "rfRegisterFunction")
+
+    def enumerate_functions(self):
+        """The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array. (rfEnumerateFunctions)"""
+        ui = self._ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfEnumerateFunctions(ui.handle, ctypes.byref(pCount), None), "rfEnumerateFunctions")
+        pFunctions = (RfFunctionInfo * pCount.value)()
+        _ok(lib, ui.handle, lib.rfEnumerateFunctions(ui.handle, ctypes.byref(pCount), pFunctions), "rfEnumerateFunctions")
+        return [x for x in pFunctions[:pCount.value]]
+
+    def find_function(self, name):
+        """A function plugins added, by its name. RF_EMPTY when there is none. (rfFindFunction)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        pInfo = RfFunctionInfo()
+        if _ok(lib, ui.handle, lib.rfFindFunction(ui.handle, name_[0], name_[1], ctypes.byref(pInfo)), "rfFindFunction") == RF_EMPTY:
+            return None
+        return pInfo
+
+    def add_text_provider(self, pInfo):
+        """Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535. (rfAddTextProvider)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfAddTextProvider(ui.handle, ctypes.byref(pInfo)), "rfAddTextProvider")
+
+    def add_image_provider(self, pInfo):
+        """Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode. (rfAddImageProvider)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfAddImageProvider(ui.handle, ctypes.byref(pInfo)), "rfAddImageProvider")
+
+class UiEngineScripts:
+    """Script hosts and script sections: register, reload, compile, diagnostics. (`ui.engine.scripts`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def answer_query(self, pAnswer):
+        """Inside a complete, hover or signature callback of a script host: give an answer to its question. RF_ERROR_INVALID_ARGUMENT outside such a callback, or when the kind of the answer is not the kind of the question. (rfAnswerScriptQuery)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfAnswerScriptQuery(ui.handle, ctypes.byref(pAnswer)), "rfAnswerScriptQuery")
+
+    def register_host(self, pInfo):
+        """Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL. (rfRegisterScriptHost)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfRegisterScriptHost(ui.handle, ctypes.byref(pInfo)), "rfRegisterScriptHost")
+
+    def unregister_host(self, type_):
+        """Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host. (rfUnregisterScriptHost)"""
+        ui = self._ui
+        lib = ui.lib
+        type__ = utf8(type_)
+        return _ok(lib, ui.handle, lib.rfUnregisterScriptHost(ui.handle, type__[0], type__[1]), "rfUnregisterScriptHost")
+
+    def enumerate(self):
+        """The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array. (rfEnumerateScripts)"""
+        ui = self._ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfEnumerateScripts(ui.handle, ctypes.byref(pCount), None), "rfEnumerateScripts")
+        pScripts = (RfScript * pCount.value)()
+        _ok(lib, ui.handle, lib.rfEnumerateScripts(ui.handle, ctypes.byref(pCount), pScripts), "rfEnumerateScripts")
+        return [x for x in pScripts[:pCount.value]]
+
+    def get_info(self, script):
+        """A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone. (rfGetScriptInfo)"""
+        ui = self._ui
+        lib = ui.lib
+        pInfo = RfScriptInfo()
+        _ok(lib, ui.handle, lib.rfGetScriptInfo(ui.handle, script, ctypes.byref(pInfo)), "rfGetScriptInfo")
+        return pInfo
+
+    def reload(self, script, source):
+        """Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why. (rfReloadScript)"""
+        ui = self._ui
+        lib = ui.lib
+        source_ = utf8(source)
+        return _ok(lib, ui.handle, lib.rfReloadScript(ui.handle, script, source_[0], source_[1]), "rfReloadScript")
+
+    def report_diagnostic(self, script, pDiagnostic):
+        """For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks. (rfReportScriptDiagnostic)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfReportScriptDiagnostic(ui.handle, script, ctypes.byref(pDiagnostic)), "rfReportScriptDiagnostic")
+
+    def get_diagnostics(self, script):
+        """The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array. (rfGetScriptDiagnostics)"""
+        ui = self._ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfGetScriptDiagnostics(ui.handle, script, ctypes.byref(pCount), None), "rfGetScriptDiagnostics")
+        pDiagnostics = (RfScriptDiagnostic * pCount.value)()
+        _ok(lib, ui.handle, lib.rfGetScriptDiagnostics(ui.handle, script, ctypes.byref(pCount), pDiagnostics), "rfGetScriptDiagnostics")
+        return [x for x in pDiagnostics[:pCount.value]]
+
+    def set_cache_directory(self, path):
+        """Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only. (rfSetScriptCacheDirectory)"""
+        ui = self._ui
+        lib = ui.lib
+        path_ = utf8(path)
+        return _ok(lib, ui.handle, lib.rfSetScriptCacheDirectory(ui.handle, path_[0], path_[1]), "rfSetScriptCacheDirectory")
+
+    def compile(self, pInfo):
+        """Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written. (rfCompileScripts)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfCompileScripts(ui.handle, ctypes.byref(pInfo), None), "rfCompileScripts")
+
+class UiEngineOwners:
+    """Owners: what a plugin or a script registered, removed together, and hot reload. (`ui.engine.owners`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def create(self, name):
+        """Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner. (rfCreateOwner)"""
+        ui = self._ui
+        lib = ui.lib
+        name_ = utf8(name)
+        pOwner = RfOwner()
+        _ok(lib, ui.handle, lib.rfCreateOwner(ui.handle, name_[0], name_[1], ctypes.byref(pOwner)), "rfCreateOwner")
+        return pOwner.value
+
+    def destroy(self, owner):
+        """Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid. (rfDestroyOwner)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDestroyOwner(ui.handle, owner), "rfDestroyOwner")
+
+    def set_current(self, owner):
+        """From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted. (rfSetCurrentOwner)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetCurrentOwner(ui.handle, owner, None), "rfSetCurrentOwner")
+
+    def begin_reload(self, owner):
+        """Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById). (rfBeginOwnerReload)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfBeginOwnerReload(ui.handle, owner), "rfBeginOwnerReload")
+
+    def end_reload(self, owner):
+        """Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again. (rfEndOwnerReload)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfEndOwnerReload(ui.handle, owner), "rfEndOwnerReload")
+
+    def set_budget(self, owner, microseconds):
+        """A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself. (rfSetOwnerBudget)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetOwnerBudget(ui.handle, owner, microseconds), "rfSetOwnerBudget")
+
+class UiTools:
+    """Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server. (`ui.tools`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def dump_tree(self):
+        """The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call. (rfDumpTree)"""
+        ui = self._ui
+        lib = ui.lib
+        pText = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfDumpTree(ui.handle, ctypes.byref(pText), ctypes.byref(pLength)), "rfDumpTree")
+        return ctypes.string_at(pText, pLength.value).decode("utf-8") if pText else ""
+
+    def dump_accessibility(self):
+        """The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call. (rfDumpAccessibility)"""
+        ui = self._ui
+        lib = ui.lib
+        pText = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfDumpAccessibility(ui.handle, ctypes.byref(pText), ctypes.byref(pLength)), "rfDumpAccessibility")
+        return ctypes.string_at(pText, pLength.value).decode("utf-8") if pText else ""
+
+    def dump_regions(self, node):
+        """The parts inside a native widget as text, one line per part: kind#id 'label' [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call. (rfDumpRegions)"""
+        ui = self._ui
+        lib = ui.lib
+        pText = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        if _ok(lib, ui.handle, lib.rfDumpRegions(ui.handle, handle_of(node), ctypes.byref(pText), ctypes.byref(pLength)), "rfDumpRegions") == RF_EMPTY:
+            return None
+        return ctypes.string_at(pText, pLength.value).decode("utf-8") if pText else ""
+
+    def set_region_property(self, node, path, name, pValue):
+        """Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed. (rfSetRegionProperty)"""
+        ui = self._ui
+        lib = ui.lib
+        path_ = utf8(path)
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfSetRegionProperty(ui.handle, handle_of(node), path_[0], path_[1], name_[0], name_[1], ctypes.byref(to_value(pValue))), "rfSetRegionProperty")
+
+    def set_debug_overlay(self, enabled):
+        """Outline and label the hovered node (type, id, classes, size). (rfSetDebugOverlay)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetDebugOverlay(ui.handle, enabled), "rfSetDebugOverlay")
+
+    def get_mode(self):
+        """How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build. (rfGetMode)"""
+        ui = self._ui
+        lib = ui.lib
+        pMode = RfMode()
+        _ok(lib, ui.handle, lib.rfGetMode(ui.handle, ctypes.byref(pMode)), "rfGetMode")
+        return pMode.value
+
+    def set_mode(self, mode):
+        """Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once. (rfSetMode)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetMode(ui.handle, mode), "rfSetMode")
+
+    def install(self, pInfo=None):
+        """Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md. (rfInstallTools)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfInstallTools(ui.handle, None if pInfo is None else ctypes.byref(pInfo)), "rfInstallTools")
+
+    def configure_language_server(self, configPath, workspace):
+        """Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where). (rfLanguageServerConfigure)"""
+        ui = self._ui
+        lib = ui.lib
+        configPath_ = utf8(configPath)
+        workspace_ = utf8(workspace)
+        return _ok(lib, ui.handle, lib.rfLanguageServerConfigure(ui.handle, configPath_[0], configPath_[1], workspace_[0], workspace_[1]), "rfLanguageServerConfigure")
+
+    def report_diagnostic(self, pDiagnostic):
+        """Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped. (rfReportDiagnostic)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfReportDiagnostic(ui.handle, ctypes.byref(pDiagnostic)), "rfReportDiagnostic")
+
+    def next_diagnostic(self):
+        """Take the oldest diagnostic, or RF_EMPTY when there is none. (rfNextDiagnostic)"""
+        ui = self._ui
+        lib = ui.lib
+        pDiagnostic = RfDiagnostic()
+        if _ok(lib, ui.handle, lib.rfNextDiagnostic(ui.handle, ctypes.byref(pDiagnostic)), "rfNextDiagnostic") == RF_EMPTY:
+            return None
+        return pDiagnostic
+
+    def run_language_server(self):
+        """Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended. (rfRunLanguageServer)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfRunLanguageServer(ui.handle), "rfRunLanguageServer")
+
+    def check_native_widgets(self, pInfo):
+        """Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id='w' style='width: 240; height: 120'/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule. (rfCheckNativeWidgets)"""
+        ui = self._ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfCheckNativeWidgets(ui.handle, ctypes.byref(pInfo), ctypes.byref(pCount), None), "rfCheckNativeWidgets")
+        pProblems = (RfWidgetProblem * pCount.value)()
+        _ok(lib, ui.handle, lib.rfCheckNativeWidgets(ui.handle, ctypes.byref(pInfo), ctypes.byref(pCount), pProblems), "rfCheckNativeWidgets")
+        return [x for x in pProblems[:pCount.value]]
+
+class Node:
+    """One node (like `Element`): its properties, style, layout, children and text. Comes from the context's reads (`ui.getNodeById`, `ui.querySelector`). A node handle with its context; Node 0 is false."""
+    __slots__ = ("ui", "handle")
+
+    def __init__(self, ui, handle):
+        self.ui, self.handle = ui, handle_of(handle)
+
+    def __eq__(self, other):
+        return isinstance(other, Node) and other.handle == self.handle
+
+    def __hash__(self):
+        return hash(self.handle)
+
+    def __bool__(self):
+        return self.handle != 0
+
+    def __repr__(self):
+        return f"Node({self.handle:#x})"
+
+    @property
+    def scroll(self):
+        """Scrolling of a node (like `element.scrollTo` and `scrollIntoView`)."""
+        return NodeScroll(self)
+
+    @property
+    def tree(self):
+        """The model of a tree-view node."""
+        return NodeTree(self)
+
+    @property
+    def data_grid(self):
+        """The data of a data-grid node."""
+        return NodeDataGrid(self)
+
+    @property
+    def dock(self):
+        """The panels of a dock node."""
+        return NodeDock(self)
+
+    @property
+    def code_editor(self):
+        """The text, language and language server of a code-editor node."""
+        return NodeCodeEditor(self)
+
+    @property
+    def property_grid(self):
+        """The values of a property-grid node."""
+        return NodePropertyGrid(self)
+
+    @property
+    def node_graph(self):
+        """The view of a node-graph node."""
+        return NodeNodeGraph(self)
+
+    @property
+    def controls(self):
+        """Context menus, toasts and drawers."""
+        return NodeControls(self)
+
+    def destroy(self):
+        """Destroy a node and its subtree. (rfDestroyNode)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDestroyNode(ui.handle, self.handle), "rfDestroyNode")
+
+    def remove(self):
+        """Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust. (rfRemoveNode)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfRemoveNode(ui.handle, self.handle), "rfRemoveNode")
+
+    def append_child(self, child):
+        """Move `child` to the end of `parent`'s children. (rfAppendChild)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfAppendChild(ui.handle, self.handle, handle_of(child)), "rfAppendChild")
+
+    def insert_child(self, index, child):
+        """Move `child` to position `index` among `parent`'s children (a large index appends). (rfInsertChild)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfInsertChild(ui.handle, self.handle, index, handle_of(child)), "rfInsertChild")
+
+    def detach(self):
+        """Remove a node from its parent (it stays alive). (rfDetachNode)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDetachNode(ui.handle, self.handle), "rfDetachNode")
+
+    def set(self, property, pValue):
+        """Set a property. A NULL-typed value resets it to the default. (rfSetProperty)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetProperty(ui.handle, self.handle, _atom_of(ui, property), ctypes.byref(to_value(pValue))), "rfSetProperty")
+
+    def set_properties(self, pValues):
+        """Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued. (rfSetProperties)"""
+        ui = self.ui
+        lib = ui.lib
+        pValues_ = (RfPropertyValue * len(pValues))(*pValues)
+        count_n = len(pValues)
+        return _ok(lib, ui.handle, lib.rfSetProperties(ui.handle, self.handle, pValues_, count_n), "rfSetProperties")
+
+    def set_style(self, pCss):
+        """Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change. (rfSetStyle)"""
+        ui = self.ui
+        lib = ui.lib
+        pCss_ = utf8(pCss)
+        return _ok(lib, ui.handle, lib.rfSetStyle(ui.handle, self.handle, pCss_[0], pCss_[1]), "rfSetStyle")
+
+    def get(self, property):
+        """Read a property (the default when unset). String data is valid until the node changes. (rfGetProperty)"""
+        ui = self.ui
+        lib = ui.lib
+        pValue = RfValue()
+        _ok(lib, ui.handle, lib.rfGetProperty(ui.handle, self.handle, _atom_of(ui, property), ctypes.byref(pValue)), "rfGetProperty")
+        return pValue
+
+    def layout(self):
+        """Border box of a node in viewport coordinates, from the last rfUpdate. (rfGetLayout)"""
+        ui = self.ui
+        lib = ui.lib
+        pRect = RfRect()
+        _ok(lib, ui.handle, lib.rfGetLayout(ui.handle, self.handle, ctypes.byref(pRect)), "rfGetLayout")
+        return pRect
+
+    def bind(self, property, binding):
+        """Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations. (rfBindProperty)"""
+        ui = self.ui
+        lib = ui.lib
+        binding_ = utf8(binding)
+        return _ok(lib, ui.handle, lib.rfBindProperty(ui.handle, self.handle, _atom_of(ui, property), binding_[0], binding_[1]), "rfBindProperty")
+
+    def set_pointer_capture(self):
+        """Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer. (rfSetPointerCapture)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetPointerCapture(ui.handle, self.handle), "rfSetPointerCapture")
+
+    def focus(self):
+        """Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus. (rfFocus)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfFocus(ui.handle, self.handle), "rfFocus")
+
+    def parent(self):
+        """The parent of a node. Node 0 and RF_EMPTY for a root or a detached node. (rfGetParent)"""
+        ui = self.ui
+        lib = ui.lib
+        pParent = RfNode()
+        if _ok(lib, ui.handle, lib.rfGetParent(ui.handle, self.handle, ctypes.byref(pParent)), "rfGetParent") == RF_EMPTY:
+            return None
+        return Node(ui, pParent.value)
+
+    def first_child(self):
+        """The first child of a node. Node 0 and RF_EMPTY when it has none. (rfGetFirstChild)"""
+        ui = self.ui
+        lib = ui.lib
+        pChild = RfNode()
+        if _ok(lib, ui.handle, lib.rfGetFirstChild(ui.handle, self.handle, ctypes.byref(pChild)), "rfGetFirstChild") == RF_EMPTY:
+            return None
+        return Node(ui, pChild.value)
+
+    def last_child(self):
+        """The last child of a node. Node 0 and RF_EMPTY when it has none. (rfGetLastChild)"""
+        ui = self.ui
+        lib = ui.lib
+        pChild = RfNode()
+        if _ok(lib, ui.handle, lib.rfGetLastChild(ui.handle, self.handle, ctypes.byref(pChild)), "rfGetLastChild") == RF_EMPTY:
+            return None
+        return Node(ui, pChild.value)
+
+    def next_sibling(self):
+        """The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent. (rfGetNextSibling)"""
+        ui = self.ui
+        lib = ui.lib
+        pSibling = RfNode()
+        if _ok(lib, ui.handle, lib.rfGetNextSibling(ui.handle, self.handle, ctypes.byref(pSibling)), "rfGetNextSibling") == RF_EMPTY:
+            return None
+        return Node(ui, pSibling.value)
+
+    def previous_sibling(self):
+        """The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent. (rfGetPreviousSibling)"""
+        ui = self.ui
+        lib = ui.lib
+        pSibling = RfNode()
+        if _ok(lib, ui.handle, lib.rfGetPreviousSibling(ui.handle, self.handle, ctypes.byref(pSibling)), "rfGetPreviousSibling") == RF_EMPTY:
+            return None
+        return Node(ui, pSibling.value)
+
+    def child_count(self):
+        """How many children a node has. (rfGetChildCount)"""
+        ui = self.ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32()
+        _ok(lib, ui.handle, lib.rfGetChildCount(ui.handle, self.handle, ctypes.byref(pCount)), "rfGetChildCount")
+        return pCount.value
+
+    def children(self):
+        """The children of a node in order. Two-call idiom: pass NULL to get the count, then an array. (rfGetChildren)"""
+        ui = self.ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfGetChildren(ui.handle, self.handle, ctypes.byref(pCount), None), "rfGetChildren")
+        pChildren = (RfNode * pCount.value)()
+        _ok(lib, ui.handle, lib.rfGetChildren(ui.handle, self.handle, ctypes.byref(pCount), pChildren), "rfGetChildren")
+        return [Node(ui, x) for x in pChildren[:pCount.value]]
+
+    def type(self):
+        """The type of a node (rfGetTypeInfo tells its name and properties). (rfGetNodeType)"""
+        ui = self.ui
+        lib = ui.lib
+        pType = RfTypeId()
+        _ok(lib, ui.handle, lib.rfGetNodeType(ui.handle, self.handle, ctypes.byref(pType)), "rfGetNodeType")
+        return pType.value
+
+    def query_selector(self, selectors):
+        """The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector. (rfQuerySelector)"""
+        ui = self.ui
+        lib = ui.lib
+        selectors_ = utf8(selectors)
+        pNode = RfNode()
+        if _ok(lib, ui.handle, lib.rfQuerySelector(ui.handle, self.handle, selectors_[0], selectors_[1], ctypes.byref(pNode)), "rfQuerySelector") == RF_EMPTY:
+            return None
+        return Node(ui, pNode.value)
+
+    def query_selector_all(self, selectors):
+        """All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once. (rfQuerySelectorAll)"""
+        ui = self.ui
+        lib = ui.lib
+        selectors_ = utf8(selectors)
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfQuerySelectorAll(ui.handle, self.handle, selectors_[0], selectors_[1], ctypes.byref(pCount), None), "rfQuerySelectorAll")
+        pNodes = (RfNode * pCount.value)()
+        _ok(lib, ui.handle, lib.rfQuerySelectorAll(ui.handle, self.handle, selectors_[0], selectors_[1], ctypes.byref(pCount), pNodes), "rfQuerySelectorAll")
+        return [Node(ui, x) for x in pNodes[:pCount.value]]
+
+    def box(self):
+        """The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made). (rfGetNodeBox)"""
+        ui = self.ui
+        lib = ui.lib
+        pBox = RfNodeBox()
+        if _ok(lib, ui.handle, lib.rfGetNodeBox(ui.handle, self.handle, ctypes.byref(pBox)), "rfGetNodeBox") == RF_EMPTY:
+            return None
+        return pBox
+
+    def computed_value(self, property):
+        """The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call. (rfGetComputedValue)"""
+        ui = self.ui
+        lib = ui.lib
+        pValue = RfValue()
+        if _ok(lib, ui.handle, lib.rfGetComputedValue(ui.handle, self.handle, _atom_of(ui, property), ctypes.byref(pValue)), "rfGetComputedValue") == RF_EMPTY:
+            return None
+        return pValue
+
+    def text(self):
+        """The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call. (rfGetText)"""
+        ui = self.ui
+        lib = ui.lib
+        pText = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfGetText(ui.handle, self.handle, ctypes.byref(pText), ctypes.byref(pLength)), "rfGetText")
+        return ctypes.string_at(pText, pLength.value).decode("utf-8") if pText else ""
+
+    def text_content(self):
+        """All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call. (rfGetTextContent)"""
+        ui = self.ui
+        lib = ui.lib
+        pText = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfGetTextContent(ui.handle, self.handle, ctypes.byref(pText), ctypes.byref(pLength)), "rfGetTextContent")
+        return ctypes.string_at(pText, pLength.value).decode("utf-8") if pText else ""
+
+    def set_user_data(self, userData=None):
+        """Keep one pointer-sized value with a node (a host's wrapper object). It is cleared when the node is destroyed and given to the destroy callback. Works inside engine callbacks. (rfSetNodeUserData)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetNodeUserData(ui.handle, self.handle, userData), "rfSetNodeUserData")
+
+class NodeScroll:
+    """Scrolling of a node (like `element.scrollTo` and `scrollIntoView`). (`node.scroll`)"""
+    __slots__ = ("ui", "handle")
+
+    def __init__(self, node):
+        self.ui, self.handle = node.ui, node.handle
+
+    def to(self, pInfo):
+        """Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container. (rfScrollTo)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfScrollTo(ui.handle, self.handle, ctypes.byref(pInfo)), "rfScrollTo")
+
+    def to_index(self, index, pInfo):
+        """Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row. (rfScrollToIndex)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfScrollToIndex(ui.handle, self.handle, index, ctypes.byref(pInfo)), "rfScrollToIndex")
+
+    def virtual_range(self):
+        """The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet. (rfGetVirtualRange)"""
+        ui = self.ui
+        lib = ui.lib
+        pRange = RfVirtualRange()
+        if _ok(lib, ui.handle, lib.rfGetVirtualRange(ui.handle, self.handle, ctypes.byref(pRange)), "rfGetVirtualRange") == RF_EMPTY:
+            return None
+        return pRange
+
+    def into_view(self, block, inlineAlign, behavior):
+        """Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust. (rfScrollIntoView)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfScrollIntoView(ui.handle, self.handle, block, inlineAlign, behavior), "rfScrollIntoView")
+
+class NodeTree:
+    """The model of a tree-view node. (`node.tree`)"""
+    __slots__ = ("ui", "handle")
+
+    def __init__(self, node):
+        self.ui, self.handle = node.ui, node.handle
+
+    def clear(self, toggleCount):
+        """Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust. (rfTreeClear)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfTreeClear(ui.handle, self.handle, toggleCount), "rfTreeClear")
+
+    def add_item(self, parent, label):
+        """Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update. (rfTreeAddItem)"""
+        ui = self.ui
+        lib = ui.lib
+        label_ = utf8(label)
+        pItem = ctypes.c_uint32()
+        _ok(lib, ui.handle, lib.rfTreeAddItem(ui.handle, self.handle, parent, label_[0], label_[1], ctypes.byref(pItem)), "rfTreeAddItem")
+        return pItem.value
+
+    def remove_item(self, item):
+        """Remove an item of a tree-view and everything inside it. (rfTreeRemoveItem)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfTreeRemoveItem(ui.handle, self.handle, item), "rfTreeRemoveItem")
+
+    def set_item(self, item, name, pValue):
+        """Set a value of an item: 'label', 'icon' (an svg name), 'kind' (its row template), 'expanded' (it slides open or shut), 'lazy' (its children come later; set it false when they came), 'selected', 'active', 'data' (an int of yours), 'toggle0'..'toggle31' (a toggle flag); any other name is a field for the {item.name} bindings of row templates. (rfTreeSetItem)"""
+        ui = self.ui
+        lib = ui.lib
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfTreeSetItem(ui.handle, self.handle, item, name_[0], name_[1], ctypes.byref(to_value(pValue))), "rfTreeSetItem")
+
+    def get_event(self):
+        """What the tree-view's last action was about (call it while handling the action). (rfTreeGetEvent)"""
+        ui = self.ui
+        lib = ui.lib
+        pEvent = RfTreeEvent()
+        _ok(lib, ui.handle, lib.rfTreeGetEvent(ui.handle, self.handle, ctypes.byref(pEvent)), "rfTreeGetEvent")
+        return pEvent
+
+    def get_selection(self):
+        """The selected items in tree order. Two-call idiom: pass NULL to get the count, then an array. (rfTreeGetSelection)"""
+        ui = self.ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfTreeGetSelection(ui.handle, self.handle, ctypes.byref(pCount), None), "rfTreeGetSelection")
+        pItems = (ctypes.c_uint32 * pCount.value)()
+        _ok(lib, ui.handle, lib.rfTreeGetSelection(ui.handle, self.handle, ctypes.byref(pCount), pItems), "rfTreeGetSelection")
+        return [x for x in pItems[:pCount.value]]
+
+    def get_moved_items(self):
+        """The items of the last RF_TREE_EVENT_MOVE, in tree order. Two-call idiom. (rfTreeGetMovedItems)"""
+        ui = self.ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfTreeGetMovedItems(ui.handle, self.handle, ctypes.byref(pCount), None), "rfTreeGetMovedItems")
+        pItems = (ctypes.c_uint32 * pCount.value)()
+        _ok(lib, ui.handle, lib.rfTreeGetMovedItems(ui.handle, self.handle, ctypes.byref(pCount), pItems), "rfTreeGetMovedItems")
+        return [x for x in pItems[:pCount.value]]
+
+    def apply_move(self):
+        """Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items). (rfTreeApplyMove)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfTreeApplyMove(ui.handle, self.handle), "rfTreeApplyMove")
+
+    def set_sort(self, key, descending, foldersFirst):
+        """Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are). (rfTreeSetSort)"""
+        ui = self.ui
+        lib = ui.lib
+        key_ = utf8(key)
+        return _ok(lib, ui.handle, lib.rfTreeSetSort(ui.handle, self.handle, key_[0], key_[1], descending, foldersFirst), "rfTreeSetSort")
+
+class NodeDataGrid:
+    """The data of a data-grid node. (`node.dataGrid`)"""
+    __slots__ = ("ui", "handle")
+
+    def __init__(self, node):
+        self.ui, self.handle = node.ui, node.handle
+
+    def set_column_template(self, column, type_, props):
+        """Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read. (rfDataGridSetColumnTemplate)"""
+        ui = self.ui
+        lib = ui.lib
+        type__ = utf8(type_)
+        props_ = utf8(props)
+        return _ok(lib, ui.handle, lib.rfDataGridSetColumnTemplate(ui.handle, self.handle, column, type__[0], type__[1], props_[0], props_[1]), "rfDataGridSetColumnTemplate")
+
+    def set_data(self, pColumns, pRows):
+        """Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets. (rfDataGridSetData)"""
+        ui = self.ui
+        lib = ui.lib
+        pColumns_ = (RfGridColumn * len(pColumns))(*pColumns)
+        columnCount_n = len(pColumns)
+        pRows_ = (RfRow * len(pRows))(*pRows)
+        rowCount_n = len(pRows)
+        return _ok(lib, ui.handle, lib.rfDataGridSetData(ui.handle, self.handle, pColumns_, columnCount_n, pRows_, rowCount_n), "rfDataGridSetData")
+
+    def set_cell(self, row, column, pValue):
+        """Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit. (rfDataGridSetCell)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDataGridSetCell(ui.handle, self.handle, row, column, ctypes.byref(to_value(pValue))), "rfDataGridSetCell")
+
+    def get_cell(self, row, column):
+        """Read a cell. String data is valid until the next rfDataGridGetCell. (rfDataGridGetCell)"""
+        ui = self.ui
+        lib = ui.lib
+        pValue = RfValue()
+        _ok(lib, ui.handle, lib.rfDataGridGetCell(ui.handle, self.handle, row, column, ctypes.byref(pValue)), "rfDataGridGetCell")
+        return pValue
+
+    def get_data_row(self, row):
+        """The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows). (rfDataGridGetDataRow)"""
+        ui = self.ui
+        lib = ui.lib
+        pDataRow = ctypes.c_uint32()
+        _ok(lib, ui.handle, lib.rfDataGridGetDataRow(ui.handle, self.handle, row, ctypes.byref(pDataRow)), "rfDataGridGetDataRow")
+        return pDataRow.value
+
+    def next_event(self):
+        """Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle). (rfDataGridNextEvent)"""
+        ui = self.ui
+        lib = ui.lib
+        pEvent = RfGridEvent()
+        if _ok(lib, ui.handle, lib.rfDataGridNextEvent(ui.handle, self.handle, ctypes.byref(pEvent)), "rfDataGridNextEvent") == RF_EMPTY:
+            return None
+        return pEvent
+
+    def get_selection(self):
+        """The active cell and the selected blocks (the current one last). Two-call idiom for the blocks: pass NULL to get the count, then an array. (rfDataGridGetSelection)"""
+        ui = self.ui
+        lib = ui.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfDataGridGetSelection(ui.handle, self.handle, None, None, ctypes.byref(pCount), None), "rfDataGridGetSelection")
+        pRanges = (RfGridRange * pCount.value)()
+        _ok(lib, ui.handle, lib.rfDataGridGetSelection(ui.handle, self.handle, None, None, ctypes.byref(pCount), pRanges), "rfDataGridGetSelection")
+        return [x for x in pRanges[:pCount.value]]
+
+    def paste(self, text):
+        """Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE. (rfDataGridPaste)"""
+        ui = self.ui
+        lib = ui.lib
+        text_ = utf8(text)
+        return _ok(lib, ui.handle, lib.rfDataGridPaste(ui.handle, self.handle, text_[0], text_[1]), "rfDataGridPaste")
+
+class NodeDock:
+    """The panels of a dock node. (`node.dock`)"""
+    __slots__ = ("ui", "handle")
+
+    def __init__(self, node):
+        self.ui, self.handle = node.ui, node.handle
+
+    def attach(self):
+        """Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets. (rfDockAttach)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDockAttach(ui.handle, self.handle), "rfDockAttach")
+
+    def save_layout(self):
+        """The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout. (rfDockSaveLayout)"""
+        ui = self.ui
+        lib = ui.lib
+        pText = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfDockSaveLayout(ui.handle, self.handle, ctypes.byref(pText), ctypes.byref(pLength)), "rfDockSaveLayout")
+        return ctypes.string_at(pText, pLength.value).decode("utf-8") if pText else ""
+
+    def restore_layout(self, text):
+        """Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why). (rfDockRestoreLayout)"""
+        ui = self.ui
+        lib = ui.lib
+        text_ = utf8(text)
+        return _ok(lib, ui.handle, lib.rfDockRestoreLayout(ui.handle, self.handle, text_[0], text_[1]), "rfDockRestoreLayout")
+
+    def move_panel(self, area, zone):
+        """Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel). (rfDockMovePanel)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDockMovePanel(ui.handle, self.handle, handle_of(area), zone), "rfDockMovePanel")
+
+    def remove_panel(self):
+        """Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels. (rfDockRemovePanel)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDockRemovePanel(ui.handle, self.handle), "rfDockRemovePanel")
+
+    def activate_panel(self):
+        """Bring a panel's tab to the front. (rfDockActivatePanel)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDockActivatePanel(ui.handle, self.handle), "rfDockActivatePanel")
+
+    def toggle_maximize(self):
+        """Let the area of a node fill the whole dock, or give it back its place. (rfDockToggleMaximize)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDockToggleMaximize(ui.handle, self.handle), "rfDockToggleMaximize")
+
+class NodeCodeEditor:
+    """The text, language and language server of a code-editor node. (`node.codeEditor`)"""
+    __slots__ = ("ui", "handle")
+
+    def __init__(self, node):
+        self.ui, self.handle = node.ui, node.handle
+
+    def set_text(self, text):
+        """Give a code editor a new text (undo, folds and diagnostics start over). (rfCodeEditorSetText)"""
+        ui = self.ui
+        lib = ui.lib
+        text_ = utf8(text)
+        return _ok(lib, ui.handle, lib.rfCodeEditorSetText(ui.handle, self.handle, text_[0], text_[1]), "rfCodeEditorSetText")
+
+    def get_text(self):
+        """The whole text of a code editor. Valid until the next call of this function or a dump call. (rfCodeEditorGetText)"""
+        ui = self.ui
+        lib = ui.lib
+        pText = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfCodeEditorGetText(ui.handle, self.handle, ctypes.byref(pText), ctypes.byref(pLength)), "rfCodeEditorGetText")
+        return ctypes.string_at(pText, pLength.value).decode("utf-8") if pText else ""
+
+    def set_language(self, language):
+        """Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text. (rfCodeEditorSetLanguage)"""
+        ui = self.ui
+        lib = ui.lib
+        language_ = utf8(language)
+        return _ok(lib, ui.handle, lib.rfCodeEditorSetLanguage(ui.handle, self.handle, language_[0], language_[1]), "rfCodeEditorSetLanguage")
+
+    def set_diagnostics(self, pDiagnostics):
+        """Set the diagnostics of a code editor (they replace the ones before). (rfCodeEditorSetDiagnostics)"""
+        ui = self.ui
+        lib = ui.lib
+        pDiagnostics_ = (RfCodeDiagnostic * len(pDiagnostics))(*pDiagnostics)
+        diagnosticCount_n = len(pDiagnostics)
+        return _ok(lib, ui.handle, lib.rfCodeEditorSetDiagnostics(ui.handle, self.handle, pDiagnostics_, diagnosticCount_n), "rfCodeEditorSetDiagnostics")
+
+    def set_markers(self, pMarkers):
+        """Set the gutter markers of a code editor (they replace the ones before). (rfCodeEditorSetMarkers)"""
+        ui = self.ui
+        lib = ui.lib
+        pMarkers_ = (RfCodeMarker * len(pMarkers))(*pMarkers)
+        markerCount_n = len(pMarkers)
+        return _ok(lib, ui.handle, lib.rfCodeEditorSetMarkers(ui.handle, self.handle, pMarkers_, markerCount_n), "rfCodeEditorSetMarkers")
+
+    def set_fold_ranges(self, pRanges):
+        """Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation). (rfCodeEditorSetFoldRanges)"""
+        ui = self.ui
+        lib = ui.lib
+        pRanges_ = (RfCodeFoldRange * len(pRanges))(*pRanges)
+        rangeCount_n = len(pRanges)
+        return _ok(lib, ui.handle, lib.rfCodeEditorSetFoldRanges(ui.handle, self.handle, pRanges_, rangeCount_n), "rfCodeEditorSetFoldRanges")
+
+    def fold(self, line, fold):
+        """Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed. (rfCodeEditorFold)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfCodeEditorFold(ui.handle, self.handle, line, fold), "rfCodeEditorFold")
+
+    def paste(self, text):
+        """Paste text at every caret (one line per caret when the counts match). (rfCodeEditorPaste)"""
+        ui = self.ui
+        lib = ui.lib
+        text_ = utf8(text)
+        return _ok(lib, ui.handle, lib.rfCodeEditorPaste(ui.handle, self.handle, text_[0], text_[1]), "rfCodeEditorPaste")
+
+    def apply_edits(self, pEdits):
+        """Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step. (rfCodeEditorApplyEdits)"""
+        ui = self.ui
+        lib = ui.lib
+        pEdits_ = (RfCodeTextEdit * len(pEdits))(*pEdits)
+        editCount_n = len(pEdits)
+        return _ok(lib, ui.handle, lib.rfCodeEditorApplyEdits(ui.handle, self.handle, pEdits_, editCount_n), "rfCodeEditorApplyEdits")
+
+    def next_event(self):
+        """Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives. (rfCodeEditorNextEvent)"""
+        ui = self.ui
+        lib = ui.lib
+        pEvent = RfCodeEvent()
+        if _ok(lib, ui.handle, lib.rfCodeEditorNextEvent(ui.handle, self.handle, ctypes.byref(pEvent)), "rfCodeEditorNextEvent") == RF_EMPTY:
+            return None
+        return pEvent
+
+    def start_language_server(self, path):
+        """Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found). (rfCodeEditorStartLanguageServer)"""
+        ui = self.ui
+        lib = ui.lib
+        path_ = utf8(path)
+        return _ok(lib, ui.handle, lib.rfCodeEditorStartLanguageServer(ui.handle, self.handle, path_[0], path_[1]), "rfCodeEditorStartLanguageServer")
+
+    def stop_language_server(self):
+        """The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it. (rfCodeEditorStopLanguageServer)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfCodeEditorStopLanguageServer(ui.handle, self.handle), "rfCodeEditorStopLanguageServer")
+
+    def get_language_server_status(self):
+        """The state of the language server of a code editor in a few words, for a status bar ('clangd: indexing 40%'); empty when none. Valid until the next call of this function. (rfCodeEditorGetLanguageServerStatus)"""
+        ui = self.ui
+        lib = ui.lib
+        pText = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfCodeEditorGetLanguageServerStatus(ui.handle, self.handle, ctypes.byref(pText), ctypes.byref(pLength)), "rfCodeEditorGetLanguageServerStatus")
+        return ctypes.string_at(pText, pLength.value).decode("utf-8") if pText else ""
+
+    def attach_script(self, pInfo):
+        """Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code. (rfCodeEditorAttachScript)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfCodeEditorAttachScript(ui.handle, self.handle, ctypes.byref(pInfo)), "rfCodeEditorAttachScript")
+
+class NodePropertyGrid:
+    """The values of a property-grid node. (`node.propertyGrid`)"""
+    __slots__ = ("ui", "handle")
+
+    def __init__(self, node):
+        self.ui, self.handle = node.ui, node.handle
+
+    def set_values(self, field, pValues):
+        """Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES. (rfPropertyGridSetValues)"""
+        ui = self.ui
+        lib = ui.lib
+        field_ = utf8(field)
+        pValues_ = (RfValue * len(pValues))(*pValues)
+        valueCount_n = len(pValues)
+        return _ok(lib, ui.handle, lib.rfPropertyGridSetValues(ui.handle, self.handle, field_[0], field_[1], pValues_, valueCount_n), "rfPropertyGridSetValues")
+
+    def next_event(self):
+        """Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste'). (rfPropertyGridNextEvent)"""
+        ui = self.ui
+        lib = ui.lib
+        pEvent = RfPropertyEvent()
+        if _ok(lib, ui.handle, lib.rfPropertyGridNextEvent(ui.handle, self.handle, ctypes.byref(pEvent)), "rfPropertyGridNextEvent") == RF_EMPTY:
+            return None
+        return pEvent
+
+    def paste(self, field, text):
+        """Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field. (rfPropertyGridPaste)"""
+        ui = self.ui
+        lib = ui.lib
+        field_ = utf8(field)
+        text_ = utf8(text)
+        return _ok(lib, ui.handle, lib.rfPropertyGridPaste(ui.handle, self.handle, field_[0], field_[1], text_[0], text_[1]), "rfPropertyGridPaste")
+
+class NodeNodeGraph:
+    """The view of a node-graph node. (`node.nodeGraph`)"""
+    __slots__ = ("ui", "handle")
+
+    def __init__(self, node):
+        self.ui, self.handle = node.ui, node.handle
+
+    def set_view(self, pInfo):
+        """Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust. (rfNodeGraphSetView)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfNodeGraphSetView(ui.handle, self.handle, ctypes.byref(pInfo)), "rfNodeGraphSetView")
+
+    def get_view(self):
+        """The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph. (rfNodeGraphGetView)"""
+        ui = self.ui
+        lib = ui.lib
+        pView = RfNodeGraphView()
+        _ok(lib, ui.handle, lib.rfNodeGraphGetView(ui.handle, self.handle, ctypes.byref(pView)), "rfNodeGraphGetView")
+        return pView
+
+class NodeControls:
+    """Context menus, toasts and drawers. (`node.controls`)"""
+    __slots__ = ("ui", "handle")
+
+    def __init__(self, node):
+        self.ui, self.handle = node.ui, node.handle
+
+    def open_context_menu(self, x, y):
+        """Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual. (rfOpenContextMenu)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfOpenContextMenu(ui.handle, self.handle, x, y), "rfOpenContextMenu")
+
+    def dismiss_toast(self):
+        """Close a toast now. (rfDismissToast)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfDismissToast(ui.handle, self.handle), "rfDismissToast")
+
+    def set_drawer_open(self, open):
+        """Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer. (rfSetDrawerOpen)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetDrawerOpen(ui.handle, self.handle, open), "rfSetDrawerOpen")
+
+class Context:
+    """The document (like `document`): build and find nodes, run frames, input and actions, timers. `Context` in the bindings; the other context groups are its parts. Free it with close() or a `with` block."""
+
+    def __init__(self, lib, worker_threads=0, load_default_fonts=True):
+        info = RfContextCreateInfo(apiVersion=RF_HEADER_VERSION, workerThreads=worker_threads, loadDefaultFonts=1 if load_default_fonts else 0)
+        handle = RfContext()
+        _ok(lib, None, lib.rfCreateContext(ctypes.byref(info), ctypes.byref(handle)), "rfCreateContext")
+        self.lib, self.handle = lib, handle
+        self.data = UiData(self)
+        self.undo = UiUndo(self)
+        self.styles = UiStyles(self)
+        self.assets = UiAssets(self)
+        self.targets = UiTargets(self)
+        self.locale = UiLocale(self)
+        self.editing = UiEditing(self)
+        self.motion = UiMotion(self)
+        self.observers = UiObservers(self)
+        self.router = UiRouter(self)
+        self.net = UiNet(self)
+        self.storage = UiStorage(self)
+        self.documents = UiDocuments(self)
+        self.engine = UiEngine(self)
+        self.tools = UiTools(self)
+
+    def close(self):
+        """Destroy the context (rfDestroyContext)."""
+        if self.handle:
+            self.lib.rfDestroyContext(self.handle)
+            self.handle = RfContext()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def node(self, handle):
+        """The Node of a handle (from an action or a C call)."""
+        return Node(self, handle)
+
+    def atom(self, name):
+        """Intern a name (atoms identify types and properties)."""
+        return atom(self.lib, self.handle, name)
+
+    def begin_transaction(self):
+        """Group this thread's following changes; they apply together at rfCommitTransaction. (rfBeginTransaction)"""
+        ui = self
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfBeginTransaction(ui.handle), "rfBeginTransaction")
+
+    def commit_transaction(self):
+        """Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction. (rfCommitTransaction)"""
+        ui = self
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfCommitTransaction(ui.handle), "rfCommitTransaction")
+
+    def create_node(self, pCreateInfo):
+        """Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame. (rfCreateNode)"""
+        ui = self
+        lib = ui.lib
+        pNode = RfNode()
+        _ok(lib, ui.handle, lib.rfCreateNode(ui.handle, ctypes.byref(pCreateInfo), ctypes.byref(pNode)), "rfCreateNode")
+        return Node(ui, pNode.value)
+
+    def set_root(self, node):
+        """The node laid out and rendered as the window content. (rfSetRoot)"""
+        ui = self
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetRoot(ui.handle, handle_of(node)), "rfSetRoot")
+
+    def update(self, width, height):
+        """Frame boundary: apply queued changes, resolve styles, lay out for a viewport. (rfUpdate)"""
+        ui = self
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfUpdate(ui.handle, width, height), "rfUpdate")
+
+    def get_last_error(self):
+        """The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread. (rfGetLastError)"""
+        ui = self
+        lib = ui.lib
+        pMessage = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfGetLastError(ui.handle, ctypes.byref(pMessage), ctypes.byref(pLength)), "rfGetLastError")
+        return ctypes.string_at(pMessage, pLength.value).decode("utf-8") if pMessage else ""
+
+    def load_markup(self, source):
+        """Build markup into a new detached node tree. Its <style> blocks become a stylesheet. (rfLoadMarkup)"""
+        ui = self
+        lib = ui.lib
+        source_ = utf8(source)
+        pRoot = RfNode()
+        _ok(lib, ui.handle, lib.rfLoadMarkup(ui.handle, source_[0], source_[1], ctypes.byref(pRoot)), "rfLoadMarkup")
+        return Node(ui, pRoot.value)
+
+    def load_markup_file(self, path):
+        """Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing. (rfLoadMarkupFile)"""
+        ui = self
+        lib = ui.lib
+        path_ = utf8(path)
+        pRoot = RfNode()
+        _ok(lib, ui.handle, lib.rfLoadMarkupFile(ui.handle, path_[0], path_[1], ctypes.byref(pRoot)), "rfLoadMarkupFile")
+        return Node(ui, pRoot.value)
+
+    def input(self, pEvent):
+        """Feed an input event. Actions it triggers are read with rfNextAction. (rfInput)"""
+        ui = self
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfInput(ui.handle, ctypes.byref(pEvent)), "rfInput")
+
+    def accept_drop(self):
+        """After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. (rfAcceptDrop)"""
+        ui = self
+        lib = ui.lib
+        pMime = ctypes.POINTER(ctypes.c_char)()
+        pMimeLength = ctypes.c_size_t()
+        if _ok(lib, ui.handle, lib.rfAcceptDrop(ui.handle, ctypes.byref(pMime), ctypes.byref(pMimeLength)), "rfAcceptDrop") == RF_EMPTY:
+            return None
+        return ctypes.string_at(pMime, pMimeLength.value).decode("utf-8") if pMime else ""
+
+    def get_ime_area(self):
+        """The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none. (rfGetImeArea)"""
+        ui = self
+        lib = ui.lib
+        pRect = RfRect()
+        if _ok(lib, ui.handle, lib.rfGetImeArea(ui.handle, ctypes.byref(pRect)), "rfGetImeArea") == RF_EMPTY:
+            return None
+        return pRect
+
+    def set_clipboard_keys(self, enabled):
+        """On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText. (rfSetClipboardKeys)"""
+        ui = self
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetClipboardKeys(ui.handle, enabled), "rfSetClipboardKeys")
+
+    def next_action(self):
+        """Take the next queued action, or RF_EMPTY. (rfNextAction)"""
+        ui = self
+        lib = ui.lib
+        pAction = RfAction()
+        if _ok(lib, ui.handle, lib.rfNextAction(ui.handle, ctypes.byref(pAction)), "rfNextAction") == RF_EMPTY:
+            return None
+        return pAction
+
+    def render_to_image(self, pInfo):
+        """Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why. (rfRenderToImage)"""
+        ui = self
+        lib = ui.lib
+        ppData = ctypes.POINTER(ctypes.c_uint8)()
+        pSize = ctypes.c_size_t()
+        _ok(lib, ui.handle, lib.rfRenderToImage(ui.handle, ctypes.byref(pInfo), ctypes.byref(ppData), ctypes.byref(pSize)), "rfRenderToImage")
+        return ctypes.string_at(ppData, pSize.value) if ppData else b""
+
+    def get_root(self):
+        """The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none. (rfGetRoot)"""
+        ui = self
+        lib = ui.lib
+        pNode = RfNode()
+        if _ok(lib, ui.handle, lib.rfGetRoot(ui.handle, ctypes.byref(pNode)), "rfGetRoot") == RF_EMPTY:
+            return None
+        return Node(ui, pNode.value)
+
+    def get_node_by_id(self, id_):
+        """The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none. (rfGetNodeById)"""
+        ui = self
+        lib = ui.lib
+        id__ = utf8(id_)
+        pNode = RfNode()
+        if _ok(lib, ui.handle, lib.rfGetNodeById(ui.handle, id__[0], id__[1], ctypes.byref(pNode)), "rfGetNodeById") == RF_EMPTY:
+            return None
+        return Node(ui, pNode.value)
+
+    def hit_test(self, x, y):
+        """The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing. (rfHitTest)"""
+        ui = self
+        lib = ui.lib
+        pNode = RfNode()
+        if _ok(lib, ui.handle, lib.rfHitTest(ui.handle, x, y, ctypes.byref(pNode)), "rfHitTest") == RF_EMPTY:
+            return None
+        return Node(ui, pNode.value)
+
+    def enable_widgets(self):
+        """Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin. (rfEnableWidgets)"""
+        ui = self
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfEnableWidgets(ui.handle), "rfEnableWidgets")
+
+    def show_toast(self, text, kind, timeoutMs, actionLabel, actionName):
+        """Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName. (rfShowToast)"""
+        ui = self
+        lib = ui.lib
+        text_ = utf8(text)
+        actionLabel_ = utf8(actionLabel)
+        actionName_ = utf8(actionName)
+        return _ok(lib, ui.handle, lib.rfShowToast(ui.handle, text_[0], text_[1], kind, timeoutMs, actionLabel_[0], actionLabel_[1], actionName_[0], actionName_[1], None), "rfShowToast")
+
+    def set_timer(self, name, intervalMs, repeat):
+        """Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. (rfSetTimer)"""
+        ui = self
+        lib = ui.lib
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfSetTimer(ui.handle, name_[0], name_[1], intervalMs, repeat), "rfSetTimer")
+
+    def cancel_timer(self, name):
+        """Stop the timer with this name. RF_EMPTY when there is none. (rfCancelTimer)"""
+        ui = self
+        lib = ui.lib
+        name_ = utf8(name)
+        return _ok(lib, ui.handle, lib.rfCancelTimer(ui.handle, name_[0], name_[1]), "rfCancelTimer")
+
+    def query_selector(self, selectors):
+        """The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector. (rfQuerySelector)"""
+        ui = self
+        lib = ui.lib
+        selectors_ = utf8(selectors)
+        pNode = RfNode()
+        if _ok(lib, ui.handle, lib.rfQuerySelector(ui.handle, 0, selectors_[0], selectors_[1], ctypes.byref(pNode)), "rfQuerySelector") == RF_EMPTY:
+            return None
+        return Node(ui, pNode.value)
+
+    def query_selector_all(self, selectors):
+        """All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once. (rfQuerySelectorAll)"""
+        ui = self
+        lib = ui.lib
+        selectors_ = utf8(selectors)
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, ui.handle, lib.rfQuerySelectorAll(ui.handle, 0, selectors_[0], selectors_[1], ctypes.byref(pCount), None), "rfQuerySelectorAll")
+        pNodes = (RfNode * pCount.value)()
+        _ok(lib, ui.handle, lib.rfQuerySelectorAll(ui.handle, 0, selectors_[0], selectors_[1], ctypes.byref(pCount), pNodes), "rfQuerySelectorAll")
+        return [Node(ui, x) for x in pNodes[:pCount.value]]
+
+class App:
+    """The running app: the run loop, windows, file dialogs, URLs. Free it with close() or a `with` block (rfDestroyApp)."""
+
+    def __init__(self, lib, handle):
+        self.lib, self.handle = lib, handle
+
+    def close(self):
+        if self.handle:
+            self.lib.rfDestroyApp(self.handle)
+            self.handle = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    @staticmethod
+    def create(lib, pCreateInfo):
+        """Connect to the window system. The calling thread becomes the app's owner; on macOS it must be the main thread (else RF_ERROR_WRONG_THREAD). RF_ERROR_IO when there is no window system (rfGetLastError says why). One app per process. (rfCreateApp)"""
+        pApp = RfApp()
+        _ok(lib, None, lib.rfCreateApp(ctypes.byref(pCreateInfo), ctypes.byref(pApp)), "rfCreateApp")
+        return App(lib, pApp)
+
+    def create_window(self, pCreateInfo):
+        """Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing. (rfCreateWindow)"""
+        pass
+        lib = self.lib
+        pWindow = RfWindow()
+        _ok(lib, None, lib.rfCreateWindow(self.handle, ctypes.byref(pCreateInfo), ctypes.byref(pWindow)), "rfCreateWindow")
+        return Window(lib, pWindow)
+
+    def set_prevent_quit(self, prevent):
+        """The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user. (rfSetPreventQuit)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSetPreventQuit(self.handle, prevent), "rfSetPreventQuit")
+
+    def open_saved_state(self, pInfo):
+        """Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state. (rfOpenSavedState)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfOpenSavedState(self.handle, ctypes.byref(pInfo)), "rfOpenSavedState")
+
+    def get_saved_value(self, key):
+        """A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'. (rfGetSavedValue)"""
+        pass
+        lib = self.lib
+        key_ = utf8(key)
+        pValue = ctypes.POINTER(ctypes.c_char)()
+        pLength = ctypes.c_size_t()
+        if _ok(lib, None, lib.rfGetSavedValue(self.handle, key_[0], key_[1], ctypes.byref(pValue), ctypes.byref(pLength)), "rfGetSavedValue") == RF_EMPTY:
+            return None
+        return ctypes.string_at(pValue, pLength.value).decode("utf-8") if pValue else ""
+
+    def set_saved_value(self, key, value):
+        """Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open. (rfSetSavedValue)"""
+        pass
+        lib = self.lib
+        key_ = utf8(key)
+        value_ = utf8(value)
+        return _ok(lib, None, lib.rfSetSavedValue(self.handle, key_[0], key_[1], value_[0], value_[1]), "rfSetSavedValue")
+
+    def save_state(self):
+        """Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why). (rfSaveState)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSaveState(self.handle), "rfSaveState")
+
+    def show_file_dialog(self, pInfo):
+        """Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id. (rfShowFileDialog)"""
+        pass
+        lib = self.lib
+        pRequest = ctypes.c_uint64()
+        _ok(lib, None, lib.rfShowFileDialog(self.handle, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfShowFileDialog")
+        return pRequest.value
+
+    def open_url(self, url):
+        """Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED. (rfOpenUrl)"""
+        pass
+        lib = self.lib
+        url_ = utf8(url)
+        pRequest = ctypes.c_uint64()
+        _ok(lib, None, lib.rfOpenUrl(self.handle, url_[0], url_[1], ctypes.byref(pRequest)), "rfOpenUrl")
+        return pRequest.value
+
+    def next_event(self):
+        """Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. (rfNextAppEvent)"""
+        pass
+        lib = self.lib
+        pEvent = RfAppEvent()
+        if _ok(lib, None, lib.rfNextAppEvent(self.handle, ctypes.byref(pEvent)), "rfNextAppEvent") == RF_EMPTY:
+            return None
+        return pEvent
+
+    def poll_events(self, timeoutNs):
+        """For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed). (rfPollEvents)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfPollEvents(self.handle, timeoutNs), "rfPollEvents")
+
+    def wake(self):
+        """Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer). (rfWakeApp)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfWakeApp(self.handle), "rfWakeApp")
+
+    def quit(self):
+        """End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread. (rfQuit)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfQuit(self.handle), "rfQuit")
+
+class Window:
+    """A native window: size, place, title, fullscreen, the clipboard. Free it with close() or a `with` block (rfDestroyWindow)."""
+
+    def __init__(self, lib, handle):
+        self.lib, self.handle = lib, handle
+
+    def close(self):
+        if self.handle:
+            self.lib.rfDestroyWindow(self.handle)
+            self.handle = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def get_state(self):
+        """Size, scale, place, visibility, focus and fullscreen of a window. (rfGetWindowState)"""
+        pass
+        lib = self.lib
+        pState = RfWindowState()
+        _ok(lib, None, lib.rfGetWindowState(self.handle, ctypes.byref(pState)), "rfGetWindowState")
+        return pState
+
+    def set_title(self, title):
+        """ (rfSetWindowTitle)"""
+        pass
+        lib = self.lib
+        title_ = utf8(title)
+        return _ok(lib, None, lib.rfSetWindowTitle(self.handle, title_[0], title_[1]), "rfSetWindowTitle")
+
+    def set_size(self, width, height):
+        """Ask for a new logical size. RF_APP_EVENT_RESIZED comes when the window system agrees (a tiling window manager may not). (rfSetWindowSize)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSetWindowSize(self.handle, width, height), "rfSetWindowSize")
+
+    def set_min_size(self, width, height):
+        """The smallest logical size the user can make the window; 0 x 0: no limit. (rfSetWindowMinSize)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSetWindowMinSize(self.handle, width, height), "rfSetWindowMinSize")
+
+    def set_position(self, x, y):
+        """Move the window, in the units RfWindowState gives (X11 and Windows: device pixels from the top left of the screen; macOS: points from the bottom left). Wayland does not let apps place windows: there it does nothing. (rfSetWindowPosition)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSetWindowPosition(self.handle, x, y), "rfSetWindowPosition")
+
+    def set_visible(self, visible):
+        """Show or hide a window. Wayland cannot hide a window: there it is minimized. (rfSetWindowVisible)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSetWindowVisible(self.handle, visible), "rfSetWindowVisible")
+
+    def focus(self):
+        """Bring the window to the front and give it the keyboard. The system may refuse (Wayland always does); RF_APP_EVENT_FOCUS_CHANGED says when it happened. (rfFocusWindow)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfFocusWindow(self.handle), "rfFocusWindow")
+
+    def set_fullscreen(self, fullscreen):
+        """Fill the screen, or go back. RF_APP_EVENT_RESIZED follows. (rfSetWindowFullscreen)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSetWindowFullscreen(self.handle, fullscreen), "rfSetWindowFullscreen")
+
+    def set_maximized(self, maximized):
+        """Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it. (rfSetWindowMaximized)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSetWindowMaximized(self.handle, maximized), "rfSetWindowMaximized")
+
+    def set_material(self, material):
+        """Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes. (rfSetWindowMaterial)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfSetWindowMaterial(self.handle, material), "rfSetWindowMaterial")
+
+    def set_clipboard_text(self, text):
+        """Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys). (rfSetClipboardText)"""
+        pass
+        lib = self.lib
+        text_ = utf8(text)
+        return _ok(lib, None, lib.rfSetClipboardText(self.handle, text_[0], text_[1]), "rfSetClipboardText")
+
+    def request_clipboard_text(self):
+        """Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it). (rfRequestClipboardText)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfRequestClipboardText(self.handle), "rfRequestClipboardText")
+
+    def render(self):
+        """Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing). (rfRenderWindow)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfRenderWindow(self.handle), "rfRenderWindow")
+
+class Store:
+    """A store of collections, saved to a file. Free it with close() or a `with` block (rfDestroyStore)."""
+
+    def __init__(self, lib, handle):
+        self.lib, self.handle = lib, handle
+
+    def close(self):
+        if self.handle:
+            self.lib.rfDestroyStore(self.handle)
+            self.handle = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    @staticmethod
+    def create(lib, pInfo):
+        """Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. (rfCreateStore)"""
+        pStore = RfStore()
+        _ok(lib, None, lib.rfCreateStore(ctypes.byref(pInfo), ctypes.byref(pStore)), "rfCreateStore")
+        return Store(lib, pStore)
+
+    def define_collection(self, pInfo):
+        """Add a collection. RF_ERROR_INVALID_ARGUMENT for a name defined already or an index of a field that does not exist. (rfDefineStoreCollection)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfDefineStoreCollection(self.handle, ctypes.byref(pInfo)), "rfDefineStoreCollection")
+
+    def write(self, pInfo):
+        """Commit a transaction. On the owner thread it is applied now (RF_ERROR_INVALID_ARGUMENT, and nothing of it is applied, when a write fails: a unique index, a value that does not fit, a patch of a missing record; rfGetLastError says why). From another thread it is queued and applied at the next rfApplyStore (RF_QUEUED). (rfWriteStore)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfWriteStore(self.handle, ctypes.byref(pInfo)), "rfWriteStore")
+
+    def apply(self):
+        """Apply the transactions other threads queued, in order. Call it once per frame, before rfUpdate (whose views then follow the queries). The first call after the collections are defined also reads the saved records. (rfApplyStore)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfApplyStore(self.handle, None), "rfApplyStore")
+
+    def flush(self):
+        """Wait until every committed change is on disk (fsync). Saving runs on its own thread; this is the only call that waits for it. (rfFlushStore)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfFlushStore(self.handle), "rfFlushStore")
+
+    def create_query(self, pInfo):
+        """Make a live query. Its rows follow every write; a write costs what it changed, not a new query. RF_ERROR_INVALID_ARGUMENT for an unknown collection or field. (rfCreateStoreQuery)"""
+        pass
+        lib = self.lib
+        pQuery = RfStoreQuery()
+        _ok(lib, None, lib.rfCreateStoreQuery(self.handle, ctypes.byref(pInfo), ctypes.byref(pQuery)), "rfCreateStoreQuery")
+        return StoreQuery(lib, pQuery)
+
+class StoreQuery:
+    """A live query of a store. Free it with close() or a `with` block (rfDestroyStoreQuery)."""
+
+    def __init__(self, lib, handle):
+        self.lib, self.handle = lib, handle
+
+    def close(self):
+        if self.handle:
+            self.lib.rfDestroyStoreQuery(self.handle)
+            self.handle = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def get_state(self):
+        """The number of rows of a live query and how many changes wait. (rfGetStoreQueryState)"""
+        pass
+        lib = self.lib
+        pState = RfStoreQueryState()
+        _ok(lib, None, lib.rfGetStoreQueryState(self.handle, ctypes.byref(pState)), "rfGetStoreQueryState")
+        return pState
+
+    def get_value(self, row, field):
+        """A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field. (rfGetStoreValue)"""
+        pass
+        lib = self.lib
+        field_ = utf8(field)
+        pValue = RfValue()
+        _ok(lib, None, lib.rfGetStoreValue(self.handle, row, field_[0], field_[1], ctypes.byref(pValue)), "rfGetStoreValue")
+        return pValue
+
+    def enumerate_changes(self):
+        """Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait). (rfEnumerateStoreChanges)"""
+        pass
+        lib = self.lib
+        pCount = ctypes.c_uint32(0)
+        _ok(lib, None, lib.rfEnumerateStoreChanges(self.handle, ctypes.byref(pCount), None), "rfEnumerateStoreChanges")
+        pChanges = (RfStoreChange * pCount.value)()
+        _ok(lib, None, lib.rfEnumerateStoreChanges(self.handle, ctypes.byref(pCount), pChanges), "rfEnumerateStoreChanges")
+        return [x for x in pChanges[:pCount.value]]
+

@@ -5,6 +5,10 @@
 use crate::spec;
 
 const SPEC: &str = r#"api t 0.1.0
+group ui handle=RfContext "The context."
+group ui.owners words=Owner "Owners."
+group node handle=RfNode words=Node "A node."
+group pen handle=RfPen words=Pen "A pen."
 typedef RfBool32 uint32_t ""
 handle RfContext dispatchable own=caller destroy=rfDestroyContext "A context."
 handle RfNode u64 own=weak "A node."
@@ -43,68 +47,68 @@ callback RfTickFn -> void thread=owner reenter=all "Tick."
   in void* userData ""
   in uint32_t count ""
 end
-fn rfCreateContext -> RfResult thread=free ""
+fn rfCreateContext -> RfResult thread=free group=ui ""
   out RfContext* pContext destroy=rfDestroyContext ""
 end
-fn rfDestroyContext -> void thread=owner ""
+fn rfDestroyContext -> void thread=owner group=ui ""
   in RfContext context ""
 end
-fn rfGetLastError -> RfResult thread=free ""
+fn rfGetLastError -> RfResult thread=free group=ui ""
   in RfContext context ""
   out const char** pMessage len=pLength life=next ""
   out size_t* pLength ""
 end
-fn rfNextAction -> RfResult thread=owner empty "The next action, or RF_EMPTY."
+fn rfNextAction -> RfResult thread=owner empty group=ui "The next action, or RF_EMPTY."
   in RfContext context ""
   out RfAction* pAction life=next ""
 end
-fn rfGetRoot -> RfResult thread=owner empty "The root, or RF_EMPTY."
+fn rfGetRoot -> RfResult thread=owner empty group=ui "The root, or RF_EMPTY."
   in RfContext context ""
   out RfNode* pNode nullable ""
 end
-fn rfGetName -> RfResult thread=owner "A name."
+fn rfGetName -> RfResult thread=owner group=node as=name "A name."
   in RfContext context ""
   in RfNode node ""
   out const char** pName len=pLength life=change ""
   out size_t* pLength ""
 end
-fn rfGetChildren -> RfResult thread=owner ""
+fn rfGetChildren -> RfResult thread=owner group=node as=children ""
   in RfContext context ""
   in RfNode node ""
   inout uint32_t* pCount ""
   out RfNode* pChildren len=pCount optional ""
 end
-fn rfSetInfo -> RfResult thread=owner ""
+fn rfSetInfo -> RfResult thread=owner group=ui ""
   in RfContext context ""
   in const RfInfo* pInfo ""
 end
-fn rfCreateOwner -> RfResult thread=owner ""
+fn rfCreateOwner -> RfResult thread=owner group=ui.owners ""
   in RfContext context ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
   out RfOwner* pOwner destroy=rfDestroyOwner ""
 end
-fn rfDestroyOwner -> RfResult thread=owner ""
+fn rfDestroyOwner -> RfResult thread=owner group=ui.owners ""
   in RfContext context ""
   in RfOwner owner ""
 end
-fn rfSetTimer -> RfResult thread=owner async=action done=RF_ACTION_TIMER key=name:name "Start a timer."
+fn rfSetTimer -> RfResult thread=owner async=action done=RF_ACTION_TIMER key=name:name group=ui "Start a timer."
   in RfContext context ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
   in uint32_t intervalMs ""
 end
-fn rfOnTick -> RfResult thread=owner ""
+fn rfOnTick -> RfResult thread=owner group=ui ""
   in RfContext context ""
   in RfTickFn callback optional ""
   in void* userData optional ""
 end
-fn rfSetWake -> RfResult thread=owner ""
+fn rfSetWake -> RfResult thread=owner group=ui ""
   in RfContext context ""
   in RfWakeFn callback optional ""
   in void* userData optional ""
 end
-fn rfPenLine -> RfResult thread=owner ""
+fn rfPenLine -> RfResult thread=owner group=pen ""
   in RfPen pen ""
   in float x ""
 end
@@ -156,12 +160,16 @@ fn cpp_frees_owned_results_and_has_optional_and_futures() {
     has(&h, &[
         "class Owner {",
         "    ~Owner() { if (h_) rfDestroyOwner(parent_, h_); }",
-        "    Owner createOwner(std::string_view name) { RfOwner pOwner{}; check(ctx_, rfCreateOwner(ctx_, name.data(), name.size(), &pOwner), \"rfCreateOwner\"); return Owner(ctx_, pOwner); }",
+        "    Owner create(std::string_view name) const { RfOwner pOwner{}; check(ctx_, rfCreateOwner(ctx_, name.data(), name.size(), &pOwner), \"rfCreateOwner\"); return Owner(ctx_, pOwner); }",
         "    std::optional<RfAction> nextAction() { RfAction pAction{}; pAction.sType = RF_STRUCTURE_TYPE_ACTION; if (check(ctx_, rfNextAction(ctx_, &pAction), \"rfNextAction\") == RF_EMPTY) return std::nullopt; return pAction; }",
-        "    RfNode getRoot() {",
+        "    Node getRoot() {",
         "    /// A name. [The result is valid until what it describes changes.]",
-        "    std::string_view getName(RfNode node) {",
-        "    std::vector<RfNode> getChildren(RfNode node) {",
+        "    std::string_view name() const {",
+        "    std::vector<Node> children() const {",
+        "class Node {",
+        "class UiOwners {",
+        "    UiOwners owners;",
+        "        owners = UiOwners(ctx_);",
         "class Pending {",
         "    std::future<ActionAnswer> setTimer(RfContext context, std::string_view name, uint32_t intervalMs) {",
         "    void feed(const RfAction& e) {",
@@ -180,6 +188,13 @@ fn python_has_none_with_blocks_and_futures() {
         "    return Owned(lib.rfDestroyOwner, pOwner, context)",
         "def create_context(lib):",
         "    return Owned(lib.rfDestroyContext, pContext, None)",
+        "class Context:",
+        "        self.owners = UiOwners(self)",
+        "    def get_root(self):",
+        "        return Node(ui, pNode.value)",
+        "    def children(self):",
+        "class UiOwners:",
+        "    def create(self, name):",
         "class Pending:",
         "    def set_timer(self, lib, context, name, intervalMs):",
         "        return self._wait(RfAction, RF_ACTION_TIMER, None, lambda e: _text(e, \"name\"), _key(name))",
@@ -191,10 +206,11 @@ fn swift_has_optionals_owners_async_and_sendable() {
     let s = crate::emit_swift::binding(&parsed());
     has(&s, &[
         "public func nextAction() throws -> RfAction? {",
-        "        if res__ == Int32(RF_EMPTY.rawValue) { return nil }\n        pending.feed(pAction_)",
+        "        if res__ == Int32(RF_EMPTY.rawValue) { return nil }\n        ui.pending.feed(pAction_)",
         "public final class Owner {",
         "        rfDestroyOwner(context.handle, handle)",
-        "public func createOwner(_ name: String) throws -> Owner {",
+        "public func create(_ name: String) throws -> Owner {",
+        "public var owners: UiOwners { UiOwners(ui: self) }",
         "public func setTimerAsync(_ name: String, _ intervalMs: UInt32) async throws -> ActionAnswer {",
         "public typealias WakeHandler = @Sendable () -> Void",
         "public typealias TickHandler = (UInt32) -> Void",
@@ -209,7 +225,7 @@ fn angelscript_follows_the_marks() {
     let ruled: Vec<&str> = out.ruled.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(ruled, ["rfCreateContext", "rfDestroyContext", "rfSetWake"]);
     assert!(out.unbound.is_empty(), "{:?}", out.unbound);
-    has(&out.predefined, &["Node getRoot();", "bool nextAction(Action &out action);", "Owner createOwner(const string &in name);", "void onTick(TickFn@+ callback);"]);
+    has(&out.predefined, &["Node getRoot();", "bool nextAction(Action &out action);", "Owner create(const string &in name);", "UiOwners@ get_owners() property;", "string name();", "void onTick(TickFn@+ callback);"]);
     // a lent handle is checked on every call; a nullable string field is NULL when empty
     has(&out.source, &["if (!checkLive(self, \"Pen\")) return;", "c.title = m.title.empty() ? nullptr : m.title.data();"]);
 }

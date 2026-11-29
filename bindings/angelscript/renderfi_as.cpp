@@ -44,6 +44,8 @@ struct WidgetBox {
 };
 
 struct Runtime {
+    // where the context the methods of Node act on is (rfas::setContext)
+    RfContext* nodeContext = nullptr;
     std::unordered_map<std::string, asITypeInfo*> arrays;
     std::map<std::pair<std::string, const void*>, Callback*> slots;
     std::map<std::pair<RfContext, std::string>, TypeSlot*> widgetTypes;
@@ -112,6 +114,14 @@ const char* resultName(RfResult r);
 
 void setException(const std::string& msg) {
     if (asIScriptContext* c = asGetActiveContext()) c->SetException(msg.c_str());
+}
+
+// The context of the methods of Node (rfas::setContext), or a script exception.
+RfContext nodeContext(asIScriptEngine* e) {
+    RfContext* where = runtime(e)->nodeContext;
+    RfContext c = where ? *where : nullptr;
+    if (!c) setException("a Node method needs the context: the host calls rfas::setContext(engine, &context)");
+    return c;
 }
 
 // A C function failed: a script exception with the library's message.
@@ -1708,6 +1718,7 @@ struct M_RfWindowCreateInfo {
     RfWindow parent{};
     M_RfRect anchor;
     bool grab{};
+    std::string stateKey;
 };
 [[maybe_unused]] inline void toC(const M_RfWindowCreateInfo& m, RfWindowCreateInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO;
@@ -1728,6 +1739,8 @@ struct M_RfWindowCreateInfo {
     c.parent = m.parent;
     toC(m.anchor, c.anchor, s);
     c.grab = (RfBool32)((m.grab) ? 1 : 0);
+    c.stateKey = m.stateKey.data();
+    c.stateKeyLength = m.stateKey.size();
 }
 [[maybe_unused]] inline void fromC(const RfWindowCreateInfo& c, M_RfWindowCreateInfo& m) {
     m.context = c.context;
@@ -1745,6 +1758,7 @@ struct M_RfWindowCreateInfo {
     m.parent = c.parent;
     fromC(c.anchor, m.anchor);
     m.grab = (c.grab) != 0;
+    m.stateKey.assign(c.stateKey ? c.stateKey : "", c.stateKey ? c.stateKeyLength : 0);
 }
 
 // What rfGetWindowState tells about a window.
@@ -1761,6 +1775,8 @@ struct M_RfWindowState {
     bool gpu{};
     bool transparent{};
     RfWindowMaterial material{};
+    bool maximized{};
+    bool shown{};
 };
 [[maybe_unused]] inline void toC(const M_RfWindowState& m, RfWindowState& c, Scratch& s) {
     (void)s;
@@ -1778,6 +1794,8 @@ struct M_RfWindowState {
     c.gpu = (RfBool32)((m.gpu) ? 1 : 0);
     c.transparent = (RfBool32)((m.transparent) ? 1 : 0);
     c.material = m.material;
+    c.maximized = (RfBool32)((m.maximized) ? 1 : 0);
+    c.shown = (RfBool32)((m.shown) ? 1 : 0);
 }
 [[maybe_unused]] inline void fromC(const RfWindowState& c, M_RfWindowState& m) {
     m.width = (uint32_t)(c.width);
@@ -1792,6 +1810,8 @@ struct M_RfWindowState {
     m.gpu = (c.gpu) != 0;
     m.transparent = (c.transparent) != 0;
     m.material = c.material;
+    m.maximized = (c.maximized) != 0;
+    m.shown = (c.shown) != 0;
 }
 
 // Something that happened to the app or a window. Fields not used by the type are 0.
@@ -1810,6 +1830,7 @@ struct M_RfAppEvent {
     uint32_t accentColor{};
     uint64_t request{};
     std::string text;
+    RfLifecycle lifecycle{};
 };
 [[maybe_unused]] inline void toC(const M_RfAppEvent& m, RfAppEvent& c, Scratch& s) {
     (void)s;
@@ -1830,6 +1851,7 @@ struct M_RfAppEvent {
     c.request = (uint64_t)(m.request);
     c.text = m.text.data();
     c.textLength = m.text.size();
+    c.lifecycle = m.lifecycle;
 }
 [[maybe_unused]] inline void fromC(const RfAppEvent& c, M_RfAppEvent& m) {
     m.type = c.type;
@@ -1846,6 +1868,29 @@ struct M_RfAppEvent {
     m.accentColor = (uint32_t)(c.accentColor);
     m.request = (uint64_t)(c.request);
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+    m.lifecycle = c.lifecycle;
+}
+
+// Parameters for rfOpenSavedState.
+struct M_RfSavedStateInfo {
+    std::string folder;
+    std::string path;
+    uint32_t autosaveMs{};
+};
+[[maybe_unused]] inline void toC(const M_RfSavedStateInfo& m, RfSavedStateInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_SAVED_STATE_INFO;
+    c.pNext = nullptr;
+    c.folder = m.folder.data();
+    c.folderLength = m.folder.size();
+    c.path = m.path.data();
+    c.pathLength = m.path.size();
+    c.autosaveMs = (uint32_t)(m.autosaveMs);
+}
+[[maybe_unused]] inline void fromC(const RfSavedStateInfo& c, M_RfSavedStateInfo& m) {
+    m.folder.assign(c.folder ? c.folder : "", c.folder ? c.folderLength : 0);
+    m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
+    m.autosaveMs = (uint32_t)(c.autosaveMs);
 }
 
 // Parameters for rfShowFileDialog. Empty strings take the system's default.
@@ -4150,6 +4195,122 @@ RfBool32 RF_CALL t_RfBeforeInputFn(void* userData, const RfBeforeInput* pInput) 
 
 // ---- functions ----
 
+void g_part_ui_data(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_undo(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_styles(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_assets(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_targets(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_locale(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_editing(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_motion(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_observers(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_router(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_net(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_storage(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_documents(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_engine(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_tools(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_engine_types(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_engine_plugins(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_engine_scripts(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_engine_owners(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_node_scroll(asIScriptGeneric* gen) {
+    RfNode n = *static_cast<RfNode*>(gen->GetObject());
+    gen->SetReturnObject(&n);
+}
+
+void g_part_node_tree(asIScriptGeneric* gen) {
+    RfNode n = *static_cast<RfNode*>(gen->GetObject());
+    gen->SetReturnObject(&n);
+}
+
+void g_part_node_dataGrid(asIScriptGeneric* gen) {
+    RfNode n = *static_cast<RfNode*>(gen->GetObject());
+    gen->SetReturnObject(&n);
+}
+
+void g_part_node_dock(asIScriptGeneric* gen) {
+    RfNode n = *static_cast<RfNode*>(gen->GetObject());
+    gen->SetReturnObject(&n);
+}
+
+void g_part_node_codeEditor(asIScriptGeneric* gen) {
+    RfNode n = *static_cast<RfNode*>(gen->GetObject());
+    gen->SetReturnObject(&n);
+}
+
+void g_part_node_propertyGrid(asIScriptGeneric* gen) {
+    RfNode n = *static_cast<RfNode*>(gen->GetObject());
+    gen->SetReturnObject(&n);
+}
+
+void g_part_node_nodeGraph(asIScriptGeneric* gen) {
+    RfNode n = *static_cast<RfNode*>(gen->GetObject());
+    gen->SetReturnObject(&n);
+}
+
+void g_part_node_controls(asIScriptGeneric* gen) {
+    RfNode n = *static_cast<RfNode*>(gen->GetObject());
+    gen->SetReturnObject(&n);
+}
+
 void g_rfGetApiVersion(asIScriptGeneric* gen) {
     uint32_t rv = rfGetApiVersion();
     gen->SetReturnDWord((asDWORD)(rv));
@@ -4934,16 +5095,18 @@ void g_rfCreateNode(asIScriptGeneric* gen) {
 }
 
 void g_rfDestroyNode(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfDestroyNode(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfDestroyNode(self, node);
     if (r < 0) { fail("rfDestroyNode", r); return; }
 }
 
 void g_rfRemoveNode(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfRemoveNode(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfRemoveNode(self, node);
     if (r < 0) { fail("rfRemoveNode", r); return; }
 }
 
@@ -4961,26 +5124,29 @@ void g_rfSkipViewTransition(asIScriptGeneric* gen) {
 }
 
 void g_rfAppendChild(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfNode v1 = *static_cast<RfNode*>(gen->GetArgObject(1));
-    RfResult r = rfAppendChild(self, v0, v1);
+    RfResult r = rfAppendChild(self, node, v0);
     if (r < 0) { fail("rfAppendChild", r); return; }
 }
 
 void g_rfInsertChild(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
-    RfNode v2 = *static_cast<RfNode*>(gen->GetArgObject(2));
-    RfResult r = rfInsertChild(self, v0, v1, v2);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
+    RfNode v1 = *static_cast<RfNode*>(gen->GetArgObject(1));
+    RfResult r = rfInsertChild(self, node, v0, v1);
     if (r < 0) { fail("rfInsertChild", r); return; }
 }
 
 void g_rfDetachNode(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfDetachNode(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfDetachNode(self, node);
     if (r < 0) { fail("rfDetachNode", r); return; }
 }
 
@@ -4992,65 +5158,71 @@ void g_rfSetRoot(asIScriptGeneric* gen) {
 }
 
 void g_rfSetProperty(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfAtom v1 = (RfAtom)gen->GetArgDWord(1);
-    RfValue c2{};
-    toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(2)), c2, s);
-    RfResult r = rfSetProperty(self, v0, v1, &c2);
+    RfAtom v0 = (RfAtom)gen->GetArgDWord(0);
+    RfValue c1{};
+    toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(1)), c1, s);
+    RfResult r = rfSetProperty(self, node, v0, &c1);
     if (r < 0) { fail("rfSetProperty", r); return; }
 }
 
 void g_rfSetProperty_1(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& s1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfAtom v1 = rfIntern(self, s1.data(), s1.size());
-    RfValue c2{};
-    toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(2)), c2, s);
-    RfResult r = rfSetProperty(self, v0, v1, &c2);
+    const std::string& s0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfAtom v0 = rfIntern(self, s0.data(), s0.size());
+    RfValue c1{};
+    toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(1)), c1, s);
+    RfResult r = rfSetProperty(self, node, v0, &c1);
     if (r < 0) { fail("rfSetProperty", r); return; }
 }
 
 void g_rfSetProperties(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
-    asUINT na1 = a1 ? a1->GetSize() : 0;
-    RfPropertyValue* ca1 = s.alloc<RfPropertyValue>(na1);
-    for (asUINT i = 0; i < na1; i++) toC(*static_cast<const M_RfPropertyValue*>(a1->At(i)), ca1[i], s);
-    RfResult r = rfSetProperties(self, v0, ca1, (uint32_t)na1);
+    CScriptArray* a0 = static_cast<CScriptArray*>(gen->GetArgObject(0));
+    asUINT na0 = a0 ? a0->GetSize() : 0;
+    RfPropertyValue* ca0 = s.alloc<RfPropertyValue>(na0);
+    for (asUINT i = 0; i < na0; i++) toC(*static_cast<const M_RfPropertyValue*>(a0->At(i)), ca0[i], s);
+    RfResult r = rfSetProperties(self, node, ca0, (uint32_t)na0);
     if (r < 0) { fail("rfSetProperties", r); return; }
 }
 
 void g_rfSetStyle(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfResult r = rfSetStyle(self, v0, a1.data(), a1.size());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfSetStyle(self, node, a0.data(), a0.size());
     if (r < 0) { fail("rfSetStyle", r); return; }
 }
 
 void g_rfGetProperty(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfAtom v1 = (RfAtom)gen->GetArgDWord(1);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfAtom v0 = (RfAtom)gen->GetArgDWord(0);
     RfValue o3{};
-    RfResult r = rfGetProperty(self, v0, v1, &o3);
+    RfResult r = rfGetProperty(self, node, v0, &o3);
     if (r < 0) { fail("rfGetProperty", r); return; }
     M_RfValue rv_; fromC(o3, rv_); gen->SetReturnObject(&rv_);
 }
 
 void g_rfGetProperty_1(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& s1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfAtom v1 = rfIntern(self, s1.data(), s1.size());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& s0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfAtom v0 = rfIntern(self, s0.data(), s0.size());
     RfValue o3{};
-    RfResult r = rfGetProperty(self, v0, v1, &o3);
+    RfResult r = rfGetProperty(self, node, v0, &o3);
     if (r < 0) { fail("rfGetProperty", r); return; }
     M_RfValue rv_; fromC(o3, rv_); gen->SetReturnObject(&rv_);
 }
@@ -5064,10 +5236,11 @@ void g_rfUpdate(asIScriptGeneric* gen) {
 }
 
 void g_rfGetLayout(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfRect o2{};
-    RfResult r = rfGetLayout(self, v0, &o2);
+    RfResult r = rfGetLayout(self, node, &o2);
     if (r < 0) { fail("rfGetLayout", r); return; }
     M_RfRect rv_; fromC(o2, rv_); gen->SetReturnObject(&rv_);
 }
@@ -5362,21 +5535,23 @@ void g_rfGetSignal(asIScriptGeneric* gen) {
 }
 
 void g_rfBindProperty(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfAtom v1 = (RfAtom)gen->GetArgDWord(1);
-    const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
-    RfResult r = rfBindProperty(self, v0, v1, a2.data(), a2.size());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfAtom v0 = (RfAtom)gen->GetArgDWord(0);
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfResult r = rfBindProperty(self, node, v0, a1.data(), a1.size());
     if (r < 0) { fail("rfBindProperty", r); return; }
 }
 
 void g_rfBindProperty_1(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& s1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfAtom v1 = rfIntern(self, s1.data(), s1.size());
-    const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
-    RfResult r = rfBindProperty(self, v0, v1, a2.data(), a2.size());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& s0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfAtom v0 = rfIntern(self, s0.data(), s0.size());
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfResult r = rfBindProperty(self, node, v0, a1.data(), a1.size());
     if (r < 0) { fail("rfBindProperty", r); return; }
 }
 
@@ -5444,44 +5619,48 @@ void g_rfInput(asIScriptGeneric* gen) {
 }
 
 void g_rfScrollTo(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfScrollToInfo c1{};
-    toC(*static_cast<const M_RfScrollToInfo*>(gen->GetArgAddress(1)), c1, s);
-    RfResult r = rfScrollTo(self, v0, &c1);
+    RfScrollToInfo c0{};
+    toC(*static_cast<const M_RfScrollToInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfScrollTo(self, node, &c0);
     if (r < 0) { fail("rfScrollTo", r); return; }
 }
 
 void g_rfScrollToIndex(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
-    RfScrollToIndexInfo c2{};
-    toC(*static_cast<const M_RfScrollToIndexInfo*>(gen->GetArgAddress(2)), c2, s);
-    RfResult r = rfScrollToIndex(self, v0, v1, &c2);
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
+    RfScrollToIndexInfo c1{};
+    toC(*static_cast<const M_RfScrollToIndexInfo*>(gen->GetArgAddress(1)), c1, s);
+    RfResult r = rfScrollToIndex(self, node, v0, &c1);
     if (r < 0) { fail("rfScrollToIndex", r); return; }
 }
 
 void g_rfGetVirtualRange(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfVirtualRange o2{};
     o2.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE;
-    RfResult r = rfGetVirtualRange(self, v0, &o2);
+    RfResult r = rfGetVirtualRange(self, node, &o2);
     if (r < 0) { fail("rfGetVirtualRange", r); return; }
-    fromC(o2, *static_cast<M_RfVirtualRange*>(gen->GetArgAddress(1)));
+    fromC(o2, *static_cast<M_RfVirtualRange*>(gen->GetArgAddress(0)));
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfScrollIntoView(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfScrollAlign v0 = (RfScrollAlign)(int32_t)gen->GetArgDWord(0);
     RfScrollAlign v1 = (RfScrollAlign)(int32_t)gen->GetArgDWord(1);
-    RfScrollAlign v2 = (RfScrollAlign)(int32_t)gen->GetArgDWord(2);
-    RfScrollBehavior v3 = (RfScrollBehavior)(int32_t)gen->GetArgDWord(3);
-    RfResult r = rfScrollIntoView(self, v0, v1, v2, v3);
+    RfScrollBehavior v2 = (RfScrollBehavior)(int32_t)gen->GetArgDWord(2);
+    RfResult r = rfScrollIntoView(self, node, v0, v1, v2);
     if (r < 0) { fail("rfScrollIntoView", r); return; }
 }
 
@@ -5514,9 +5693,10 @@ void g_rfGetMotionValue(asIScriptGeneric* gen) {
 }
 
 void g_rfSetPointerCapture(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfSetPointerCapture(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfSetPointerCapture(self, node);
     if (r < 0) { fail("rfSetPointerCapture", r); return; }
 }
 
@@ -5633,9 +5813,10 @@ void g_rfSetClipboardKeys(asIScriptGeneric* gen) {
 }
 
 void g_rfFocus(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfFocus(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfFocus(self, node);
     if (r < 0) { fail("rfFocus", r); return; }
 }
 
@@ -5711,68 +5892,75 @@ void g_rfGetRoot(asIScriptGeneric* gen) {
 }
 
 void g_rfGetParent(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfNode o2{};
-    RfResult r = rfGetParent(self, v0, &o2);
+    RfResult r = rfGetParent(self, node, &o2);
     if (r < 0) { fail("rfGetParent", r); return; }
     gen->SetReturnObject((void*)&(o2));
 }
 
 void g_rfGetFirstChild(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfNode o2{};
-    RfResult r = rfGetFirstChild(self, v0, &o2);
+    RfResult r = rfGetFirstChild(self, node, &o2);
     if (r < 0) { fail("rfGetFirstChild", r); return; }
     gen->SetReturnObject((void*)&(o2));
 }
 
 void g_rfGetLastChild(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfNode o2{};
-    RfResult r = rfGetLastChild(self, v0, &o2);
+    RfResult r = rfGetLastChild(self, node, &o2);
     if (r < 0) { fail("rfGetLastChild", r); return; }
     gen->SetReturnObject((void*)&(o2));
 }
 
 void g_rfGetNextSibling(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfNode o2{};
-    RfResult r = rfGetNextSibling(self, v0, &o2);
+    RfResult r = rfGetNextSibling(self, node, &o2);
     if (r < 0) { fail("rfGetNextSibling", r); return; }
     gen->SetReturnObject((void*)&(o2));
 }
 
 void g_rfGetPreviousSibling(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfNode o2{};
-    RfResult r = rfGetPreviousSibling(self, v0, &o2);
+    RfResult r = rfGetPreviousSibling(self, node, &o2);
     if (r < 0) { fail("rfGetPreviousSibling", r); return; }
     gen->SetReturnObject((void*)&(o2));
 }
 
 void g_rfGetChildCount(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     uint32_t o2{};
-    RfResult r = rfGetChildCount(self, v0, &o2);
+    RfResult r = rfGetChildCount(self, node, &o2);
     if (r < 0) { fail("rfGetChildCount", r); return; }
     gen->SetReturnDWord((asDWORD)(o2));
 }
 
 void g_rfGetChildren(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     uint32_t o3n = 0;
     std::vector<RfNode> o3;
-    RfResult r = rfGetChildren(self, v0, &o3n, nullptr);
+    RfResult r = rfGetChildren(self, node, &o3n, nullptr);
     if (r < 0) { fail("rfGetChildren", r); return; }
     o3.resize(o3n);
-    r = rfGetChildren(self, v0, &o3n, o3.data());
+    r = rfGetChildren(self, node, &o3n, o3.data());
     if (r < 0) { fail("rfGetChildren", r); return; }
     o3.resize(o3n);
     CScriptArray* ao3 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<Node>"), (asUINT)(o3n));
@@ -5782,10 +5970,11 @@ void g_rfGetChildren(asIScriptGeneric* gen) {
 }
 
 void g_rfGetNodeType(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfTypeId o2{};
-    RfResult r = rfGetNodeType(self, v0, &o2);
+    RfResult r = rfGetNodeType(self, node, &o2);
     if (r < 0) { fail("rfGetNodeType", r); return; }
     gen->SetReturnDWord((asDWORD)(o2));
 }
@@ -5800,25 +5989,53 @@ void g_rfGetNodeById(asIScriptGeneric* gen) {
 }
 
 void g_rfQuerySelector(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
     RfNode o4{};
-    RfResult r = rfQuerySelector(self, v0, a1.data(), a1.size(), &o4);
+    RfResult r = rfQuerySelector(self, node, a0.data(), a0.size(), &o4);
+    if (r < 0) { fail("rfQuerySelector", r); return; }
+    gen->SetReturnObject((void*)&(o4));
+}
+
+void g_rfQuerySelector_also1_0(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfNode o4{};
+    RfResult r = rfQuerySelector(self, 0, a0.data(), a0.size(), &o4);
     if (r < 0) { fail("rfQuerySelector", r); return; }
     gen->SetReturnObject((void*)&(o4));
 }
 
 void g_rfQuerySelectorAll(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
     uint32_t o5n = 0;
     std::vector<RfNode> o5;
-    RfResult r = rfQuerySelectorAll(self, v0, a1.data(), a1.size(), &o5n, nullptr);
+    RfResult r = rfQuerySelectorAll(self, node, a0.data(), a0.size(), &o5n, nullptr);
     if (r < 0) { fail("rfQuerySelectorAll", r); return; }
     o5.resize(o5n);
-    r = rfQuerySelectorAll(self, v0, a1.data(), a1.size(), &o5n, o5.data());
+    r = rfQuerySelectorAll(self, node, a0.data(), a0.size(), &o5n, o5.data());
+    if (r < 0) { fail("rfQuerySelectorAll", r); return; }
+    o5.resize(o5n);
+    CScriptArray* ao5 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<Node>"), (asUINT)(o5n));
+    for (asUINT i = 0; i < (asUINT)(o5n); i++) *static_cast<RfNode*>(ao5->At(i)) = o5.data()[i];
+    gen->SetReturnObject(ao5);
+    ao5->Release();
+}
+
+void g_rfQuerySelectorAll_also1_0(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    uint32_t o5n = 0;
+    std::vector<RfNode> o5;
+    RfResult r = rfQuerySelectorAll(self, 0, a0.data(), a0.size(), &o5n, nullptr);
+    if (r < 0) { fail("rfQuerySelectorAll", r); return; }
+    o5.resize(o5n);
+    r = rfQuerySelectorAll(self, 0, a0.data(), a0.size(), &o5n, o5.data());
     if (r < 0) { fail("rfQuerySelectorAll", r); return; }
     o5.resize(o5n);
     CScriptArray* ao5 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<Node>"), (asUINT)(o5n));
@@ -5838,56 +6055,61 @@ void g_rfHitTest(asIScriptGeneric* gen) {
 }
 
 void g_rfGetNodeBox(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfNodeBox o2{};
     o2.sType = RF_STRUCTURE_TYPE_NODE_BOX;
-    RfResult r = rfGetNodeBox(self, v0, &o2);
+    RfResult r = rfGetNodeBox(self, node, &o2);
     if (r < 0) { fail("rfGetNodeBox", r); return; }
-    fromC(o2, *static_cast<M_RfNodeBox*>(gen->GetArgAddress(1)));
+    fromC(o2, *static_cast<M_RfNodeBox*>(gen->GetArgAddress(0)));
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfGetComputedValue(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfAtom v1 = (RfAtom)gen->GetArgDWord(1);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfAtom v0 = (RfAtom)gen->GetArgDWord(0);
     RfValue o3{};
-    RfResult r = rfGetComputedValue(self, v0, v1, &o3);
+    RfResult r = rfGetComputedValue(self, node, v0, &o3);
     if (r < 0) { fail("rfGetComputedValue", r); return; }
-    fromC(o3, *static_cast<M_RfValue*>(gen->GetArgAddress(2)));
+    fromC(o3, *static_cast<M_RfValue*>(gen->GetArgAddress(1)));
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfGetComputedValue_1(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& s1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfAtom v1 = rfIntern(self, s1.data(), s1.size());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& s0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfAtom v0 = rfIntern(self, s0.data(), s0.size());
     RfValue o3{};
-    RfResult r = rfGetComputedValue(self, v0, v1, &o3);
+    RfResult r = rfGetComputedValue(self, node, v0, &o3);
     if (r < 0) { fail("rfGetComputedValue", r); return; }
-    fromC(o3, *static_cast<M_RfValue*>(gen->GetArgAddress(2)));
+    fromC(o3, *static_cast<M_RfValue*>(gen->GetArgAddress(1)));
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfGetText(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     const char* o2 = nullptr;
     size_t o2n = 0;
-    RfResult r = rfGetText(self, v0, &o2, &o2n);
+    RfResult r = rfGetText(self, node, &o2, &o2n);
     if (r < 0) { fail("rfGetText", r); return; }
     std::string rv = std::string(o2 ? o2 : "", o2 ? o2n : 0);
     gen->SetReturnObject(&rv);
 }
 
 void g_rfGetTextContent(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     const char* o2 = nullptr;
     size_t o2n = 0;
-    RfResult r = rfGetTextContent(self, v0, &o2, &o2n);
+    RfResult r = rfGetTextContent(self, node, &o2, &o2n);
     if (r < 0) { fail("rfGetTextContent", r); return; }
     std::string rv = std::string(o2 ? o2 : "", o2 ? o2n : 0);
     gen->SetReturnObject(&rv);
@@ -5972,37 +6194,40 @@ void g_rfSetSkinCss(asIScriptGeneric* gen) {
 }
 
 void g_rfNodeGraphSetView(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfNodeGraphViewInfo c1{};
-    toC(*static_cast<const M_RfNodeGraphViewInfo*>(gen->GetArgAddress(1)), c1, s);
-    RfResult r = rfNodeGraphSetView(self, v0, &c1);
+    RfNodeGraphViewInfo c0{};
+    toC(*static_cast<const M_RfNodeGraphViewInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfNodeGraphSetView(self, node, &c0);
     if (r < 0) { fail("rfNodeGraphSetView", r); return; }
 }
 
 void g_rfNodeGraphGetView(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfNodeGraphView o2{};
     o2.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW;
-    RfResult r = rfNodeGraphGetView(self, v0, &o2);
+    RfResult r = rfNodeGraphGetView(self, node, &o2);
     if (r < 0) { fail("rfNodeGraphGetView", r); return; }
     M_RfNodeGraphView rv_; fromC(o2, rv_); gen->SetReturnObject(&rv_);
 }
 
 void g_rfNodeGraphConvertPoint(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfNodeGraphPointInfo c1{};
-    toC(*static_cast<const M_RfNodeGraphPointInfo*>(gen->GetArgAddress(1)), c1, s);
+    RfNodeGraphPointInfo c0{};
+    toC(*static_cast<const M_RfNodeGraphPointInfo*>(gen->GetArgAddress(0)), c0, s);
     float o3{};
     float o4{};
-    RfResult r = rfNodeGraphConvertPoint(self, v0, &c1, &o3, &o4);
+    RfResult r = rfNodeGraphConvertPoint(self, node, &c0, &o3, &o4);
     if (r < 0) { fail("rfNodeGraphConvertPoint", r); return; }
-    *static_cast<float*>(gen->GetArgAddress(2)) = (float)(o3);
-    *static_cast<float*>(gen->GetArgAddress(3)) = (float)(o4);
+    *static_cast<float*>(gen->GetArgAddress(1)) = (float)(o3);
+    *static_cast<float*>(gen->GetArgAddress(2)) = (float)(o4);
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
@@ -6015,72 +6240,79 @@ void g_rfSetSkinScheme(asIScriptGeneric* gen) {
 }
 
 void g_rfDataGridSetColumnTemplate(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
     const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
-    const std::string& a3 = *static_cast<const std::string*>(gen->GetArgAddress(3));
-    RfResult r = rfDataGridSetColumnTemplate(self, v0, v1, a2.empty() ? nullptr : a2.data(), a2.size(), a3.empty() ? nullptr : a3.data(), a3.size());
+    RfResult r = rfDataGridSetColumnTemplate(self, node, v0, a1.empty() ? nullptr : a1.data(), a1.size(), a2.empty() ? nullptr : a2.data(), a2.size());
     if (r < 0) { fail("rfDataGridSetColumnTemplate", r); return; }
 }
 
 void g_rfTreeClear(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
-    RfResult r = rfTreeClear(self, v0, v1);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
+    RfResult r = rfTreeClear(self, node, v0);
     if (r < 0) { fail("rfTreeClear", r); return; }
 }
 
 void g_rfTreeAddItem(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
-    const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
     uint32_t o5{};
-    RfResult r = rfTreeAddItem(self, v0, v1, a2.data(), a2.size(), &o5);
+    RfResult r = rfTreeAddItem(self, node, v0, a1.data(), a1.size(), &o5);
     if (r < 0) { fail("rfTreeAddItem", r); return; }
     gen->SetReturnDWord((asDWORD)(o5));
 }
 
 void g_rfTreeRemoveItem(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
-    RfResult r = rfTreeRemoveItem(self, v0, v1);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
+    RfResult r = rfTreeRemoveItem(self, node, v0);
     if (r < 0) { fail("rfTreeRemoveItem", r); return; }
 }
 
 void g_rfTreeSetItem(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
-    const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
-    RfValue c3{};
-    toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(3)), c3, s);
-    RfResult r = rfTreeSetItem(self, v0, v1, a2.data(), a2.size(), &c3);
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfValue c2{};
+    toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(2)), c2, s);
+    RfResult r = rfTreeSetItem(self, node, v0, a1.data(), a1.size(), &c2);
     if (r < 0) { fail("rfTreeSetItem", r); return; }
 }
 
 void g_rfTreeGetEvent(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfTreeEvent o2{};
-    RfResult r = rfTreeGetEvent(self, v0, &o2);
+    RfResult r = rfTreeGetEvent(self, node, &o2);
     if (r < 0) { fail("rfTreeGetEvent", r); return; }
     M_RfTreeEvent rv_; fromC(o2, rv_); gen->SetReturnObject(&rv_);
 }
 
 void g_rfTreeGetSelection(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     uint32_t o3n = 0;
     std::vector<uint32_t> o3;
-    RfResult r = rfTreeGetSelection(self, v0, &o3n, nullptr);
+    RfResult r = rfTreeGetSelection(self, node, &o3n, nullptr);
     if (r < 0) { fail("rfTreeGetSelection", r); return; }
     o3.resize(o3n);
-    r = rfTreeGetSelection(self, v0, &o3n, o3.data());
+    r = rfTreeGetSelection(self, node, &o3n, o3.data());
     if (r < 0) { fail("rfTreeGetSelection", r); return; }
     o3.resize(o3n);
     CScriptArray* ao3 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint>"), (asUINT)(o3n));
@@ -6090,14 +6322,15 @@ void g_rfTreeGetSelection(asIScriptGeneric* gen) {
 }
 
 void g_rfTreeGetMovedItems(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     uint32_t o3n = 0;
     std::vector<uint32_t> o3;
-    RfResult r = rfTreeGetMovedItems(self, v0, &o3n, nullptr);
+    RfResult r = rfTreeGetMovedItems(self, node, &o3n, nullptr);
     if (r < 0) { fail("rfTreeGetMovedItems", r); return; }
     o3.resize(o3n);
-    r = rfTreeGetMovedItems(self, v0, &o3n, o3.data());
+    r = rfTreeGetMovedItems(self, node, &o3n, o3.data());
     if (r < 0) { fail("rfTreeGetMovedItems", r); return; }
     o3.resize(o3n);
     CScriptArray* ao3 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint>"), (asUINT)(o3n));
@@ -6107,118 +6340,131 @@ void g_rfTreeGetMovedItems(asIScriptGeneric* gen) {
 }
 
 void g_rfTreeApplyMove(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfTreeApplyMove(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfTreeApplyMove(self, node);
     if (r < 0) { fail("rfTreeApplyMove", r); return; }
 }
 
 void g_rfTreeSetSort(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfBool32 v1 = (RfBool32)(gen->GetArgByte(1) != 0);
     RfBool32 v2 = (RfBool32)(gen->GetArgByte(2) != 0);
-    RfBool32 v3 = (RfBool32)(gen->GetArgByte(3) != 0);
-    RfResult r = rfTreeSetSort(self, v0, a1.data(), a1.size(), v2, v3);
+    RfResult r = rfTreeSetSort(self, node, a0.data(), a0.size(), v1, v2);
     if (r < 0) { fail("rfTreeSetSort", r); return; }
 }
 
 void g_rfDockAttach(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfDockAttach(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfDockAttach(self, node);
     if (r < 0) { fail("rfDockAttach", r); return; }
 }
 
 void g_rfDockSaveLayout(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     const char* o2 = nullptr;
     size_t o2n = 0;
-    RfResult r = rfDockSaveLayout(self, v0, &o2, &o2n);
+    RfResult r = rfDockSaveLayout(self, node, &o2, &o2n);
     if (r < 0) { fail("rfDockSaveLayout", r); return; }
     std::string rv = std::string(o2 ? o2 : "", o2 ? o2n : 0);
     gen->SetReturnObject(&rv);
 }
 
 void g_rfDockRestoreLayout(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfResult r = rfDockRestoreLayout(self, v0, a1.data(), a1.size());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfDockRestoreLayout(self, node, a0.data(), a0.size());
     if (r < 0) { fail("rfDockRestoreLayout", r); return; }
 }
 
 void g_rfDockMovePanel(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfNode v1 = *static_cast<RfNode*>(gen->GetArgObject(1));
-    RfDockZone v2 = (RfDockZone)(int32_t)gen->GetArgDWord(2);
-    RfResult r = rfDockMovePanel(self, v0, v1, v2);
+    RfDockZone v1 = (RfDockZone)(int32_t)gen->GetArgDWord(1);
+    RfResult r = rfDockMovePanel(self, node, v0, v1);
     if (r < 0) { fail("rfDockMovePanel", r); return; }
 }
 
 void g_rfDockRemovePanel(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfDockRemovePanel(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfDockRemovePanel(self, node);
     if (r < 0) { fail("rfDockRemovePanel", r); return; }
 }
 
 void g_rfDockActivatePanel(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfDockActivatePanel(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfDockActivatePanel(self, node);
     if (r < 0) { fail("rfDockActivatePanel", r); return; }
 }
 
 void g_rfDockToggleMaximize(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfDockToggleMaximize(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfDockToggleMaximize(self, node);
     if (r < 0) { fail("rfDockToggleMaximize", r); return; }
 }
 
 void g_rfPropertyGridSetValues(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    CScriptArray* a2 = static_cast<CScriptArray*>(gen->GetArgObject(2));
-    asUINT na2 = a2 ? a2->GetSize() : 0;
-    RfValue* ca2 = s.alloc<RfValue>(na2);
-    for (asUINT i = 0; i < na2; i++) toC(*static_cast<const M_RfValue*>(a2->At(i)), ca2[i], s);
-    RfResult r = rfPropertyGridSetValues(self, v0, a1.data(), a1.size(), ca2, (uint32_t)na2);
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
+    asUINT na1 = a1 ? a1->GetSize() : 0;
+    RfValue* ca1 = s.alloc<RfValue>(na1);
+    for (asUINT i = 0; i < na1; i++) toC(*static_cast<const M_RfValue*>(a1->At(i)), ca1[i], s);
+    RfResult r = rfPropertyGridSetValues(self, node, a0.data(), a0.size(), ca1, (uint32_t)na1);
     if (r < 0) { fail("rfPropertyGridSetValues", r); return; }
 }
 
 void g_rfPropertyGridNextEvent(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfPropertyEvent o2{};
     o2.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT;
-    RfResult r = rfPropertyGridNextEvent(self, v0, &o2);
+    RfResult r = rfPropertyGridNextEvent(self, node, &o2);
     if (r < 0) { fail("rfPropertyGridNextEvent", r); return; }
-    fromC(o2, *static_cast<M_RfPropertyEvent*>(gen->GetArgAddress(1)));
+    fromC(o2, *static_cast<M_RfPropertyEvent*>(gen->GetArgAddress(0)));
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfPropertyGridPaste(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
     const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    const std::string& a2 = *static_cast<const std::string*>(gen->GetArgAddress(2));
-    RfResult r = rfPropertyGridPaste(self, v0, a1.data(), a1.size(), a2.data(), a2.size());
+    RfResult r = rfPropertyGridPaste(self, node, a0.data(), a0.size(), a1.data(), a1.size());
     if (r < 0) { fail("rfPropertyGridPaste", r); return; }
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfOpenContextMenu(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    float v0 = (float)gen->GetArgFloat(0);
     float v1 = (float)gen->GetArgFloat(1);
-    float v2 = (float)gen->GetArgFloat(2);
-    RfResult r = rfOpenContextMenu(self, v0, v1, v2);
+    RfResult r = rfOpenContextMenu(self, node, v0, v1);
     if (r < 0) { fail("rfOpenContextMenu", r); return; }
 }
 
@@ -6236,17 +6482,19 @@ void g_rfShowToast(asIScriptGeneric* gen) {
 }
 
 void g_rfDismissToast(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfDismissToast(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfDismissToast(self, node);
     if (r < 0) { fail("rfDismissToast", r); return; }
 }
 
 void g_rfSetDrawerOpen(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfBool32 v1 = (RfBool32)(gen->GetArgByte(1) != 0);
-    RfResult r = rfSetDrawerOpen(self, v0, v1);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfBool32 v0 = (RfBool32)(gen->GetArgByte(0) != 0);
+    RfResult r = rfSetDrawerOpen(self, node, v0);
     if (r < 0) { fail("rfSetDrawerOpen", r); return; }
 }
 
@@ -6325,6 +6573,54 @@ void g_rfSetWindowFullscreen(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetWindowFullscreen", r); return; }
 }
 
+void g_rfSetWindowMaximized(asIScriptGeneric* gen) {
+    RfWindow self = static_cast<RfWindow>(gen->GetObject());
+    RfBool32 v0 = (RfBool32)(gen->GetArgByte(0) != 0);
+    RfResult r = rfSetWindowMaximized(self, v0);
+    if (r < 0) { fail("rfSetWindowMaximized", r); return; }
+}
+
+void g_rfSetPreventQuit(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    RfBool32 v0 = (RfBool32)(gen->GetArgByte(0) != 0);
+    RfResult r = rfSetPreventQuit(self, v0);
+    if (r < 0) { fail("rfSetPreventQuit", r); return; }
+}
+
+void g_rfOpenSavedState(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    Scratch s;
+    RfSavedStateInfo c0{};
+    toC(*static_cast<const M_RfSavedStateInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfOpenSavedState(self, &c0);
+    if (r < 0) { fail("rfOpenSavedState", r); return; }
+}
+
+void g_rfGetSavedValue(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    const char* o3 = nullptr;
+    size_t o3n = 0;
+    RfResult r = rfGetSavedValue(self, a0.data(), a0.size(), &o3, &o3n);
+    if (r < 0) { fail("rfGetSavedValue", r); return; }
+    std::string rv = std::string(o3 ? o3 : "", o3 ? o3n : 0);
+    gen->SetReturnObject(&rv);
+}
+
+void g_rfSetSavedValue(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
+    RfResult r = rfSetSavedValue(self, a0.data(), a0.size(), a1.data(), a1.size());
+    if (r < 0) { fail("rfSetSavedValue", r); return; }
+}
+
+void g_rfSaveState(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    RfResult r = rfSaveState(self);
+    if (r < 0) { fail("rfSaveState", r); return; }
+}
+
 void g_rfSetWindowMaterial(asIScriptGeneric* gen) {
     RfWindow self = static_cast<RfWindow>(gen->GetObject());
     RfWindowMaterial v0 = (RfWindowMaterial)(int32_t)gen->GetArgDWord(0);
@@ -6391,106 +6687,116 @@ void g_rfCodeEditorRegister(asIScriptGeneric* gen) {
 }
 
 void g_rfCodeEditorSetText(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfResult r = rfCodeEditorSetText(self, v0, a1.data(), a1.size());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfCodeEditorSetText(self, node, a0.data(), a0.size());
     if (r < 0) { fail("rfCodeEditorSetText", r); return; }
 }
 
 void g_rfCodeEditorGetText(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     const char* o2 = nullptr;
     size_t o2n = 0;
-    RfResult r = rfCodeEditorGetText(self, v0, &o2, &o2n);
+    RfResult r = rfCodeEditorGetText(self, node, &o2, &o2n);
     if (r < 0) { fail("rfCodeEditorGetText", r); return; }
     std::string rv = std::string(o2 ? o2 : "", o2 ? o2n : 0);
     gen->SetReturnObject(&rv);
 }
 
 void g_rfCodeEditorSetLanguage(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfResult r = rfCodeEditorSetLanguage(self, v0, a1.data(), a1.size());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfCodeEditorSetLanguage(self, node, a0.data(), a0.size());
     if (r < 0) { fail("rfCodeEditorSetLanguage", r); return; }
 }
 
 void g_rfCodeEditorSetDiagnostics(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
-    asUINT na1 = a1 ? a1->GetSize() : 0;
-    RfCodeDiagnostic* ca1 = s.alloc<RfCodeDiagnostic>(na1);
-    for (asUINT i = 0; i < na1; i++) toC(*static_cast<const M_RfCodeDiagnostic*>(a1->At(i)), ca1[i], s);
-    RfResult r = rfCodeEditorSetDiagnostics(self, v0, ca1, (uint32_t)na1);
+    CScriptArray* a0 = static_cast<CScriptArray*>(gen->GetArgObject(0));
+    asUINT na0 = a0 ? a0->GetSize() : 0;
+    RfCodeDiagnostic* ca0 = s.alloc<RfCodeDiagnostic>(na0);
+    for (asUINT i = 0; i < na0; i++) toC(*static_cast<const M_RfCodeDiagnostic*>(a0->At(i)), ca0[i], s);
+    RfResult r = rfCodeEditorSetDiagnostics(self, node, ca0, (uint32_t)na0);
     if (r < 0) { fail("rfCodeEditorSetDiagnostics", r); return; }
 }
 
 void g_rfCodeEditorSetMarkers(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
-    asUINT na1 = a1 ? a1->GetSize() : 0;
-    RfCodeMarker* ca1 = s.alloc<RfCodeMarker>(na1);
-    for (asUINT i = 0; i < na1; i++) toC(*static_cast<const M_RfCodeMarker*>(a1->At(i)), ca1[i], s);
-    RfResult r = rfCodeEditorSetMarkers(self, v0, ca1, (uint32_t)na1);
+    CScriptArray* a0 = static_cast<CScriptArray*>(gen->GetArgObject(0));
+    asUINT na0 = a0 ? a0->GetSize() : 0;
+    RfCodeMarker* ca0 = s.alloc<RfCodeMarker>(na0);
+    for (asUINT i = 0; i < na0; i++) toC(*static_cast<const M_RfCodeMarker*>(a0->At(i)), ca0[i], s);
+    RfResult r = rfCodeEditorSetMarkers(self, node, ca0, (uint32_t)na0);
     if (r < 0) { fail("rfCodeEditorSetMarkers", r); return; }
 }
 
 void g_rfCodeEditorSetFoldRanges(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
-    asUINT na1 = a1 ? a1->GetSize() : 0;
-    RfCodeFoldRange* ca1 = s.alloc<RfCodeFoldRange>(na1);
-    for (asUINT i = 0; i < na1; i++) toC(*static_cast<const M_RfCodeFoldRange*>(a1->At(i)), ca1[i], s);
-    RfResult r = rfCodeEditorSetFoldRanges(self, v0, ca1, (uint32_t)na1);
+    CScriptArray* a0 = static_cast<CScriptArray*>(gen->GetArgObject(0));
+    asUINT na0 = a0 ? a0->GetSize() : 0;
+    RfCodeFoldRange* ca0 = s.alloc<RfCodeFoldRange>(na0);
+    for (asUINT i = 0; i < na0; i++) toC(*static_cast<const M_RfCodeFoldRange*>(a0->At(i)), ca0[i], s);
+    RfResult r = rfCodeEditorSetFoldRanges(self, node, ca0, (uint32_t)na0);
     if (r < 0) { fail("rfCodeEditorSetFoldRanges", r); return; }
 }
 
 void g_rfCodeEditorFold(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
-    RfBool32 v2 = (RfBool32)(gen->GetArgByte(2) != 0);
-    RfResult r = rfCodeEditorFold(self, v0, v1, v2);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
+    RfBool32 v1 = (RfBool32)(gen->GetArgByte(1) != 0);
+    RfResult r = rfCodeEditorFold(self, node, v0, v1);
     if (r < 0) { fail("rfCodeEditorFold", r); return; }
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfCodeEditorPaste(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfResult r = rfCodeEditorPaste(self, v0, a1.data(), a1.size());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfCodeEditorPaste(self, node, a0.data(), a0.size());
     if (r < 0) { fail("rfCodeEditorPaste", r); return; }
 }
 
 void g_rfCodeEditorApplyEdits(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
-    asUINT na1 = a1 ? a1->GetSize() : 0;
-    RfCodeTextEdit* ca1 = s.alloc<RfCodeTextEdit>(na1);
-    for (asUINT i = 0; i < na1; i++) toC(*static_cast<const M_RfCodeTextEdit*>(a1->At(i)), ca1[i], s);
-    RfResult r = rfCodeEditorApplyEdits(self, v0, ca1, (uint32_t)na1);
+    CScriptArray* a0 = static_cast<CScriptArray*>(gen->GetArgObject(0));
+    asUINT na0 = a0 ? a0->GetSize() : 0;
+    RfCodeTextEdit* ca0 = s.alloc<RfCodeTextEdit>(na0);
+    for (asUINT i = 0; i < na0; i++) toC(*static_cast<const M_RfCodeTextEdit*>(a0->At(i)), ca0[i], s);
+    RfResult r = rfCodeEditorApplyEdits(self, node, ca0, (uint32_t)na0);
     if (r < 0) { fail("rfCodeEditorApplyEdits", r); return; }
 }
 
 void g_rfCodeEditorNextEvent(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfCodeEvent o2{};
     o2.sType = RF_STRUCTURE_TYPE_CODE_EVENT;
-    RfResult r = rfCodeEditorNextEvent(self, v0, &o2);
+    RfResult r = rfCodeEditorNextEvent(self, node, &o2);
     if (r < 0) { fail("rfCodeEditorNextEvent", r); return; }
-    fromC(o2, *static_cast<M_RfCodeEvent*>(gen->GetArgAddress(1)));
+    fromC(o2, *static_cast<M_RfCodeEvent*>(gen->GetArgAddress(0)));
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
@@ -6503,118 +6809,128 @@ void g_rfLanguageServerConfigure(asIScriptGeneric* gen) {
 }
 
 void g_rfCodeEditorStartLanguageServer(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfResult r = rfCodeEditorStartLanguageServer(self, v0, a1.data(), a1.size());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfCodeEditorStartLanguageServer(self, node, a0.data(), a0.size());
     if (r < 0) { fail("rfCodeEditorStartLanguageServer", r); return; }
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfCodeEditorStopLanguageServer(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfResult r = rfCodeEditorStopLanguageServer(self, v0);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfResult r = rfCodeEditorStopLanguageServer(self, node);
     if (r < 0) { fail("rfCodeEditorStopLanguageServer", r); return; }
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfCodeEditorGetLanguageServerStatus(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     const char* o2 = nullptr;
     size_t o2n = 0;
-    RfResult r = rfCodeEditorGetLanguageServerStatus(self, v0, &o2, &o2n);
+    RfResult r = rfCodeEditorGetLanguageServerStatus(self, node, &o2, &o2n);
     if (r < 0) { fail("rfCodeEditorGetLanguageServerStatus", r); return; }
     std::string rv = std::string(o2 ? o2 : "", o2 ? o2n : 0);
     gen->SetReturnObject(&rv);
 }
 
 void g_rfDataGridSetData(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    CScriptArray* a0 = static_cast<CScriptArray*>(gen->GetArgObject(0));
+    asUINT na0 = a0 ? a0->GetSize() : 0;
+    RfGridColumn* ca0 = s.alloc<RfGridColumn>(na0);
+    for (asUINT i = 0; i < na0; i++) toC(*static_cast<const M_RfGridColumn*>(a0->At(i)), ca0[i], s);
     CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
     asUINT na1 = a1 ? a1->GetSize() : 0;
-    RfGridColumn* ca1 = s.alloc<RfGridColumn>(na1);
-    for (asUINT i = 0; i < na1; i++) toC(*static_cast<const M_RfGridColumn*>(a1->At(i)), ca1[i], s);
-    CScriptArray* a2 = static_cast<CScriptArray*>(gen->GetArgObject(2));
-    asUINT na2 = a2 ? a2->GetSize() : 0;
-    RfRow* ca2 = s.alloc<RfRow>(na2);
-    for (asUINT i = 0; i < na2; i++) toC(*static_cast<const M_RfRow*>(a2->At(i)), ca2[i], s);
-    RfResult r = rfDataGridSetData(self, v0, ca1, (uint32_t)na1, ca2, (uint32_t)na2);
+    RfRow* ca1 = s.alloc<RfRow>(na1);
+    for (asUINT i = 0; i < na1; i++) toC(*static_cast<const M_RfRow*>(a1->At(i)), ca1[i], s);
+    RfResult r = rfDataGridSetData(self, node, ca0, (uint32_t)na0, ca1, (uint32_t)na1);
     if (r < 0) { fail("rfDataGridSetData", r); return; }
 }
 
 void g_rfDataGridSetCell(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
     uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
-    uint32_t v2 = (uint32_t)gen->GetArgDWord(2);
-    RfValue c3{};
-    toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(3)), c3, s);
-    RfResult r = rfDataGridSetCell(self, v0, v1, v2, &c3);
+    RfValue c2{};
+    toC(*static_cast<const M_RfValue*>(gen->GetArgAddress(2)), c2, s);
+    RfResult r = rfDataGridSetCell(self, node, v0, v1, &c2);
     if (r < 0) { fail("rfDataGridSetCell", r); return; }
 }
 
 void g_rfDataGridGetCell(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
     uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
-    uint32_t v2 = (uint32_t)gen->GetArgDWord(2);
     RfValue o4{};
-    RfResult r = rfDataGridGetCell(self, v0, v1, v2, &o4);
+    RfResult r = rfDataGridGetCell(self, node, v0, v1, &o4);
     if (r < 0) { fail("rfDataGridGetCell", r); return; }
     M_RfValue rv_; fromC(o4, rv_); gen->SetReturnObject(&rv_);
 }
 
 void g_rfDataGridGetDataRow(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    uint32_t v1 = (uint32_t)gen->GetArgDWord(1);
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    uint32_t v0 = (uint32_t)gen->GetArgDWord(0);
     uint32_t o3{};
-    RfResult r = rfDataGridGetDataRow(self, v0, v1, &o3);
+    RfResult r = rfDataGridGetDataRow(self, node, v0, &o3);
     if (r < 0) { fail("rfDataGridGetDataRow", r); return; }
     gen->SetReturnDWord((asDWORD)(o3));
 }
 
 void g_rfDataGridNextEvent(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     RfGridEvent o2{};
     o2.sType = RF_STRUCTURE_TYPE_GRID_EVENT;
-    RfResult r = rfDataGridNextEvent(self, v0, &o2);
+    RfResult r = rfDataGridNextEvent(self, node, &o2);
     if (r < 0) { fail("rfDataGridNextEvent", r); return; }
-    fromC(o2, *static_cast<M_RfGridEvent*>(gen->GetArgAddress(1)));
+    fromC(o2, *static_cast<M_RfGridEvent*>(gen->GetArgAddress(0)));
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfDataGridGetSelection(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     uint32_t o2{};
     uint32_t o3{};
     uint32_t o5n = 0;
     std::vector<RfGridRange> o5;
-    RfResult r = rfDataGridGetSelection(self, v0, &o2, &o3, &o5n, nullptr);
+    RfResult r = rfDataGridGetSelection(self, node, &o2, &o3, &o5n, nullptr);
     if (r < 0) { fail("rfDataGridGetSelection", r); return; }
     o5.resize(o5n);
-    r = rfDataGridGetSelection(self, v0, &o2, &o3, &o5n, o5.data());
+    r = rfDataGridGetSelection(self, node, &o2, &o3, &o5n, o5.data());
     if (r < 0) { fail("rfDataGridGetSelection", r); return; }
     o5.resize(o5n);
-    *static_cast<uint32_t*>(gen->GetArgAddress(1)) = (uint32_t)(o2);
-    *static_cast<uint32_t*>(gen->GetArgAddress(2)) = (uint32_t)(o3);
+    *static_cast<uint32_t*>(gen->GetArgAddress(0)) = (uint32_t)(o2);
+    *static_cast<uint32_t*>(gen->GetArgAddress(1)) = (uint32_t)(o3);
     CScriptArray* ao5 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<GridRange>"), (asUINT)(o5n));
     for (asUINT i = 0; i < (asUINT)(o5n); i++) fromC(o5.data()[i], *static_cast<M_RfGridRange*>(ao5->At(i)));
-    *static_cast<CScriptArray**>(gen->GetArgAddress(3)) = ao5;
+    *static_cast<CScriptArray**>(gen->GetArgAddress(2)) = ao5;
 }
 
 void g_rfDataGridPaste(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    const std::string& a1 = *static_cast<const std::string*>(gen->GetArgAddress(1));
-    RfResult r = rfDataGridPaste(self, v0, a1.data(), a1.size());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfDataGridPaste(self, node, a0.data(), a0.size());
     if (r < 0) { fail("rfDataGridPaste", r); return; }
 }
 
@@ -6831,12 +7147,13 @@ void g_rfCompileScripts(asIScriptGeneric* gen) {
 }
 
 void g_rfCodeEditorAttachScript(asIScriptGeneric* gen) {
-    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
     Scratch s;
-    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
-    RfCodeEditorScriptInfo c1{};
-    toC(*static_cast<const M_RfCodeEditorScriptInfo*>(gen->GetArgAddress(1)), c1, s);
-    RfResult r = rfCodeEditorAttachScript(self, v0, &c1);
+    RfCodeEditorScriptInfo c0{};
+    toC(*static_cast<const M_RfCodeEditorScriptInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfCodeEditorAttachScript(self, node, &c0);
     if (r < 0) { fail("rfCodeEditorAttachScript", r); return; }
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
@@ -7779,6 +8096,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "RendererPreference",
         "WindowMaterial",
         "AppEventType",
+        "Lifecycle",
         "FileDialogType",
         "Skin",
         "SkinScheme",
@@ -7943,6 +8261,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_TEXT_FORMAT", 90},
         {"StructureType", "RF_STRUCTURE_TYPE_TEXT_SELECTION", 91},
         {"StructureType", "RF_STRUCTURE_TYPE_BEFORE_INPUT", 92},
+        {"StructureType", "RF_STRUCTURE_TYPE_SAVED_STATE_INFO", 93},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -8183,6 +8502,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEventType", "RF_APP_EVENT_CLIPBOARD_TEXT", 8},
         {"AppEventType", "RF_APP_EVENT_FILES_CHOSEN", 9},
         {"AppEventType", "RF_APP_EVENT_REQUEST_FAILED", 10},
+        {"AppEventType", "RF_APP_EVENT_LIFECYCLE", 11},
+        {"Lifecycle", "RF_LIFECYCLE_SHOWN", 0},
+        {"Lifecycle", "RF_LIFECYCLE_HIDDEN", 1},
+        {"Lifecycle", "RF_LIFECYCLE_FREEZE", 2},
+        {"Lifecycle", "RF_LIFECYCLE_RESUME", 3},
+        {"Lifecycle", "RF_LIFECYCLE_LOW_MEMORY", 4},
+        {"Lifecycle", "RF_LIFECYCLE_QUIT_REQUESTED", 5},
+        {"Lifecycle", "RF_LIFECYCLE_ONLINE", 6},
+        {"Lifecycle", "RF_LIFECYCLE_OFFLINE", 7},
         {"FileDialogType", "RF_FILE_DIALOG_OPEN", 0},
         {"FileDialogType", "RF_FILE_DIALOG_OPEN_MULTIPLE", 1},
         {"FileDialogType", "RF_FILE_DIALOG_SAVE", 2},
@@ -8610,6 +8938,25 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "InspectBuilder",
         "Store",
         "StoreQuery",
+        "UiData",
+        "UiUndo",
+        "UiStyles",
+        "UiAssets",
+        "UiTargets",
+        "UiLocale",
+        "UiEditing",
+        "UiMotion",
+        "UiObservers",
+        "UiRouter",
+        "UiNet",
+        "UiStorage",
+        "UiDocuments",
+        "UiEngine",
+        "UiEngineTypes",
+        "UiEnginePlugins",
+        "UiEngineScripts",
+        "UiEngineOwners",
+        "UiTools",
     };
     for (const char* n : kRefTypes)
         if ((r = e->RegisterObjectType(n, 0, asOBJ_REF | asOBJ_NOCOUNT)) < 0) return bad(r, n);
@@ -8667,6 +9014,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WindowCreateInfo", (int)sizeof(M_RfWindowCreateInfo), asOBJ_VALUE | asGetTypeTraits<M_RfWindowCreateInfo>()},
         {"WindowState", (int)sizeof(M_RfWindowState), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfWindowState>()},
         {"AppEvent", (int)sizeof(M_RfAppEvent), asOBJ_VALUE | asGetTypeTraits<M_RfAppEvent>()},
+        {"SavedStateInfo", (int)sizeof(M_RfSavedStateInfo), asOBJ_VALUE | asGetTypeTraits<M_RfSavedStateInfo>()},
         {"FileDialogInfo", (int)sizeof(M_RfFileDialogInfo), asOBJ_VALUE | asGetTypeTraits<M_RfFileDialogInfo>()},
         {"NodeGraphViewInfo", (int)sizeof(M_RfNodeGraphViewInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfNodeGraphViewInfo>()},
         {"NodeGraphView", (int)sizeof(M_RfNodeGraphView), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfNodeGraphView>()},
@@ -8733,6 +9081,14 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TextFormat", (int)sizeof(M_RfTextFormat), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTextFormat>()},
         {"TextSelection", (int)sizeof(M_RfTextSelection), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTextSelection>()},
         {"BeforeInput", (int)sizeof(M_RfBeforeInput), asOBJ_VALUE | asGetTypeTraits<M_RfBeforeInput>()},
+        {"NodeScroll", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"NodeTree", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"NodeDataGrid", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"NodeDock", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"NodeCodeEditor", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"NodePropertyGrid", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"NodeNodeGraph", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"NodeControls", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"IntSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
         {"FloatSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
         {"BoolSignal", (int)sizeof(ScriptSignal), asOBJ_VALUE | asGetTypeTraits<ScriptSignal>()},
@@ -8871,6 +9227,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEvent", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfAppEvent>},
         {"AppEvent", asBEHAVE_CONSTRUCT, "void f(const AppEvent &in other)", valueCopy<M_RfAppEvent>},
         {"AppEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfAppEvent>},
+        {"SavedStateInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfSavedStateInfo>},
+        {"SavedStateInfo", asBEHAVE_CONSTRUCT, "void f(const SavedStateInfo &in other)", valueCopy<M_RfSavedStateInfo>},
+        {"SavedStateInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfSavedStateInfo>},
         {"FileDialogInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfFileDialogInfo>},
         {"FileDialogInfo", asBEHAVE_CONSTRUCT, "void f(const FileDialogInfo &in other)", valueCopy<M_RfFileDialogInfo>},
         {"FileDialogInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfFileDialogInfo>},
@@ -9340,6 +9699,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WindowCreateInfo", "Window@ parent", asOFFSET(M_RfWindowCreateInfo, parent)},
         {"WindowCreateInfo", "Rect anchor", asOFFSET(M_RfWindowCreateInfo, anchor)},
         {"WindowCreateInfo", "bool grab", asOFFSET(M_RfWindowCreateInfo, grab)},
+        {"WindowCreateInfo", "string stateKey", asOFFSET(M_RfWindowCreateInfo, stateKey)},
         {"WindowState", "uint width", asOFFSET(M_RfWindowState, width)},
         {"WindowState", "uint height", asOFFSET(M_RfWindowState, height)},
         {"WindowState", "float scale", asOFFSET(M_RfWindowState, scale)},
@@ -9352,6 +9712,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WindowState", "bool gpu", asOFFSET(M_RfWindowState, gpu)},
         {"WindowState", "bool transparent", asOFFSET(M_RfWindowState, transparent)},
         {"WindowState", "WindowMaterial material", asOFFSET(M_RfWindowState, material)},
+        {"WindowState", "bool maximized", asOFFSET(M_RfWindowState, maximized)},
+        {"WindowState", "bool shown", asOFFSET(M_RfWindowState, shown)},
         {"AppEvent", "AppEventType type", asOFFSET(M_RfAppEvent, type)},
         {"AppEvent", "Window@ window", asOFFSET(M_RfAppEvent, window)},
         {"AppEvent", "uint width", asOFFSET(M_RfAppEvent, width)},
@@ -9366,6 +9728,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEvent", "uint accentColor", asOFFSET(M_RfAppEvent, accentColor)},
         {"AppEvent", "uint64 request", asOFFSET(M_RfAppEvent, request)},
         {"AppEvent", "string text", asOFFSET(M_RfAppEvent, text)},
+        {"AppEvent", "Lifecycle lifecycle", asOFFSET(M_RfAppEvent, lifecycle)},
+        {"SavedStateInfo", "string folder", asOFFSET(M_RfSavedStateInfo, folder)},
+        {"SavedStateInfo", "string path", asOFFSET(M_RfSavedStateInfo, path)},
+        {"SavedStateInfo", "uint autosaveMs", asOFFSET(M_RfSavedStateInfo, autosaveMs)},
         {"FileDialogInfo", "FileDialogType type", asOFFSET(M_RfFileDialogInfo, type)},
         {"FileDialogInfo", "Window@ parent", asOFFSET(M_RfFileDialogInfo, parent)},
         {"FileDialogInfo", "string title", asOFFSET(M_RfFileDialogInfo, title)},
@@ -9705,492 +10071,530 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     };
     for (const Property& p : kProperties)
         if ((r = e->RegisterObjectProperty(p.type, p.decl, p.offset)) < 0) return bad(r, p.decl);
-    struct Method { const char* type; const char* decl; asGENFUNC_t fn; RfFeatureFlags feature; };
+    struct Method { const char* type; const char* ns; const char* decl; asGENFUNC_t fn; RfFeatureFlags feature; };
     static const Method kMethods[] = {
-        {"Node", "bool opEquals(const Node &in other) const", u64Equals<RfNode>, 0},
-        {"Node", "bool isNull() const", u64IsNull<RfNode>, 0},
-        {"Watch", "bool opEquals(const Watch &in other) const", u64Equals<RfWatch>, 0},
-        {"Watch", "bool isNull() const", u64IsNull<RfWatch>, 0},
-        {"Owner", "bool opEquals(const Owner &in other) const", u64Equals<RfOwner>, 0},
-        {"Owner", "bool isNull() const", u64IsNull<RfOwner>, 0},
-        {"Script", "bool opEquals(const Script &in other) const", u64Equals<RfScript>, 0},
-        {"Script", "bool isNull() const", u64IsNull<RfScript>, 0},
-        {"CancelGroup", "bool opEquals(const CancelGroup &in other) const", u64Equals<RfCancelGroup>, 0},
-        {"CancelGroup", "bool isNull() const", u64IsNull<RfCancelGroup>, 0},
-        {"Observer", "bool opEquals(const Observer &in other) const", u64Equals<RfObserver>, 0},
-        {"Observer", "bool isNull() const", u64IsNull<RfObserver>, 0},
-        {"Fetch", "bool opEquals(const Fetch &in other) const", u64Equals<RfFetch>, 0},
-        {"Fetch", "bool isNull() const", u64IsNull<RfFetch>, 0},
-        {"Socket", "bool opEquals(const Socket &in other) const", u64Equals<RfSocket>, 0},
-        {"Socket", "bool isNull() const", u64IsNull<RfSocket>, 0},
-        {"Value", "double get_number(uint index) const property", fa_RfValue_number_get, 0},
-        {"Value", "void set_number(uint index, double value) property", fa_RfValue_number_set, 0},
-        {"Value", "Value &opAssign(const Value &in other)", valueAssign<M_RfValue>, 0},
-        {"DrawCommand", "float get_v(uint index) const property", fa_RfDrawCommand_v_get, 0},
-        {"DrawCommand", "void set_v(uint index, float value) property", fa_RfDrawCommand_v_set, 0},
-        {"ChildPlacement", "float get_transform(uint index) const property", fa_RfChildPlacement_transform_get, 0},
-        {"ChildPlacement", "void set_transform(uint index, float value) property", fa_RfChildPlacement_transform_set, 0},
-        {"InputEvent", "InputEvent &opAssign(const InputEvent &in other)", valueAssign<M_RfInputEvent>, 0},
-        {"Action", "Action &opAssign(const Action &in other)", valueAssign<M_RfAction>, 0},
-        {"MotionInfo", "MotionInfo &opAssign(const MotionInfo &in other)", valueAssign<M_RfMotionInfo>, 0},
-        {"Field", "Field &opAssign(const Field &in other)", valueAssign<M_RfField>, 0},
-        {"PropertyDesc", "PropertyDesc &opAssign(const PropertyDesc &in other)", valueAssign<M_RfPropertyDesc>, 0},
-        {"EventDesc", "EventDesc &opAssign(const EventDesc &in other)", valueAssign<M_RfEventDesc>, 0},
-        {"TypeCreateInfo", "TypeCreateInfo &opAssign(const TypeCreateInfo &in other)", valueAssign<M_RfTypeCreateInfo>, 0},
-        {"WidgetEvent", "WidgetEvent &opAssign(const WidgetEvent &in other)", valueAssign<M_RfWidgetEvent>, 0},
-        {"ClipboardContent", "ClipboardContent &opAssign(const ClipboardContent &in other)", valueAssign<M_RfClipboardContent>, 0},
-        {"Row", "Row &opAssign(const Row &in other)", valueAssign<M_RfRow>, 0},
-        {"PropertyField", "PropertyField &opAssign(const PropertyField &in other)", valueAssign<M_RfPropertyField>, 0},
-        {"TypeInfo", "TypeInfo &opAssign(const TypeInfo &in other)", valueAssign<M_RfTypeInfo>, 0},
-        {"PropertyInfo", "PropertyInfo &opAssign(const PropertyInfo &in other)", valueAssign<M_RfPropertyInfo>, 0},
-        {"RenderToImageInfo", "RenderToImageInfo &opAssign(const RenderToImageInfo &in other)", valueAssign<M_RfRenderToImageInfo>, 0},
-        {"PropertyValue", "PropertyValue &opAssign(const PropertyValue &in other)", valueAssign<M_RfPropertyValue>, 0},
-        {"NodeCreateInfo", "NodeCreateInfo &opAssign(const NodeCreateInfo &in other)", valueAssign<M_RfNodeCreateInfo>, 0},
-        {"DocumentPolicy", "DocumentPolicy &opAssign(const DocumentPolicy &in other)", valueAssign<M_RfDocumentPolicy>, 0},
-        {"DocumentInfo", "DocumentInfo &opAssign(const DocumentInfo &in other)", valueAssign<M_RfDocumentInfo>, 0},
-        {"SignalWrite", "SignalWrite &opAssign(const SignalWrite &in other)", valueAssign<M_RfSignalWrite>, 0},
-        {"WatchInfo", "WatchInfo &opAssign(const WatchInfo &in other)", valueAssign<M_RfWatchInfo>, 0},
-        {"SignalChange", "SignalChange &opAssign(const SignalChange &in other)", valueAssign<M_RfSignalChange>, 0},
-        {"NodeBox", "float get_toScreen(uint index) const property", fa_RfNodeBox_toScreen_get, 0},
-        {"NodeBox", "void set_toScreen(uint index, float value) property", fa_RfNodeBox_toScreen_set, 0},
-        {"EventInfo", "EventInfo &opAssign(const EventInfo &in other)", valueAssign<M_RfEventInfo>, 0},
-        {"Command", "Command &opAssign(const Command &in other)", valueAssign<M_RfCommand>, 0},
-        {"ExtensionProperties", "ExtensionProperties &opAssign(const ExtensionProperties &in other)", valueAssign<M_RfExtensionProperties>, 0},
-        {"AppCreateInfo", "AppCreateInfo &opAssign(const AppCreateInfo &in other)", valueAssign<M_RfAppCreateInfo>, 0},
-        {"WindowCreateInfo", "WindowCreateInfo &opAssign(const WindowCreateInfo &in other)", valueAssign<M_RfWindowCreateInfo>, 0},
-        {"AppEvent", "AppEvent &opAssign(const AppEvent &in other)", valueAssign<M_RfAppEvent>, 0},
-        {"FileDialogInfo", "FileDialogInfo &opAssign(const FileDialogInfo &in other)", valueAssign<M_RfFileDialogInfo>, 0},
-        {"PropertyEvent", "PropertyEvent &opAssign(const PropertyEvent &in other)", valueAssign<M_RfPropertyEvent>, 0},
-        {"ToolsInfo", "ToolsInfo &opAssign(const ToolsInfo &in other)", valueAssign<M_RfToolsInfo>, 0},
-        {"CodeDiagnostic", "CodeDiagnostic &opAssign(const CodeDiagnostic &in other)", valueAssign<M_RfCodeDiagnostic>, 0},
-        {"CodeTextEdit", "CodeTextEdit &opAssign(const CodeTextEdit &in other)", valueAssign<M_RfCodeTextEdit>, 0},
-        {"CodeEvent", "CodeEvent &opAssign(const CodeEvent &in other)", valueAssign<M_RfCodeEvent>, 0},
-        {"GridColumn", "GridColumn &opAssign(const GridColumn &in other)", valueAssign<M_RfGridColumn>, 0},
-        {"GridEvent", "GridEvent &opAssign(const GridEvent &in other)", valueAssign<M_RfGridEvent>, 0},
-        {"UndoState", "UndoState &opAssign(const UndoState &in other)", valueAssign<M_RfUndoState>, 0},
-        {"Diagnostic", "Diagnostic &opAssign(const Diagnostic &in other)", valueAssign<M_RfDiagnostic>, 0},
-        {"ScriptInfo", "ScriptInfo &opAssign(const ScriptInfo &in other)", valueAssign<M_RfScriptInfo>, 0},
-        {"ScriptDiagnostic", "ScriptDiagnostic &opAssign(const ScriptDiagnostic &in other)", valueAssign<M_RfScriptDiagnostic>, 0},
-        {"ScriptQuery", "ScriptQuery &opAssign(const ScriptQuery &in other)", valueAssign<M_RfScriptQuery>, 0},
-        {"ScriptAnswer", "ScriptAnswer &opAssign(const ScriptAnswer &in other)", valueAssign<M_RfScriptAnswer>, 0},
-        {"ScriptCompileInfo", "ScriptCompileInfo &opAssign(const ScriptCompileInfo &in other)", valueAssign<M_RfScriptCompileInfo>, 0},
-        {"ScriptArtifact", "ScriptArtifact &opAssign(const ScriptArtifact &in other)", valueAssign<M_RfScriptArtifact>, 0},
-        {"CompileScriptsInfo", "CompileScriptsInfo &opAssign(const CompileScriptsInfo &in other)", valueAssign<M_RfCompileScriptsInfo>, 0},
-        {"CodeEditorScriptInfo", "CodeEditorScriptInfo &opAssign(const CodeEditorScriptInfo &in other)", valueAssign<M_RfCodeEditorScriptInfo>, 0},
-        {"WidgetProblem", "WidgetProblem &opAssign(const WidgetProblem &in other)", valueAssign<M_RfWidgetProblem>, 0},
-        {"PluginLoadInfo", "PluginLoadInfo &opAssign(const PluginLoadInfo &in other)", valueAssign<M_RfPluginLoadInfo>, 0},
-        {"PluginState", "PluginState &opAssign(const PluginState &in other)", valueAssign<M_RfPluginState>, 0},
-        {"ImageData", "ImageData &opAssign(const ImageData &in other)", valueAssign<M_RfImageData>, 0},
-        {"MeshVertex", "float get_position(uint index) const property", fa_RfMeshVertex_position_get, 0},
-        {"MeshVertex", "void set_position(uint index, float value) property", fa_RfMeshVertex_position_set, 0},
-        {"MeshVertex", "float get_normal(uint index) const property", fa_RfMeshVertex_normal_get, 0},
-        {"MeshVertex", "void set_normal(uint index, float value) property", fa_RfMeshVertex_normal_set, 0},
-        {"MeshVertex", "float get_uv(uint index) const property", fa_RfMeshVertex_uv_get, 0},
-        {"MeshVertex", "void set_uv(uint index, float value) property", fa_RfMeshVertex_uv_set, 0},
-        {"Draw3d", "float get_model(uint index) const property", fa_RfDraw3d_model_get, 0},
-        {"Draw3d", "void set_model(uint index, float value) property", fa_RfDraw3d_model_set, 0},
-        {"Draw3d", "Draw3d &opAssign(const Draw3d &in other)", valueAssign<M_RfDraw3d>, 0},
-        {"Scene3d", "float get_view(uint index) const property", fa_RfScene3d_view_get, 0},
-        {"Scene3d", "void set_view(uint index, float value) property", fa_RfScene3d_view_set, 0},
-        {"Scene3d", "float get_projection(uint index) const property", fa_RfScene3d_projection_get, 0},
-        {"Scene3d", "void set_projection(uint index, float value) property", fa_RfScene3d_projection_set, 0},
-        {"Scene3d", "float get_light(uint index) const property", fa_RfScene3d_light_get, 0},
-        {"Scene3d", "void set_light(uint index, float value) property", fa_RfScene3d_light_set, 0},
-        {"ObserverInfo", "ObserverInfo &opAssign(const ObserverInfo &in other)", valueAssign<M_RfObserverInfo>, 0},
-        {"HttpHeader", "HttpHeader &opAssign(const HttpHeader &in other)", valueAssign<M_RfHttpHeader>, 0},
-        {"FormField", "FormField &opAssign(const FormField &in other)", valueAssign<M_RfFormField>, 0},
-        {"FetchInfo", "FetchInfo &opAssign(const FetchInfo &in other)", valueAssign<M_RfFetchInfo>, 0},
-        {"FetchEvent", "FetchEvent &opAssign(const FetchEvent &in other)", valueAssign<M_RfFetchEvent>, 0},
-        {"SocketInfo", "SocketInfo &opAssign(const SocketInfo &in other)", valueAssign<M_RfSocketInfo>, 0},
-        {"SocketEvent", "SocketEvent &opAssign(const SocketEvent &in other)", valueAssign<M_RfSocketEvent>, 0},
-        {"NavigateInfo", "NavigateInfo &opAssign(const NavigateInfo &in other)", valueAssign<M_RfNavigateInfo>, 0},
-        {"RouteInfo", "RouteInfo &opAssign(const RouteInfo &in other)", valueAssign<M_RfRouteInfo>, 0},
-        {"LocaleInfo", "LocaleInfo &opAssign(const LocaleInfo &in other)", valueAssign<M_RfLocaleInfo>, 0},
-        {"FormatItem", "FormatItem &opAssign(const FormatItem &in other)", valueAssign<M_RfFormatItem>, 0},
-        {"FormatInfo", "FormatInfo &opAssign(const FormatInfo &in other)", valueAssign<M_RfFormatInfo>, 0},
-        {"StoreInfo", "StoreInfo &opAssign(const StoreInfo &in other)", valueAssign<M_RfStoreInfo>, 0},
-        {"StoreField", "StoreField &opAssign(const StoreField &in other)", valueAssign<M_RfStoreField>, 0},
-        {"StoreIndex", "StoreIndex &opAssign(const StoreIndex &in other)", valueAssign<M_RfStoreIndex>, 0},
-        {"StoreCollectionInfo", "StoreCollectionInfo &opAssign(const StoreCollectionInfo &in other)", valueAssign<M_RfStoreCollectionInfo>, 0},
-        {"StoreWrite", "StoreWrite &opAssign(const StoreWrite &in other)", valueAssign<M_RfStoreWrite>, 0},
-        {"StoreWriteInfo", "StoreWriteInfo &opAssign(const StoreWriteInfo &in other)", valueAssign<M_RfStoreWriteInfo>, 0},
-        {"StoreCondition", "StoreCondition &opAssign(const StoreCondition &in other)", valueAssign<M_RfStoreCondition>, 0},
-        {"StoreSortKey", "StoreSortKey &opAssign(const StoreSortKey &in other)", valueAssign<M_RfStoreSortKey>, 0},
-        {"StoreQueryInfo", "StoreQueryInfo &opAssign(const StoreQueryInfo &in other)", valueAssign<M_RfStoreQueryInfo>, 0},
-        {"StoreChange", "StoreChange &opAssign(const StoreChange &in other)", valueAssign<M_RfStoreChange>, 0},
-        {"StoreViewInfo", "StoreViewInfo &opAssign(const StoreViewInfo &in other)", valueAssign<M_RfStoreViewInfo>, 0},
-        {"TextEditInfo", "TextEditInfo &opAssign(const TextEditInfo &in other)", valueAssign<M_RfTextEditInfo>, 0},
-        {"BeforeInput", "BeforeInput &opAssign(const BeforeInput &in other)", valueAssign<M_RfBeforeInput>, 0},
-        {nullptr, "uint getApiVersion()", g_rfGetApiVersion, 0},
-        {"Context", "string getSchemaJson()", g_rfGetSchemaJson, 0},
-        {"Context", "Atom intern(const string &in name)", g_rfIntern, 0},
-        {"Context", "string getAtomName(Atom atom)", g_rfGetAtomName, 0},
-        {"Context", "string getAtomName(const string &in atom)", g_rfGetAtomName_1, 0},
-        {"Context", "array<TypeId>@ enumerateTypes()", g_rfEnumerateTypes, 0},
-        {"Context", "TypeId registerType(const TypeCreateInfo &in createInfo)", g_rfRegisterType, 0},
-        {"Widget", "WidgetState getState()", g_rfWidgetGetState, 0},
-        {"Widget", "Value getProperty(Atom property_)", g_rfWidgetGetProperty, 0},
-        {"Widget", "string getVariable(const string &in name)", g_rfWidgetGetVariable, 0},
-        {"Widget", "void measureText(const string &in text, const TextStyle &in style, float maxWidth, float &out width, float &out height)", g_rfWidgetMeasureText, 0},
-        {"Widget", "void measureText(const string &in text, float maxWidth, float &out width, float &out height)", g_rfWidgetMeasureText_1, 0},
-        {"Widget", "Mode getMode()", g_rfWidgetGetMode, 0},
-        {"Widget", "void requestRepaint()", g_rfWidgetRequestRepaint, 0},
-        {"Widget", "void requestLayout()", g_rfWidgetRequestLayout, 0},
-        {"Widget", "void requestFrame()", g_rfWidgetRequestFrame, 0},
-        {"Widget", "void requestTick()", g_rfWidgetRequestTick, 0},
-        {"Widget", "void requestTickAt(double time)", g_rfWidgetRequestTickAt, 0},
-        {"Widget", "void moveChild(uint index, const ChildPlacement &in placement)", g_rfWidgetMoveChild, 0},
-        {"Widget", "void setChildSpace(const ChildSpace &in space)", g_rfWidgetSetChildSpace, 0},
-        {"Widget", "void focus()", g_rfWidgetFocus, 0},
-        {"Widget", "void setClipboard(const ClipboardContent &in content)", g_rfWidgetSetClipboard, 0},
-        {"Widget", "void requestPaste()", g_rfWidgetRequestPaste, 0},
-        {"Widget", "bool paintFocusRing(Painter@ painter, const Rect &in rect, float radius)", g_rfWidgetPaintFocusRing, 0},
-        {"Widget", "void emit(const string &in name, const Value &in payload)", g_rfWidgetEmit, 0},
-        {"Widget", "void emit(const string &in name)", g_rfWidgetEmit_1, 0},
-        {"Widget", "void setProperty(Atom property_, const Value &in value)", g_rfWidgetSetProperty, 0},
-        {"Widget", "void setImeArea(const Rect &in caret)", g_rfWidgetSetImeArea, 0},
-        {"Widget", "void setImeArea()", g_rfWidgetSetImeArea_1, 0},
-        {"Widget", "array<Node>@ getChildren()", g_rfWidgetGetChildren, 0},
-        {"Widget", "Size measureChild(Node child, float availableWidth, float availableHeight)", g_rfWidgetMeasureChild, 0},
-        {"Children", "uint getCount()", g_rfChildrenGetCount, 0},
-        {"Children", "Node getNode(uint index)", g_rfChildrenGetNode, 0},
-        {"Children", "Size measure(uint index, float availableWidth, float availableHeight)", g_rfChildrenMeasure, 0},
-        {"Children", "void place(uint index, const Rect &in rect)", g_rfChildrenPlace, 0},
-        {"Children", "void placeWith(uint index, const Rect &in rect, const ChildPlacement &in placement)", g_rfChildrenPlaceWith, 0},
-        {"Children", "void setSpace(const ChildSpace &in space)", g_rfChildrenSetSpace, 0},
-        {"Widget", "TextLayout@ layoutText(const string &in text, const TextStyle &in style, float maxWidth)", g_rfWidgetLayoutText, 0},
-        {"Widget", "TextLayout@ layoutText(const string &in text, float maxWidth)", g_rfWidgetLayoutText_1, 0},
-        {"TextLayout", "TextMetrics getMetrics()", g_rfTextLayoutGetMetrics, 0},
-        {"TextLayout", "TextLine getLine(uint index)", g_rfTextLayoutGetLine, 0},
-        {"TextLayout", "Rect getCaret(uint64 offset)", g_rfTextLayoutGetCaret, 0},
-        {"TextLayout", "uint64 hitTest(float x, float y)", g_rfTextLayoutHitTest, 0},
-        {"TextLayout", "array<Rect>@ getSelectionRects(uint64 start, uint64 end)", g_rfTextLayoutGetSelectionRects, 0},
-        {"Painter", "void textLayout(TextLayout@ layout, float x, float y, uint color)", g_rfPaintTextLayout, 0},
-        {"Painter", "void rect(const Rect &in rect, float radius, uint color)", g_rfPaintRect, 0},
-        {"Painter", "void gradient(const Rect &in rect, float radius, uint topColor, uint bottomColor)", g_rfPaintGradient, 0},
-        {"Painter", "void border(const Rect &in rect, float radius, float width, uint color)", g_rfPaintBorder, 0},
-        {"Painter", "void text(const string &in text, const TextStyle &in style, float x, float y)", g_rfPaintText, 0},
-        {"Painter", "void text(const string &in text, float x, float y)", g_rfPaintText_1, 0},
-        {"Painter", "void path(const array<DrawCommand>@+ commands)", g_rfPaintPath, 0},
-        {"Painter", "bool image(const string &in name, const Rect &in rect)", g_rfPaintImage, 0},
-        {"Painter", "void pushClip(const Rect &in rect, float radius)", g_rfPaintPushClip, 0},
-        {"Painter", "void popClip()", g_rfPaintPopClip, 0},
-        {"Painter", "void pushTransform(const array<float>@+ matrix)", g_rfPaintPushTransform, 0},
-        {"Painter", "void popTransform()", g_rfPaintPopTransform, 0},
-        {"AccessBuilder", "void begin(uint64 id, const string &in role, const string &in name, const Rect &in bounds)", g_rfAccessBegin, 0},
-        {"AccessBuilder", "void setValue(const string &in value)", g_rfAccessSetValue, 0},
-        {"AccessBuilder", "void addAction(const string &in action)", g_rfAccessAddAction, 0},
-        {"AccessBuilder", "void end()", g_rfAccessEnd, 0},
-        {"InspectBuilder", "void begin(const string &in kind, const string &in id, const Rect &in rect)", g_rfInspectBegin, 0},
-        {"InspectBuilder", "void end()", g_rfInspectEnd, 0},
-        {"InspectBuilder", "void setLabel(const string &in label)", g_rfInspectSetLabel, 0},
-        {"InspectBuilder", "void setState(RegionStateFlags state)", g_rfInspectSetState, 0},
-        {"InspectBuilder", "void addProperty(const string &in name, const Value &in value, bool editable)", g_rfInspectAddProperty, 0},
-        {"InspectBuilder", "void addChoice(const string &in name, const string &in value, const string &in choices, bool editable)", g_rfInspectAddChoice, 0},
-        {"InspectBuilder", "void addVariable(const string &in name)", g_rfInspectAddVariable, 0},
-        {"InspectBuilder", "void setAccessId(uint64 accessId)", g_rfInspectSetAccessId, 0},
-        {"Widget", "void setRegionError(const string &in message)", g_rfWidgetSetRegionError, 0},
-        {"Context", "TypeId findType(Atom name)", g_rfFindType, 0},
-        {"Context", "TypeId findType(const string &in name)", g_rfFindType_1, 0},
-        {"Context", "TypeInfo getTypeInfo(TypeId type)", g_rfGetTypeInfo, 0},
-        {"Context", "PropertyInfo getPropertyInfo(TypeId type, uint index)", g_rfGetPropertyInfo, 0},
-        {"Context", "void beginTransaction()", g_rfBeginTransaction, 0},
-        {"Context", "void commitTransaction()", g_rfCommitTransaction, 0},
-        {"Context", "Node createNode(const NodeCreateInfo &in createInfo)", g_rfCreateNode, 0},
-        {"Context", "void destroyNode(Node node)", g_rfDestroyNode, 0},
-        {"Context", "void removeNode(Node node)", g_rfRemoveNode, 0},
-        {"Context", "void startViewTransition()", g_rfStartViewTransition, 0},
-        {"Context", "bool skipViewTransition()", g_rfSkipViewTransition, 0},
-        {"Context", "void appendChild(Node parent, Node child)", g_rfAppendChild, 0},
-        {"Context", "void insertChild(Node parent, uint index, Node child)", g_rfInsertChild, 0},
-        {"Context", "void detachNode(Node node)", g_rfDetachNode, 0},
-        {"Context", "void setRoot(Node node)", g_rfSetRoot, 0},
-        {"Context", "void setProperty(Node node, Atom property_, const Value &in value)", g_rfSetProperty, 0},
-        {"Context", "void setProperty(Node node, const string &in property_, const Value &in value)", g_rfSetProperty_1, 0},
-        {"Context", "void setProperties(Node node, const array<PropertyValue>@+ values)", g_rfSetProperties, 0},
-        {"Context", "void setStyle(Node node, const string &in css)", g_rfSetStyle, 0},
-        {"Context", "Value getProperty(Node node, Atom property_)", g_rfGetProperty, 0},
-        {"Context", "Value getProperty(Node node, const string &in property_)", g_rfGetProperty_1, 0},
-        {"Context", "void update(float width, float height)", g_rfUpdate, 0},
-        {"Context", "Rect getLayout(Node node)", g_rfGetLayout, 0},
-        {"Context", "string getLastError()", g_rfGetLastError, 0},
-        {"Context", "Node loadMarkup(const string &in source)", g_rfLoadMarkup, 0},
-        {"Context", "void setStylesheet(const string &in name, const string &in css)", g_rfSetStylesheet, 0},
-        {"Context", "void setLanguageText(const string &in code, const string &in table)", g_rfSetLanguageText, 0},
-        {"Context", "void useLanguage(const string &in code)", g_rfUseLanguage, 0},
-        {"Context", "void setAssetBundle(const array<uint8>@+ bytes)", g_rfSetAssetBundle, 0},
-        {"Context", "void setAssetBundleSigned(const array<uint8>@+ bytes, const array<uint8>@+ publicKey)", g_rfSetAssetBundleSigned, 0},
-        {"Context", "void loadDocument(Node container, const DocumentInfo &in info)", g_rfLoadDocument, RF_FEATURE_SANDBOX_BIT},
-        {"Context", "bool unloadDocument(Node container)", g_rfUnloadDocument, RF_FEATURE_SANDBOX_BIT},
-        {"Context", "Node getDocument(Node node)", g_rfGetDocument, RF_FEATURE_SANDBOX_BIT},
-        {"Context", "void setAssetDirectory(const string &in path)", g_rfSetAssetDirectory, 0},
-        {"Context", "Node loadMarkupFile(const string &in path)", g_rfLoadMarkupFile, 0},
-        {"Context", "void loadComponents(const string &in source)", g_rfLoadComponents, RF_FEATURE_COMPONENTS_BIT},
-        {"Context", "void loadComponentsFile(const string &in path)", g_rfLoadComponentsFile, RF_FEATURE_COMPONENTS_BIT},
-        {"Context", "array<TypeId>@ enumerateComponents()", g_rfEnumerateComponents, RF_FEATURE_COMPONENTS_BIT},
-        {"Context", "void setStylesheetFile(const string &in name, const string &in path)", g_rfSetStylesheetFile, 0},
-        {"Context", "void loadLanguageFile(const string &in code, const string &in path)", g_rfLoadLanguageFile, 0},
-        {"Context", "uint assetsPending()", g_rfAssetsPending, 0},
-        {"Context", "void setImageBudget(uint64 bytes)", g_rfSetImageBudget, 0},
-        {"Context", "void getImageStats(uint64 &out bytes, uint64 &out peakBytes, uint64 &out decodes, uint64 &out evictions)", g_rfGetImageStats, 0},
-        {"Context", "void addSvg(const string &in name, const string &in source)", g_rfAddSvg, 0},
-        {"Context", "void setImage(const string &in name, uint width, uint height, const array<uint>@+ pixels)", g_rfSetImage, 0},
-        {"Context", "void createTarget(const string &in name, uint width, uint height)", g_rfCreateTarget, 0},
-        {"Context", "void resizeTarget(const string &in name, uint width, uint height)", g_rfResizeTarget, 0},
-        {"Context", "void destroyTarget(const string &in name)", g_rfDestroyTarget, 0},
-        {"Context", "void renderNodeToTarget(const string &in name, Node node, float scale, uint clearColor)", g_rfRenderNodeToTarget, 0},
-        {"Context", "void loadImage(const string &in name, const array<uint8>@+ bytes)", g_rfLoadImage, 0},
-        {"Context", "void setDrawing(const string &in name, const array<DrawCommand>@+ commands)", g_rfSetDrawing, 0},
-        {"Context", "void writeSignals(const array<SignalWrite>@+ writes)", g_rfWriteSignals, 0},
-        {"Context", "bool getSignal(const string &in path, Value &out value)", g_rfGetSignal, 0},
-        {"Context", "void bindProperty(Node node, Atom property_, const string &in binding)", g_rfBindProperty, 0},
-        {"Context", "void bindProperty(Node node, const string &in property_, const string &in binding)", g_rfBindProperty_1, 0},
-        {"Context", "Watch createWatch(const WatchInfo &in info, WatchFn@+ callback)", g_rfCreateWatch, 0},
-        {"Context", "void destroyWatch(Watch watch)", g_rfDestroyWatch, 0},
-        {"Context", "bool nextSignalChange(SignalChange &out change)", g_rfNextSignalChange, 0},
-        {"Context", "string dumpSignals()", g_rfDumpSignals, 0},
-        {"Context", "void setPropertySchema(const string &in name, const array<PropertyField>@+ fields)", g_rfSetPropertySchema, 0},
-        {"Context", "void input(const InputEvent &in event)", g_rfInput, 0},
-        {"Context", "void scrollTo(Node node, const ScrollToInfo &in info)", g_rfScrollTo, 0},
-        {"Context", "void scrollToIndex(Node node, uint index, const ScrollToIndexInfo &in info)", g_rfScrollToIndex, 0},
-        {"Context", "bool getVirtualRange(Node node, VirtualRange &out range)", g_rfGetVirtualRange, 0},
-        {"Context", "void scrollIntoView(Node node, ScrollAlign block, ScrollAlign inlineAlign, ScrollBehavior behavior)", g_rfScrollIntoView, 0},
-        {"Context", "void finishTransitions(Node node)", g_rfFinishTransitions, 0},
-        {"Context", "void setMotion(const MotionInfo &in info)", g_rfSetMotion, 0},
-        {"Context", "void getMotionValue(Node node, MotionChannel channel, float &out value, bool &out moving)", g_rfGetMotionValue, 0},
-        {"Context", "void setPointerCapture(Node node)", g_rfSetPointerCapture, 0},
-        {"Context", "string acceptDrop()", g_rfAcceptDrop, 0},
-        {"Context", "bool getImeArea(Rect &out rect)", g_rfGetImeArea, 0},
-        {"Context", "string dumpTree()", g_rfDumpTree, 0},
-        {"Context", "string dumpAccessibility()", g_rfDumpAccessibility, RF_FEATURE_ACCESSIBILITY_BIT},
-        {"Context", "string dumpRegions(Node node)", g_rfDumpRegions, 0},
-        {"Context", "void setRegionProperty(Node node, const string &in path, const string &in name, const Value &in value)", g_rfSetRegionProperty, 0},
-        {"Context", "void setDebugOverlay(bool enabled)", g_rfSetDebugOverlay, 0},
-        {"Context", "Mode getMode()", g_rfGetMode, 0},
-        {"Context", "void setMode(Mode mode)", g_rfSetMode, 0},
-        {"Context", "void setPreferredColorScheme(PreferredColorScheme scheme)", g_rfSetPreferredColorScheme, 0},
-        {"Context", "void setSubpixelOrder(SubpixelOrder order)", g_rfSetSubpixelOrder, 0},
-        {"Context", "void setTextContrast(float contrast)", g_rfSetTextContrast, 0},
-        {"Context", "void setClipboardKeys(bool enabled)", g_rfSetClipboardKeys, 0},
-        {"Context", "void focus(Node node)", g_rfFocus, 0},
-        {"Context", "bool nextAction(Action &out action)", g_rfNextAction, 0},
-        {"Context", "array<uint8>@ renderToImage(const RenderToImageInfo &in info)", g_rfRenderToImage, RF_FEATURE_CPU_RENDERER_BIT},
-        {nullptr, "void traceSetEnabled(uint enabled)", g_rfTraceSetEnabled, 0},
-        {nullptr, "uint traceName(const string &in name)", g_rfTraceName, 0},
-        {nullptr, "void traceBegin(uint name)", g_rfTraceBegin, 0},
-        {nullptr, "void traceEnd()", g_rfTraceEnd, 0},
-        {nullptr, "void traceCounter(uint name, double value)", g_rfTraceCounter, 0},
-        {nullptr, "void traceFrameMark()", g_rfTraceFrameMark, 0},
-        {nullptr, "void traceSave(const string &in path)", g_rfTraceSave, 0},
-        {"Context", "Node getRoot()", g_rfGetRoot, 0},
-        {"Context", "Node getParent(Node node)", g_rfGetParent, 0},
-        {"Context", "Node getFirstChild(Node node)", g_rfGetFirstChild, 0},
-        {"Context", "Node getLastChild(Node node)", g_rfGetLastChild, 0},
-        {"Context", "Node getNextSibling(Node node)", g_rfGetNextSibling, 0},
-        {"Context", "Node getPreviousSibling(Node node)", g_rfGetPreviousSibling, 0},
-        {"Context", "uint getChildCount(Node node)", g_rfGetChildCount, 0},
-        {"Context", "array<Node>@ getChildren(Node node)", g_rfGetChildren, 0},
-        {"Context", "TypeId getNodeType(Node node)", g_rfGetNodeType, 0},
-        {"Context", "Node getNodeById(const string &in id)", g_rfGetNodeById, 0},
-        {"Context", "Node querySelector(Node scope, const string &in selectors)", g_rfQuerySelector, 0},
-        {"Context", "array<Node>@ querySelectorAll(Node scope, const string &in selectors)", g_rfQuerySelectorAll, 0},
-        {"Context", "Node hitTest(float x, float y)", g_rfHitTest, 0},
-        {"Context", "bool getNodeBox(Node node, NodeBox &out box)", g_rfGetNodeBox, 0},
-        {"Context", "bool getComputedValue(Node node, Atom property_, Value &out value)", g_rfGetComputedValue, 0},
-        {"Context", "bool getComputedValue(Node node, const string &in property_, Value &out value)", g_rfGetComputedValue_1, 0},
-        {"Context", "string getText(Node node)", g_rfGetText, 0},
-        {"Context", "string getTextContent(Node node)", g_rfGetTextContent, 0},
-        {"Context", "EventInfo getEventInfo(TypeId type, uint index)", g_rfGetEventInfo, 0},
-        {"Context", "void setNodesDestroyedCallback(NodesDestroyedFn@+ callback)", g_rfSetNodesDestroyedCallback, 0},
-        {"Context", "array<Node>@ applyCommands(const array<Command>@+ commands)", g_rfApplyCommands, 0},
-        {nullptr, "FeatureFlags getFeatures()", g_rfGetFeatures, 0},
-        {nullptr, "array<ExtensionProperties>@ enumerateExtensions()", g_rfEnumerateExtensions, 0},
-        {"Context", "void enableWidgets()", g_rfEnableWidgets, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void setSkin(Skin skin)", g_rfSetSkin, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void setSkinCss(const string &in css)", g_rfSetSkinCss, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void nodeGraphSetView(Node node, const NodeGraphViewInfo &in info)", g_rfNodeGraphSetView, RF_FEATURE_NODE_GRAPH_BIT},
-        {"Context", "NodeGraphView nodeGraphGetView(Node node)", g_rfNodeGraphGetView, RF_FEATURE_NODE_GRAPH_BIT},
-        {"Context", "bool nodeGraphConvertPoint(Node node, const NodeGraphPointInfo &in info, float &out x, float &out y)", g_rfNodeGraphConvertPoint, RF_FEATURE_NODE_GRAPH_BIT},
-        {"Context", "bool setSkinScheme(SkinScheme scheme)", g_rfSetSkinScheme, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void dataGridSetColumnTemplate(Node grid, uint column, const string &in type, const string &in props)", g_rfDataGridSetColumnTemplate, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void treeClear(Node tree, uint toggleCount)", g_rfTreeClear, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "uint treeAddItem(Node tree, uint parent, const string &in label)", g_rfTreeAddItem, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void treeRemoveItem(Node tree, uint item)", g_rfTreeRemoveItem, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void treeSetItem(Node tree, uint item, const string &in name, const Value &in value)", g_rfTreeSetItem, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "TreeEvent treeGetEvent(Node tree)", g_rfTreeGetEvent, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "array<uint>@ treeGetSelection(Node tree)", g_rfTreeGetSelection, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "array<uint>@ treeGetMovedItems(Node tree)", g_rfTreeGetMovedItems, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void treeApplyMove(Node tree)", g_rfTreeApplyMove, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void treeSetSort(Node tree, const string &in key, bool descending, bool foldersFirst)", g_rfTreeSetSort, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void dockAttach(Node dock)", g_rfDockAttach, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "string dockSaveLayout(Node dock)", g_rfDockSaveLayout, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void dockRestoreLayout(Node dock, const string &in text)", g_rfDockRestoreLayout, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void dockMovePanel(Node panel, Node area, DockZone zone)", g_rfDockMovePanel, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void dockRemovePanel(Node panel)", g_rfDockRemovePanel, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void dockActivatePanel(Node panel)", g_rfDockActivatePanel, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void dockToggleMaximize(Node node)", g_rfDockToggleMaximize, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void propertyGridSetValues(Node grid, const string &in field, const array<Value>@+ values)", g_rfPropertyGridSetValues, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "bool propertyGridNextEvent(Node grid, PropertyEvent &out event)", g_rfPropertyGridNextEvent, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "bool propertyGridPaste(Node grid, const string &in field, const string &in text)", g_rfPropertyGridPaste, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void openMenu(Node menu, float x, float y)", g_rfOpenContextMenu, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "Node showToast(const string &in text, ToastKind kind, uint timeoutMs, const string &in actionLabel, const string &in actionName)", g_rfShowToast, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void dismissToast(Node toast)", g_rfDismissToast, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void setDrawerOpen(Node drawer, bool open)", g_rfSetDrawerOpen, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void installTools(const ToolsInfo &in info)", g_rfInstallTools, RF_FEATURE_TOOLS_BIT},
-        {"Context", "void installTools()", g_rfInstallTools_1, RF_FEATURE_TOOLS_BIT},
-        {"Window", "WindowState getState()", g_rfGetWindowState, 0},
-        {"Window", "void setTitle(const string &in title)", g_rfSetWindowTitle, 0},
-        {"Window", "void setSize(uint width, uint height)", g_rfSetWindowSize, 0},
-        {"Window", "void setMinSize(uint width, uint height)", g_rfSetWindowMinSize, 0},
-        {"Window", "void setPosition(int x, int y)", g_rfSetWindowPosition, 0},
-        {"Window", "void setVisible(bool visible)", g_rfSetWindowVisible, 0},
-        {"Window", "void focus()", g_rfFocusWindow, 0},
-        {"Window", "void setFullscreen(bool fullscreen)", g_rfSetWindowFullscreen, 0},
-        {"Window", "void setMaterial(WindowMaterial material)", g_rfSetWindowMaterial, 0},
-        {"Window", "void setClipboardText(const string &in text)", g_rfSetClipboardText, 0},
-        {"Window", "void requestClipboardText()", g_rfRequestClipboardText, 0},
-        {"App", "uint64 showFileDialog(const FileDialogInfo &in info)", g_rfShowFileDialog, 0},
-        {"App", "uint64 openUrl(const string &in url)", g_rfOpenUrl, 0},
-        {"Window", "bool render()", g_rfRenderWindow, 0},
-        {"App", "void wake()", g_rfWakeApp, 0},
-        {"App", "void quit()", g_rfQuit, 0},
-        {"Context", "void codeEditorRegister()", g_rfCodeEditorRegister, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Context", "void codeEditorSetText(Node node, const string &in text)", g_rfCodeEditorSetText, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Context", "string codeEditorGetText(Node node)", g_rfCodeEditorGetText, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Context", "void codeEditorSetLanguage(Node node, const string &in language)", g_rfCodeEditorSetLanguage, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Context", "void codeEditorSetDiagnostics(Node node, const array<CodeDiagnostic>@+ diagnostics)", g_rfCodeEditorSetDiagnostics, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Context", "void codeEditorSetMarkers(Node node, const array<CodeMarker>@+ markers)", g_rfCodeEditorSetMarkers, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Context", "void codeEditorSetFoldRanges(Node node, const array<CodeFoldRange>@+ ranges)", g_rfCodeEditorSetFoldRanges, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Context", "bool codeEditorFold(Node node, uint line, bool fold)", g_rfCodeEditorFold, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Context", "void codeEditorPaste(Node node, const string &in text)", g_rfCodeEditorPaste, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Context", "void codeEditorApplyEdits(Node node, const array<CodeTextEdit>@+ edits)", g_rfCodeEditorApplyEdits, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Context", "bool codeEditorNextEvent(Node node, CodeEvent &out event)", g_rfCodeEditorNextEvent, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Context", "void languageServerConfigure(const string &in configPath, const string &in workspace)", g_rfLanguageServerConfigure, RF_FEATURE_LANGUAGE_SERVER_BIT},
-        {"Context", "bool codeEditorStartLanguageServer(Node node, const string &in path)", g_rfCodeEditorStartLanguageServer, RF_FEATURE_LANGUAGE_SERVER_BIT},
-        {"Context", "bool codeEditorStopLanguageServer(Node node)", g_rfCodeEditorStopLanguageServer, RF_FEATURE_LANGUAGE_SERVER_BIT},
-        {"Context", "string codeEditorGetLanguageServerStatus(Node node)", g_rfCodeEditorGetLanguageServerStatus, RF_FEATURE_LANGUAGE_SERVER_BIT},
-        {"Context", "void dataGridSetData(Node grid, const array<GridColumn>@+ columns, const array<Row>@+ rows)", g_rfDataGridSetData, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void dataGridSetCell(Node grid, uint row, uint column, const Value &in value)", g_rfDataGridSetCell, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "Value dataGridGetCell(Node grid, uint row, uint column)", g_rfDataGridGetCell, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "uint dataGridGetDataRow(Node grid, uint row)", g_rfDataGridGetDataRow, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "bool dataGridNextEvent(Node grid, GridEvent &out event)", g_rfDataGridNextEvent, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void dataGridGetSelection(Node grid, uint &out activeRow, uint &out activeColumn, array<GridRange>@ &out ranges)", g_rfDataGridGetSelection, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void dataGridPaste(Node grid, const string &in text)", g_rfDataGridPaste, RF_FEATURE_WIDGETS_BIT},
-        {"Context", "void undoPush(const string &in label, uint64 mergeKey, UndoFn@+ callback, bool applyNow)", g_rfUndoPush, 0},
-        {"Context", "bool undo()", g_rfUndo, 0},
-        {"Context", "bool redo()", g_rfRedo, 0},
-        {"Context", "void undoSeal()", g_rfUndoSeal, 0},
-        {"Context", "void undoBeginGroup(const string &in label)", g_rfUndoBeginGroup, 0},
-        {"Context", "bool undoEndGroup(bool cancel)", g_rfUndoEndGroup, 0},
-        {"Context", "void undoSetClean()", g_rfUndoSetClean, 0},
-        {"Context", "void undoClear()", g_rfUndoClear, 0},
-        {"Context", "UndoState undoGetState()", g_rfUndoGetState, 0},
-        {"Context", "Owner createOwner(const string &in name)", g_rfCreateOwner, 0},
-        {"Context", "void destroyOwner(Owner owner)", g_rfDestroyOwner, 0},
-        {"Context", "Owner setCurrentOwner(Owner owner)", g_rfSetCurrentOwner, 0},
-        {"Context", "void beginOwnerReload(Owner owner)", g_rfBeginOwnerReload, 0},
-        {"Context", "void endOwnerReload(Owner owner)", g_rfEndOwnerReload, 0},
-        {"Context", "void setOwnerBudget(Owner owner, uint microseconds)", g_rfSetOwnerBudget, 0},
-        {"Context", "void reportDiagnostic(const Diagnostic &in diagnostic)", g_rfReportDiagnostic, 0},
-        {"Context", "bool nextDiagnostic(Diagnostic &out diagnostic)", g_rfNextDiagnostic, 0},
-        {"Context", "array<Script>@ enumerateScripts()", g_rfEnumerateScripts, 0},
-        {"Context", "ScriptInfo getScriptInfo(Script script)", g_rfGetScriptInfo, 0},
-        {"Context", "void reloadScript(Script script, const string &in source)", g_rfReloadScript, 0},
-        {"Context", "void reportScriptDiagnostic(Script script, const ScriptDiagnostic &in diagnostic)", g_rfReportScriptDiagnostic, 0},
-        {"Context", "array<ScriptDiagnostic>@ getScriptDiagnostics(Script script)", g_rfGetScriptDiagnostics, 0},
-        {"Context", "void setScriptCacheDirectory(const string &in path)", g_rfSetScriptCacheDirectory, 0},
-        {"Context", "uint compileScripts(const CompileScriptsInfo &in info)", g_rfCompileScripts, 0},
-        {"Context", "bool codeEditorAttachScript(Node node, const CodeEditorScriptInfo &in info)", g_rfCodeEditorAttachScript, RF_FEATURE_CODE_EDITOR_BIT},
-        {"Widget", "void fail(const string &in message)", g_rfWidgetFail, 0},
-        {"Context", "void setTimer(const string &in name, uint intervalMs, bool repeat)", g_rfSetTimer, 0},
-        {"Context", "bool cancelTimer(const string &in name)", g_rfCancelTimer, 0},
-        {"Context", "uint loadPlugins(const PluginLoadInfo &in info)", g_rfLoadPlugins, 0},
-        {"Context", "bool unloadPlugin(const string &in name)", g_rfUnloadPlugin, 0},
-        {"Context", "void reloadPlugin(const string &in name)", g_rfReloadPlugin, 0},
-        {"Context", "array<PluginState>@ enumeratePlugins()", g_rfEnumeratePlugins, 0},
-        {"Context", "void createMesh(const string &in name, const array<MeshVertex>@+ vertices, const array<uint>@+ indices)", g_rfCreateMesh, 0},
-        {"Context", "bool destroyMesh(const string &in name)", g_rfDestroyMesh, 0},
-        {"Context", "void setTargetScene(const string &in name, const Scene3d &in scene, const array<Draw3d>@+ draws)", g_rfSetTargetScene, 0},
-        {"Context", "void markTargetDirty(const string &in name)", g_rfMarkTargetDirty, 0},
-        {"Context", "CancelGroup createCancelGroup(const CancelGroupInfo &in info)", g_rfCreateCancelGroup, 0},
-        {"Context", "void cancel(CancelGroup group)", g_rfCancel, 0},
-        {"Context", "CancelReason getCancelReason(CancelGroup group)", g_rfGetCancelReason, 0},
-        {"Context", "void destroyCancelGroup(CancelGroup group)", g_rfDestroyCancelGroup, 0},
-        {"Context", "Observer createObserver(const ObserverInfo &in info)", g_rfCreateObserver, 0},
-        {"Context", "void observe(Observer observer, Node node)", g_rfObserve, 0},
-        {"Context", "bool unobserve(Observer observer, Node node)", g_rfUnobserve, 0},
-        {"Context", "void disconnectObserver(Observer observer)", g_rfDisconnectObserver, 0},
-        {"Context", "void destroyObserver(Observer observer)", g_rfDestroyObserver, 0},
-        {"Context", "bool nextObserverEntry(ObserverEntry &out entry)", g_rfNextObserverEntry, 0},
-        {"Context", "Fetch fetch(const FetchInfo &in info, FetchFn@+ callback)", g_rfFetch, RF_FEATURE_NET_BIT},
-        {"Context", "FetchEvent fetchGetState(Fetch fetch)", g_rfFetchGetState, RF_FEATURE_NET_BIT},
-        {"Context", "string fetchGetHeader(Fetch fetch, const string &in name)", g_rfFetchGetHeader, RF_FEATURE_NET_BIT},
-        {"Context", "array<uint8>@ fetchGetBody(Fetch fetch)", g_rfFetchGetBody, RF_FEATURE_NET_BIT},
-        {"Context", "array<uint8>@ fetchGetData(Fetch fetch)", g_rfFetchGetData, RF_FEATURE_NET_BIT},
-        {"Context", "void fetchCancel(Fetch fetch)", g_rfFetchCancel, RF_FEATURE_NET_BIT},
-        {"Context", "void fetchRelease(Fetch fetch)", g_rfFetchRelease, RF_FEATURE_NET_BIT},
-        {"Context", "Socket socketOpen(const SocketInfo &in info, SocketFn@+ callback)", g_rfSocketOpen, RF_FEATURE_NET_BIT},
-        {"Context", "bool socketNextEvent(Socket socket, SocketEvent &out event)", g_rfSocketNextEvent, RF_FEATURE_NET_BIT},
-        {"Context", "array<uint8>@ socketGetData(Socket socket)", g_rfSocketGetData, RF_FEATURE_NET_BIT},
-        {"Context", "SocketState socketGetState(Socket socket)", g_rfSocketGetState, RF_FEATURE_NET_BIT},
-        {"Context", "bool socketSend(Socket socket, const array<uint8>@+ data, bool binary)", g_rfSocketSend, RF_FEATURE_NET_BIT},
-        {"Context", "void socketPing(Socket socket, const array<uint8>@+ data)", g_rfSocketPing, RF_FEATURE_NET_BIT},
-        {"Context", "void socketClose(Socket socket, uint code, const string &in reason)", g_rfSocketClose, RF_FEATURE_NET_BIT},
-        {"Context", "void socketRelease(Socket socket)", g_rfSocketRelease, RF_FEATURE_NET_BIT},
-        {"Context", "void storageOpen(const string &in appName)", g_rfStorageOpen, RF_FEATURE_NET_BIT},
-        {"Context", "string storageGetItem(const string &in key)", g_rfStorageGetItem, RF_FEATURE_NET_BIT},
-        {"Context", "void storageSetItem(const string &in key, const string &in value)", g_rfStorageSetItem, RF_FEATURE_NET_BIT},
-        {"Context", "bool storageRemoveItem(const string &in key)", g_rfStorageRemoveItem, RF_FEATURE_NET_BIT},
-        {"Context", "void storageClear()", g_rfStorageClear, RF_FEATURE_NET_BIT},
-        {"Context", "string storageGetKey(uint index)", g_rfStorageGetKey, RF_FEATURE_NET_BIT},
-        {"Context", "uint storageGetCount()", g_rfStorageGetCount, RF_FEATURE_NET_BIT},
-        {"Context", "bool navigate(const NavigateInfo &in info)", g_rfNavigate, RF_FEATURE_ROUTER_BIT},
-        {"Context", "bool getRoute(RouteInfo &out info)", g_rfGetRoute, RF_FEATURE_ROUTER_BIT},
-        {"Context", "void setLocale(const LocaleInfo &in info)", g_rfSetLocale, 0},
-        {"Context", "string format(const FormatInfo &in info)", g_rfFormat, RF_FEATURE_INTL_BIT},
-        {"Store", "void defineCollection(const StoreCollectionInfo &in info)", g_rfDefineStoreCollection, RF_FEATURE_STORE_BIT},
-        {"Store", "void write(const StoreWriteInfo &in info)", g_rfWriteStore, RF_FEATURE_STORE_BIT},
-        {"Store", "StoreApplyResult apply()", g_rfApplyStore, RF_FEATURE_STORE_BIT},
-        {"Store", "void flush()", g_rfFlushStore, RF_FEATURE_STORE_BIT},
-        {"StoreQuery", "StoreQueryState getState()", g_rfGetStoreQueryState, RF_FEATURE_STORE_BIT},
-        {"StoreQuery", "Value getStoreValue(uint row, const string &in field)", g_rfGetStoreValue, RF_FEATURE_STORE_BIT},
-        {"StoreQuery", "array<StoreChange>@ enumerateStoreChanges()", g_rfEnumerateStoreChanges, RF_FEATURE_STORE_BIT},
-        {"Context", "void bindStoreQuery(StoreQuery@ query, const StoreViewInfo &in info)", g_rfBindStoreQuery, RF_FEATURE_STORE_BIT},
-        {"Context", "void textEdit(const TextEditInfo &in info)", g_rfTextEdit, RF_FEATURE_CONTENTEDITABLE_BIT},
-        {"Context", "TextFormat getTextFormat(Node node)", g_rfGetTextFormat, RF_FEATURE_CONTENTEDITABLE_BIT},
-        {"Context", "bool getTextSelection(Node node, TextSelection &out selection)", g_rfGetTextSelection, RF_FEATURE_CONTENTEDITABLE_BIT},
-        {"Context", "void setTextSelection(const TextSelection &in selection)", g_rfSetTextSelection, RF_FEATURE_CONTENTEDITABLE_BIT},
-        {"Context", "void setBeforeInputCallback(Node node, BeforeInputFn@+ callback)", g_rfSetBeforeInputCallback, RF_FEATURE_CONTENTEDITABLE_BIT},
-        {"Context", "TypeId registerWidget(const TypeCreateInfo &in info, const string &in className)", g_registerWidget, 0},
-        {"Context", "void setSignal(const string &in path, const Value &in value)", g_setSignal, 0},
-        {"Context", "Value signal(const string &in path)", g_signal, 0},
-        {"Context", "void setComputed(const string &in path, const string &in expression)", g_setComputed, 0},
-        {"IntSignal", "IntSignal &opAssign(const IntSignal &in other)", valueAssign<ScriptSignal>, 0},
-        {"IntSignal", "int64 get() const", signalGetInt, 0},
-        {"IntSignal", "void set(int64 value)", signalSetInt, 0},
-        {"IntSignal", "IntSignal &opAssign(int64 value)", signalAssignInt, 0},
-        {"IntSignal", "string path() const", signalPath, 0},
-        {"FloatSignal", "FloatSignal &opAssign(const FloatSignal &in other)", valueAssign<ScriptSignal>, 0},
-        {"FloatSignal", "double get() const", signalGetFloat, 0},
-        {"FloatSignal", "void set(double value)", signalSetFloat, 0},
-        {"FloatSignal", "FloatSignal &opAssign(double value)", signalAssignFloat, 0},
-        {"FloatSignal", "string path() const", signalPath, 0},
-        {"BoolSignal", "BoolSignal &opAssign(const BoolSignal &in other)", valueAssign<ScriptSignal>, 0},
-        {"BoolSignal", "bool get() const", signalGetBool, 0},
-        {"BoolSignal", "void set(bool value)", signalSetBool, 0},
-        {"BoolSignal", "BoolSignal &opAssign(bool value)", signalAssignBool, 0},
-        {"BoolSignal", "string path() const", signalPath, 0},
-        {"StringSignal", "StringSignal &opAssign(const StringSignal &in other)", valueAssign<ScriptSignal>, 0},
-        {"StringSignal", "string get() const", signalGetString, 0},
-        {"StringSignal", "void set(const string &in value)", signalSetString, 0},
-        {"StringSignal", "StringSignal &opAssign(const string &in value)", signalAssignString, 0},
-        {"StringSignal", "string path() const", signalPath, 0},
+        {"Node", nullptr, "bool opEquals(const Node &in other) const", u64Equals<RfNode>, 0},
+        {"Node", nullptr, "bool isNull() const", u64IsNull<RfNode>, 0},
+        {"Watch", nullptr, "bool opEquals(const Watch &in other) const", u64Equals<RfWatch>, 0},
+        {"Watch", nullptr, "bool isNull() const", u64IsNull<RfWatch>, 0},
+        {"Owner", nullptr, "bool opEquals(const Owner &in other) const", u64Equals<RfOwner>, 0},
+        {"Owner", nullptr, "bool isNull() const", u64IsNull<RfOwner>, 0},
+        {"Script", nullptr, "bool opEquals(const Script &in other) const", u64Equals<RfScript>, 0},
+        {"Script", nullptr, "bool isNull() const", u64IsNull<RfScript>, 0},
+        {"CancelGroup", nullptr, "bool opEquals(const CancelGroup &in other) const", u64Equals<RfCancelGroup>, 0},
+        {"CancelGroup", nullptr, "bool isNull() const", u64IsNull<RfCancelGroup>, 0},
+        {"Observer", nullptr, "bool opEquals(const Observer &in other) const", u64Equals<RfObserver>, 0},
+        {"Observer", nullptr, "bool isNull() const", u64IsNull<RfObserver>, 0},
+        {"Fetch", nullptr, "bool opEquals(const Fetch &in other) const", u64Equals<RfFetch>, 0},
+        {"Fetch", nullptr, "bool isNull() const", u64IsNull<RfFetch>, 0},
+        {"Socket", nullptr, "bool opEquals(const Socket &in other) const", u64Equals<RfSocket>, 0},
+        {"Socket", nullptr, "bool isNull() const", u64IsNull<RfSocket>, 0},
+        {"Value", nullptr, "double get_number(uint index) const property", fa_RfValue_number_get, 0},
+        {"Value", nullptr, "void set_number(uint index, double value) property", fa_RfValue_number_set, 0},
+        {"Value", nullptr, "Value &opAssign(const Value &in other)", valueAssign<M_RfValue>, 0},
+        {"DrawCommand", nullptr, "float get_v(uint index) const property", fa_RfDrawCommand_v_get, 0},
+        {"DrawCommand", nullptr, "void set_v(uint index, float value) property", fa_RfDrawCommand_v_set, 0},
+        {"ChildPlacement", nullptr, "float get_transform(uint index) const property", fa_RfChildPlacement_transform_get, 0},
+        {"ChildPlacement", nullptr, "void set_transform(uint index, float value) property", fa_RfChildPlacement_transform_set, 0},
+        {"InputEvent", nullptr, "InputEvent &opAssign(const InputEvent &in other)", valueAssign<M_RfInputEvent>, 0},
+        {"Action", nullptr, "Action &opAssign(const Action &in other)", valueAssign<M_RfAction>, 0},
+        {"MotionInfo", nullptr, "MotionInfo &opAssign(const MotionInfo &in other)", valueAssign<M_RfMotionInfo>, 0},
+        {"Field", nullptr, "Field &opAssign(const Field &in other)", valueAssign<M_RfField>, 0},
+        {"PropertyDesc", nullptr, "PropertyDesc &opAssign(const PropertyDesc &in other)", valueAssign<M_RfPropertyDesc>, 0},
+        {"EventDesc", nullptr, "EventDesc &opAssign(const EventDesc &in other)", valueAssign<M_RfEventDesc>, 0},
+        {"TypeCreateInfo", nullptr, "TypeCreateInfo &opAssign(const TypeCreateInfo &in other)", valueAssign<M_RfTypeCreateInfo>, 0},
+        {"WidgetEvent", nullptr, "WidgetEvent &opAssign(const WidgetEvent &in other)", valueAssign<M_RfWidgetEvent>, 0},
+        {"ClipboardContent", nullptr, "ClipboardContent &opAssign(const ClipboardContent &in other)", valueAssign<M_RfClipboardContent>, 0},
+        {"Row", nullptr, "Row &opAssign(const Row &in other)", valueAssign<M_RfRow>, 0},
+        {"PropertyField", nullptr, "PropertyField &opAssign(const PropertyField &in other)", valueAssign<M_RfPropertyField>, 0},
+        {"TypeInfo", nullptr, "TypeInfo &opAssign(const TypeInfo &in other)", valueAssign<M_RfTypeInfo>, 0},
+        {"PropertyInfo", nullptr, "PropertyInfo &opAssign(const PropertyInfo &in other)", valueAssign<M_RfPropertyInfo>, 0},
+        {"RenderToImageInfo", nullptr, "RenderToImageInfo &opAssign(const RenderToImageInfo &in other)", valueAssign<M_RfRenderToImageInfo>, 0},
+        {"PropertyValue", nullptr, "PropertyValue &opAssign(const PropertyValue &in other)", valueAssign<M_RfPropertyValue>, 0},
+        {"NodeCreateInfo", nullptr, "NodeCreateInfo &opAssign(const NodeCreateInfo &in other)", valueAssign<M_RfNodeCreateInfo>, 0},
+        {"DocumentPolicy", nullptr, "DocumentPolicy &opAssign(const DocumentPolicy &in other)", valueAssign<M_RfDocumentPolicy>, 0},
+        {"DocumentInfo", nullptr, "DocumentInfo &opAssign(const DocumentInfo &in other)", valueAssign<M_RfDocumentInfo>, 0},
+        {"SignalWrite", nullptr, "SignalWrite &opAssign(const SignalWrite &in other)", valueAssign<M_RfSignalWrite>, 0},
+        {"WatchInfo", nullptr, "WatchInfo &opAssign(const WatchInfo &in other)", valueAssign<M_RfWatchInfo>, 0},
+        {"SignalChange", nullptr, "SignalChange &opAssign(const SignalChange &in other)", valueAssign<M_RfSignalChange>, 0},
+        {"NodeBox", nullptr, "float get_toScreen(uint index) const property", fa_RfNodeBox_toScreen_get, 0},
+        {"NodeBox", nullptr, "void set_toScreen(uint index, float value) property", fa_RfNodeBox_toScreen_set, 0},
+        {"EventInfo", nullptr, "EventInfo &opAssign(const EventInfo &in other)", valueAssign<M_RfEventInfo>, 0},
+        {"Command", nullptr, "Command &opAssign(const Command &in other)", valueAssign<M_RfCommand>, 0},
+        {"ExtensionProperties", nullptr, "ExtensionProperties &opAssign(const ExtensionProperties &in other)", valueAssign<M_RfExtensionProperties>, 0},
+        {"AppCreateInfo", nullptr, "AppCreateInfo &opAssign(const AppCreateInfo &in other)", valueAssign<M_RfAppCreateInfo>, 0},
+        {"WindowCreateInfo", nullptr, "WindowCreateInfo &opAssign(const WindowCreateInfo &in other)", valueAssign<M_RfWindowCreateInfo>, 0},
+        {"AppEvent", nullptr, "AppEvent &opAssign(const AppEvent &in other)", valueAssign<M_RfAppEvent>, 0},
+        {"SavedStateInfo", nullptr, "SavedStateInfo &opAssign(const SavedStateInfo &in other)", valueAssign<M_RfSavedStateInfo>, 0},
+        {"FileDialogInfo", nullptr, "FileDialogInfo &opAssign(const FileDialogInfo &in other)", valueAssign<M_RfFileDialogInfo>, 0},
+        {"PropertyEvent", nullptr, "PropertyEvent &opAssign(const PropertyEvent &in other)", valueAssign<M_RfPropertyEvent>, 0},
+        {"ToolsInfo", nullptr, "ToolsInfo &opAssign(const ToolsInfo &in other)", valueAssign<M_RfToolsInfo>, 0},
+        {"CodeDiagnostic", nullptr, "CodeDiagnostic &opAssign(const CodeDiagnostic &in other)", valueAssign<M_RfCodeDiagnostic>, 0},
+        {"CodeTextEdit", nullptr, "CodeTextEdit &opAssign(const CodeTextEdit &in other)", valueAssign<M_RfCodeTextEdit>, 0},
+        {"CodeEvent", nullptr, "CodeEvent &opAssign(const CodeEvent &in other)", valueAssign<M_RfCodeEvent>, 0},
+        {"GridColumn", nullptr, "GridColumn &opAssign(const GridColumn &in other)", valueAssign<M_RfGridColumn>, 0},
+        {"GridEvent", nullptr, "GridEvent &opAssign(const GridEvent &in other)", valueAssign<M_RfGridEvent>, 0},
+        {"UndoState", nullptr, "UndoState &opAssign(const UndoState &in other)", valueAssign<M_RfUndoState>, 0},
+        {"Diagnostic", nullptr, "Diagnostic &opAssign(const Diagnostic &in other)", valueAssign<M_RfDiagnostic>, 0},
+        {"ScriptInfo", nullptr, "ScriptInfo &opAssign(const ScriptInfo &in other)", valueAssign<M_RfScriptInfo>, 0},
+        {"ScriptDiagnostic", nullptr, "ScriptDiagnostic &opAssign(const ScriptDiagnostic &in other)", valueAssign<M_RfScriptDiagnostic>, 0},
+        {"ScriptQuery", nullptr, "ScriptQuery &opAssign(const ScriptQuery &in other)", valueAssign<M_RfScriptQuery>, 0},
+        {"ScriptAnswer", nullptr, "ScriptAnswer &opAssign(const ScriptAnswer &in other)", valueAssign<M_RfScriptAnswer>, 0},
+        {"ScriptCompileInfo", nullptr, "ScriptCompileInfo &opAssign(const ScriptCompileInfo &in other)", valueAssign<M_RfScriptCompileInfo>, 0},
+        {"ScriptArtifact", nullptr, "ScriptArtifact &opAssign(const ScriptArtifact &in other)", valueAssign<M_RfScriptArtifact>, 0},
+        {"CompileScriptsInfo", nullptr, "CompileScriptsInfo &opAssign(const CompileScriptsInfo &in other)", valueAssign<M_RfCompileScriptsInfo>, 0},
+        {"CodeEditorScriptInfo", nullptr, "CodeEditorScriptInfo &opAssign(const CodeEditorScriptInfo &in other)", valueAssign<M_RfCodeEditorScriptInfo>, 0},
+        {"WidgetProblem", nullptr, "WidgetProblem &opAssign(const WidgetProblem &in other)", valueAssign<M_RfWidgetProblem>, 0},
+        {"PluginLoadInfo", nullptr, "PluginLoadInfo &opAssign(const PluginLoadInfo &in other)", valueAssign<M_RfPluginLoadInfo>, 0},
+        {"PluginState", nullptr, "PluginState &opAssign(const PluginState &in other)", valueAssign<M_RfPluginState>, 0},
+        {"ImageData", nullptr, "ImageData &opAssign(const ImageData &in other)", valueAssign<M_RfImageData>, 0},
+        {"MeshVertex", nullptr, "float get_position(uint index) const property", fa_RfMeshVertex_position_get, 0},
+        {"MeshVertex", nullptr, "void set_position(uint index, float value) property", fa_RfMeshVertex_position_set, 0},
+        {"MeshVertex", nullptr, "float get_normal(uint index) const property", fa_RfMeshVertex_normal_get, 0},
+        {"MeshVertex", nullptr, "void set_normal(uint index, float value) property", fa_RfMeshVertex_normal_set, 0},
+        {"MeshVertex", nullptr, "float get_uv(uint index) const property", fa_RfMeshVertex_uv_get, 0},
+        {"MeshVertex", nullptr, "void set_uv(uint index, float value) property", fa_RfMeshVertex_uv_set, 0},
+        {"Draw3d", nullptr, "float get_model(uint index) const property", fa_RfDraw3d_model_get, 0},
+        {"Draw3d", nullptr, "void set_model(uint index, float value) property", fa_RfDraw3d_model_set, 0},
+        {"Draw3d", nullptr, "Draw3d &opAssign(const Draw3d &in other)", valueAssign<M_RfDraw3d>, 0},
+        {"Scene3d", nullptr, "float get_view(uint index) const property", fa_RfScene3d_view_get, 0},
+        {"Scene3d", nullptr, "void set_view(uint index, float value) property", fa_RfScene3d_view_set, 0},
+        {"Scene3d", nullptr, "float get_projection(uint index) const property", fa_RfScene3d_projection_get, 0},
+        {"Scene3d", nullptr, "void set_projection(uint index, float value) property", fa_RfScene3d_projection_set, 0},
+        {"Scene3d", nullptr, "float get_light(uint index) const property", fa_RfScene3d_light_get, 0},
+        {"Scene3d", nullptr, "void set_light(uint index, float value) property", fa_RfScene3d_light_set, 0},
+        {"ObserverInfo", nullptr, "ObserverInfo &opAssign(const ObserverInfo &in other)", valueAssign<M_RfObserverInfo>, 0},
+        {"HttpHeader", nullptr, "HttpHeader &opAssign(const HttpHeader &in other)", valueAssign<M_RfHttpHeader>, 0},
+        {"FormField", nullptr, "FormField &opAssign(const FormField &in other)", valueAssign<M_RfFormField>, 0},
+        {"FetchInfo", nullptr, "FetchInfo &opAssign(const FetchInfo &in other)", valueAssign<M_RfFetchInfo>, 0},
+        {"FetchEvent", nullptr, "FetchEvent &opAssign(const FetchEvent &in other)", valueAssign<M_RfFetchEvent>, 0},
+        {"SocketInfo", nullptr, "SocketInfo &opAssign(const SocketInfo &in other)", valueAssign<M_RfSocketInfo>, 0},
+        {"SocketEvent", nullptr, "SocketEvent &opAssign(const SocketEvent &in other)", valueAssign<M_RfSocketEvent>, 0},
+        {"NavigateInfo", nullptr, "NavigateInfo &opAssign(const NavigateInfo &in other)", valueAssign<M_RfNavigateInfo>, 0},
+        {"RouteInfo", nullptr, "RouteInfo &opAssign(const RouteInfo &in other)", valueAssign<M_RfRouteInfo>, 0},
+        {"LocaleInfo", nullptr, "LocaleInfo &opAssign(const LocaleInfo &in other)", valueAssign<M_RfLocaleInfo>, 0},
+        {"FormatItem", nullptr, "FormatItem &opAssign(const FormatItem &in other)", valueAssign<M_RfFormatItem>, 0},
+        {"FormatInfo", nullptr, "FormatInfo &opAssign(const FormatInfo &in other)", valueAssign<M_RfFormatInfo>, 0},
+        {"StoreInfo", nullptr, "StoreInfo &opAssign(const StoreInfo &in other)", valueAssign<M_RfStoreInfo>, 0},
+        {"StoreField", nullptr, "StoreField &opAssign(const StoreField &in other)", valueAssign<M_RfStoreField>, 0},
+        {"StoreIndex", nullptr, "StoreIndex &opAssign(const StoreIndex &in other)", valueAssign<M_RfStoreIndex>, 0},
+        {"StoreCollectionInfo", nullptr, "StoreCollectionInfo &opAssign(const StoreCollectionInfo &in other)", valueAssign<M_RfStoreCollectionInfo>, 0},
+        {"StoreWrite", nullptr, "StoreWrite &opAssign(const StoreWrite &in other)", valueAssign<M_RfStoreWrite>, 0},
+        {"StoreWriteInfo", nullptr, "StoreWriteInfo &opAssign(const StoreWriteInfo &in other)", valueAssign<M_RfStoreWriteInfo>, 0},
+        {"StoreCondition", nullptr, "StoreCondition &opAssign(const StoreCondition &in other)", valueAssign<M_RfStoreCondition>, 0},
+        {"StoreSortKey", nullptr, "StoreSortKey &opAssign(const StoreSortKey &in other)", valueAssign<M_RfStoreSortKey>, 0},
+        {"StoreQueryInfo", nullptr, "StoreQueryInfo &opAssign(const StoreQueryInfo &in other)", valueAssign<M_RfStoreQueryInfo>, 0},
+        {"StoreChange", nullptr, "StoreChange &opAssign(const StoreChange &in other)", valueAssign<M_RfStoreChange>, 0},
+        {"StoreViewInfo", nullptr, "StoreViewInfo &opAssign(const StoreViewInfo &in other)", valueAssign<M_RfStoreViewInfo>, 0},
+        {"TextEditInfo", nullptr, "TextEditInfo &opAssign(const TextEditInfo &in other)", valueAssign<M_RfTextEditInfo>, 0},
+        {"BeforeInput", nullptr, "BeforeInput &opAssign(const BeforeInput &in other)", valueAssign<M_RfBeforeInput>, 0},
+        {"Context", nullptr, "UiData@ get_data() property", g_part_ui_data, 0},
+        {"Context", nullptr, "UiUndo@ get_undo() property", g_part_ui_undo, 0},
+        {"Context", nullptr, "UiStyles@ get_styles() property", g_part_ui_styles, 0},
+        {"Context", nullptr, "UiAssets@ get_assets() property", g_part_ui_assets, 0},
+        {"Context", nullptr, "UiTargets@ get_targets() property", g_part_ui_targets, 0},
+        {"Context", nullptr, "UiLocale@ get_locale() property", g_part_ui_locale, 0},
+        {"Context", nullptr, "UiEditing@ get_editing() property", g_part_ui_editing, 0},
+        {"Context", nullptr, "UiMotion@ get_motion() property", g_part_ui_motion, 0},
+        {"Context", nullptr, "UiObservers@ get_observers() property", g_part_ui_observers, 0},
+        {"Context", nullptr, "UiRouter@ get_router() property", g_part_ui_router, 0},
+        {"Context", nullptr, "UiNet@ get_net() property", g_part_ui_net, 0},
+        {"Context", nullptr, "UiStorage@ get_storage() property", g_part_ui_storage, 0},
+        {"Context", nullptr, "UiDocuments@ get_documents() property", g_part_ui_documents, 0},
+        {"Context", nullptr, "UiEngine@ get_engine() property", g_part_ui_engine, 0},
+        {"Context", nullptr, "UiTools@ get_tools() property", g_part_ui_tools, 0},
+        {"UiEngine", nullptr, "UiEngineTypes@ get_types() property", g_part_ui_engine_types, 0},
+        {"UiEngine", nullptr, "UiEnginePlugins@ get_plugins() property", g_part_ui_engine_plugins, 0},
+        {"UiEngine", nullptr, "UiEngineScripts@ get_scripts() property", g_part_ui_engine_scripts, 0},
+        {"UiEngine", nullptr, "UiEngineOwners@ get_owners() property", g_part_ui_engine_owners, 0},
+        {"Node", nullptr, "NodeScroll get_scroll() const property", g_part_node_scroll, 0},
+        {"Node", nullptr, "NodeTree get_tree() const property", g_part_node_tree, 0},
+        {"Node", nullptr, "NodeDataGrid get_dataGrid() const property", g_part_node_dataGrid, 0},
+        {"Node", nullptr, "NodeDock get_dock() const property", g_part_node_dock, 0},
+        {"Node", nullptr, "NodeCodeEditor get_codeEditor() const property", g_part_node_codeEditor, 0},
+        {"Node", nullptr, "NodePropertyGrid get_propertyGrid() const property", g_part_node_propertyGrid, 0},
+        {"Node", nullptr, "NodeNodeGraph get_nodeGraph() const property", g_part_node_nodeGraph, 0},
+        {"Node", nullptr, "NodeControls get_controls() const property", g_part_node_controls, 0},
+        {nullptr, "library", "uint getApiVersion()", g_rfGetApiVersion, 0},
+        {"UiEngineTypes", nullptr, "string getSchemaJson()", g_rfGetSchemaJson, 0},
+        {"UiEngineTypes", nullptr, "Atom intern(const string &in name)", g_rfIntern, 0},
+        {"UiEngineTypes", nullptr, "string getAtomName(Atom atom)", g_rfGetAtomName, 0},
+        {"UiEngineTypes", nullptr, "string getAtomName(const string &in atom)", g_rfGetAtomName_1, 0},
+        {"UiEngineTypes", nullptr, "array<TypeId>@ enumerate()", g_rfEnumerateTypes, 0},
+        {"UiEngineTypes", nullptr, "TypeId registerType(const TypeCreateInfo &in createInfo)", g_rfRegisterType, 0},
+        {"Widget", nullptr, "WidgetState getState()", g_rfWidgetGetState, 0},
+        {"Widget", nullptr, "Value getProperty(Atom property_)", g_rfWidgetGetProperty, 0},
+        {"Widget", nullptr, "string getVariable(const string &in name)", g_rfWidgetGetVariable, 0},
+        {"Widget", nullptr, "void measureText(const string &in text, const TextStyle &in style, float maxWidth, float &out width, float &out height)", g_rfWidgetMeasureText, 0},
+        {"Widget", nullptr, "void measureText(const string &in text, float maxWidth, float &out width, float &out height)", g_rfWidgetMeasureText_1, 0},
+        {"Widget", nullptr, "Mode getMode()", g_rfWidgetGetMode, 0},
+        {"Widget", nullptr, "void requestRepaint()", g_rfWidgetRequestRepaint, 0},
+        {"Widget", nullptr, "void requestLayout()", g_rfWidgetRequestLayout, 0},
+        {"Widget", nullptr, "void requestFrame()", g_rfWidgetRequestFrame, 0},
+        {"Widget", nullptr, "void requestTick()", g_rfWidgetRequestTick, 0},
+        {"Widget", nullptr, "void requestTickAt(double time)", g_rfWidgetRequestTickAt, 0},
+        {"Widget", nullptr, "void moveChild(uint index, const ChildPlacement &in placement)", g_rfWidgetMoveChild, 0},
+        {"Widget", nullptr, "void setChildSpace(const ChildSpace &in space)", g_rfWidgetSetChildSpace, 0},
+        {"Widget", nullptr, "void focus()", g_rfWidgetFocus, 0},
+        {"Widget", nullptr, "void setClipboard(const ClipboardContent &in content)", g_rfWidgetSetClipboard, 0},
+        {"Widget", nullptr, "void requestPaste()", g_rfWidgetRequestPaste, 0},
+        {"Widget", nullptr, "bool paintFocusRing(Painter@ painter, const Rect &in rect, float radius)", g_rfWidgetPaintFocusRing, 0},
+        {"Widget", nullptr, "void emit(const string &in name, const Value &in payload)", g_rfWidgetEmit, 0},
+        {"Widget", nullptr, "void emit(const string &in name)", g_rfWidgetEmit_1, 0},
+        {"Widget", nullptr, "void setProperty(Atom property_, const Value &in value)", g_rfWidgetSetProperty, 0},
+        {"Widget", nullptr, "void setImeArea(const Rect &in caret)", g_rfWidgetSetImeArea, 0},
+        {"Widget", nullptr, "void setImeArea()", g_rfWidgetSetImeArea_1, 0},
+        {"Widget", nullptr, "array<Node>@ getChildren()", g_rfWidgetGetChildren, 0},
+        {"Widget", nullptr, "Size measureChild(Node child, float availableWidth, float availableHeight)", g_rfWidgetMeasureChild, 0},
+        {"Children", nullptr, "uint getCount()", g_rfChildrenGetCount, 0},
+        {"Children", nullptr, "Node getNode(uint index)", g_rfChildrenGetNode, 0},
+        {"Children", nullptr, "Size measure(uint index, float availableWidth, float availableHeight)", g_rfChildrenMeasure, 0},
+        {"Children", nullptr, "void place(uint index, const Rect &in rect)", g_rfChildrenPlace, 0},
+        {"Children", nullptr, "void placeWith(uint index, const Rect &in rect, const ChildPlacement &in placement)", g_rfChildrenPlaceWith, 0},
+        {"Children", nullptr, "void setSpace(const ChildSpace &in space)", g_rfChildrenSetSpace, 0},
+        {"Widget", nullptr, "TextLayout@ layoutText(const string &in text, const TextStyle &in style, float maxWidth)", g_rfWidgetLayoutText, 0},
+        {"Widget", nullptr, "TextLayout@ layoutText(const string &in text, float maxWidth)", g_rfWidgetLayoutText_1, 0},
+        {"TextLayout", nullptr, "TextMetrics getMetrics()", g_rfTextLayoutGetMetrics, 0},
+        {"TextLayout", nullptr, "TextLine getLine(uint index)", g_rfTextLayoutGetLine, 0},
+        {"TextLayout", nullptr, "Rect getCaret(uint64 offset)", g_rfTextLayoutGetCaret, 0},
+        {"TextLayout", nullptr, "uint64 hitTest(float x, float y)", g_rfTextLayoutHitTest, 0},
+        {"TextLayout", nullptr, "array<Rect>@ getSelectionRects(uint64 start, uint64 end)", g_rfTextLayoutGetSelectionRects, 0},
+        {"Painter", nullptr, "void textLayout(TextLayout@ layout, float x, float y, uint color)", g_rfPaintTextLayout, 0},
+        {"Painter", nullptr, "void rect(const Rect &in rect, float radius, uint color)", g_rfPaintRect, 0},
+        {"Painter", nullptr, "void gradient(const Rect &in rect, float radius, uint topColor, uint bottomColor)", g_rfPaintGradient, 0},
+        {"Painter", nullptr, "void border(const Rect &in rect, float radius, float width, uint color)", g_rfPaintBorder, 0},
+        {"Painter", nullptr, "void text(const string &in text, const TextStyle &in style, float x, float y)", g_rfPaintText, 0},
+        {"Painter", nullptr, "void text(const string &in text, float x, float y)", g_rfPaintText_1, 0},
+        {"Painter", nullptr, "void path(const array<DrawCommand>@+ commands)", g_rfPaintPath, 0},
+        {"Painter", nullptr, "bool image(const string &in name, const Rect &in rect)", g_rfPaintImage, 0},
+        {"Painter", nullptr, "void pushClip(const Rect &in rect, float radius)", g_rfPaintPushClip, 0},
+        {"Painter", nullptr, "void popClip()", g_rfPaintPopClip, 0},
+        {"Painter", nullptr, "void pushTransform(const array<float>@+ matrix)", g_rfPaintPushTransform, 0},
+        {"Painter", nullptr, "void popTransform()", g_rfPaintPopTransform, 0},
+        {"AccessBuilder", nullptr, "void begin(uint64 id, const string &in role, const string &in name, const Rect &in bounds)", g_rfAccessBegin, 0},
+        {"AccessBuilder", nullptr, "void setValue(const string &in value)", g_rfAccessSetValue, 0},
+        {"AccessBuilder", nullptr, "void addAction(const string &in action)", g_rfAccessAddAction, 0},
+        {"AccessBuilder", nullptr, "void end()", g_rfAccessEnd, 0},
+        {"InspectBuilder", nullptr, "void begin(const string &in kind, const string &in id, const Rect &in rect)", g_rfInspectBegin, 0},
+        {"InspectBuilder", nullptr, "void end()", g_rfInspectEnd, 0},
+        {"InspectBuilder", nullptr, "void setLabel(const string &in label)", g_rfInspectSetLabel, 0},
+        {"InspectBuilder", nullptr, "void setState(RegionStateFlags state)", g_rfInspectSetState, 0},
+        {"InspectBuilder", nullptr, "void addProperty(const string &in name, const Value &in value, bool editable)", g_rfInspectAddProperty, 0},
+        {"InspectBuilder", nullptr, "void addChoice(const string &in name, const string &in value, const string &in choices, bool editable)", g_rfInspectAddChoice, 0},
+        {"InspectBuilder", nullptr, "void addVariable(const string &in name)", g_rfInspectAddVariable, 0},
+        {"InspectBuilder", nullptr, "void setAccessId(uint64 accessId)", g_rfInspectSetAccessId, 0},
+        {"Widget", nullptr, "void setRegionError(const string &in message)", g_rfWidgetSetRegionError, 0},
+        {"UiEngineTypes", nullptr, "TypeId find(Atom name)", g_rfFindType, 0},
+        {"UiEngineTypes", nullptr, "TypeId find(const string &in name)", g_rfFindType_1, 0},
+        {"UiEngineTypes", nullptr, "TypeInfo getInfo(TypeId type)", g_rfGetTypeInfo, 0},
+        {"UiEngineTypes", nullptr, "PropertyInfo getPropertyInfo(TypeId type, uint index)", g_rfGetPropertyInfo, 0},
+        {"Context", nullptr, "void beginTransaction()", g_rfBeginTransaction, 0},
+        {"Context", nullptr, "void commitTransaction()", g_rfCommitTransaction, 0},
+        {"Context", nullptr, "Node createNode(const NodeCreateInfo &in createInfo)", g_rfCreateNode, 0},
+        {"Node", nullptr, "void destroy()", g_rfDestroyNode, 0},
+        {"Node", nullptr, "void remove()", g_rfRemoveNode, 0},
+        {"UiMotion", nullptr, "void startViewTransition()", g_rfStartViewTransition, 0},
+        {"UiMotion", nullptr, "bool skipViewTransition()", g_rfSkipViewTransition, 0},
+        {"Node", nullptr, "void appendChild(Node child)", g_rfAppendChild, 0},
+        {"Node", nullptr, "void insertChild(uint index, Node child)", g_rfInsertChild, 0},
+        {"Node", nullptr, "void detach()", g_rfDetachNode, 0},
+        {"Context", nullptr, "void setRoot(Node node)", g_rfSetRoot, 0},
+        {"Node", nullptr, "void set(Atom property_, const Value &in value)", g_rfSetProperty, 0},
+        {"Node", nullptr, "void set(const string &in property_, const Value &in value)", g_rfSetProperty_1, 0},
+        {"Node", nullptr, "void setProperties(const array<PropertyValue>@+ values)", g_rfSetProperties, 0},
+        {"Node", nullptr, "void setStyle(const string &in css)", g_rfSetStyle, 0},
+        {"Node", nullptr, "Value get(Atom property_)", g_rfGetProperty, 0},
+        {"Node", nullptr, "Value get(const string &in property_)", g_rfGetProperty_1, 0},
+        {"Context", nullptr, "void update(float width, float height)", g_rfUpdate, 0},
+        {"Node", nullptr, "Rect layout()", g_rfGetLayout, 0},
+        {"Context", nullptr, "string getLastError()", g_rfGetLastError, 0},
+        {"Context", nullptr, "Node loadMarkup(const string &in source)", g_rfLoadMarkup, 0},
+        {"UiStyles", nullptr, "void set(const string &in name, const string &in css)", g_rfSetStylesheet, 0},
+        {"UiLocale", nullptr, "void setLanguageText(const string &in code, const string &in table)", g_rfSetLanguageText, 0},
+        {"UiLocale", nullptr, "void useLanguage(const string &in code)", g_rfUseLanguage, 0},
+        {"UiAssets", nullptr, "void setBundle(const array<uint8>@+ bytes)", g_rfSetAssetBundle, 0},
+        {"UiAssets", nullptr, "void setBundleSigned(const array<uint8>@+ bytes, const array<uint8>@+ publicKey)", g_rfSetAssetBundleSigned, 0},
+        {"UiDocuments", nullptr, "void load(Node container, const DocumentInfo &in info)", g_rfLoadDocument, RF_FEATURE_SANDBOX_BIT},
+        {"UiDocuments", nullptr, "bool unload(Node container)", g_rfUnloadDocument, RF_FEATURE_SANDBOX_BIT},
+        {"UiDocuments", nullptr, "Node get(Node node)", g_rfGetDocument, RF_FEATURE_SANDBOX_BIT},
+        {"UiAssets", nullptr, "void setDirectory(const string &in path)", g_rfSetAssetDirectory, 0},
+        {"Context", nullptr, "Node loadMarkupFile(const string &in path)", g_rfLoadMarkupFile, 0},
+        {"UiAssets", nullptr, "void loadComponents(const string &in source)", g_rfLoadComponents, RF_FEATURE_COMPONENTS_BIT},
+        {"UiAssets", nullptr, "void loadComponentsFile(const string &in path)", g_rfLoadComponentsFile, RF_FEATURE_COMPONENTS_BIT},
+        {"UiAssets", nullptr, "array<TypeId>@ enumerateComponents()", g_rfEnumerateComponents, RF_FEATURE_COMPONENTS_BIT},
+        {"UiStyles", nullptr, "void setFile(const string &in name, const string &in path)", g_rfSetStylesheetFile, 0},
+        {"UiLocale", nullptr, "void loadLanguageFile(const string &in code, const string &in path)", g_rfLoadLanguageFile, 0},
+        {"UiAssets", nullptr, "uint pending()", g_rfAssetsPending, 0},
+        {"UiAssets", nullptr, "void setImageBudget(uint64 bytes)", g_rfSetImageBudget, 0},
+        {"UiAssets", nullptr, "void getImageStats(uint64 &out bytes, uint64 &out peakBytes, uint64 &out decodes, uint64 &out evictions)", g_rfGetImageStats, 0},
+        {"UiAssets", nullptr, "void addSvg(const string &in name, const string &in source)", g_rfAddSvg, 0},
+        {"UiAssets", nullptr, "void setImage(const string &in name, uint width, uint height, const array<uint>@+ pixels)", g_rfSetImage, 0},
+        {"UiTargets", nullptr, "void create(const string &in name, uint width, uint height)", g_rfCreateTarget, 0},
+        {"UiTargets", nullptr, "void resize(const string &in name, uint width, uint height)", g_rfResizeTarget, 0},
+        {"UiTargets", nullptr, "void destroy(const string &in name)", g_rfDestroyTarget, 0},
+        {"UiTargets", nullptr, "void renderNode(const string &in name, Node node, float scale, uint clearColor)", g_rfRenderNodeToTarget, 0},
+        {"UiAssets", nullptr, "void loadImage(const string &in name, const array<uint8>@+ bytes)", g_rfLoadImage, 0},
+        {"UiAssets", nullptr, "void setDrawing(const string &in name, const array<DrawCommand>@+ commands)", g_rfSetDrawing, 0},
+        {"UiData", nullptr, "void write(const array<SignalWrite>@+ writes)", g_rfWriteSignals, 0},
+        {"UiData", nullptr, "bool get(const string &in path, Value &out value)", g_rfGetSignal, 0},
+        {"Node", nullptr, "void bind(Atom property_, const string &in binding)", g_rfBindProperty, 0},
+        {"Node", nullptr, "void bind(const string &in property_, const string &in binding)", g_rfBindProperty_1, 0},
+        {"UiData", nullptr, "Watch createWatch(const WatchInfo &in info, WatchFn@+ callback)", g_rfCreateWatch, 0},
+        {"UiData", nullptr, "void destroyWatch(Watch watch)", g_rfDestroyWatch, 0},
+        {"UiData", nullptr, "bool nextChange(SignalChange &out change)", g_rfNextSignalChange, 0},
+        {"UiData", nullptr, "string dump()", g_rfDumpSignals, 0},
+        {"UiData", nullptr, "void setPropertySchema(const string &in name, const array<PropertyField>@+ fields)", g_rfSetPropertySchema, 0},
+        {"Context", nullptr, "void input(const InputEvent &in event)", g_rfInput, 0},
+        {"NodeScroll", nullptr, "void to(const ScrollToInfo &in info)", g_rfScrollTo, 0},
+        {"NodeScroll", nullptr, "void toIndex(uint index, const ScrollToIndexInfo &in info)", g_rfScrollToIndex, 0},
+        {"NodeScroll", nullptr, "bool virtualRange(VirtualRange &out range)", g_rfGetVirtualRange, 0},
+        {"NodeScroll", nullptr, "void intoView(ScrollAlign block, ScrollAlign inlineAlign, ScrollBehavior behavior)", g_rfScrollIntoView, 0},
+        {"UiMotion", nullptr, "void finishTransitions(Node node)", g_rfFinishTransitions, 0},
+        {"UiMotion", nullptr, "void set(const MotionInfo &in info)", g_rfSetMotion, 0},
+        {"UiMotion", nullptr, "void getValue(Node node, MotionChannel channel, float &out value, bool &out moving)", g_rfGetMotionValue, 0},
+        {"Node", nullptr, "void setPointerCapture()", g_rfSetPointerCapture, 0},
+        {"Context", nullptr, "string acceptDrop()", g_rfAcceptDrop, 0},
+        {"Context", nullptr, "bool getImeArea(Rect &out rect)", g_rfGetImeArea, 0},
+        {"UiTools", nullptr, "string dumpTree()", g_rfDumpTree, 0},
+        {"UiTools", nullptr, "string dumpAccessibility()", g_rfDumpAccessibility, RF_FEATURE_ACCESSIBILITY_BIT},
+        {"UiTools", nullptr, "string dumpRegions(Node node)", g_rfDumpRegions, 0},
+        {"UiTools", nullptr, "void setRegionProperty(Node node, const string &in path, const string &in name, const Value &in value)", g_rfSetRegionProperty, 0},
+        {"UiTools", nullptr, "void setDebugOverlay(bool enabled)", g_rfSetDebugOverlay, 0},
+        {"UiTools", nullptr, "Mode getMode()", g_rfGetMode, 0},
+        {"UiTools", nullptr, "void setMode(Mode mode)", g_rfSetMode, 0},
+        {"UiStyles", nullptr, "void setPreferredColorScheme(PreferredColorScheme scheme)", g_rfSetPreferredColorScheme, 0},
+        {"UiStyles", nullptr, "void setSubpixelOrder(SubpixelOrder order)", g_rfSetSubpixelOrder, 0},
+        {"UiStyles", nullptr, "void setTextContrast(float contrast)", g_rfSetTextContrast, 0},
+        {"Context", nullptr, "void setClipboardKeys(bool enabled)", g_rfSetClipboardKeys, 0},
+        {"Node", nullptr, "void focus()", g_rfFocus, 0},
+        {"Context", nullptr, "bool nextAction(Action &out action)", g_rfNextAction, 0},
+        {"Context", nullptr, "array<uint8>@ renderToImage(const RenderToImageInfo &in info)", g_rfRenderToImage, RF_FEATURE_CPU_RENDERER_BIT},
+        {nullptr, "trace", "void setEnabled(uint enabled)", g_rfTraceSetEnabled, 0},
+        {nullptr, "trace", "uint name(const string &in name)", g_rfTraceName, 0},
+        {nullptr, "trace", "void begin(uint name)", g_rfTraceBegin, 0},
+        {nullptr, "trace", "void end()", g_rfTraceEnd, 0},
+        {nullptr, "trace", "void counter(uint name, double value)", g_rfTraceCounter, 0},
+        {nullptr, "trace", "void frameMark()", g_rfTraceFrameMark, 0},
+        {nullptr, "trace", "void save(const string &in path)", g_rfTraceSave, 0},
+        {"Context", nullptr, "Node getRoot()", g_rfGetRoot, 0},
+        {"Node", nullptr, "Node parent()", g_rfGetParent, 0},
+        {"Node", nullptr, "Node firstChild()", g_rfGetFirstChild, 0},
+        {"Node", nullptr, "Node lastChild()", g_rfGetLastChild, 0},
+        {"Node", nullptr, "Node nextSibling()", g_rfGetNextSibling, 0},
+        {"Node", nullptr, "Node previousSibling()", g_rfGetPreviousSibling, 0},
+        {"Node", nullptr, "uint childCount()", g_rfGetChildCount, 0},
+        {"Node", nullptr, "array<Node>@ children()", g_rfGetChildren, 0},
+        {"Node", nullptr, "TypeId type()", g_rfGetNodeType, 0},
+        {"Context", nullptr, "Node getNodeById(const string &in id)", g_rfGetNodeById, 0},
+        {"Node", nullptr, "Node querySelector(const string &in selectors)", g_rfQuerySelector, 0},
+        {"Context", nullptr, "Node querySelector(const string &in selectors)", g_rfQuerySelector_also1_0, 0},
+        {"Node", nullptr, "array<Node>@ querySelectorAll(const string &in selectors)", g_rfQuerySelectorAll, 0},
+        {"Context", nullptr, "array<Node>@ querySelectorAll(const string &in selectors)", g_rfQuerySelectorAll_also1_0, 0},
+        {"Context", nullptr, "Node hitTest(float x, float y)", g_rfHitTest, 0},
+        {"Node", nullptr, "bool box(NodeBox &out box)", g_rfGetNodeBox, 0},
+        {"Node", nullptr, "bool computedValue(Atom property_, Value &out value)", g_rfGetComputedValue, 0},
+        {"Node", nullptr, "bool computedValue(const string &in property_, Value &out value)", g_rfGetComputedValue_1, 0},
+        {"Node", nullptr, "string text()", g_rfGetText, 0},
+        {"Node", nullptr, "string textContent()", g_rfGetTextContent, 0},
+        {"UiEngineTypes", nullptr, "EventInfo getEventInfo(TypeId type, uint index)", g_rfGetEventInfo, 0},
+        {"Context", nullptr, "void setNodesDestroyedCallback(NodesDestroyedFn@+ callback)", g_rfSetNodesDestroyedCallback, 0},
+        {"Context", nullptr, "array<Node>@ applyCommands(const array<Command>@+ commands)", g_rfApplyCommands, 0},
+        {nullptr, "library", "FeatureFlags getFeatures()", g_rfGetFeatures, 0},
+        {nullptr, "library", "array<ExtensionProperties>@ enumerateExtensions()", g_rfEnumerateExtensions, 0},
+        {"Context", nullptr, "void enableWidgets()", g_rfEnableWidgets, RF_FEATURE_WIDGETS_BIT},
+        {"UiStyles", nullptr, "void setSkin(Skin skin)", g_rfSetSkin, RF_FEATURE_WIDGETS_BIT},
+        {"UiStyles", nullptr, "void setSkinCss(const string &in css)", g_rfSetSkinCss, RF_FEATURE_WIDGETS_BIT},
+        {"NodeNodeGraph", nullptr, "void setView(const NodeGraphViewInfo &in info)", g_rfNodeGraphSetView, RF_FEATURE_NODE_GRAPH_BIT},
+        {"NodeNodeGraph", nullptr, "NodeGraphView getView()", g_rfNodeGraphGetView, RF_FEATURE_NODE_GRAPH_BIT},
+        {"NodeNodeGraph", nullptr, "bool convertPoint(const NodeGraphPointInfo &in info, float &out x, float &out y)", g_rfNodeGraphConvertPoint, RF_FEATURE_NODE_GRAPH_BIT},
+        {"UiStyles", nullptr, "bool setSkinScheme(SkinScheme scheme)", g_rfSetSkinScheme, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDataGrid", nullptr, "void setColumnTemplate(uint column, const string &in type, const string &in props)", g_rfDataGridSetColumnTemplate, RF_FEATURE_WIDGETS_BIT},
+        {"NodeTree", nullptr, "void clear(uint toggleCount)", g_rfTreeClear, RF_FEATURE_WIDGETS_BIT},
+        {"NodeTree", nullptr, "uint addItem(uint parent, const string &in label)", g_rfTreeAddItem, RF_FEATURE_WIDGETS_BIT},
+        {"NodeTree", nullptr, "void removeItem(uint item)", g_rfTreeRemoveItem, RF_FEATURE_WIDGETS_BIT},
+        {"NodeTree", nullptr, "void setItem(uint item, const string &in name, const Value &in value)", g_rfTreeSetItem, RF_FEATURE_WIDGETS_BIT},
+        {"NodeTree", nullptr, "TreeEvent getEvent()", g_rfTreeGetEvent, RF_FEATURE_WIDGETS_BIT},
+        {"NodeTree", nullptr, "array<uint>@ getSelection()", g_rfTreeGetSelection, RF_FEATURE_WIDGETS_BIT},
+        {"NodeTree", nullptr, "array<uint>@ getMovedItems()", g_rfTreeGetMovedItems, RF_FEATURE_WIDGETS_BIT},
+        {"NodeTree", nullptr, "void applyMove()", g_rfTreeApplyMove, RF_FEATURE_WIDGETS_BIT},
+        {"NodeTree", nullptr, "void setSort(const string &in key, bool descending, bool foldersFirst)", g_rfTreeSetSort, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDock", nullptr, "void attach()", g_rfDockAttach, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDock", nullptr, "string saveLayout()", g_rfDockSaveLayout, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDock", nullptr, "void restoreLayout(const string &in text)", g_rfDockRestoreLayout, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDock", nullptr, "void movePanel(Node area, DockZone zone)", g_rfDockMovePanel, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDock", nullptr, "void removePanel()", g_rfDockRemovePanel, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDock", nullptr, "void activatePanel()", g_rfDockActivatePanel, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDock", nullptr, "void toggleMaximize()", g_rfDockToggleMaximize, RF_FEATURE_WIDGETS_BIT},
+        {"NodePropertyGrid", nullptr, "void setValues(const string &in field, const array<Value>@+ values)", g_rfPropertyGridSetValues, RF_FEATURE_WIDGETS_BIT},
+        {"NodePropertyGrid", nullptr, "bool nextEvent(PropertyEvent &out event)", g_rfPropertyGridNextEvent, RF_FEATURE_WIDGETS_BIT},
+        {"NodePropertyGrid", nullptr, "bool paste(const string &in field, const string &in text)", g_rfPropertyGridPaste, RF_FEATURE_WIDGETS_BIT},
+        {"NodeControls", nullptr, "void openContextMenu(float x, float y)", g_rfOpenContextMenu, RF_FEATURE_WIDGETS_BIT},
+        {"Context", nullptr, "Node showToast(const string &in text, ToastKind kind, uint timeoutMs, const string &in actionLabel, const string &in actionName)", g_rfShowToast, RF_FEATURE_WIDGETS_BIT},
+        {"NodeControls", nullptr, "void dismissToast()", g_rfDismissToast, RF_FEATURE_WIDGETS_BIT},
+        {"NodeControls", nullptr, "void setDrawerOpen(bool open)", g_rfSetDrawerOpen, RF_FEATURE_WIDGETS_BIT},
+        {"UiTools", nullptr, "void install(const ToolsInfo &in info)", g_rfInstallTools, RF_FEATURE_TOOLS_BIT},
+        {"UiTools", nullptr, "void install()", g_rfInstallTools_1, RF_FEATURE_TOOLS_BIT},
+        {"Window", nullptr, "WindowState getState()", g_rfGetWindowState, 0},
+        {"Window", nullptr, "void setTitle(const string &in title)", g_rfSetWindowTitle, 0},
+        {"Window", nullptr, "void setSize(uint width, uint height)", g_rfSetWindowSize, 0},
+        {"Window", nullptr, "void setMinSize(uint width, uint height)", g_rfSetWindowMinSize, 0},
+        {"Window", nullptr, "void setPosition(int x, int y)", g_rfSetWindowPosition, 0},
+        {"Window", nullptr, "void setVisible(bool visible)", g_rfSetWindowVisible, 0},
+        {"Window", nullptr, "void focus()", g_rfFocusWindow, 0},
+        {"Window", nullptr, "void setFullscreen(bool fullscreen)", g_rfSetWindowFullscreen, 0},
+        {"Window", nullptr, "void setMaximized(bool maximized)", g_rfSetWindowMaximized, 0},
+        {"App", nullptr, "void setPreventQuit(bool prevent)", g_rfSetPreventQuit, 0},
+        {"App", nullptr, "void openSavedState(const SavedStateInfo &in info)", g_rfOpenSavedState, 0},
+        {"App", nullptr, "string getSavedValue(const string &in key)", g_rfGetSavedValue, 0},
+        {"App", nullptr, "void setSavedValue(const string &in key, const string &in value)", g_rfSetSavedValue, 0},
+        {"App", nullptr, "void saveState()", g_rfSaveState, 0},
+        {"Window", nullptr, "void setMaterial(WindowMaterial material)", g_rfSetWindowMaterial, 0},
+        {"Window", nullptr, "void setClipboardText(const string &in text)", g_rfSetClipboardText, 0},
+        {"Window", nullptr, "void requestClipboardText()", g_rfRequestClipboardText, 0},
+        {"App", nullptr, "uint64 showFileDialog(const FileDialogInfo &in info)", g_rfShowFileDialog, 0},
+        {"App", nullptr, "uint64 openUrl(const string &in url)", g_rfOpenUrl, 0},
+        {"Window", nullptr, "bool render()", g_rfRenderWindow, 0},
+        {"App", nullptr, "void wake()", g_rfWakeApp, 0},
+        {"App", nullptr, "void quit()", g_rfQuit, 0},
+        {"UiEngineTypes", nullptr, "void registerCodeEditor()", g_rfCodeEditorRegister, RF_FEATURE_CODE_EDITOR_BIT},
+        {"NodeCodeEditor", nullptr, "void setText(const string &in text)", g_rfCodeEditorSetText, RF_FEATURE_CODE_EDITOR_BIT},
+        {"NodeCodeEditor", nullptr, "string getText()", g_rfCodeEditorGetText, RF_FEATURE_CODE_EDITOR_BIT},
+        {"NodeCodeEditor", nullptr, "void setLanguage(const string &in language)", g_rfCodeEditorSetLanguage, RF_FEATURE_CODE_EDITOR_BIT},
+        {"NodeCodeEditor", nullptr, "void setDiagnostics(const array<CodeDiagnostic>@+ diagnostics)", g_rfCodeEditorSetDiagnostics, RF_FEATURE_CODE_EDITOR_BIT},
+        {"NodeCodeEditor", nullptr, "void setMarkers(const array<CodeMarker>@+ markers)", g_rfCodeEditorSetMarkers, RF_FEATURE_CODE_EDITOR_BIT},
+        {"NodeCodeEditor", nullptr, "void setFoldRanges(const array<CodeFoldRange>@+ ranges)", g_rfCodeEditorSetFoldRanges, RF_FEATURE_CODE_EDITOR_BIT},
+        {"NodeCodeEditor", nullptr, "bool fold(uint line, bool fold)", g_rfCodeEditorFold, RF_FEATURE_CODE_EDITOR_BIT},
+        {"NodeCodeEditor", nullptr, "void paste(const string &in text)", g_rfCodeEditorPaste, RF_FEATURE_CODE_EDITOR_BIT},
+        {"NodeCodeEditor", nullptr, "void applyEdits(const array<CodeTextEdit>@+ edits)", g_rfCodeEditorApplyEdits, RF_FEATURE_CODE_EDITOR_BIT},
+        {"NodeCodeEditor", nullptr, "bool nextEvent(CodeEvent &out event)", g_rfCodeEditorNextEvent, RF_FEATURE_CODE_EDITOR_BIT},
+        {"UiTools", nullptr, "void configureLanguageServer(const string &in configPath, const string &in workspace)", g_rfLanguageServerConfigure, RF_FEATURE_LANGUAGE_SERVER_BIT},
+        {"NodeCodeEditor", nullptr, "bool startLanguageServer(const string &in path)", g_rfCodeEditorStartLanguageServer, RF_FEATURE_LANGUAGE_SERVER_BIT},
+        {"NodeCodeEditor", nullptr, "bool stopLanguageServer()", g_rfCodeEditorStopLanguageServer, RF_FEATURE_LANGUAGE_SERVER_BIT},
+        {"NodeCodeEditor", nullptr, "string getLanguageServerStatus()", g_rfCodeEditorGetLanguageServerStatus, RF_FEATURE_LANGUAGE_SERVER_BIT},
+        {"NodeDataGrid", nullptr, "void setData(const array<GridColumn>@+ columns, const array<Row>@+ rows)", g_rfDataGridSetData, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDataGrid", nullptr, "void setCell(uint row, uint column, const Value &in value)", g_rfDataGridSetCell, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDataGrid", nullptr, "Value getCell(uint row, uint column)", g_rfDataGridGetCell, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDataGrid", nullptr, "uint getDataRow(uint row)", g_rfDataGridGetDataRow, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDataGrid", nullptr, "bool nextEvent(GridEvent &out event)", g_rfDataGridNextEvent, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDataGrid", nullptr, "void getSelection(uint &out activeRow, uint &out activeColumn, array<GridRange>@ &out ranges)", g_rfDataGridGetSelection, RF_FEATURE_WIDGETS_BIT},
+        {"NodeDataGrid", nullptr, "void paste(const string &in text)", g_rfDataGridPaste, RF_FEATURE_WIDGETS_BIT},
+        {"UiUndo", nullptr, "void push(const string &in label, uint64 mergeKey, UndoFn@+ callback, bool applyNow)", g_rfUndoPush, 0},
+        {"UiUndo", nullptr, "bool undo()", g_rfUndo, 0},
+        {"UiUndo", nullptr, "bool redo()", g_rfRedo, 0},
+        {"UiUndo", nullptr, "void seal()", g_rfUndoSeal, 0},
+        {"UiUndo", nullptr, "void beginGroup(const string &in label)", g_rfUndoBeginGroup, 0},
+        {"UiUndo", nullptr, "bool endGroup(bool cancel)", g_rfUndoEndGroup, 0},
+        {"UiUndo", nullptr, "void setClean()", g_rfUndoSetClean, 0},
+        {"UiUndo", nullptr, "void clear()", g_rfUndoClear, 0},
+        {"UiUndo", nullptr, "UndoState getState()", g_rfUndoGetState, 0},
+        {"UiEngineOwners", nullptr, "Owner create(const string &in name)", g_rfCreateOwner, 0},
+        {"UiEngineOwners", nullptr, "void destroy(Owner owner)", g_rfDestroyOwner, 0},
+        {"UiEngineOwners", nullptr, "Owner setCurrent(Owner owner)", g_rfSetCurrentOwner, 0},
+        {"UiEngineOwners", nullptr, "void beginReload(Owner owner)", g_rfBeginOwnerReload, 0},
+        {"UiEngineOwners", nullptr, "void endReload(Owner owner)", g_rfEndOwnerReload, 0},
+        {"UiEngineOwners", nullptr, "void setBudget(Owner owner, uint microseconds)", g_rfSetOwnerBudget, 0},
+        {"UiTools", nullptr, "void reportDiagnostic(const Diagnostic &in diagnostic)", g_rfReportDiagnostic, 0},
+        {"UiTools", nullptr, "bool nextDiagnostic(Diagnostic &out diagnostic)", g_rfNextDiagnostic, 0},
+        {"UiEngineScripts", nullptr, "array<Script>@ enumerate()", g_rfEnumerateScripts, 0},
+        {"UiEngineScripts", nullptr, "ScriptInfo getInfo(Script script)", g_rfGetScriptInfo, 0},
+        {"UiEngineScripts", nullptr, "void reload(Script script, const string &in source)", g_rfReloadScript, 0},
+        {"UiEngineScripts", nullptr, "void reportDiagnostic(Script script, const ScriptDiagnostic &in diagnostic)", g_rfReportScriptDiagnostic, 0},
+        {"UiEngineScripts", nullptr, "array<ScriptDiagnostic>@ getDiagnostics(Script script)", g_rfGetScriptDiagnostics, 0},
+        {"UiEngineScripts", nullptr, "void setCacheDirectory(const string &in path)", g_rfSetScriptCacheDirectory, 0},
+        {"UiEngineScripts", nullptr, "uint compile(const CompileScriptsInfo &in info)", g_rfCompileScripts, 0},
+        {"NodeCodeEditor", nullptr, "bool attachScript(const CodeEditorScriptInfo &in info)", g_rfCodeEditorAttachScript, RF_FEATURE_CODE_EDITOR_BIT},
+        {"Widget", nullptr, "void fail(const string &in message)", g_rfWidgetFail, 0},
+        {"Context", nullptr, "void setTimer(const string &in name, uint intervalMs, bool repeat)", g_rfSetTimer, 0},
+        {"Context", nullptr, "bool cancelTimer(const string &in name)", g_rfCancelTimer, 0},
+        {"UiEnginePlugins", nullptr, "uint load(const PluginLoadInfo &in info)", g_rfLoadPlugins, 0},
+        {"UiEnginePlugins", nullptr, "bool unload(const string &in name)", g_rfUnloadPlugin, 0},
+        {"UiEnginePlugins", nullptr, "void reload(const string &in name)", g_rfReloadPlugin, 0},
+        {"UiEnginePlugins", nullptr, "array<PluginState>@ enumerate()", g_rfEnumeratePlugins, 0},
+        {"UiTargets", nullptr, "void createMesh(const string &in name, const array<MeshVertex>@+ vertices, const array<uint>@+ indices)", g_rfCreateMesh, 0},
+        {"UiTargets", nullptr, "bool destroyMesh(const string &in name)", g_rfDestroyMesh, 0},
+        {"UiTargets", nullptr, "void setScene(const string &in name, const Scene3d &in scene, const array<Draw3d>@+ draws)", g_rfSetTargetScene, 0},
+        {"UiTargets", nullptr, "void markDirty(const string &in name)", g_rfMarkTargetDirty, 0},
+        {"UiNet", nullptr, "CancelGroup createCancelGroup(const CancelGroupInfo &in info)", g_rfCreateCancelGroup, 0},
+        {"UiNet", nullptr, "void cancel(CancelGroup group)", g_rfCancel, 0},
+        {"UiNet", nullptr, "CancelReason getCancelReason(CancelGroup group)", g_rfGetCancelReason, 0},
+        {"UiNet", nullptr, "void destroyCancelGroup(CancelGroup group)", g_rfDestroyCancelGroup, 0},
+        {"UiObservers", nullptr, "Observer create(const ObserverInfo &in info)", g_rfCreateObserver, 0},
+        {"UiObservers", nullptr, "void observe(Observer observer, Node node)", g_rfObserve, 0},
+        {"UiObservers", nullptr, "bool unobserve(Observer observer, Node node)", g_rfUnobserve, 0},
+        {"UiObservers", nullptr, "void disconnect(Observer observer)", g_rfDisconnectObserver, 0},
+        {"UiObservers", nullptr, "void destroy(Observer observer)", g_rfDestroyObserver, 0},
+        {"UiObservers", nullptr, "bool nextEntry(ObserverEntry &out entry)", g_rfNextObserverEntry, 0},
+        {"UiNet", nullptr, "Fetch fetch(const FetchInfo &in info, FetchFn@+ callback)", g_rfFetch, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "FetchEvent fetchGetState(Fetch fetch)", g_rfFetchGetState, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "string fetchGetHeader(Fetch fetch, const string &in name)", g_rfFetchGetHeader, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "array<uint8>@ fetchGetBody(Fetch fetch)", g_rfFetchGetBody, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "array<uint8>@ fetchGetData(Fetch fetch)", g_rfFetchGetData, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "void fetchCancel(Fetch fetch)", g_rfFetchCancel, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "void fetchRelease(Fetch fetch)", g_rfFetchRelease, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "Socket socketOpen(const SocketInfo &in info, SocketFn@+ callback)", g_rfSocketOpen, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "bool socketNextEvent(Socket socket, SocketEvent &out event)", g_rfSocketNextEvent, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "array<uint8>@ socketGetData(Socket socket)", g_rfSocketGetData, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "SocketState socketGetState(Socket socket)", g_rfSocketGetState, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "bool socketSend(Socket socket, const array<uint8>@+ data, bool binary)", g_rfSocketSend, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "void socketPing(Socket socket, const array<uint8>@+ data)", g_rfSocketPing, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "void socketClose(Socket socket, uint code, const string &in reason)", g_rfSocketClose, RF_FEATURE_NET_BIT},
+        {"UiNet", nullptr, "void socketRelease(Socket socket)", g_rfSocketRelease, RF_FEATURE_NET_BIT},
+        {"UiStorage", nullptr, "void open(const string &in appName)", g_rfStorageOpen, RF_FEATURE_NET_BIT},
+        {"UiStorage", nullptr, "string getItem(const string &in key)", g_rfStorageGetItem, RF_FEATURE_NET_BIT},
+        {"UiStorage", nullptr, "void setItem(const string &in key, const string &in value)", g_rfStorageSetItem, RF_FEATURE_NET_BIT},
+        {"UiStorage", nullptr, "bool removeItem(const string &in key)", g_rfStorageRemoveItem, RF_FEATURE_NET_BIT},
+        {"UiStorage", nullptr, "void clear()", g_rfStorageClear, RF_FEATURE_NET_BIT},
+        {"UiStorage", nullptr, "string getKey(uint index)", g_rfStorageGetKey, RF_FEATURE_NET_BIT},
+        {"UiStorage", nullptr, "uint getCount()", g_rfStorageGetCount, RF_FEATURE_NET_BIT},
+        {"UiRouter", nullptr, "bool navigate(const NavigateInfo &in info)", g_rfNavigate, RF_FEATURE_ROUTER_BIT},
+        {"UiRouter", nullptr, "bool getRoute(RouteInfo &out info)", g_rfGetRoute, RF_FEATURE_ROUTER_BIT},
+        {"UiLocale", nullptr, "void set(const LocaleInfo &in info)", g_rfSetLocale, 0},
+        {"UiLocale", nullptr, "string format(const FormatInfo &in info)", g_rfFormat, RF_FEATURE_INTL_BIT},
+        {"Store", nullptr, "void defineCollection(const StoreCollectionInfo &in info)", g_rfDefineStoreCollection, RF_FEATURE_STORE_BIT},
+        {"Store", nullptr, "void write(const StoreWriteInfo &in info)", g_rfWriteStore, RF_FEATURE_STORE_BIT},
+        {"Store", nullptr, "StoreApplyResult apply()", g_rfApplyStore, RF_FEATURE_STORE_BIT},
+        {"Store", nullptr, "void flush()", g_rfFlushStore, RF_FEATURE_STORE_BIT},
+        {"StoreQuery", nullptr, "StoreQueryState getState()", g_rfGetStoreQueryState, RF_FEATURE_STORE_BIT},
+        {"StoreQuery", nullptr, "Value getValue(uint row, const string &in field)", g_rfGetStoreValue, RF_FEATURE_STORE_BIT},
+        {"StoreQuery", nullptr, "array<StoreChange>@ enumerateChanges()", g_rfEnumerateStoreChanges, RF_FEATURE_STORE_BIT},
+        {"UiData", nullptr, "void bindStoreQuery(StoreQuery@ query, const StoreViewInfo &in info)", g_rfBindStoreQuery, RF_FEATURE_STORE_BIT},
+        {"UiEditing", nullptr, "void edit(const TextEditInfo &in info)", g_rfTextEdit, RF_FEATURE_CONTENTEDITABLE_BIT},
+        {"UiEditing", nullptr, "TextFormat getFormat(Node node)", g_rfGetTextFormat, RF_FEATURE_CONTENTEDITABLE_BIT},
+        {"UiEditing", nullptr, "bool getSelection(Node node, TextSelection &out selection)", g_rfGetTextSelection, RF_FEATURE_CONTENTEDITABLE_BIT},
+        {"UiEditing", nullptr, "void setSelection(const TextSelection &in selection)", g_rfSetTextSelection, RF_FEATURE_CONTENTEDITABLE_BIT},
+        {"UiEditing", nullptr, "void setBeforeInputCallback(Node node, BeforeInputFn@+ callback)", g_rfSetBeforeInputCallback, RF_FEATURE_CONTENTEDITABLE_BIT},
+        {"UiEngineTypes", nullptr, "TypeId registerWidget(const TypeCreateInfo &in info, const string &in className)", g_registerWidget, 0},
+        {"UiData", nullptr, "void set(const string &in path, const Value &in value)", g_setSignal, 0},
+        {"UiData", nullptr, "Value signal(const string &in path)", g_signal, 0},
+        {"UiData", nullptr, "void setComputed(const string &in path, const string &in expression)", g_setComputed, 0},
+        {"IntSignal", nullptr, "IntSignal &opAssign(const IntSignal &in other)", valueAssign<ScriptSignal>, 0},
+        {"IntSignal", nullptr, "int64 get() const", signalGetInt, 0},
+        {"IntSignal", nullptr, "void set(int64 value)", signalSetInt, 0},
+        {"IntSignal", nullptr, "IntSignal &opAssign(int64 value)", signalAssignInt, 0},
+        {"IntSignal", nullptr, "string path() const", signalPath, 0},
+        {"FloatSignal", nullptr, "FloatSignal &opAssign(const FloatSignal &in other)", valueAssign<ScriptSignal>, 0},
+        {"FloatSignal", nullptr, "double get() const", signalGetFloat, 0},
+        {"FloatSignal", nullptr, "void set(double value)", signalSetFloat, 0},
+        {"FloatSignal", nullptr, "FloatSignal &opAssign(double value)", signalAssignFloat, 0},
+        {"FloatSignal", nullptr, "string path() const", signalPath, 0},
+        {"BoolSignal", nullptr, "BoolSignal &opAssign(const BoolSignal &in other)", valueAssign<ScriptSignal>, 0},
+        {"BoolSignal", nullptr, "bool get() const", signalGetBool, 0},
+        {"BoolSignal", nullptr, "void set(bool value)", signalSetBool, 0},
+        {"BoolSignal", nullptr, "BoolSignal &opAssign(bool value)", signalAssignBool, 0},
+        {"BoolSignal", nullptr, "string path() const", signalPath, 0},
+        {"StringSignal", nullptr, "StringSignal &opAssign(const StringSignal &in other)", valueAssign<ScriptSignal>, 0},
+        {"StringSignal", nullptr, "string get() const", signalGetString, 0},
+        {"StringSignal", nullptr, "void set(const string &in value)", signalSetString, 0},
+        {"StringSignal", nullptr, "StringSignal &opAssign(const string &in value)", signalAssignString, 0},
+        {"StringSignal", nullptr, "string path() const", signalPath, 0},
     };
     for (const Method& m : kMethods) {
         // a function of a part the library leaves out (RF_ERROR_FEATURE_NOT_PRESENT) is not registered
         if (m.feature && !(features & m.feature)) continue;
+        if (m.ns) e->SetDefaultNamespace(m.ns);
         r = m.type ? e->RegisterObjectMethod(m.type, m.decl, asFUNCTION(m.fn), asCALL_GENERIC)
                    : e->RegisterGlobalFunction(m.decl, asFUNCTION(m.fn), asCALL_GENERIC);
+        if (m.ns) e->SetDefaultNamespace("");
         if (r < 0) return bad(r, m.decl);
     }
     return registerValueExtras(e);
@@ -10505,6 +10909,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfAppEvent & value, Hold
     M_RfAppEvent* m = new M_RfAppEvent();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfAppEvent*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfSavedStateInfo & value, Holder& holder) {
+    M_RfSavedStateInfo* m = new M_RfSavedStateInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfSavedStateInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -10998,8 +11409,13 @@ const DocEntry kDocs[] = {
     {"Action::x", "Pointer position, logical pixels."},
     {"ActionEvent", "What triggered an RfAction."},
     {"App", "A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread). [own: caller, destroy: rfDestroyApp]"},
+    {"App::getSavedValue", "A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'."},
+    {"App::openSavedState", "Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state."},
     {"App::openUrl", "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."},
     {"App::quit", "End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread."},
+    {"App::saveState", "Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why)."},
+    {"App::setPreventQuit", "The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user."},
+    {"App::setSavedValue", "Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open."},
     {"App::showFileDialog", "Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id."},
     {"App::wake", "Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer)."},
     {"AppCreateInfo", "Parameters for rfCreateApp."},
@@ -11009,6 +11425,7 @@ const DocEntry kDocs[] = {
     {"AppCreateInfo::version", "The app's own version, as RF_MAKE_VERSION (for logs and the about box)."},
     {"AppEvent", "Something that happened to the app or a window. Fields not used by the type are 0."},
     {"AppEvent::accentColor", "Straight alpha 0xAARRGGBB; 0 when the system has none."},
+    {"AppEvent::lifecycle", "RF_APP_EVENT_LIFECYCLE: what happened."},
     {"AppEvent::request", "The id rfShowFileDialog or rfOpenUrl gave."},
     {"AppEvent::text", "UTF-8, valid until the next rfNextAppEvent."},
     {"AppEventType", "What an RfAppEvent says."},
@@ -11079,245 +11496,45 @@ const DocEntry kDocs[] = {
     {"CompileScriptsInfo::outputDirectory", "The folder the artifacts are written to, as KEY.rfsc files. The bundle tool packs them under rf-script-cache/ (SCRIPT_CACHE_FOLDER)."},
     {"Context", "One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it. [own: caller, destroy: rfDestroyContext]"},
     {"Context::acceptDrop", "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call."},
-    {"Context::addSvg", "Register an SVG under a name for <svg src='name'/>."},
-    {"Context::appendChild", "Move `child` to the end of `parent`'s children."},
     {"Context::applyCommands", "Make many changes with one call: for script hosts and bindings where each call costs (about a microsecond through ctypes). The commands are one transaction. On the owner thread they apply at once and in order; the first one that fails stops the batch, the ones before it stay applied, and rfGetLastError names its index. Off the owner thread they are queued (RF_QUEUED); inside an open transaction they join it. Bad commands (a wrong sType, type, reference or value) are refused before anything changes."},
-    {"Context::assetsPending", "How many asset files are still loading (from the network or decoding)."},
-    {"Context::beginOwnerReload", "Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById)."},
     {"Context::beginTransaction", "Group this thread's following changes; they apply together at rfCommitTransaction."},
-    {"Context::bindProperty", "Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations."},
-    {"Context::bindStoreQuery", "Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed."},
-    {"Context::cancel", "End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason."},
     {"Context::cancelTimer", "Stop the timer with this name. RF_EMPTY when there is none."},
-    {"Context::codeEditorApplyEdits", "Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step."},
-    {"Context::codeEditorAttachScript", "Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code."},
-    {"Context::codeEditorFold", "Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed."},
-    {"Context::codeEditorGetLanguageServerStatus", "The state of the language server of a code editor in a few words, for a status bar (\"clangd: indexing 40%\"); empty when none. Valid until the next call of this function."},
-    {"Context::codeEditorGetText", "The whole text of a code editor. Valid until the next call of this function or a dump call."},
-    {"Context::codeEditorNextEvent", "Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives."},
-    {"Context::codeEditorPaste", "Paste text at every caret (one line per caret when the counts match)."},
-    {"Context::codeEditorRegister", "Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust."},
-    {"Context::codeEditorSetDiagnostics", "Set the diagnostics of a code editor (they replace the ones before)."},
-    {"Context::codeEditorSetFoldRanges", "Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation)."},
-    {"Context::codeEditorSetLanguage", "Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text."},
-    {"Context::codeEditorSetMarkers", "Set the gutter markers of a code editor (they replace the ones before)."},
-    {"Context::codeEditorSetText", "Give a code editor a new text (undo, folds and diagnostics start over)."},
-    {"Context::codeEditorStartLanguageServer", "Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found)."},
-    {"Context::codeEditorStopLanguageServer", "The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it."},
     {"Context::commitTransaction", "Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction."},
-    {"Context::compileScripts", "Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written."},
-    {"Context::createCancelGroup", "Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel."},
-    {"Context::createMesh", "Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied."},
     {"Context::createNode", "Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame."},
-    {"Context::createObserver", "Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist."},
-    {"Context::createOwner", "Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner."},
-    {"Context::createTarget", "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content."},
-    {"Context::createWatch", "Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse."},
-    {"Context::dataGridGetCell", "Read a cell. String data is valid until the next rfDataGridGetCell."},
-    {"Context::dataGridGetDataRow", "The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows)."},
-    {"Context::dataGridGetSelection", "The active cell and the selected blocks (the current one last). Two-call idiom for the blocks: pass NULL to get the count, then an array."},
-    {"Context::dataGridNextEvent", "Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle)."},
-    {"Context::dataGridPaste", "Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE."},
-    {"Context::dataGridSetCell", "Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit."},
-    {"Context::dataGridSetColumnTemplate", "Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read."},
-    {"Context::dataGridSetData", "Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets."},
-    {"Context::destroyCancelGroup", "Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid."},
-    {"Context::destroyMesh", "Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name."},
-    {"Context::destroyNode", "Destroy a node and its subtree."},
-    {"Context::destroyObserver", "End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid."},
-    {"Context::destroyOwner", "Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid."},
-    {"Context::destroyTarget", "Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target."},
-    {"Context::destroyWatch", "End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there."},
-    {"Context::detachNode", "Remove a node from its parent (it stays alive)."},
-    {"Context::disconnectObserver", "Stop watching all nodes (observer.disconnect). The observer can watch nodes again."},
-    {"Context::dismissToast", "Close a toast now."},
-    {"Context::dockActivatePanel", "Bring a panel's tab to the front."},
-    {"Context::dockAttach", "Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets."},
-    {"Context::dockMovePanel", "Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel)."},
-    {"Context::dockRemovePanel", "Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels."},
-    {"Context::dockRestoreLayout", "Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why)."},
-    {"Context::dockSaveLayout", "The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout."},
-    {"Context::dockToggleMaximize", "Let the area of a node fill the whole dock, or give it back its place."},
-    {"Context::dumpAccessibility", "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call."},
-    {"Context::dumpRegions", "The parts inside a native widget as text, one line per part: kind#id \"label\" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call."},
-    {"Context::dumpSignals", "The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call."},
-    {"Context::dumpTree", "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call."},
     {"Context::enableWidgets", "Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin."},
-    {"Context::endOwnerReload", "Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again."},
-    {"Context::enumerateComponents", "The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo."},
-    {"Context::enumeratePlugins", "The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array."},
-    {"Context::enumerateScripts", "The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array."},
-    {"Context::enumerateTypes", "Two-call idiom: pass NULL to get the count, then an array."},
-    {"Context::fetch", "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context."},
-    {"Context::fetchCancel", "Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is)."},
-    {"Context::fetchGetBody", "The body of a finished response (gzip and deflate are decoded). Empty before DONE and with RF_FETCH_STREAM_BIT. Valid until rfFetchRelease."},
-    {"Context::fetchGetData", "RF_FETCH_STREAM_BIT: the body as it comes. With a callback: the piece of the last RF_FETCH_EVENT_DATA, valid until the next event. Without one: every piece since the last call (the call takes them), valid until the next call."},
-    {"Context::fetchGetHeader", "A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function."},
-    {"Context::fetchGetState", "Where a request is now: type is DONE once it ended."},
-    {"Context::fetchRelease", "Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid."},
-    {"Context::findType", "Look a type up by name."},
-    {"Context::finishTransitions", "End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust."},
-    {"Context::focus", "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus."},
-    {"Context::format", "Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat."},
-    {"Context::getAtomName", "The string of an atom; the pointer is valid for the context's lifetime."},
-    {"Context::getCancelReason", "Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs."},
-    {"Context::getChildCount", "How many children a node has."},
-    {"Context::getChildren", "The children of a node in order. Two-call idiom: pass NULL to get the count, then an array."},
-    {"Context::getComputedValue", "The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call."},
-    {"Context::getDocument", "The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node."},
-    {"Context::getEventInfo", "Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first."},
-    {"Context::getFirstChild", "The first child of a node. Node 0 and RF_EMPTY when it has none."},
-    {"Context::getImageStats", "Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL."},
     {"Context::getImeArea", "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none."},
-    {"Context::getLastChild", "The last child of a node. Node 0 and RF_EMPTY when it has none."},
     {"Context::getLastError", "The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread."},
-    {"Context::getLayout", "Border box of a node in viewport coordinates, from the last rfUpdate."},
-    {"Context::getMode", "How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build."},
-    {"Context::getMotionValue", "The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1."},
-    {"Context::getNextSibling", "The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent."},
-    {"Context::getNodeBox", "The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made)."},
     {"Context::getNodeById", "The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none."},
-    {"Context::getNodeType", "The type of a node (rfGetTypeInfo tells its name and properties)."},
-    {"Context::getParent", "The parent of a node. Node 0 and RF_EMPTY for a root or a detached node."},
-    {"Context::getPreviousSibling", "The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent."},
-    {"Context::getProperty", "Read a property (the default when unset). String data is valid until the node changes."},
-    {"Context::getPropertyInfo", "Property `index` (0..propertyCount) of a type, base type properties first."},
     {"Context::getRoot", "The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none."},
-    {"Context::getRoute", "Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START."},
-    {"Context::getSchemaJson", "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime."},
-    {"Context::getScriptDiagnostics", "The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array."},
-    {"Context::getScriptInfo", "A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone."},
-    {"Context::getSignal", "Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes."},
-    {"Context::getText", "The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call."},
-    {"Context::getTextContent", "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call."},
-    {"Context::getTextFormat", "The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable."},
-    {"Context::getTextSelection", "The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection."},
-    {"Context::getVirtualRange", "The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet."},
+    {"Context::get_assets", "Files, images, SVGs, drawings and markup components: where they come from and the image cache."},
+    {"Context::get_data", "Data the markup shows (signals), watches and live store queries."},
+    {"Context::get_documents", "Documents that are not trusted, in a sandbox (like an iframe)."},
+    {"Context::get_editing", "Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`)."},
+    {"Context::get_engine", "The engine under the document: types, plugins, scripts and owners."},
+    {"Context::get_locale", "Languages, the locale and formatting of numbers and times (like `Intl`)."},
+    {"Context::get_motion", "Motion values, transitions and view transitions (like the Web Animations API)."},
+    {"Context::get_net", "Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`)."},
+    {"Context::get_observers", "Resize, intersection and mutation observers."},
+    {"Context::get_router", "The router: the URL and the route of the app (like `location` and `history`)."},
+    {"Context::get_storage", "The key/value store of the app (like `localStorage`)."},
+    {"Context::get_styles", "Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`)."},
+    {"Context::get_targets", "Render targets: images the app or a 3D scene draws into (like a canvas)."},
+    {"Context::get_tools", "Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server."},
+    {"Context::get_undo", "The undo stack of the context."},
     {"Context::hitTest", "The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing."},
     {"Context::input", "Feed an input event. Actions it triggers are read with rfNextAction."},
-    {"Context::insertChild", "Move `child` to position `index` among `parent`'s children (a large index appends)."},
-    {"Context::installTools", "Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md."},
-    {"Context::intern", "Intern a UTF-8 string. Returns 0 on invalid arguments."},
-    {"Context::languageServerConfigure", "Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where)."},
-    {"Context::loadComponents", "Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template."},
-    {"Context::loadComponentsFile", "Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing."},
-    {"Context::loadDocument", "Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md."},
-    {"Context::loadImage", "Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason."},
-    {"Context::loadLanguageFile", "Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing."},
     {"Context::loadMarkup", "Build markup into a new detached node tree. Its <style> blocks become a stylesheet."},
     {"Context::loadMarkupFile", "Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing."},
-    {"Context::loadPlugins", "Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web)."},
-    {"Context::markTargetDirty", "The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window."},
-    {"Context::navigate", "Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move."},
     {"Context::nextAction", "Take the next queued action, or RF_EMPTY."},
-    {"Context::nextDiagnostic", "Take the oldest diagnostic, or RF_EMPTY when there is none."},
-    {"Context::nextObserverEntry", "Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order."},
-    {"Context::nextSignalChange", "Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange."},
-    {"Context::nodeGraphConvertPoint", "Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
-    {"Context::nodeGraphGetView", "The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
-    {"Context::nodeGraphSetView", "Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust."},
-    {"Context::observe", "Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing."},
-    {"Context::openMenu", "Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual."},
-    {"Context::propertyGridNextEvent", "Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste')."},
-    {"Context::propertyGridPaste", "Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field."},
-    {"Context::propertyGridSetValues", "Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES."},
     {"Context::querySelector", "The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector."},
     {"Context::querySelectorAll", "All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once."},
-    {"Context::redo", "Do the step taken back last again. RF_EMPTY when there is nothing to redo."},
-    {"Context::registerType", "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT."},
-    {"Context::registerWidget", "Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields."},
-    {"Context::reloadPlugin", "Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name."},
-    {"Context::reloadScript", "Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why."},
-    {"Context::removeNode", "Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust."},
-    {"Context::renderNodeToTarget", "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate."},
     {"Context::renderToImage", "Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why."},
-    {"Context::reportDiagnostic", "Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped."},
-    {"Context::reportScriptDiagnostic", "For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks."},
-    {"Context::resizeTarget", "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target."},
-    {"Context::scrollIntoView", "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust."},
-    {"Context::scrollTo", "Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container."},
-    {"Context::scrollToIndex", "Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row."},
-    {"Context::setAssetBundle", "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken."},
-    {"Context::setAssetBundleSigned", "Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken."},
-    {"Context::setAssetDirectory", "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle."},
-    {"Context::setBeforeInputCallback", "Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it."},
     {"Context::setClipboardKeys", "On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText."},
-    {"Context::setComputed", "Make path a computed signal of an expression ('cart.price * cart.qty'). It finds what it reads by itself, and it is computed only when it is read and stale."},
-    {"Context::setCurrentOwner", "From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted."},
-    {"Context::setDebugOverlay", "Outline and label the hovered node (type, id, classes, size)."},
-    {"Context::setDrawerOpen", "Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer."},
-    {"Context::setDrawing", "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout."},
-    {"Context::setImage", "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only."},
-    {"Context::setImageBudget", "The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back."},
-    {"Context::setLanguageText", "Use a language table given as 'key = value' lines for text-key properties."},
-    {"Context::setLocale", "Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust."},
-    {"Context::setMode", "Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once."},
-    {"Context::setMotion", "Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust."},
     {"Context::setNodesDestroyedCallback", "Set the one destroy callback of the context; a second call replaces it, NULL removes it."},
-    {"Context::setOwnerBudget", "A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself."},
-    {"Context::setPointerCapture", "Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer."},
-    {"Context::setPreferredColorScheme", "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)"},
-    {"Context::setProperties", "Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued."},
-    {"Context::setProperty", "Set a property. A NULL-typed value resets it to the default."},
-    {"Context::setPropertySchema", "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust."},
-    {"Context::setRegionProperty", "Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed."},
     {"Context::setRoot", "The node laid out and rendered as the window content."},
-    {"Context::setScriptCacheDirectory", "Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only."},
-    {"Context::setSignal", "Write one signal: the short form of writeSignals with one RF_SIGNAL_OP_SET. Its readers follow at the next update."},
-    {"Context::setSkin", "Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets."},
-    {"Context::setSkinCss", "Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets."},
-    {"Context::setSkinScheme", "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."},
-    {"Context::setStyle", "Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change."},
-    {"Context::setStylesheet", "Add or replace a named stylesheet (replacing keeps its cascade position: themes)."},
-    {"Context::setStylesheetFile", "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."},
-    {"Context::setSubpixelOrder", "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba)."},
-    {"Context::setTargetScene", "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes."},
-    {"Context::setTextContrast", "How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5."},
-    {"Context::setTextSelection", "Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus."},
     {"Context::setTimer", "Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced."},
     {"Context::showToast", "Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName."},
-    {"Context::signal", "The value of a signal (also a computed one). A signal with no value gives a Value of type VALUE_TYPE_NULL."},
-    {"Context::skipViewTransition", "End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust."},
-    {"Context::socketClose", "Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once."},
-    {"Context::socketGetData", "The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event."},
-    {"Context::socketGetState", "Where a socket is."},
-    {"Context::socketNextEvent", "Take the next event of a socket that has no callback. RF_EMPTY when there is none."},
-    {"Context::socketOpen", "Open a WebSocket or an event stream. It connects in the background: RF_SOCKET_EVENT_OPEN or ERROR follows. Messages sent before it is open wait. Without a callback read the events with rfSocketNextEvent."},
-    {"Context::socketPing", "Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows."},
-    {"Context::socketRelease", "Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid."},
-    {"Context::socketSend", "Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed."},
-    {"Context::startViewTransition", "Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust."},
-    {"Context::storageClear", "Remove every key."},
-    {"Context::storageGetCount", "How many keys the store has."},
-    {"Context::storageGetItem", "The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen."},
-    {"Context::storageGetKey", "The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function."},
-    {"Context::storageOpen", "Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read."},
-    {"Context::storageRemoveItem", "Remove a key. RF_EMPTY when it was not there."},
-    {"Context::storageSetItem", "Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB."},
-    {"Context::textEdit", "Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus."},
-    {"Context::treeAddItem", "Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update."},
-    {"Context::treeApplyMove", "Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items)."},
-    {"Context::treeClear", "Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust."},
-    {"Context::treeGetEvent", "What the tree-view's last action was about (call it while handling the action)."},
-    {"Context::treeGetMovedItems", "The items of the last RF_TREE_EVENT_MOVE, in tree order. Two-call idiom."},
-    {"Context::treeGetSelection", "The selected items in tree order. Two-call idiom: pass NULL to get the count, then an array."},
-    {"Context::treeRemoveItem", "Remove an item of a tree-view and everything inside it."},
-    {"Context::treeSetItem", "Set a value of an item: 'label', 'icon' (an svg name), 'kind' (its row template), 'expanded' (it slides open or shut), 'lazy' (its children come later; set it false when they came), 'selected', 'active', 'data' (an int of yours), 'toggle0'..'toggle31' (a toggle flag); any other name is a field for the {item.name} bindings of row templates."},
-    {"Context::treeSetSort", "Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are)."},
-    {"Context::undo", "Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo."},
-    {"Context::undoBeginGroup", "Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step."},
-    {"Context::undoClear", "Drop every step (a new document). The state is clean."},
-    {"Context::undoEndGroup", "End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open."},
-    {"Context::undoGetState", "What can be undone and redone, with the labels, and whether the document is clean."},
-    {"Context::undoPush", "Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns."},
-    {"Context::undoSeal", "The newest step takes no more merges (a drag ended, a field lost the focus)."},
-    {"Context::undoSetClean", "The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it."},
-    {"Context::unloadDocument", "Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document."},
-    {"Context::unloadPlugin", "Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name."},
-    {"Context::unobserve", "Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it."},
     {"Context::update", "Frame boundary: apply queued changes, resolve styles, lay out for a viewport."},
-    {"Context::useLanguage", "Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code."},
-    {"Context::writeSignals", "Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which."},
     {"ContextCreateInfo", "Parameters for rfCreateContext."},
     {"ContextCreateInfo::apiVersion", "RF_MAKE_API_VERSION of the API the caller was written against."},
     {"ContextCreateInfo::loadDefaultFonts", "Load the bundled Noto Sans fonts."},
@@ -11490,6 +11707,7 @@ const DocEntry kDocs[] = {
     {"IntSignal::set", "Write the value. An equal value does nothing."},
     {"Key", "Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character."},
     {"LengthUnit", "Unit of a RF_VALUE_TYPE_LENGTH value."},
+    {"Lifecycle", "What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app."},
     {"LocaleInfo", "What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting."},
     {"LocaleInfo::format", "The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep."},
     {"LocaleInfo::language", "The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep."},
@@ -11510,7 +11728,7 @@ const DocEntry kDocs[] = {
     {"MotionInfo::to", "SET and SPRING: the value to go to."},
     {"MotionInfo::velocity", "The start speed, units per second (px/s, degrees/s, or per second for scale and opacity)."},
     {"MotionKind", "How rfSetMotion moves a value."},
-    {"NativeWidget", "The methods a native widget class may have (see Context.registerWidget). All are optional."},
+    {"NativeWidget", "The methods a native widget class may have (see registerWidget of ui.engine.types). All are optional."},
     {"NativeWidget::access", "Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside."},
     {"NativeWidget::cursor", "The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget."},
     {"NativeWidget::event", "Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects."},
@@ -11527,13 +11745,67 @@ const DocEntry kDocs[] = {
     {"NavigateKind", "What rfNavigate does."},
     {"NetError", "Why a request or a socket failed."},
     {"Node", "Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever. [own: weak]"},
+    {"Node::appendChild", "Move `child` to the end of `parent`'s children."},
+    {"Node::bind", "Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations."},
+    {"Node::box", "The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made)."},
+    {"Node::childCount", "How many children a node has."},
+    {"Node::children", "The children of a node in order. Two-call idiom: pass NULL to get the count, then an array."},
+    {"Node::computedValue", "The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call."},
+    {"Node::destroy", "Destroy a node and its subtree."},
+    {"Node::detach", "Remove a node from its parent (it stays alive)."},
+    {"Node::firstChild", "The first child of a node. Node 0 and RF_EMPTY when it has none."},
+    {"Node::focus", "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus."},
+    {"Node::get", "Read a property (the default when unset). String data is valid until the node changes."},
+    {"Node::get_codeEditor", "The text, language and language server of a code-editor node."},
+    {"Node::get_controls", "Context menus, toasts and drawers."},
+    {"Node::get_dataGrid", "The data of a data-grid node."},
+    {"Node::get_dock", "The panels of a dock node."},
+    {"Node::get_nodeGraph", "The view of a node-graph node."},
+    {"Node::get_propertyGrid", "The values of a property-grid node."},
+    {"Node::get_scroll", "Scrolling of a node (like `element.scrollTo` and `scrollIntoView`)."},
+    {"Node::get_tree", "The model of a tree-view node."},
+    {"Node::insertChild", "Move `child` to position `index` among `parent`'s children (a large index appends)."},
     {"Node::isNull", "True for the null handle (0)."},
+    {"Node::lastChild", "The last child of a node. Node 0 and RF_EMPTY when it has none."},
+    {"Node::layout", "Border box of a node in viewport coordinates, from the last rfUpdate."},
+    {"Node::nextSibling", "The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent."},
+    {"Node::parent", "The parent of a node. Node 0 and RF_EMPTY for a root or a detached node."},
+    {"Node::previousSibling", "The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent."},
+    {"Node::querySelector", "The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector."},
+    {"Node::querySelectorAll", "All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once."},
+    {"Node::remove", "Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust."},
+    {"Node::set", "Set a property. A NULL-typed value resets it to the default."},
+    {"Node::setPointerCapture", "Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer."},
+    {"Node::setProperties", "Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued."},
+    {"Node::setStyle", "Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change."},
+    {"Node::text", "The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call."},
+    {"Node::textContent", "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call."},
+    {"Node::type", "The type of a node (rfGetTypeInfo tells its name and properties)."},
     {"NodeBox", "Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox."},
     {"NodeBox::borderBox", "The border box (the same as rfGetLayout)."},
     {"NodeBox::contentBox", "Inside the border and the padding: where the children and the text go."},
     {"NodeBox::get_toScreen", "From the coordinates of borderBox to the window: x' = a x + c y + e, y' = b x + d y + f for the values a b c d e f. It holds the scroll offsets and the CSS transforms of the node and the nodes above it. (6 values)"},
     {"NodeBox::screenBox", "The border box on screen: scrolled and transformed (for a turned node, the upright box around it)."},
     {"NodeBox::scrollSize", "The size of the children's area (more than the content box when it scrolls)."},
+    {"NodeCodeEditor", "The text, language and language server of a code-editor node."},
+    {"NodeCodeEditor::applyEdits", "Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step."},
+    {"NodeCodeEditor::attachScript", "Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code."},
+    {"NodeCodeEditor::fold", "Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed."},
+    {"NodeCodeEditor::getLanguageServerStatus", "The state of the language server of a code editor in a few words, for a status bar (\"clangd: indexing 40%\"); empty when none. Valid until the next call of this function."},
+    {"NodeCodeEditor::getText", "The whole text of a code editor. Valid until the next call of this function or a dump call."},
+    {"NodeCodeEditor::nextEvent", "Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives."},
+    {"NodeCodeEditor::paste", "Paste text at every caret (one line per caret when the counts match)."},
+    {"NodeCodeEditor::setDiagnostics", "Set the diagnostics of a code editor (they replace the ones before)."},
+    {"NodeCodeEditor::setFoldRanges", "Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation)."},
+    {"NodeCodeEditor::setLanguage", "Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text."},
+    {"NodeCodeEditor::setMarkers", "Set the gutter markers of a code editor (they replace the ones before)."},
+    {"NodeCodeEditor::setText", "Give a code editor a new text (undo, folds and diagnostics start over)."},
+    {"NodeCodeEditor::startLanguageServer", "Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found)."},
+    {"NodeCodeEditor::stopLanguageServer", "The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it."},
+    {"NodeControls", "Context menus, toasts and drawers."},
+    {"NodeControls::dismissToast", "Close a toast now."},
+    {"NodeControls::openContextMenu", "Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual."},
+    {"NodeControls::setDrawerOpen", "Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer."},
     {"NodeCreateInfo", "Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs."},
     {"NodeCreateInfo::classes", "The class list, separated by spaces ('card wide'). NULL: none."},
     {"NodeCreateInfo::hasInsertIndex", "0: the node is the last child of the parent. 1: it goes to insertIndex."},
@@ -11543,6 +11815,23 @@ const DocEntry kDocs[] = {
     {"NodeCreateInfo::style", "CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none."},
     {"NodeCreateInfo::text", "The text property. NULL: none."},
     {"NodeCreateInfo::typeName", "The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button')."},
+    {"NodeDataGrid", "The data of a data-grid node."},
+    {"NodeDataGrid::getCell", "Read a cell. String data is valid until the next rfDataGridGetCell."},
+    {"NodeDataGrid::getDataRow", "The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows)."},
+    {"NodeDataGrid::getSelection", "The active cell and the selected blocks (the current one last). Two-call idiom for the blocks: pass NULL to get the count, then an array."},
+    {"NodeDataGrid::nextEvent", "Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle)."},
+    {"NodeDataGrid::paste", "Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE."},
+    {"NodeDataGrid::setCell", "Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit."},
+    {"NodeDataGrid::setColumnTemplate", "Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read."},
+    {"NodeDataGrid::setData", "Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets."},
+    {"NodeDock", "The panels of a dock node."},
+    {"NodeDock::activatePanel", "Bring a panel's tab to the front."},
+    {"NodeDock::attach", "Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets."},
+    {"NodeDock::movePanel", "Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel)."},
+    {"NodeDock::removePanel", "Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels."},
+    {"NodeDock::restoreLayout", "Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why)."},
+    {"NodeDock::saveLayout", "The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout."},
+    {"NodeDock::toggleMaximize", "Let the area of a node fill the whole dock, or give it back its place."},
     {"NodeGraphPointInfo", "A point to convert, for rfNodeGraphConvertPoint."},
     {"NodeGraphPointSpace", "Which way rfNodeGraphConvertPoint goes."},
     {"NodeGraphView", "The view of a node-graph, from rfNodeGraphGetView: view = graph * zoom + pan."},
@@ -11554,6 +11843,29 @@ const DocEntry kDocs[] = {
     {"NodeGraphViewInfo::panY", "As panX."},
     {"NodeGraphViewInfo::zoom", "SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom."},
     {"NodeGraphViewMode", "What rfNodeGraphSetView does with the view of a node-graph."},
+    {"NodeNodeGraph", "The view of a node-graph node."},
+    {"NodeNodeGraph::convertPoint", "Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
+    {"NodeNodeGraph::getView", "The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
+    {"NodeNodeGraph::setView", "Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust."},
+    {"NodePropertyGrid", "The values of a property-grid node."},
+    {"NodePropertyGrid::nextEvent", "Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste')."},
+    {"NodePropertyGrid::paste", "Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field."},
+    {"NodePropertyGrid::setValues", "Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES."},
+    {"NodeScroll", "Scrolling of a node (like `element.scrollTo` and `scrollIntoView`)."},
+    {"NodeScroll::intoView", "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust."},
+    {"NodeScroll::to", "Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container."},
+    {"NodeScroll::toIndex", "Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row."},
+    {"NodeScroll::virtualRange", "The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet."},
+    {"NodeTree", "The model of a tree-view node."},
+    {"NodeTree::addItem", "Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update."},
+    {"NodeTree::applyMove", "Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items)."},
+    {"NodeTree::clear", "Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust."},
+    {"NodeTree::getEvent", "What the tree-view's last action was about (call it while handling the action)."},
+    {"NodeTree::getMovedItems", "The items of the last RF_TREE_EVENT_MOVE, in tree order. Two-call idiom."},
+    {"NodeTree::getSelection", "The selected items in tree order. Two-call idiom: pass NULL to get the count, then an array."},
+    {"NodeTree::removeItem", "Remove an item of a tree-view and everything inside it."},
+    {"NodeTree::setItem", "Set a value of an item: 'label', 'icon' (an svg name), 'kind' (its row template), 'expanded' (it slides open or shut), 'lazy' (its children come later; set it false when they came), 'selected', 'active', 'data' (an int of yours), 'toggle0'..'toggle31' (a toggle flag); any other name is a field for the {item.name} bindings of row templates."},
+    {"NodeTree::setSort", "Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are)."},
     {"NodesDestroyedFn", "Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call."},
     {"Observer", "A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. [own: caller, destroy: rfDestroyObserver]"},
     {"Observer::isNull", "True for the null handle (0)."},
@@ -11694,6 +12006,7 @@ const DocEntry kDocs[] = {
     {"RF_APP_EVENT_FILES_CHOSEN", "request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled."},
     {"RF_APP_EVENT_FILE_DROP", "window, x, y, text: files dropped where no node takes them (acceptFileDrops), their paths one per line."},
     {"RF_APP_EVENT_FOCUS_CHANGED", "window, focused: it got or lost the keyboard."},
+    {"RF_APP_EVENT_LIFECYCLE", "window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle)."},
     {"RF_APP_EVENT_OPEN_URLS", "text: URLs the system asks the app to open (files as file://), one per line."},
     {"RF_APP_EVENT_REOPEN", "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
     {"RF_APP_EVENT_REQUEST_FAILED", "request, text: a file dialog or rfOpenUrl failed, and why."},
@@ -11936,6 +12249,14 @@ const DocEntry kDocs[] = {
     {"RF_LENGTH_UNIT_VMAX", "Percent of the larger side of the window."},
     {"RF_LENGTH_UNIT_VMIN", "Percent of the smaller side of the window."},
     {"RF_LENGTH_UNIT_VW", "Percent of the window's width."},
+    {"RF_LIFECYCLE_FREEZE", "The system goes to sleep, or the browser freezes the page. Save what must not get lost. No window draws until RESUME."},
+    {"RF_LIFECYCLE_HIDDEN", "The window cannot be seen: minimized, fully covered (where the system tells), on another virtual desktop, a hidden tab. It draws nothing and asks for no frames until SHOWN."},
+    {"RF_LIFECYCLE_LOW_MEMORY", "The system is low on memory: drop caches."},
+    {"RF_LIFECYCLE_OFFLINE", "The network cannot be reached."},
+    {"RF_LIFECYCLE_ONLINE", "The network can be reached again."},
+    {"RF_LIFECYCLE_QUIT_REQUESTED", "The system or the user asks the app to quit (log out, shut down, Cmd+Q, the page closes: beforeunload, pagehide). Save now. With rfSetPreventQuit the system's quit is refused where it can be; quit by yourself after asking the user."},
+    {"RF_LIFECYCLE_RESUME", "The system woke up, or the page was thawed. Times jumped: check timers and connections."},
+    {"RF_LIFECYCLE_SHOWN", "The window can be seen again (visibilitychange to visible). It draws one frame at once."},
     {"RF_MODE_DEBUG", "For the developer: the inspector and the inspection protocol are on, source positions are kept."},
     {"RF_MODE_EDITOR", "Inside an editor that shows and changes the app. Everything of debug mode holds too."},
     {"RF_MODE_RELEASE", "For users: no debug tools, no editor parts."},
@@ -12216,6 +12537,10 @@ const DocEntry kDocs[] = {
     {"RouteInfo::pattern", "The full pattern of the route ('/users/:id'); empty when no route matched."},
     {"RouteInfo::url", "The current URL: path, query and hash."},
     {"Row", "One row of a data list: a key unique in the list, and its fields."},
+    {"SavedStateInfo", "Parameters for rfOpenSavedState."},
+    {"SavedStateInfo::autosaveMs", "0: written only by rfSaveState. Else written this many milliseconds after the last change (a drag of a window edge writes once), and at once when a kept window is asked to close or the app is asked to quit or is frozen."},
+    {"SavedStateInfo::folder", "The app's folder in the user's settings folder ($XDG_CONFIG_HOME on Linux, %APPDATA% on Windows, ~/Library/Application Support on macOS; localStorage on the web). Empty: the id of rfCreateApp."},
+    {"SavedStateInfo::path", "A file to use instead of the settings folder (tests, portable apps). Empty: the settings folder."},
     {"Scene3d", "The camera and the light of a scene (rfSetTargetScene)."},
     {"Scene3d::ambient", "Ambient color, 0xAARRGGBB."},
     {"Scene3d::clearColor", "Straight alpha 0xAARRGGBB."},
@@ -12352,9 +12677,9 @@ const DocEntry kDocs[] = {
     {"StoreInfo", "How rfCreateStore makes a store."},
     {"StoreInfo::path", "The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB)."},
     {"StoreQuery", "A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread. [own: caller, destroy: rfDestroyStoreQuery]"},
-    {"StoreQuery::enumerateStoreChanges", "Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait)."},
+    {"StoreQuery::enumerateChanges", "Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait)."},
     {"StoreQuery::getState", "The number of rows of a live query and how many changes wait."},
-    {"StoreQuery::getStoreValue", "A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field."},
+    {"StoreQuery::getValue", "A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field."},
     {"StoreQueryInfo", "A query for rfCreateStoreQuery: which records, in which order, which part."},
     {"StoreQueryInfo::conditions", "May be NULL when conditionCount is 0."},
     {"StoreQueryInfo::limit", "The most rows; 0: all."},
@@ -12450,6 +12775,168 @@ const DocEntry kDocs[] = {
     {"TypeInfo::eventCount", "Events including inherited ones (index them with rfGetEventInfo)."},
     {"TypeInfo::name", "e.g. 'box'"},
     {"TypeInfo::propertyCount", "Properties including inherited ones (index them with rfGetPropertyInfo)."},
+    {"UiAssets", "Files, images, SVGs, drawings and markup components: where they come from and the image cache."},
+    {"UiAssets::addSvg", "Register an SVG under a name for <svg src='name'/>."},
+    {"UiAssets::enumerateComponents", "The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo."},
+    {"UiAssets::getImageStats", "Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL."},
+    {"UiAssets::loadComponents", "Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template."},
+    {"UiAssets::loadComponentsFile", "Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing."},
+    {"UiAssets::loadImage", "Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason."},
+    {"UiAssets::pending", "How many asset files are still loading (from the network or decoding)."},
+    {"UiAssets::setBundle", "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken."},
+    {"UiAssets::setBundleSigned", "Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken."},
+    {"UiAssets::setDirectory", "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle."},
+    {"UiAssets::setDrawing", "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout."},
+    {"UiAssets::setImage", "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only."},
+    {"UiAssets::setImageBudget", "The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back."},
+    {"UiData", "Data the markup shows (signals), watches and live store queries."},
+    {"UiData::bindStoreQuery", "Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed."},
+    {"UiData::createWatch", "Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse."},
+    {"UiData::destroyWatch", "End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there."},
+    {"UiData::dump", "The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call."},
+    {"UiData::get", "Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes."},
+    {"UiData::nextChange", "Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange."},
+    {"UiData::set", "Write one signal: the short form of write with one RF_SIGNAL_OP_SET. Its readers follow at the next update."},
+    {"UiData::setComputed", "Make path a computed signal of an expression ('cart.price * cart.qty'). It finds what it reads by itself, and it is computed only when it is read and stale."},
+    {"UiData::setPropertySchema", "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust."},
+    {"UiData::signal", "The value of a signal (also a computed one). A signal with no value gives a Value of type VALUE_TYPE_NULL."},
+    {"UiData::write", "Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which."},
+    {"UiDocuments", "Documents that are not trusted, in a sandbox (like an iframe)."},
+    {"UiDocuments::get", "The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node."},
+    {"UiDocuments::load", "Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md."},
+    {"UiDocuments::unload", "Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document."},
+    {"UiEditing", "Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`)."},
+    {"UiEditing::edit", "Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus."},
+    {"UiEditing::getFormat", "The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable."},
+    {"UiEditing::getSelection", "The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection."},
+    {"UiEditing::setBeforeInputCallback", "Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it."},
+    {"UiEditing::setSelection", "Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus."},
+    {"UiEngine", "The engine under the document: types, plugins, scripts and owners."},
+    {"UiEngine::get_owners", "Owners: what a plugin or a script registered, removed together, and hot reload."},
+    {"UiEngine::get_plugins", "Plugins: load, unload, reload, their functions and the text and image providers."},
+    {"UiEngine::get_scripts", "Script hosts and script sections: register, reload, compile, diagnostics."},
+    {"UiEngine::get_types", "Node types and reflection: register, find and describe types, atoms, the schema."},
+    {"UiEngineOwners", "Owners: what a plugin or a script registered, removed together, and hot reload."},
+    {"UiEngineOwners::beginReload", "Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById)."},
+    {"UiEngineOwners::create", "Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner."},
+    {"UiEngineOwners::destroy", "Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid."},
+    {"UiEngineOwners::endReload", "Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again."},
+    {"UiEngineOwners::setBudget", "A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself."},
+    {"UiEngineOwners::setCurrent", "From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted."},
+    {"UiEnginePlugins", "Plugins: load, unload, reload, their functions and the text and image providers."},
+    {"UiEnginePlugins::enumerate", "The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array."},
+    {"UiEnginePlugins::load", "Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web)."},
+    {"UiEnginePlugins::reload", "Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name."},
+    {"UiEnginePlugins::unload", "Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name."},
+    {"UiEngineScripts", "Script hosts and script sections: register, reload, compile, diagnostics."},
+    {"UiEngineScripts::compile", "Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written."},
+    {"UiEngineScripts::enumerate", "The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array."},
+    {"UiEngineScripts::getDiagnostics", "The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array."},
+    {"UiEngineScripts::getInfo", "A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone."},
+    {"UiEngineScripts::reload", "Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why."},
+    {"UiEngineScripts::reportDiagnostic", "For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks."},
+    {"UiEngineScripts::setCacheDirectory", "Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only."},
+    {"UiEngineTypes", "Node types and reflection: register, find and describe types, atoms, the schema."},
+    {"UiEngineTypes::enumerate", "Two-call idiom: pass NULL to get the count, then an array."},
+    {"UiEngineTypes::find", "Look a type up by name."},
+    {"UiEngineTypes::getAtomName", "The string of an atom; the pointer is valid for the context's lifetime."},
+    {"UiEngineTypes::getEventInfo", "Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first."},
+    {"UiEngineTypes::getPropertyInfo", "Property `index` (0..propertyCount) of a type, base type properties first."},
+    {"UiEngineTypes::getSchemaJson", "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime."},
+    {"UiEngineTypes::intern", "Intern a UTF-8 string. Returns 0 on invalid arguments."},
+    {"UiEngineTypes::registerCodeEditor", "Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust."},
+    {"UiEngineTypes::registerType", "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT."},
+    {"UiEngineTypes::registerWidget", "Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields."},
+    {"UiLocale", "Languages, the locale and formatting of numbers and times (like `Intl`)."},
+    {"UiLocale::format", "Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat."},
+    {"UiLocale::loadLanguageFile", "Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing."},
+    {"UiLocale::set", "Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust."},
+    {"UiLocale::setLanguageText", "Use a language table given as 'key = value' lines for text-key properties."},
+    {"UiLocale::useLanguage", "Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code."},
+    {"UiMotion", "Motion values, transitions and view transitions (like the Web Animations API)."},
+    {"UiMotion::finishTransitions", "End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust."},
+    {"UiMotion::getValue", "The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1."},
+    {"UiMotion::set", "Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust."},
+    {"UiMotion::skipViewTransition", "End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust."},
+    {"UiMotion::startViewTransition", "Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust."},
+    {"UiNet", "Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`)."},
+    {"UiNet::cancel", "End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason."},
+    {"UiNet::createCancelGroup", "Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel."},
+    {"UiNet::destroyCancelGroup", "Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid."},
+    {"UiNet::fetch", "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context."},
+    {"UiNet::fetchCancel", "Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is)."},
+    {"UiNet::fetchGetBody", "The body of a finished response (gzip and deflate are decoded). Empty before DONE and with RF_FETCH_STREAM_BIT. Valid until rfFetchRelease."},
+    {"UiNet::fetchGetData", "RF_FETCH_STREAM_BIT: the body as it comes. With a callback: the piece of the last RF_FETCH_EVENT_DATA, valid until the next event. Without one: every piece since the last call (the call takes them), valid until the next call."},
+    {"UiNet::fetchGetHeader", "A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function."},
+    {"UiNet::fetchGetState", "Where a request is now: type is DONE once it ended."},
+    {"UiNet::fetchRelease", "Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid."},
+    {"UiNet::getCancelReason", "Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs."},
+    {"UiNet::socketClose", "Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once."},
+    {"UiNet::socketGetData", "The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event."},
+    {"UiNet::socketGetState", "Where a socket is."},
+    {"UiNet::socketNextEvent", "Take the next event of a socket that has no callback. RF_EMPTY when there is none."},
+    {"UiNet::socketOpen", "Open a WebSocket or an event stream. It connects in the background: RF_SOCKET_EVENT_OPEN or ERROR follows. Messages sent before it is open wait. Without a callback read the events with rfSocketNextEvent."},
+    {"UiNet::socketPing", "Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows."},
+    {"UiNet::socketRelease", "Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid."},
+    {"UiNet::socketSend", "Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed."},
+    {"UiObservers", "Resize, intersection and mutation observers."},
+    {"UiObservers::create", "Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist."},
+    {"UiObservers::destroy", "End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid."},
+    {"UiObservers::disconnect", "Stop watching all nodes (observer.disconnect). The observer can watch nodes again."},
+    {"UiObservers::nextEntry", "Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order."},
+    {"UiObservers::observe", "Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing."},
+    {"UiObservers::unobserve", "Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it."},
+    {"UiRouter", "The router: the URL and the route of the app (like `location` and `history`)."},
+    {"UiRouter::getRoute", "Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START."},
+    {"UiRouter::navigate", "Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move."},
+    {"UiStorage", "The key/value store of the app (like `localStorage`)."},
+    {"UiStorage::clear", "Remove every key."},
+    {"UiStorage::getCount", "How many keys the store has."},
+    {"UiStorage::getItem", "The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen."},
+    {"UiStorage::getKey", "The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function."},
+    {"UiStorage::open", "Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read."},
+    {"UiStorage::removeItem", "Remove a key. RF_EMPTY when it was not there."},
+    {"UiStorage::setItem", "Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB."},
+    {"UiStyles", "Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`)."},
+    {"UiStyles::set", "Add or replace a named stylesheet (replacing keeps its cascade position: themes)."},
+    {"UiStyles::setFile", "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."},
+    {"UiStyles::setPreferredColorScheme", "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)"},
+    {"UiStyles::setSkin", "Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets."},
+    {"UiStyles::setSkinCss", "Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets."},
+    {"UiStyles::setSkinScheme", "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."},
+    {"UiStyles::setSubpixelOrder", "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba)."},
+    {"UiStyles::setTextContrast", "How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5."},
+    {"UiTargets", "Render targets: images the app or a 3D scene draws into (like a canvas)."},
+    {"UiTargets::create", "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content."},
+    {"UiTargets::createMesh", "Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied."},
+    {"UiTargets::destroy", "Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target."},
+    {"UiTargets::destroyMesh", "Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name."},
+    {"UiTargets::markDirty", "The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window."},
+    {"UiTargets::renderNode", "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate."},
+    {"UiTargets::resize", "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target."},
+    {"UiTargets::setScene", "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes."},
+    {"UiTools", "Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server."},
+    {"UiTools::configureLanguageServer", "Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where)."},
+    {"UiTools::dumpAccessibility", "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call."},
+    {"UiTools::dumpRegions", "The parts inside a native widget as text, one line per part: kind#id \"label\" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call."},
+    {"UiTools::dumpTree", "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call."},
+    {"UiTools::getMode", "How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build."},
+    {"UiTools::install", "Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md."},
+    {"UiTools::nextDiagnostic", "Take the oldest diagnostic, or RF_EMPTY when there is none."},
+    {"UiTools::reportDiagnostic", "Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped."},
+    {"UiTools::setDebugOverlay", "Outline and label the hovered node (type, id, classes, size)."},
+    {"UiTools::setMode", "Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once."},
+    {"UiTools::setRegionProperty", "Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed."},
+    {"UiUndo", "The undo stack of the context."},
+    {"UiUndo::beginGroup", "Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step."},
+    {"UiUndo::clear", "Drop every step (a new document). The state is clean."},
+    {"UiUndo::endGroup", "End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open."},
+    {"UiUndo::getState", "What can be undone and redone, with the labels, and whether the document is clean."},
+    {"UiUndo::push", "Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns."},
+    {"UiUndo::redo", "Do the step taken back last again. RF_EMPTY when there is nothing to redo."},
+    {"UiUndo::seal", "The newest step takes no more merges (a drag ended, a field lost the focus)."},
+    {"UiUndo::setClean", "The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it."},
+    {"UiUndo::undo", "Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo."},
     {"UndoFn", "Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked."},
     {"UndoState", "What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'."},
     {"UndoState::clean", "The document is as it was at the last rfUndoSetClean."},
@@ -12536,6 +13023,7 @@ const DocEntry kDocs[] = {
     {"Window::setClipboardText", "Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys)."},
     {"Window::setFullscreen", "Fill the screen, or go back. RF_APP_EVENT_RESIZED follows."},
     {"Window::setMaterial", "Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes."},
+    {"Window::setMaximized", "Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it."},
     {"Window::setMinSize", "The smallest logical size the user can make the window; 0 x 0: no limit."},
     {"Window::setPosition", "Move the window, in the units RfWindowState gives (X11 and Windows: device pixels from the top left of the screen; macOS: points from the bottom left). Wayland does not let apps place windows: there it does nothing."},
     {"Window::setSize", "Ask for a new logical size. RF_APP_EVENT_RESIZED comes when the window system agrees (a tiling window manager may not)."},
@@ -12550,6 +13038,7 @@ const DocEntry kDocs[] = {
     {"WindowCreateInfo::minWidth", "The smallest logical size the user can make it; 0: no limit."},
     {"WindowCreateInfo::parent", "NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere."},
     {"WindowCreateInfo::quitOnClose", "A close request (the close button) ends rfRun. The event still comes."},
+    {"WindowCreateInfo::stateKey", "With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept."},
     {"WindowCreateInfo::transparent", "The parts of the window the UI leaves clear show the desktop (give the root a background with alpha). It cannot be changed later. RfWindowState.transparent says if the window system could do it."},
     {"WindowCreateInfo::width", "Logical size (0: 800 x 600)."},
     {"WindowMaterial", "What the OS draws behind the clear parts of a transparent window. Each window system has some of them: it gives the closest one it has, or none."},
@@ -12559,19 +13048,20 @@ const DocEntry kDocs[] = {
     {"WindowState::hasPosition", "0 when the window system does not tell (Wayland)."},
     {"WindowState::material", "The material the window shows now: what the window system gave. It can be another one than the app asked for, or none."},
     {"WindowState::scale", "Device pixels per logical pixel."},
+    {"WindowState::shown", "It can be seen and draws: not minimized, not covered or on another virtual desktop (where the system tells), and the app is not frozen. env.visible in markup."},
     {"WindowState::transparent", "The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager)."},
     {"WindowState::width", "Logical size."},
     {"WindowState::x", "Where the window is, in the window system's units (see rfSetWindowPosition)."},
-    {"enumerateExtensions", "The extensions this library has. Two-call idiom. There are none yet: the count is 0."},
-    {"getApiVersion", "Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works."},
-    {"getFeatures", "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."},
-    {"traceBegin", "Start a timed zone on the calling thread. Each rfTraceBegin needs one rfTraceEnd on the same thread. Zones nest."},
-    {"traceCounter", "Record a number that changes over time (nodes, draw calls). It is shown as a graph."},
-    {"traceEnd", "End the zone of the last rfTraceBegin on the calling thread."},
-    {"traceFrameMark", "Mark the end of a frame on the calling thread. Call it once per shown frame; it also gathers what the threads recorded."},
-    {"traceName", "The id of a zone or counter name, for rfTraceBegin and rfTraceCounter. Call it once per name and keep the id. Returns 0 on invalid arguments."},
-    {"traceSave", "Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads."},
-    {"traceSetEnabled", "Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing."},
+    {"library::enumerateExtensions", "The extensions this library has. Two-call idiom. There are none yet: the count is 0."},
+    {"library::getApiVersion", "Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works."},
+    {"library::getFeatures", "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."},
+    {"trace::begin", "Start a timed zone on the calling thread. Each rfTraceBegin needs one rfTraceEnd on the same thread. Zones nest."},
+    {"trace::counter", "Record a number that changes over time (nodes, draw calls). It is shown as a graph."},
+    {"trace::end", "End the zone of the last rfTraceBegin on the calling thread."},
+    {"trace::frameMark", "Mark the end of a frame on the calling thread. Call it once per shown frame; it also gathers what the threads recorded."},
+    {"trace::name", "The id of a zone or counter name, for rfTraceBegin and rfTraceCounter. Call it once per name and keep the id. Returns 0 on invalid arguments."},
+    {"trace::save", "Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads."},
+    {"trace::setEnabled", "Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing."},
 };
 } // namespace
 
@@ -12614,6 +13104,8 @@ int registerApi(asIScriptEngine* engine, Features which) {
     if (which == Features::Present && rfGetFeatures(&features) != RF_SUCCESS) features = 0;
     return registerAll(engine, features);
 }
+
+void setContext(asIScriptEngine* engine, RfContext* context) { runtime(engine)->nodeContext = context; }
 
 void shutdown(asIScriptEngine* engine) {
     Runtime* rt = static_cast<Runtime*>(engine->GetUserData(kUserData));

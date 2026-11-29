@@ -22,7 +22,12 @@
 //!
 //! What is the C API's own: window events become `RfAppEvent`s, input
 //! actions go to the queue of the window's context (`rfNextAction`), and
-//! the frame callback of `rfRun`.
+//! the frame callback of `rfRun`. Lifecycle events
+//! (`RF_APP_EVENT_LIFECYCLE`) go to the app and to the windows they are
+//! for (an app-wide one to every window), so the windows stop drawing
+//! while hidden. The saved state (`rfOpenSavedState`) is an
+//! `rf_app::SavedState`: windows with a `stateKey` restore from it and are
+//! followed by it.
 //!
 //! Threads: everything runs on the app's owner thread. While the app hands
 //! events to windows or draws them (`busy`), engine callbacks may run C
@@ -109,11 +114,12 @@ struct AppEvent {
     appearance: pf::Appearance,
     request: u64,
     text: String,
+    lifecycle: RfLifecycle,
 }
 
 impl AppEvent {
     fn new(ty: RfAppEventType, window: RfWindow) -> AppEvent {
-        AppEvent { ty, window, size: (0, 0), scale: 0.0, pos: (0.0, 0.0), focused: false, appearance: pf::Appearance::default(), request: 0, text: String::new() }
+        AppEvent { ty, window, size: (0, 0), scale: 0.0, pos: (0.0, 0.0), focused: false, appearance: pf::Appearance::default(), request: 0, text: String::new(), lifecycle: 0 }
     }
     fn text(mut self, text: String) -> AppEvent {
         self.text = text;
@@ -137,6 +143,10 @@ struct AppState {
     close_at: Option<Instant>,
     /// Inside the frame callback of rfRun.
     in_frame: bool,
+    /// rfOpenSavedState: window places and the app's values.
+    saved: Option<rf_app::SavedState>,
+    /// The text of the last rfGetSavedValue.
+    saved_value: String,
     platform: pf::Platform,
 }
 
@@ -223,6 +233,8 @@ pub(crate) struct CWindow {
     file_drag: bool,
     /// rfDestroyWindow was called while the app was busy: the destroy waits (defer.rs).
     dying: bool,
+    /// `RfWindowCreateInfo::stateKey`: its name in the saved state.
+    state_key: Option<String>,
 }
 
 impl CWindow {
@@ -365,6 +377,8 @@ pub unsafe extern "C" fn rfCreateApp(pCreateInfo: *const RfAppCreateInfo, pApp: 
             app_id,
             close_at: rf_app::auto_close().map(|d| Instant::now() + d),
             in_frame: false,
+            saved: None,
+            saved_value: String::new(),
             platform,
         };
         let app = Box::new(CApp {
@@ -604,8 +618,10 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             Some(_) => return fail(RF_ERROR_INVALID_HANDLE, "rfCreateWindow: the parent window is closed"),
         };
         let Some(material) = material_of(info.material) else { return fail(RF_ERROR_INVALID_ARGUMENT, "rfCreateWindow: material is not a value of RfWindowMaterial") };
+        let Some(state_key) = text_of(info.stateKey, info.stateKeyLength) else { return crate::bad_text("stateKey") };
+        let state_key = Some(state_key).filter(|k| !k.is_empty() && popup.is_none());
         let size = |v: u32, default: u32| if v == 0 { default } else { v };
-        let desc = pf::WindowDesc {
+        let mut desc = pf::WindowDesc {
             title,
             width: size(info.width, 800),
             height: size(info.height, 600),
@@ -618,10 +634,18 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             transparent: info.transparent != 0,
             material,
         };
-        let window = match st.platform.create_window(&desc) {
+        // a kept window opens where it was (on a screen that is there now)
+        let placement = match (&st.saved, &state_key) {
+            (Some(saved), Some(key)) => saved.restore_window(key, &mut desc, &st.platform.monitors()),
+            _ => None,
+        };
+        let mut window = match st.platform.create_window(&desc) {
             Ok(w) => w,
             Err(e) => return fail(RF_ERROR_IO, format!("rfCreateWindow: {e}")),
         };
+        if let Some(p) = &placement {
+            rf_app::SavedState::apply_window(p, &mut window);
+        }
         // one GPU device for all windows: share the first window's
         let share = st.windows.iter().find_map(|w| unsafe { (**w).win.as_ref() }.map(|w| &w.renderer)).filter(|r| r.is_gpu());
         let renderer = match (st.cpu, share) {
@@ -647,6 +671,7 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             files_offered: false,
             file_drag: false,
             dying: false,
+            state_key,
         }));
         st.windows.push(w);
         c.window.set(w);
@@ -744,6 +769,8 @@ pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindo
                 gpu: aw.renderer.is_gpu() as RfBool32,
                 transparent: aw.window.is_transparent() as RfBool32,
                 material: aw.window.material() as RfWindowMaterial,
+                maximized: aw.window.is_maximized() as RfBool32,
+                shown: aw.is_shown() as RfBool32,
             };
             RF_SUCCESS
         })
@@ -949,6 +976,7 @@ pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> 
             request: e.request,
             text: if e.text.is_empty() { std::ptr::null() } else { e.text.as_ptr() as *const c_char },
             textLength: e.text.len(),
+            lifecycle: e.lifecycle,
         };
         st.last_event = Some(e); // keeps the text alive
         RF_SUCCESS
@@ -962,7 +990,9 @@ pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> 
 fn wait_time(st: &AppState, limit: Option<Duration>) -> Option<Duration> {
     let windows = st.windows.iter().filter_map(|w| unsafe { (**w).win.as_ref() }?.timeout());
     let close = st.close_at.map(|t| t.saturating_duration_since(Instant::now()));
-    limit.into_iter().chain(windows).chain(close).min()
+    // the autosave of the saved state, while a change waits
+    let save = st.saved.as_ref().and_then(|s| s.timeout());
+    limit.into_iter().chain(windows).chain(close).chain(save).min()
 }
 
 /// The app should stop: rfQuit, a quitOnClose close, or RF_AUTOCLOSE_MS.
@@ -978,6 +1008,9 @@ fn pump(a: &CApp, limit: Option<Duration>) {
     let _busy = AppBusy::enter(a);
     for e in events {
         dispatch(st, a, e);
+    }
+    if let Some(saved) = &mut st.saved {
+        saved.tick();
     }
     for e in st.services.take_events() {
         let event = match e {
@@ -1027,6 +1060,18 @@ fn dispatch(st: &mut AppState, a: &CApp, e: pf::Event) {
     // a window of a developer tool (`rfInstallTools`): never the app's
     if rf_app::claim_add_in_event(&e) {
         return;
+    }
+    // the saved state follows the kept windows (sizes; a close or quit writes it)
+    if let Some(saved) = &mut st.saved {
+        for &w in &st.windows {
+            let w = unsafe { &*w };
+            if let (Some(key), Some(aw)) = (&w.state_key, &w.win) {
+                saved.observe(key, &aw.window, &st.platform, &e);
+            }
+        }
+    }
+    if let pf::Event::Lifecycle { change, .. } = e {
+        return lifecycle(st, id, change, &e);
     }
     let Some(&wp) = st.windows.iter().find(|w| unsafe { (***w).id } == id) else { return };
     let w = unsafe { &mut *wp };
@@ -1087,6 +1132,40 @@ fn dispatch(st: &mut AppState, a: &CApp, e: pf::Event) {
         _ => aw.event(&e),
     };
     unsafe { (*c.actions.get()).0.extend(actions) };
+}
+
+/// A lifecycle change: the app's event, and each window it is for hears
+/// of it (its env signals; a hidden window stops drawing).
+fn lifecycle(st: &mut AppState, id: pf::WindowId, change: pf::Lifecycle, e: &pf::Event) {
+    let value = match change {
+        pf::Lifecycle::Shown => RF_LIFECYCLE_SHOWN,
+        pf::Lifecycle::Hidden => RF_LIFECYCLE_HIDDEN,
+        pf::Lifecycle::Freeze => RF_LIFECYCLE_FREEZE,
+        pf::Lifecycle::Resume => RF_LIFECYCLE_RESUME,
+        pf::Lifecycle::LowMemory => RF_LIFECYCLE_LOW_MEMORY,
+        pf::Lifecycle::QuitRequested => RF_LIFECYCLE_QUIT_REQUESTED,
+        pf::Lifecycle::Online => RF_LIFECYCLE_ONLINE,
+        pf::Lifecycle::Offline => RF_LIFECYCLE_OFFLINE,
+    };
+    let app_wide = id == pf::WindowId::APP;
+    let mut handle: RfWindow = std::ptr::null_mut();
+    for &wp in &st.windows {
+        let w = unsafe { &mut *wp };
+        if !app_wide && w.id != id {
+            continue;
+        }
+        if !app_wide {
+            handle = wp as RfWindow;
+        }
+        if let (Some(aw), Some(c)) = (w.win.as_mut(), unsafe { w.ctx.as_ref() }) {
+            let _in_use = Busy::enter(&c.busy);
+            aw.event(e);
+        }
+    }
+    if !app_wide && handle.is_null() {
+        return; // a window that is gone
+    }
+    st.events.push_back(AppEvent { lifecycle: value, ..AppEvent::new(RF_APP_EVENT_LIFECYCLE, handle) });
 }
 
 /// Draw a window when its picture changed. True when it drew.
@@ -1239,7 +1318,144 @@ fn set_window(e: &mut pf::Event, id: pf::WindowId) {
         | PointerButton { window, .. } | Wheel { window, .. } | Key { window, .. } | Text { window, .. } | ImePreedit { window, .. } | Clipboard { window, .. }
         | ClipboardData { window, .. } | DragEnter { window, .. } | DragMove { window, .. } | DragLeave { window } | Drop { window, .. } | DragEnded { window, .. }
         | ScrollPhase { window, .. } | Pinch { window, .. } | Frame { window, .. } | Presented { window, .. } | PointerDelta { window, .. } | PointerLockChanged { window, .. } => *window = id,
+        // an app-wide change names no window
+        Lifecycle { window, change } => *window = if change.is_window() { id } else { pf::WindowId::APP },
     }
+}
+
+/// Tests: the headless platform of `app` has these screens (`Platform::inject_monitors`).
+#[doc(hidden)]
+pub unsafe fn test_inject_monitors(app: RfApp, monitors: Vec<pf::Monitor>) {
+    if let Some(a) = unsafe { any_thread(app) } {
+        a.st().platform.inject_monitors(monitors);
+    }
+}
+
+/// Tests: the system asks the headless app to quit; true when it would.
+#[doc(hidden)]
+pub unsafe fn test_system_quit(app: RfApp) -> bool {
+    unsafe { any_thread(app) }.is_none_or(|a| a.st().platform.inject_system_quit())
+}
+
+// ---- lifecycle and saved state ------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetWindowMaximized(window: RfWindow, maximized: RfBool32) -> RfResult {
+    guard(|| {
+        with_window(window, |aw, _| {
+            aw.window.set_maximized(maximized != 0);
+            RF_SUCCESS
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetPreventQuit(app: RfApp, prevent: RfBool32) -> RfResult {
+    guard(|| match unsafe { app_ref(app) } {
+        Ok(a) => {
+            a.st().platform.set_prevent_quit(prevent != 0);
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfOpenSavedState(app: RfApp, pInfo: *const RfSavedStateInfo) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return crate::null_arg("pInfo") };
+        if info.sType != RF_STRUCTURE_TYPE_SAVED_STATE_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfOpenSavedState: sType must be RF_STRUCTURE_TYPE_SAVED_STATE_INFO");
+        }
+        let (Some(folder), Some(path)) = (text_of(info.folder, info.folderLength), text_of(info.path, info.pathLength)) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfOpenSavedState: folder and path must be UTF-8");
+        };
+        let st = a.st();
+        let folder = if folder.is_empty() { st.app_id.clone() } else { folder };
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut saved = if path.is_empty() { rf_app::SavedState::open(&folder) } else { rf_app::SavedState::at(path) };
+        #[cfg(target_arch = "wasm32")]
+        let mut saved = {
+            let _ = path;
+            rf_app::SavedState::open(&folder)
+        };
+        saved.set_autosave((info.autosaveMs > 0).then(|| Duration::from_millis(info.autosaveMs as u64)));
+        st.saved = Some(saved);
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetSavedValue(app: RfApp, key: *const c_char, keyLength: usize, pValue: *mut *const c_char, pLength: *mut usize) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        if pValue.is_null() || pLength.is_null() {
+            return crate::null_arg("pValue or pLength");
+        }
+        let Some(key) = text_of(key, keyLength) else { return crate::bad_text("key") };
+        let st = a.st();
+        let Some(value) = st.saved.as_ref().and_then(|s| s.get(&key)) else {
+            unsafe {
+                *pValue = std::ptr::null();
+                *pLength = 0;
+            }
+            return RF_EMPTY;
+        };
+        st.saved_value = value.to_string();
+        unsafe {
+            *pValue = st.saved_value.as_ptr() as *const c_char;
+            *pLength = st.saved_value.len();
+        }
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSavedValue(app: RfApp, key: *const c_char, keyLength: usize, value: *const c_char, valueLength: usize) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let (Some(key), Some(value)) = (text_of(key, keyLength), text_of(value, valueLength)) else { return crate::bad_text("key or value") };
+        match &mut a.st().saved {
+            Some(saved) => {
+                saved.set(&key, &value);
+                RF_SUCCESS
+            }
+            None => fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSavedValue: no saved state is open (call rfOpenSavedState first)"),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSaveState(app: RfApp) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let st = a.st();
+        let Some(saved) = &mut st.saved else { return fail(RF_ERROR_INVALID_ARGUMENT, "rfSaveState: no saved state is open (call rfOpenSavedState first)") };
+        let monitors = st.platform.monitors();
+        for &w in &st.windows {
+            let w = unsafe { &*w };
+            if let (Some(key), Some(aw)) = (&w.state_key, &w.win) {
+                saved.remember_window(key, &aw.window, &monitors);
+            }
+        }
+        match saved.save() {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(RF_ERROR_IO, format!("rfSaveState: {e}")),
+        }
+    })
 }
 
 /// Tests: the user drops `data` on the window at (x, y) (`Platform::inject_drop`).

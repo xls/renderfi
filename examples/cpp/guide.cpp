@@ -5,8 +5,10 @@
 #include <thread>
 
 // region: cpp-setup
-// rf::Context owns the RfContext. Methods are the C functions without the "rf"
-// prefix and the context argument. A negative RfResult throws rf::Error.
+// rf::Context owns the RfContext. Its methods are the C functions of the group
+// `ui` without "rf" and the context argument; its parts are members (ui.styles,
+// ui.data, ui.engine.plugins). A node is an rf::Node with methods of its own.
+// A negative RfResult throws rf::Error.
 static const char* MARKUP =
     "<box style='flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0'>"
     "  <style> .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42 } </style>"
@@ -16,10 +18,10 @@ static const char* MARKUP =
     "</box>";
 
 // rf::value makes an RfValue. A string value points at your bytes: keep them alive during the call.
-static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
+static void setup(rf::Context& ui, rf::Node& root, rf::Node& button) {
     root = ui.loadMarkup(MARKUP);  // throws rf::Error with the parse problems
     ui.setRoot(root);
-    ui.setStylesheet("theme", ".btn:hover { background-color: #454953 }");
+    ui.styles.set("theme", ".btn:hover { background-color: #454953 }");
 
     // the state is in signals: the markup reads them in braces
     rf::setSignal(ui, "title", "Hello from C++");
@@ -32,16 +34,15 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
     list.pathLength = 5;
     list.pRows = rows;
     list.rowCount = 2;
-    ui.writeSignals(&list, 1);
+    ui.data.write(&list, 1);
 
     // markup gives no handles to its nodes: keep the handles of nodes you make yourself
-    auto set = [&](RfNode node, const char* prop, std::string_view text) {
-        RfValue v = rf::value(text);
-        ui.setProperty(node, ui.atom(prop), &v);
+    auto set = [&](rf::Node node, const char* prop, std::string_view text) {
+        node.set(prop, rf::value(text));  // the property by its name, or by its atom
     };
     // one call makes a node with its parent, classes and text (RfNodeCreateInfo has more: id, CSS, properties)
     // (rf::NodeCreateInfo: sType is set, the strings are std::string_view, an empty one is none)
-    auto make = [&](RfNode parent, std::string_view type, std::string_view classes, std::string_view text) {
+    auto make = [&](rf::Node parent, std::string_view type, std::string_view classes, std::string_view text) {
         return ui.createNode({.typeName = type, .parent = parent, .classes = classes, .text = text});
     };
     button = make(root, "box", "btn", {});
@@ -74,9 +75,9 @@ static void signals(rf::Context& ui) {
 
 // region: cpp-input
 // Click a node like a user, then read the actions it caused.
-static int click(rf::Context& ui, RfNode node, std::string_view expect) {
+static int click(rf::Context& ui, rf::Node node, std::string_view expect) {
     ui.update(480, 300);  // input needs a layout
-    RfRect r = ui.getLayout(node);  // out parameters became return values
+    RfRect r = node.layout();  // out parameters became return values
     float x = r.x + r.width / 2, y = r.y + r.height / 2;
     ui.input({.type = RF_INPUT_POINTER_MOVE, .x = x, .y = y});
     ui.input({.type = RF_INPUT_POINTER_DOWN, .x = x, .y = y, .button = RF_POINTER_BUTTON_PRIMARY});
@@ -101,25 +102,25 @@ static void draw(rf::Context& ui) {
     cmds[0].verb = RF_DRAW_VERB_MOVE_TO;  cmds[0].v[1] = 50;
     cmds[1].verb = RF_DRAW_VERB_CUBIC_TO; cmds[1].v[0] = 80; cmds[1].v[1] = 50; cmds[1].v[2] = 120; cmds[1].v[3] = 5; cmds[1].v[4] = 300; cmds[1].v[5] = 10;
     cmds[2].verb = RF_DRAW_VERB_STROKE;   cmds[2].color = 0xFF4A8CFF; cmds[2].v[0] = 2;
-    ui.setDrawing("plot", cmds, 3);
+    ui.assets.setDrawing("plot", cmds, 3);
     uint32_t pixels[4] = {0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF};
-    ui.setImage("dots", 2, 2, pixels, 4);
+    ui.assets.setImage("dots", 2, 2, pixels, 4);
 }
 // endregion
 
 // region: cpp-tree
 // Read the tree back. Lists come back as std::vector, text as std::string_view
-// (valid until the next text call), and "not there" as node 0.
+// (valid until the next text call), and "not there" as node 0 (`if (node)` is false).
 static size_t read_tree(rf::Context& ui) {
     ui.update(480, 300);  // boxes and computed values come from the last update
-    std::vector<RfNode> rows = ui.querySelectorAll(0, "repeat > text");  // 0: the whole tree
-    for (RfNode row : rows) {
-        std::string_view text = ui.getText(row);
-        RfNodeBox box = ui.getNodeBox(row).value();  // no value (RF_EMPTY) for a node that is not laid out
+    std::vector<rf::Node> rows = ui.querySelectorAll("repeat > text");  // the whole tree; node.querySelectorAll: below a node
+    for (rf::Node row : rows) {
+        std::string_view text = row.text();
+        RfNodeBox box = row.box().value();  // no value (RF_EMPTY) for a node that is not laid out
         std::printf("%.*s at %.0f,%.0f\n", (int)text.size(), text.data(), box.borderBox.x, box.borderBox.y);
     }
-    RfNode list = ui.getParent(rows.at(0));
-    std::printf("the list has %u children\n", ui.getChildCount(list));
+    rf::Node list = rows.at(0).parent();
+    std::printf("the list has %u children\n", list.childCount());
     return rows.size();
 }
 // endregion
@@ -127,7 +128,7 @@ static size_t read_tree(rf::Context& ui) {
 // region: cpp-thread
 // Another thread may call the functions marked `any` in the spec. Its changes are
 // queued, and applied together at the next update() on the owner thread.
-static void add_from_thread(rf::Context& ui, RfNode parent) {
+static void add_from_thread(rf::Context& ui, rf::Node parent) {
     std::thread([&ui, parent] {
         // the handle is valid at once; the node is queued (RF_QUEUED)
         ui.createNode({.typeName = "text", .parent = parent, .text = "added from a worker thread"});
@@ -159,7 +160,7 @@ static void traced_frames(rf::Context& ui, std::string_view path) {
 int main() {
     try {
         rf::Context ui(1);
-        RfNode root, button;
+        rf::Node root, button;
         setup(ui, root, button);
         draw(ui);
         signals(ui);

@@ -71,6 +71,7 @@ template <> inline RfAppCreateInfo init<RfAppCreateInfo>() { RfAppCreateInfo v{}
 template <> inline RfWindowCreateInfo init<RfWindowCreateInfo>() { RfWindowCreateInfo v{}; v.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO; return v; }
 template <> inline RfWindowState init<RfWindowState>() { RfWindowState v{}; v.sType = RF_STRUCTURE_TYPE_WINDOW_STATE; return v; }
 template <> inline RfAppEvent init<RfAppEvent>() { RfAppEvent v{}; v.sType = RF_STRUCTURE_TYPE_APP_EVENT; return v; }
+template <> inline RfSavedStateInfo init<RfSavedStateInfo>() { RfSavedStateInfo v{}; v.sType = RF_STRUCTURE_TYPE_SAVED_STATE_INFO; return v; }
 template <> inline RfFileDialogInfo init<RfFileDialogInfo>() { RfFileDialogInfo v{}; v.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO; return v; }
 template <> inline RfNodeGraphViewInfo init<RfNodeGraphViewInfo>() { RfNodeGraphViewInfo v{}; v.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO; return v; }
 template <> inline RfNodeGraphView init<RfNodeGraphView>() { RfNodeGraphView v{}; v.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW; return v; }
@@ -1481,6 +1482,8 @@ struct WindowCreateInfo {
     RfRect anchor{};
     /// Popups: take the keyboard and the pointer while open (menus).
     RfBool32 grab{};
+    /// With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept.
+    std::string_view stateKey{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfWindowCreateInfo c() const {
         RfWindowCreateInfo v{};
@@ -1501,6 +1504,7 @@ struct WindowCreateInfo {
         v.parent = parent;
         v.anchor = anchor;
         v.grab = grab;
+        v.stateKey = stateKey.data(); v.stateKeyLength = stateKey.size();
         return v;
     }
     operator RfWindowCreateInfo() const { return c(); }
@@ -1531,6 +1535,9 @@ struct WindowState {
     RfBool32 transparent{};
     /// The material the window shows now: what the window system gave. It can be another one than the app asked for, or none.
     RfWindowMaterial material{};
+    RfBool32 maximized{};
+    /// It can be seen and draws: not minimized, not covered or on another virtual desktop (where the system tells), and the app is not frozen. env.visible in markup.
+    RfBool32 shown{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfWindowState c() const {
         RfWindowState v{};
@@ -1548,6 +1555,8 @@ struct WindowState {
         v.gpu = gpu;
         v.transparent = transparent;
         v.material = material;
+        v.maximized = maximized;
+        v.shown = shown;
         return v;
     }
     operator RfWindowState() const { return c(); }
@@ -1575,6 +1584,8 @@ struct AppEvent {
     uint64_t request{};
     /// UTF-8, valid until the next rfNextAppEvent.
     std::string_view text{};
+    /// RF_APP_EVENT_LIFECYCLE: what happened.
+    RfLifecycle lifecycle{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfAppEvent c() const {
         RfAppEvent v{};
@@ -1594,9 +1605,34 @@ struct AppEvent {
         v.accentColor = accentColor;
         v.request = request;
         v.text = text.data(); v.textLength = text.size();
+        v.lifecycle = lifecycle;
         return v;
     }
     operator RfAppEvent() const { return c(); }
+};
+
+/// Parameters for rfOpenSavedState.
+/// The C++ form of RfSavedStateInfo: `c()` gives the C struct.
+struct SavedStateInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SAVED_STATE_INFO;
+    const void* pNext = nullptr;
+    /// The app's folder in the user's settings folder ($XDG_CONFIG_HOME on Linux, %APPDATA% on Windows, ~/Library/Application Support on macOS; localStorage on the web). Empty: the id of rfCreateApp.
+    std::string_view folder{};
+    /// A file to use instead of the settings folder (tests, portable apps). Empty: the settings folder.
+    std::string_view path{};
+    /// 0: written only by rfSaveState. Else written this many milliseconds after the last change (a drag of a window edge writes once), and at once when a kept window is asked to close or the app is asked to quit or is frozen.
+    uint32_t autosaveMs{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfSavedStateInfo c() const {
+        RfSavedStateInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.folder = folder.data(); v.folderLength = folder.size();
+        v.path = path.data(); v.pathLength = path.size();
+        v.autosaveMs = autosaveMs;
+        return v;
+    }
+    operator RfSavedStateInfo() const { return c(); }
 };
 
 /// Parameters for rfShowFileDialog. Empty strings take the system's default.
@@ -3680,12 +3716,945 @@ private:
     RfSocket h_;
 };
 
-/// An RfValue holding a string view (the view must outlive the call).
-inline RfValue value(std::string_view s) { RfValue v{}; v.type = RF_VALUE_TYPE_STRING; v.string = s.data(); v.stringLength = s.size(); return v; }
-inline RfValue value(double f) { RfValue v{}; v.type = RF_VALUE_TYPE_FLOAT; v.number[0] = f; return v; }
-inline RfValue value(bool b) { RfValue v{}; v.type = RF_VALUE_TYPE_BOOL; v.integer = b; return v; }
+/// A value holding a string view (the view must outlive the call). It converts to RfValue.
+inline Value value(std::string_view s) { Value v{}; v.type = RF_VALUE_TYPE_STRING; v.string = s; return v; }
+inline Value value(const char* s) { return value(std::string_view(s)); }
+inline Value value(double f) { Value v{}; v.type = RF_VALUE_TYPE_FLOAT; v.number[0] = f; return v; }
+inline Value value(int64_t i) { Value v{}; v.type = RF_VALUE_TYPE_INT; v.integer = i; return v; }
+inline Value value(int i) { return value(static_cast<int64_t>(i)); }
+inline Value value(bool b) { Value v{}; v.type = RF_VALUE_TYPE_BOOL; v.integer = b; return v; }
 
+class Node;
+class NodeScroll;
+class NodeTree;
+class NodeDataGrid;
+class NodeDock;
+class NodeCodeEditor;
+class NodePropertyGrid;
+class NodeNodeGraph;
+class NodeControls;
+
+/// One node (like `Element`): its properties, style, layout, children and text. Comes from the context's reads (`ui.getNodeById`, `ui.querySelector`).
+/// A node handle with its context (16 bytes, copy it freely). Node 0 is no node: `if (node)` tells.
+class Node {
+public:
+    Node() = default;
+    Node(RfContext context, RfNode node) : ctx_(context), h_(node) {}
+    RfNode handle() const { return h_; }
+    RfContext context() const { return ctx_; }
+    operator RfNode() const { return h_; }
+    explicit operator bool() const { return h_ != 0; }
+    bool operator==(const Node& o) const { return h_ == o.h_; }
+    bool operator!=(const Node& o) const { return h_ != o.h_; }
+
+    /// Destroy a node and its subtree.
+    RfResult destroy() const { return check(ctx_, rfDestroyNode(ctx_, h_), "rfDestroyNode"); }
+    /// Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust.
+    RfResult remove() const { return check(ctx_, rfRemoveNode(ctx_, h_), "rfRemoveNode"); }
+    /// Move `child` to the end of `parent`'s children.
+    RfResult appendChild(RfNode child) const { return check(ctx_, rfAppendChild(ctx_, h_, child), "rfAppendChild"); }
+    /// Move `child` to position `index` among `parent`'s children (a large index appends).
+    RfResult insertChild(uint32_t index, RfNode child) const { return check(ctx_, rfInsertChild(ctx_, h_, index, child), "rfInsertChild"); }
+    /// Remove a node from its parent (it stays alive).
+    RfResult detach() const { return check(ctx_, rfDetachNode(ctx_, h_), "rfDetachNode"); }
+    /// Set a property. A NULL-typed value resets it to the default.
+    RfResult set(RfAtom property, const RfValue* pValue) const { return check(ctx_, rfSetProperty(ctx_, h_, property, pValue), "rfSetProperty"); }
+    RfResult set(RfAtom property, const rf::Value& pValue) const { RfValue pValue_ = pValue.c(); return set(property, &pValue_); }
+    RfResult set(std::string_view property, const RfValue* pValue) const { RfAtom property_ = rfIntern(ctx_, property.data(), property.size()); return set(property_, pValue); }
+    RfResult set(std::string_view property, const rf::Value& pValue) const { RfAtom property_ = rfIntern(ctx_, property.data(), property.size()); return set(property_, pValue); }
+    /// Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued.
+    RfResult setProperties(const RfPropertyValue* pValues, uint32_t count) const { return check(ctx_, rfSetProperties(ctx_, h_, pValues, count), "rfSetProperties"); }
+    /// Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change.
+    RfResult setStyle(std::string_view pCss) const { return check(ctx_, rfSetStyle(ctx_, h_, pCss.data(), pCss.size()), "rfSetStyle"); }
+    /// Read a property (the default when unset). String data is valid until the node changes. [The result is valid until what it describes changes.]
+    RfValue get(RfAtom property) const { RfValue pValue{}; check(ctx_, rfGetProperty(ctx_, h_, property, &pValue), "rfGetProperty"); return pValue; }
+    RfValue get(std::string_view property) const { RfAtom property_ = rfIntern(ctx_, property.data(), property.size()); return get(property_); }
+    /// Border box of a node in viewport coordinates, from the last rfUpdate.
+    RfRect layout() const { RfRect pRect{}; check(ctx_, rfGetLayout(ctx_, h_, &pRect), "rfGetLayout"); return pRect; }
+    /// Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations.
+    RfResult bind(RfAtom property, std::string_view binding) const { return check(ctx_, rfBindProperty(ctx_, h_, property, binding.data(), binding.size()), "rfBindProperty"); }
+    RfResult bind(std::string_view property, std::string_view binding) const { RfAtom property_ = rfIntern(ctx_, property.data(), property.size()); return bind(property_, binding); }
+    /// Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer.
+    RfResult setPointerCapture() const { return check(ctx_, rfSetPointerCapture(ctx_, h_), "rfSetPointerCapture"); }
+    /// Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.
+    RfResult focus() const { return check(ctx_, rfFocus(ctx_, h_), "rfFocus"); }
+    /// The parent of a node. Node 0 and RF_EMPTY for a root or a detached node.
+    Node parent() const { RfNode pParent{}; check(ctx_, rfGetParent(ctx_, h_, &pParent), "rfGetParent"); return Node(ctx_, pParent); }
+    /// The first child of a node. Node 0 and RF_EMPTY when it has none.
+    Node firstChild() const { RfNode pChild{}; check(ctx_, rfGetFirstChild(ctx_, h_, &pChild), "rfGetFirstChild"); return Node(ctx_, pChild); }
+    /// The last child of a node. Node 0 and RF_EMPTY when it has none.
+    Node lastChild() const { RfNode pChild{}; check(ctx_, rfGetLastChild(ctx_, h_, &pChild), "rfGetLastChild"); return Node(ctx_, pChild); }
+    /// The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent.
+    Node nextSibling() const { RfNode pSibling{}; check(ctx_, rfGetNextSibling(ctx_, h_, &pSibling), "rfGetNextSibling"); return Node(ctx_, pSibling); }
+    /// The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent.
+    Node previousSibling() const { RfNode pSibling{}; check(ctx_, rfGetPreviousSibling(ctx_, h_, &pSibling), "rfGetPreviousSibling"); return Node(ctx_, pSibling); }
+    /// How many children a node has.
+    uint32_t childCount() const { uint32_t pCount{}; check(ctx_, rfGetChildCount(ctx_, h_, &pCount), "rfGetChildCount"); return pCount; }
+    /// The children of a node in order. Two-call idiom: pass NULL to get the count, then an array.
+    std::vector<Node> children() const { uint32_t pCount = 0; check(ctx_, rfGetChildren(ctx_, h_, &pCount, nullptr), "rfGetChildren"); std::vector<RfNode> out(pCount); check(ctx_, rfGetChildren(ctx_, h_, &pCount, out.data()), "rfGetChildren"); out.resize(pCount); std::vector<Node> nodes; nodes.reserve(out.size()); for (RfNode n : out) nodes.emplace_back(ctx_, n); return nodes; }
+    /// The type of a node (rfGetTypeInfo tells its name and properties).
+    RfTypeId type() const { RfTypeId pType{}; check(ctx_, rfGetNodeType(ctx_, h_, &pType), "rfGetNodeType"); return pType; }
+    /// The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector.
+    Node querySelector(std::string_view selectors) const { RfNode pNode{}; check(ctx_, rfQuerySelector(ctx_, h_, selectors.data(), selectors.size(), &pNode), "rfQuerySelector"); return Node(ctx_, pNode); }
+    /// All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once.
+    std::vector<Node> querySelectorAll(std::string_view selectors) const { uint32_t pCount = 0; check(ctx_, rfQuerySelectorAll(ctx_, h_, selectors.data(), selectors.size(), &pCount, nullptr), "rfQuerySelectorAll"); std::vector<RfNode> out(pCount); check(ctx_, rfQuerySelectorAll(ctx_, h_, selectors.data(), selectors.size(), &pCount, out.data()), "rfQuerySelectorAll"); out.resize(pCount); std::vector<Node> nodes; nodes.reserve(out.size()); for (RfNode n : out) nodes.emplace_back(ctx_, n); return nodes; }
+    /// The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made).
+    std::optional<RfNodeBox> box() const { RfNodeBox pBox{}; pBox.sType = RF_STRUCTURE_TYPE_NODE_BOX; if (check(ctx_, rfGetNodeBox(ctx_, h_, &pBox), "rfGetNodeBox") == RF_EMPTY) return std::nullopt; return pBox; }
+    /// The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call. [The result is valid until what it describes changes.]
+    std::optional<RfValue> computedValue(RfAtom property) const { RfValue pValue{}; if (check(ctx_, rfGetComputedValue(ctx_, h_, property, &pValue), "rfGetComputedValue") == RF_EMPTY) return std::nullopt; return pValue; }
+    std::optional<RfValue> computedValue(std::string_view property) const { RfAtom property_ = rfIntern(ctx_, property.data(), property.size()); return computedValue(property_); }
+    /// The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call. [The result is valid until the next call of this function.]
+    std::string_view text() const { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfGetText(ctx_, h_, &pText, &pTextLength), "rfGetText"); return std::string_view(pText, pTextLength); }
+    /// All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call. [The result is valid until the next call of this function.]
+    std::string_view textContent() const { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfGetTextContent(ctx_, h_, &pText, &pTextLength), "rfGetTextContent"); return std::string_view(pText, pTextLength); }
+    /// Keep one pointer-sized value with a node (a host's wrapper object). It is cleared when the node is destroyed and given to the destroy callback. Works inside engine callbacks.
+    RfResult setUserData(void* userData = nullptr) const { return check(ctx_, rfSetNodeUserData(ctx_, h_, userData), "rfSetNodeUserData"); }
+    /// The value rfSetNodeUserData gave a node, or NULL. Works inside engine callbacks. [The result is lent: someone else frees it.]
+    RfResult userData(void** ppUserData) const { return check(ctx_, rfGetNodeUserData(ctx_, h_, ppUserData), "rfGetNodeUserData"); }
+    /// Scrolling of a node (like `element.scrollTo` and `scrollIntoView`).
+    NodeScroll scroll() const;
+    /// The model of a tree-view node.
+    NodeTree tree() const;
+    /// The data of a data-grid node.
+    NodeDataGrid dataGrid() const;
+    /// The panels of a dock node.
+    NodeDock dock() const;
+    /// The text, language and language server of a code-editor node.
+    NodeCodeEditor codeEditor() const;
+    /// The values of a property-grid node.
+    NodePropertyGrid propertyGrid() const;
+    /// The view of a node-graph node.
+    NodeNodeGraph nodeGraph() const;
+    /// Context menus, toasts and drawers.
+    NodeControls controls() const;
+
+private:
+    RfContext ctx_ = nullptr;
+    RfNode h_ = 0;
+};
+
+/// Scrolling of a node (like `element.scrollTo` and `scrollIntoView`).
+/// A view of a node (`node.scroll`): it holds the context and the node handle.
+class NodeScroll {
+public:
+    NodeScroll(RfContext context, RfNode node) : ctx_(context), h_(node) {}
+    Node node() const { return Node(ctx_, h_); }
+
+    /// Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
+    RfResult to(const RfScrollToInfo* pInfo) const { return check(ctx_, rfScrollTo(ctx_, h_, pInfo), "rfScrollTo"); }
+    RfResult to(const rf::ScrollToInfo& pInfo) const { RfScrollToInfo pInfo_ = pInfo.c(); return to(&pInfo_); }
+    /// Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.
+    RfResult toIndex(uint32_t index, const RfScrollToIndexInfo* pInfo) const { return check(ctx_, rfScrollToIndex(ctx_, h_, index, pInfo), "rfScrollToIndex"); }
+    RfResult toIndex(uint32_t index, const rf::ScrollToIndexInfo& pInfo) const { RfScrollToIndexInfo pInfo_ = pInfo.c(); return toIndex(index, &pInfo_); }
+    /// The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.
+    std::optional<RfVirtualRange> virtualRange() const { RfVirtualRange pRange{}; pRange.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE; if (check(ctx_, rfGetVirtualRange(ctx_, h_, &pRange), "rfGetVirtualRange") == RF_EMPTY) return std::nullopt; return pRange; }
+    /// Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.
+    RfResult intoView(RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior) const { return check(ctx_, rfScrollIntoView(ctx_, h_, block, inlineAlign, behavior), "rfScrollIntoView"); }
+
+private:
+    RfContext ctx_ = nullptr;
+    RfNode h_ = 0;
+};
+
+/// The model of a tree-view node.
+/// A view of a node (`node.tree`): it holds the context and the node handle.
+class NodeTree {
+public:
+    NodeTree(RfContext context, RfNode node) : ctx_(context), h_(node) {}
+    Node node() const { return Node(ctx_, h_); }
+
+    /// Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust.
+    RfResult clear(uint32_t toggleCount) const { return check(ctx_, rfTreeClear(ctx_, h_, toggleCount), "rfTreeClear"); }
+    /// Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update.
+    uint32_t addItem(uint32_t parent, std::string_view label) const { uint32_t pItem{}; check(ctx_, rfTreeAddItem(ctx_, h_, parent, label.data(), label.size(), &pItem), "rfTreeAddItem"); return pItem; }
+    /// Remove an item of a tree-view and everything inside it.
+    RfResult removeItem(uint32_t item) const { return check(ctx_, rfTreeRemoveItem(ctx_, h_, item), "rfTreeRemoveItem"); }
+    /// Set a value of an item: 'label', 'icon' (an svg name), 'kind' (its row template), 'expanded' (it slides open or shut), 'lazy' (its children come later; set it false when they came), 'selected', 'active', 'data' (an int of yours), 'toggle0'..'toggle31' (a toggle flag); any other name is a field for the {item.name} bindings of row templates.
+    RfResult setItem(uint32_t item, std::string_view name, const RfValue* pValue) const { return check(ctx_, rfTreeSetItem(ctx_, h_, item, name.data(), name.size(), pValue), "rfTreeSetItem"); }
+    RfResult setItem(uint32_t item, std::string_view name, const rf::Value& pValue) const { RfValue pValue_ = pValue.c(); return setItem(item, name, &pValue_); }
+    /// What the tree-view's last action was about (call it while handling the action).
+    RfTreeEvent getEvent() const { RfTreeEvent pEvent{}; check(ctx_, rfTreeGetEvent(ctx_, h_, &pEvent), "rfTreeGetEvent"); return pEvent; }
+    /// The selected items in tree order. Two-call idiom: pass NULL to get the count, then an array.
+    std::vector<uint32_t> getSelection() const { uint32_t pCount = 0; check(ctx_, rfTreeGetSelection(ctx_, h_, &pCount, nullptr), "rfTreeGetSelection"); std::vector<uint32_t> out(pCount); check(ctx_, rfTreeGetSelection(ctx_, h_, &pCount, out.data()), "rfTreeGetSelection"); out.resize(pCount); return out; }
+    /// The items of the last RF_TREE_EVENT_MOVE, in tree order. Two-call idiom.
+    std::vector<uint32_t> getMovedItems() const { uint32_t pCount = 0; check(ctx_, rfTreeGetMovedItems(ctx_, h_, &pCount, nullptr), "rfTreeGetMovedItems"); std::vector<uint32_t> out(pCount); check(ctx_, rfTreeGetMovedItems(ctx_, h_, &pCount, out.data()), "rfTreeGetMovedItems"); out.resize(pCount); return out; }
+    /// Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).
+    RfResult applyMove() const { return check(ctx_, rfTreeApplyMove(ctx_, h_), "rfTreeApplyMove"); }
+    /// Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are).
+    RfResult setSort(std::string_view key, RfBool32 descending, RfBool32 foldersFirst) const { return check(ctx_, rfTreeSetSort(ctx_, h_, key.data(), key.size(), descending, foldersFirst), "rfTreeSetSort"); }
+
+private:
+    RfContext ctx_ = nullptr;
+    RfNode h_ = 0;
+};
+
+/// The data of a data-grid node.
+/// A view of a node (`node.dataGrid`): it holds the context and the node handle.
+class NodeDataGrid {
+public:
+    NodeDataGrid(RfContext context, RfNode node) : ctx_(context), h_(node) {}
+    Node node() const { return Node(ctx_, h_); }
+
+    /// Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read.
+    RfResult setColumnTemplate(uint32_t column, std::string_view type, std::string_view props) const { return check(ctx_, rfDataGridSetColumnTemplate(ctx_, h_, column, type.data(), type.size(), props.data(), props.size()), "rfDataGridSetColumnTemplate"); }
+    /// Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets.
+    RfResult setData(const RfGridColumn* pColumns, uint32_t columnCount, const RfRow* pRows, uint32_t rowCount) const { return check(ctx_, rfDataGridSetData(ctx_, h_, pColumns, columnCount, pRows, rowCount), "rfDataGridSetData"); }
+    /// Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit.
+    RfResult setCell(uint32_t row, uint32_t column, const RfValue* pValue) const { return check(ctx_, rfDataGridSetCell(ctx_, h_, row, column, pValue), "rfDataGridSetCell"); }
+    RfResult setCell(uint32_t row, uint32_t column, const rf::Value& pValue) const { RfValue pValue_ = pValue.c(); return setCell(row, column, &pValue_); }
+    /// Read a cell. String data is valid until the next rfDataGridGetCell. [The result is valid until the next call of this function.]
+    RfValue getCell(uint32_t row, uint32_t column) const { RfValue pValue{}; check(ctx_, rfDataGridGetCell(ctx_, h_, row, column, &pValue), "rfDataGridGetCell"); return pValue; }
+    /// The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows).
+    uint32_t getDataRow(uint32_t row) const { uint32_t pDataRow{}; check(ctx_, rfDataGridGetDataRow(ctx_, h_, row, &pDataRow), "rfDataGridGetDataRow"); return pDataRow; }
+    /// Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle). [The result is valid until the next call of this function.]
+    std::optional<RfGridEvent> nextEvent() const { RfGridEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_GRID_EVENT; if (check(ctx_, rfDataGridNextEvent(ctx_, h_, &pEvent), "rfDataGridNextEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
+    /// The active cell and the selected blocks (the current one last). Two-call idiom for the blocks: pass NULL to get the count, then an array.
+    std::vector<RfGridRange> getSelection(uint32_t* pActiveRow = nullptr, uint32_t* pActiveColumn = nullptr) const { uint32_t pCount = 0; check(ctx_, rfDataGridGetSelection(ctx_, h_, pActiveRow, pActiveColumn, &pCount, nullptr), "rfDataGridGetSelection"); std::vector<RfGridRange> out(pCount); check(ctx_, rfDataGridGetSelection(ctx_, h_, pActiveRow, pActiveColumn, &pCount, out.data()), "rfDataGridGetSelection"); out.resize(pCount); return out; }
+    /// Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE.
+    RfResult paste(std::string_view text) const { return check(ctx_, rfDataGridPaste(ctx_, h_, text.data(), text.size()), "rfDataGridPaste"); }
+
+private:
+    RfContext ctx_ = nullptr;
+    RfNode h_ = 0;
+};
+
+/// The panels of a dock node.
+/// A view of a node (`node.dock`): it holds the context and the node handle.
+class NodeDock {
+public:
+    NodeDock(RfContext context, RfNode node) : ctx_(context), h_(node) {}
+    Node node() const { return Node(ctx_, h_); }
+
+    /// Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets.
+    RfResult attach() const { return check(ctx_, rfDockAttach(ctx_, h_), "rfDockAttach"); }
+    /// The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout. [The result is valid until the next call of this function.]
+    std::string_view saveLayout() const { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDockSaveLayout(ctx_, h_, &pText, &pTextLength), "rfDockSaveLayout"); return std::string_view(pText, pTextLength); }
+    /// Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why).
+    RfResult restoreLayout(std::string_view text) const { return check(ctx_, rfDockRestoreLayout(ctx_, h_, text.data(), text.size()), "rfDockRestoreLayout"); }
+    /// Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel).
+    RfResult movePanel(RfNode area, RfDockZone zone) const { return check(ctx_, rfDockMovePanel(ctx_, h_, area, zone), "rfDockMovePanel"); }
+    /// Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels.
+    RfResult removePanel() const { return check(ctx_, rfDockRemovePanel(ctx_, h_), "rfDockRemovePanel"); }
+    /// Bring a panel's tab to the front.
+    RfResult activatePanel() const { return check(ctx_, rfDockActivatePanel(ctx_, h_), "rfDockActivatePanel"); }
+    /// Let the area of a node fill the whole dock, or give it back its place.
+    RfResult toggleMaximize() const { return check(ctx_, rfDockToggleMaximize(ctx_, h_), "rfDockToggleMaximize"); }
+
+private:
+    RfContext ctx_ = nullptr;
+    RfNode h_ = 0;
+};
+
+/// The text, language and language server of a code-editor node.
+/// A view of a node (`node.codeEditor`): it holds the context and the node handle.
+class NodeCodeEditor {
+public:
+    NodeCodeEditor(RfContext context, RfNode node) : ctx_(context), h_(node) {}
+    Node node() const { return Node(ctx_, h_); }
+
+    /// Give a code editor a new text (undo, folds and diagnostics start over).
+    RfResult setText(std::string_view text) const { return check(ctx_, rfCodeEditorSetText(ctx_, h_, text.data(), text.size()), "rfCodeEditorSetText"); }
+    /// The whole text of a code editor. Valid until the next call of this function or a dump call. [The result is valid until the next call of this function.]
+    std::string_view getText() const { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfCodeEditorGetText(ctx_, h_, &pText, &pTextLength), "rfCodeEditorGetText"); return std::string_view(pText, pTextLength); }
+    /// Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text.
+    RfResult setLanguage(std::string_view language) const { return check(ctx_, rfCodeEditorSetLanguage(ctx_, h_, language.data(), language.size()), "rfCodeEditorSetLanguage"); }
+    /// Set the diagnostics of a code editor (they replace the ones before).
+    RfResult setDiagnostics(const RfCodeDiagnostic* pDiagnostics, uint32_t diagnosticCount) const { return check(ctx_, rfCodeEditorSetDiagnostics(ctx_, h_, pDiagnostics, diagnosticCount), "rfCodeEditorSetDiagnostics"); }
+    /// Set the gutter markers of a code editor (they replace the ones before).
+    RfResult setMarkers(const RfCodeMarker* pMarkers, uint32_t markerCount) const { return check(ctx_, rfCodeEditorSetMarkers(ctx_, h_, pMarkers, markerCount), "rfCodeEditorSetMarkers"); }
+    /// Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation).
+    RfResult setFoldRanges(const RfCodeFoldRange* pRanges, uint32_t rangeCount) const { return check(ctx_, rfCodeEditorSetFoldRanges(ctx_, h_, pRanges, rangeCount), "rfCodeEditorSetFoldRanges"); }
+    /// Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed.
+    RfResult fold(uint32_t line, RfBool32 fold) const { return check(ctx_, rfCodeEditorFold(ctx_, h_, line, fold), "rfCodeEditorFold"); }
+    /// Paste text at every caret (one line per caret when the counts match).
+    RfResult paste(std::string_view text) const { return check(ctx_, rfCodeEditorPaste(ctx_, h_, text.data(), text.size()), "rfCodeEditorPaste"); }
+    /// Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step.
+    RfResult applyEdits(const RfCodeTextEdit* pEdits, uint32_t editCount) const { return check(ctx_, rfCodeEditorApplyEdits(ctx_, h_, pEdits, editCount), "rfCodeEditorApplyEdits"); }
+    /// Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives. [The result is valid until the next call of this function.]
+    std::optional<RfCodeEvent> nextEvent() const { RfCodeEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_CODE_EVENT; if (check(ctx_, rfCodeEditorNextEvent(ctx_, h_, &pEvent), "rfCodeEditorNextEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
+    /// Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found).
+    RfResult startLanguageServer(std::string_view path) const { return check(ctx_, rfCodeEditorStartLanguageServer(ctx_, h_, path.data(), path.size()), "rfCodeEditorStartLanguageServer"); }
+    /// The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it.
+    RfResult stopLanguageServer() const { return check(ctx_, rfCodeEditorStopLanguageServer(ctx_, h_), "rfCodeEditorStopLanguageServer"); }
+    /// The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function. [The result is valid until the next call of this function.]
+    std::string_view getLanguageServerStatus() const { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfCodeEditorGetLanguageServerStatus(ctx_, h_, &pText, &pTextLength), "rfCodeEditorGetLanguageServerStatus"); return std::string_view(pText, pTextLength); }
+    /// Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code.
+    RfResult attachScript(const RfCodeEditorScriptInfo* pInfo) const { return check(ctx_, rfCodeEditorAttachScript(ctx_, h_, pInfo), "rfCodeEditorAttachScript"); }
+    RfResult attachScript(const rf::CodeEditorScriptInfo& pInfo) const { RfCodeEditorScriptInfo pInfo_ = pInfo.c(); return attachScript(&pInfo_); }
+
+private:
+    RfContext ctx_ = nullptr;
+    RfNode h_ = 0;
+};
+
+/// The values of a property-grid node.
+/// A view of a node (`node.propertyGrid`): it holds the context and the node handle.
+class NodePropertyGrid {
+public:
+    NodePropertyGrid(RfContext context, RfNode node) : ctx_(context), h_(node) {}
+    Node node() const { return Node(ctx_, h_); }
+
+    /// Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES.
+    RfResult setValues(std::string_view field, const RfValue* pValues, uint32_t valueCount) const { return check(ctx_, rfPropertyGridSetValues(ctx_, h_, field.data(), field.size(), pValues, valueCount), "rfPropertyGridSetValues"); }
+    /// Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste'). [The result is valid until the next call of this function.]
+    std::optional<RfPropertyEvent> nextEvent() const { RfPropertyEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; if (check(ctx_, rfPropertyGridNextEvent(ctx_, h_, &pEvent), "rfPropertyGridNextEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
+    /// Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field.
+    RfResult paste(std::string_view field, std::string_view text) const { return check(ctx_, rfPropertyGridPaste(ctx_, h_, field.data(), field.size(), text.data(), text.size()), "rfPropertyGridPaste"); }
+
+private:
+    RfContext ctx_ = nullptr;
+    RfNode h_ = 0;
+};
+
+/// The view of a node-graph node.
+/// A view of a node (`node.nodeGraph`): it holds the context and the node handle.
+class NodeNodeGraph {
+public:
+    NodeNodeGraph(RfContext context, RfNode node) : ctx_(context), h_(node) {}
+    Node node() const { return Node(ctx_, h_); }
+
+    /// Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust.
+    RfResult setView(const RfNodeGraphViewInfo* pInfo) const { return check(ctx_, rfNodeGraphSetView(ctx_, h_, pInfo), "rfNodeGraphSetView"); }
+    RfResult setView(const rf::NodeGraphViewInfo& pInfo) const { RfNodeGraphViewInfo pInfo_ = pInfo.c(); return setView(&pInfo_); }
+    /// The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph.
+    RfNodeGraphView getView() const { RfNodeGraphView pView{}; pView.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW; check(ctx_, rfNodeGraphGetView(ctx_, h_, &pView), "rfNodeGraphGetView"); return pView; }
+
+private:
+    RfContext ctx_ = nullptr;
+    RfNode h_ = 0;
+};
+
+/// Context menus, toasts and drawers.
+/// A view of a node (`node.controls`): it holds the context and the node handle.
+class NodeControls {
+public:
+    NodeControls(RfContext context, RfNode node) : ctx_(context), h_(node) {}
+    Node node() const { return Node(ctx_, h_); }
+
+    /// Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual.
+    RfResult openContextMenu(float x, float y) const { return check(ctx_, rfOpenContextMenu(ctx_, h_, x, y), "rfOpenContextMenu"); }
+    /// Close a toast now.
+    RfResult dismissToast() const { return check(ctx_, rfDismissToast(ctx_, h_), "rfDismissToast"); }
+    /// Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer.
+    RfResult setDrawerOpen(RfBool32 open) const { return check(ctx_, rfSetDrawerOpen(ctx_, h_, open), "rfSetDrawerOpen"); }
+
+private:
+    RfContext ctx_ = nullptr;
+    RfNode h_ = 0;
+};
+
+inline NodeScroll Node::scroll() const { return NodeScroll(ctx_, h_); }
+inline NodeTree Node::tree() const { return NodeTree(ctx_, h_); }
+inline NodeDataGrid Node::dataGrid() const { return NodeDataGrid(ctx_, h_); }
+inline NodeDock Node::dock() const { return NodeDock(ctx_, h_); }
+inline NodeCodeEditor Node::codeEditor() const { return NodeCodeEditor(ctx_, h_); }
+inline NodePropertyGrid Node::propertyGrid() const { return NodePropertyGrid(ctx_, h_); }
+inline NodeNodeGraph Node::nodeGraph() const { return NodeNodeGraph(ctx_, h_); }
+inline NodeControls Node::controls() const { return NodeControls(ctx_, h_); }
+
+/// Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server.
+/// A view of the context (`ui.tools`): it holds only the context handle.
+class UiTools {
+public:
+    UiTools() = default;
+    explicit UiTools(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call. [The result is valid until the next call of this function.]
+    std::string_view dumpTree() const { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpTree(ctx_, &pText, &pTextLength), "rfDumpTree"); return std::string_view(pText, pTextLength); }
+    /// The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call. [The result is valid until the next call of this function.]
+    std::string_view dumpAccessibility() const { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpAccessibility(ctx_, &pText, &pTextLength), "rfDumpAccessibility"); return std::string_view(pText, pTextLength); }
+    /// The parts inside a native widget as text, one line per part: kind#id "label" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call. [The result is valid until the next call of this function.]
+    std::string_view dumpRegions(RfNode node) const { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpRegions(ctx_, node, &pText, &pTextLength), "rfDumpRegions"); return std::string_view(pText, pTextLength); }
+    /// Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed.
+    RfResult setRegionProperty(RfNode node, std::string_view path, std::string_view name, const RfValue* pValue) const { return check(ctx_, rfSetRegionProperty(ctx_, node, path.data(), path.size(), name.data(), name.size(), pValue), "rfSetRegionProperty"); }
+    RfResult setRegionProperty(RfNode node, std::string_view path, std::string_view name, const rf::Value& pValue) const { RfValue pValue_ = pValue.c(); return setRegionProperty(node, path, name, &pValue_); }
+    /// Outline and label the hovered node (type, id, classes, size).
+    RfResult setDebugOverlay(RfBool32 enabled) const { return check(ctx_, rfSetDebugOverlay(ctx_, enabled), "rfSetDebugOverlay"); }
+    /// How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build.
+    RfMode getMode() const { RfMode pMode{}; check(ctx_, rfGetMode(ctx_, &pMode), "rfGetMode"); return pMode; }
+    /// Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once.
+    RfResult setMode(RfMode mode) const { return check(ctx_, rfSetMode(ctx_, mode), "rfSetMode"); }
+    /// Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.
+    RfResult install(const RfToolsInfo* pInfo = nullptr) const { return check(ctx_, rfInstallTools(ctx_, pInfo), "rfInstallTools"); }
+    /// Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where).
+    RfResult configureLanguageServer(std::string_view configPath, std::string_view workspace) const { return check(ctx_, rfLanguageServerConfigure(ctx_, configPath.data(), configPath.size(), workspace.data(), workspace.size()), "rfLanguageServerConfigure"); }
+    /// Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run.
+    RfResult setLanguageServerWakeCallback(RfWakeFn callback, void* userData = nullptr) const { return check(ctx_, rfLanguageServerSetWakeCallback(ctx_, callback, userData), "rfLanguageServerSetWakeCallback"); }
+    /// Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped.
+    RfResult reportDiagnostic(const RfDiagnostic* pDiagnostic) const { return check(ctx_, rfReportDiagnostic(ctx_, pDiagnostic), "rfReportDiagnostic"); }
+    RfResult reportDiagnostic(const rf::Diagnostic& pDiagnostic) const { RfDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportDiagnostic(&pDiagnostic_); }
+    /// Take the oldest diagnostic, or RF_EMPTY when there is none. [The result is valid until the next call of this function.]
+    std::optional<RfDiagnostic> nextDiagnostic() const { RfDiagnostic pDiagnostic{}; pDiagnostic.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; if (check(ctx_, rfNextDiagnostic(ctx_, &pDiagnostic), "rfNextDiagnostic") == RF_EMPTY) return std::nullopt; return pDiagnostic; }
+    /// Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended.
+    RfResult runLanguageServer() const { return check(ctx_, rfRunLanguageServer(ctx_), "rfRunLanguageServer"); }
+    /// Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id="w" style="width: 240; height: 120"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule. [The result is valid until the next call of this function.]
+    std::vector<RfWidgetProblem> checkNativeWidgets(const RfWidgetCheckInfo* pInfo) const { uint32_t pCount = 0; check(ctx_, rfCheckNativeWidgets(ctx_, pInfo, &pCount, nullptr), "rfCheckNativeWidgets"); std::vector<RfWidgetProblem> out(pCount); check(ctx_, rfCheckNativeWidgets(ctx_, pInfo, &pCount, out.data()), "rfCheckNativeWidgets"); out.resize(pCount); return out; }
+    std::vector<RfWidgetProblem> checkNativeWidgets(const rf::WidgetCheckInfo& pInfo) const { RfWidgetCheckInfo pInfo_ = pInfo.c(); return checkNativeWidgets(&pInfo_); }
+};
+
+/// Owners: what a plugin or a script registered, removed together, and hot reload.
+/// A view of the context (`ui.engine.owners`): it holds only the context handle.
+class UiEngineOwners {
+public:
+    UiEngineOwners() = default;
+    explicit UiEngineOwners(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner. [The result is owned by the caller: free it with rfDestroyOwner.]
+    Owner create(std::string_view name) const { RfOwner pOwner{}; check(ctx_, rfCreateOwner(ctx_, name.data(), name.size(), &pOwner), "rfCreateOwner"); return Owner(ctx_, pOwner); }
+    /// Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid.
+    RfResult destroy(RfOwner owner) const { return check(ctx_, rfDestroyOwner(ctx_, owner), "rfDestroyOwner"); }
+    /// From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted. [The result is lent: someone else frees it.]
+    RfResult setCurrent(RfOwner owner, RfOwner* pPrevious = nullptr) const { return check(ctx_, rfSetCurrentOwner(ctx_, owner, pPrevious), "rfSetCurrentOwner"); }
+    /// Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById).
+    RfResult beginReload(RfOwner owner) const { return check(ctx_, rfBeginOwnerReload(ctx_, owner), "rfBeginOwnerReload"); }
+    /// Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again.
+    RfResult endReload(RfOwner owner) const { return check(ctx_, rfEndOwnerReload(ctx_, owner), "rfEndOwnerReload"); }
+    /// A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself.
+    RfResult setBudget(RfOwner owner, uint32_t microseconds) const { return check(ctx_, rfSetOwnerBudget(ctx_, owner, microseconds), "rfSetOwnerBudget"); }
+};
+
+/// Script hosts and script sections: register, reload, compile, diagnostics.
+/// A view of the context (`ui.engine.scripts`): it holds only the context handle.
+class UiEngineScripts {
+public:
+    UiEngineScripts() = default;
+    explicit UiEngineScripts(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Inside a complete, hover or signature callback of a script host: give an answer to its question. RF_ERROR_INVALID_ARGUMENT outside such a callback, or when the kind of the answer is not the kind of the question.
+    RfResult answerQuery(const RfScriptAnswer* pAnswer) const { return check(ctx_, rfAnswerScriptQuery(ctx_, pAnswer), "rfAnswerScriptQuery"); }
+    RfResult answerQuery(const rf::ScriptAnswer& pAnswer) const { RfScriptAnswer pAnswer_ = pAnswer.c(); return answerQuery(&pAnswer_); }
+    /// Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.
+    RfResult registerHost(const RfScriptHostInfo* pInfo) const { return check(ctx_, rfRegisterScriptHost(ctx_, pInfo), "rfRegisterScriptHost"); }
+    RfResult registerHost(const rf::ScriptHostInfo& pInfo) const { RfScriptHostInfo pInfo_ = pInfo.c(); return registerHost(&pInfo_); }
+    /// Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host.
+    RfResult unregisterHost(std::string_view type) const { return check(ctx_, rfUnregisterScriptHost(ctx_, type.data(), type.size()), "rfUnregisterScriptHost"); }
+    /// The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
+    std::vector<RfScript> enumerate() const { uint32_t pCount = 0; check(ctx_, rfEnumerateScripts(ctx_, &pCount, nullptr), "rfEnumerateScripts"); std::vector<RfScript> out(pCount); check(ctx_, rfEnumerateScripts(ctx_, &pCount, out.data()), "rfEnumerateScripts"); out.resize(pCount); return out; }
+    /// A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone. [The result is valid until the next call of this function.]
+    RfScriptInfo getInfo(RfScript script) const { RfScriptInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO; check(ctx_, rfGetScriptInfo(ctx_, script, &pInfo), "rfGetScriptInfo"); return pInfo; }
+    /// Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why.
+    RfResult reload(RfScript script, std::string_view source) const { return check(ctx_, rfReloadScript(ctx_, script, source.data(), source.size()), "rfReloadScript"); }
+    /// For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks.
+    RfResult reportDiagnostic(RfScript script, const RfScriptDiagnostic* pDiagnostic) const { return check(ctx_, rfReportScriptDiagnostic(ctx_, script, pDiagnostic), "rfReportScriptDiagnostic"); }
+    RfResult reportDiagnostic(RfScript script, const rf::ScriptDiagnostic& pDiagnostic) const { RfScriptDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportDiagnostic(script, &pDiagnostic_); }
+    /// The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array. [The result is valid until the next call of this function.]
+    std::vector<RfScriptDiagnostic> getDiagnostics(RfScript script) const { uint32_t pCount = 0; check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, nullptr), "rfGetScriptDiagnostics"); std::vector<RfScriptDiagnostic> out(pCount); check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, out.data()), "rfGetScriptDiagnostics"); out.resize(pCount); return out; }
+    /// Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only.
+    RfResult setCacheDirectory(std::string_view path) const { return check(ctx_, rfSetScriptCacheDirectory(ctx_, path.data(), path.size()), "rfSetScriptCacheDirectory"); }
+    /// Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written.
+    RfResult compile(const RfCompileScriptsInfo* pInfo, uint32_t* pCount = nullptr) const { return check(ctx_, rfCompileScripts(ctx_, pInfo, pCount), "rfCompileScripts"); }
+    RfResult compile(const rf::CompileScriptsInfo& pInfo, uint32_t* pCount = nullptr) const { RfCompileScriptsInfo pInfo_ = pInfo.c(); return compile(&pInfo_, pCount); }
+};
+
+/// Plugins: load, unload, reload, their functions and the text and image providers.
+/// A view of the context (`ui.engine.plugins`): it holds only the context handle.
+class UiEnginePlugins {
+public:
+    UiEnginePlugins() = default;
+    explicit UiEnginePlugins(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays).
+    RfResult install(const RfPluginInfo* pInfo) const { return check(ctx_, rfInstallPlugin(ctx_, pInfo), "rfInstallPlugin"); }
+    RfResult install(const rf::PluginInfo& pInfo) const { RfPluginInfo pInfo_ = pInfo.c(); return install(&pInfo_); }
+    /// Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web).
+    RfResult load(const RfPluginLoadInfo* pInfo, uint32_t* pLoaded = nullptr) const { return check(ctx_, rfLoadPlugins(ctx_, pInfo, pLoaded), "rfLoadPlugins"); }
+    RfResult load(const rf::PluginLoadInfo& pInfo, uint32_t* pLoaded = nullptr) const { RfPluginLoadInfo pInfo_ = pInfo.c(); return load(&pInfo_, pLoaded); }
+    /// Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.
+    RfResult unload(std::string_view name) const { return check(ctx_, rfUnloadPlugin(ctx_, name.data(), name.size()), "rfUnloadPlugin"); }
+    /// Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.
+    RfResult reload(std::string_view name) const { return check(ctx_, rfReloadPlugin(ctx_, name.data(), name.size()), "rfReloadPlugin"); }
+    /// The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array. [The result is valid until the next call of this function.]
+    std::vector<RfPluginState> enumerate() const { uint32_t pCount = 0; check(ctx_, rfEnumeratePlugins(ctx_, &pCount, nullptr), "rfEnumeratePlugins"); std::vector<RfPluginState> out(pCount); check(ctx_, rfEnumeratePlugins(ctx_, &pCount, out.data()), "rfEnumeratePlugins"); out.resize(pCount); return out; }
+    /// Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give.
+    RfResult registerFunction(const RfFunctionInfo* pInfo) const { return check(ctx_, rfRegisterFunction(ctx_, pInfo), "rfRegisterFunction"); }
+    RfResult registerFunction(const rf::FunctionInfo& pInfo) const { RfFunctionInfo pInfo_ = pInfo.c(); return registerFunction(&pInfo_); }
+    /// The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array. [The result is valid until what it describes changes.]
+    std::vector<RfFunctionInfo> enumerateFunctions() const { uint32_t pCount = 0; check(ctx_, rfEnumerateFunctions(ctx_, &pCount, nullptr), "rfEnumerateFunctions"); std::vector<RfFunctionInfo> out(pCount); check(ctx_, rfEnumerateFunctions(ctx_, &pCount, out.data()), "rfEnumerateFunctions"); out.resize(pCount); return out; }
+    /// A function plugins added, by its name. RF_EMPTY when there is none. [The result is valid until what it describes changes.]
+    std::optional<RfFunctionInfo> findFunction(std::string_view name) const { RfFunctionInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO; if (check(ctx_, rfFindFunction(ctx_, name.data(), name.size(), &pInfo), "rfFindFunction") == RF_EMPTY) return std::nullopt; return pInfo; }
+    /// Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535.
+    RfResult addTextProvider(const RfTextProviderInfo* pInfo) const { return check(ctx_, rfAddTextProvider(ctx_, pInfo), "rfAddTextProvider"); }
+    RfResult addTextProvider(const rf::TextProviderInfo& pInfo) const { RfTextProviderInfo pInfo_ = pInfo.c(); return addTextProvider(&pInfo_); }
+    /// Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode.
+    RfResult addImageProvider(const RfImageProviderInfo* pInfo) const { return check(ctx_, rfAddImageProvider(ctx_, pInfo), "rfAddImageProvider"); }
+    RfResult addImageProvider(const rf::ImageProviderInfo& pInfo) const { RfImageProviderInfo pInfo_ = pInfo.c(); return addImageProvider(&pInfo_); }
+};
+
+/// Node types and reflection: register, find and describe types, atoms, the schema.
+/// A view of the context (`ui.engine.types`): it holds only the context handle.
+class UiEngineTypes {
+public:
+    UiEngineTypes() = default;
+    explicit UiEngineTypes(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime. [The result is valid as long as the process.]
+    std::string_view getSchemaJson() const { const char* pJson = nullptr; size_t pJsonLength = 0; check(ctx_, rfGetSchemaJson(ctx_, &pJson, &pJsonLength), "rfGetSchemaJson"); return std::string_view(pJson, pJsonLength); }
+    /// Intern a UTF-8 string. Returns 0 on invalid arguments.
+    RfAtom intern(std::string_view name) const { return rfIntern(ctx_, name.data(), name.size()); }
+    /// The string of an atom; the pointer is valid for the context's lifetime. [The result is valid as long as the context.]
+    std::string_view getAtomName(RfAtom atom) const { const char* pName = nullptr; size_t pNameLength = 0; check(ctx_, rfGetAtomName(ctx_, atom, &pName, &pNameLength), "rfGetAtomName"); return std::string_view(pName, pNameLength); }
+    std::string_view getAtomName(std::string_view atom) const { RfAtom atom_ = rfIntern(ctx_, atom.data(), atom.size()); return getAtomName(atom_); }
+    /// Two-call idiom: pass NULL to get the count, then an array.
+    std::vector<RfTypeId> enumerate() const { uint32_t pCount = 0; check(ctx_, rfEnumerateTypes(ctx_, &pCount, nullptr), "rfEnumerateTypes"); std::vector<RfTypeId> out(pCount); check(ctx_, rfEnumerateTypes(ctx_, &pCount, out.data()), "rfEnumerateTypes"); out.resize(pCount); return out; }
+    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT.
+    RfTypeId registerType(const RfTypeCreateInfo* pCreateInfo) const { RfTypeId pType{}; check(ctx_, rfRegisterType(ctx_, pCreateInfo, &pType), "rfRegisterType"); return pType; }
+    RfTypeId registerType(const rf::TypeCreateInfo& pCreateInfo) const { RfTypeCreateInfo pCreateInfo_ = pCreateInfo.c(); return registerType(&pCreateInfo_); }
+    /// Look a type up by name.
+    RfTypeId find(RfAtom name) const { RfTypeId pType{}; check(ctx_, rfFindType(ctx_, name, &pType), "rfFindType"); return pType; }
+    RfTypeId find(std::string_view name) const { RfAtom name_ = rfIntern(ctx_, name.data(), name.size()); return find(name_); }
+    /// [The result is valid as long as the context.]
+    RfTypeInfo getInfo(RfTypeId type) const { RfTypeInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_TYPE_INFO; check(ctx_, rfGetTypeInfo(ctx_, type, &pInfo), "rfGetTypeInfo"); return pInfo; }
+    /// Property `index` (0..propertyCount) of a type, base type properties first. [The result is valid as long as the context.]
+    RfPropertyInfo getPropertyInfo(RfTypeId type, uint32_t index) const { RfPropertyInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO; check(ctx_, rfGetPropertyInfo(ctx_, type, index, &pInfo), "rfGetPropertyInfo"); return pInfo; }
+    /// Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first. [The result is valid as long as the context.]
+    RfEventInfo getEventInfo(RfTypeId type, uint32_t index) const { RfEventInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_EVENT_INFO; check(ctx_, rfGetEventInfo(ctx_, type, index, &pInfo), "rfGetEventInfo"); return pInfo; }
+    /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
+    RfResult registerCodeEditor() const { return check(ctx_, rfCodeEditorRegister(ctx_), "rfCodeEditorRegister"); }
+};
+
+/// The engine under the document: types, plugins, scripts and owners.
+/// A view of the context (`ui.engine`): it holds only the context handle.
+class UiEngine {
+public:
+    UiEngine() = default;
+    explicit UiEngine(RfContext h) : ctx_(h), types(h), plugins(h), scripts(h), owners(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Node types and reflection: register, find and describe types, atoms, the schema.
+    UiEngineTypes types;
+    /// Plugins: load, unload, reload, their functions and the text and image providers.
+    UiEnginePlugins plugins;
+    /// Script hosts and script sections: register, reload, compile, diagnostics.
+    UiEngineScripts scripts;
+    /// Owners: what a plugin or a script registered, removed together, and hot reload.
+    UiEngineOwners owners;
+};
+
+/// Documents that are not trusted, in a sandbox (like an iframe).
+/// A view of the context (`ui.documents`): it holds only the context handle.
+class UiDocuments {
+public:
+    UiDocuments() = default;
+    explicit UiDocuments(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md.
+    RfResult load(RfNode container, const RfDocumentInfo* pInfo) const { return check(ctx_, rfLoadDocument(ctx_, container, pInfo), "rfLoadDocument"); }
+    RfResult load(RfNode container, const rf::DocumentInfo& pInfo) const { RfDocumentInfo pInfo_ = pInfo.c(); return load(container, &pInfo_); }
+    /// Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document.
+    RfResult unload(RfNode container) const { return check(ctx_, rfUnloadDocument(ctx_, container), "rfUnloadDocument"); }
+    /// The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node.
+    Node get(RfNode node) const { RfNode pContainer{}; check(ctx_, rfGetDocument(ctx_, node, &pContainer), "rfGetDocument"); return Node(ctx_, pContainer); }
+};
+
+/// The key/value store of the app (like `localStorage`).
+/// A view of the context (`ui.storage`): it holds only the context handle.
+class UiStorage {
+public:
+    UiStorage() = default;
+    explicit UiStorage(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read.
+    RfResult open(std::string_view appName) const { return check(ctx_, rfStorageOpen(ctx_, appName.data(), appName.size()), "rfStorageOpen"); }
+    /// The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen. [The result is valid until the next call of this function.]
+    std::string_view getItem(std::string_view key) const { const char* pValue = nullptr; size_t pValueLength = 0; check(ctx_, rfStorageGetItem(ctx_, key.data(), key.size(), &pValue, &pValueLength), "rfStorageGetItem"); return std::string_view(pValue, pValueLength); }
+    /// Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB.
+    RfResult setItem(std::string_view key, std::string_view value) const { return check(ctx_, rfStorageSetItem(ctx_, key.data(), key.size(), value.data(), value.size()), "rfStorageSetItem"); }
+    /// Remove a key. RF_EMPTY when it was not there.
+    RfResult removeItem(std::string_view key) const { return check(ctx_, rfStorageRemoveItem(ctx_, key.data(), key.size()), "rfStorageRemoveItem"); }
+    /// Remove every key.
+    RfResult clear() const { return check(ctx_, rfStorageClear(ctx_), "rfStorageClear"); }
+    /// The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function. [The result is valid until the next call of this function.]
+    std::string_view getKey(uint32_t index) const { const char* pKey = nullptr; size_t pKeyLength = 0; check(ctx_, rfStorageGetKey(ctx_, index, &pKey, &pKeyLength), "rfStorageGetKey"); return std::string_view(pKey, pKeyLength); }
+    /// How many keys the store has.
+    uint32_t getCount() const { uint32_t pCount{}; check(ctx_, rfStorageGetCount(ctx_, &pCount), "rfStorageGetCount"); return pCount; }
+};
+
+/// Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`).
+/// A view of the context (`ui.net`): it holds only the context handle.
+class UiNet {
+public:
+    UiNet() = default;
+    explicit UiNet(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel. [The result is owned by the caller: free it with rfDestroyCancelGroup.]
+    CancelGroup createCancelGroup(const RfCancelGroupInfo* pInfo) const { RfCancelGroup pGroup{}; check(ctx_, rfCreateCancelGroup(ctx_, pInfo, &pGroup), "rfCreateCancelGroup"); return CancelGroup(ctx_, pGroup); }
+    CancelGroup createCancelGroup(const rf::CancelGroupInfo& pInfo) const { RfCancelGroupInfo pInfo_ = pInfo.c(); return createCancelGroup(&pInfo_); }
+    /// End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason.
+    RfResult cancel(RfCancelGroup group) const { return check(ctx_, rfCancel(ctx_, group), "rfCancel"); }
+    /// Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs.
+    RfCancelReason getCancelReason(RfCancelGroup group) const { RfCancelReason pReason{}; check(ctx_, rfGetCancelReason(ctx_, group, &pReason), "rfGetCancelReason"); return pReason; }
+    /// Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.
+    RfResult destroyCancelGroup(RfCancelGroup group) const { return check(ctx_, rfDestroyCancelGroup(ctx_, group), "rfDestroyCancelGroup"); }
+    /// Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. [The result is owned by the caller: free it with rfFetchRelease.]
+    Fetch fetch(const RfFetchInfo* pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) const { RfFetch pFetch{}; check(ctx_, rfFetch(ctx_, pInfo, callback, userData, freeData, &pFetch), "rfFetch"); return Fetch(ctx_, pFetch); }
+    Fetch fetch(const rf::FetchInfo& pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) const { RfFetchInfo pInfo_ = pInfo.c(); return fetch(&pInfo_, callback, userData, freeData); }
+    /// Where a request is now: type is DONE once it ended. [The result is valid until what it describes changes.]
+    RfFetchEvent fetchGetState(RfFetch fetch) const { RfFetchEvent pState{}; pState.sType = RF_STRUCTURE_TYPE_FETCH_EVENT; check(ctx_, rfFetchGetState(ctx_, fetch, &pState), "rfFetchGetState"); return pState; }
+    /// A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function. [The result is valid until the next call of this function.]
+    std::string_view fetchGetHeader(RfFetch fetch, std::string_view name) const { const char* pValue = nullptr; size_t pValueLength = 0; check(ctx_, rfFetchGetHeader(ctx_, fetch, name.data(), name.size(), &pValue, &pValueLength), "rfFetchGetHeader"); return std::string_view(pValue, pValueLength); }
+    /// The body of a finished response (gzip and deflate are decoded). Empty before DONE and with RF_FETCH_STREAM_BIT. Valid until rfFetchRelease. [The result is valid until what it describes changes.]
+    RfResult fetchGetBody(RfFetch fetch, const uint8_t** ppData, size_t* pSize) const { return check(ctx_, rfFetchGetBody(ctx_, fetch, ppData, pSize), "rfFetchGetBody"); }
+    /// RF_FETCH_STREAM_BIT: the body as it comes. With a callback: the piece of the last RF_FETCH_EVENT_DATA, valid until the next event. Without one: every piece since the last call (the call takes them), valid until the next call. [The result is valid until the next call of this function.]
+    RfResult fetchGetData(RfFetch fetch, const uint8_t** ppData, size_t* pSize) const { return check(ctx_, rfFetchGetData(ctx_, fetch, ppData, pSize), "rfFetchGetData"); }
+    /// Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is).
+    RfResult fetchCancel(RfFetch fetch) const { return check(ctx_, rfFetchCancel(ctx_, fetch), "rfFetchCancel"); }
+    /// Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid.
+    RfResult fetchRelease(RfFetch fetch) const { return check(ctx_, rfFetchRelease(ctx_, fetch), "rfFetchRelease"); }
+    /// Open a WebSocket or an event stream. It connects in the background: RF_SOCKET_EVENT_OPEN or ERROR follows. Messages sent before it is open wait. Without a callback read the events with rfSocketNextEvent. [The result is owned by the caller: free it with rfSocketRelease.]
+    Socket socketOpen(const RfSocketInfo* pInfo, RfSocketFn callback, void* userData, RfNetFreeFn freeData) const { RfSocket pSocket{}; check(ctx_, rfSocketOpen(ctx_, pInfo, callback, userData, freeData, &pSocket), "rfSocketOpen"); return Socket(ctx_, pSocket); }
+    Socket socketOpen(const rf::SocketInfo& pInfo, RfSocketFn callback, void* userData, RfNetFreeFn freeData) const { RfSocketInfo pInfo_ = pInfo.c(); return socketOpen(&pInfo_, callback, userData, freeData); }
+    /// Take the next event of a socket that has no callback. RF_EMPTY when there is none. [The result is valid until the next call of this function.]
+    std::optional<RfSocketEvent> socketNextEvent(RfSocket socket) const { RfSocketEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT; if (check(ctx_, rfSocketNextEvent(ctx_, socket, &pEvent), "rfSocketNextEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
+    /// The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event. [The result is valid until what it describes changes.]
+    RfResult socketGetData(RfSocket socket, const uint8_t** ppData, size_t* pSize) const { return check(ctx_, rfSocketGetData(ctx_, socket, ppData, pSize), "rfSocketGetData"); }
+    /// Where a socket is.
+    RfSocketState socketGetState(RfSocket socket) const { RfSocketState pState{}; check(ctx_, rfSocketGetState(ctx_, socket, &pState), "rfSocketGetState"); return pState; }
+    /// Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed.
+    RfResult socketSend(RfSocket socket, const uint8_t* pData, size_t dataLength, RfBool32 binary) const { return check(ctx_, rfSocketSend(ctx_, socket, pData, dataLength, binary), "rfSocketSend"); }
+    /// Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows.
+    RfResult socketPing(RfSocket socket, const uint8_t* pData, size_t dataLength) const { return check(ctx_, rfSocketPing(ctx_, socket, pData, dataLength), "rfSocketPing"); }
+    /// Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once.
+    RfResult socketClose(RfSocket socket, uint32_t code, std::string_view reason) const { return check(ctx_, rfSocketClose(ctx_, socket, code, reason.data(), reason.size()), "rfSocketClose"); }
+    /// Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid.
+    RfResult socketRelease(RfSocket socket) const { return check(ctx_, rfSocketRelease(ctx_, socket), "rfSocketRelease"); }
+};
+
+/// The router: the URL and the route of the app (like `location` and `history`).
+/// A view of the context (`ui.router`): it holds only the context handle.
+class UiRouter {
+public:
+    UiRouter() = default;
+    explicit UiRouter(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move.
+    RfResult navigate(const RfNavigateInfo* pInfo) const { return check(ctx_, rfNavigate(ctx_, pInfo), "rfNavigate"); }
+    RfResult navigate(const rf::NavigateInfo& pInfo) const { RfNavigateInfo pInfo_ = pInfo.c(); return navigate(&pInfo_); }
+    /// Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START. [The result is valid until what it describes changes.]
+    std::optional<RfRouteInfo> getRoute() const { RfRouteInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; if (check(ctx_, rfGetRoute(ctx_, &pInfo), "rfGetRoute") == RF_EMPTY) return std::nullopt; return pInfo; }
+};
+
+/// Resize, intersection and mutation observers.
+/// A view of the context (`ui.observers`): it holds only the context handle.
+class UiObservers {
+public:
+    UiObservers() = default;
+    explicit UiObservers(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist. [The result is owned by the caller: free it with rfDestroyObserver.]
+    Observer create(const RfObserverInfo* pInfo) const { RfObserver pObserver{}; check(ctx_, rfCreateObserver(ctx_, pInfo, &pObserver), "rfCreateObserver"); return Observer(ctx_, pObserver); }
+    Observer create(const rf::ObserverInfo& pInfo) const { RfObserverInfo pInfo_ = pInfo.c(); return create(&pInfo_); }
+    /// Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing.
+    RfResult observe(RfObserver observer, RfNode node) const { return check(ctx_, rfObserve(ctx_, observer, node), "rfObserve"); }
+    /// Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it.
+    RfResult unobserve(RfObserver observer, RfNode node) const { return check(ctx_, rfUnobserve(ctx_, observer, node), "rfUnobserve"); }
+    /// Stop watching all nodes (observer.disconnect). The observer can watch nodes again.
+    RfResult disconnect(RfObserver observer) const { return check(ctx_, rfDisconnectObserver(ctx_, observer), "rfDisconnectObserver"); }
+    /// End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid.
+    RfResult destroy(RfObserver observer) const { return check(ctx_, rfDestroyObserver(ctx_, observer), "rfDestroyObserver"); }
+    /// Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order.
+    std::optional<RfObserverEntry> nextEntry() const { RfObserverEntry pEntry{}; pEntry.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY; if (check(ctx_, rfNextObserverEntry(ctx_, &pEntry), "rfNextObserverEntry") == RF_EMPTY) return std::nullopt; return pEntry; }
+};
+
+/// Motion values, transitions and view transitions (like the Web Animations API).
+/// A view of the context (`ui.motion`): it holds only the context handle.
+class UiMotion {
+public:
+    UiMotion() = default;
+    explicit UiMotion(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust.
+    RfResult startViewTransition() const { return check(ctx_, rfStartViewTransition(ctx_), "rfStartViewTransition"); }
+    /// End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust.
+    RfResult skipViewTransition() const { return check(ctx_, rfSkipViewTransition(ctx_), "rfSkipViewTransition"); }
+    /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
+    RfResult finishTransitions(RfNode node) const { return check(ctx_, rfFinishTransitions(ctx_, node), "rfFinishTransitions"); }
+    /// Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust.
+    RfResult set(const RfMotionInfo* pInfo) const { return check(ctx_, rfSetMotion(ctx_, pInfo), "rfSetMotion"); }
+    RfResult set(const rf::MotionInfo& pInfo) const { RfMotionInfo pInfo_ = pInfo.c(); return set(&pInfo_); }
+    /// The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1.
+    float getValue(RfNode node, RfMotionChannel channel, RfBool32* pMoving = nullptr) const { float pValue{}; check(ctx_, rfGetMotionValue(ctx_, node, channel, &pValue, pMoving), "rfGetMotionValue"); return pValue; }
+};
+
+/// Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`).
+/// A view of the context (`ui.editing`): it holds only the context handle.
+class UiEditing {
+public:
+    UiEditing() = default;
+    explicit UiEditing(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus.
+    RfResult edit(const RfTextEditInfo* pInfo) const { return check(ctx_, rfTextEdit(ctx_, pInfo), "rfTextEdit"); }
+    RfResult edit(const rf::TextEditInfo& pInfo) const { RfTextEditInfo pInfo_ = pInfo.c(); return edit(&pInfo_); }
+    /// The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable.
+    RfTextFormat getFormat(RfNode node) const { RfTextFormat pFormat{}; pFormat.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT; check(ctx_, rfGetTextFormat(ctx_, node, &pFormat), "rfGetTextFormat"); return pFormat; }
+    /// The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection.
+    std::optional<RfTextSelection> getSelection(RfNode node) const { RfTextSelection pSelection{}; pSelection.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION; if (check(ctx_, rfGetTextSelection(ctx_, node, &pSelection), "rfGetTextSelection") == RF_EMPTY) return std::nullopt; return pSelection; }
+    /// Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus.
+    RfResult setSelection(const RfTextSelection* pSelection) const { return check(ctx_, rfSetTextSelection(ctx_, pSelection), "rfSetTextSelection"); }
+    RfResult setSelection(const rf::TextSelection& pSelection) const { RfTextSelection pSelection_ = pSelection.c(); return setSelection(&pSelection_); }
+    /// Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it.
+    RfResult setBeforeInputCallback(RfNode node, RfBeforeInputFn callback, void* userData = nullptr) const { return check(ctx_, rfSetBeforeInputCallback(ctx_, node, callback, userData), "rfSetBeforeInputCallback"); }
+};
+
+/// Languages, the locale and formatting of numbers and times (like `Intl`).
+/// A view of the context (`ui.locale`): it holds only the context handle.
+class UiLocale {
+public:
+    UiLocale() = default;
+    explicit UiLocale(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Use a language table given as 'key = value' lines for text-key properties.
+    RfResult setLanguageText(std::string_view code, std::string_view table) const { return check(ctx_, rfSetLanguageText(ctx_, code.data(), code.size(), table.data(), table.size()), "rfSetLanguageText"); }
+    /// Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code.
+    RfResult useLanguage(std::string_view code) const { return check(ctx_, rfUseLanguage(ctx_, code.data(), code.size()), "rfUseLanguage"); }
+    /// Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.
+    RfResult loadLanguageFile(std::string_view code, std::string_view path) const { return check(ctx_, rfLoadLanguageFile(ctx_, code.data(), code.size(), path.data(), path.size()), "rfLoadLanguageFile"); }
+    /// Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.
+    RfResult set(const RfLocaleInfo* pInfo) const { return check(ctx_, rfSetLocale(ctx_, pInfo), "rfSetLocale"); }
+    RfResult set(const rf::LocaleInfo& pInfo) const { RfLocaleInfo pInfo_ = pInfo.c(); return set(&pInfo_); }
+    /// Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat. [The result is valid until the next call of this function.]
+    std::string_view format(const RfFormatInfo* pInfo) const { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfFormat(ctx_, pInfo, &pText, &pTextLength), "rfFormat"); return std::string_view(pText, pTextLength); }
+    std::string_view format(const rf::FormatInfo& pInfo) const { RfFormatInfo pInfo_ = pInfo.c(); return format(&pInfo_); }
+};
+
+/// Render targets: images the app or a 3D scene draws into (like a canvas).
+/// A view of the context (`ui.targets`): it holds only the context handle.
+class UiTargets {
+public:
+    UiTargets() = default;
+    explicit UiTargets(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content.
+    RfResult create(std::string_view name, uint32_t width, uint32_t height) const { return check(ctx_, rfCreateTarget(ctx_, name.data(), name.size(), width, height), "rfCreateTarget"); }
+    /// Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target.
+    RfResult resize(std::string_view name, uint32_t width, uint32_t height) const { return check(ctx_, rfResizeTarget(ctx_, name.data(), name.size(), width, height), "rfResizeTarget"); }
+    /// Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target.
+    RfResult destroy(std::string_view name) const { return check(ctx_, rfDestroyTarget(ctx_, name.data(), name.size()), "rfDestroyTarget"); }
+    /// Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate.
+    RfResult renderNode(std::string_view name, RfNode node, float scale, uint32_t clearColor) const { return check(ctx_, rfRenderNodeToTarget(ctx_, name.data(), name.size(), node, scale, clearColor), "rfRenderNodeToTarget"); }
+    /// Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.
+    RfResult createMesh(std::string_view name, const RfMeshVertex* pVertices, uint32_t vertexCount, const uint32_t* pIndices, uint32_t indexCount) const { return check(ctx_, rfCreateMesh(ctx_, name.data(), name.size(), pVertices, vertexCount, pIndices, indexCount), "rfCreateMesh"); }
+    /// Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.
+    RfResult destroyMesh(std::string_view name) const { return check(ctx_, rfDestroyMesh(ctx_, name.data(), name.size()), "rfDestroyMesh"); }
+    /// Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes.
+    RfResult setScene(std::string_view name, const RfScene3d* pScene, const RfDraw3d* pDraws, uint32_t drawCount) const { return check(ctx_, rfSetTargetScene(ctx_, name.data(), name.size(), pScene, pDraws, drawCount), "rfSetTargetScene"); }
+    RfResult setScene(std::string_view name, const rf::Scene3d& pScene, const RfDraw3d* pDraws, uint32_t drawCount) const { RfScene3d pScene_ = pScene.c(); return setScene(name, &pScene_, pDraws, drawCount); }
+    /// Let app code fill a render target with the GPU API's own handles (bring your own engine). Needs a window drawn by the GPU that shows the context (else RF_ERROR_FEATURE_NOT_PRESENT: draw with rfSetTargetScene or rfSetImage instead).
+    RfResult setRenderer(std::string_view name, RfTargetRenderFn renderer, void* userData = nullptr) const { return check(ctx_, rfSetTargetRenderer(ctx_, name.data(), name.size(), renderer, userData), "rfSetTargetRenderer"); }
+    /// The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
+    RfResult markDirty(std::string_view name) const { return check(ctx_, rfMarkTargetDirty(ctx_, name.data(), name.size()), "rfMarkTargetDirty"); }
+};
+
+/// Files, images, SVGs, drawings and markup components: where they come from and the image cache.
+/// A view of the context (`ui.assets`): it holds only the context handle.
+class UiAssets {
+public:
+    UiAssets() = default;
+    explicit UiAssets(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.
+    RfResult setBundle(const uint8_t* pBytes, size_t byteCount) const { return check(ctx_, rfSetAssetBundle(ctx_, pBytes, byteCount), "rfSetAssetBundle"); }
+    /// Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken.
+    RfResult setBundleSigned(const uint8_t* pBytes, size_t byteCount, const uint8_t* pPublicKey) const { return check(ctx_, rfSetAssetBundleSigned(ctx_, pBytes, byteCount, pPublicKey), "rfSetAssetBundleSigned"); }
+    /// Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.
+    RfResult setDirectory(std::string_view path) const { return check(ctx_, rfSetAssetDirectory(ctx_, path.data(), path.size()), "rfSetAssetDirectory"); }
+    /// Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template.
+    RfResult loadComponents(std::string_view source) const { return check(ctx_, rfLoadComponents(ctx_, source.data(), source.size()), "rfLoadComponents"); }
+    /// Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing.
+    RfResult loadComponentsFile(std::string_view path) const { return check(ctx_, rfLoadComponentsFile(ctx_, path.data(), path.size()), "rfLoadComponentsFile"); }
+    /// The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo.
+    std::vector<RfTypeId> enumerateComponents() const { uint32_t pCount = 0; check(ctx_, rfEnumerateComponents(ctx_, &pCount, nullptr), "rfEnumerateComponents"); std::vector<RfTypeId> out(pCount); check(ctx_, rfEnumerateComponents(ctx_, &pCount, out.data()), "rfEnumerateComponents"); out.resize(pCount); return out; }
+    /// How many asset files are still loading (from the network or decoding).
+    uint32_t pending() const { uint32_t pCount{}; check(ctx_, rfAssetsPending(ctx_, &pCount), "rfAssetsPending"); return pCount; }
+    /// The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.
+    RfResult setImageBudget(uint64_t bytes) const { return check(ctx_, rfSetImageBudget(ctx_, bytes), "rfSetImageBudget"); }
+    /// Register an SVG under a name for <svg src='name'/>.
+    RfResult addSvg(std::string_view name, std::string_view source) const { return check(ctx_, rfAddSvg(ctx_, name.data(), name.size(), source.data(), source.size()), "rfAddSvg"); }
+    /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.
+    RfResult setImage(std::string_view name, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount) const { return check(ctx_, rfSetImage(ctx_, name.data(), name.size(), width, height, pPixels, pixelCount), "rfSetImage"); }
+    /// Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason.
+    RfResult loadImage(std::string_view name, const uint8_t* pBytes, size_t byteCount) const { return check(ctx_, rfLoadImage(ctx_, name.data(), name.size(), pBytes, byteCount), "rfLoadImage"); }
+    /// Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.
+    RfResult setDrawing(std::string_view name, const RfDrawCommand* pCommands, size_t commandCount) const { return check(ctx_, rfSetDrawing(ctx_, name.data(), name.size(), pCommands, commandCount), "rfSetDrawing"); }
+};
+
+/// Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`).
+/// A view of the context (`ui.styles`): it holds only the context handle.
+class UiStyles {
+public:
+    UiStyles() = default;
+    explicit UiStyles(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Add or replace a named stylesheet (replacing keeps its cascade position: themes).
+    RfResult set(std::string_view name, std::string_view css) const { return check(ctx_, rfSetStylesheet(ctx_, name.data(), name.size(), css.data(), css.size()), "rfSetStylesheet"); }
+    /// Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.
+    RfResult setFile(std::string_view name, std::string_view path) const { return check(ctx_, rfSetStylesheetFile(ctx_, name.data(), name.size(), path.data(), path.size()), "rfSetStylesheetFile"); }
+    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)
+    RfResult setPreferredColorScheme(RfPreferredColorScheme scheme) const { return check(ctx_, rfSetPreferredColorScheme(ctx_, scheme), "rfSetPreferredColorScheme"); }
+    /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
+    RfResult setSubpixelOrder(RfSubpixelOrder order) const { return check(ctx_, rfSetSubpixelOrder(ctx_, order), "rfSetSubpixelOrder"); }
+    /// How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.
+    RfResult setTextContrast(float contrast) const { return check(ctx_, rfSetTextContrast(ctx_, contrast), "rfSetTextContrast"); }
+    /// Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets.
+    RfResult setSkin(RfSkin skin) const { return check(ctx_, rfSetSkin(ctx_, skin), "rfSetSkin"); }
+    /// Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets.
+    RfResult setSkinCss(std::string_view css) const { return check(ctx_, rfSetSkinCss(ctx_, css.data(), css.size()), "rfSetSkinCss"); }
+    /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
+    RfResult setSkinScheme(RfSkinScheme scheme) const { return check(ctx_, rfSetSkinScheme(ctx_, scheme), "rfSetSkinScheme"); }
+};
+
+/// The undo stack of the context.
+/// A view of the context (`ui.undo`): it holds only the context handle.
+class UiUndo {
+public:
+    UiUndo() = default;
+    explicit UiUndo(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns.
+    RfResult push(std::string_view label, uint64_t mergeKey, RfUndoFn callback, void* userData, RfUndoFreeFn freeData, RfBool32 applyNow) const { return check(ctx_, rfUndoPush(ctx_, label.data(), label.size(), mergeKey, callback, userData, freeData, applyNow), "rfUndoPush"); }
+    /// Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo.
+    RfResult undo() const { return check(ctx_, rfUndo(ctx_), "rfUndo"); }
+    /// Do the step taken back last again. RF_EMPTY when there is nothing to redo.
+    RfResult redo() const { return check(ctx_, rfRedo(ctx_), "rfRedo"); }
+    /// The newest step takes no more merges (a drag ended, a field lost the focus).
+    RfResult seal() const { return check(ctx_, rfUndoSeal(ctx_), "rfUndoSeal"); }
+    /// Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step.
+    RfResult beginGroup(std::string_view label) const { return check(ctx_, rfUndoBeginGroup(ctx_, label.data(), label.size()), "rfUndoBeginGroup"); }
+    /// End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open.
+    RfResult endGroup(RfBool32 cancel) const { return check(ctx_, rfUndoEndGroup(ctx_, cancel), "rfUndoEndGroup"); }
+    /// The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it.
+    RfResult setClean() const { return check(ctx_, rfUndoSetClean(ctx_), "rfUndoSetClean"); }
+    /// Drop every step (a new document). The state is clean.
+    RfResult clear() const { return check(ctx_, rfUndoClear(ctx_), "rfUndoClear"); }
+    /// What can be undone and redone, with the labels, and whether the document is clean. [The result is valid until the next call of this function.]
+    RfUndoState getState() const { RfUndoState pState{}; pState.sType = RF_STRUCTURE_TYPE_UNDO_STATE; check(ctx_, rfUndoGetState(ctx_, &pState), "rfUndoGetState"); return pState; }
+};
+
+/// Data the markup shows (signals), watches and live store queries.
+/// A view of the context (`ui.data`): it holds only the context handle.
+class UiData {
+public:
+    UiData() = default;
+    explicit UiData(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which.
+    RfResult write(const RfSignalWrite* pWrites, uint32_t writeCount) const { return check(ctx_, rfWriteSignals(ctx_, pWrites, writeCount), "rfWriteSignals"); }
+    /// Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes. [The result is valid until what it describes changes.]
+    std::optional<RfValue> get(std::string_view path) const { RfValue pValue{}; if (check(ctx_, rfGetSignal(ctx_, path.data(), path.size(), &pValue), "rfGetSignal") == RF_EMPTY) return std::nullopt; return pValue; }
+    /// Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse. [The result is owned by the caller: free it with rfDestroyWatch.]
+    Watch createWatch(const RfWatchInfo* pInfo, RfWatchFn callback, void* userData = nullptr) const { RfWatch pWatch{}; check(ctx_, rfCreateWatch(ctx_, pInfo, callback, userData, &pWatch), "rfCreateWatch"); return Watch(ctx_, pWatch); }
+    Watch createWatch(const rf::WatchInfo& pInfo, RfWatchFn callback, void* userData = nullptr) const { RfWatchInfo pInfo_ = pInfo.c(); return createWatch(&pInfo_, callback, userData); }
+    /// End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there.
+    RfResult destroyWatch(RfWatch watch) const { return check(ctx_, rfDestroyWatch(ctx_, watch), "rfDestroyWatch"); }
+    /// Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange. [The result is valid until the next call of this function.]
+    std::optional<RfSignalChange> nextChange() const { RfSignalChange pChange{}; pChange.sType = RF_STRUCTURE_TYPE_SIGNAL_CHANGE; if (check(ctx_, rfNextSignalChange(ctx_, &pChange), "rfNextSignalChange") == RF_EMPTY) return std::nullopt; return pChange; }
+    /// The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call. [The result is valid until the next call of this function.]
+    std::string_view dump() const { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpSignals(ctx_, &pText, &pTextLength), "rfDumpSignals"); return std::string_view(pText, pTextLength); }
+    /// Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.
+    RfResult setPropertySchema(std::string_view name, const RfPropertyField* pFields, uint32_t fieldCount) const { return check(ctx_, rfSetPropertySchema(ctx_, name.data(), name.size(), pFields, fieldCount), "rfSetPropertySchema"); }
+    /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
+    RfResult bindStoreQuery(RfStoreQuery query, const RfStoreViewInfo* pInfo) const { return check(ctx_, rfBindStoreQuery(ctx_, query, pInfo), "rfBindStoreQuery"); }
+    RfResult bindStoreQuery(RfStoreQuery query, const rf::StoreViewInfo& pInfo) const { RfStoreViewInfo pInfo_ = pInfo.c(); return bindStoreQuery(query, &pInfo_); }
+};
+
+/// The document (like `document`): build and find nodes, run frames, input and actions, timers. `Context` in the bindings; the other context groups are its parts.
 class Context {
+    RfContext ctx_ = nullptr;
+
 public:
     explicit Context(uint32_t workerThreads = 0, bool defaultFonts = true) {
         RfContextCreateInfo ci{};
@@ -3695,554 +4664,122 @@ public:
         ci.loadDefaultFonts = defaultFonts;
         RfResult r = rfCreateContext(&ci, &ctx_);
         if (r < 0) throw Error(r, "rfCreateContext failed");
+        bind_();
     }
     ~Context() { if (ctx_) rfDestroyContext(ctx_); }
     Context(const Context&) = delete;
     Context& operator=(const Context&) = delete;
-    Context(Context&& o) noexcept : ctx_(std::exchange(o.ctx_, nullptr)) {}
-    Context& operator=(Context&& o) noexcept { std::swap(ctx_, o.ctx_); return *this; }
+    Context(Context&& o) noexcept : ctx_(std::exchange(o.ctx_, nullptr)) { bind_(); o.bind_(); }
+    Context& operator=(Context&& o) noexcept { std::swap(ctx_, o.ctx_); bind_(); o.bind_(); return *this; }
     RfContext handle() const { return ctx_; }
+    operator RfContext() const { return ctx_; }
     /// Intern a name (atoms identify types and properties).
     RfAtom atom(std::string_view s) const { return rfIntern(ctx_, s.data(), s.size()); }
+    /// The node of a handle (from an action, an event or a C call).
+    Node node(RfNode h) const { return Node(ctx_, h); }
 
-    /// The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime. [The result is valid as long as the process.]
-    std::string_view getSchemaJson() { const char* pJson = nullptr; size_t pJsonLength = 0; check(ctx_, rfGetSchemaJson(ctx_, &pJson, &pJsonLength), "rfGetSchemaJson"); return std::string_view(pJson, pJsonLength); }
-    /// The string of an atom; the pointer is valid for the context's lifetime. [The result is valid as long as the context.]
-    std::string_view getAtomName(RfAtom atom) { const char* pName = nullptr; size_t pNameLength = 0; check(ctx_, rfGetAtomName(ctx_, atom, &pName, &pNameLength), "rfGetAtomName"); return std::string_view(pName, pNameLength); }
-    /// Two-call idiom: pass NULL to get the count, then an array.
-    std::vector<RfTypeId> enumerateTypes() { uint32_t pCount = 0; check(ctx_, rfEnumerateTypes(ctx_, &pCount, nullptr), "rfEnumerateTypes"); std::vector<RfTypeId> out(pCount); check(ctx_, rfEnumerateTypes(ctx_, &pCount, out.data()), "rfEnumerateTypes"); out.resize(pCount); return out; }
-    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. Registering a native type again (hot reload) gives its instances the new callbacks and userData for every later callback, also destroy: the old code may be unloaded then. A base type that derives from this type (a cycle) is refused with RF_ERROR_INVALID_ARGUMENT.
-    RfTypeId registerType(const RfTypeCreateInfo* pCreateInfo) { RfTypeId pType{}; check(ctx_, rfRegisterType(ctx_, pCreateInfo, &pType), "rfRegisterType"); return pType; }
-    RfTypeId registerType(const rf::TypeCreateInfo& pCreateInfo) { RfTypeCreateInfo pCreateInfo_ = pCreateInfo.c(); return registerType(&pCreateInfo_); }
-    /// Look a type up by name.
-    RfTypeId findType(RfAtom name) { RfTypeId pType{}; check(ctx_, rfFindType(ctx_, name, &pType), "rfFindType"); return pType; }
-    /// [The result is valid as long as the context.]
-    RfTypeInfo getTypeInfo(RfTypeId type) { RfTypeInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_TYPE_INFO; check(ctx_, rfGetTypeInfo(ctx_, type, &pInfo), "rfGetTypeInfo"); return pInfo; }
-    /// Property `index` (0..propertyCount) of a type, base type properties first. [The result is valid as long as the context.]
-    RfPropertyInfo getPropertyInfo(RfTypeId type, uint32_t index) { RfPropertyInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO; check(ctx_, rfGetPropertyInfo(ctx_, type, index, &pInfo), "rfGetPropertyInfo"); return pInfo; }
     /// Group this thread's following changes; they apply together at rfCommitTransaction.
     RfResult beginTransaction() { return check(ctx_, rfBeginTransaction(ctx_), "rfBeginTransaction"); }
     /// Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction.
     RfResult commitTransaction() { return check(ctx_, rfCommitTransaction(ctx_), "rfCommitTransaction"); }
     /// Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame.
-    RfNode createNode(const RfNodeCreateInfo* pCreateInfo) { RfNode pNode{}; check(ctx_, rfCreateNode(ctx_, pCreateInfo, &pNode), "rfCreateNode"); return pNode; }
-    RfNode createNode(const rf::NodeCreateInfo& pCreateInfo) { RfNodeCreateInfo pCreateInfo_ = pCreateInfo.c(); return createNode(&pCreateInfo_); }
-    /// Destroy a node and its subtree.
-    RfResult destroyNode(RfNode node) { return check(ctx_, rfDestroyNode(ctx_, node), "rfDestroyNode"); }
-    /// Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust.
-    RfResult removeNode(RfNode node) { return check(ctx_, rfRemoveNode(ctx_, node), "rfRemoveNode"); }
-    /// Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust.
-    RfResult startViewTransition() { return check(ctx_, rfStartViewTransition(ctx_), "rfStartViewTransition"); }
-    /// End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust.
-    RfResult skipViewTransition() { return check(ctx_, rfSkipViewTransition(ctx_), "rfSkipViewTransition"); }
-    /// Move `child` to the end of `parent`'s children.
-    RfResult appendChild(RfNode parent, RfNode child) { return check(ctx_, rfAppendChild(ctx_, parent, child), "rfAppendChild"); }
-    /// Move `child` to position `index` among `parent`'s children (a large index appends).
-    RfResult insertChild(RfNode parent, uint32_t index, RfNode child) { return check(ctx_, rfInsertChild(ctx_, parent, index, child), "rfInsertChild"); }
-    /// Remove a node from its parent (it stays alive).
-    RfResult detachNode(RfNode node) { return check(ctx_, rfDetachNode(ctx_, node), "rfDetachNode"); }
+    Node createNode(const RfNodeCreateInfo* pCreateInfo) { RfNode pNode{}; check(ctx_, rfCreateNode(ctx_, pCreateInfo, &pNode), "rfCreateNode"); return Node(ctx_, pNode); }
+    Node createNode(const rf::NodeCreateInfo& pCreateInfo) { RfNodeCreateInfo pCreateInfo_ = pCreateInfo.c(); return createNode(&pCreateInfo_); }
     /// The node laid out and rendered as the window content.
     RfResult setRoot(RfNode node) { return check(ctx_, rfSetRoot(ctx_, node), "rfSetRoot"); }
-    /// Set a property. A NULL-typed value resets it to the default.
-    RfResult setProperty(RfNode node, RfAtom property, const RfValue* pValue) { return check(ctx_, rfSetProperty(ctx_, node, property, pValue), "rfSetProperty"); }
-    RfResult setProperty(RfNode node, RfAtom property, const rf::Value& pValue) { RfValue pValue_ = pValue.c(); return setProperty(node, property, &pValue_); }
-    /// Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued.
-    RfResult setProperties(RfNode node, const RfPropertyValue* pValues, uint32_t count) { return check(ctx_, rfSetProperties(ctx_, node, pValues, count), "rfSetProperties"); }
-    /// Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change.
-    RfResult setStyle(RfNode node, std::string_view pCss) { return check(ctx_, rfSetStyle(ctx_, node, pCss.data(), pCss.size()), "rfSetStyle"); }
-    /// Read a property (the default when unset). String data is valid until the node changes. [The result is valid until what it describes changes.]
-    RfValue getProperty(RfNode node, RfAtom property) { RfValue pValue{}; check(ctx_, rfGetProperty(ctx_, node, property, &pValue), "rfGetProperty"); return pValue; }
     /// Frame boundary: apply queued changes, resolve styles, lay out for a viewport.
     RfResult update(float width, float height) { return check(ctx_, rfUpdate(ctx_, width, height), "rfUpdate"); }
-    /// Border box of a node in viewport coordinates, from the last rfUpdate.
-    RfRect getLayout(RfNode node) { RfRect pRect{}; check(ctx_, rfGetLayout(ctx_, node, &pRect), "rfGetLayout"); return pRect; }
     /// The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread. [The result is valid until the next call of this function.]
     std::string_view getLastError() { const char* pMessage = nullptr; size_t pMessageLength = 0; check(ctx_, rfGetLastError(ctx_, &pMessage, &pMessageLength), "rfGetLastError"); return std::string_view(pMessage, pMessageLength); }
     /// Build markup into a new detached node tree. Its <style> blocks become a stylesheet.
-    RfNode loadMarkup(std::string_view source) { RfNode pRoot{}; check(ctx_, rfLoadMarkup(ctx_, source.data(), source.size(), &pRoot), "rfLoadMarkup"); return pRoot; }
-    /// Add or replace a named stylesheet (replacing keeps its cascade position: themes).
-    RfResult setStylesheet(std::string_view name, std::string_view css) { return check(ctx_, rfSetStylesheet(ctx_, name.data(), name.size(), css.data(), css.size()), "rfSetStylesheet"); }
-    /// Use a language table given as 'key = value' lines for text-key properties.
-    RfResult setLanguageText(std::string_view code, std::string_view table) { return check(ctx_, rfSetLanguageText(ctx_, code.data(), code.size(), table.data(), table.size()), "rfSetLanguageText"); }
-    /// Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code.
-    RfResult useLanguage(std::string_view code) { return check(ctx_, rfUseLanguage(ctx_, code.data(), code.size()), "rfUseLanguage"); }
-    /// Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.
-    RfResult setAssetBundle(const uint8_t* pBytes, size_t byteCount) { return check(ctx_, rfSetAssetBundle(ctx_, pBytes, byteCount), "rfSetAssetBundle"); }
-    /// Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken.
-    RfResult setAssetBundleSigned(const uint8_t* pBytes, size_t byteCount, const uint8_t* pPublicKey) { return check(ctx_, rfSetAssetBundleSigned(ctx_, pBytes, byteCount, pPublicKey), "rfSetAssetBundleSigned"); }
-    /// Load a document that is not trusted (markup from a server, a user or a plugin) into a container node, in a sandbox: it draws and takes the pointer only inside the container's box, builds only allowed elements, loads files only as its policy says, sends only listed actions, and stays under its limits. What was in the container before is destroyed. RF_ERROR_PARSE when the markup has errors, is over a limit, or the bundle is broken or not signed as asked (rfGetLastError says why; the container is then empty). See docs/security.md.
-    RfResult loadDocument(RfNode container, const RfDocumentInfo* pInfo) { return check(ctx_, rfLoadDocument(ctx_, container, pInfo), "rfLoadDocument"); }
-    RfResult loadDocument(RfNode container, const rf::DocumentInfo& pInfo) { RfDocumentInfo pInfo_ = pInfo.c(); return loadDocument(container, &pInfo_); }
-    /// Take the document out of a container: its nodes are destroyed and its stylesheets removed. RF_EMPTY when the container holds no document.
-    RfResult unloadDocument(RfNode container) { return check(ctx_, rfUnloadDocument(ctx_, container), "rfUnloadDocument"); }
-    /// The container of the sandboxed document a node is in. RF_EMPTY (and a null node) for the app's own nodes. Script hosts ask this before they run anything for a node.
-    RfNode getDocument(RfNode node) { RfNode pContainer{}; check(ctx_, rfGetDocument(ctx_, node, &pContainer), "rfGetDocument"); return pContainer; }
-    /// Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.
-    RfResult setAssetDirectory(std::string_view path) { return check(ctx_, rfSetAssetDirectory(ctx_, path.data(), path.size()), "rfSetAssetDirectory"); }
+    Node loadMarkup(std::string_view source) { RfNode pRoot{}; check(ctx_, rfLoadMarkup(ctx_, source.data(), source.size(), &pRoot), "rfLoadMarkup"); return Node(ctx_, pRoot); }
     /// Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing.
-    RfNode loadMarkupFile(std::string_view path) { RfNode pRoot{}; check(ctx_, rfLoadMarkupFile(ctx_, path.data(), path.size(), &pRoot), "rfLoadMarkupFile"); return pRoot; }
-    /// Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template.
-    RfResult loadComponents(std::string_view source) { return check(ctx_, rfLoadComponents(ctx_, source.data(), source.size()), "rfLoadComponents"); }
-    /// Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing.
-    RfResult loadComponentsFile(std::string_view path) { return check(ctx_, rfLoadComponentsFile(ctx_, path.data(), path.size()), "rfLoadComponentsFile"); }
-    /// The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo.
-    std::vector<RfTypeId> enumerateComponents() { uint32_t pCount = 0; check(ctx_, rfEnumerateComponents(ctx_, &pCount, nullptr), "rfEnumerateComponents"); std::vector<RfTypeId> out(pCount); check(ctx_, rfEnumerateComponents(ctx_, &pCount, out.data()), "rfEnumerateComponents"); out.resize(pCount); return out; }
-    /// Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.
-    RfResult setStylesheetFile(std::string_view name, std::string_view path) { return check(ctx_, rfSetStylesheetFile(ctx_, name.data(), name.size(), path.data(), path.size()), "rfSetStylesheetFile"); }
-    /// Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.
-    RfResult loadLanguageFile(std::string_view code, std::string_view path) { return check(ctx_, rfLoadLanguageFile(ctx_, code.data(), code.size(), path.data(), path.size()), "rfLoadLanguageFile"); }
-    /// How many asset files are still loading (from the network or decoding).
-    uint32_t assetsPending() { uint32_t pCount{}; check(ctx_, rfAssetsPending(ctx_, &pCount), "rfAssetsPending"); return pCount; }
-    /// The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.
-    RfResult setImageBudget(uint64_t bytes) { return check(ctx_, rfSetImageBudget(ctx_, bytes), "rfSetImageBudget"); }
-    /// Register an SVG under a name for <svg src='name'/>.
-    RfResult addSvg(std::string_view name, std::string_view source) { return check(ctx_, rfAddSvg(ctx_, name.data(), name.size(), source.data(), source.size()), "rfAddSvg"); }
-    /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.
-    RfResult setImage(std::string_view name, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount) { return check(ctx_, rfSetImage(ctx_, name.data(), name.size(), width, height, pPixels, pixelCount), "rfSetImage"); }
-    /// Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content.
-    RfResult createTarget(std::string_view name, uint32_t width, uint32_t height) { return check(ctx_, rfCreateTarget(ctx_, name.data(), name.size(), width, height), "rfCreateTarget"); }
-    /// Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target.
-    RfResult resizeTarget(std::string_view name, uint32_t width, uint32_t height) { return check(ctx_, rfResizeTarget(ctx_, name.data(), name.size(), width, height), "rfResizeTarget"); }
-    /// Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target.
-    RfResult destroyTarget(std::string_view name) { return check(ctx_, rfDestroyTarget(ctx_, name.data(), name.size()), "rfDestroyTarget"); }
-    /// Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate.
-    RfResult renderNodeToTarget(std::string_view name, RfNode node, float scale, uint32_t clearColor) { return check(ctx_, rfRenderNodeToTarget(ctx_, name.data(), name.size(), node, scale, clearColor), "rfRenderNodeToTarget"); }
-    /// Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason.
-    RfResult loadImage(std::string_view name, const uint8_t* pBytes, size_t byteCount) { return check(ctx_, rfLoadImage(ctx_, name.data(), name.size(), pBytes, byteCount), "rfLoadImage"); }
-    /// Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.
-    RfResult setDrawing(std::string_view name, const RfDrawCommand* pCommands, size_t commandCount) { return check(ctx_, rfSetDrawing(ctx_, name.data(), name.size(), pCommands, commandCount), "rfSetDrawing"); }
-    /// Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which.
-    RfResult writeSignals(const RfSignalWrite* pWrites, uint32_t writeCount) { return check(ctx_, rfWriteSignals(ctx_, pWrites, writeCount), "rfWriteSignals"); }
-    /// Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes. [The result is valid until what it describes changes.]
-    std::optional<RfValue> getSignal(std::string_view path) { RfValue pValue{}; if (check(ctx_, rfGetSignal(ctx_, path.data(), path.size(), &pValue), "rfGetSignal") == RF_EMPTY) return std::nullopt; return pValue; }
-    /// Bind a property of a node to signals. binding is what markup writes between the braces of attr={...}: a path ('user.name'), an expression ('count * 2'), or 'bind path' for a two-way binding (a change of the property by the user writes the signal). The value of now is set at once. A property named '--name' is a CSS custom property of the node; 'style' takes CSS declarations.
-    RfResult bindProperty(RfNode node, RfAtom property, std::string_view binding) { return check(ctx_, rfBindProperty(ctx_, node, property, binding.data(), binding.size()), "rfBindProperty"); }
-    /// Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse. [The result is owned by the caller: free it with rfDestroyWatch.]
-    Watch createWatch(const RfWatchInfo* pInfo, RfWatchFn callback, void* userData = nullptr) { RfWatch pWatch{}; check(ctx_, rfCreateWatch(ctx_, pInfo, callback, userData, &pWatch), "rfCreateWatch"); return Watch(ctx_, pWatch); }
-    Watch createWatch(const rf::WatchInfo& pInfo, RfWatchFn callback, void* userData = nullptr) { RfWatchInfo pInfo_ = pInfo.c(); return createWatch(&pInfo_, callback, userData); }
-    /// End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there.
-    RfResult destroyWatch(RfWatch watch) { return check(ctx_, rfDestroyWatch(ctx_, watch), "rfDestroyWatch"); }
-    /// Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange. [The result is valid until the next call of this function.]
-    std::optional<RfSignalChange> nextSignalChange() { RfSignalChange pChange{}; pChange.sType = RF_STRUCTURE_TYPE_SIGNAL_CHANGE; if (check(ctx_, rfNextSignalChange(ctx_, &pChange), "rfNextSignalChange") == RF_EMPTY) return std::nullopt; return pChange; }
-    /// The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call. [The result is valid until the next call of this function.]
-    std::string_view dumpSignals() { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpSignals(ctx_, &pText, &pTextLength), "rfDumpSignals"); return std::string_view(pText, pTextLength); }
-    /// Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.
-    RfResult setPropertySchema(std::string_view name, const RfPropertyField* pFields, uint32_t fieldCount) { return check(ctx_, rfSetPropertySchema(ctx_, name.data(), name.size(), pFields, fieldCount), "rfSetPropertySchema"); }
+    Node loadMarkupFile(std::string_view path) { RfNode pRoot{}; check(ctx_, rfLoadMarkupFile(ctx_, path.data(), path.size(), &pRoot), "rfLoadMarkupFile"); return Node(ctx_, pRoot); }
     /// Feed an input event. Actions it triggers are read with rfNextAction.
     RfResult input(const RfInputEvent* pEvent) { return check(ctx_, rfInput(ctx_, pEvent), "rfInput"); }
     RfResult input(const rf::InputEvent& pEvent) { RfInputEvent pEvent_ = pEvent.c(); return input(&pEvent_); }
-    /// Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
-    RfResult scrollTo(RfNode node, const RfScrollToInfo* pInfo) { return check(ctx_, rfScrollTo(ctx_, node, pInfo), "rfScrollTo"); }
-    RfResult scrollTo(RfNode node, const rf::ScrollToInfo& pInfo) { RfScrollToInfo pInfo_ = pInfo.c(); return scrollTo(node, &pInfo_); }
-    /// Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.
-    RfResult scrollToIndex(RfNode node, uint32_t index, const RfScrollToIndexInfo* pInfo) { return check(ctx_, rfScrollToIndex(ctx_, node, index, pInfo), "rfScrollToIndex"); }
-    RfResult scrollToIndex(RfNode node, uint32_t index, const rf::ScrollToIndexInfo& pInfo) { RfScrollToIndexInfo pInfo_ = pInfo.c(); return scrollToIndex(node, index, &pInfo_); }
-    /// The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.
-    std::optional<RfVirtualRange> getVirtualRange(RfNode node) { RfVirtualRange pRange{}; pRange.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE; if (check(ctx_, rfGetVirtualRange(ctx_, node, &pRange), "rfGetVirtualRange") == RF_EMPTY) return std::nullopt; return pRange; }
-    /// Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.
-    RfResult scrollIntoView(RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior) { return check(ctx_, rfScrollIntoView(ctx_, node, block, inlineAlign, behavior), "rfScrollIntoView"); }
-    /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
-    RfResult finishTransitions(RfNode node) { return check(ctx_, rfFinishTransitions(ctx_, node), "rfFinishTransitions"); }
-    /// Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust.
-    RfResult setMotion(const RfMotionInfo* pInfo) { return check(ctx_, rfSetMotion(ctx_, pInfo), "rfSetMotion"); }
-    RfResult setMotion(const rf::MotionInfo& pInfo) { RfMotionInfo pInfo_ = pInfo.c(); return setMotion(&pInfo_); }
-    /// The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1.
-    float getMotionValue(RfNode node, RfMotionChannel channel, RfBool32* pMoving = nullptr) { float pValue{}; check(ctx_, rfGetMotionValue(ctx_, node, channel, &pValue, pMoving), "rfGetMotionValue"); return pValue; }
-    /// Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer.
-    RfResult setPointerCapture(RfNode node) { return check(ctx_, rfSetPointerCapture(ctx_, node), "rfSetPointerCapture"); }
     /// After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. [The result is valid until the next call of this function.]
     std::string_view acceptDrop() { const char* pMime = nullptr; size_t pMimeLength = 0; check(ctx_, rfAcceptDrop(ctx_, &pMime, &pMimeLength), "rfAcceptDrop"); return std::string_view(pMime, pMimeLength); }
     /// The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.
     std::optional<RfRect> getImeArea() { RfRect pRect{}; if (check(ctx_, rfGetImeArea(ctx_, &pRect), "rfGetImeArea") == RF_EMPTY) return std::nullopt; return pRect; }
-    /// The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call. [The result is valid until the next call of this function.]
-    std::string_view dumpTree() { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpTree(ctx_, &pText, &pTextLength), "rfDumpTree"); return std::string_view(pText, pTextLength); }
-    /// The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call. [The result is valid until the next call of this function.]
-    std::string_view dumpAccessibility() { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpAccessibility(ctx_, &pText, &pTextLength), "rfDumpAccessibility"); return std::string_view(pText, pTextLength); }
-    /// The parts inside a native widget as text, one line per part: kind#id "label" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call. [The result is valid until the next call of this function.]
-    std::string_view dumpRegions(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpRegions(ctx_, node, &pText, &pTextLength), "rfDumpRegions"); return std::string_view(pText, pTextLength); }
-    /// Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setRegion callback gets the change. rfGetLastError says why it failed.
-    RfResult setRegionProperty(RfNode node, std::string_view path, std::string_view name, const RfValue* pValue) { return check(ctx_, rfSetRegionProperty(ctx_, node, path.data(), path.size(), name.data(), name.size(), pValue), "rfSetRegionProperty"); }
-    RfResult setRegionProperty(RfNode node, std::string_view path, std::string_view name, const rf::Value& pValue) { RfValue pValue_ = pValue.c(); return setRegionProperty(node, path, name, &pValue_); }
-    /// Outline and label the hovered node (type, id, classes, size).
-    RfResult setDebugOverlay(RfBool32 enabled) { return check(ctx_, rfSetDebugOverlay(ctx_, enabled), "rfSetDebugOverlay"); }
-    /// How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build.
-    RfMode getMode() { RfMode pMode{}; check(ctx_, rfGetMode(ctx_, &pMode), "rfGetMode"); return pMode; }
-    /// Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once.
-    RfResult setMode(RfMode mode) { return check(ctx_, rfSetMode(ctx_, mode), "rfSetMode"); }
-    /// Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)
-    RfResult setPreferredColorScheme(RfPreferredColorScheme scheme) { return check(ctx_, rfSetPreferredColorScheme(ctx_, scheme), "rfSetPreferredColorScheme"); }
-    /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
-    RfResult setSubpixelOrder(RfSubpixelOrder order) { return check(ctx_, rfSetSubpixelOrder(ctx_, order), "rfSetSubpixelOrder"); }
-    /// How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.
-    RfResult setTextContrast(float contrast) { return check(ctx_, rfSetTextContrast(ctx_, contrast), "rfSetTextContrast"); }
     /// On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText.
     RfResult setClipboardKeys(RfBool32 enabled) { return check(ctx_, rfSetClipboardKeys(ctx_, enabled), "rfSetClipboardKeys"); }
-    /// Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.
-    RfResult focus(RfNode node) { return check(ctx_, rfFocus(ctx_, node), "rfFocus"); }
     /// Take the next queued action, or RF_EMPTY. [The result is valid until the next call of this function.]
     std::optional<RfAction> nextAction() { RfAction pAction{}; pAction.sType = RF_STRUCTURE_TYPE_ACTION; if (check(ctx_, rfNextAction(ctx_, &pAction), "rfNextAction") == RF_EMPTY) return std::nullopt; return pAction; }
     /// Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why. [The result is valid until the next call of this function.]
     Bytes renderToImage(const RfRenderToImageInfo* pInfo) { const uint8_t* ppData = nullptr; size_t ppDataSize = 0; check(ctx_, rfRenderToImage(ctx_, pInfo, &ppData, &ppDataSize), "rfRenderToImage"); return Bytes{static_cast<const uint8_t*>(ppData), ppDataSize}; }
     Bytes renderToImage(const rf::RenderToImageInfo& pInfo) { RfRenderToImageInfo pInfo_ = pInfo.c(); return renderToImage(&pInfo_); }
     /// The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none.
-    RfNode getRoot() { RfNode pNode{}; check(ctx_, rfGetRoot(ctx_, &pNode), "rfGetRoot"); return pNode; }
-    /// The parent of a node. Node 0 and RF_EMPTY for a root or a detached node.
-    RfNode getParent(RfNode node) { RfNode pParent{}; check(ctx_, rfGetParent(ctx_, node, &pParent), "rfGetParent"); return pParent; }
-    /// The first child of a node. Node 0 and RF_EMPTY when it has none.
-    RfNode getFirstChild(RfNode node) { RfNode pChild{}; check(ctx_, rfGetFirstChild(ctx_, node, &pChild), "rfGetFirstChild"); return pChild; }
-    /// The last child of a node. Node 0 and RF_EMPTY when it has none.
-    RfNode getLastChild(RfNode node) { RfNode pChild{}; check(ctx_, rfGetLastChild(ctx_, node, &pChild), "rfGetLastChild"); return pChild; }
-    /// The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent.
-    RfNode getNextSibling(RfNode node) { RfNode pSibling{}; check(ctx_, rfGetNextSibling(ctx_, node, &pSibling), "rfGetNextSibling"); return pSibling; }
-    /// The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent.
-    RfNode getPreviousSibling(RfNode node) { RfNode pSibling{}; check(ctx_, rfGetPreviousSibling(ctx_, node, &pSibling), "rfGetPreviousSibling"); return pSibling; }
-    /// How many children a node has.
-    uint32_t getChildCount(RfNode node) { uint32_t pCount{}; check(ctx_, rfGetChildCount(ctx_, node, &pCount), "rfGetChildCount"); return pCount; }
-    /// The children of a node in order. Two-call idiom: pass NULL to get the count, then an array.
-    std::vector<RfNode> getChildren(RfNode node) { uint32_t pCount = 0; check(ctx_, rfGetChildren(ctx_, node, &pCount, nullptr), "rfGetChildren"); std::vector<RfNode> out(pCount); check(ctx_, rfGetChildren(ctx_, node, &pCount, out.data()), "rfGetChildren"); out.resize(pCount); return out; }
-    /// The type of a node (rfGetTypeInfo tells its name and properties).
-    RfTypeId getNodeType(RfNode node) { RfTypeId pType{}; check(ctx_, rfGetNodeType(ctx_, node, &pType), "rfGetNodeType"); return pType; }
+    Node getRoot() { RfNode pNode{}; check(ctx_, rfGetRoot(ctx_, &pNode), "rfGetRoot"); return Node(ctx_, pNode); }
     /// The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none.
-    RfNode getNodeById(std::string_view id) { RfNode pNode{}; check(ctx_, rfGetNodeById(ctx_, id.data(), id.size(), &pNode), "rfGetNodeById"); return pNode; }
-    /// The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector.
-    RfNode querySelector(RfNode scope, std::string_view selectors) { RfNode pNode{}; check(ctx_, rfQuerySelector(ctx_, scope, selectors.data(), selectors.size(), &pNode), "rfQuerySelector"); return pNode; }
-    /// All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once.
-    std::vector<RfNode> querySelectorAll(RfNode scope, std::string_view selectors) { uint32_t pCount = 0; check(ctx_, rfQuerySelectorAll(ctx_, scope, selectors.data(), selectors.size(), &pCount, nullptr), "rfQuerySelectorAll"); std::vector<RfNode> out(pCount); check(ctx_, rfQuerySelectorAll(ctx_, scope, selectors.data(), selectors.size(), &pCount, out.data()), "rfQuerySelectorAll"); out.resize(pCount); return out; }
+    Node getNodeById(std::string_view id) { RfNode pNode{}; check(ctx_, rfGetNodeById(ctx_, id.data(), id.size(), &pNode), "rfGetNodeById"); return Node(ctx_, pNode); }
     /// The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing.
-    RfNode hitTest(float x, float y) { RfNode pNode{}; check(ctx_, rfHitTest(ctx_, x, y, &pNode), "rfHitTest"); return pNode; }
-    /// The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made).
-    std::optional<RfNodeBox> getNodeBox(RfNode node) { RfNodeBox pBox{}; pBox.sType = RF_STRUCTURE_TYPE_NODE_BOX; if (check(ctx_, rfGetNodeBox(ctx_, node, &pBox), "rfGetNodeBox") == RF_EMPTY) return std::nullopt; return pBox; }
-    /// The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call. [The result is valid until what it describes changes.]
-    std::optional<RfValue> getComputedValue(RfNode node, RfAtom property) { RfValue pValue{}; if (check(ctx_, rfGetComputedValue(ctx_, node, property, &pValue), "rfGetComputedValue") == RF_EMPTY) return std::nullopt; return pValue; }
-    /// The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call. [The result is valid until the next call of this function.]
-    std::string_view getText(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfGetText(ctx_, node, &pText, &pTextLength), "rfGetText"); return std::string_view(pText, pTextLength); }
-    /// All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call. [The result is valid until the next call of this function.]
-    std::string_view getTextContent(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfGetTextContent(ctx_, node, &pText, &pTextLength), "rfGetTextContent"); return std::string_view(pText, pTextLength); }
-    /// Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first. [The result is valid as long as the context.]
-    RfEventInfo getEventInfo(RfTypeId type, uint32_t index) { RfEventInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_EVENT_INFO; check(ctx_, rfGetEventInfo(ctx_, type, index, &pInfo), "rfGetEventInfo"); return pInfo; }
+    Node hitTest(float x, float y) { RfNode pNode{}; check(ctx_, rfHitTest(ctx_, x, y, &pNode), "rfHitTest"); return Node(ctx_, pNode); }
     /// Set the one destroy callback of the context; a second call replaces it, NULL removes it.
     RfResult setNodesDestroyedCallback(RfNodesDestroyedFn callback, void* userData = nullptr) { return check(ctx_, rfSetNodesDestroyedCallback(ctx_, callback, userData), "rfSetNodesDestroyedCallback"); }
-    /// Keep one pointer-sized value with a node (a host's wrapper object). It is cleared when the node is destroyed and given to the destroy callback. Works inside engine callbacks.
-    RfResult setNodeUserData(RfNode node, void* userData = nullptr) { return check(ctx_, rfSetNodeUserData(ctx_, node, userData), "rfSetNodeUserData"); }
-    /// The value rfSetNodeUserData gave a node, or NULL. Works inside engine callbacks. [The result is lent: someone else frees it.]
-    RfResult getNodeUserData(RfNode node, void** ppUserData) { return check(ctx_, rfGetNodeUserData(ctx_, node, ppUserData), "rfGetNodeUserData"); }
     /// Make many changes with one call: for script hosts and bindings where each call costs (about a microsecond through ctypes). The commands are one transaction. On the owner thread they apply at once and in order; the first one that fails stops the batch, the ones before it stay applied, and rfGetLastError names its index. Off the owner thread they are queued (RF_QUEUED); inside an open transaction they join it. Bad commands (a wrong sType, type, reference or value) are refused before anything changes.
     RfResult applyCommands(const RfCommand* pCommands, uint32_t commandCount, RfNode* pNodes = nullptr) { return check(ctx_, rfApplyCommands(ctx_, pCommands, commandCount, pNodes), "rfApplyCommands"); }
     /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
     RfResult enableWidgets() { return check(ctx_, rfEnableWidgets(ctx_), "rfEnableWidgets"); }
-    /// Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets.
-    RfResult setSkin(RfSkin skin) { return check(ctx_, rfSetSkin(ctx_, skin), "rfSetSkin"); }
-    /// Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets.
-    RfResult setSkinCss(std::string_view css) { return check(ctx_, rfSetSkinCss(ctx_, css.data(), css.size()), "rfSetSkinCss"); }
-    /// Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust.
-    RfResult nodeGraphSetView(RfNode node, const RfNodeGraphViewInfo* pInfo) { return check(ctx_, rfNodeGraphSetView(ctx_, node, pInfo), "rfNodeGraphSetView"); }
-    RfResult nodeGraphSetView(RfNode node, const rf::NodeGraphViewInfo& pInfo) { RfNodeGraphViewInfo pInfo_ = pInfo.c(); return nodeGraphSetView(node, &pInfo_); }
-    /// The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph.
-    RfNodeGraphView nodeGraphGetView(RfNode node) { RfNodeGraphView pView{}; pView.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW; check(ctx_, rfNodeGraphGetView(ctx_, node, &pView), "rfNodeGraphGetView"); return pView; }
-    /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
-    RfResult setSkinScheme(RfSkinScheme scheme) { return check(ctx_, rfSetSkinScheme(ctx_, scheme), "rfSetSkinScheme"); }
-    /// Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read.
-    RfResult dataGridSetColumnTemplate(RfNode grid, uint32_t column, std::string_view type, std::string_view props) { return check(ctx_, rfDataGridSetColumnTemplate(ctx_, grid, column, type.data(), type.size(), props.data(), props.size()), "rfDataGridSetColumnTemplate"); }
-    /// Give a tree-view an empty model with toggleCount toggle icons at the right of every row (the eye and the lock first, as in Toggle::visible and Toggle::lock). Needs rfEnableWidgets. The same as Widgets::set_tree_model in Rust.
-    RfResult treeClear(RfNode tree, uint32_t toggleCount) { return check(ctx_, rfTreeClear(ctx_, tree, toggleCount), "rfTreeClear"); }
-    /// Add an item to the model of a tree-view, as the last child of parent (0xFFFFFFFF: a root). The view follows at the next update.
-    uint32_t treeAddItem(RfNode tree, uint32_t parent, std::string_view label) { uint32_t pItem{}; check(ctx_, rfTreeAddItem(ctx_, tree, parent, label.data(), label.size(), &pItem), "rfTreeAddItem"); return pItem; }
-    /// Remove an item of a tree-view and everything inside it.
-    RfResult treeRemoveItem(RfNode tree, uint32_t item) { return check(ctx_, rfTreeRemoveItem(ctx_, tree, item), "rfTreeRemoveItem"); }
-    /// Set a value of an item: 'label', 'icon' (an svg name), 'kind' (its row template), 'expanded' (it slides open or shut), 'lazy' (its children come later; set it false when they came), 'selected', 'active', 'data' (an int of yours), 'toggle0'..'toggle31' (a toggle flag); any other name is a field for the {item.name} bindings of row templates.
-    RfResult treeSetItem(RfNode tree, uint32_t item, std::string_view name, const RfValue* pValue) { return check(ctx_, rfTreeSetItem(ctx_, tree, item, name.data(), name.size(), pValue), "rfTreeSetItem"); }
-    RfResult treeSetItem(RfNode tree, uint32_t item, std::string_view name, const rf::Value& pValue) { RfValue pValue_ = pValue.c(); return treeSetItem(tree, item, name, &pValue_); }
-    /// What the tree-view's last action was about (call it while handling the action).
-    RfTreeEvent treeGetEvent(RfNode tree) { RfTreeEvent pEvent{}; check(ctx_, rfTreeGetEvent(ctx_, tree, &pEvent), "rfTreeGetEvent"); return pEvent; }
-    /// The selected items in tree order. Two-call idiom: pass NULL to get the count, then an array.
-    std::vector<uint32_t> treeGetSelection(RfNode tree) { uint32_t pCount = 0; check(ctx_, rfTreeGetSelection(ctx_, tree, &pCount, nullptr), "rfTreeGetSelection"); std::vector<uint32_t> out(pCount); check(ctx_, rfTreeGetSelection(ctx_, tree, &pCount, out.data()), "rfTreeGetSelection"); out.resize(pCount); return out; }
-    /// The items of the last RF_TREE_EVENT_MOVE, in tree order. Two-call idiom.
-    std::vector<uint32_t> treeGetMovedItems(RfNode tree) { uint32_t pCount = 0; check(ctx_, rfTreeGetMovedItems(ctx_, tree, &pCount, nullptr), "rfTreeGetMovedItems"); std::vector<uint32_t> out(pCount); check(ctx_, rfTreeGetMovedItems(ctx_, tree, &pCount, out.data()), "rfTreeGetMovedItems"); out.resize(pCount); return out; }
-    /// Do the move of the last RF_TREE_EVENT_MOVE. RF_ERROR_INVALID_ARGUMENT when there is none or it is not possible (into one of the moved items).
-    RfResult treeApplyMove(RfNode tree) { return check(ctx_, rfTreeApplyMove(ctx_, tree), "rfTreeApplyMove"); }
-    /// Sort the items of a tree-view and keep them sorted (items added or moved later go to their place), as a click on a tree-column does. The children of each item are sorted among themselves. The column whose sort key is key shows the arrow. An empty key ends the order (the items stay where they are).
-    RfResult treeSetSort(RfNode tree, std::string_view key, RfBool32 descending, RfBool32 foldersFirst) { return check(ctx_, rfTreeSetSort(ctx_, tree, key.data(), key.size(), descending, foldersFirst), "rfTreeSetSort"); }
-    /// Make a <dock> node (dock-split, dock-area, dock-panel from markup) a live dock: tab strips, handles, dragging tabs to other places, resizing, maximizing. Its own actions are handled inside rfInput and windows and never come from rfNextAction. Attaching again does nothing. Needs rfEnableWidgets.
-    RfResult dockAttach(RfNode dock) { return check(ctx_, rfDockAttach(ctx_, dock), "rfDockAttach"); }
-    /// The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout. [The result is valid until the next call of this function.]
-    std::string_view dockSaveLayout(RfNode dock) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDockSaveLayout(ctx_, dock, &pText, &pTextLength), "rfDockSaveLayout"); return std::string_view(pText, pTextLength); }
-    /// Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why).
-    RfResult dockRestoreLayout(RfNode dock, std::string_view text) { return check(ctx_, rfDockRestoreLayout(ctx_, dock, text.data(), text.size()), "rfDockRestoreLayout"); }
-    /// Move a dock-panel to an area: as a new tab, or into a new area on one side. The node moves, so what is inside keeps its state. A new dock-panel node that is not in the dock yet is added this way (a plugin's panel).
-    RfResult dockMovePanel(RfNode panel, RfNode area, RfDockZone zone) { return check(ctx_, rfDockMovePanel(ctx_, panel, area, zone), "rfDockMovePanel"); }
-    /// Take a panel out of its dock. The node stays alive and detached: destroy it, or add it again later with rfDockMovePanel. An owner that is destroyed does this for its panels.
-    RfResult dockRemovePanel(RfNode panel) { return check(ctx_, rfDockRemovePanel(ctx_, panel), "rfDockRemovePanel"); }
-    /// Bring a panel's tab to the front.
-    RfResult dockActivatePanel(RfNode panel) { return check(ctx_, rfDockActivatePanel(ctx_, panel), "rfDockActivatePanel"); }
-    /// Let the area of a node fill the whole dock, or give it back its place.
-    RfResult dockToggleMaximize(RfNode node) { return check(ctx_, rfDockToggleMaximize(ctx_, node), "rfDockToggleMaximize"); }
-    /// Show the value of a field: one value per selected object. Values that differ show as mixed ('—'), and an edit gives all of them the new value. No values: the field shows no value. Values are BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES.
-    RfResult propertyGridSetValues(RfNode grid, std::string_view field, const RfValue* pValues, uint32_t valueCount) { return check(ctx_, rfPropertyGridSetValues(ctx_, grid, field.data(), field.size(), pValues, valueCount), "rfPropertyGridSetValues"); }
-    /// Take the oldest event of a property grid, or RF_EMPTY. Read them after the grid's on-change action (its eventName says which kind: 'preview', 'change', 'browse', 'copy', 'paste'). [The result is valid until the next call of this function.]
-    std::optional<RfPropertyEvent> propertyGridNextEvent(RfNode grid) { RfPropertyEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; if (check(ctx_, rfPropertyGridNextEvent(ctx_, grid, &pEvent), "rfPropertyGridNextEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
-    /// Answer a PASTE event: the clipboard text becomes the field's value if it fits (then a CHANGE event with commit follows). RF_EMPTY when the text does not fit the field.
-    RfResult propertyGridPaste(RfNode grid, std::string_view field, std::string_view text) { return check(ctx_, rfPropertyGridPaste(ctx_, grid, field.data(), field.size(), text.data(), text.size()), "rfPropertyGridPaste"); }
-    /// Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual.
-    RfResult openMenu(RfNode menu, float x, float y) { return check(ctx_, rfOpenContextMenu(ctx_, menu, x, y), "rfOpenContextMenu"); }
     /// Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName.
     RfResult showToast(std::string_view text, RfToastKind kind, uint32_t timeoutMs, std::string_view actionLabel, std::string_view actionName, RfNode* pToast = nullptr) { return check(ctx_, rfShowToast(ctx_, text.data(), text.size(), kind, timeoutMs, actionLabel.data(), actionLabel.size(), actionName.data(), actionName.size(), pToast), "rfShowToast"); }
-    /// Close a toast now.
-    RfResult dismissToast(RfNode toast) { return check(ctx_, rfDismissToast(ctx_, toast), "rfDismissToast"); }
-    /// Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer.
-    RfResult setDrawerOpen(RfNode drawer, RfBool32 open) { return check(ctx_, rfSetDrawerOpen(ctx_, drawer, open), "rfSetDrawerOpen"); }
-    /// Put the developer tools into a context, as add-ins of its UI: the profiler, the inspector, the layout editor and the inspection protocol. Nothing else is needed: the windows that show the context (rfRun, rfPollEvents, rfRenderWindow) give them their keys, turns and pictures, and open their own windows. Installing again replaces them. RF_TOOLS=1, RF_MODE=debug or RF_MODE=editor in the environment installs them in every window's context without this call. See docs/guide/inspecting.md.
-    RfResult installTools(const RfToolsInfo* pInfo = nullptr) { return check(ctx_, rfInstallTools(ctx_, pInfo), "rfInstallTools"); }
-    /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
-    RfResult codeEditorRegister() { return check(ctx_, rfCodeEditorRegister(ctx_), "rfCodeEditorRegister"); }
-    /// Give a code editor a new text (undo, folds and diagnostics start over).
-    RfResult codeEditorSetText(RfNode node, std::string_view text) { return check(ctx_, rfCodeEditorSetText(ctx_, node, text.data(), text.size()), "rfCodeEditorSetText"); }
-    /// The whole text of a code editor. Valid until the next call of this function or a dump call. [The result is valid until the next call of this function.]
-    std::string_view codeEditorGetText(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfCodeEditorGetText(ctx_, node, &pText, &pTextLength), "rfCodeEditorGetText"); return std::string_view(pText, pTextLength); }
-    /// Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text.
-    RfResult codeEditorSetLanguage(RfNode node, std::string_view language) { return check(ctx_, rfCodeEditorSetLanguage(ctx_, node, language.data(), language.size()), "rfCodeEditorSetLanguage"); }
-    /// Set the diagnostics of a code editor (they replace the ones before).
-    RfResult codeEditorSetDiagnostics(RfNode node, const RfCodeDiagnostic* pDiagnostics, uint32_t diagnosticCount) { return check(ctx_, rfCodeEditorSetDiagnostics(ctx_, node, pDiagnostics, diagnosticCount), "rfCodeEditorSetDiagnostics"); }
-    /// Set the gutter markers of a code editor (they replace the ones before).
-    RfResult codeEditorSetMarkers(RfNode node, const RfCodeMarker* pMarkers, uint32_t markerCount) { return check(ctx_, rfCodeEditorSetMarkers(ctx_, node, pMarkers, markerCount), "rfCodeEditorSetMarkers"); }
-    /// Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation).
-    RfResult codeEditorSetFoldRanges(RfNode node, const RfCodeFoldRange* pRanges, uint32_t rangeCount) { return check(ctx_, rfCodeEditorSetFoldRanges(ctx_, node, pRanges, rangeCount), "rfCodeEditorSetFoldRanges"); }
-    /// Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed.
-    RfResult codeEditorFold(RfNode node, uint32_t line, RfBool32 fold) { return check(ctx_, rfCodeEditorFold(ctx_, node, line, fold), "rfCodeEditorFold"); }
-    /// Paste text at every caret (one line per caret when the counts match).
-    RfResult codeEditorPaste(RfNode node, std::string_view text) { return check(ctx_, rfCodeEditorPaste(ctx_, node, text.data(), text.size()), "rfCodeEditorPaste"); }
-    /// Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step.
-    RfResult codeEditorApplyEdits(RfNode node, const RfCodeTextEdit* pEdits, uint32_t editCount) { return check(ctx_, rfCodeEditorApplyEdits(ctx_, node, pEdits, editCount), "rfCodeEditorApplyEdits"); }
-    /// Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives. [The result is valid until the next call of this function.]
-    std::optional<RfCodeEvent> codeEditorNextEvent(RfNode node) { RfCodeEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_CODE_EVENT; if (check(ctx_, rfCodeEditorNextEvent(ctx_, node, &pEvent), "rfCodeEditorNextEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
-    /// Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where).
-    RfResult languageServerConfigure(std::string_view configPath, std::string_view workspace) { return check(ctx_, rfLanguageServerConfigure(ctx_, configPath.data(), configPath.size(), workspace.data(), workspace.size()), "rfLanguageServerConfigure"); }
-    /// Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run.
-    RfResult languageServerSetWakeCallback(RfWakeFn callback, void* userData = nullptr) { return check(ctx_, rfLanguageServerSetWakeCallback(ctx_, callback, userData), "rfLanguageServerSetWakeCallback"); }
-    /// Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found).
-    RfResult codeEditorStartLanguageServer(RfNode node, std::string_view path) { return check(ctx_, rfCodeEditorStartLanguageServer(ctx_, node, path.data(), path.size()), "rfCodeEditorStartLanguageServer"); }
-    /// The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it.
-    RfResult codeEditorStopLanguageServer(RfNode node) { return check(ctx_, rfCodeEditorStopLanguageServer(ctx_, node), "rfCodeEditorStopLanguageServer"); }
-    /// The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function. [The result is valid until the next call of this function.]
-    std::string_view codeEditorGetLanguageServerStatus(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfCodeEditorGetLanguageServerStatus(ctx_, node, &pText, &pTextLength), "rfCodeEditorGetLanguageServerStatus"); return std::string_view(pText, pTextLength); }
-    /// Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets.
-    RfResult dataGridSetData(RfNode grid, const RfGridColumn* pColumns, uint32_t columnCount, const RfRow* pRows, uint32_t rowCount) { return check(ctx_, rfDataGridSetData(ctx_, grid, pColumns, columnCount, pRows, rowCount), "rfDataGridSetData"); }
-    /// Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit.
-    RfResult dataGridSetCell(RfNode grid, uint32_t row, uint32_t column, const RfValue* pValue) { return check(ctx_, rfDataGridSetCell(ctx_, grid, row, column, pValue), "rfDataGridSetCell"); }
-    RfResult dataGridSetCell(RfNode grid, uint32_t row, uint32_t column, const rf::Value& pValue) { RfValue pValue_ = pValue.c(); return dataGridSetCell(grid, row, column, &pValue_); }
-    /// Read a cell. String data is valid until the next rfDataGridGetCell. [The result is valid until the next call of this function.]
-    RfValue dataGridGetCell(RfNode grid, uint32_t row, uint32_t column) { RfValue pValue{}; check(ctx_, rfDataGridGetCell(ctx_, grid, row, column, &pValue), "rfDataGridGetCell"); return pValue; }
-    /// The index in the rows given to rfDataGridSetData of a grid row (sorting moves rows).
-    uint32_t dataGridGetDataRow(RfNode grid, uint32_t row) { uint32_t pDataRow{}; check(ctx_, rfDataGridGetDataRow(ctx_, grid, row, &pDataRow), "rfDataGridGetDataRow"); return pDataRow; }
-    /// Take the oldest thing the user did in a data grid, or RF_EMPTY. Read them when an action of the grid arrives (its on-change, on-select, on-sort, on-clipboard, on-column or on-toggle). [The result is valid until the next call of this function.]
-    std::optional<RfGridEvent> dataGridNextEvent(RfNode grid) { RfGridEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_GRID_EVENT; if (check(ctx_, rfDataGridNextEvent(ctx_, grid, &pEvent), "rfDataGridNextEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
-    /// The active cell and the selected blocks (the current one last). Two-call idiom for the blocks: pass NULL to get the count, then an array.
-    std::vector<RfGridRange> dataGridGetSelection(RfNode grid, uint32_t* pActiveRow = nullptr, uint32_t* pActiveColumn = nullptr) { uint32_t pCount = 0; check(ctx_, rfDataGridGetSelection(ctx_, grid, pActiveRow, pActiveColumn, &pCount, nullptr), "rfDataGridGetSelection"); std::vector<RfGridRange> out(pCount); check(ctx_, rfDataGridGetSelection(ctx_, grid, pActiveRow, pActiveColumn, &pCount, out.data()), "rfDataGridGetSelection"); out.resize(pCount); return out; }
-    /// Paste text (TSV, as from a spreadsheet) at the active cell, the answer to RF_GRID_EVENT_PASTE. Each changed cell sends RF_GRID_EVENT_CHANGE.
-    RfResult dataGridPaste(RfNode grid, std::string_view text) { return check(ctx_, rfDataGridPaste(ctx_, grid, text.data(), text.size()), "rfDataGridPaste"); }
-    /// Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns.
-    RfResult undoPush(std::string_view label, uint64_t mergeKey, RfUndoFn callback, void* userData, RfUndoFreeFn freeData, RfBool32 applyNow) { return check(ctx_, rfUndoPush(ctx_, label.data(), label.size(), mergeKey, callback, userData, freeData, applyNow), "rfUndoPush"); }
-    /// Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo.
-    RfResult undo() { return check(ctx_, rfUndo(ctx_), "rfUndo"); }
-    /// Do the step taken back last again. RF_EMPTY when there is nothing to redo.
-    RfResult redo() { return check(ctx_, rfRedo(ctx_), "rfRedo"); }
-    /// The newest step takes no more merges (a drag ended, a field lost the focus).
-    RfResult undoSeal() { return check(ctx_, rfUndoSeal(ctx_), "rfUndoSeal"); }
-    /// Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step.
-    RfResult undoBeginGroup(std::string_view label) { return check(ctx_, rfUndoBeginGroup(ctx_, label.data(), label.size()), "rfUndoBeginGroup"); }
-    /// End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open.
-    RfResult undoEndGroup(RfBool32 cancel) { return check(ctx_, rfUndoEndGroup(ctx_, cancel), "rfUndoEndGroup"); }
-    /// The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it.
-    RfResult undoSetClean() { return check(ctx_, rfUndoSetClean(ctx_), "rfUndoSetClean"); }
-    /// Drop every step (a new document). The state is clean.
-    RfResult undoClear() { return check(ctx_, rfUndoClear(ctx_), "rfUndoClear"); }
-    /// What can be undone and redone, with the labels, and whether the document is clean. [The result is valid until the next call of this function.]
-    RfUndoState undoGetState() { RfUndoState pState{}; pState.sType = RF_STRUCTURE_TYPE_UNDO_STATE; check(ctx_, rfUndoGetState(ctx_, &pState), "rfUndoGetState"); return pState; }
-    /// Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner. [The result is owned by the caller: free it with rfDestroyOwner.]
-    Owner createOwner(std::string_view name) { RfOwner pOwner{}; check(ctx_, rfCreateOwner(ctx_, name.data(), name.size(), &pOwner), "rfCreateOwner"); return Owner(ctx_, pOwner); }
-    /// Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid.
-    RfResult destroyOwner(RfOwner owner) { return check(ctx_, rfDestroyOwner(ctx_, owner), "rfDestroyOwner"); }
-    /// From now on, what is registered on the owner thread belongs to owner (0: the app). Allowed inside callbacks, so a host can set the owner around each call into a plugin. Calls from other threads are never counted. [The result is lent: someone else frees it.]
-    RfResult setCurrentOwner(RfOwner owner, RfOwner* pPrevious = nullptr) { return check(ctx_, rfSetCurrentOwner(ctx_, owner, pPrevious), "rfSetCurrentOwner"); }
-    /// Hot reload, step 1: every named registration of the owner (types, components, stylesheets, schemas, images, drawings, targets, meshes, timers) is marked old, and the owner becomes current. Run the new code: what it registers again under the same name is kept in place. A type registered again keeps its id, and its existing nodes keep their instances and get the new callbacks (and failed widgets get another try). Nodes are never marked: keep or destroy them yourself (find them again with rfGetNodeById).
-    RfResult beginOwnerReload(RfOwner owner) { return check(ctx_, rfBeginOwnerReload(ctx_, owner), "rfBeginOwnerReload"); }
-    /// Hot reload, step 2: remove what is still marked old (the new code did not register it again), as rfDestroyOwner would. The app (0) is current again.
-    RfResult endOwnerReload(RfOwner owner) { return check(ctx_, rfEndOwnerReload(ctx_, owner), "rfEndOwnerReload"); }
-    /// A time budget for each callback into the owner's native widget types. A callback that takes longer adds a warning diagnostic. 0 (the default) measures nothing. It reports, it does not stop the callback: native code cannot be stopped from outside; a script host stops runaway scripts itself.
-    RfResult setOwnerBudget(RfOwner owner, uint32_t microseconds) { return check(ctx_, rfSetOwnerBudget(ctx_, owner, microseconds), "rfSetOwnerBudget"); }
-    /// Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped.
-    RfResult reportDiagnostic(const RfDiagnostic* pDiagnostic) { return check(ctx_, rfReportDiagnostic(ctx_, pDiagnostic), "rfReportDiagnostic"); }
-    RfResult reportDiagnostic(const rf::Diagnostic& pDiagnostic) { RfDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportDiagnostic(&pDiagnostic_); }
-    /// Take the oldest diagnostic, or RF_EMPTY when there is none. [The result is valid until the next call of this function.]
-    std::optional<RfDiagnostic> nextDiagnostic() { RfDiagnostic pDiagnostic{}; pDiagnostic.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC; if (check(ctx_, rfNextDiagnostic(ctx_, &pDiagnostic), "rfNextDiagnostic") == RF_EMPTY) return std::nullopt; return pDiagnostic; }
-    /// Inside a complete, hover or signature callback of a script host: give an answer to its question. RF_ERROR_INVALID_ARGUMENT outside such a callback, or when the kind of the answer is not the kind of the question.
-    RfResult answerScriptQuery(const RfScriptAnswer* pAnswer) { return check(ctx_, rfAnswerScriptQuery(ctx_, pAnswer), "rfAnswerScriptQuery"); }
-    RfResult answerScriptQuery(const rf::ScriptAnswer& pAnswer) { RfScriptAnswer pAnswer_ = pAnswer.c(); return answerScriptQuery(&pAnswer_); }
-    /// Register the host of the script sections of some MIME types. Do it before markup with such sections is loaded: a <script> whose type has no host is a load error that names the type. Each section gets an owner of its own (RfScriptInfo.owner), current during the host's callbacks, so unloading a document or a component removes what its script registered. RF_ERROR_INVALID_ARGUMENT when a type has a host already or load, unload or reload is NULL.
-    RfResult registerScriptHost(const RfScriptHostInfo* pInfo) { return check(ctx_, rfRegisterScriptHost(ctx_, pInfo), "rfRegisterScriptHost"); }
-    RfResult registerScriptHost(const rf::ScriptHostInfo& pInfo) { RfScriptHostInfo pInfo_ = pInfo.c(); return registerScriptHost(&pInfo_); }
-    /// Take the host of a MIME type out; its running sections are unloaded first (the unload callback). Call it before the host's language engine is shut down. rfDestroyContext calls no host callback. RF_EMPTY when the type has no host.
-    RfResult unregisterScriptHost(std::string_view type) { return check(ctx_, rfUnregisterScriptHost(ctx_, type.data(), type.size()), "rfUnregisterScriptHost"); }
-    /// The script sections, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
-    std::vector<RfScript> enumerateScripts() { uint32_t pCount = 0; check(ctx_, rfEnumerateScripts(ctx_, &pCount, nullptr), "rfEnumerateScripts"); std::vector<RfScript> out(pCount); check(ctx_, rfEnumerateScripts(ctx_, &pCount, out.data()), "rfEnumerateScripts"); out.resize(pCount); return out; }
-    /// A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone. [The result is valid until the next call of this function.]
-    RfScriptInfo getScriptInfo(RfScript script) { RfScriptInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO; check(ctx_, rfGetScriptInfo(ctx_, script, &pInfo), "rfGetScriptInfo"); return pInfo; }
-    /// Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why.
-    RfResult reloadScript(RfScript script, std::string_view source) { return check(ctx_, rfReloadScript(ctx_, script, source.data(), source.size()), "rfReloadScript"); }
-    /// For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks.
-    RfResult reportScriptDiagnostic(RfScript script, const RfScriptDiagnostic* pDiagnostic) { return check(ctx_, rfReportScriptDiagnostic(ctx_, script, pDiagnostic), "rfReportScriptDiagnostic"); }
-    RfResult reportScriptDiagnostic(RfScript script, const rf::ScriptDiagnostic& pDiagnostic) { RfScriptDiagnostic pDiagnostic_ = pDiagnostic.c(); return reportScriptDiagnostic(script, &pDiagnostic_); }
-    /// The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array. [The result is valid until the next call of this function.]
-    std::vector<RfScriptDiagnostic> getScriptDiagnostics(RfScript script) { uint32_t pCount = 0; check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, nullptr), "rfGetScriptDiagnostics"); std::vector<RfScriptDiagnostic> out(pCount); check(ctx_, rfGetScriptDiagnostics(ctx_, script, &pCount, out.data()), "rfGetScriptDiagnostics"); out.resize(pCount); return out; }
-    /// Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only.
-    RfResult setScriptCacheDirectory(std::string_view path) { return check(ctx_, rfSetScriptCacheDirectory(ctx_, path.data(), path.size()), "rfSetScriptCacheDirectory"); }
-    /// Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written.
-    RfResult compileScripts(const RfCompileScriptsInfo* pInfo, uint32_t* pCount = nullptr) { return check(ctx_, rfCompileScripts(ctx_, pInfo, pCount), "rfCompileScripts"); }
-    RfResult compileScripts(const rf::CompileScriptsInfo& pInfo, uint32_t* pCount = nullptr) { RfCompileScriptsInfo pInfo_ = pInfo.c(); return compileScripts(&pInfo_, pCount); }
-    /// Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code.
-    RfResult codeEditorAttachScript(RfNode node, const RfCodeEditorScriptInfo* pInfo) { return check(ctx_, rfCodeEditorAttachScript(ctx_, node, pInfo), "rfCodeEditorAttachScript"); }
-    RfResult codeEditorAttachScript(RfNode node, const rf::CodeEditorScriptInfo& pInfo) { RfCodeEditorScriptInfo pInfo_ = pInfo.c(); return codeEditorAttachScript(node, &pInfo_); }
-    /// Serve the context as a language server on stdin and stdout until the client sends exit: completion, hover docs and colors for RFML markup and CSS from the context's registry, stylesheets and assets, and for the script files of the hosts' extensions the answers of the script hosts. What an app runs when an editor starts it with --language-server, so the editor completes against the running app. RF_SUCCESS when the client sent shutdown before exit, RF_ERROR_IO when the stream broke or ended.
-    RfResult runLanguageServer() { return check(ctx_, rfRunLanguageServer(ctx_), "rfRunLanguageServer"); }
-    /// Run native widget types through the checklist of the engine's rules (RfWidgetRule), as the Rust tests do with rf_testkit::check_native_widgets. Each check makes a new context with the default fonts, lets setup register the types in it, shows the widget as <type id="w" style="width: 240; height: 120"/> and drives it with input; it takes a while, so run it after a change, not in every frame. Two-call idiom: the first call (pProblems NULL) runs the checks and keeps the problems, the next one copies them. A count of 0: every type keeps every rule. [The result is valid until the next call of this function.]
-    std::vector<RfWidgetProblem> checkNativeWidgets(const RfWidgetCheckInfo* pInfo) { uint32_t pCount = 0; check(ctx_, rfCheckNativeWidgets(ctx_, pInfo, &pCount, nullptr), "rfCheckNativeWidgets"); std::vector<RfWidgetProblem> out(pCount); check(ctx_, rfCheckNativeWidgets(ctx_, pInfo, &pCount, out.data()), "rfCheckNativeWidgets"); out.resize(pCount); return out; }
-    std::vector<RfWidgetProblem> checkNativeWidgets(const rf::WidgetCheckInfo& pInfo) { RfWidgetCheckInfo pInfo_ = pInfo.c(); return checkNativeWidgets(&pInfo_); }
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     RfResult setTimer(std::string_view name, uint32_t intervalMs, RfBool32 repeat) { return check(ctx_, rfSetTimer(ctx_, name.data(), name.size(), intervalMs, repeat), "rfSetTimer"); }
     /// Stop the timer with this name. RF_EMPTY when there is none.
     RfResult cancelTimer(std::string_view name) { return check(ctx_, rfCancelTimer(ctx_, name.data(), name.size()), "rfCancelTimer"); }
-    /// Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays).
-    RfResult installPlugin(const RfPluginInfo* pInfo) { return check(ctx_, rfInstallPlugin(ctx_, pInfo), "rfInstallPlugin"); }
-    RfResult installPlugin(const rf::PluginInfo& pInfo) { RfPluginInfo pInfo_ = pInfo.c(); return installPlugin(&pInfo_); }
-    /// Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web).
-    RfResult loadPlugins(const RfPluginLoadInfo* pInfo, uint32_t* pLoaded = nullptr) { return check(ctx_, rfLoadPlugins(ctx_, pInfo, pLoaded), "rfLoadPlugins"); }
-    RfResult loadPlugins(const rf::PluginLoadInfo& pInfo, uint32_t* pLoaded = nullptr) { RfPluginLoadInfo pInfo_ = pInfo.c(); return loadPlugins(&pInfo_, pLoaded); }
-    /// Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.
-    RfResult unloadPlugin(std::string_view name) { return check(ctx_, rfUnloadPlugin(ctx_, name.data(), name.size()), "rfUnloadPlugin"); }
-    /// Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.
-    RfResult reloadPlugin(std::string_view name) { return check(ctx_, rfReloadPlugin(ctx_, name.data(), name.size()), "rfReloadPlugin"); }
-    /// The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array. [The result is valid until the next call of this function.]
-    std::vector<RfPluginState> enumeratePlugins() { uint32_t pCount = 0; check(ctx_, rfEnumeratePlugins(ctx_, &pCount, nullptr), "rfEnumeratePlugins"); std::vector<RfPluginState> out(pCount); check(ctx_, rfEnumeratePlugins(ctx_, &pCount, out.data()), "rfEnumeratePlugins"); out.resize(pCount); return out; }
-    /// Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give.
-    RfResult registerFunction(const RfFunctionInfo* pInfo) { return check(ctx_, rfRegisterFunction(ctx_, pInfo), "rfRegisterFunction"); }
-    RfResult registerFunction(const rf::FunctionInfo& pInfo) { RfFunctionInfo pInfo_ = pInfo.c(); return registerFunction(&pInfo_); }
-    /// The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array. [The result is valid until what it describes changes.]
-    std::vector<RfFunctionInfo> enumerateFunctions() { uint32_t pCount = 0; check(ctx_, rfEnumerateFunctions(ctx_, &pCount, nullptr), "rfEnumerateFunctions"); std::vector<RfFunctionInfo> out(pCount); check(ctx_, rfEnumerateFunctions(ctx_, &pCount, out.data()), "rfEnumerateFunctions"); out.resize(pCount); return out; }
-    /// A function plugins added, by its name. RF_EMPTY when there is none. [The result is valid until what it describes changes.]
-    std::optional<RfFunctionInfo> findFunction(std::string_view name) { RfFunctionInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO; if (check(ctx_, rfFindFunction(ctx_, name.data(), name.size(), &pInfo), "rfFindFunction") == RF_EMPTY) return std::nullopt; return pInfo; }
-    /// Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535.
-    RfResult addTextProvider(const RfTextProviderInfo* pInfo) { return check(ctx_, rfAddTextProvider(ctx_, pInfo), "rfAddTextProvider"); }
-    RfResult addTextProvider(const rf::TextProviderInfo& pInfo) { RfTextProviderInfo pInfo_ = pInfo.c(); return addTextProvider(&pInfo_); }
-    /// Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode.
-    RfResult addImageProvider(const RfImageProviderInfo* pInfo) { return check(ctx_, rfAddImageProvider(ctx_, pInfo), "rfAddImageProvider"); }
-    RfResult addImageProvider(const rf::ImageProviderInfo& pInfo) { RfImageProviderInfo pInfo_ = pInfo.c(); return addImageProvider(&pInfo_); }
-    /// Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied.
-    RfResult createMesh(std::string_view name, const RfMeshVertex* pVertices, uint32_t vertexCount, const uint32_t* pIndices, uint32_t indexCount) { return check(ctx_, rfCreateMesh(ctx_, name.data(), name.size(), pVertices, vertexCount, pIndices, indexCount), "rfCreateMesh"); }
-    /// Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name.
-    RfResult destroyMesh(std::string_view name) { return check(ctx_, rfDestroyMesh(ctx_, name.data(), name.size()), "rfDestroyMesh"); }
-    /// Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes.
-    RfResult setTargetScene(std::string_view name, const RfScene3d* pScene, const RfDraw3d* pDraws, uint32_t drawCount) { return check(ctx_, rfSetTargetScene(ctx_, name.data(), name.size(), pScene, pDraws, drawCount), "rfSetTargetScene"); }
-    RfResult setTargetScene(std::string_view name, const rf::Scene3d& pScene, const RfDraw3d* pDraws, uint32_t drawCount) { RfScene3d pScene_ = pScene.c(); return setTargetScene(name, &pScene_, pDraws, drawCount); }
-    /// Let app code fill a render target with the GPU API's own handles (bring your own engine). Needs a window drawn by the GPU that shows the context (else RF_ERROR_FEATURE_NOT_PRESENT: draw with rfSetTargetScene or rfSetImage instead).
-    RfResult setTargetRenderer(std::string_view name, RfTargetRenderFn renderer, void* userData = nullptr) { return check(ctx_, rfSetTargetRenderer(ctx_, name.data(), name.size(), renderer, userData), "rfSetTargetRenderer"); }
-    /// The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
-    RfResult markTargetDirty(std::string_view name) { return check(ctx_, rfMarkTargetDirty(ctx_, name.data(), name.size()), "rfMarkTargetDirty"); }
-    /// Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel. [The result is owned by the caller: free it with rfDestroyCancelGroup.]
-    CancelGroup createCancelGroup(const RfCancelGroupInfo* pInfo) { RfCancelGroup pGroup{}; check(ctx_, rfCreateCancelGroup(ctx_, pInfo, &pGroup), "rfCreateCancelGroup"); return CancelGroup(ctx_, pGroup); }
-    CancelGroup createCancelGroup(const rf::CancelGroupInfo& pInfo) { RfCancelGroupInfo pInfo_ = pInfo.c(); return createCancelGroup(&pInfo_); }
-    /// End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason.
-    RfResult cancel(RfCancelGroup group) { return check(ctx_, rfCancel(ctx_, group), "rfCancel"); }
-    /// Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs.
-    RfCancelReason getCancelReason(RfCancelGroup group) { RfCancelReason pReason{}; check(ctx_, rfGetCancelReason(ctx_, group, &pReason), "rfGetCancelReason"); return pReason; }
-    /// Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.
-    RfResult destroyCancelGroup(RfCancelGroup group) { return check(ctx_, rfDestroyCancelGroup(ctx_, group), "rfDestroyCancelGroup"); }
-    /// Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist. [The result is owned by the caller: free it with rfDestroyObserver.]
-    Observer createObserver(const RfObserverInfo* pInfo) { RfObserver pObserver{}; check(ctx_, rfCreateObserver(ctx_, pInfo, &pObserver), "rfCreateObserver"); return Observer(ctx_, pObserver); }
-    Observer createObserver(const rf::ObserverInfo& pInfo) { RfObserverInfo pInfo_ = pInfo.c(); return createObserver(&pInfo_); }
-    /// Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing.
-    RfResult observe(RfObserver observer, RfNode node) { return check(ctx_, rfObserve(ctx_, observer, node), "rfObserve"); }
-    /// Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it.
-    RfResult unobserve(RfObserver observer, RfNode node) { return check(ctx_, rfUnobserve(ctx_, observer, node), "rfUnobserve"); }
-    /// Stop watching all nodes (observer.disconnect). The observer can watch nodes again.
-    RfResult disconnectObserver(RfObserver observer) { return check(ctx_, rfDisconnectObserver(ctx_, observer), "rfDisconnectObserver"); }
-    /// End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid.
-    RfResult destroyObserver(RfObserver observer) { return check(ctx_, rfDestroyObserver(ctx_, observer), "rfDestroyObserver"); }
-    /// Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order.
-    std::optional<RfObserverEntry> nextObserverEntry() { RfObserverEntry pEntry{}; pEntry.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY; if (check(ctx_, rfNextObserverEntry(ctx_, &pEntry), "rfNextObserverEntry") == RF_EMPTY) return std::nullopt; return pEntry; }
-    /// Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. [The result is owned by the caller: free it with rfFetchRelease.]
-    Fetch fetch(const RfFetchInfo* pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) { RfFetch pFetch{}; check(ctx_, rfFetch(ctx_, pInfo, callback, userData, freeData, &pFetch), "rfFetch"); return Fetch(ctx_, pFetch); }
-    Fetch fetch(const rf::FetchInfo& pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) { RfFetchInfo pInfo_ = pInfo.c(); return fetch(&pInfo_, callback, userData, freeData); }
-    /// Where a request is now: type is DONE once it ended. [The result is valid until what it describes changes.]
-    RfFetchEvent fetchGetState(RfFetch fetch) { RfFetchEvent pState{}; pState.sType = RF_STRUCTURE_TYPE_FETCH_EVENT; check(ctx_, rfFetchGetState(ctx_, fetch, &pState), "rfFetchGetState"); return pState; }
-    /// A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function. [The result is valid until the next call of this function.]
-    std::string_view fetchGetHeader(RfFetch fetch, std::string_view name) { const char* pValue = nullptr; size_t pValueLength = 0; check(ctx_, rfFetchGetHeader(ctx_, fetch, name.data(), name.size(), &pValue, &pValueLength), "rfFetchGetHeader"); return std::string_view(pValue, pValueLength); }
-    /// The body of a finished response (gzip and deflate are decoded). Empty before DONE and with RF_FETCH_STREAM_BIT. Valid until rfFetchRelease. [The result is valid until what it describes changes.]
-    RfResult fetchGetBody(RfFetch fetch, const uint8_t** ppData, size_t* pSize) { return check(ctx_, rfFetchGetBody(ctx_, fetch, ppData, pSize), "rfFetchGetBody"); }
-    /// RF_FETCH_STREAM_BIT: the body as it comes. With a callback: the piece of the last RF_FETCH_EVENT_DATA, valid until the next event. Without one: every piece since the last call (the call takes them), valid until the next call. [The result is valid until the next call of this function.]
-    RfResult fetchGetData(RfFetch fetch, const uint8_t** ppData, size_t* pSize) { return check(ctx_, rfFetchGetData(ctx_, fetch, ppData, pSize), "rfFetchGetData"); }
-    /// Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is).
-    RfResult fetchCancel(RfFetch fetch) { return check(ctx_, rfFetchCancel(ctx_, fetch), "rfFetchCancel"); }
-    /// Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid.
-    RfResult fetchRelease(RfFetch fetch) { return check(ctx_, rfFetchRelease(ctx_, fetch), "rfFetchRelease"); }
-    /// Open a WebSocket or an event stream. It connects in the background: RF_SOCKET_EVENT_OPEN or ERROR follows. Messages sent before it is open wait. Without a callback read the events with rfSocketNextEvent. [The result is owned by the caller: free it with rfSocketRelease.]
-    Socket socketOpen(const RfSocketInfo* pInfo, RfSocketFn callback, void* userData, RfNetFreeFn freeData) { RfSocket pSocket{}; check(ctx_, rfSocketOpen(ctx_, pInfo, callback, userData, freeData, &pSocket), "rfSocketOpen"); return Socket(ctx_, pSocket); }
-    Socket socketOpen(const rf::SocketInfo& pInfo, RfSocketFn callback, void* userData, RfNetFreeFn freeData) { RfSocketInfo pInfo_ = pInfo.c(); return socketOpen(&pInfo_, callback, userData, freeData); }
-    /// Take the next event of a socket that has no callback. RF_EMPTY when there is none. [The result is valid until the next call of this function.]
-    std::optional<RfSocketEvent> socketNextEvent(RfSocket socket) { RfSocketEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT; if (check(ctx_, rfSocketNextEvent(ctx_, socket, &pEvent), "rfSocketNextEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
-    /// The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event. [The result is valid until what it describes changes.]
-    RfResult socketGetData(RfSocket socket, const uint8_t** ppData, size_t* pSize) { return check(ctx_, rfSocketGetData(ctx_, socket, ppData, pSize), "rfSocketGetData"); }
-    /// Where a socket is.
-    RfSocketState socketGetState(RfSocket socket) { RfSocketState pState{}; check(ctx_, rfSocketGetState(ctx_, socket, &pState), "rfSocketGetState"); return pState; }
-    /// Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed.
-    RfResult socketSend(RfSocket socket, const uint8_t* pData, size_t dataLength, RfBool32 binary) { return check(ctx_, rfSocketSend(ctx_, socket, pData, dataLength, binary), "rfSocketSend"); }
-    /// Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows.
-    RfResult socketPing(RfSocket socket, const uint8_t* pData, size_t dataLength) { return check(ctx_, rfSocketPing(ctx_, socket, pData, dataLength), "rfSocketPing"); }
-    /// Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once.
-    RfResult socketClose(RfSocket socket, uint32_t code, std::string_view reason) { return check(ctx_, rfSocketClose(ctx_, socket, code, reason.data(), reason.size()), "rfSocketClose"); }
-    /// Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid.
-    RfResult socketRelease(RfSocket socket) { return check(ctx_, rfSocketRelease(ctx_, socket), "rfSocketRelease"); }
-    /// Open the key/value store of the app (like localStorage): a file in the app's settings folder, or the page's localStorage on the web. Other rfStorage calls of the context use it. RF_ERROR_IO when the file cannot be read.
-    RfResult storageOpen(std::string_view appName) { return check(ctx_, rfStorageOpen(ctx_, appName.data(), appName.size()), "rfStorageOpen"); }
-    /// The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen. [The result is valid until the next call of this function.]
-    std::string_view storageGetItem(std::string_view key) { const char* pValue = nullptr; size_t pValueLength = 0; check(ctx_, rfStorageGetItem(ctx_, key.data(), key.size(), &pValue, &pValueLength), "rfStorageGetItem"); return std::string_view(pValue, pValueLength); }
-    /// Store a value (the file is written at once). RF_ERROR_IO when it cannot be written or the store would hold more than 5 MiB.
-    RfResult storageSetItem(std::string_view key, std::string_view value) { return check(ctx_, rfStorageSetItem(ctx_, key.data(), key.size(), value.data(), value.size()), "rfStorageSetItem"); }
-    /// Remove a key. RF_EMPTY when it was not there.
-    RfResult storageRemoveItem(std::string_view key) { return check(ctx_, rfStorageRemoveItem(ctx_, key.data(), key.size()), "rfStorageRemoveItem"); }
-    /// Remove every key.
-    RfResult storageClear() { return check(ctx_, rfStorageClear(ctx_), "rfStorageClear"); }
-    /// The key at an index (0 to the count less one, in sorted order natively). RF_EMPTY past the end. Valid until the next call of this function. [The result is valid until the next call of this function.]
-    std::string_view storageGetKey(uint32_t index) { const char* pKey = nullptr; size_t pKeyLength = 0; check(ctx_, rfStorageGetKey(ctx_, index, &pKey, &pKeyLength), "rfStorageGetKey"); return std::string_view(pKey, pKeyLength); }
-    /// How many keys the store has.
-    uint32_t storageGetCount() { uint32_t pCount{}; check(ctx_, rfStorageGetCount(ctx_, &pCount), "rfStorageGetCount"); return pCount; }
-    /// Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move.
-    RfResult navigate(const RfNavigateInfo* pInfo) { return check(ctx_, rfNavigate(ctx_, pInfo), "rfNavigate"); }
-    RfResult navigate(const rf::NavigateInfo& pInfo) { RfNavigateInfo pInfo_ = pInfo.c(); return navigate(&pInfo_); }
-    /// Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START. [The result is valid until what it describes changes.]
-    std::optional<RfRouteInfo> getRoute() { RfRouteInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; if (check(ctx_, rfGetRoute(ctx_, &pInfo), "rfGetRoute") == RF_EMPTY) return std::nullopt; return pInfo; }
-    /// Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.
-    RfResult setLocale(const RfLocaleInfo* pInfo) { return check(ctx_, rfSetLocale(ctx_, pInfo), "rfSetLocale"); }
-    RfResult setLocale(const rf::LocaleInfo& pInfo) { RfLocaleInfo pInfo_ = pInfo.c(); return setLocale(&pInfo_); }
-    /// Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat. [The result is valid until the next call of this function.]
-    std::string_view format(const RfFormatInfo* pInfo) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfFormat(ctx_, pInfo, &pText, &pTextLength), "rfFormat"); return std::string_view(pText, pTextLength); }
-    std::string_view format(const rf::FormatInfo& pInfo) { RfFormatInfo pInfo_ = pInfo.c(); return format(&pInfo_); }
-    /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
-    RfResult bindStoreQuery(RfStoreQuery query, const RfStoreViewInfo* pInfo) { return check(ctx_, rfBindStoreQuery(ctx_, query, pInfo), "rfBindStoreQuery"); }
-    RfResult bindStoreQuery(RfStoreQuery query, const rf::StoreViewInfo& pInfo) { RfStoreViewInfo pInfo_ = pInfo.c(); return bindStoreQuery(query, &pInfo_); }
-    /// Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus.
-    RfResult textEdit(const RfTextEditInfo* pInfo) { return check(ctx_, rfTextEdit(ctx_, pInfo), "rfTextEdit"); }
-    RfResult textEdit(const rf::TextEditInfo& pInfo) { RfTextEditInfo pInfo_ = pInfo.c(); return textEdit(&pInfo_); }
-    /// The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable.
-    RfTextFormat getTextFormat(RfNode node) { RfTextFormat pFormat{}; pFormat.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT; check(ctx_, rfGetTextFormat(ctx_, node, &pFormat), "rfGetTextFormat"); return pFormat; }
-    /// The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection.
-    std::optional<RfTextSelection> getTextSelection(RfNode node) { RfTextSelection pSelection{}; pSelection.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION; if (check(ctx_, rfGetTextSelection(ctx_, node, &pSelection), "rfGetTextSelection") == RF_EMPTY) return std::nullopt; return pSelection; }
-    /// Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus.
-    RfResult setTextSelection(const RfTextSelection* pSelection) { return check(ctx_, rfSetTextSelection(ctx_, pSelection), "rfSetTextSelection"); }
-    RfResult setTextSelection(const rf::TextSelection& pSelection) { RfTextSelection pSelection_ = pSelection.c(); return setTextSelection(&pSelection_); }
-    /// Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it.
-    RfResult setBeforeInputCallback(RfNode node, RfBeforeInputFn callback, void* userData = nullptr) { return check(ctx_, rfSetBeforeInputCallback(ctx_, node, callback, userData), "rfSetBeforeInputCallback"); }
+    /// The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector.
+    Node querySelector(std::string_view selectors) { RfNode pNode{}; check(ctx_, rfQuerySelector(ctx_, 0, selectors.data(), selectors.size(), &pNode), "rfQuerySelector"); return Node(ctx_, pNode); }
+    /// All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once.
+    std::vector<Node> querySelectorAll(std::string_view selectors) { uint32_t pCount = 0; check(ctx_, rfQuerySelectorAll(ctx_, 0, selectors.data(), selectors.size(), &pCount, nullptr), "rfQuerySelectorAll"); std::vector<RfNode> out(pCount); check(ctx_, rfQuerySelectorAll(ctx_, 0, selectors.data(), selectors.size(), &pCount, out.data()), "rfQuerySelectorAll"); out.resize(pCount); std::vector<Node> nodes; nodes.reserve(out.size()); for (RfNode n : out) nodes.emplace_back(ctx_, n); return nodes; }
+    /// Data the markup shows (signals), watches and live store queries.
+    UiData data;
+    /// The undo stack of the context.
+    UiUndo undo;
+    /// Stylesheets, skins, the color scheme and the look of text (like `document.styleSheets`).
+    UiStyles styles;
+    /// Files, images, SVGs, drawings and markup components: where they come from and the image cache.
+    UiAssets assets;
+    /// Render targets: images the app or a 3D scene draws into (like a canvas).
+    UiTargets targets;
+    /// Languages, the locale and formatting of numbers and times (like `Intl`).
+    UiLocale locale;
+    /// Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`).
+    UiEditing editing;
+    /// Motion values, transitions and view transitions (like the Web Animations API).
+    UiMotion motion;
+    /// Resize, intersection and mutation observers.
+    UiObservers observers;
+    /// The router: the URL and the route of the app (like `location` and `history`).
+    UiRouter router;
+    /// Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`).
+    UiNet net;
+    /// The key/value store of the app (like `localStorage`).
+    UiStorage storage;
+    /// Documents that are not trusted, in a sandbox (like an iframe).
+    UiDocuments documents;
+    /// The engine under the document: types, plugins, scripts and owners.
+    UiEngine engine;
+    /// Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server.
+    UiTools tools;
 
 private:
-    RfContext ctx_ = nullptr;
+    void bind_() {
+        data = UiData(ctx_);
+        undo = UiUndo(ctx_);
+        styles = UiStyles(ctx_);
+        assets = UiAssets(ctx_);
+        targets = UiTargets(ctx_);
+        locale = UiLocale(ctx_);
+        editing = UiEditing(ctx_);
+        motion = UiMotion(ctx_);
+        observers = UiObservers(ctx_);
+        router = UiRouter(ctx_);
+        net = UiNet(ctx_);
+        storage = UiStorage(ctx_);
+        documents = UiDocuments(ctx_);
+        engine = UiEngine(ctx_);
+        tools = UiTools(ctx_);
+    }
 };
 
 /// Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap).
@@ -4430,6 +4967,8 @@ public:
     RfResult focus() { return check(nullptr, rfFocusWindow(h_), "rfFocusWindow"); }
     /// Fill the screen, or go back. RF_APP_EVENT_RESIZED follows.
     RfResult setFullscreen(RfBool32 fullscreen) { return check(nullptr, rfSetWindowFullscreen(h_, fullscreen), "rfSetWindowFullscreen"); }
+    /// Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it.
+    RfResult setMaximized(RfBool32 maximized) { return check(nullptr, rfSetWindowMaximized(h_, maximized), "rfSetWindowMaximized"); }
     /// Ask the OS for a material behind a transparent window. The system gives the closest one it has, or none: RfWindowState.material says which. A window that is not transparent shows none. A root node with the CSS property window-material asks too; its wish goes to the window when it changes.
     RfResult setMaterial(RfWindowMaterial material) { return check(nullptr, rfSetWindowMaterial(h_, material), "rfSetWindowMaterial"); }
     /// Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields and the code editor copy, cut and paste by themselves (see rfSetClipboardKeys).
@@ -4483,9 +5022,23 @@ public:
         RfFrameFn tramp = [](void* user, RfApp) -> RfBool32 { return (*static_cast<Fn*>(user))() ? 1 : 0; };
         return check(nullptr, rfRun(h_, tramp, const_cast<void*>(static_cast<const void*>(&frame))), "rfRun");
     }
+    /// Connect to the window system. The calling thread becomes the app's owner; on macOS it must be the main thread (else RF_ERROR_WRONG_THREAD). RF_ERROR_IO when there is no window system (rfGetLastError says why). One app per process. [The result is owned by the caller: free it with rfDestroyApp.]
+    static App create(const RfAppCreateInfo* pCreateInfo) { RfApp pApp{}; check(nullptr, rfCreateApp(pCreateInfo, &pApp), "rfCreateApp"); return App(pApp); }
+    static App create(const rf::AppCreateInfo& pCreateInfo) { RfAppCreateInfo pCreateInfo_ = pCreateInfo.c(); return create(&pCreateInfo_); }
     /// Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing. [The result is owned by the caller: free it with rfDestroyWindow.]
     Window createWindow(const RfWindowCreateInfo* pCreateInfo) { RfWindow pWindow{}; check(nullptr, rfCreateWindow(h_, pCreateInfo, &pWindow), "rfCreateWindow"); return Window(pWindow); }
     Window createWindow(const rf::WindowCreateInfo& pCreateInfo) { RfWindowCreateInfo pCreateInfo_ = pCreateInfo.c(); return createWindow(&pCreateInfo_); }
+    /// The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
+    RfResult setPreventQuit(RfBool32 prevent) { return check(nullptr, rfSetPreventQuit(h_, prevent), "rfSetPreventQuit"); }
+    /// Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state.
+    RfResult openSavedState(const RfSavedStateInfo* pInfo) { return check(nullptr, rfOpenSavedState(h_, pInfo), "rfOpenSavedState"); }
+    RfResult openSavedState(const rf::SavedStateInfo& pInfo) { RfSavedStateInfo pInfo_ = pInfo.c(); return openSavedState(&pInfo_); }
+    /// A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'. [The result is valid until the next call of this function.]
+    std::string_view getSavedValue(std::string_view key) { const char* pValue = nullptr; size_t pValueLength = 0; check(nullptr, rfGetSavedValue(h_, key.data(), key.size(), &pValue, &pValueLength), "rfGetSavedValue"); return std::string_view(pValue, pValueLength); }
+    /// Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open.
+    RfResult setSavedValue(std::string_view key, std::string_view value) { return check(nullptr, rfSetSavedValue(h_, key.data(), key.size(), value.data(), value.size()), "rfSetSavedValue"); }
+    /// Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why).
+    RfResult saveState() { return check(nullptr, rfSaveState(h_), "rfSaveState"); }
     /// Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id.
     uint64_t showFileDialog(const RfFileDialogInfo* pInfo) { uint64_t pRequest{}; check(nullptr, rfShowFileDialog(h_, pInfo, &pRequest), "rfShowFileDialog"); return pRequest; }
     uint64_t showFileDialog(const rf::FileDialogInfo& pInfo) { RfFileDialogInfo pInfo_ = pInfo.c(); return showFileDialog(&pInfo_); }
@@ -4550,9 +5103,9 @@ public:
     /// The number of rows of a live query and how many changes wait.
     RfStoreQueryState getState() { RfStoreQueryState pState{}; check(nullptr, rfGetStoreQueryState(h_, &pState), "rfGetStoreQueryState"); return pState; }
     /// A field of a row of a live query; an empty field name gives the record's key. A string is valid until the next rfGetStoreValue on the query. RF_ERROR_INVALID_ARGUMENT for a row past the end or an unknown field. [The result is valid until the next call of this function.]
-    RfValue getStoreValue(uint32_t row, std::string_view field) { RfValue pValue{}; check(nullptr, rfGetStoreValue(h_, row, field.data(), field.size(), &pValue), "rfGetStoreValue"); return pValue; }
+    RfValue getValue(uint32_t row, std::string_view field) { RfValue pValue{}; check(nullptr, rfGetStoreValue(h_, row, field.data(), field.size(), &pValue), "rfGetStoreValue"); return pValue; }
     /// Take the changes of a live query's rows since the last call, in order. Two-call idiom: pass NULL to get the count, then an array (the changes given are taken; RF_INCOMPLETE when more wait). [The result is valid until the next call of this function.]
-    std::vector<RfStoreChange> enumerateStoreChanges() { uint32_t pCount = 0; check(nullptr, rfEnumerateStoreChanges(h_, &pCount, nullptr), "rfEnumerateStoreChanges"); std::vector<RfStoreChange> out(pCount); check(nullptr, rfEnumerateStoreChanges(h_, &pCount, out.data()), "rfEnumerateStoreChanges"); out.resize(pCount); return out; }
+    std::vector<RfStoreChange> enumerateChanges() { uint32_t pCount = 0; check(nullptr, rfEnumerateStoreChanges(h_, &pCount, nullptr), "rfEnumerateStoreChanges"); std::vector<RfStoreChange> out(pCount); check(nullptr, rfEnumerateStoreChanges(h_, &pCount, out.data()), "rfEnumerateStoreChanges"); out.resize(pCount); return out; }
 
 private:
     RfStoreQuery h_;
@@ -4570,6 +5123,9 @@ public:
     RfStore handle() const { return h_; }
     operator RfStore() const { return h_; }
 
+    /// Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. [The result is owned by the caller: free it with rfDestroyStore.]
+    static Store create(const RfStoreInfo* pInfo) { RfStore pStore{}; check(nullptr, rfCreateStore(pInfo, &pStore), "rfCreateStore"); return Store(pStore); }
+    static Store create(const rf::StoreInfo& pInfo) { RfStoreInfo pInfo_ = pInfo.c(); return create(&pInfo_); }
     /// Add a collection. RF_ERROR_INVALID_ARGUMENT for a name defined already or an index of a field that does not exist.
     RfResult defineCollection(const RfStoreCollectionInfo* pInfo) { return check(nullptr, rfDefineStoreCollection(h_, pInfo), "rfDefineStoreCollection"); }
     RfResult defineCollection(const rf::StoreCollectionInfo& pInfo) { RfStoreCollectionInfo pInfo_ = pInfo.c(); return defineCollection(&pInfo_); }
@@ -4616,7 +5172,7 @@ template <class T> void setSignal(Context& ui, std::string_view path, const T& v
     w.path = path.data();
     w.pathLength = path.size();
     w.value = detail::signal_value(value);
-    ui.writeSignals(&w, 1);
+    ui.data.write(&w, 1);
 }
 
 /// Make `path` a computed signal of an expression: `rf::setComputed(ui,
@@ -4628,7 +5184,7 @@ inline void setComputed(Context& ui, std::string_view path, std::string_view exp
     w.path = path.data();
     w.pathLength = path.size();
     w.value = detail::signal_value(expression);
-    ui.writeSignals(&w, 1);
+    ui.data.write(&w, 1);
 }
 
 /// A typed signal: `rf::Signal<int64_t> count{ui, "count", 0}; count = 3;
@@ -4638,11 +5194,11 @@ inline void setComputed(Context& ui, std::string_view path, std::string_view exp
 template <class T> class Signal {
 public:
     Signal(Context& ui, std::string path, const T& initial = T{}) : ui_(&ui), path_(std::move(path)) {
-        if (!ui_->getSignal(path_)) set(initial);
+        if (!ui_->data.get(path_)) set(initial);
     }
     /// The value now (the default of T for a signal with no value).
     T get() const {
-        std::optional<RfValue> v = ui_->getSignal(path_);
+        std::optional<RfValue> v = ui_->data.get(path_);
         return v ? detail::signal_as<T>(*v) : T{};
     }
     /// Write a value. An equal value does nothing.
@@ -4709,7 +5265,7 @@ inline std::string intl(Context& ui, RfFormatKind kind, double value, double val
     i.itemCount = count;
     i.options = options;
     i.locale = locale;
-    return std::string(ui.format(i));
+    return std::string(ui.locale.format(i));
 }
 } // namespace detail
 
@@ -4862,7 +5418,7 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
     ci.propertyCount = static_cast<uint32_t>(properties.size());
     ci.pDefaults = defaults.data();
     ci.defaultCount = static_cast<uint32_t>(defaults.size());
-    return ctx.registerType(&ci);
+    return ctx.engine.types.registerType(&ci);
 }
 
 /// The bytes of a key that ties an answer to its call.
@@ -4989,17 +5545,21 @@ inline std::future<FetchEventAnswer> fetchAsync(RfContext context, const RfFetch
     return future;
 }
 
-namespace get {
+/// The library itself: its version, its parts and its extensions.
+namespace library {
 
 /// Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works.
-inline uint32_t apiVersion() { return rfGetApiVersion(); }
+inline uint32_t getApiVersion() { return rfGetApiVersion(); }
 /// A function of this library by its name ('rfCreateContext'), for loaders and bindings that open the library at run time. NULL for an unknown name.
-inline RfVoidFunction procAddress(std::string_view name) { return rfGetProcAddress(name.data(), name.size()); }
+inline RfVoidFunction getProcAddress(std::string_view name) { return rfGetProcAddress(name.data(), name.size()); }
 /// The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.
-inline RfFeatureFlags features() { RfFeatureFlags pFeatures{}; check(nullptr, rfGetFeatures(&pFeatures), "rfGetFeatures"); return pFeatures; }
+inline RfFeatureFlags getFeatures() { RfFeatureFlags pFeatures{}; check(nullptr, rfGetFeatures(&pFeatures), "rfGetFeatures"); return pFeatures; }
+/// The extensions this library has. Two-call idiom. There are none yet: the count is 0. [The result is valid as long as the process.]
+inline std::vector<RfExtensionProperties> enumerateExtensions() { uint32_t pCount = 0; check(nullptr, rfEnumerateExtensions(&pCount, nullptr), "rfEnumerateExtensions"); std::vector<RfExtensionProperties> out(pCount); check(nullptr, rfEnumerateExtensions(&pCount, out.data()), "rfEnumerateExtensions"); out.resize(pCount); return out; }
 
-} // namespace get
+} // namespace library
 
+/// The profiler: zones, counters and frame marks.
 namespace trace {
 
 /// Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing.
@@ -5029,19 +5589,5 @@ public:
 };
 
 } // namespace trace
-
-namespace create {
-
-/// Create a context. The calling thread becomes its owner. [The result is owned by the caller: free it with rfDestroyContext.]
-inline RfContext context(const RfContextCreateInfo* pCreateInfo) { RfContext pContext{}; check(nullptr, rfCreateContext(pCreateInfo, &pContext), "rfCreateContext"); return pContext; }
-inline RfContext context(const rf::ContextCreateInfo& pCreateInfo) { RfContextCreateInfo pCreateInfo_ = pCreateInfo.c(); return context(&pCreateInfo_); }
-/// Connect to the window system. The calling thread becomes the app's owner; on macOS it must be the main thread (else RF_ERROR_WRONG_THREAD). RF_ERROR_IO when there is no window system (rfGetLastError says why). One app per process. [The result is owned by the caller: free it with rfDestroyApp.]
-inline App app(const RfAppCreateInfo* pCreateInfo) { RfApp pApp{}; check(nullptr, rfCreateApp(pCreateInfo, &pApp), "rfCreateApp"); return App(pApp); }
-inline App app(const rf::AppCreateInfo& pCreateInfo) { RfAppCreateInfo pCreateInfo_ = pCreateInfo.c(); return app(&pCreateInfo_); }
-/// Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. [The result is owned by the caller: free it with rfDestroyStore.]
-inline Store store(const RfStoreInfo* pInfo) { RfStore pStore{}; check(nullptr, rfCreateStore(pInfo, &pStore), "rfCreateStore"); return Store(pStore); }
-inline Store store(const rf::StoreInfo& pInfo) { RfStoreInfo pInfo_ = pInfo.c(); return store(&pInfo_); }
-
-} // namespace create
 
 } // namespace rf

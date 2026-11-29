@@ -12,6 +12,10 @@
 //! | `menu:SELECTOR` | opens the context menu that matches, under the node that sent it |
 //!
 //! Everything else is markup and CSS.
+//!
+//! The docks keep their layout between runs when the window app gives a
+//! saved state ([`WidgetDemo::remember`]): a layout the user made comes
+//! back the next time the demo opens.
 
 use crate::feature_demo::{self, FeatureDemo};
 use crate::{in_copy, of_type, own_widget};
@@ -28,6 +32,9 @@ const TOAST_TIME: f64 = 4.0;
 /// The state of the widgets on the stage that need code.
 pub struct WidgetDemo {
     docks: Vec<Dock>,
+    /// Where the dock layouts are kept between runs (the window app sets
+    /// it; the tests do not, so they never read the user's files).
+    saved: Option<rf_app::SavedState>,
     /// The demos of the app's parts (images, forms, the sandbox ...).
     features: FeatureDemo,
     /// The Markdown viewer's controller (the web build has no Markdown).
@@ -55,6 +62,7 @@ pub fn register(ui: &mut Ui) -> Result<WidgetDemo, String> {
     rf_router::register(ui).map_err(err("router"))?;
     Ok(WidgetDemo {
         docks: Vec::new(),
+        saved: None,
         features: FeatureDemo::default(),
         #[cfg(not(target_arch = "wasm32"))]
         markdown: rf_markdown::Markdown::register(ui).map_err(err("markdown"))?,
@@ -90,7 +98,11 @@ impl WidgetDemo {
             }
         }
         for dock in of_type(ui, root, "dock") {
-            if let Ok(d) = Dock::attach(ui, dock) {
+            if let Ok(mut d) = Dock::attach(ui, dock) {
+                // the layout of the last run (a damaged one changes nothing)
+                if let Some(layout) = self.saved.as_ref().and_then(|s| s.dock(&dock_key(self.docks.len()))) {
+                    let _ = d.restore(ui, layout);
+                }
                 self.docks.push(d);
             }
         }
@@ -110,7 +122,17 @@ impl WidgetDemo {
 
     /// An action of the widgets on the stage. True when it was one.
     pub fn handle(&mut self, ui: &mut Ui, widgets: &mut Widgets, a: &Action) -> bool {
-        if self.docks.iter_mut().any(|d| d.handle(ui, a)) || self.features.handle(ui, widgets, a) {
+        if let Some(i) = self.docks.iter_mut().position(|d| d.handle(ui, a)) {
+            // a drop, a resize or a tab click may have changed the layout:
+            // keep it (the saved state writes once the changes stop)
+            if matches!(a.event, "drag-end" | "click")
+                && let Some(saved) = &mut self.saved
+            {
+                saved.set_dock(&dock_key(i), &self.docks[i].save(ui));
+            }
+            return true;
+        }
+        if self.features.handle(ui, widgets, a) {
             return true;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -164,6 +186,21 @@ impl WidgetDemo {
             return true;
         }
         false
+    }
+
+    /// Keep the docks' layouts in `saved` from now on, and restore them
+    /// from it when a dock demo opens.
+    pub fn remember(&mut self, saved: rf_app::SavedState) {
+        self.saved = Some(saved);
+    }
+
+    /// The saved state given to [`WidgetDemo::remember`].
+    pub fn saved(&mut self) -> Option<&mut rf_app::SavedState> {
+        self.saved.as_mut()
+    }
+
+    pub fn saved_timeout(&self) -> Option<std::time::Duration> {
+        self.saved.as_ref()?.timeout()
     }
 
     /// After each update: new Markdown blocks, the docks' animations.
@@ -230,4 +267,9 @@ fn orders() -> VecSource {
     ];
     source.extend(rows.map(|(name, state, total, gift, wrap)| vec![name.into(), state.into(), total.into(), CellValue::Bool(gift), CellValue::Color(wrap)]));
     source
+}
+
+/// The name of the `i`-th dock of the stage in the saved state.
+fn dock_key(i: usize) -> String {
+    format!("showcase.{i}")
 }

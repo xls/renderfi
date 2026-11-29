@@ -346,6 +346,7 @@ calendar-today { border-radius: 6 }
 /* ---- dock --------------------------------------------------------------------- */
 
 dock-area { background-color: var(--panel) }
+dock-float { border-width: 1; border-color: var(--line); box-shadow: var(--popup-shadow) }
 dock-tabs { height: 24; padding: 2 6 2 2; gap: 2; background-color: var(--header) }
 dock-tab { padding: 0 10; align-items: center; border-radius: 5; color: var(--muted) }
 dock-tab:hover { color: var(--fg) }

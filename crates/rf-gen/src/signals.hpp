@@ -26,7 +26,7 @@ template <class T> void setSignal(Context& ui, std::string_view path, const T& v
     w.path = path.data();
     w.pathLength = path.size();
     w.value = detail::signal_value(value);
-    ui.writeSignals(&w, 1);
+    ui.data.write(&w, 1);
 }
 
 /// Make `path` a computed signal of an expression: `rf::setComputed(ui,
@@ -38,7 +38,7 @@ inline void setComputed(Context& ui, std::string_view path, std::string_view exp
     w.path = path.data();
     w.pathLength = path.size();
     w.value = detail::signal_value(expression);
-    ui.writeSignals(&w, 1);
+    ui.data.write(&w, 1);
 }
 
 /// A typed signal: `rf::Signal<int64_t> count{ui, "count", 0}; count = 3;
@@ -48,11 +48,11 @@ inline void setComputed(Context& ui, std::string_view path, std::string_view exp
 template <class T> class Signal {
 public:
     Signal(Context& ui, std::string path, const T& initial = T{}) : ui_(&ui), path_(std::move(path)) {
-        if (!ui_->getSignal(path_)) set(initial);
+        if (!ui_->data.get(path_)) set(initial);
     }
     /// The value now (the default of T for a signal with no value).
     T get() const {
-        std::optional<RfValue> v = ui_->getSignal(path_);
+        std::optional<RfValue> v = ui_->data.get(path_);
         return v ? detail::signal_as<T>(*v) : T{};
     }
     /// Write a value. An equal value does nothing.
