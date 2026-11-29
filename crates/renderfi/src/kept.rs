@@ -233,7 +233,7 @@ pub(crate) struct Kept {
     min_weight: usize,
     /// No runs of children (`RF_PAINT_RUNS=0`, for measuring).
     no_runs: bool,
-    /// Runs may be used again at an offset (`RF_PAINT_MOVES=1`).
+    /// Runs may be used again at an offset (on unless `RF_PAINT_MOVES=0`).
     moves: bool,
     /// The pixel scale of the last `reuse_run` that found a run moved.
     scale: f32,
