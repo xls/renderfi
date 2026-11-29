@@ -158,6 +158,9 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_SCRIPT_INFO = 53,
     RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO = 54,
     RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 55,
+    RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56,
+    RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57,
+    RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -1018,6 +1021,7 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_STORE_BIT = 0x08000000, /* The local database rf-store (feature store): rfCreateStore and the other store functions. */
     RF_FEATURE_CPU_RENDERER_BIT = 0x02000000, /* The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail. */
     RF_FEATURE_NET_BIT = 0x04000000, /* The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions. */
+    RF_FEATURE_NODE_GRAPH_BIT = 0x10000000, /* The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions. */
     RF_FEATURE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
 } RfFeatureFlagBits;
 typedef uint32_t RfFeatureFlags;
@@ -1185,6 +1189,51 @@ typedef enum RfSkinScheme {
     RF_SKIN_SCHEME_MAX_ENUM = 0x7FFFFFFF
 } RfSkinScheme;
 
+/* What rfNodeGraphSetView does with the view of a node-graph. */
+typedef enum RfNodeGraphViewMode {
+    RF_NODE_GRAPH_VIEW_MODE_SET = 0, /* Use panX, panY and zoom as given. */
+    RF_NODE_GRAPH_VIEW_MODE_FIT = 1, /* Show the whole graph, with padding pixels of room around it. */
+    RF_NODE_GRAPH_VIEW_MODE_FIT_SELECTION = 2, /* Show the selected nodes (the whole graph when nothing is selected), with padding pixels of room. */
+    RF_NODE_GRAPH_VIEW_MODE_CENTER = 3, /* Put the graph point (panX, panY) in the middle of the widget, at zoom (0: the zoom stays). */
+    RF_NODE_GRAPH_VIEW_MODE_MAX_ENUM = 0x7FFFFFFF
+} RfNodeGraphViewMode;
+
+/* A change of the view of a node-graph, for rfNodeGraphSetView. Zero it, set sType and mode, then the fields the mode uses. */
+typedef struct RfNodeGraphViewInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfNodeGraphViewMode mode;
+    float panX; /* SET: where the graph's origin is in the widget, in pixels. CENTER: the x of the graph point to show. */
+    float panY; /* As panX. */
+    float zoom; /* SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom. */
+    float padding; /* FIT and FIT_SELECTION: room around the nodes, in pixels. */
+} RfNodeGraphViewInfo;
+
+/* The view of a node-graph, from rfNodeGraphGetView: view = graph * zoom + pan. */
+typedef struct RfNodeGraphView {
+    RfStructureType sType;
+    const void* pNext;
+    float panX; /* Where the graph's origin is in the widget's content box, in pixels. */
+    float panY;
+    float zoom; /* Pixels per graph unit. */
+} RfNodeGraphView;
+
+/* Which way rfNodeGraphConvertPoint goes. */
+typedef enum RfNodeGraphPointSpace {
+    RF_NODE_GRAPH_POINT_SPACE_GRAPH_TO_WINDOW = 0, /* From a point of the graph (the units of x and y of a graph-node) to the window. */
+    RF_NODE_GRAPH_POINT_SPACE_WINDOW_TO_GRAPH = 1, /* From a window point (the pointer) to the graph. */
+    RF_NODE_GRAPH_POINT_SPACE_MAX_ENUM = 0x7FFFFFFF
+} RfNodeGraphPointSpace;
+
+/* A point to convert, for rfNodeGraphConvertPoint. */
+typedef struct RfNodeGraphPointInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfNodeGraphPointSpace space;
+    float x;
+    float y;
+} RfNodeGraphPointInfo;
+
 /* What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */
 typedef enum RfTreeEventType {
     RF_TREE_EVENT_NONE = 0, /* No event yet. */
@@ -1319,14 +1368,15 @@ typedef enum RfCodeEventType {
     RF_CODE_EVENT_COPY = 4, /* Ctrl+C: put text on the clipboard. */
     RF_CODE_EVENT_CUT = 5, /* Ctrl+X: put text on the clipboard (it was removed). */
     RF_CODE_EVENT_PASTE = 6, /* Ctrl+V: read the clipboard and call rfCodeEditorPaste. */
-    RF_CODE_EVENT_FIND = 7, /* Ctrl+F: show a find bar. */
-    RF_CODE_EVENT_REPLACE = 8, /* Ctrl+H: show a find and replace bar. */
+    RF_CODE_EVENT_FIND = 7, /* Ctrl+F (Cmd+F on macOS). The editor's own find bar opens unless find-bar is none; then show your own. */
+    RF_CODE_EVENT_REPLACE = 8, /* Ctrl+H (Cmd+Alt+F on macOS): like RF_CODE_EVENT_FIND, with the replace field. */
     RF_CODE_EVENT_COMPLETION = 9, /* A completion list is wanted at offset (trigger: the typed character, or 0). */
     RF_CODE_EVENT_HOVER = 10, /* The pointer rests on offset. */
     RF_CODE_EVENT_SIGNATURE = 11, /* Signature help is wanted at offset (trigger: an opening bracket or a comma). */
     RF_CODE_EVENT_DEFINITION = 12, /* Go to the definition of what is at offset (Alt+click, F12). */
     RF_CODE_EVENT_GUTTER_CLICK = 13, /* The marker column was clicked on line (toggle a breakpoint). */
     RF_CODE_EVENT_COMPLETION_ACCEPTED = 14, /* An item of the completion list went in: offset is its index in the list. */
+    RF_CODE_EVENT_GO_TO_LINE = 15, /* Ctrl+G: go to a line. Like RF_CODE_EVENT_FIND: the editor's own bar asks for the line unless find-bar is none. */
     RF_CODE_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfCodeEventType;
 
@@ -2245,6 +2295,9 @@ typedef void (RF_CALL *PFN_rfDestroyApp)(RfApp app);
 typedef RfResult (RF_CALL *PFN_rfEnableWidgets)(RfContext context);
 typedef RfResult (RF_CALL *PFN_rfSetSkin)(RfContext context, RfSkin skin);
 typedef RfResult (RF_CALL *PFN_rfSetSkinCss)(RfContext context, const char* css, size_t cssLength);
+typedef RfResult (RF_CALL *PFN_rfNodeGraphSetView)(RfContext context, RfNode node, const RfNodeGraphViewInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfNodeGraphGetView)(RfContext context, RfNode node, RfNodeGraphView* pView);
+typedef RfResult (RF_CALL *PFN_rfNodeGraphConvertPoint)(RfContext context, RfNode node, const RfNodeGraphPointInfo* pInfo, float* pX, float* pY);
 typedef RfResult (RF_CALL *PFN_rfSetSkinScheme)(RfContext context, RfSkinScheme scheme);
 typedef RfResult (RF_CALL *PFN_rfDataGridSetColumnTemplate)(RfContext context, RfNode grid, uint32_t column, const char* type, size_t typeLength, const char* props, size_t propsLength);
 typedef RfResult (RF_CALL *PFN_rfTreeClear)(RfContext context, RfNode tree, uint32_t toggleCount);
@@ -3176,7 +3229,7 @@ RF_API RfResult RF_CALL rfCreateApp(const RfAppCreateInfo* pCreateInfo, RfApp* p
 /* Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not. Allowed inside the frame callback of rfRun and inside engine callbacks: then rfRun returns as soon as it can, the app is destroyed when the function that uses it returns, and the handle is valid until then. [thread: owner] */
 RF_API void RF_CALL rfDestroyApp(RfApp app);
 
-/* Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin. [thread: owner] [feature: widgets] */
+/* Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfEnableWidgets(RfContext context);
 
 /* Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets. [thread: owner] [feature: widgets] */
@@ -3186,6 +3239,24 @@ RF_API RfResult RF_CALL rfSetSkin(RfContext context, RfSkin skin);
  * css (in, len=cssLength)
  */
 RF_API RfResult RF_CALL rfSetSkinCss(RfContext context, const char* css, size_t cssLength);
+
+/* Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust. [thread: owner] [feature: node-graph]
+ * node (in): A node-graph.
+ */
+RF_API RfResult RF_CALL rfNodeGraphSetView(RfContext context, RfNode node, const RfNodeGraphViewInfo* pInfo);
+
+/* The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph. [thread: owner, read] [feature: node-graph]
+ * node (in): A node-graph.
+ * pView (out): Comes back with sType set and pNext NULL.
+ */
+RF_API RfResult RF_CALL rfNodeGraphGetView(RfContext context, RfNode node, RfNodeGraphView* pView);
+
+/* Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph. [thread: owner, read] [feature: node-graph] [may return RF_EMPTY]
+ * node (in): A node-graph.
+ * pX (out)
+ * pY (out)
+ */
+RF_API RfResult RF_CALL rfNodeGraphConvertPoint(RfContext context, RfNode node, const RfNodeGraphPointInfo* pInfo, float* pX, float* pY);
 
 /* Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. [thread: owner] [feature: widgets] [may return RF_EMPTY] */
 RF_API RfResult RF_CALL rfSetSkinScheme(RfContext context, RfSkinScheme scheme);

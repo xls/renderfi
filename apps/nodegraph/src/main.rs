@@ -1,15 +1,12 @@
-//! A node editor in a window. The graph is one native widget
-//! (`rf_widgets::nodegraph`, built on `renderfi::native`) inside normal
-//! markup (examples/nodegraph/nodegraph.rfml).
+//! A node editor in a window: the graph of rf-nodegraph (nodes are real
+//! UI, the graph draws the wires) inside normal markup
+//! (examples/nodegraph/nodegraph.rfml).
 //!
 //!   cargo run --release -p nodegraph
 //!
-//! Drag nodes by their body, drag from port to port to connect, middle drag
-//! to pan, wheel to zoom, Delete removes the selected node, F shows all.
-//! Esc quits. `RF_RENDERER=cpu` forces the CPU renderer; `NODEGRAPH_NODES=2000`
-//! starts with a large generated graph; `RF_AUTOCLOSE_MS` closes the window
-//! after that time (for checks). The window glue (renderer, event mapping)
-//! is rf-app, shared with the other apps.
+//! Drag nodes and ports, drag the background to pan (with Shift: select),
+//! the wheel zooms. Close the window to quit. `RF_RENDERER=cpu` forces the
+//! CPU renderer; `NODEGRAPH_NODES=5000` shows a large graph.
 
 #[path = "../../../examples/nodegraph/demo.rs"]
 mod demo;
@@ -20,7 +17,6 @@ include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 use renderfi::Ui;
 use rf_app::{Renderer, cursor_icon, map_event};
 use rf_platform as pf;
-use rf_widgets::nodegraph::NodeGraph;
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -42,9 +38,9 @@ fn main() {
     let mut ui = Ui::new();
     // examples/nodegraph is in the binary (build.rs); RF_ASSETS_DIR reads it from disk
     rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
-    let graph = demo::load(&mut ui);
+    let mut graph = demo::load(&mut ui);
     if let Some(n) = rf_util::env::number("NODEGRAPH_NODES") {
-        rf_widgets::nodegraph::set_graph(&mut ui, graph, rf_widgets::nodegraph::sample(n));
+        graph = demo::load_sample(&mut ui, graph, n);
     }
 
     let mut force = true;
@@ -70,11 +66,6 @@ fn main() {
                 _ => {}
             }
             let Some(input) = map_event(&event) else { continue };
-            // Escape quits, unless the widget needs it to cancel a drag
-            let escape = matches!(&input, renderfi::Input::Key { key: renderfi::Key::Escape, pressed: true, .. });
-            if escape && ui.with_native::<NodeGraph, _>(graph, |g, _| g.is_dragging()) != Some(true) {
-                break 'run;
-            }
             let mut actions = ui.input(input);
             // handling an action can make more (a button that changes the view)
             while !actions.is_empty() {

@@ -354,7 +354,7 @@ fn pictures() {
     let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let out = here.join("../../out/showcase");
     let mut t = open_app();
-    for id in ["transitions/easings", "modern/container", "effects/glass", "components/card"] {
+    for id in ["transitions/easings", "modern/container", "effects/glass", "components/card", "pictures/formats", "pictures/fit", "pictures/render-target", "pictures/svg", "text/fonts"] {
         open_demo(&mut t, id);
         t.advance(0.6);
         t.save_screenshot(&out.join(format!("{}.png", id.replace('/', "-"))));
@@ -570,8 +570,35 @@ fn every_widget_type_has_a_demo() {
     }
 }
 
-/// Every skin (and `platform`), dark and light: every widget demo opens
-/// without problems or warnings.
+/// Every demo is two files in `assets/demos` (its CSS and its markup), and
+/// every file there belongs to a demo of the list.
+#[test]
+fn every_demo_has_its_files_and_every_file_a_demo() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/demos");
+    for d in DEMOS {
+        for ext in ["rfml", "css"] {
+            assert!(dir.join(format!("{}.{ext}", d.id)).is_file(), "{}: apps/showcase/assets/demos/{}.{ext} is missing", d.id, d.id);
+        }
+        assert!(showcase::demos::GROUPS.iter().any(|(g, _)| *g == d.group()), "{}: the group {} is not in GROUPS", d.id, d.group());
+    }
+    for group in std::fs::read_dir(&dir).unwrap() {
+        let group = group.unwrap().path();
+        for file in std::fs::read_dir(&group).unwrap() {
+            let path = file.unwrap().path();
+            let id = format!("{}/{}", group.file_name().unwrap().to_string_lossy(), path.file_stem().unwrap().to_string_lossy());
+            assert!(showcase::demos::find(&id).is_some(), "{}: no demo in src/demos.rs uses this file", path.display());
+        }
+    }
+}
+
+/// The demos of widgets at rest and of the app's parts (forms, keys,
+/// languages, the sandbox ...), which every skin must show.
+fn skinned_demos() -> impl Iterator<Item = (usize, &'static showcase::demos::Demo)> {
+    DEMOS.iter().enumerate().filter(|(_, d)| matches!(d.group(), "widgets" | "skinning" | "input" | "app") || matches!(d.id, "text/languages" | "modern/top-layer" | "pictures/icons"))
+}
+
+/// Every skin (and `platform`), dark and light: every widget demo and
+/// every demo of the app's parts opens without problems or warnings.
 #[test]
 fn every_skin_opens_every_widget_demo() {
     let mut failures = Vec::new();
@@ -579,7 +606,7 @@ fn every_skin_opens_every_widget_demo() {
     for skin in skins {
         for scheme in [Scheme::Dark, Scheme::Light] {
             let mut t = open_app_with(skin, scheme);
-            for (i, d) in widget_demos() {
+            for (i, d) in skinned_demos() {
                 t.app.0.open(&mut t.ui, i);
                 t.frame();
                 t.advance(0.2);
@@ -702,7 +729,7 @@ fn widget_pictures() {
     let out = here.join("../../out/showcase/widgets");
     for (skin, scheme) in [("default", Scheme::Dark), ("harbor", Scheme::Light)] {
         let mut t = open_app_with(skin, scheme);
-        for (i, d) in widget_demos() {
+        for (i, d) in skinned_demos() {
             t.app.0.open(&mut t.ui, i);
             t.frame();
             t.advance(1.0);
@@ -1143,4 +1170,108 @@ fn the_morph_demo_morphs_each_example() {
     let a = stage_hash(&mut t);
     t.advance(0.5);
     assert_eq!(stage_hash(&mut t), a, "nothing moves by itself with reduced motion");
+}
+
+/// The first node of the stage that `selector` finds.
+fn on_stage(t: &TestApp<App>, selector: &str) -> NodeId {
+    t.ui.select(&format!("#stage {selector}")).ok().and_then(|v| v.first().copied()).unwrap_or_else(|| panic!("no {selector} on the stage"))
+}
+
+/// A property whose value is a word (an atom or a string).
+fn word(t: &TestApp<App>, node: NodeId, prop: &str) -> String {
+    match t.ui.get(node, prop).unwrap() {
+        renderfi::Value::Atom(a) => t.ui.context().atom_name(a).unwrap_or_default().to_string(),
+        v => v.as_str().unwrap_or_default().to_string(),
+    }
+}
+
+/// What a text of the stage shows (in the language on show).
+fn shown(t: &TestApp<App>, selector: &str) -> String {
+    t.ui.shown_text(on_stage(t, selector))
+}
+
+/// Advance the test clock in small steps, with real time between them,
+/// until the `.said` text of the stage has `part` (at most 3 seconds).
+fn wait_for_said(t: &mut TestApp<App>, part: &str) -> String {
+    for _ in 0..60 {
+        if shown(t, ".said").contains(part) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        t.advance(0.05);
+    }
+    shown(t, ".said")
+}
+
+/// The demos of the app's parts do what their text says: the code behind
+/// them (src/feature_demo.rs) answers their actions.
+#[test]
+fn the_demos_of_the_app_parts_work() {
+    let mut t = open_app();
+
+    // a form sent empty: its fields are user-invalid
+    open_demo(&mut t, "input/forms");
+    t.click(text("Sign up"));
+    t.advance(0.3);
+    let email = on_stage(&t, "#f-email");
+    assert_eq!(word(&t, email, "validity"), "user-invalid");
+
+    // the accessibility tree of the form, as text
+    open_demo(&mut t, "app/accessibility");
+    t.advance(0.3);
+    let tree = shown(&t, ".a11y-out");
+    for line in ["group \"Delivery\"", "slider \"Tip\" value=\"10\"", "checkbox", "button \"Read the tree again\""] {
+        assert!(tree.contains(line), "{line} is not in the tree:\n{tree}");
+    }
+
+    // the sandbox: the action the policy does not list is dropped
+    open_demo(&mut t, "app/sandbox");
+    t.advance(0.3);
+    assert!(shown(&t, ".said").contains("Loaded"), "{}", shown(&t, ".said"));
+    let container = on_stage(&t, ".sandbox");
+    let bad = t.ui.select_in(Some(container), ".bad", 1).unwrap()[0];
+    t.click(rf_testkit::node(bad));
+    t.advance(0.3);
+    assert!(shown(&t, ".said").contains("did not get it"), "{}", shown(&t, ".said"));
+    t.ui.take_warnings();
+
+    // the store: a click on a task moves it to the done list
+    open_demo(&mut t, "app/store");
+    t.advance(0.3);
+    let count = |t: &TestApp<App>, list: &str| t.ui.select(&format!("#stage {list} .task")).unwrap().len();
+    assert_eq!((count(&t, ".todo"), count(&t, ".done")), (3, 0));
+    t.click(rf_testkit::node(on_stage(&t, ".task")));
+    t.click(text("Add a task"));
+    t.advance(0.3);
+    assert_eq!((count(&t, ".todo"), count(&t, ".done")), (3, 1));
+
+    // the language switch, and back when the demo opens again
+    open_demo(&mut t, "text/languages");
+    t.click(text("Deutsch"));
+    t.advance(0.3);
+    assert_eq!(shown(&t, ".lang-card .title"), "Einstellungen");
+    t.click(text("עברית"));
+    t.advance(0.3);
+    assert_eq!(word(&t, on_stage(&t, ".lang-card"), "dir"), "rtl");
+    open_demo(&mut t, "text/languages");
+    assert_eq!(shown(&t, ".lang-card .title"), "Settings");
+
+    // the app's own widget sends its action
+    open_demo(&mut t, "app/own-widget");
+    t.click(rf_testkit::node(on_stage(&t, ".try")));
+    t.advance(0.2);
+    assert!(shown(&t, ".said").starts_with("rating.changed: the app got the value"), "{}", shown(&t, ".said"));
+
+    // the render target is made
+    open_demo(&mut t, "pictures/render-target");
+    t.advance(0.5);
+    assert_eq!(t.ui.target_size("live-view"), Some((240, 150)));
+
+    // requests to the server in the program (it answers after 300 ms of real time)
+    open_demo(&mut t, "app/net");
+    t.click(text("GET api/planets"));
+    assert_eq!(wait_for_said(&mut t, "items"), "GET api/planets: 200 OK, 5 items");
+    assert_eq!(t.ui.select("#stage .planet").unwrap().len(), 5);
+    t.click(text("GET api/moons (not there)"));
+    assert!(wait_for_said(&mut t, "404").contains("404"), "{}", shown(&t, ".said"));
 }

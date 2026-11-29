@@ -1,0 +1,15 @@
+<box class="demo a-scripts">
+  <text class="hint">A script section holds code in a script language. renderfi keeps the text and gives it to the script host that the app registered for its type. An action of the document (on-click="inc") calls the script function of that name. The showcase registers no script host, so this page shows the text only: markup with a script section that no host takes does not load.</text>
+  <box class="widget-card">
+    <text class="label">A counter with a script section (AngelScript)</text>
+    <text class="src">&lt;box id="counter"&gt;
+  &lt;script type="text/angelscript"&gt;
+    int count = 0;
+    void inc() { count++; ui.setText("count", "" + count); }
+  &lt;/script&gt;
+  &lt;text id="count"&gt;0&lt;/text&gt;
+  &lt;button on-click="inc"&gt;&lt;text&gt;Add one&lt;/text&gt;&lt;/button&gt;
+&lt;/box&gt;</text>
+  </box>
+  <text class="hint">To see scripts live, build the AngelScript host with scripts/build_angelscript_example.sh and run out/angelscript/rf_as_host --window --live examples/angelscript/live/counter.rfml. There you edit the script while it runs. See docs/guide/scripting.md.</text>
+</box>

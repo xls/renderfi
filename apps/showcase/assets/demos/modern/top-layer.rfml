@@ -1,0 +1,15 @@
+<box class="demo m-top">
+  <text class="hint">The top-layer attribute draws a node above everything, as browsers draw popovers and modal dialogs: the clip, the scroll and the turn of the boxes around it do not cut or move it, and it is placed against the window. The widgets' popups are there too: the list of this select leaves the small turned box.</text>
+  <box class="clip">
+    <text class="label">overflow: hidden and rotate(-4deg)</text>
+    <select value="b">
+      <option value="a">Apples</option>
+      <option value="b">Bananas</option>
+      <option value="c">Cherries</option>
+      <option value="d">Dates</option>
+    </select>
+    <button class="try" on-click="toggle"><text>Show the top-layer note</text></button>
+    <box class="note inside"><text>A plain child: the box cuts it</text></box>
+    <box class="note float" top-layer><text>top-layer: above everything, at the top right of the window</text></box>
+  </box>
+</box>

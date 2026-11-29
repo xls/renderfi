@@ -12,7 +12,7 @@
 use renderfi::native::{Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx};
 use renderfi::{Input, Ui};
 use rf_vulkan::{VulkanOptions, VulkanRenderer};
-use rf_widgets::nodegraph::{self, NodeGraph};
+use rf_nodegraph::{NodeGraph, ViewInfo, ViewMode};
 use std::time::Instant;
 
 const W: u32 = 1600;
@@ -182,14 +182,15 @@ fn main() {
     let paint = paint_alone::<Sheet>(&mut ui, node);
     report("100k rectangles, scrolling", &t, paint);
 
-    // 3. the node graph: 2000 nodes
+    // 3. the node graph (rf-nodegraph): 2000 nodes of real UI, the graph draws the wires
     let mut ui = Ui::new();
-    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
-    let root = ui.load_markup(r#"<box style="flex-direction: column"><box id="other" style="height: 0"/><node-graph id="w" style="flex-grow: 1"/></box>"#).unwrap();
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
+    rf_nodegraph::install(&mut ui).unwrap();
+    let markup = format!(r#"<box style="flex-direction: column"><box id="other" style="height: 0"/>{}</box>"#, rf_nodegraph::sample_markup(2000, "style=\"flex-grow: 1\""));
+    let root = ui.load_markup(&markup).unwrap();
     ui.set_root(root).unwrap();
     ui.update(W as f32, H as f32);
-    let node = ui.find("w").unwrap();
-    nodegraph::set_graph(&mut ui, node, nodegraph::sample(2000));
+    let node = ui.find("graph").unwrap();
     // at zoom 1: pan by whole pixels (about 40 nodes in view)
     ui.input(Input::PointerMove { x: 800.0, y: 500.0 });
     ui.input(Input::PointerDown { x: 800.0, y: 500.0, button: renderfi::PointerButton::Middle, mods: Default::default() });
@@ -200,7 +201,7 @@ fn main() {
     let paint = paint_alone::<NodeGraph>(&mut ui, node);
     report("graph, 2000 nodes, zoom 1, panning", &t, paint);
     // all 2000 in view: pan
-    ui.with_native::<NodeGraph, _>(node, |g, cx| g.show_all(cx));
+    rf_nodegraph::set_view(&mut ui, node, &ViewInfo { mode: ViewMode::Fit, padding: 20.0, ..ViewInfo::default() });
     ui.input(Input::PointerDown { x: 800.0, y: 500.0, button: renderfi::PointerButton::Middle, mods: Default::default() });
     let t = run(&mut ui, &mut gpu, node, 60, |ui, i| {
         ui.input(Input::PointerMove { x: 800.0 + (i % 20) as f32 * 3.0, y: 500.0 + (i % 20) as f32 * 2.0 });

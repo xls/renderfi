@@ -90,6 +90,9 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_SCRIPT_INFO 53
   RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO 54
   RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC 55
+  RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO 56
+  RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW 57
+  RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO 58
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -874,6 +877,7 @@ flags RfFeatureFlags
   RF_FEATURE_STORE_BIT 134217728
   RF_FEATURE_CPU_RENDERER_BIT 33554432
   RF_FEATURE_NET_BIT 67108864
+  RF_FEATURE_NODE_GRAPH_BIT 268435456
 fn rfGetFeatures(RfFeatureFlags*) -> RfResult
 fn rfEnumerateExtensions(uint32_t*, RfExtensionProperties*) -> RfResult
 enum RfRendererPreference
@@ -998,6 +1002,37 @@ enum RfSkinScheme
   RF_SKIN_SCHEME_LIGHT 1
 fn rfSetSkin(RfContext, RfSkin) -> RfResult
 fn rfSetSkinCss(RfContext, const char*, size_t) -> RfResult
+enum RfNodeGraphViewMode
+  RF_NODE_GRAPH_VIEW_MODE_SET 0
+  RF_NODE_GRAPH_VIEW_MODE_FIT 1
+  RF_NODE_GRAPH_VIEW_MODE_FIT_SELECTION 2
+  RF_NODE_GRAPH_VIEW_MODE_CENTER 3
+struct RfNodeGraphViewInfo size=40 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  mode offset=16 size=4
+  panX offset=20 size=4
+  panY offset=24 size=4
+  zoom offset=28 size=4
+  padding offset=32 size=4
+struct RfNodeGraphView size=32 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  panX offset=16 size=4
+  panY offset=20 size=4
+  zoom offset=24 size=4
+enum RfNodeGraphPointSpace
+  RF_NODE_GRAPH_POINT_SPACE_GRAPH_TO_WINDOW 0
+  RF_NODE_GRAPH_POINT_SPACE_WINDOW_TO_GRAPH 1
+struct RfNodeGraphPointInfo size=32 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  space offset=16 size=4
+  x offset=20 size=4
+  y offset=24 size=4
+fn rfNodeGraphSetView(RfContext, RfNode, const RfNodeGraphViewInfo*) -> RfResult
+fn rfNodeGraphGetView(RfContext, RfNode, RfNodeGraphView*) -> RfResult
+fn rfNodeGraphConvertPoint(RfContext, RfNode, const RfNodeGraphPointInfo*, float*, float*) -> RfResult
 fn rfSetSkinScheme(RfContext, RfSkinScheme) -> RfResult
 fn rfDataGridSetColumnTemplate(RfContext, RfNode, uint32_t, const char*, size_t, const char*, size_t) -> RfResult
 enum RfTreeEventType
@@ -1140,6 +1175,7 @@ enum RfCodeEventType
   RF_CODE_EVENT_DEFINITION 12
   RF_CODE_EVENT_GUTTER_CLICK 13
   RF_CODE_EVENT_COMPLETION_ACCEPTED 14
+  RF_CODE_EVENT_GO_TO_LINE 15
 struct RfCodePosition size=8 align=4
   line offset=0 size=4
   column offset=4 size=4

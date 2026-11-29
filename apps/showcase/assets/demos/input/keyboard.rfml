@@ -1,0 +1,28 @@
+<box class="demo i-keys">
+  <text class="hint">Tab and Shift+Tab move the focus in the order of the markup. A ring shows where it is (:focus-visible): after a key, not after a click. Menus work with keys too: Tab to the menu bar, then Enter or Down opens a menu, the arrows move, Enter chooses and Escape closes. The items have shortcuts: press Ctrl+1, Ctrl+2 or Ctrl+3 while no text field has the keyboard.</text>
+  <box class="widget-card">
+    <text class="label">The focus order: 1 to 5</text>
+    <box class="row">
+      <button class="try"><text>1  A button</text></button>
+      <input class="field" placeholder="2  An input"/>
+      <checkbox>3  A checkbox</checkbox>
+      <slider class="slide" value="40" max="100"/>
+      <box class="stop" focusable on-key="say:A key went to the box with focusable (5)"><text>5  A box with focusable</text></box>
+    </box>
+  </box>
+  <box class="widget-card">
+    <text class="label">A menu bar with shortcuts</text>
+    <menu-bar>
+      <menu title="Shapes">
+        <menu-item on-click="say:Square (Ctrl+1)" shortcut="Ctrl+1">Square</menu-item>
+        <menu-item on-click="say:Circle (Ctrl+2)" shortcut="Ctrl+2">Circle</menu-item>
+        <menu-separator/>
+        <menu-item on-click="say:Star (Ctrl+3)" shortcut="Ctrl+3">Star</menu-item>
+      </menu>
+      <menu title="Help">
+        <menu-item on-click="say:Keys: Tab, the arrows, Enter and Escape">Keys</menu-item>
+      </menu>
+    </menu-bar>
+  </box>
+  <text class="said">Press Ctrl+1.</text>
+</box>

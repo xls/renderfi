@@ -1,3 +1,9 @@
 box [0 0 800x600] flex-direction=column height=600px width=800px
   code-editor #ed [0 0 560x330] font-size=13 height=330px language="rust" minimap=true on-change="ed.change" on-clipboard="ed.clip" on-cursor="ed.cursor" on-find="ed.find" on-gutter="ed.gutter" on-request="ed.ask" on-save="ed.save" width=560px
   input #other [0 330 800x24] height=24px
+  native-popup .signature .code [165 211 229x27] left=165px part="popup signature code" pointer-events=none role=tooltip top=211px
+    native-popup-body [168 214 223x21] part="popup-body"
+      native-popup-line [168 214 223x21] part="popup-line"
+        native-popup-text [174 216 125x17] part="popup-text" text="assert_eq!(left, "
+        native-popup-text .active [299 216 39x17] part="popup-text active" text="right"
+        native-popup-text [338 216 47x17] part="popup-text" text=", msg)"

@@ -2863,6 +2863,11 @@ impl crate::native::ChildSizer for Adapter<'_> {
         let s = self.side(|cache| L::measure_node(&self, child, L::Size { width: room(available.width), height: room(available.height) }, cache));
         crate::native::Size::new(s.width, s.height)
     }
+
+    fn child_changed(&self, child: NodeId) -> bool {
+        let out = self.out.borrow();
+        out.dirty.contains(&child) || out.hidden.contains(&child) || child.index().is_none_or(|i| out.rects.get(i).copied().flatten().is_none())
+    }
 }
 
 /// Is `node` somewhere below `ancestor`?
@@ -6676,7 +6681,7 @@ impl FrameState {
                     }
                     // a native widget (native.rs): its own drawing, cached per node
                     if let Some(n) = &native {
-                        n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), sheet: self.sheet_of(id), images });
+                        n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), sheet: self.sheet_of(id), images, frame: self });
                     }
                     if let Some(img) = l.image() {
                         let c = l.content;

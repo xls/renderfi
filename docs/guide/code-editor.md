@@ -1,6 +1,6 @@
 # Code editor
 
-`code-editor` is a code editor for IDEs, shader editors and tools: syntax colors, line numbers, folding, many carets, find and replace with regexes, a minimap, diagnostics, and the hooks a language server needs. For RFML markup and CSS it has [code completion from the live UI](#completion-for-rfml-and-css), with color squares, a color picker and image previews.
+`code-editor` is a code editor for IDEs, shader editors and tools: syntax colors, line numbers, folding, many carets, a find and replace bar with regexes, go to line, a minimap, diagnostics, and the hooks a language server needs. For RFML markup and CSS it has [code completion from the live UI](#completion-for-rfml-and-css), with color squares, a color picker and image previews.
 
 It is a [native widget](native-widgets.md) in `rf-widgets` (`rf_widgets::code`). One node draws the gutter, the text, the selections, the scroll bar and the popups. The text is an `rf_text::TextBuffer`, so typing, Ctrl+D and scrolling cost the same in ten lines and in a million.
 
@@ -24,14 +24,16 @@ It is a [native widget](native-widgets.md) in `rf-widgets` (`rf_widgets::code`).
 | `read-only` | false | the text cannot change; carets, selection and copy still work |
 | `tab-size` | 4 | spaces per indent level |
 | `use-tabs` | false | Tab inserts a tab character, not spaces |
+| `word-wrap` | false | long lines break into rows at the width of the editor (see [word wrap](#word-wrap)) |
 | `multi-cursor-modifier` | `ctrl` | `ctrl`: Ctrl/Cmd+click adds a caret and Alt+click goes to the definition. `alt`: the other way round |
 | `completion-triggers` | `.` | characters that ask for completions when typed |
 | `completion-word-chars` | | characters that are part of a word for the completion list, beside letters, digits and `_`. With `-`, the list stays open over `align-items` |
+| `find-bar` | `auto` | `auto`: Ctrl+F, Ctrl+H and Ctrl+G open the [built-in find bar](#find-and-replace). `none`: they only send `on-find`, for an app with a bar of its own |
 | `on-change` | | the text changed (payload `change`, or `resync`) |
 | `on-cursor` | | a caret or selection moved (`cursor`) |
 | `on-save` | | Ctrl+S (`save`) |
 | `on-clipboard` | | copy, cut, paste happened (`copy`, `cut`, `paste`); the clipboard itself works with no app code |
-| `on-find` | | Ctrl+F, Ctrl+H (`find`, `replace`): show your find bar |
+| `on-find` | | Ctrl+F, Ctrl+H, Ctrl+G (`find`, `replace`, `goto`). The built-in bar opens by itself; with `find-bar="none"` show your own |
 | `on-request` | | the editor asks the app (`completion`, `hover`, `signature`, `definition`) |
 | `on-gutter` | | the marker column was clicked (`gutter`) |
 
@@ -67,36 +69,76 @@ pub fn open(ui: &mut Ui, src: NodeId) {
 
 ## Keys and mouse
 
-| keys | what they do |
-|---|---|
-| arrows, Home, End, Page Up/Down, Ctrl+arrows | move the carets (Shift: select). Home goes to the first character, then to the line start |
-| Ctrl+click (or Alt+click, see `multi-cursor-modifier`) | add a caret |
-| Ctrl+D | select the word, then add the next match of the selection |
-| Ctrl+Shift+L | select every match of the selection |
-| Ctrl+Alt+Up/Down | add a caret on the line above or below |
-| Alt+drag, Shift+Alt+drag | a column: one selection per line |
-| Ctrl+C, Ctrl+X, Ctrl+V (Cmd on macOS; also Ctrl+Insert, Shift+Delete, Shift+Insert on Windows and Linux) | copy, cut and paste at every caret (see [the clipboard](#events-and-the-clipboard)) |
-| Ctrl+A | select all |
-| Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y | undo and redo; a command at many carets is one step |
-| Tab, Shift+Tab, Ctrl+], Ctrl+[ | indent and outdent the selected lines |
-| Ctrl+/ | comment or uncomment the lines (the language's line or block comment) |
-| Alt+Up/Down | move the lines up or down |
-| Shift+Alt+Up/Down | copy the lines |
-| Ctrl+Shift+K | delete the lines (Ctrl+X and Shift+Delete with no selection cut them) |
-| Ctrl+Enter | a new line below |
-| Ctrl+Shift+[ , Ctrl+Shift+] | fold and unfold the block at the caret |
-| Ctrl+Shift+\ | jump to the matching bracket |
-| Ctrl+Space | ask for completions |
-| F12, Alt+click | ask for the definition |
-| F3, Shift+F3 | next and previous match |
-| Escape | close a popup, then go back to one caret |
-| double click, triple click | select a word, a line; a drag after it extends by words or lines |
-| middle click (Linux) | paste the primary selection there |
-| right click | the edit menu: Undo, Redo, Cut, Copy, Paste, Select All (rf-widgets, [widgets](widgets.md#the-edit-menu)) |
+The keys follow the platform. The key table of the UI (`Ui::edit_keys`, `renderfi::EditKeys`) is `Pc` on Windows and Linux and `Mac` on macOS. On a Mac, Cmd takes the place of Ctrl. The second column shows the keys of a Mac (as in VS Code).
 
-The keys of copy, paste, select all, undo and redo are the platform's (one table for every editable widget: `renderfi::EditKeys`, see [the app loop](app-loop.md#clipboard)). Each key above written with Ctrl is Cmd on macOS.
+| Windows, Linux | macOS | what it does |
+|---|---|---|
+| arrows, Home, End, Page Up/Down | the same | move the carets (Shift: select). Home goes to the first character, then to the line start |
+| Ctrl+Left/Right, Ctrl+Backspace, Ctrl+Delete | Alt+Left/Right, Alt+Backspace, Alt+Delete | the same by words |
+| Ctrl+Home, Ctrl+End | Cmd+Up, Cmd+Down | the start and the end of the text |
+| | Cmd+Left, Cmd+Right | the start and the end of the line |
+| Ctrl+Up/Down | | scroll by a line (the caret stays) |
+| Ctrl+F | Cmd+F | the find bar |
+| Ctrl+H | Cmd+Alt+F (also Cmd+H) | the find bar with the replace field |
+| Ctrl+G | Ctrl+G | go to a line (`42`, or `42:7` for a column) |
+| F3, Shift+F3 (Enter, Shift+Enter in the find bar) | Cmd+G, Cmd+Shift+G, F3 | the next and the previous match |
+| Ctrl+D | Cmd+D | select the word, then add the next match of the selection as a caret |
+| Ctrl+Shift+L | Cmd+Shift+L | select every match of the selection |
+| Ctrl+click (or Alt+click, see `multi-cursor-modifier`) | Cmd+click | add a caret |
+| Ctrl+Alt+Up/Down | Cmd+Alt+Up/Down | add a caret on the line above or below |
+| Alt+drag, Shift+Alt+drag | the same | a column: one selection per line |
+| Ctrl+C, Ctrl+X, Ctrl+V (also Ctrl+Insert, Shift+Delete, Shift+Insert) | Cmd+C, Cmd+X, Cmd+V | copy, cut and paste at every caret (see [the clipboard](#events-and-the-clipboard)) |
+| Ctrl+A | Cmd+A | select all |
+| Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y | Cmd+Z, Cmd+Shift+Z | undo and redo. Each command is one step, also at many carets |
+| Tab, Shift+Tab, Ctrl+], Ctrl+[ | Tab, Shift+Tab, Cmd+], Cmd+[ | indent and outdent the selected lines (Tab with no selection puts in an indent) |
+| Ctrl+/ | Cmd+/ | comment or uncomment the lines with the comment marks of the language's grammar (its line comment, else its block comment) |
+| Alt+Up/Down | the same | move the lines up or down |
+| Shift+Alt+Up/Down | the same | copy the lines above or below |
+| Ctrl+Shift+K | Cmd+Shift+K | delete the lines (Ctrl+X and Shift+Delete with no selection cut them) |
+| Ctrl+Enter | Cmd+Enter | a new line below |
+| Ctrl+Shift+[ , Ctrl+Shift+] | Cmd+Alt+[ , Cmd+Alt+] | fold and unfold the block at the caret |
+| Ctrl+Shift+\ | Cmd+Shift+\ | jump to the matching bracket |
+| Ctrl+Space | Ctrl+Space | ask for completions |
+| F12, Alt+click | the same | ask for the definition |
+| Ctrl+S | Cmd+S | `on-save` |
+| Alt+Z | Alt+Z | word wrap on and off (see [Word wrap](#word-wrap)) |
+| Escape | the same | close a popup, then the find bar, then go back to one caret |
+| double click, triple click | the same | select a word, a line; a drag after it extends by words or lines |
+| middle click (Linux) | | paste the primary selection there |
+| right click | the same | the edit menu: Undo, Redo, Cut, Copy, Paste, Select All, then Find, Replace, Go to Line and Toggle Line Comment, each with its key (rf-widgets, [widgets](widgets.md#the-edit-menu)) |
 
-Typing has the usual aids: Enter keeps the indent (one more after `{`, and between `{}` the closing bracket gets its own line), an opening bracket or quote gets its closing one (or wraps the selection), a typed closing bracket steps over the one that is there, and Backspace between a pair takes both.
+The commands and their keys are one table in `rf_widgets::code::keys`. `CodeCommand` names each command, `keys::command_of` gives the command of a key, and `keys::shortcut` the key of a command as a menu shows it. The editor, its edit menu and the find bar read their keys from there. `code::commands(ui)` lists every command with its name and its key, for a command list or a menu of your own. `code::run(ui, editor, command)` runs one:
+
+```rust
+// from: crates/renderfi/examples/guide_code.rs#code-commands
+/// A menu of your own: every command of the editor with its key in the
+/// UI's key table (Ctrl+F, or Cmd+F on macOS).
+pub fn command_menu(ui: &Ui) -> Vec<String> {
+    code::commands(ui).into_iter().map(|(_, name, key)| format!("{name}  {key}")).collect()
+}
+
+/// A choice of the menu runs the command, as its key does.
+pub fn comment_lines(ui: &mut Ui, src: NodeId) {
+    code::run(ui, src, CodeCommand::ToggleComment);
+}
+```
+
+Typing has the usual aids:
+
+- Enter keeps the indent. After `{` it adds one level. Between `{}` the closing bracket gets its own line.
+- An opening bracket or quote gets its closing one, or wraps the selection.
+- A typed closing bracket or quote steps over the one that is there.
+- Backspace between a pair removes both.
+
+The bracket that matches the one at the caret has a box (`--code-bracket`).
+
+## Word wrap
+
+With `word-wrap` (or Alt+Z, or `code::set_word_wrap`), a line that is wider than the editor breaks into rows. A row breaks after a space when it can, else inside a long word. Nothing scrolls sideways. Up and Down move by rows, so they can stay in one long line. Alt+Z also sets the `word-wrap` property, so CSS and bindings see it; `code::word_wrap` reads it.
+
+The rows are counted in characters: a character is one cell and a tab is four. With the `mono` font this is exact. With another font a row can be a little wider or narrower than the editor.
+
+What it costs: when wrap turns on or the width changes, one pass over the text counts the rows of each line. After an edit only the changed lines are counted again. With wrap off nothing of this runs.
 
 ## Events and the clipboard
 
@@ -136,7 +178,37 @@ pub fn on_action(ui: &mut Ui, src: NodeId, a: &Action, clipboard: &mut String) {
 
 ## Find and replace
 
-`code::find` searches as plain text or as a regex and shows every match in the text and on the scroll bar. The regex engine is `rf_syntax::regex`: no backtracking (a lazy DFA finds the lines with a match, a Pike VM the match), with classes, groups, alternation, anchors, `\b` and repeats. Matches stay on one line.
+Ctrl+F (Cmd+F on macOS) opens the find bar at the top right of the editor, over the text. The bar comes with the editor: no app code is needed. It needs the widgets in the UI (`Widgets::install` with `Widgets::attach`, or an app that gives its input to `Widgets::input`).
+
+- **Find.** The selected text (on one line) fills the field. Typing searches at once and shows every match in the text and on the scroll bar. The count shows `3 of 12`. When no match is selected, it shows `? of 12`. It can also show `No results`, or why a regex is wrong.
+- **Next and previous.** Enter and F3 go to the next match, Shift+Enter and Shift+F3 to the one before. At the end the search goes round. The arrow buttons do the same.
+- **Options.** Match case (`Aa`, Alt+C), whole word (`ab`, Alt+W) and regex (`.*`, Alt+R). They are toggle buttons (role `checkbox`, `checked`).
+- **Replace.** Ctrl+H (Cmd+Alt+F) shows the replace field, and so does the arrow at the left of the bar. Enter in the replace field (or `Replace`) replaces the selected match and goes to the next. Ctrl+Alt+Enter (or `All`) replaces every match as one undo step. In a regex replacement, `$1` is group 1 and `$$` is a dollar sign. A `read-only` editor has no replace field.
+- **Go to line.** Ctrl+G shows a line field in the same place. Type `42`, or `42:7` for a column. The editor shows the line while you type. Enter goes there and closes the bar.
+- **Closing.** Escape (in the bar or in the text) closes the bar. The matches go and the focus goes back to the text. The next Ctrl+F shows the last search again.
+
+The bar keeps the caret's line out from under it: the editor scrolls so that the selected match is below the bar. For a screen reader the bar is a group named Find. The fields are a `searchbox` and text boxes with labels. The buttons have names with their keys. The count is a `status`, so a screen reader reads it when it changes.
+
+Each part has a `::part()` name, so a skin styles it like any widget:
+
+| part | what it is |
+|---|---|
+| `find-bar` | the bar. With the replace field it has the class `replace`, with the line field `goto` |
+| `find-row`, `replace-row`, `goto-row` | its rows |
+| `find-input`, `replace-input`, `goto-input` | the fields (`find-input` gets the class `no-results` or `error`) |
+| `find-toggle case`, `find-toggle word`, `find-toggle regex` | the options (`:checked`) |
+| `find-button prev`, `next`, `close`, `replace`, `all` | the buttons |
+| `find-count` | the count |
+| `find-expand` | the arrow that shows the replace field |
+
+```css
+code-editor::part(find-bar) { background-color: #1e1e1e; border-color: #454545 }
+code-find-toggle:checked { border-color: #007fd4 }
+```
+
+The default look uses the popup colors of the editor: `--code-popup`, `--code-popup-fg` and `--code-popup-border`. It also uses the theme variables of the widgets: `--field`, `--accent` and `--line`.
+
+An app with a find bar of its own sets `find-bar="none"`. The keys then only send `on-find` (`find`, `replace`, `goto`) and `CodeEvent::Find` or `CodeEvent::GoToLine`. The `apps/code` example does this. The search also works from code, with or without the bar:
 
 ```rust
 // from: crates/renderfi/examples/guide_code.rs#code-find
@@ -149,7 +221,7 @@ pub fn rename_parameter(ui: &mut Ui, src: NodeId) -> usize {
 }
 ```
 
-Your app makes the find bar (an `input` and a few buttons; `apps/code` has one) and calls `find`, `find_next`, `find_position`, `replace_next` and `replace_all`. In the replacement, `$1` is group 1 and `$$` a dollar sign.
+`code::find` searches as plain text or as a regex. `find_next`, `find_position`, `replace_next` and `replace_all` do the rest. `Widgets::open_find_bar` and `Widgets::close_find_bar` open and close the bar from code, and `Widgets::find_bar` gives its nodes. The regex engine is `rf_syntax::regex`: no backtracking (a lazy DFA finds the lines with a match, a Pike VM the match), with classes, groups, alternation, anchors, `\b` and repeats. Matches stay on one line.
 
 ## Folding, markers and diagnostics
 
@@ -158,6 +230,29 @@ Your app makes the find bar (an `input` and a few buttons; `apps/code` has one) 
 - **Diagnostics.** `code::set_diagnostics` draws squiggly lines (errors, warnings, info; hints get a thin line) and shows the message when the pointer rests on them.
 
 Markers, diagnostics, folds and find matches move with the text when it changes.
+
+## Popups
+
+The editor has four popups: the completion list, the doc of the selected item, signature help and the hover tooltip with its picture. They are nodes in the top layer, not drawings of the editor. So the editor's box and the scroll containers around it never cut them. A list that has no room below its line opens above it, and every popup stays inside the window. The keys stay with the editor: Up, Down, Page Up and Page Down move in the list, Enter and Tab put the item in, and Escape closes it. A click on a row puts that item in, and the editor keeps the focus. When the editor loses the focus, the popups close. When their line scrolls out of view, they close too.
+
+The popups need the widgets in the UI, as the find bar does. They are parts of the editor:
+
+| part | what it is |
+|---|---|
+| `popup` | every popup. It also has the class of what it shows: `completion`, `signature` or `hover` (so `code-editor::part(completion)` is the list) |
+| `popup-row` | a row of the list (class `selected`) |
+| `popup-icon`, `popup-swatch` | the mark of the item's kind, or its color square |
+| `popup-label`, `popup-detail` | the text of the item, and the text at its right |
+| `popup-line`, `popup-text` | the line of signature help and its pieces (class `active` for the current parameter) |
+| `popup-doc` | the doc: beside the list (class `side`) or under the line |
+| `popup-picture` | the picture of a tooltip |
+
+```css
+code-editor::part(completion) { border-radius: 8 }
+code-editor::part(popup-row) { height: 22 }
+```
+
+The default look uses the editor's variables: `--code-popup`, `--code-popup-fg`, `--code-popup-border`, `--code-popup-selected` and `--code-popup-radius`. The popups are a general mechanism of rf-widgets: another native widget gives its popups the same way (`rf_widgets::overlay`, `Widgets::register_overlays`).
 
 ## Themes
 
@@ -656,7 +751,7 @@ Measured on a Ryzen in release mode (`cargo run --release -p rf-widgets --exampl
 
 ## Not yet
 
-- Wrapped lines (long lines scroll sideways); tab stops (a tab is four spaces wide wherever it is).
+- Tab stops (a tab is four spaces wide wherever it is).
 - Drawing inlay hints; snippets with placeholders in completions.
 - Several languages in one file (a script in HTML, code in Markdown fences: shown as one color).
 - Matches that span lines in find.

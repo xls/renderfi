@@ -1,0 +1,9 @@
+<box class="demo p-fit">
+  <text class="hint">The fit attribute of image does the job of CSS object-fit: contain, cover, fill or none. The boxes grow and shrink, so you see what each one does. object-fit and object-position are not CSS properties here: contain and none center the picture.</text>
+  <box class="row">
+    <box class="frame"><image src="showcase-photo" fit="contain"/><text class="label">fit="contain" (the default)</text></box>
+    <box class="frame"><image src="showcase-photo" fit="cover"/><text class="label">fit="cover"</text></box>
+    <box class="frame"><image src="showcase-photo" fit="fill"/><text class="label">fit="fill"</text></box>
+    <box class="frame"><image src="showcase-photo" fit="none"/><text class="label">fit="none"</text></box>
+  </box>
+</box>

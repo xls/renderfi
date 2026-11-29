@@ -22,6 +22,7 @@ members = [
     "crates/renderfi",
     "crates/rf-widgets",
     "crates/rf-charts",
+    "crates/rf-nodegraph",
     "crates/rf-markdown",
     "crates/rf-math",
     "crates/rf-markup",

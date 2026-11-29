@@ -1,0 +1,15 @@
+<box class="demo p-icons">
+  <text class="hint">An svg node loads an SVG file of the app: src="icons/star.svg". The files draw with currentColor, so one file fits every skin and colour. The icon property of CSS shows another picture in place of src: skins swap the icons of the widgets this way.</text>
+  <box class="row">
+    <button class="try"><svg src="icons/folder.svg"/><text>Open</text></button>
+    <button><svg src="icons/star.svg"/><text>Star</text></button>
+    <button class="primary"><svg src="icons/bell.svg"/><text>Notify</text></button>
+  </box>
+  <box class="row big">
+    <svg class="i1" src="icons/folder.svg"/>
+    <svg class="i2" src="icons/star.svg"/>
+    <svg class="i3" src="icons/bell.svg"/>
+    <svg class="swap" src="icons/star.svg"/>
+  </box>
+  <text class="label">The last one is a star in the markup. Its CSS says icon: url(icons/bell.svg).</text>
+</box>

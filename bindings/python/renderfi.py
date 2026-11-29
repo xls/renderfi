@@ -130,6 +130,9 @@ RF_STRUCTURE_TYPE_STORE_VIEW_INFO = 52
 RF_STRUCTURE_TYPE_SCRIPT_INFO = 53
 RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO = 54
 RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 55
+RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56
+RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57
+RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1011,6 +1014,7 @@ RF_FEATURE_DDS_BIT = 16777216
 RF_FEATURE_STORE_BIT = 134217728
 RF_FEATURE_CPU_RENDERER_BIT = 33554432
 RF_FEATURE_NET_BIT = 67108864
+RF_FEATURE_NODE_GRAPH_BIT = 268435456
 
 RfRendererPreference = ctypes.c_int32
 RF_RENDERER_PREFERENCE_AUTO = 0
@@ -1174,6 +1178,54 @@ RfSkinScheme = ctypes.c_int32
 RF_SKIN_SCHEME_DARK = 0
 RF_SKIN_SCHEME_LIGHT = 1
 
+RfNodeGraphViewMode = ctypes.c_int32
+RF_NODE_GRAPH_VIEW_MODE_SET = 0
+RF_NODE_GRAPH_VIEW_MODE_FIT = 1
+RF_NODE_GRAPH_VIEW_MODE_FIT_SELECTION = 2
+RF_NODE_GRAPH_VIEW_MODE_CENTER = 3
+
+
+class RfNodeGraphViewInfo(_Struct):
+    """A change of the view of a node-graph, for rfNodeGraphSetView. Zero it, set sType and mode, then the fields the mode uses."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("mode", RfNodeGraphViewMode),
+        ("panX", ctypes.c_float),
+        ("panY", ctypes.c_float),
+        ("zoom", ctypes.c_float),
+        ("padding", ctypes.c_float),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO
+
+
+class RfNodeGraphView(_Struct):
+    """The view of a node-graph, from rfNodeGraphGetView: view = graph * zoom + pan."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("panX", ctypes.c_float),
+        ("panY", ctypes.c_float),
+        ("zoom", ctypes.c_float),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW
+
+RfNodeGraphPointSpace = ctypes.c_int32
+RF_NODE_GRAPH_POINT_SPACE_GRAPH_TO_WINDOW = 0
+RF_NODE_GRAPH_POINT_SPACE_WINDOW_TO_GRAPH = 1
+
+
+class RfNodeGraphPointInfo(_Struct):
+    """A point to convert, for rfNodeGraphConvertPoint."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("space", RfNodeGraphPointSpace),
+        ("x", ctypes.c_float),
+        ("y", ctypes.c_float),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO
+
 RfTreeEventType = ctypes.c_int32
 RF_TREE_EVENT_NONE = 0
 RF_TREE_EVENT_SELECT = 1
@@ -1299,6 +1351,7 @@ RF_CODE_EVENT_SIGNATURE = 11
 RF_CODE_EVENT_DEFINITION = 12
 RF_CODE_EVENT_GUTTER_CLICK = 13
 RF_CODE_EVENT_COMPLETION_ACCEPTED = 14
+RF_CODE_EVENT_GO_TO_LINE = 15
 
 
 class RfCodePosition(_Struct):
@@ -2258,6 +2311,9 @@ _SIGNATURES = {
     "rfEnableWidgets": (RfResult, [RfContext]),
     "rfSetSkin": (RfResult, [RfContext, RfSkin]),
     "rfSetSkinCss": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfNodeGraphSetView": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfNodeGraphViewInfo)]),
+    "rfNodeGraphGetView": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfNodeGraphView)]),
+    "rfNodeGraphConvertPoint": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfNodeGraphPointInfo), ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float)]),
     "rfSetSkinScheme": (RfResult, [RfContext, RfSkinScheme]),
     "rfDataGridSetColumnTemplate": (RfResult, [RfContext, RfNode, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfTreeClear": (RfResult, [RfContext, RfNode, ctypes.c_uint32]),

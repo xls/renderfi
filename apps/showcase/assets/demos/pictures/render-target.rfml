@@ -1,0 +1,12 @@
+<box class="demo p-target">
+  <text class="hint">A render target is a picture that the renderer fills. Here the app draws the panel on the left into the target "live-view" in each frame (Ui::render_node_to_target), and the image on the right shows the target like any picture, here turned a little. With the GPU renderer the GPU fills it; a 3D scene or your own engine can fill a target too.</text>
+  <box class="row">
+    <box class="rt-source">
+      <box class="orbit"><box class="ball"/></box>
+      <text class="rt-title">The live panel</text>
+      <box class="bar"/>
+    </box>
+    <text class="arrow">into the target</text>
+    <image class="rt-view" src="live-view"/>
+  </box>
+</box>

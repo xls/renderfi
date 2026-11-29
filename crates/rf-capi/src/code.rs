@@ -63,7 +63,7 @@ fn c_pos(p: Pos) -> RfCodePosition {
 pub unsafe extern "C" fn rfCodeEditorRegister(context: RfContext) -> RfResult {
     guard(|| match unsafe { owner_ui(context) } {
         // (only the code editor: no other widget type, no look)
-        Ok((_, ui)) => match rf_widgets::install(ui, &rf_widgets::WidgetsInfo { style: false, dock: false, code_editor: true, data_grid: false, node_graph: false }) {
+        Ok((_, ui)) => match rf_widgets::install(ui, &rf_widgets::WidgetsInfo { style: false, dock: false, code_editor: true, data_grid: false }) {
             Ok(_) => RF_SUCCESS,
             Err(e) => fail(RF_ERROR_INVALID_ARGUMENT, e.to_string()),
         },
@@ -264,6 +264,7 @@ pub unsafe extern "C" fn rfCodeEditorNextEvent(context: RfContext, node: RfNode,
                     }
                     CodeEvent::Paste => out.r#type = RF_CODE_EVENT_PASTE,
                     CodeEvent::Find { replace } => out.r#type = if *replace { RF_CODE_EVENT_REPLACE } else { RF_CODE_EVENT_FIND },
+                    CodeEvent::GoToLine => out.r#type = RF_CODE_EVENT_GO_TO_LINE,
                     CodeEvent::Completion { offset, trigger } => {
                         out.r#type = RF_CODE_EVENT_COMPLETION;
                         (out.offset, out.trigger) = (*offset as u64, trigger.map_or(0, |c| c as u32));

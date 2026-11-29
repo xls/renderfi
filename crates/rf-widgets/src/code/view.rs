@@ -9,18 +9,23 @@
 
 use super::inline::{self, Decos, colors as color_inlines};
 use super::model::{Doc, EditKind, Metrics, Pos, Sel, Severity, TextEdit};
+use super::wrap::{self, Wrap};
 use super::services::{CompletionPopup, Completions, HoverPicture, Inline, InlineKind, SignatureHelp};
+use super::keys::CodeCommand;
 use super::{CodeEvent, MarkerKind};
-use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx};
+use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx};
 use renderfi::style::TextStyle;
 use renderfi::scrollbar::{Axis, BarGeom, Scrollbar, ScrollbarStyle};
-use renderfi::{Atom, EditCommand, Image, Key, Modifiers, PathVerb, PointerButton};
+use renderfi::{Atom, EditCommand, EditKeys, Image, Key, Modifiers, PathVerb, PointerButton};
 use rf_syntax::{Kind, Token};
 use std::sync::Arc;
 
 /// The parts for tools (`NativeWidget::inspect`).
 #[path = "parts.rs"]
 mod parts;
+/// The popups as nodes in the top layer.
+#[path = "popups.rs"]
+pub(crate) mod popups;
 
 /// Lines longer than this (bytes) are laid out and drawn up to here only.
 const MAX_LAYOUT: usize = 10_000;
@@ -149,8 +154,6 @@ struct Colors {
     deleted: u32,
     /// The scroll bars.
     scrollbar: ScrollbarStyle,
-    /// Radius of the popups.
-    popup_radius: f32,
     /// Icons of the fold arrows (names or inline SVG). None: the built-in arrows.
     fold_open: Option<std::sync::Arc<str>>,
     fold_closed: Option<std::sync::Arc<str>>,
@@ -172,10 +175,6 @@ struct Colors {
     guide: u32,
     fold: u32,
     folded: u32,
-    popup: u32,
-    popup_fg: u32,
-    popup_border: u32,
-    popup_sel: u32,
     slider: u32,
     tokens: [u32; Kind::ALL.len()],
 }
@@ -201,7 +200,6 @@ fn colors(cx: &WidgetCx) -> Colors {
         added: c("--code-added"),
         modified: c("--code-modified"),
         deleted: c("--code-deleted"),
-        popup_radius: px("--code-popup-radius", 4.0),
         fold_open: crate::skin::icon(cx, "--code-icon-fold-open"),
         fold_closed: crate::skin::icon(cx, "--code-icon-fold-closed"),
         icon_size: crate::skin::px_or(cx, "--icon-size", 12.0).clamp(4.0, 64.0),
@@ -221,10 +219,6 @@ fn colors(cx: &WidgetCx) -> Colors {
         guide: c("--code-indent-guide"),
         fold: c("--code-fold"),
         folded: c("--code-folded"),
-        popup: c("--code-popup"),
-        popup_fg: c("--code-popup-fg"),
-        popup_border: c("--code-popup-border"),
-        popup_sel: c("--code-popup-selected"),
         slider: c("--code-minimap-slider"),
         tokens,
     }
@@ -378,6 +372,21 @@ pub struct CodeEditor {
     /// Idle tokenizing is running.
     working: bool,
     now: f64,
+    /// Ctrl+F opens the built-in find bar (`find-bar` is not "none").
+    pub(crate) find_bar: bool,
+    /// The height of the find bar while it shows (a child node placed at
+    /// the top right), else 0. The caret's line stays below it.
+    bar_h: f32,
+    /// Word wrap is on (`word-wrap`, Alt+Z).
+    pub(crate) wrap: bool,
+    /// The popups the widgets last asked for (`popups.rs`), and whether
+    /// any shows: a paint that finds others asks for a frame.
+    pub(crate) popups_fetched: Vec<crate::overlay::OverlaySpec>,
+    popups_shown: bool,
+    /// The rows of each line when word wrap is on.
+    wrapping: Wrap,
+    /// Lines changed that the minimap has not drawn again yet.
+    minimap_change: Option<renderfi::rf_text::Change>,
 }
 
 fn is_cmd(m: &Modifiers) -> bool {
@@ -423,6 +432,13 @@ impl CodeEditor {
             triggers: ".".into(),
             working: false,
             now: 0.0,
+            find_bar: true,
+            bar_h: 0.0,
+            wrap: false,
+            wrapping: Wrap::default(),
+            minimap_change: None,
+            popups_fetched: Vec::new(),
+            popups_shown: false,
         };
         let text = cx.prop_string("text");
         if !text.is_empty() {
@@ -449,9 +465,13 @@ impl CodeEditor {
         self.doc.read_only = cx.prop_bool("read-only");
         self.doc.tab_size = (cx.prop_f32("tab-size") as usize).clamp(1, 16);
         self.doc.use_tabs = cx.prop_bool("use-tabs");
+        if has("word-wrap") {
+            self.apply_wrap(cx.prop_bool("word-wrap"));
+        }
         self.alt_carets = &*cx.prop_string("multi-cursor-modifier") == "alt";
         self.triggers = cx.prop_string("completion-triggers").to_string();
         self.word_chars = cx.prop_string("completion-word-chars").to_string();
+        self.find_bar = &*cx.prop_string("find-bar") != "none";
         self.minimap_on = cx.prop_bool("minimap") || matches!(cx.var("--code-minimap").map(str::trim), Some("on" | "1" | "true"));
     }
 
@@ -463,6 +483,11 @@ impl CodeEditor {
         self.completion = None;
         self.signature = None;
         self.minimap.clear();
+    }
+
+    /// The find bar shows (it is a child node at the top right).
+    pub(crate) fn find_bar_open(&self) -> bool {
+        self.bar_h > 0.0
     }
 
     // ---- geometry ----------------------------------------------------------
@@ -486,7 +511,73 @@ impl CodeEditor {
     }
 
     fn rows(&self) -> usize {
-        self.doc.folds.row_count(self.doc.line_count())
+        self.wrapping.rows(&self.doc)
+    }
+
+    /// Turn word wrap on or off (Alt+Z), and set the `word-wrap`
+    /// property so CSS and bindings see it.
+    pub(crate) fn set_wrap(&mut self, cx: &mut WidgetCx, on: bool) {
+        cx.set("word-wrap", on);
+        self.apply_wrap(on);
+        cx.request_repaint();
+    }
+
+    pub(crate) fn wrap_on(&self) -> bool {
+        self.wrap
+    }
+
+    fn apply_wrap(&mut self, on: bool) {
+        if self.wrap != on {
+            self.wrap = on;
+            self.wrapping.on = on;
+            self.scroll_x = 0.0;
+            self.minimap.clear();
+            self.reveal = true;
+            self.sync_rows();
+        }
+    }
+
+    /// Bring the rows in line with the text, the width and the folds:
+    /// call before the rows are used (input, paint, the API).
+    pub(crate) fn sync_rows(&mut self) {
+        let change = self.doc.take_line_changes();
+        if let Some(c) = change {
+            self.minimap_change = Some(match self.minimap_change.take() {
+                Some(p) => p.then(c),
+                None => c,
+            });
+        }
+        let cols = if self.wrap && self.size.width > 0.0 { ((self.text_w() / self.cw).floor() as usize).max(1) } else { 0 };
+        self.wrapping.sync(&self.doc, cols, change);
+        if self.wrap {
+            self.scroll_x = 0.0;
+        }
+    }
+
+    /// The line on `row` and which of its rows it is (0 without wrap).
+    fn row_line(&self, row: usize) -> (usize, usize) {
+        self.wrapping.row_line(&self.doc, row)
+    }
+
+    /// The first row of `line`.
+    fn line_row(&self, line: usize) -> usize {
+        self.wrapping.line_row(&self.doc, line)
+    }
+
+    /// The row of a place, and the column its row starts at.
+    fn place(&self, p: Pos) -> (usize, usize) {
+        self.wrapping.place(&self.doc, p)
+    }
+
+    /// How far the text of a row moves left: the x of the column `a` the
+    /// row starts at (0 for the first row of a line).
+    fn row_shift(&self, cx: &WidgetCx, line: usize, a: usize) -> f32 {
+        if a == 0 {
+            return 0.0;
+        }
+        let style = self.style;
+        let lay = |t: &str| cx.text_layout(t, &style, None);
+        self.meas(&lay).x(line, self.doc.line(line), a)
     }
 
     fn content_h(&self) -> f64 {
@@ -500,6 +591,10 @@ impl CodeEditor {
 
     fn clamp_scroll(&mut self) {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y().max(0.0));
+        if self.wrap {
+            self.scroll_x = 0.0;
+            return;
+        }
         let max_x = (self.max_w + self.cw * 4.0 - self.text_w()).max(0.0);
         self.scroll_x = self.scroll_x.clamp(0.0, max_x);
     }
@@ -523,10 +618,11 @@ impl CodeEditor {
     fn hit(&self, cx: &WidgetCx, x: f32, y: f32) -> (usize, Pos) {
         let row = ((y as f64 + self.scroll_y) / self.lh as f64).floor().max(0.0) as usize;
         let row = row.min(self.rows() - 1);
-        let line = self.doc.folds.line_of(row);
+        let (line, sub) = self.row_line(row);
         let style = self.style;
         let lay = |t: &str| cx.text_layout(t, &style, None);
-        let col = self.meas(&lay).col(line, self.doc.line(line), x - self.text_x() + self.scroll_x);
+        let mut m = self.meas(&lay);
+        let col = self.wrapping.col_at(&self.doc, line, sub, x - self.text_x() + self.scroll_x, &mut m);
         let p = Pos::new(line, col);
         (self.doc.offset(p), p)
     }
@@ -535,16 +631,22 @@ impl CodeEditor {
     fn scroll_to_caret(&mut self, cx: &WidgetCx) {
         let s = self.doc.primary_sel();
         let p = self.doc.pos(s.head);
-        let row = self.doc.folds.row_of(p.line);
+        let row = self.place(p).0;
         let (top, h) = (row as f64 * self.lh as f64, self.size.height as f64);
         let margin = self.lh as f64 * 2.0;
-        if top < self.scroll_y + margin.min(h / 3.0) {
-            self.scroll_y = (top - margin.min(h / 3.0)).max(0.0);
+        // the line stays out from under the find bar
+        let room = if self.bar_h > 0.0 && (self.bar_h as f64) < h / 2.0 { self.bar_h as f64 + self.lh as f64 * 0.5 } else { margin.min(h / 3.0) };
+        if top < self.scroll_y + room {
+            self.scroll_y = (top - room).max(0.0);
         } else if top + self.lh as f64 > self.scroll_y + h - margin.min(h / 3.0) - if self.max_w > self.text_w() { self.m.bar as f64 } else { 0.0 } {
             self.scroll_y = top + self.lh as f64 - h + margin.min(h / 3.0) + if self.max_w > self.text_w() { self.m.bar as f64 } else { 0.0 };
         }
         let style = self.style;
         let lay = |t: &str| cx.text_layout(t, &style, None);
+        if self.wrap {
+            self.clamp_scroll();
+            return;
+        }
         let x = self.meas(&lay).x(p.line, self.doc.line(p.line), p.col);
         let w = self.text_w();
         if x < self.scroll_x + self.cw * 2.0 {
@@ -753,7 +855,12 @@ impl CodeEditor {
         if let Some(command) = cx.edit_command(key, m) {
             return self.edit_command(cx, command);
         }
-        let cmd = is_cmd(&m);
+        // the key set of the platform: Cmd on a Mac, Ctrl on a PC
+        let keys = cx.edit_keys();
+        let mac = keys == EditKeys::Mac;
+        let cmd = if mac { m.logo } else { is_cmd(&m) };
+        // the key that moves and deletes by words: Alt on a Mac
+        let word = if mac { m.alt && !m.logo } else { cmd };
         let style = self.style;
         let cw = self.cw;
         // the completion list takes the keys that move in it
@@ -782,67 +889,23 @@ impl CodeEditor {
                 _ => {}
             }
         }
+        // Ctrl+F, Ctrl+D, Alt+Up...: the commands (keys.rs)
+        if let Some(command) = super::keys::command_of(keys, key, m) {
+            return self.run(cx, command);
+        }
         let lay = |t: &str| cx.text_layout(t, &style, None);
         let mut meas = Measure { lay: &lay, cw, deco: &self.deco };
         let page = self.page_rows();
+        let bar_open = self.find_bar_open();
         let d = &mut self.doc;
         let mut reveal = true;
         match key {
-            Key::Char(ch) if cmd => match ch.to_ascii_lowercase() {
-                's' => {
-                    self.notify(cx, CodeEvent::Save);
-                    reveal = false;
-                }
-                'f' => {
-                    self.notify(cx, CodeEvent::Find { replace: false });
-                    reveal = false;
-                }
-                'h' => {
-                    self.notify(cx, CodeEvent::Find { replace: true });
-                    reveal = false;
-                }
-                'd' => {
-                    d.select_next_match();
-                }
-                'l' if m.shift => {
-                    d.select_all_matches();
-                }
-                'k' if m.shift => d.delete_lines(),
-                '/' => d.toggle_comment(),
-                ']' if m.shift => {
-                    let l = d.pos(d.primary_sel().head).line;
-                    d.folds.unfold(l);
-                }
-                '[' if m.shift => {
-                    let l = d.pos(d.primary_sel().head).line;
-                    if d.folds.folded_end(l).is_none() {
-                        d.toggle_fold(l);
-                    }
-                }
-                ']' => d.indent_lines(false),
-                '[' => d.indent_lines(true),
-                '\\' if m.shift => {
-                    let h = d.primary_sel().head;
-                    if let Some((_, other)) = d.matching_bracket(h) {
-                        d.select(other, other);
-                    }
-                }
-                ' ' => {
-                    let h = d.primary_sel().head;
-                    self.notify(cx, CodeEvent::Completion { offset: h, trigger: None });
-                }
-                _ => return Handled::No,
-            },
-            Key::F(12) => {
-                let h = d.primary_sel().head;
-                self.notify(cx, CodeEvent::Definition { offset: h });
-                reveal = false;
-            }
-            Key::F(3) => {
-                d.find_next(m.shift);
-            }
             Key::Escape => {
                 if self.signature.take().is_some() || self.tooltip.take().is_some() {
+                } else if bar_open {
+                    // the find bar closes (the widgets do it)
+                    cx.emit(super::FIND_ACTION, "close");
+                    reveal = false;
                 } else if d.sels.len() > 1 {
                     let p = d.primary_sel();
                     d.select(p.anchor, p.head);
@@ -853,9 +916,11 @@ impl CodeEditor {
                     return Handled::No;
                 }
             }
-            Key::Up | Key::Down if m.alt && m.shift => d.duplicate_lines(),
-            Key::Up | Key::Down if m.alt && !cmd => d.move_lines(*key == Key::Up),
-            Key::Up | Key::Down if cmd && m.alt => d.add_caret_vertical(if *key == Key::Up { -1 } else { 1 }, &mut meas),
+            // a Mac: Cmd+Up and Cmd+Down go to the start and the end
+            Key::Up | Key::Down if cmd && mac => {
+                let up = *key == Key::Up;
+                d.move_carets(m.shift, |d, _| (if up { 0 } else { d.len() }, None));
+            }
             Key::Up | Key::Down if cmd => {
                 // scroll by a line without moving the caret
                 self.scroll_y += if *key == Key::Up { -(self.lh as f64) } else { self.lh as f64 };
@@ -863,7 +928,7 @@ impl CodeEditor {
                 cx.request_repaint();
                 return Handled::Yes;
             }
-            Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown if !m.alt => {
                 let rows = match key {
                     Key::Up => -1,
                     Key::Down => 1,
@@ -873,14 +938,25 @@ impl CodeEditor {
                 if matches!(key, Key::PageUp | Key::PageDown) {
                     self.scroll_y += rows as f64 * self.lh as f64;
                 }
-                d.move_carets(m.shift, |d, s| d.vertical(s, rows, &mut meas));
+                if self.wrap {
+                    // by rows on the screen: a wrapped line has several
+                    let wr = &self.wrapping;
+                    d.move_carets(m.shift, |d, s| wrap::vertical(wr, d, s, rows, &mut meas));
+                } else {
+                    d.move_carets(m.shift, |d, s| d.vertical(s, rows, &mut meas));
+                }
+            }
+            // a Mac: Cmd+Left and Cmd+Right go to the start and the end of the line
+            Key::Left | Key::Right if cmd && mac => {
+                let left = *key == Key::Left;
+                d.move_carets(m.shift, |d, s| (if left { d.home_of(s.head) } else { d.line_end(d.pos(s.head).line) }, None));
             }
             Key::Left | Key::Right => {
                 let left = *key == Key::Left;
                 d.move_carets(m.shift, |d, s| {
-                    let to = if !m.shift && !s.is_empty() && !cmd {
+                    let to = if !m.shift && !s.is_empty() && !word {
                         if left { s.start() } else { s.end() }
-                    } else if cmd {
+                    } else if word {
                         if left { d.word_left(s.head) } else { d.word_right(s.head) }
                     } else if left {
                         d.left_of(s.head)
@@ -895,22 +971,108 @@ impl CodeEditor {
             Key::End if cmd => d.move_carets(m.shift, |d, _| (d.len(), None)),
             Key::Home => d.move_carets(m.shift, |d, s| (d.home_of(s.head), None)),
             Key::End => d.move_carets(m.shift, |d, s| (d.line_end(d.pos(s.head).line), None)),
-            Key::Enter if cmd => {
-                // a new line below, whatever the caret's place
-                let ends: Vec<Sel> = d.sels.iter().map(|s| Sel::caret(d.line_end(d.pos(s.head).line))).collect();
-                let p = d.primary;
-                d.set_sels(ends, p);
-                d.type_text("\n");
-            }
-            Key::Enter => d.type_text("\n"),
+            Key::Enter if !cmd => d.type_text("\n"),
             Key::Tab if m.shift => d.indent_lines(true),
             Key::Tab if !cmd => d.tab(),
-            Key::Backspace => d.backspace(cmd),
-            Key::Delete => d.delete_forward(cmd),
+            Key::Backspace => d.backspace(word),
+            Key::Delete => d.delete_forward(word),
             _ => return Handled::No,
         }
         if matches!(key, Key::Left | Key::Right | Key::Home | Key::End | Key::Escape) || matches!(key, Key::Up | Key::Down if !m.alt) {
-            self.completion = self.completion.take().filter(|_| matches!(key, Key::Left | Key::Right) && !cmd);
+            self.completion = self.completion.take().filter(|_| matches!(key, Key::Left | Key::Right) && !cmd && !word);
+        }
+        self.reveal |= reveal;
+        self.flush(cx);
+        Handled::Yes
+    }
+
+    /// Run a command of the editor (a key, the edit menu, [`super::run`]).
+    pub(crate) fn run(&mut self, cx: &mut WidgetCx, command: CodeCommand) -> Handled {
+        use CodeCommand as C;
+        let style = self.style;
+        let lay = |t: &str| cx.text_layout(t, &style, None);
+        let mut meas = Measure { lay: &lay, cw: self.cw, deco: &self.deco };
+        let d = &mut self.doc;
+        let mut reveal = true;
+        match command {
+            C::Find | C::Replace | C::GoToLine => {
+                let (event, payload) = match command {
+                    C::Find => (CodeEvent::Find { replace: false }, "find"),
+                    C::Replace => (CodeEvent::Find { replace: true }, "replace"),
+                    _ => (CodeEvent::GoToLine, "goto"),
+                };
+                // the built-in find bar (the widgets make it), unless the app has its own
+                if self.find_bar {
+                    cx.emit(super::FIND_ACTION, payload);
+                }
+                self.notify(cx, event);
+                reveal = false;
+            }
+            C::FindNext => {
+                d.find_next(false);
+            }
+            C::FindPrevious => {
+                d.find_next(true);
+            }
+            C::AddNextMatch => {
+                d.select_next_match();
+            }
+            C::SelectAllMatches => {
+                d.select_all_matches();
+            }
+            C::ToggleComment => d.toggle_comment(),
+            C::Indent => d.indent_lines(false),
+            C::Outdent => d.indent_lines(true),
+            C::MoveLinesUp => d.move_lines(true),
+            C::MoveLinesDown => d.move_lines(false),
+            C::CopyLinesUp => d.duplicate_lines_up(),
+            C::CopyLinesDown => d.duplicate_lines(),
+            C::DeleteLines => d.delete_lines(),
+            C::InsertLineBelow => {
+                if !d.read_only {
+                    // a new line below, whatever the caret's place
+                    let ends: Vec<Sel> = d.sels.iter().map(|s| Sel::caret(d.line_end(d.pos(s.head).line))).collect();
+                    let p = d.primary;
+                    d.set_sels(ends, p);
+                    d.type_text("\n");
+                }
+            }
+            C::AddCaretAbove => d.add_caret_vertical(-1, &mut meas),
+            C::AddCaretBelow => d.add_caret_vertical(1, &mut meas),
+            C::Fold => {
+                let l = d.pos(d.primary_sel().head).line;
+                if d.folds.folded_end(l).is_none() {
+                    d.toggle_fold(l);
+                }
+            }
+            C::Unfold => {
+                let l = d.pos(d.primary_sel().head).line;
+                d.folds.unfold(l);
+            }
+            C::JumpToBracket => {
+                let h = d.primary_sel().head;
+                if let Some((_, other)) = d.matching_bracket(h) {
+                    d.select(other, other);
+                }
+            }
+            C::WordWrap => {
+                self.set_wrap(cx, !self.wrap);
+                reveal = false;
+            }
+            C::Complete => {
+                let h = d.primary_sel().head;
+                self.notify(cx, CodeEvent::Completion { offset: h, trigger: None });
+                reveal = false;
+            }
+            C::GoToDefinition => {
+                let h = d.primary_sel().head;
+                self.notify(cx, CodeEvent::Definition { offset: h });
+                reveal = false;
+            }
+            C::Save => {
+                self.notify(cx, CodeEvent::Save);
+                reveal = false;
+            }
         }
         self.reveal |= reveal;
         self.flush(cx);
@@ -921,14 +1083,6 @@ impl CodeEditor {
         cx.focus();
         self.tooltip = None;
         let (w, h) = (self.size.width, self.size.height);
-        // the completion list
-        if let Some(i) = self.popup_row_at(x, y) {
-            if let Some(c) = &mut self.completion {
-                c.selected = i;
-            }
-            self.accept_completion(cx);
-            return Handled::Yes;
-        }
         // the scroll bars (renderfi::scrollbar): drag the thumb, page on the track
         for i in 0..2 {
             let Some(g) = self.bar_geom(i).filter(|_| button == PointerButton::Primary) else { continue };
@@ -986,7 +1140,7 @@ impl CodeEditor {
             if row >= self.rows() {
                 return Handled::Yes;
             }
-            let line = self.doc.folds.line_of(row);
+            let line = self.row_line(row).0;
             if x < self.m.marker {
                 self.notify(cx, CodeEvent::GutterClick { line });
             } else if x >= gw - self.m.fold - self.m.change {
@@ -1056,12 +1210,13 @@ impl CodeEditor {
         if row >= self.rows() {
             return None;
         }
-        let line = self.doc.folds.line_of(row);
+        let (line, sub) = self.row_line(row);
         let text = self.doc.line(line);
         let ins = self.deco.of(line, text)?;
         let lay = cx.text_layout(cut(text), &self.style, None);
         let raw = |c: usize| if c <= lay.text_len() { lay.caret(c).0 } else { lay.width() };
-        let (ox, top, sw) = (self.text_x() - self.scroll_x, self.row_y(row), self.deco.sw);
+        let shift = if sub == 0 { 0.0 } else { self.row_shift(cx, line, self.wrapping.segment(&self.doc, line, sub).0) };
+        let (ox, top, sw) = (self.text_x() - self.scroll_x - shift, self.row_y(row), self.deco.sw);
         let mut shift = 0.0;
         for i in ins.iter() {
             let xs = ox + raw(i.start) + shift;
@@ -1090,8 +1245,9 @@ impl CodeEditor {
             _ => None,
         })?;
         let lay = cx.text_layout(cut(text), &self.style, None);
-        let x = self.text_x() - self.scroll_x + if i.start <= lay.text_len() { lay.caret(i.start).0 } else { lay.width() } + k as f32 * self.deco.sw;
-        let rect = Rect::new(x, self.row_y(self.doc.folds.row_of(p.line)), self.deco.sw, self.lh);
+        let (row, a) = self.place(Pos::new(p.line, i.start));
+        let x = self.text_x() - self.scroll_x - self.row_shift(cx, p.line, a) + if i.start <= lay.text_len() { lay.caret(i.start).0 } else { lay.width() } + k as f32 * self.deco.sw;
+        let rect = Rect::new(x, self.row_y(row), self.deco.sw, self.lh);
         Some(ColorEdit { line: p.line, start: i.start, len: i.end - i.start, color, rect })
     }
 
@@ -1251,6 +1407,9 @@ impl CodeEditor {
             }
             BarGeom::new(Axis::Vertical, Rect::new(w - self.m.bar, 0.0, self.m.bar, h), false, h as f64, self.max_scroll_y(), self.scroll_y)
         } else {
+            if self.wrap {
+                return None;
+            }
             let (tw, total) = (self.text_w(), self.max_w + self.cw * 4.0);
             let t = self.bar_style.strip();
             (total > tw && tw > 0.0).then(|| BarGeom::new(Axis::Horizontal, Rect::new(self.text_x(), h - t, tw, t), false, tw as f64, (total - tw) as f64, self.scroll_x as f64)).flatten()
@@ -1282,7 +1441,7 @@ impl CodeEditor {
 
     /// The height of the overview mark of `line` in the scroll bar.
     fn mark_y(&self, line: usize) -> f32 {
-        (self.doc.folds.row_of(line) as f32 / self.rows().max(1) as f32 * (self.size.height - 2.0)).floor()
+        (self.line_row(line) as f32 / self.rows().max(1) as f32 * (self.size.height - 2.0)).floor()
     }
 
     /// Is an overview mark (a find match, a problem) at height `y` of the
@@ -1293,7 +1452,9 @@ impl CodeEditor {
     }
 
     fn drag_minimap(&mut self, y: f32) {
-        let row = self.minimap.first as f64 + (y / MINIMAP_LH) as f64;
+        // (the minimap has a row per line: the rows of a wrapped line are one)
+        let row = self.minimap.first + (y.max(0.0) / MINIMAP_LH) as usize;
+        let row = self.line_row(self.doc.folds.line_of(row)) as f64;
         self.scroll_y = row * self.lh as f64 - self.size.height as f64 / 2.0;
         self.clamp_scroll();
     }
@@ -1314,7 +1475,7 @@ impl CodeEditor {
         if self.working {
             let start = renderfi::time::Instant::now();
             let (r0, r1) = self.rows_in_view();
-            let last_visible = self.doc.folds.line_of(r1.max(r0 + 1) - 1);
+            let last_visible = self.row_line(r1.max(r0 + 1) - 1).0;
             let before = self.doc.hl.as_ref().map_or(0, |h| h.valid_lines());
             let n = self.doc.line_count();
             if let Some(h) = &mut self.doc.hl {
@@ -1370,7 +1531,10 @@ impl CodeEditor {
         if pos.col >= self.doc.line(pos.line).len() && !self.doc.line(pos.line).is_empty() && {
             let style = self.style;
             let lay = |t: &str| cx.text_layout(t, &style, None);
-            let w = self.meas(&lay).x(pos.line, self.doc.line(pos.line), pos.col);
+            let mut m = self.meas(&lay);
+            let text = self.doc.line(pos.line);
+            let a = self.place(pos).1;
+            let w = m.x(pos.line, text, pos.col) - if a > 0 { m.x(pos.line, text, a) } else { 0.0 };
             x - self.text_x() + self.scroll_x > w + self.cw
         } {
             return;
@@ -1443,58 +1607,60 @@ impl CodeEditor {
 
     // ---- painting ---------------------------------------------------------------
 
-    /// The rectangle of the completion list (local), if open.
-    fn popup_rect(&self) -> Option<Rect> {
-        let c = self.completion.as_ref()?;
-        let rows = c.shown.len().min(POPUP_ROWS) as f32;
-        let p = self.doc.pos(c.list.start.min(self.doc.len()));
-        let row = self.doc.folds.row_of(p.line);
-        let w = 320.0f32.min(self.size.width - 8.0);
-        let h = rows * self.lh + 4.0;
-        let below = self.row_y(row) + self.lh;
-        let y = if below + h > self.size.height && self.row_y(row) - h > 0.0 { self.row_y(row) - h } else { below };
-        let x = (self.text_x() + self.col_x_estimate(p) - self.scroll_x - 20.0).clamp(0.0, (self.size.width - w).max(0.0));
-        Some(Rect::new(x, y, w, h))
-    }
-
+    /// About the x of a place in its row (cells times the width of a character).
     fn col_x_estimate(&self, p: Pos) -> f32 {
         let t = self.doc.line(p.line);
-        t[..t.floor_char_boundary(p.col)].chars().map(|c| if c == '\t' { 4.0 } else { 1.0 }).sum::<f32>() * self.cw
+        let a = self.place(p).1;
+        t[a.min(p.col)..t.floor_char_boundary(p.col)].chars().map(|c| if c == '\t' { 4.0 } else { 1.0 }).sum::<f32>() * self.cw
     }
 
-    fn popup_row_at(&self, x: f32, y: f32) -> Option<usize> {
-        let r = self.popup_rect()?;
-        let c = self.completion.as_ref()?;
-        if x < r.x || x > r.x + r.width || y < r.y + 2.0 || y > r.y + r.height - 2.0 {
-            return None;
-        }
-        let i = c.top + ((y - r.y - 2.0) / self.lh) as usize;
-        (i < c.shown.len()).then_some(i)
-    }
-
-    fn paint_impl(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+    /// The sizes of the font and the box now, the rows, and the scroll
+    /// that shows the caret: what painting and the popups start from.
+    pub(crate) fn measure_now(&mut self, cx: &mut WidgetCx) {
         let mut style = cx.text_style();
         style.nowrap = true;
         self.style = style;
-        let m = p.text_layout("M", &style, None);
+        let m = cx.text_layout("M", &style, None);
         self.lh = m.height().ceil().max(4.0);
         self.cw = m.width().max(1.0);
         self.deco.sw = (self.lh - 2.0).max(8.0);
         self.size = cx.size();
-        self.now = cx.time();
-        self.skin.refresh(cx, colors);
-        // (taken out while painting: the code below borrows `self`)
-        let Some(col) = self.skin.take() else { return };
-        (self.m, self.bar_style) = (col.m, col.scrollbar);
-        let (w, h) = (self.size.width, self.size.height);
+        self.sync_rows();
         if self.reveal {
             self.reveal = false;
             self.scroll_to_caret(cx);
         }
         self.clamp_scroll();
+    }
+
+    fn paint_impl(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+        self.now = cx.time();
+        self.skin.refresh(cx, colors);
+        // (taken out while painting: the code below borrows `self`)
+        let Some(col) = self.skin.take() else { return };
+        (self.m, self.bar_style) = (col.m, col.scrollbar);
+        self.measure_now(cx);
+        let style = self.style;
+        let (w, h) = (self.size.width, self.size.height);
         let focused = cx.is_focused();
         let (r0, r1) = self.rows_in_view();
-        let lines: Vec<usize> = (r0..r1).map(|r| self.doc.folds.line_of(r)).collect();
+        // each row in view: its line, the columns it shows, and if it is
+        // the line's last row (a line is one row unless word wrap breaks it)
+        let mut vrows: Vec<(usize, usize, usize, bool)> = Vec::with_capacity(r1 - r0);
+        let mut br: Vec<usize> = Vec::new();
+        let mut br_line = usize::MAX;
+        for r in r0..r1 {
+            let (line, sub) = self.row_line(r);
+            if line != br_line {
+                br_line = line;
+                self.wrapping.segments(&self.doc, self.doc.line(line), &mut br);
+            }
+            let sub = sub.min(br.len());
+            let a = if sub == 0 { 0 } else { br[sub - 1] };
+            let (b, last) = br.get(sub).map_or((self.doc.line(line).len(), true), |&b| (b, false));
+            vrows.push((line, a, b, last));
+        }
+        let lines: Vec<usize> = vrows.iter().map(|r| r.0).collect();
         // tokenize up to the last line in view (within a budget)
         let n = self.doc.line_count();
         if let (Some(h), Some(&last)) = (&mut self.doc.hl, lines.last()) {
@@ -1505,7 +1671,7 @@ impl CodeEditor {
                 cx.request_frame();
             }
         }
-        let changes = self.doc.take_line_changes();
+        let changes = self.minimap_change.take();
         let gw = self.gutter_w();
         let tx = self.text_x();
         let text_right = w - self.right_w();
@@ -1523,7 +1689,8 @@ impl CodeEditor {
         // ---- gutter
         for (i, &line) in lines.iter().enumerate() {
             let y = self.row_y(r0 + i);
-            if self.line_numbers {
+            // (a number on the first row of a line only)
+            if self.line_numbers && vrows[i].1 == 0 {
                 let num = (line + 1).to_string();
                 let lay = p.text_layout(&num, &style, None);
                 let color = if caret_lines.contains(&line) { col.num_active } else { col.num };
@@ -1531,7 +1698,7 @@ impl CodeEditor {
             }
         }
         for mk in &self.doc.markers {
-            let row = self.doc.folds.row_of(mk.line);
+            let row = self.line_row(mk.line);
             if row < r0 || row >= r1 || (self.doc.folds.is_hidden(mk.line)) {
                 continue;
             }
@@ -1552,7 +1719,7 @@ impl CodeEditor {
         }
         // diagnostics with no breakpoint: a small mark in the marker column
         for d in &self.doc.diagnostics {
-            let row = self.doc.folds.row_of(d.start.line);
+            let row = self.line_row(d.start.line);
             if row < r0 || row >= r1 || d.severity > Severity::Warning || self.doc.markers.iter().any(|m| m.line == d.start.line && matches!(m.kind, MarkerKind::Breakpoint | MarkerKind::BreakpointDisabled)) {
                 continue;
             }
@@ -1573,7 +1740,7 @@ impl CodeEditor {
             }
             _ => Vec::new(),
         };
-        for (i, &line) in lines.iter().enumerate() {
+        for (i, &(line, seg_a, seg_b, last)) in vrows.iter().enumerate() {
             let y = self.row_y(r0 + i);
             toks.clear();
             self.doc.tokens_of(line, &mut toks);
@@ -1589,6 +1756,9 @@ impl CodeEditor {
             let start = self.doc.line_start(line);
             let raw_x = |c: usize| if c <= lay.text_len() { lay.caret(c).0 } else { lay.width() };
             let x_of = |c: usize| raw_x(c) + ins.as_ref().map_or(0.0, |v| sw * color_inlines(v).take_while(|i| i.start <= c).count() as f32);
+            // a row of a wrapped line: its text moves left by the rows before it
+            let shift = if seg_a == 0 { 0.0 } else { x_of(seg_a) };
+            let ox = ox - shift;
             let selected_here = self.doc.sels.iter().any(|s| !s.is_empty() && s.start() <= start + text.len() && s.end() >= start);
             if line == prim_line && !selected_here && focused {
                 p.rect(Rect::new(gw, y, text_right - gw, self.lh), col.current);
@@ -1596,7 +1766,7 @@ impl CodeEditor {
             // indent guides
             let indent = text.len() - text.trim_start_matches([' ', '\t']).len();
             let unit = self.doc.tab_size.max(1);
-            if !text.trim().is_empty() && !text.starts_with('\t') {
+            if seg_a == 0 && !text.trim().is_empty() && !text.starts_with('\t') {
                 let mut k = unit;
                 while k < indent + 1 && k <= indent {
                     let gx = ox + (k - unit) as f32 * self.cw;
@@ -1605,6 +1775,12 @@ impl CodeEditor {
                     }
                     k += unit;
                 }
+            }
+            // a row of a wrapped line shows its own columns only
+            let clipped = !(seg_a == 0 && last);
+            if clipped {
+                let right = if last { text_right } else { ox + x_of(seg_b) };
+                p.push_clip(Rect::new(ox + shift, y, (right - ox - shift).max(0.0), self.lh), 0.0);
             }
             // selections
             for (si, s) in self.doc.sels.iter().enumerate() {
@@ -1730,17 +1906,21 @@ impl CodeEditor {
                 }
                 p.stroke(verbs, c, 1.0);
             }
-            // carets
+            if clipped {
+                p.pop_clip();
+            }
+            // carets (a caret at the end of a row shows at the start of the next)
+            let on_row = |at: usize| at >= start + seg_a && (at < start + seg_b || (last && at <= start + text.len()));
             if focused || self.doc.sels.len() > 1 {
                 for s in &self.doc.sels {
-                    if s.head >= start && s.head <= start + text.len() {
+                    if on_row(s.head) {
                         let cx0 = ox + x_of(s.head - start);
                         p.rect(Rect::new(cx0.round() - 0.5, y + 1.0, 2.0, self.lh - 2.0), col.caret);
                     }
                 }
             }
             // the input method's text at the caret
-            if !self.preedit.is_empty() && line == prim_line {
+            if !self.preedit.is_empty() && line == prim_line && on_row(prim.head) {
                 let cx0 = ox + x_of(prim.head - start);
                 let pl = p.text_layout(&self.preedit, &style, None);
                 p.rect(Rect::new(cx0, y, pl.width(), self.lh), col.bg);
@@ -1752,6 +1932,9 @@ impl CodeEditor {
 
         // ---- fold markers
         for (i, &line) in lines.iter().enumerate() {
+            if vrows[i].1 != 0 {
+                continue;
+            }
             let folded = self.doc.folds.folded_end(line).is_some();
             if !folded && !self.doc.foldable(line, &line_toks[i]) {
                 continue;
@@ -1805,101 +1988,15 @@ impl CodeEditor {
             }
         }
 
-        // ---- popups: signature help, completions, the tooltip
-        let prim_row = self.doc.folds.row_of(prim_line);
-        // (the text of the popups wraps; the lines of the editor do not)
-        let wrapped = TextStyle { nowrap: false, ..style };
-        if let Some(sig) = &self.signature {
-            let lay = p.text_layout(&sig.label, &style, None);
-            let pw = (lay.width() + 16.0).min(w - 8.0);
-            let doc_lay = (!sig.doc.is_empty()).then(|| p.text_layout(&sig.doc, &style, Some(pw - 16.0)));
-            let ph = self.lh + 8.0 + doc_lay.as_ref().map_or(0.0, |d| d.height() + 4.0);
-            let x = (ox + self.col_x_estimate(self.doc.pos(prim.head))).clamp(0.0, (w - pw).max(0.0));
-            let y = (self.row_y(prim_row) - ph - 2.0).max(0.0);
-            p.shadow(Rect::new(x, y, pw, ph), 4.0, 8.0, 0x6000_0000);
-            p.rounded_rect(Rect::new(x, y, pw, ph), 4.0, col.popup);
-            p.border(Rect::new(x, y, pw, ph), 4.0, 1.0, col.popup_border);
-            let mut runs = vec![(sig.label.len(), col.popup_fg)];
-            if let Some(&(a, b)) = sig.params.get(sig.active) {
-                runs = vec![(a, col.popup_fg), (b, col.tokens[Kind::Function as usize]), (sig.label.len(), col.popup_fg)];
-            }
-            p.draw_text_runs(&lay, x + 8.0, y + 4.0, &runs);
-            if let Some(d) = doc_lay {
-                p.draw_text(&d, x + 8.0, y + 8.0 + self.lh, col.num);
-            }
-        }
-        if let (Some(r), Some(c)) = (self.popup_rect(), &self.completion) {
-            p.shadow(r, 4.0, 10.0, 0x7000_0000);
-            p.rounded_rect(r, col.popup_radius, col.popup);
-            p.border(r, col.popup_radius, 1.0, col.popup_border);
-            p.push_clip(r, col.popup_radius);
-            for (k, &idx) in c.shown.iter().enumerate().skip(c.top).take(POPUP_ROWS) {
-                let item = &c.list.items[idx];
-                let y = r.y + 2.0 + (k - c.top) as f32 * self.lh;
-                if k == c.selected {
-                    p.rect(Rect::new(r.x + 2.0, y, r.width - 4.0, self.lh), col.popup_sel);
-                }
-                let (letter, var) = item.kind.icon();
-                // the kind's color is the color of a token
-                let ic = Kind::ALL.iter().find(|k| k.css_var() == var).map_or(col.fg, |k| col.tokens[*k as usize]);
-                if let Some(color) = item.color {
-                    // a color item: the color itself
-                    swatch(p, Rect::new(r.x + 5.0, y, self.lh, self.lh), color, col.popup_fg);
-                } else {
-                    p.rounded_rect(Rect::new(r.x + 6.0, y + 3.0, self.lh - 6.0, self.lh - 6.0), 2.0, (ic & 0x00FF_FFFF) | 0x3300_0000);
-                    let il = p.text_layout(&letter.to_string(), &style, None);
-                    p.draw_text(&il, r.x + 6.0 + (self.lh - 6.0 - il.width()) / 2.0, y, ic);
-                }
-                let lay = p.text_layout(&item.label, &style, None);
-                p.draw_text(&lay, r.x + self.lh + 4.0, y, col.popup_fg);
-                if !item.detail.is_empty() {
-                    let dl = p.text_layout(&item.detail, &style, None);
-                    let dx = (r.x + r.width - dl.width() - 8.0).max(r.x + self.lh + 12.0 + lay.width());
-                    p.draw_text(&dl, dx, y, col.num);
-                }
-            }
-            p.pop_clip();
-            // what the selected item is, beside the list (under it when there is no room)
-            if let Some(item) = c.current().filter(|i| !i.doc.is_empty()) {
-                let dw = 300.0f32.min(w - 8.0);
-                let dl = p.text_layout(&item.doc, &wrapped, Some(dw - 16.0));
-                let dh = dl.height() + 10.0;
-                let (dx, dy) = if r.x + r.width + 2.0 + dw <= w {
-                    (r.x + r.width + 2.0, r.y)
-                } else if r.x - dw - 2.0 >= 0.0 {
-                    (r.x - dw - 2.0, r.y)
-                } else {
-                    (r.x, r.y + r.height + 2.0)
-                };
-                let dr = Rect::new(dx, dy, dw, dh);
-                p.shadow(dr, 4.0, 10.0, 0x7000_0000);
-                p.rounded_rect(dr, col.popup_radius, col.popup);
-                p.border(dr, col.popup_radius, 1.0, col.popup_border);
-                p.draw_text(&dl, dx + 8.0, dy + 5.0, col.popup_fg);
-            }
-        }
-        if let Some((x, y, text, picture)) = &self.tooltip {
-            let lay = p.text_layout(text, &wrapped, Some(420.0));
-            let (pw, ph) = picture.as_ref().map_or((0.0, 0.0), |q| (q.width, q.height + 6.0));
-            let (tw, th) = (lay.width().max(pw) + 16.0, if text.is_empty() { ph + 4.0 } else { lay.height() + ph + 10.0 });
-            let tx0 = x.min(w - tw - 4.0).max(0.0);
-            let row_top = self.row_y(((*y as f64 + self.scroll_y) / self.lh as f64) as usize);
-            let ty = if row_top - th - 2.0 > 0.0 { row_top - th - 2.0 } else { row_top + self.lh + 2.0 };
-            p.shadow(Rect::new(tx0, ty, tw, th), 4.0, 8.0, 0x6000_0000);
-            p.rounded_rect(Rect::new(tx0, ty, tw, th), 4.0, col.popup);
-            p.border(Rect::new(tx0, ty, tw, th), 4.0, 1.0, col.popup_border);
-            if let Some(q) = picture {
-                // (squares behind it: a picture with clear parts shows what is clear)
-                let r = Rect::new(tx0 + 8.0, ty + 5.0, q.width, q.height);
-                checker(p, r, 8.0);
-                if q.vector {
-                    p.svg(&q.src, r, 0xFF20_2020);
-                } else {
-                    p.image(&q.src, r);
-                }
-            }
-            if !text.is_empty() {
-                p.draw_text(&lay, tx0 + 8.0, ty + 5.0 + ph, col.popup_fg);
+        // the popups (completions, signature help, the tooltip) are nodes
+        // in the top layer (popups.rs): when what they show changed, the
+        // widgets make them again at the next frame
+        let (prim_row, prim_a) = self.place(self.doc.pos(prim.head));
+        if self.completion.is_some() || self.signature.is_some() || self.tooltip.is_some() || self.popups_shown {
+            let now = self.overlays(cx);
+            self.popups_shown = !now.is_empty();
+            if now != self.popups_fetched {
+                cx.request_frame();
             }
         }
 
@@ -1907,7 +2004,7 @@ impl CodeEditor {
         if focused {
             let pl = self.doc.pos(prim.head);
             let lay = p.text_layout(cut(self.doc.line(pl.line)), &style, None);
-            let x = ox + if pl.col <= lay.text_len() { lay.caret(pl.col).0 } else { lay.width() } + self.deco.shift(pl.line, self.doc.line(pl.line), pl.col);
+            let x = ox + if pl.col <= lay.text_len() { lay.caret(pl.col).0 } else { lay.width() } + self.deco.shift(pl.line, self.doc.line(pl.line), pl.col) - self.row_shift(cx, pl.line, prim_a);
             cx.set_ime_area(Rect::new(x, self.row_y(prim_row), 2.0, self.lh));
         }
         let _ = n;
@@ -2008,13 +2105,37 @@ impl CodeEditor {
             self.minimap.tiles.insert(t, tile);
         }
         // the part in view
-        let top = ((self.scroll_y / self.lh as f64) - first as f64) as f32 * MINIMAP_LH;
+        // (with word wrap the minimap has a row per line: the line at the top of the view)
+        let view_row = if self.wrap { self.doc.folds.row_of(self.row_line((self.scroll_y / self.lh as f64) as usize).0) as f64 } else { self.scroll_y / self.lh as f64 };
+        let top = (view_row - first as f64) as f32 * MINIMAP_LH;
         let len = (self.size.height / self.lh) * MINIMAP_LH;
         p.rect(Rect::new(x, top, MINIMAP_W, len), col.slider);
     }
 }
 
 impl NativeWidget for CodeEditor {
+    /// The find bar (made by the widgets) is a child node: the editor puts
+    /// it at the top right, over the text.
+    fn places_children(&self) -> bool {
+        true
+    }
+
+    fn layout(&mut self, _cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        // (the column of the scroll bar and the minimap stays free)
+        let right = self.m.bar + if self.minimap_on { MINIMAP_W } else { 0.0 } + 4.0;
+        let room = (size.width - right - 8.0).max(0.0);
+        self.bar_h = 0.0;
+        for i in 0..children.len() {
+            let want = children.measure(i, Size::new(room, f32::INFINITY));
+            if want.height <= 0.0 {
+                continue;
+            }
+            let w = want.width.min(room);
+            children.place(i, Rect::new((size.width - right - w).max(0.0), 0.0, w, want.height));
+            self.bar_h = self.bar_h.max(want.height);
+        }
+    }
+
     fn heap_bytes(&self) -> usize {
         self.doc.heap_bytes() + renderfi::mem::vec_bytes(&self.events)
     }
@@ -2029,6 +2150,7 @@ impl NativeWidget for CodeEditor {
         if self.size.width == 0.0 {
             self.size = cx.size();
         }
+        self.sync_rows();
         match event {
             Event::PointerDown { x, y, button, mods } => self.pointer_down(cx, *x, *y, *button, *mods),
             Event::PointerMove { x, y, mods, .. } => {
@@ -2129,6 +2251,7 @@ impl NativeWidget for CodeEditor {
 
     fn props_changed(&mut self, cx: &mut WidgetCx, changed: &[Atom]) {
         self.read_props(cx, Some(changed));
+        self.sync_rows();
         self.flush(cx);
     }
 

@@ -220,8 +220,10 @@ fn styled_editor(light: bool) -> Test {
 fn golden_dark_and_light() {
     for (light, name) in [(false, "code-editor-dark"), (true, "code-editor-light")] {
         let mut t = styled_editor(light);
-        // the tree dump and a hash of the pixels (a PNG goes to out/golden only on a mismatch)
-        let picture = t.screenshot_of(&rf_testkit::id("ed"));
+        // the tree dump and a hash of the pixels (a PNG goes to out/golden
+        // only on a mismatch). The whole window: the popups are in the top
+        // layer and may reach past the editor.
+        let picture = t.screenshot();
         golden().check(name).text("txt", &t.ui.dump_tree()).hash(&picture).finish();
     }
 }
@@ -361,7 +363,13 @@ fn tools_see_the_parts_and_edit_lines() {
     code::set_completions(&mut t.ui, ed, Some(Completions { items, start: 3, end: None }));
     let parts = t.ui.regions(ed).unwrap();
     common::check_regions(&parts, t.rect_of(ed), true);
-    let list = parts.iter().find(|p| p.kind == "completion").expect("the list");
-    assert_eq!(list.children.iter().map(|p| p.label.as_str()).collect::<Vec<_>>(), ["push", "pop", "len"]);
-    assert!(list.children[0].state.selected);
+    // the list is not a part of the editor: it is nodes in the top layer
+    assert!(parts.iter().all(|p| p.kind != "completion"));
+    t.update();
+    let pops = t.app.overlays_of(ed);
+    assert_eq!(pops.len(), 1);
+    let rows = t.ui.select("native-popup.completion native-popup-row").unwrap();
+    let labels: Vec<String> = rows.iter().map(|&r| t.ui.get(r, "label").unwrap().as_str().unwrap().to_string()).collect();
+    assert_eq!(labels, ["push", "pop", "len"]);
+    assert_eq!(t.ui.get(rows[0], "selected").unwrap(), Value::Bool(true));
 }

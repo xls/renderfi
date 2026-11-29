@@ -1,0 +1,25 @@
+<box class="demo t-fonts">
+  <text class="hint">@font-face loads a font file of the app, here fonts/mono.ttf (Noto Sans Mono, one of the bundled fonts). OpenType features change the shapes: ligatures (liga) and digits of one width (tnum). A variable font has axes, such as its weight (wght): font-variation-settings sets them, and they animate. The bundled fonts are not variable, so the weight is drawn wider or thinner.</text>
+  <box class="row cards">
+    <box class="widget-card">
+      <text class="label">font-variation-settings: "wght" 100 to 900</text>
+      <text class="vary">Variable weight</text>
+    </box>
+    <box class="widget-card">
+      <text class="label">@font-face { font-family: "Showcase Mono"; src: url(fonts/mono.ttf) }</text>
+      <text class="face">The quick brown fox, 0123456789</text>
+    </box>
+    <box class="widget-card">
+      <text class="label">font-variant-ligatures: normal, then none</text>
+      <text class="liga">office, fluffy, affinity</text>
+      <text class="liga off">office, fluffy, affinity</text>
+    </box>
+    <box class="widget-card">
+      <text class="label">font-variant-numeric: normal, then tabular-nums ("tnum")</text>
+      <box class="row">
+        <box class="col"><text class="num">1111.11</text><text class="num">8080.08</text></box>
+        <box class="col tab"><text class="num">1111.11</text><text class="num">8080.08</text></box>
+      </box>
+    </box>
+  </box>
+</box>

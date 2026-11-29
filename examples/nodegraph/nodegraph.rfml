@@ -1,44 +1,78 @@
-<!-- A node editor: the <node-graph> is one native widget (rf-widgets::nodegraph)
-     between normal boxes. It takes part in layout, focus and themes. -->
+<!-- A node editor (rf-nodegraph). The nodes are real UI: text, sliders, a
+     select. The graph draws the wires between the ports. -->
 <box id="root">
   <style>
-    :root { --bg: #16181c; --panel: #23262c; --text: #d8dbe0; --muted: #8b93a1; --accent: #4a8cff;
-            --graph-bg: #1b1d21; --graph-grid: #24272d; --graph-node: #2e3239; --graph-header: #3d4450;
-            --graph-text: #d8dbe0; --graph-wire: #8a93a3 }
-    :root.light { --bg: #e9ebef; --panel: #f6f7f9; --text: #20242b; --muted: #5d6572; --accent: #1f6feb;
-            --graph-bg: #fbfbfc; --graph-grid: #e6e8ec; --graph-node: #ffffff; --graph-header: #dfe3ea;
-            --graph-text: #20242b; --graph-wire: #7c8696 }
+    :root { --bg: #16181c; --panel: #23262c; --surface: #2a2e35; --border: #3a404a; --text: #d8dbe0; --muted: #8b93a1; --accent: #4a8cff;
+            --graph-bg: #1b1d21; --graph-grid: #2a2e35; --graph-node: #2a2e35; --graph-wire: #8a93a3 }
+    :root.light { --bg: #e9ebef; --panel: #f6f7f9; --surface: #ffffff; --border: #cfd4dc; --text: #20242b; --muted: #5d6572; --accent: #1f6feb;
+            --graph-bg: #fbfbfc; --graph-grid: #dde0e6; --graph-node: #ffffff; --graph-wire: #7c8696 }
     #root { flex-direction: column; background-color: var(--bg); color: var(--text); font-size: 13 }
     .bar { flex-direction: row; align-items: center; gap: 8; padding: 6 10; background-color: var(--panel) }
     .title { font-weight: bold }
     .grow { flex-grow: 1 }
-    .button { padding: 4 10; border-radius: 4; background-color: var(--graph-header); cursor: pointer }
+    .button { padding: 4 10; border-radius: 4; background-color: var(--surface); cursor: pointer }
     .button:hover { background-color: var(--accent); color: #ffffff }
     .muted { color: var(--muted) }
-    node-graph { flex-grow: 1; margin: 8; border-radius: 6; border-width: 1; border-color: var(--graph-header) }
+    node-graph { flex-grow: 1; margin: 8; border-radius: 6; border: 1px solid var(--border) }
+    graph-node { width: 170 }
+    graph-node .value { color: var(--accent); font-family: monospace }
+    graph-node slider { margin: 2 0 }
+    .swatch { height: 28; border-radius: 4; background: linear-gradient(90deg, #1d3a6e, #4a8cff, #ffd27a) }
+    /* the look of a wire is CSS */
+    graph-edge.signal { color: #e0a13c; --edge-width: 2.5; --edge-marker-end: arrow }
+    graph-edge select { min-width: 74 }
+    .note { padding: 2 6; border-radius: 4; background-color: var(--panel); border: 1px solid var(--border) }
   </style>
   <box class="bar">
     <text class="title">Node graph</text>
-    <text class="muted">drag nodes and ports, middle drag pans, the wheel zooms</text>
+    <text class="muted">drag nodes and ports; a drag on the background pans, with Shift it selects; the wheel zooms</text>
     <box class="grow"/>
     <text class="muted" text={graph.zoom}>100%</text>
     <text class="button" on-click="graph.fit">Fit</text>
     <text class="button" on-click="graph.reset">Reset view</text>
     <text class="button" on-click="graph.theme">Theme</text>
   </box>
-  <node-graph id="graph" zoom="1" pan-x="20" pan-y="10"
-      src="node noise 'Noise' 30 30 in: scale detail out: value;
-           node ramp 'Color ramp' 250 20 in: factor out: color alpha;
-           node tex 'Image' 30 170 in: uv out: color;
-           node mix 'Mix' 470 110 in: a b factor out: color;
-           node bump 'Bump' 250 230 in: height strength out: normal;
-           node out 'Material' 700 150 in: color normal alpha;
-           wire noise.value ramp.factor;
-           wire ramp.color mix.a;
-           wire tex.color mix.b;
-           wire noise.value bump.height;
-           wire mix.color out.color;
-           wire bump.normal out.normal"/>
+  <node-graph id="graph" grid="dots" snap="10" pan-x="20" pan-y="10">
+    <graph-node id="noise" x="30" y="30">
+      <text class="node-title">Noise</text>
+      <box class="node-row"><text class="grow">Value</text><text class="value" text={graph.noise}>0.50</text><node-port name="value" side="right" kind="float"/></box>
+      <box class="node-row"><text>Scale</text></box>
+      <slider id="scale" min="0" max="10" value="4" on-change="graph.scale"/>
+    </graph-node>
+    <graph-node id="image" x="30" y="210">
+      <text class="node-title">Image</text>
+      <box class="swatch"/>
+      <box class="node-row"><text class="grow">Color</text><node-port name="color" side="right" kind="color"/></box>
+    </graph-node>
+    <graph-node id="ramp" x="270" y="20">
+      <text class="node-title">Color ramp</text>
+      <box class="node-row"><node-port name="factor" side="left" kind="float"/><text class="grow">Factor</text></box>
+      <box class="node-row"><text class="grow">Color</text><node-port name="color" side="right" kind="color"/></box>
+    </graph-node>
+    <graph-node id="mix" x="510" y="110">
+      <text class="node-title">Mix</text>
+      <box class="node-row"><node-port name="a" side="left" kind="color"/><text class="grow">A</text><text>Color</text><node-port name="color" side="right" kind="color"/></box>
+      <box class="node-row"><node-port name="b" side="left" kind="color"/><text>B</text></box>
+      <box class="node-row"><node-port name="factor" side="left" kind="float"/><text>Factor</text></box>
+      <slider id="factor" min="0" max="1" value="0.5"/>
+      <node-toolbar><graph-button do="delete" label="Delete"><text>x</text></graph-button></node-toolbar>
+    </graph-node>
+    <graph-node id="out" x="760" y="150">
+      <text class="node-title">Material</text>
+      <box class="node-row"><node-port name="color" side="left" kind="color"/><text>Color</text></box>
+      <box class="node-row"><node-port name="alpha" side="left" kind="float"/><text>Alpha</text></box>
+      <node-resizer/>
+    </graph-node>
+    <graph-edge from="noise.value" to="ramp.factor" class="signal" animated/>
+    <graph-edge from="ramp.color" to="mix.a"/>
+    <graph-edge from="image.color" to="mix.b" kind="smooth">
+      <select id="blend" value="mix"><option value="mix">Mix</option><option value="add">Add</option><option value="multiply">Multiply</option></select>
+    </graph-edge>
+    <graph-edge from="noise.value" to="mix.factor" kind="step"/>
+    <graph-edge from="mix.color" to="out.color"><text class="note">rgb</text></graph-edge>
+    <graph-minimap place="bottom-right"/>
+    <graph-controls place="bottom-left"/>
+  </node-graph>
   <box class="bar">
     <text class="muted">Last edit:</text>
     <text text={graph.last}>none</text>

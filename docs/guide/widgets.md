@@ -35,7 +35,7 @@ pub fn wiring(events: Vec<Input>) -> Vec<String> {
 }
 ```
 
-- `Widgets::install(&mut ui, &WidgetsInfo::default())` adds the node types of every widget group (the form widgets, the dock, the data grid, the code editor, the node graph) and the default look. `WidgetsInfo` has one switch per group and one for the look (`style`). Call it before you load markup that uses the widgets. Load your own stylesheets after it, so that they can change the look.
+- `Widgets::install(&mut ui, &WidgetsInfo::default())` adds the node types of every widget group (the form widgets, the dock, the data grid, the code editor) and the default look. `WidgetsInfo` has one switch per group and one for the look (`style`). Call it before you load markup that uses the widgets. Load your own stylesheets after it, so that they can change the look.
 - The node types must be there before the markup. The `Widgets` object may come before or after it (`Widgets::new`). Widgets that are in the tree get their parts at once. Widgets that come later get them at the next update.
 - Code that only draws (a test, a renderer) needs no `Widgets`: `rf_widgets::install(&mut ui, &info)` adds the types and the look. `Widgets::new(&mut ui)` makes the `Widgets` for a UI that has them.
 - Give the input to `widgets.input(&mut ui, event)`. It returns the actions for your app: value changes, chosen menu items, and every action that is not a widget's own (those start with `widget:`).
@@ -1406,7 +1406,9 @@ Cells can be widgets and components: a `grid-template` child (or `Column::templa
 
 ## code-editor
 
-A code editor for IDEs and shader editors: syntax colors, folding, many carets, find and replace with regexes, a minimap, diagnostics, and editor services for language servers. A million lines stay fast. It has its own page: [code-editor.md](code-editor.md).
+A code editor for IDEs and shader editors: syntax colors, folding, many carets, a find and replace bar with regexes, go to line, word wrap, a minimap, diagnostics, and editor services for language servers. A million lines stay fast. It has its own page: [code-editor.md](code-editor.md).
+
+The widgets make two kinds of nodes for it. The find bar (Ctrl+F) is a child of the editor: `code-find-bar` with the rows `code-find-row`, `code-replace-row` and `code-goto-row`, the fields `code-find-input`, `code-replace-input` and `code-goto-input`, the buttons `code-find-button`, `code-find-toggle` and `code-find-expand`, and the count `code-find-count` ([Find and replace](code-editor.md#find-and-replace)). The popups are in the top layer: `native-popup` with `native-popup-body`, `native-popup-row`, `native-popup-icon`, `native-popup-swatch`, `native-popup-label`, `native-popup-detail`, `native-popup-line`, `native-popup-text`, `native-popup-doc` and `native-popup-picture` ([Popups](code-editor.md#popups)). Any native widget can have such popups (`rf_widgets::overlay`).
 
 ```html
 <box style="flex-direction: column; height: 200">
@@ -1467,6 +1469,10 @@ Helpers: `carousel::index(ui, node)`, `carousel::go_to(ui, node, 2)`, `carousel:
 Limits: a drag that ends over the node it started on still counts as a click on that node. There is no live region yet.
 
 To write a carousel of your own, see [Children with a transform](native-widgets.md#children-with-a-transform-a-custom-carousel).
+
+## node-graph
+
+A node editor: nodes that hold any markup, ports, wires, pan and zoom. It is not in rf-widgets: it has its own optional crate, `rf-nodegraph`, with its own page: [node-graph.md](node-graph.md). Call `rf_nodegraph::install(&mut ui)` next to the widgets.
 
 ## chart and markdown
 
@@ -1741,7 +1747,7 @@ The widgets set only what they need to work. `STYLE` is the default look. A whol
 
 Text properties are inherited. A font set on the widget, or on the root, reaches its labels, its popup and its tooltip.
 
-Three widgets paint in code: `data-grid`, `node-graph` and `code-editor`. They take the CSS font and `color` of their node and the box properties of their node. The rest is CSS variables.
+Two widgets paint in code: `data-grid` and `code-editor`. They take the CSS font and `color` of their node and the box properties of their node. The rest is CSS variables.
 
 The part names are a public interface: they do not change. A part has two spellings in a stylesheet:
 
@@ -1800,7 +1806,6 @@ Scroll bars of every scroll container (`tree-view`, `property-grid`, popups): th
 | widget | CSS on the node | variables (see [Skinning widgets](skinning.md#native-widgets)) | icons | fixed in code |
 |---|---|---|---|---|
 | `data-grid` | the font, `color`, the box. The cell editor is a node: `.grid-editor` | colors of cells, header, lines, stripes, selection (`--grid-*`). `--grid-row-height`, `--grid-header-height`, `--grid-cell-padding`, `--grid-check-size`, `--grid-check-radius`, `--grid-header-font-weight`. scroll bars `--grid-scrollbar-*` | `--grid-icon-check`, `--grid-icon-sort-asc`, `--grid-icon-sort-desc`, `--grid-icon-group-open`, `--grid-icon-group-closed` | cell lines are 1 px. the active cell's outline is 2 px. the smaller font of row numbers is 1 px less |
-| `node-graph` | the font family, the box | colors `--graph-*`. `--graph-node-radius`, `--graph-wire-width`, `--graph-node-line`. text `--graph-title-size`, `--graph-label-size`, `--graph-title-weight`. sizes `--graph-node-width`, `--graph-header-height`, `--graph-row-height`, `--graph-port-radius` | none | the grid spacing. wires are curves. ports are circles |
 | `code-editor` | the font (`font-family`, `font-size`), the box | every color is a `--code-*` variable. columns `--code-marker-width`, `--code-fold-width`, `--code-change-width`. `--code-scrollbar-size`, `--code-scrollbar-radius`, `--code-popup-radius` | `--code-icon-fold-open`, `--code-icon-fold-closed` | marker shapes (breakpoints, bookmarks). the minimap's width. squiggles |
 
 Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`, `--backdrop` (behind modal dialogs), `--ok`, `--warn`, `--danger` (toasts), `--tab-hover`, `--tab-indicator`, `--progress-track`, `--selection`, `--selection-fg`, `--tree-odd`, `--tree-hover`, `--tree-active`, `--tree-icon`, `--tree-guide`, `--tree-match`.

@@ -176,12 +176,7 @@
             <dock id="dock" class="tall">
               <dock-split axis="row">
                 <dock-area>
-                  <dock-panel id="graph-panel" title="Node graph">
-                    <node-graph id="graph" class="tall" zoom="0.7" pan-x="6" pan-y="4"
-                        src="node noise 'Noise' 10 10 in: scale out: value;
-                             node ramp 'Color ramp' 210 50 in: factor out: color alpha;
-                             wire noise.value ramp.factor"/>
-                  </dock-panel>
+                  <dock-panel id="scene-panel" title="Scene"><text style="padding: 8">The first tab of a dock area.</text></dock-panel>
                   <dock-panel id="notes-panel" title="Notes"><text style="padding: 8">A second tab.</text></dock-panel>
                 </dock-area>
                 <dock-area size="110">

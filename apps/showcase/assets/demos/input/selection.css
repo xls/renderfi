@@ -1,0 +1,8 @@
+/* Selecting text is opt-in. user-select is inherited: set it on a box
+   and every text inside can be selected. */
+.i-select .log { user-select: text }
+.i-select .log text { font-family: mono; font-size: 12 }
+.i-select .contained { user-select: contain }
+.i-select .field { width: 260 }
+/* the selection takes the accent colour (it is inherited) */
+.i-select::selection { background-color: var(--accent) }

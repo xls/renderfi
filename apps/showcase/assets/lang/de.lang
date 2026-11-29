@@ -1,0 +1,9 @@
+# German texts of the Languages demo (demos/text/languages.rfml)
+lang.title = Einstellungen
+lang.name = Name
+lang.name-hint = Ihr Name
+lang.volume = Lautstärke
+lang.notify = Benachrichtigungen zeigen
+lang.files = {count} Dateien, {size} MB
+lang.cancel = Abbrechen
+lang.save = Speichern

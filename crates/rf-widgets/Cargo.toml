@@ -9,7 +9,7 @@ description = "renderfi widgets built only on the public renderfi API: docking, 
 # defaults off and lists the groups it uses. Markup that uses a widget of a
 # group that is off gets an error that names the feature.
 [features]
-default = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "code-editor", "node-graph", "skins"]
+default = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "code-editor", "skins"]
 # The `Widgets` router, popups and tooltips, and the form widgets: buttons,
 # select, menus, checkbox, toggle, radio, slider, number field, combo-box,
 # tabs, toolbar, dialogs, toasts, progress, accordion, breadcrumbs, search
@@ -24,7 +24,6 @@ dock = []
 # The date, time and colour pickers.
 pickers = ["basic"]
 code-editor = ["dep:rf-syntax"]
-node-graph = []
 # The built-in skins (harbor, mono, slate) and skin switching.
 skins = ["basic"]
 

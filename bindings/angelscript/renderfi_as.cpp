@@ -1649,6 +1649,72 @@ inline void fromC(const RfFileDialogInfo& c, M_RfFileDialogInfo& m) {
     m.acceptLabel.assign(c.acceptLabel ? c.acceptLabel : "", c.acceptLabel ? c.acceptLabelLength : 0);
 }
 
+// A change of the view of a node-graph, for rfNodeGraphSetView. Zero it, set sType and mode, then the fields the mode uses.
+struct M_RfNodeGraphViewInfo {
+    RfNodeGraphViewMode mode{};
+    float panX{};
+    float panY{};
+    float zoom{};
+    float padding{};
+};
+inline void toC(const M_RfNodeGraphViewInfo& m, RfNodeGraphViewInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO;
+    c.pNext = nullptr;
+    c.mode = m.mode;
+    c.panX = (float)(m.panX);
+    c.panY = (float)(m.panY);
+    c.zoom = (float)(m.zoom);
+    c.padding = (float)(m.padding);
+}
+inline void fromC(const RfNodeGraphViewInfo& c, M_RfNodeGraphViewInfo& m) {
+    m.mode = c.mode;
+    m.panX = (float)(c.panX);
+    m.panY = (float)(c.panY);
+    m.zoom = (float)(c.zoom);
+    m.padding = (float)(c.padding);
+}
+
+// The view of a node-graph, from rfNodeGraphGetView: view = graph * zoom + pan.
+struct M_RfNodeGraphView {
+    float panX{};
+    float panY{};
+    float zoom{};
+};
+inline void toC(const M_RfNodeGraphView& m, RfNodeGraphView& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW;
+    c.pNext = nullptr;
+    c.panX = (float)(m.panX);
+    c.panY = (float)(m.panY);
+    c.zoom = (float)(m.zoom);
+}
+inline void fromC(const RfNodeGraphView& c, M_RfNodeGraphView& m) {
+    m.panX = (float)(c.panX);
+    m.panY = (float)(c.panY);
+    m.zoom = (float)(c.zoom);
+}
+
+// A point to convert, for rfNodeGraphConvertPoint.
+struct M_RfNodeGraphPointInfo {
+    RfNodeGraphPointSpace space{};
+    float x{};
+    float y{};
+};
+inline void toC(const M_RfNodeGraphPointInfo& m, RfNodeGraphPointInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO;
+    c.pNext = nullptr;
+    c.space = m.space;
+    c.x = (float)(m.x);
+    c.y = (float)(m.y);
+}
+inline void fromC(const RfNodeGraphPointInfo& c, M_RfNodeGraphPointInfo& m) {
+    m.space = c.space;
+    m.x = (float)(c.x);
+    m.y = (float)(c.y);
+}
+
 // The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none.
 struct M_RfTreeEvent {
     RfTreeEventType type{};
@@ -4800,6 +4866,41 @@ void g_rfSetSkinCss(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetSkinCss", r); return; }
 }
 
+void g_rfNodeGraphSetView(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNodeGraphViewInfo c1{};
+    toC(*static_cast<const M_RfNodeGraphViewInfo*>(gen->GetArgAddress(1)), c1, s);
+    RfResult r = rfNodeGraphSetView(self, v0, &c1);
+    if (r < 0) { fail("rfNodeGraphSetView", r); return; }
+}
+
+void g_rfNodeGraphGetView(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNodeGraphView o2{};
+    o2.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW;
+    RfResult r = rfNodeGraphGetView(self, v0, &o2);
+    if (r < 0) { fail("rfNodeGraphGetView", r); return; }
+    M_RfNodeGraphView rv_; fromC(o2, rv_); gen->SetReturnObject(&rv_);
+}
+
+void g_rfNodeGraphConvertPoint(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfNodeGraphPointInfo c1{};
+    toC(*static_cast<const M_RfNodeGraphPointInfo*>(gen->GetArgAddress(1)), c1, s);
+    float o3{};
+    float o4{};
+    RfResult r = rfNodeGraphConvertPoint(self, v0, &c1, &o3, &o4);
+    if (r < 0) { fail("rfNodeGraphConvertPoint", r); return; }
+    *static_cast<float*>(gen->GetArgAddress(2)) = (float)(o3);
+    *static_cast<float*>(gen->GetArgAddress(3)) = (float)(o4);
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfSetSkinScheme(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfSkinScheme v0 = (RfSkinScheme)(int32_t)gen->GetArgDWord(0);
@@ -6228,6 +6329,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "FileDialogType",
         "Skin",
         "SkinScheme",
+        "NodeGraphViewMode",
+        "NodeGraphPointSpace",
         "TreeEventType",
         "TreeDropPosition",
         "DockZone",
@@ -6336,6 +6439,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_INFO", 53},
         {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO", 54},
         {"StructureType", "RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC", 55},
+        {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO", 56},
+        {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW", 57},
+        {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", 58},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -6528,6 +6634,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Skin", "RF_SKIN_PLATFORM", 4},
         {"SkinScheme", "RF_SKIN_SCHEME_DARK", 0},
         {"SkinScheme", "RF_SKIN_SCHEME_LIGHT", 1},
+        {"NodeGraphViewMode", "RF_NODE_GRAPH_VIEW_MODE_SET", 0},
+        {"NodeGraphViewMode", "RF_NODE_GRAPH_VIEW_MODE_FIT", 1},
+        {"NodeGraphViewMode", "RF_NODE_GRAPH_VIEW_MODE_FIT_SELECTION", 2},
+        {"NodeGraphViewMode", "RF_NODE_GRAPH_VIEW_MODE_CENTER", 3},
+        {"NodeGraphPointSpace", "RF_NODE_GRAPH_POINT_SPACE_GRAPH_TO_WINDOW", 0},
+        {"NodeGraphPointSpace", "RF_NODE_GRAPH_POINT_SPACE_WINDOW_TO_GRAPH", 1},
         {"TreeEventType", "RF_TREE_EVENT_NONE", 0},
         {"TreeEventType", "RF_TREE_EVENT_SELECT", 1},
         {"TreeEventType", "RF_TREE_EVENT_EXPAND", 2},
@@ -6584,6 +6696,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CodeEventType", "RF_CODE_EVENT_DEFINITION", 12},
         {"CodeEventType", "RF_CODE_EVENT_GUTTER_CLICK", 13},
         {"CodeEventType", "RF_CODE_EVENT_COMPLETION_ACCEPTED", 14},
+        {"CodeEventType", "RF_CODE_EVENT_GO_TO_LINE", 15},
         {"GridColumnKind", "RF_GRID_COLUMN_TEXT", 0},
         {"GridColumnKind", "RF_GRID_COLUMN_NUMBER", 1},
         {"GridColumnKind", "RF_GRID_COLUMN_BOOL", 2},
@@ -6713,7 +6826,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     };
     for (const Pair& t : kTypedefs)
         if ((r = e->RegisterTypedef(t.a, t.b)) < 0) return bad(r, t.a);
-    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 8u, };
+    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 8u, };
     static const char* const kConsts[] = {
         "const ModifierFlags RF_MODIFIER_SHIFT_BIT",
         "const ModifierFlags RF_MODIFIER_CTRL_BIT",
@@ -6771,6 +6884,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const FeatureFlags RF_FEATURE_STORE_BIT",
         "const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT",
         "const FeatureFlags RF_FEATURE_NET_BIT",
+        "const FeatureFlags RF_FEATURE_NODE_GRAPH_BIT",
         "const AppFlags RF_APP_HEADLESS_BIT",
         "const ToolFlags RF_TOOL_PROFILER_BIT",
         "const ToolFlags RF_TOOL_INSPECTOR_BIT",
@@ -6848,6 +6962,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WindowState", (int)sizeof(M_RfWindowState), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfWindowState>()},
         {"AppEvent", (int)sizeof(M_RfAppEvent), asOBJ_VALUE | asGetTypeTraits<M_RfAppEvent>()},
         {"FileDialogInfo", (int)sizeof(M_RfFileDialogInfo), asOBJ_VALUE | asGetTypeTraits<M_RfFileDialogInfo>()},
+        {"NodeGraphViewInfo", (int)sizeof(M_RfNodeGraphViewInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfNodeGraphViewInfo>()},
+        {"NodeGraphView", (int)sizeof(M_RfNodeGraphView), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfNodeGraphView>()},
+        {"NodeGraphPointInfo", (int)sizeof(M_RfNodeGraphPointInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfNodeGraphPointInfo>()},
         {"TreeEvent", (int)sizeof(M_RfTreeEvent), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTreeEvent>()},
         {"PropertyEvent", (int)sizeof(M_RfPropertyEvent), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyEvent>()},
         {"ToolsInfo", (int)sizeof(M_RfToolsInfo), asOBJ_VALUE | asGetTypeTraits<M_RfToolsInfo>()},
@@ -6999,6 +7116,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"FileDialogInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfFileDialogInfo>},
         {"FileDialogInfo", asBEHAVE_CONSTRUCT, "void f(const FileDialogInfo &in other)", valueCopy<M_RfFileDialogInfo>},
         {"FileDialogInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfFileDialogInfo>},
+        {"NodeGraphViewInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfNodeGraphViewInfo>},
+        {"NodeGraphView", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfNodeGraphView>},
+        {"NodeGraphPointInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfNodeGraphPointInfo>},
         {"TreeEvent", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTreeEvent>},
         {"PropertyEvent", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPropertyEvent>},
         {"PropertyEvent", asBEHAVE_CONSTRUCT, "void f(const PropertyEvent &in other)", valueCopy<M_RfPropertyEvent>},
@@ -7372,6 +7492,17 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"FileDialogInfo", "string folder", asOFFSET(M_RfFileDialogInfo, folder)},
         {"FileDialogInfo", "string name", asOFFSET(M_RfFileDialogInfo, name)},
         {"FileDialogInfo", "string acceptLabel", asOFFSET(M_RfFileDialogInfo, acceptLabel)},
+        {"NodeGraphViewInfo", "NodeGraphViewMode mode", asOFFSET(M_RfNodeGraphViewInfo, mode)},
+        {"NodeGraphViewInfo", "float panX", asOFFSET(M_RfNodeGraphViewInfo, panX)},
+        {"NodeGraphViewInfo", "float panY", asOFFSET(M_RfNodeGraphViewInfo, panY)},
+        {"NodeGraphViewInfo", "float zoom", asOFFSET(M_RfNodeGraphViewInfo, zoom)},
+        {"NodeGraphViewInfo", "float padding", asOFFSET(M_RfNodeGraphViewInfo, padding)},
+        {"NodeGraphView", "float panX", asOFFSET(M_RfNodeGraphView, panX)},
+        {"NodeGraphView", "float panY", asOFFSET(M_RfNodeGraphView, panY)},
+        {"NodeGraphView", "float zoom", asOFFSET(M_RfNodeGraphView, zoom)},
+        {"NodeGraphPointInfo", "NodeGraphPointSpace space", asOFFSET(M_RfNodeGraphPointInfo, space)},
+        {"NodeGraphPointInfo", "float x", asOFFSET(M_RfNodeGraphPointInfo, x)},
+        {"NodeGraphPointInfo", "float y", asOFFSET(M_RfNodeGraphPointInfo, y)},
         {"TreeEvent", "TreeEventType type", asOFFSET(M_RfTreeEvent, type)},
         {"TreeEvent", "uint item", asOFFSET(M_RfTreeEvent, item)},
         {"TreeEvent", "uint target", asOFFSET(M_RfTreeEvent, target)},
@@ -7840,6 +7971,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void enableWidgets()", g_rfEnableWidgets, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void setSkin(Skin skin)", g_rfSetSkin, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void setSkinCss(const string &in css)", g_rfSetSkinCss, RF_FEATURE_WIDGETS_BIT},
+        {"Context", "void nodeGraphSetView(Node node, const NodeGraphViewInfo &in info)", g_rfNodeGraphSetView, RF_FEATURE_NODE_GRAPH_BIT},
+        {"Context", "NodeGraphView nodeGraphGetView(Node node)", g_rfNodeGraphGetView, RF_FEATURE_NODE_GRAPH_BIT},
+        {"Context", "bool nodeGraphConvertPoint(Node node, const NodeGraphPointInfo &in info, float &out x, float &out y)", g_rfNodeGraphConvertPoint, RF_FEATURE_NODE_GRAPH_BIT},
         {"Context", "bool setSkinScheme(SkinScheme scheme)", g_rfSetSkinScheme, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void dataGridSetColumnTemplate(Node grid, uint column, const string &in type, const string &in props)", g_rfDataGridSetColumnTemplate, RF_FEATURE_WIDGETS_BIT},
         {"Context", "void treeClear(Node tree, uint toggleCount)", g_rfTreeClear, RF_FEATURE_WIDGETS_BIT},
@@ -8243,6 +8377,27 @@ int setArg(asIScriptContext* context, asUINT arg, const RfFileDialogInfo & value
     M_RfFileDialogInfo* m = new M_RfFileDialogInfo();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfFileDialogInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfNodeGraphViewInfo & value, Holder& holder) {
+    M_RfNodeGraphViewInfo* m = new M_RfNodeGraphViewInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfNodeGraphViewInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfNodeGraphView & value, Holder& holder) {
+    M_RfNodeGraphView* m = new M_RfNodeGraphView();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfNodeGraphView*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfNodeGraphPointInfo & value, Holder& holder) {
+    M_RfNodeGraphPointInfo* m = new M_RfNodeGraphPointInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfNodeGraphPointInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 

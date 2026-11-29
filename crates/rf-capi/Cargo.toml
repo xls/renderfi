@@ -17,7 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 default = [
     "cpu-renderer", "widgets", "code-editor", "lsp", "tools", "accessibility", "sandbox", "components", "default-fonts", "bidi",
-    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "net", "store",
+    "color-emoji", "system-fonts", "html-preset", "inspect", "animations", "images", "net", "store", "node-graph",
 ]
 # The CPU renderer (fatmap): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the
 # CPU fallback of windows and the CPU path of rfSetTargetScene.
@@ -27,6 +27,8 @@ widgets = ["dep:rf-widgets", "rf-store?/widgets"]
 # The local database (rf-store): rfCreateStore and the other store functions.
 store = ["dep:rf-store"]
 code-editor = ["widgets", "rf-widgets/code-editor"]
+# The node graph (rf-nodegraph): its node types and rfNodeGraphSetView, rfNodeGraphGetView, rfNodeGraphConvertPoint.
+node-graph = ["widgets", "dep:rf-nodegraph"]
 # Language servers for the code editor (rf-lsp).
 lsp = ["code-editor", "dep:rf-lsp"]
 # The network layer (rf-net): rfFetch, rfSocketOpen, rfStorage*.
@@ -62,7 +64,8 @@ dds = ["renderfi/dds"]
 
 [dependencies]
 renderfi = { path = "../renderfi", default-features = false }
-rf-widgets = { path = "../rf-widgets", default-features = false, features = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "node-graph", "skins"], optional = true }
+rf-widgets = { path = "../rf-widgets", default-features = false, features = ["basic", "tree-view", "data-grid", "property-grid", "dock", "pickers", "skins"], optional = true }
+rf-nodegraph = { path = "../rf-nodegraph", optional = true }
 rf-trace = { path = "../rf-trace" }
 rf-util = { path = "../rf-util" }
 rf-lsp = { path = "../rf-lsp", optional = true }

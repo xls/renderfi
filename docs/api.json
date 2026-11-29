@@ -90,7 +90,10 @@
       {"name": "RF_STRUCTURE_TYPE_STORE_VIEW_INFO", "value": 52, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_SCRIPT_INFO", "value": 53, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_SCRIPT_HOST_INFO", "value": 54, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC", "value": 55, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC", "value": 55, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO", "value": 56, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW", "value": 57, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", "value": 58, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -1667,7 +1670,8 @@
       {"name": "RF_FEATURE_DDS_BIT", "value": 16777216, "doc": "DDS textures."},
       {"name": "RF_FEATURE_STORE_BIT", "value": 134217728, "doc": "The local database rf-store (feature store): rfCreateStore and the other store functions."},
       {"name": "RF_FEATURE_CPU_RENDERER_BIT", "value": 33554432, "doc": "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."},
-      {"name": "RF_FEATURE_NET_BIT", "value": 67108864, "doc": "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."}
+      {"name": "RF_FEATURE_NET_BIT", "value": 67108864, "doc": "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."},
+      {"name": "RF_FEATURE_NODE_GRAPH_BIT", "value": 268435456, "doc": "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."}
     ]},
     {"kind": "function", "name": "rfGetFeatures", "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": true, "empty": false, "async": null, "feature": null, "doc": "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.", "params": [
       {"name": "pFeatures", "type": "RfFeatureFlags*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
@@ -1804,7 +1808,7 @@
     {"kind": "function", "name": "rfDestroyApp", "returns": "void", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not. Allowed inside the frame callback of rfRun and inside engine callbacks: then rfRun returns as soon as it can, the app is destroyed when the function that uses it returns, and the handle is valid until then.", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfEnableWidgets", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.", "params": [
+    {"kind": "function", "name": "rfEnableWidgets", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfSkin", "type": "int32_t", "doc": "A built-in skin: a whole look for every widget (docs/guide/skinning.md).", "values": [
@@ -1826,6 +1830,56 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "css", "type": "const char*", "dir": "in", "len": "cssLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "cssLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfNodeGraphViewMode", "type": "int32_t", "doc": "What rfNodeGraphSetView does with the view of a node-graph.", "values": [
+      {"name": "RF_NODE_GRAPH_VIEW_MODE_SET", "value": 0, "doc": "Use panX, panY and zoom as given."},
+      {"name": "RF_NODE_GRAPH_VIEW_MODE_FIT", "value": 1, "doc": "Show the whole graph, with padding pixels of room around it."},
+      {"name": "RF_NODE_GRAPH_VIEW_MODE_FIT_SELECTION", "value": 2, "doc": "Show the selected nodes (the whole graph when nothing is selected), with padding pixels of room."},
+      {"name": "RF_NODE_GRAPH_VIEW_MODE_CENTER", "value": 3, "doc": "Put the graph point (panX, panY) in the middle of the widget, at zoom (0: the zoom stays)."}
+    ]},
+    {"kind": "struct", "name": "RfNodeGraphViewInfo", "sType": "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO", "doc": "A change of the view of a node-graph, for rfNodeGraphSetView. Zero it, set sType and mode, then the fields the mode uses.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "mode", "type": "RfNodeGraphViewMode", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "panX", "type": "float", "array": null, "len": null, "nullable": false, "doc": "SET: where the graph's origin is in the widget, in pixels. CENTER: the x of the graph point to show."},
+      {"name": "panY", "type": "float", "array": null, "len": null, "nullable": false, "doc": "As panX."},
+      {"name": "zoom", "type": "float", "array": null, "len": null, "nullable": false, "doc": "SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom."},
+      {"name": "padding", "type": "float", "array": null, "len": null, "nullable": false, "doc": "FIT and FIT_SELECTION: room around the nodes, in pixels."}
+    ]},
+    {"kind": "struct", "name": "RfNodeGraphView", "sType": "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW", "doc": "The view of a node-graph, from rfNodeGraphGetView: view = graph * zoom + pan.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "panX", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Where the graph's origin is in the widget's content box, in pixels."},
+      {"name": "panY", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "zoom", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Pixels per graph unit."}
+    ]},
+    {"kind": "enum", "name": "RfNodeGraphPointSpace", "type": "int32_t", "doc": "Which way rfNodeGraphConvertPoint goes.", "values": [
+      {"name": "RF_NODE_GRAPH_POINT_SPACE_GRAPH_TO_WINDOW", "value": 0, "doc": "From a point of the graph (the units of x and y of a graph-node) to the window."},
+      {"name": "RF_NODE_GRAPH_POINT_SPACE_WINDOW_TO_GRAPH", "value": 1, "doc": "From a window point (the pointer) to the graph."}
+    ]},
+    {"kind": "struct", "name": "RfNodeGraphPointInfo", "sType": "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", "doc": "A point to convert, for rfNodeGraphConvertPoint.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "space", "type": "RfNodeGraphPointSpace", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "x", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "y", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfNodeGraphSetView", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "node-graph", "doc": "Change the view of a node-graph node: set its pan and zoom, or fit it to the graph (pInfo->mode). Nothing is laid out for it. Call it after an rfUpdate: the widget must know its size to fit. The pan-x, pan-y and zoom properties follow, and the action 'graph.view' comes from rfNextAction. RF_ERROR_INVALID_HANDLE when the node is not a node-graph; RF_ERROR_INVALID_ARGUMENT for a wrong sType or an unknown mode. Needs rfEnableWidgets. The same as rf_nodegraph::set_view in Rust.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "A node-graph."},
+      {"name": "pInfo", "type": "const RfNodeGraphViewInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfNodeGraphGetView", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "node-graph", "doc": "The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "A node-graph."},
+      {"name": "pView", "type": "RfNodeGraphView*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Comes back with sType set and pNext NULL."}
+    ]},
+    {"kind": "function", "name": "rfNodeGraphConvertPoint", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": "node-graph", "doc": "Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "A node-graph."},
+      {"name": "pInfo", "type": "const RfNodeGraphPointInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pX", "type": "float*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pY", "type": "float*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetSkinScheme", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": "widgets", "doc": "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -2168,14 +2222,15 @@
       {"name": "RF_CODE_EVENT_COPY", "value": 4, "doc": "Ctrl+C: put text on the clipboard."},
       {"name": "RF_CODE_EVENT_CUT", "value": 5, "doc": "Ctrl+X: put text on the clipboard (it was removed)."},
       {"name": "RF_CODE_EVENT_PASTE", "value": 6, "doc": "Ctrl+V: read the clipboard and call rfCodeEditorPaste."},
-      {"name": "RF_CODE_EVENT_FIND", "value": 7, "doc": "Ctrl+F: show a find bar."},
-      {"name": "RF_CODE_EVENT_REPLACE", "value": 8, "doc": "Ctrl+H: show a find and replace bar."},
+      {"name": "RF_CODE_EVENT_FIND", "value": 7, "doc": "Ctrl+F (Cmd+F on macOS). The editor's own find bar opens unless find-bar is none; then show your own."},
+      {"name": "RF_CODE_EVENT_REPLACE", "value": 8, "doc": "Ctrl+H (Cmd+Alt+F on macOS): like RF_CODE_EVENT_FIND, with the replace field."},
       {"name": "RF_CODE_EVENT_COMPLETION", "value": 9, "doc": "A completion list is wanted at offset (trigger: the typed character, or 0)."},
       {"name": "RF_CODE_EVENT_HOVER", "value": 10, "doc": "The pointer rests on offset."},
       {"name": "RF_CODE_EVENT_SIGNATURE", "value": 11, "doc": "Signature help is wanted at offset (trigger: an opening bracket or a comma)."},
       {"name": "RF_CODE_EVENT_DEFINITION", "value": 12, "doc": "Go to the definition of what is at offset (Alt+click, F12)."},
       {"name": "RF_CODE_EVENT_GUTTER_CLICK", "value": 13, "doc": "The marker column was clicked on line (toggle a breakpoint)."},
-      {"name": "RF_CODE_EVENT_COMPLETION_ACCEPTED", "value": 14, "doc": "An item of the completion list went in: offset is its index in the list."}
+      {"name": "RF_CODE_EVENT_COMPLETION_ACCEPTED", "value": 14, "doc": "An item of the completion list went in: offset is its index in the list."},
+      {"name": "RF_CODE_EVENT_GO_TO_LINE", "value": 15, "doc": "Ctrl+G: go to a line. Like RF_CODE_EVENT_FIND: the editor's own bar asks for the line unless find-bar is none."}
     ]},
     {"kind": "struct", "name": "RfCodePosition", "sType": null, "doc": "A place in a code editor's text: line (from 0) and byte column.", "fields": [
       {"name": "line", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},

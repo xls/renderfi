@@ -62,7 +62,7 @@ use rf_core::style::{ComputedStyle, TextStyle};
 use rf_core::{Atom, Context, Error, NodeId, PropDesc, TypeId, Value};
 use rf_layout as L;
 use rf_markup::Vars;
-use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, LineCap, LineJoin, Matrix3d, Paint, Path, PathVerb, StrokeStyle, Transform, mul, with_opacity};
+use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, Matrix3d, Path, PathVerb, Transform, mul, with_opacity};
 use rf_text::{FontCollection, FontId, GlyphId};
 use std::any::Any;
 use std::cell::RefCell;
@@ -70,6 +70,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub use rf_render::Rect;
+/// The style of a stroke ([`Painter::stroke_path`]) and what paints it.
+pub use rf_render::{LineCap, LineJoin, Paint, StrokeStyle};
+pub use crate::links::{LinkShape, Side};
+pub use crate::viewport::Viewport;
 /// 4 x 4 matrices for [`Children::place_with`]: `translate`, `scale`,
 /// `rotate` (around an axis, in degrees), `perspective`, `mul` (the second
 /// one is applied first) and `from_2d`.
@@ -267,6 +271,8 @@ pub fn access_regions<W: NativeWidget + ?Sized>(widget: &W, cx: &WidgetCx, build
 pub(crate) trait ChildSizer {
     /// The border-box size `child` wants in `available` room.
     fn child_size(&self, child: NodeId, available: Size) -> Size;
+    /// Did `child` or a node inside it change since it was laid out?
+    fn child_changed(&self, child: NodeId) -> bool;
 }
 
 /// Where a widget put a child: its border box and its clip, in local
@@ -345,6 +351,15 @@ impl Children<'_> {
     /// wanted; 0: as little as possible. Zero for a `display: none` child.
     pub fn measure(&self, index: usize, available: Size) -> Size {
         self.nodes.get(index).map_or(Size::default(), |&c| self.sizer.child_size(c, available))
+    }
+
+    /// True when the child, or a node inside it, changed since the widget
+    /// last placed it (a property, its text, its style), or when it has
+    /// no box yet. A widget with many children keeps what it knows about
+    /// each child (its size, its place) and asks again only for these:
+    /// then a change in one child costs that child.
+    pub fn changed(&self, index: usize) -> bool {
+        self.nodes.get(index).is_none_or(|&c| self.sizer.child_changed(c))
     }
 
     /// Put the child's border box at `rect`, in the widget's local
@@ -508,6 +523,10 @@ pub(crate) struct Outbox {
     clipboard: Vec<ClipboardRequest>,
     /// The widget's selection changed (for the primary selection).
     selection_changed: bool,
+    /// `set_on`: properties of other nodes.
+    sets_on: Vec<(NodeId, Atom, Value)>,
+    /// `request_repaint_of`: other native widgets to paint again.
+    repaints: Vec<NodeId>,
 }
 
 impl Outbox {
@@ -522,6 +541,8 @@ impl Outbox {
             && self.moves.is_empty()
             && self.space.is_none()
             && self.clipboard.is_empty()
+            && self.sets_on.is_empty()
+            && self.repaints.is_empty()
     }
 }
 
@@ -549,6 +570,11 @@ pub struct WidgetCx<'a> {
     sizer: Option<&'a dyn ChildSizer>,
     /// The edit keys and the clipboard settings of the UI (in event callbacks).
     edit: EditEnv,
+    /// The laid-out tree: for `rect_of`, `style_of` and `var_of`. None
+    /// while the layout is computed (the boxes are not final then).
+    frame: Option<&'a crate::frame::FrameState>,
+    /// The node under the pointer (in event callbacks).
+    pointer: Option<NodeId>,
     out: &'a mut Outbox,
 }
 
@@ -703,6 +729,39 @@ impl WidgetCx<'_> {
         !same
     }
 
+    /// The border box of a node below this widget, in the widget's local
+    /// coordinates: where layout put it. A widget that draws between its
+    /// children reads its anchor points here (the ports of a node graph,
+    /// the ends of a connector line). Scroll offsets and transforms of
+    /// nodes between the two are not applied. `None`: the node has no box
+    /// (hidden, or not laid out yet), or the layout is being computed
+    /// right now (in `measure` and `layout`).
+    pub fn rect_of(&self, node: NodeId) -> Option<Rect> {
+        let frame = self.frame?;
+        let (own, l) = (frame.layout(self.node)?, frame.layout(node)?);
+        Some(Rect::new(l.rect.x - own.content.x, l.rect.y - own.content.y, l.rect.width, l.rect.height))
+    }
+
+    /// The computed style of another node (a child that carries the look
+    /// of something this widget draws: the color of a wire). `None` while
+    /// the layout is computed.
+    pub fn style_of(&self, node: NodeId) -> Option<&ComputedStyle> {
+        self.frame?.layout(node).map(|l| &*l.style)
+    }
+
+    /// A CSS variable in effect at another node (see [`WidgetCx::var`]).
+    /// `None` while the layout is computed.
+    pub fn var_of(&self, node: NodeId, name: &str) -> Option<&str> {
+        self.frame?.vars_of(node)?.get(name).map(|s| s.as_str())
+    }
+
+    /// The node under the pointer, in pointer events: this node or a node
+    /// below it. A widget that sees the pointer over its children
+    /// ([`NativeWidget::sees_child_pointers`]) reads here which one it is.
+    pub fn pointer_target(&self) -> Option<NodeId> {
+        self.pointer
+    }
+
     /// A CSS variable as a color, or `fallback`.
     pub fn color_var(&self, name: &str, fallback: u32) -> u32 {
         self.var(name).and_then(|v| rf_core::value::parse_color(v.trim())).unwrap_or(fallback)
@@ -723,6 +782,38 @@ impl WidgetCx<'_> {
     /// Shape text with the engine's fonts. `max_width`: wrap there.
     pub fn text_layout(&self, text: &str, style: &TextStyle, max_width: Option<f32>) -> TextLayout {
         self.text.layout(text, style, max_width)
+    }
+
+    /// Set a property of another node: a child that is part of this
+    /// widget (the place of a node the user dragged, its `selected`
+    /// state), or a widget this one works with (a minimap that moves the
+    /// view of its graph). Applied after the callback, like
+    /// [`WidgetCx::set`].
+    pub fn set_on(&mut self, node: NodeId, name: &str, value: impl Into<Value>) {
+        let atom = self.ctx.intern(name);
+        self.out.sets_on.push((node, atom, value.into()));
+    }
+
+    /// Ask another native widget to paint again: one that shows what this
+    /// widget holds (a minimap, a ruler beside a canvas).
+    pub fn request_repaint_of(&mut self, node: NodeId) {
+        self.out.repaints.push(node);
+    }
+
+    /// True when the CSS variables at `node` may differ from the ones
+    /// `stamp` remembers (see [`WidgetCx::vars_changed`]): for a widget
+    /// that keeps the look of each child it draws for.
+    pub fn vars_changed_of(&self, node: NodeId, stamp: &mut VarsStamp) -> bool {
+        let now = self.frame.and_then(|f| f.vars_of(node));
+        let same = match (&stamp.0, now) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            stamp.0 = now.cloned();
+        }
+        !same
     }
 
     /// The node's child nodes, in tree order.
@@ -813,6 +904,12 @@ impl WidgetCx<'_> {
     /// your own shortcuts, so every editable widget has the same keys.
     pub fn edit_command(&self, key: &Key, mods: Modifiers) -> Option<EditCommand> {
         self.edit.keys.command(key, mods)
+    }
+
+    /// The UI's key table (`Ui::set_edit_keys`): `Mac` (Cmd) or `Pc`
+    /// (Ctrl). A widget with shortcuts of its own follows it.
+    pub fn edit_keys(&self) -> crate::EditKeys {
+        self.edit.keys
     }
 
     /// True when the UI serves copy, cut and paste (`Ui::set_clipboard_keys`).
@@ -1090,6 +1187,19 @@ impl Painter<'_> {
         let fill = fill.map(|p| (fade(p, self.opacity), FillRule::NonZero));
         let stroke = stroke.map(|(p, w)| (fade(p, self.opacity), stroke_style(w)));
         self.dl.path(path.clone(), self.cur, fill, stroke);
+    }
+
+    /// Stroke a path with a full stroke style: caps, joins and dashes
+    /// (`dash` is on and off lengths; `dash_offset` moves the pattern, so
+    /// a value that follows the clock makes the dashes run). One path can
+    /// hold many lines (a `MoveTo` starts each): the whole batch is one
+    /// draw command. Keep the `Arc<Path>` between paints when it stays.
+    pub fn stroke_path(&mut self, path: &Arc<Path>, paint: Paint, style: StrokeStyle) {
+        let paint = match paint {
+            Paint::Solid(c) => Paint::Solid(with_opacity(c, self.opacity)),
+            other => other,
+        };
+        self.dl.path(path.clone(), self.cur, None, Some((paint, style)));
     }
 
     /// Fill a shape made for this paint.
@@ -1652,7 +1762,7 @@ impl<'a> LayoutHook<'a> {
         let vars = self.vars.get(node.index()?).and_then(|v| v.as_ref());
         let sheet = self.sheets.get(node.index()?).and_then(|s| s.as_deref());
         let focus_within = focus_within(ctx, self.focused, node);
-        let mut cx = WidgetCx { node, ctx, text, style, vars, sheet, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, scroll, sizer, edit: EditEnv::default(), out: &mut out };
+        let mut cx = WidgetCx { node, ctx, text, style, vars, sheet, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, scroll, sizer, edit: EditEnv::default(), frame: None, pointer: None, out: &mut out };
         let r = f(taken.slot(), &mut cx);
         drop(taken); // the slot goes back
         Some((r, out))
@@ -1766,6 +1876,8 @@ pub(crate) struct PaintArgs<'a> {
     pub vars: Option<&'a Arc<Vars>>,
     pub sheet: Option<&'a crate::frame::Sheet>,
     pub images: &'a HashMap<String, Arc<Image>>,
+    /// The laid-out tree (for `WidgetCx::rect_of`).
+    pub frame: &'a crate::frame::FrameState,
 }
 
 impl<'a> PaintHook<'a> {
@@ -1823,6 +1935,8 @@ impl<'a> PaintHook<'a> {
                 scroll,
                 sizer: None,
                 edit: EditEnv::default(),
+                frame: Some(a.frame),
+                pointer: None,
                 out: &mut out,
             };
             // Record into the old list when nobody else holds it (the frame's
@@ -1998,6 +2112,8 @@ impl Ui {
                 scroll: self.input.physics.config,
                 sizer: None,
                 edit: self.edit_env(),
+                frame: Some(&self.frame),
+                pointer: self.input.hovered,
                 out: &mut out,
             };
             f(&mut *taken.slot().widget, &mut cx)
@@ -2047,6 +2163,18 @@ impl Ui {
             if let Err(e) = self.ctx.set(node, prop, value) {
                 let name = self.ctx.atom_name(prop).unwrap_or_default();
                 self.frame.warn(format!("native widget: set {name}: {e}"));
+            }
+        }
+        for (other, prop, value) in out.sets_on {
+            if let Err(e) = self.ctx.set(other, prop, value) {
+                let name = self.ctx.atom_name(prop).unwrap_or_default();
+                self.frame.warn(format!("native widget: set {name} of another node: {e}"));
+            }
+        }
+        for other in out.repaints {
+            if self.native.get_mut().has(other) {
+                self.native.get_mut().mark_dirty(other);
+                self.frame.repaint_node(other);
             }
         }
         if let Some(area) = out.ime
@@ -2192,6 +2320,8 @@ impl Ui {
                 scroll: self.input.physics.config,
                 sizer: None,
                 edit: self.edit_env(),
+                frame: None,
+                pointer: None,
                 out: &mut out,
             };
             factory(&mut cx)
@@ -2655,6 +2785,8 @@ impl Ui {
             scroll: self.input.physics.config,
             sizer: None,
             edit: self.edit_env(),
+            frame: Some(&self.frame),
+            pointer: None,
             out: &mut out,
         };
         // The widget gives rectangles in its content box. On screen they are
