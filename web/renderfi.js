@@ -144,6 +144,31 @@ export async function instantiate(wasm, host) {
     rf_web_pointer_lock: (lock) => host.pointerLock(lock !== 0),
     rf_web_fullscreen: (on) => host.fullscreen(on !== 0),
     rf_web_focus_canvas: () => host.focus(),
+    // the page's life: beforeunload asks the user while the app has unsaved work
+    rf_web_prevent_quit: (on) => host.preventQuit?.(on !== 0),
+    rf_web_online: () => ((host.online?.() ?? globalThis.navigator?.onLine ?? true) ? 1 : 0),
+    // saved state (window and dock layouts) in localStorage
+    rf_web_storage_get: (kp, kl, out) => {
+      let v = null;
+      try {
+        v = (host.localStorage ?? globalThis.localStorage)?.getItem(text(kp, kl)) ?? null;
+      } catch {
+        v = null; // storage turned off
+      }
+      if (v == null) return 0;
+      const [p, n] = giveText(v);
+      new DataView(memory().buffer).setUint32(out, p, true);
+      new DataView(memory().buffer).setUint32(out + 4, n, true);
+      return 1;
+    },
+    rf_web_storage_set: (kp, kl, vp, vl) => {
+      try {
+        (host.localStorage ?? globalThis.localStorage).setItem(text(kp, kl), text(vp, vl));
+        return 1;
+      } catch {
+        return 0; // full, or no storage
+      }
+    },
 
     // the screen reader's copy of the tree (crates/rf-access/src/backend/web.rs);
     // a host without `access` (a test) has none
@@ -518,6 +543,8 @@ export function domHost(canvas, gpu, options = {}) {
   };
   let timer = 0;
   let frame = false;
+  // beforeunload asks the user first (Platform::set_prevent_quit)
+  let preventQuit = false;
   // paste: while the paste keys are down, the `paste` event brings the text
   let pasteKey = false;
   let reads = [];
@@ -546,6 +573,7 @@ export function domHost(canvas, gpu, options = {}) {
       if (ms >= 0) timer = setTimeout(f, ms);
     },
     setTitle: (s) => (document.title = s),
+    preventQuit: (on) => (preventQuit = on),
     setCursor: (s) => (canvas.style.cursor = s),
     clipboardWrite: (s) => navigator.clipboard?.writeText(s).catch(() => {}),
     clipboardRead(answer) {
@@ -686,6 +714,31 @@ export function domHost(canvas, gpu, options = {}) {
         if (!ours(e.relatedTarget)) x.rf_web_focus(0);
       });
       access?.connect(runtime, { key, typed, composition, compositionEnd, paste, ours, focus: (on) => x.rf_web_focus(on ? 1 : 0) });
+
+      // the page's life (rf_platform::Lifecycle): 0 shown, 1 hidden, 2
+      // frozen, 3 resumed, 4 the page goes, 5 online, 6 offline
+      const life = (kind) => x.rf_web_lifecycle?.(kind);
+      document.addEventListener("visibilitychange", () => life(document.visibilityState === "hidden" ? 1 : 0));
+      document.addEventListener("freeze", () => life(2));
+      document.addEventListener("resume", () => life(3));
+      let leaving = false;
+      window.addEventListener("beforeunload", (e) => {
+        leaving = true;
+        life(4);
+        if (preventQuit) e.preventDefault();
+      });
+      window.addEventListener("pagehide", (e) => {
+        // into the back-forward cache: frozen; else the page goes (once)
+        if (e.persisted) life(2);
+        else if (!leaving) life(4);
+      });
+      window.addEventListener("pageshow", (e) => {
+        leaving = false;
+        if (e.persisted) life(3);
+      });
+      window.addEventListener("online", () => life(5));
+      window.addEventListener("offline", () => life(6));
+      if (document.visibilityState === "hidden") life(1);
 
       // drags from other programs: text, or files as blob: URLs
       const files = (e) => (Array.from(e.dataTransfer?.types ?? []).includes("Files") ? 1 : 0);

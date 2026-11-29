@@ -243,6 +243,20 @@ pub const SWP_NOACTIVATE: u32 = 0x0010;
 pub const SWP_NOSIZE: u32 = 0x0001;
 pub const SWP_FRAMECHANGED: u32 = 0x0020;
 pub const SW_HIDE: i32 = 0;
+pub const SW_MAXIMIZE: i32 = 3;
+pub const SW_RESTORE: i32 = 9;
+/// `MONITORINFOEXW::dwFlags`: the main monitor.
+pub const MONITORINFOF_PRIMARY: u32 = 1;
+/// `GetDpiForMonitor`: the DPI the user set (with the scale).
+pub const MDT_EFFECTIVE_DPI: u32 = 0;
+pub const WM_QUERYENDSESSION: u32 = 0x0011;
+pub const WM_ENDSESSION: u32 = 0x0016;
+pub const WM_POWERBROADCAST: u32 = 0x0218;
+/// `WM_POWERBROADCAST`: the system goes to sleep.
+pub const PBT_APMSUSPEND: WPARAM = 0x0004;
+/// `WM_POWERBROADCAST`: the system woke up (by itself or by the user).
+pub const PBT_APMRESUMEAUTOMATIC: WPARAM = 0x0012;
+pub const PBT_APMRESUMESUSPEND: WPARAM = 0x0007;
 pub const GWL_STYLE: i32 = -16;
 pub const WM_GETMINMAXINFO: u32 = 0x0024;
 
@@ -604,6 +618,11 @@ unsafe extern "system" {
     pub fn DestroyWindow(hwnd: HWND) -> BOOL;
     pub fn DefWindowProcW(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
     pub fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
+    pub fn IsZoomed(hwnd: HWND) -> BOOL;
+    pub fn EnumDisplayMonitors(dc: HDC, clip: *const RECT, callback: unsafe extern "system" fn(HMONITOR, HDC, *mut RECT, LPARAM) -> BOOL, data: LPARAM) -> BOOL;
+    /// Log off and shut down wait and show `reason` while it is set.
+    pub fn ShutdownBlockReasonCreate(hwnd: HWND, reason: *const u16) -> BOOL;
+    pub fn ShutdownBlockReasonDestroy(hwnd: HWND) -> BOOL;
     pub fn SetForegroundWindow(hwnd: HWND) -> BOOL;
     pub fn SetWindowLongPtrW(hwnd: HWND, index: i32, value: isize) -> isize;
     pub fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
@@ -659,6 +678,11 @@ unsafe extern "system" {
     pub fn EnumClipboardFormats(format: u32) -> u32;
     pub fn RegisterClipboardFormatW(name: *const u16) -> u32;
     pub fn GetClipboardFormatNameW(format: u32, name: *mut u16, max: i32) -> i32;
+}
+
+#[link(name = "shcore")]
+unsafe extern "system" {
+    pub fn GetDpiForMonitor(monitor: HMONITOR, kind: u32, x: *mut u32, y: *mut u32) -> HRESULT;
 }
 
 #[link(name = "gdi32")]

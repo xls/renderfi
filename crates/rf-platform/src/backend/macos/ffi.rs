@@ -22,6 +22,8 @@ unsafe extern "C" {
     pub static NSAppearanceNameDarkAqua: Id;
     pub static NSSystemColorsDidChangeNotification: Id;
     pub static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: Id;
+    pub static NSWorkspaceWillSleepNotification: Id;
+    pub static NSWorkspaceDidWakeNotification: Id;
 }
 
 #[link(name = "Foundation", kind = "framework")]

@@ -24,6 +24,13 @@
 //! Wayland; an injected button press closes the popups it is not in
 //! (`popup::popups_to_close`), with `CloseRequested` before the press.
 //!
+//! The app's life: `Event::Lifecycle` is injected like any event (an
+//! injected `Online` or `Offline` sets `Platform::online`), and
+//! `set_visible` queues `Hidden` and `Shown` as the window systems do.
+//! `Platform::inject_system_quit` stands for a log out, and
+//! `Platform::inject_monitors` for the screens. A maximized window takes
+//! the size of the main screen.
+//!
 //! The pointer lock (`Window::set_pointer_lock`) always works and follows
 //! the rules of the real backends for injected events: `PointerDelta`
 //! only reaches a locked window, `PointerMoved` only one that is not
@@ -41,8 +48,8 @@ use super::frame_clock::DisplayClock;
 use super::popup;
 use super::{BackendImpl, TickImpl, WakeImpl, WindowImpl};
 use crate::{
-    Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, FrameSource, FrameTime, ImeState, MimeData, RawHandle,
-    Selection, Subpixel, WindowDesc, WindowId,
+    Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, FrameSource, FrameTime, ImeState, Lifecycle, MimeData, Monitor,
+    RawHandle, Selection, Subpixel, WindowDesc, WindowId,
 };
 
 struct WindowState {
@@ -75,6 +82,8 @@ struct WindowState {
     min_size: Option<(u32, u32)>,
     /// While fullscreen: the size to go back to.
     windowed: Option<(u32, u32)>,
+    /// While maximized: the size to go back to.
+    normal: Option<(u32, u32)>,
     /// The frame clock, while the backend has a virtual clock.
     clock: Option<DisplayClock>,
 }
@@ -123,6 +132,15 @@ struct State {
     /// The window `Window::focus` gave the keyboard to.
     focused: Option<WindowId>,
     virtual_clock: Option<VirtualClock>,
+    /// The screens (`inject_monitors`); `None`: the one default screen.
+    monitors: Option<Vec<Monitor>>,
+    /// The last `Online` or `Offline` that was injected.
+    offline: bool,
+}
+
+/// The screen of the headless backend while no test set others.
+fn default_monitor() -> Monitor {
+    Monitor { name: "headless".into(), x: 0, y: 0, width: SCREEN.0, height: SCREEN.1, logical_size: SCREEN, scale: 1.0, primary: true }
 }
 
 impl State {
@@ -321,6 +339,7 @@ impl BackendImpl for HeadlessBackend {
             material: desc.material,
             min_size: desc.min_size,
             windowed: None,
+            normal: None,
             clock,
         });
         if !waiting {
@@ -369,6 +388,11 @@ impl BackendImpl for HeadlessBackend {
         }
         if let Event::PointerButton { window, pressed: true, .. } = event {
             st.close_popups_outside(window);
+        }
+        match event {
+            Event::Lifecycle { change: Lifecycle::Online, .. } => st.offline = false,
+            Event::Lifecycle { change: Lifecycle::Offline, .. } => st.offline = true,
+            _ => {}
         }
         // The pointer lock, as the real backends do it.
         let locked = st.windows.get(&event.window().0).is_some_and(|w| w.pointer_locked);
@@ -435,6 +459,18 @@ impl BackendImpl for HeadlessBackend {
             w.redraw_queued = true;
             events.push_back(Event::RedrawRequested { window });
         }
+    }
+
+    fn monitors(&self) -> Vec<Monitor> {
+        self.state.borrow().monitors.clone().unwrap_or_else(|| vec![default_monitor()])
+    }
+
+    fn inject_monitors(&mut self, monitors: Vec<Monitor>) {
+        self.state.borrow_mut().monitors = Some(monitors);
+    }
+
+    fn online(&self) -> bool {
+        !self.state.borrow().offline
     }
 
     fn inject_materials(&mut self, has: &[crate::Material]) {
@@ -525,8 +561,12 @@ impl WindowImpl for HeadlessWindow {
     }
 
     fn set_visible(&mut self, visible: bool) {
-        if let Some(w) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
-            w.visible = visible;
+        let mut st = self.state.borrow_mut();
+        let Some(w) = st.windows.get_mut(&self.id.0) else { return };
+        if std::mem::replace(&mut w.visible, visible) != visible {
+            // as the window systems do: a hidden window cannot be seen
+            let change = if visible { Lifecycle::Shown } else { Lifecycle::Hidden };
+            st.events.push_back(Event::Lifecycle { window: self.id, change });
         }
     }
 
@@ -564,6 +604,32 @@ impl WindowImpl for HeadlessWindow {
 
     fn is_fullscreen(&self) -> bool {
         self.state.borrow().windows.get(&self.id.0).is_some_and(|w| w.windowed.is_some())
+    }
+
+    fn set_maximized(&mut self, maximized: bool) {
+        let mut st = self.state.borrow_mut();
+        let screen = st.monitors.as_ref().and_then(|m| m.iter().find(|m| m.primary).or(m.first()).map(|m| m.logical_size)).unwrap_or(SCREEN);
+        let Some(w) = st.windows.get_mut(&self.id.0) else { return };
+        let to = match (maximized, w.normal) {
+            (true, None) => {
+                w.normal = Some((w.width, w.height));
+                screen
+            }
+            (false, Some(size)) => {
+                w.normal = None;
+                size
+            }
+            _ => return,
+        };
+        if w.windowed.is_some() {
+            // a fullscreen window keeps the screen's size; maximized is for later
+            return;
+        }
+        st.resize(self.id, to.0, to.1);
+    }
+
+    fn is_maximized(&self) -> bool {
+        self.state.borrow().windows.get(&self.id.0).is_some_and(|w| w.normal.is_some())
     }
 
     fn set_cursor(&mut self, _cursor: CursorIcon) {}

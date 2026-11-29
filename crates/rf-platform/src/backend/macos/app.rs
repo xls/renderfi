@@ -142,7 +142,19 @@ unsafe fn watch_appearance(delegate: Id) {
         msg![(); center, "addObserver:selector:name:object:", delegate, sel!("rfAppearanceChanged:"), NSSystemColorsDidChangeNotification, NIL];
         let workspace = msg![Id; msg![Id; class!("NSWorkspace"), "sharedWorkspace"], "notificationCenter"];
         msg![(); workspace, "addObserver:selector:name:object:", delegate, sel!("rfAppearanceChanged:"), NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification, NIL];
+        // the system goes to sleep and wakes (Lifecycle::Freeze, Resume)
+        msg![(); workspace, "addObserver:selector:name:object:", delegate, sel!("rfWillSleep:"), NSWorkspaceWillSleepNotification, NIL];
+        msg![(); workspace, "addObserver:selector:name:object:", delegate, sel!("rfDidWake:"), NSWorkspaceDidWakeNotification, NIL];
     }
+}
+
+/// The system goes to sleep: the app is frozen until it wakes.
+extern "C" fn will_sleep(_this: Id, _cmd: Sel, _notification: Id) {
+    shared().push(crate::Event::Lifecycle { window: crate::WindowId::APP, change: crate::Lifecycle::Freeze });
+}
+
+extern "C" fn did_wake(_this: Id, _cmd: Sel, _notification: Id) {
+    shared().push(crate::Event::Lifecycle { window: crate::WindowId::APP, change: crate::Lifecycle::Resume });
 }
 
 /// The smallest menu bar a Mac app needs: the app menu (About, Hide,
@@ -223,6 +235,8 @@ fn delegate_class() -> Class {
                 &[BOOL, ID, BOOL],
             );
             b.add_method(sel!("rfAppearanceChanged:"), imp!(appearance_notification: extern "C" fn(Id, Sel, Id)), &[VOID, ID]);
+            b.add_method(sel!("rfWillSleep:"), imp!(will_sleep: extern "C" fn(Id, Sel, Id)), &[VOID, ID]);
+            b.add_method(sel!("rfDidWake:"), imp!(did_wake: extern "C" fn(Id, Sel, Id)), &[VOID, ID]);
             b.register() as usize
         }
     }) as Class
@@ -240,7 +254,10 @@ extern "C" fn did_finish_launching(_this: Id, _cmd: Sel, _notification: Id) {
 /// get `CloseRequested` and the quit is cancelled; the app ends its loop
 /// when it wants to.
 extern "C" fn should_terminate(_this: Id, _cmd: Sel, _sender: Id) -> NSUInteger {
-    if shared().close_all() { TERMINATE_CANCEL } else { TERMINATE_NOW }
+    let shared = shared();
+    // first the app as a whole (save now), then each window
+    shared.push(crate::Event::Lifecycle { window: crate::WindowId::APP, change: crate::Lifecycle::QuitRequested });
+    if shared.close_all() || crate::quit_prevented() { TERMINATE_CANCEL } else { TERMINATE_NOW }
 }
 
 extern "C" fn answer_no(_this: Id, _cmd: Sel, _sender: Id) -> Bool {

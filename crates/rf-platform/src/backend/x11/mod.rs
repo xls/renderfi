@@ -69,8 +69,8 @@ use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::DamageRect;
 use crate::keysym::{is_text, key_from_keysyms};
 use crate::{
-    Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, MimeData, Modifiers, MouseButton, RawHandle, Selection,
-    Subpixel, WheelSource, WindowDesc, WindowId,
+    Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, Lifecycle, MimeData, Modifiers, Monitor, MouseButton,
+    RawHandle, Selection, Subpixel, WheelSource, WindowDesc, WindowId,
 };
 use std::collections::HashMap;
 
@@ -204,6 +204,16 @@ struct XWin {
     visible: bool,
     /// Asked for with `set_fullscreen` (the window manager does it).
     fullscreen: bool,
+    /// Asked for with `set_maximized` (the window manager does it).
+    maximized: bool,
+    /// Mapped on the screen (`MapNotify` .. `UnmapNotify`: a window
+    /// manager unmaps a minimized window).
+    mapped: bool,
+    /// The X server says the window is fully covered (`VisibilityNotify`;
+    /// a compositing manager never says so).
+    obscured: bool,
+    /// What the app was told last: `Lifecycle::Shown` (true) or `Hidden`.
+    told_shown: bool,
     /// The window lets what is behind it through (see `transparent_now`).
     transparent: bool,
 }
@@ -294,6 +304,8 @@ struct Conn {
     /// Keys that are down, by keycode. Used to mark repeats.
     down: [bool; 256],
     wake: Arc<WakeFd>,
+    /// Wake from sleep, low memory and the network (`linux_life`).
+    life: super::linux_life::SystemWatch,
     /// The library. Last field: dropped after `Conn::drop` closed the display.
     x: Xlib,
 }
@@ -441,6 +453,50 @@ impl Conn {
             (self.x.XFlush)(self.display);
         }
         Ok(())
+    }
+
+    /// Tell the app when window `i` became visible or not. A window that
+    /// was never mapped yet counts as shown (it opens).
+    fn tell_shown(&mut self, i: usize) {
+        let w = &mut self.windows[i];
+        let shown = w.mapped && !w.obscured;
+        if std::mem::replace(&mut w.told_shown, shown) != shown {
+            let change = if shown { Lifecycle::Shown } else { Lifecycle::Hidden };
+            self.events.push(Event::Lifecycle { window: w.id, change });
+        }
+    }
+
+    /// The monitors with their names, for `Platform::monitors`.
+    fn monitor_list(&self) -> Vec<Monitor> {
+        let mut out = Vec::new();
+        if let Some(r) = &self.xrandr {
+            let mut n: c_int = 0;
+            // SAFETY: open display; the list has `n` entries and is freed
+            // with XRRFreeMonitors; each name from XGetAtomName is freed with XFree.
+            unsafe {
+                let list = (r.XRRGetMonitors)(self.display, self.root, 1, &mut n);
+                if !list.is_null() {
+                    for m in std::slice::from_raw_parts(list, n.max(0) as usize) {
+                        let p = (self.x.XGetAtomName)(self.display, m.name);
+                        let name = if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned() };
+                        if !p.is_null() {
+                            (self.x.XFree)(p.cast());
+                        }
+                        let (width, height) = (m.width.max(0) as u32, m.height.max(0) as u32);
+                        let logical = (logical_size(width, self.scale), logical_size(height, self.scale));
+                        out.push(Monitor { name, x: m.x, y: m.y, width, height, logical_size: logical, scale: self.scale, primary: m.primary != 0 });
+                    }
+                    (r.XRRFreeMonitors)(list);
+                }
+            }
+        }
+        if out.is_empty() {
+            let (x, y, width, height) = self.monitors()[0];
+            let (width, height) = (width.max(0) as u32, height.max(0) as u32);
+            let logical = (logical_size(width, self.scale), logical_size(height, self.scale));
+            out.push(Monitor { name: "screen".into(), x, y, width, height, logical_size: logical, scale: self.scale, primary: true });
+        }
+        out
     }
 
     /// The monitors (root coordinates, device pixels). The whole screen
@@ -778,6 +834,14 @@ impl Conn {
                         self.events.push(Event::Resized { window, width, height, scale: s });
                     }
                 }
+                MAP_NOTIFY | UNMAP_NOTIFY => {
+                    self.windows[i].mapped = kind == MAP_NOTIFY;
+                    self.tell_shown(i);
+                }
+                VISIBILITY_NOTIFY => {
+                    self.windows[i].obscured = ev.visibility.state == VISIBILITY_FULLY_OBSCURED;
+                    self.tell_shown(i);
+                }
                 CLIENT_MESSAGE => {
                     let c = ev.client;
                     if self.on_dnd_message(xid, &c) {
@@ -1043,6 +1107,7 @@ impl Conn {
                 | LEAVE_WINDOW_MASK
                 | POINTER_MOTION_MASK
                 | EXPOSURE_MASK
+                | VISIBILITY_CHANGE_MASK
                 | STRUCTURE_NOTIFY_MASK
                 | FOCUS_CHANGE_MASK;
             let mut mask = CW_BORDER_PIXEL | CW_BIT_GRAVITY | CW_EVENT_MASK;
@@ -1142,6 +1207,10 @@ impl Conn {
                 resizable: desc.resizable,
                 visible: true,
                 fullscreen: false,
+                maximized: false,
+                mapped: false,
+                obscured: false,
+                told_shown: true,
                 transparent: desc.transparent && self.transparent_now(),
             });
             if desc.popup.is_some_and(|p| p.grab) {
@@ -1444,6 +1513,7 @@ impl X11Backend {
                 lock: None,
                 down: [false; 256],
                 wake: wake.clone(),
+                life: super::linux_life::SystemWatch::new(),
                 x,
             };
             let appearance = Watcher::new(wake.clone());
@@ -1497,13 +1567,15 @@ impl BackendImpl for X11Backend {
             conn.flush();
             // SAFETY: the display is open.
             let fd = unsafe { (conn.x.XConnectionNumber)(conn.display) };
-            let mut fds =
-                [PollFd { fd, events: POLLIN, revents: 0 }, PollFd { fd: conn.wake.raw(), events: POLLIN, revents: 0 }];
+            let mut fds = vec![PollFd { fd, events: POLLIN, revents: 0 }, PollFd { fd: conn.wake.raw(), events: POLLIN, revents: 0 }];
+            conn.life.add_fds(&mut fds);
             poll_fds(&mut fds, wait);
             if fds[1].revents & POLLIN != 0 {
                 conn.wake.drain();
                 woken = true;
             }
+            let conn = &mut *conn;
+            conn.life.take(&fds, &mut conn.events);
         }
         std::mem::take(&mut conn.events)
     }
@@ -1514,6 +1586,14 @@ impl BackendImpl for X11Backend {
 
     fn waker(&self) -> Arc<dyn WakeImpl> {
         self.wake.clone()
+    }
+
+    fn monitors(&self) -> Vec<Monitor> {
+        self.conn.borrow().monitor_list()
+    }
+
+    fn online(&self) -> bool {
+        self.conn.borrow().life.online()
     }
 
     fn appearance(&self) -> crate::Appearance {
@@ -1639,6 +1719,20 @@ impl WindowImpl for X11Window {
     fn is_fullscreen(&self) -> bool {
         let conn = self.conn.borrow();
         conn.win_index(self.id).is_some_and(|i| conn.windows[i].fullscreen)
+    }
+
+    fn set_maximized(&mut self, maximized: bool) {
+        let mut conn = self.conn.borrow_mut();
+        let Some(i) = conn.win_index(self.id) else { return };
+        conn.windows[i].maximized = maximized;
+        let (v, h) = (conn.atom("_NET_WM_STATE_MAXIMIZED_VERT") as c_long, conn.atom("_NET_WM_STATE_MAXIMIZED_HORZ") as c_long);
+        // action 1 adds the states, 0 removes them; source 1: a normal app
+        conn.wm_request(conn.windows[i].window, "_NET_WM_STATE", [maximized as c_long, v, h, 1, 0]);
+    }
+
+    fn is_maximized(&self) -> bool {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).is_some_and(|i| conn.windows[i].maximized)
     }
 
     fn screen_position(&self) -> Option<(i32, i32)> {
