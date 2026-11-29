@@ -5,7 +5,9 @@ use crate::{ACTION_PREFIX, STYLE};
 use renderfi::{Action, Builder, Error, Input, Modifiers, NodeId, PointerButton, STYLE_CATEGORIES, Ui, atoms};
 use crate::link::{Ancestor, Link};
 
+mod bindings;
 mod panels;
+use bindings::SigView;
 use rf_inspect::{Json, Versions};
 use rf_tool::Placement;
 use std::collections::HashSet;
@@ -161,6 +163,26 @@ enum Ref {
     LogClear,
     /// Console: the line to type into.
     Eval,
+    /// Signals: the search field.
+    SigSearch,
+    /// Signals: open or close a group of paths.
+    SigToggle(String),
+    /// Show a signal (or a group) in the Signals tab, selected.
+    SigSelect(String),
+    /// Signals: the value field of a signal (Enter writes it).
+    SigValue(String),
+    /// Signals: the switch of a boolean; the value a click writes.
+    SigBool(String, bool),
+    /// Signals: a record or a list as JSON (Enter writes it).
+    SigJson(String),
+    /// Signals: take the last edit back.
+    SigUndo,
+    /// Signals: the values or the change log.
+    SigView(SigView),
+    /// Signals: stop or go on recording the change log.
+    SigLogPause,
+    /// Signals: forget the change log.
+    SigLogClear,
 }
 
 /// One thing the user did in the panel: what, how ("click", "change",
@@ -282,6 +304,11 @@ pub(crate) struct View {
     log_level: Option<renderfi::log::Level>,
     log_text: String,
     console_end: bool,
+    /// The selected node's bindings and handlers (`Signals.getBindings`),
+    /// shown on the Props tab.
+    bindings: Json,
+    /// The Signals tab: search, open groups, selection, the change log.
+    sig: bindings::SigState,
 }
 
 /// A text with `{name}` placeholders as pieces: (text, is a placeholder).
@@ -439,6 +466,7 @@ impl View {
     pub fn end(&mut self, link: &mut dyn Link) {
         (self.hover, self.keep, self.marked) = (None, false, None);
         let _ = link.call("Overlay.hideHighlight", &Json::Null);
+        self.mark_readers(link, Vec::new());
     }
 
     /// Select a part of `owner` (a part id), and open the tree down to it.
@@ -713,6 +741,57 @@ impl View {
                     self.console.clear();
                 }
                 ("do", Some(field @ Ref::Eval), "change") => self.typing = Some((field, c.text)),
+                // ---- signals ----
+                ("do", Some(field @ Ref::SigSearch), "change") => {
+                    self.sig.search = c.text.clone();
+                    self.typing = Some((field, c.text));
+                }
+                ("do", Some(Ref::SigToggle(g)), "click") => {
+                    if !self.sig.closed.remove(&g) {
+                        self.sig.closed.insert(g);
+                    }
+                }
+                ("do", Some(Ref::SigSelect(path)), "click") => {
+                    // a second click on the selected one lets it go
+                    if self.tab == Tab::Signals && self.sig.selected.as_deref() == Some(path.as_str()) {
+                        self.sig.selected = None;
+                    } else {
+                        self.show_signal(&path);
+                    }
+                }
+                ("do", Some(field @ (Ref::SigValue(_) | Ref::SigJson(_))), "change") => self.typing = Some((field, c.text)),
+                ("do", Some(field @ Ref::SigValue(_)), "submit") => {
+                    let Ref::SigValue(path) = field.clone() else { unreachable!() };
+                    match bindings::typed(&self.signal_value(&path), &c.text) {
+                        Ok(v) => self.set_signal(link, field, &path, v, c.text),
+                        Err(why) => {
+                            self.flash = Some(why);
+                            (self.typing, self.bad) = (Some((field.clone(), c.text)), Some(field));
+                        }
+                    }
+                }
+                ("do", Some(field @ Ref::SigJson(_)), "submit") => {
+                    let Ref::SigJson(path) = field.clone() else { unreachable!() };
+                    let text = c.text.trim().to_string();
+                    self.set_signal(link, field, &path, Json::Str(text), c.text);
+                }
+                ("do", Some(field @ Ref::SigBool(..)), "click") => {
+                    let Ref::SigBool(path, on) = field.clone() else { unreachable!() };
+                    self.set_signal(link, field, &path, Json::Bool(on), String::new());
+                }
+                ("do", Some(Ref::SigUndo), "click") => {
+                    if let Err(e) = link.call("Signals.undo", &Json::Null) {
+                        self.flash = Some(e.message);
+                    }
+                }
+                ("do", Some(Ref::SigView(v)), "click") => self.sig.view = v,
+                ("do", Some(Ref::SigLogPause), "click") => {
+                    let paused = self.sig.log.get("paused").as_bool() == Some(true);
+                    let _ = link.call("Signals.pauseLog", &obj(&[("paused", (!paused).into())]));
+                }
+                ("do", Some(Ref::SigLogClear), "click") => {
+                    let _ = link.call("Signals.clearLog", &Json::Null);
+                }
                 ("do", Some(Ref::Eval), "submit") => {
                     self.eval(link, &c.text);
                     self.typing = None;
@@ -941,6 +1020,14 @@ impl View {
             return;
         };
         let id = obj(&[("nodeId", node.0.into())]);
+        // the bindings of the node (Props), the signals and their log (Signals)
+        self.bindings = if self.tab == Tab::Props && self.part.is_none() { link.call("Signals.getBindings", &id).unwrap_or_default() } else { Json::Null };
+        let signals = if self.tab == Tab::Signals {
+            Some(self.gather_signals(link))
+        } else {
+            self.mark_readers(link, Vec::new());
+            None
+        };
         // a part of the node: what it is now (it may be gone: parts follow what is in view)
         self.part_data = Json::Null;
         if let Some(part) = self.part.clone() {
@@ -986,11 +1073,7 @@ impl View {
             }
             Tab::Access => call("Accessibility.getPartialAXTree", &id),
             Tab::Props => call("Renderfi.getProperties", &id),
-            // all signals; the ones the selected node reads are listed first
-            Tab::Signals => call("Renderfi.getSignals", &Json::Null).map(|mut all| {
-                all.set("node", node.0);
-                all
-            }),
+            Tab::Signals => signals.unwrap_or_else(|| Err("no signals".into())),
             Tab::Lang => {
                 self.langs = call("Language.getLanguages", &Json::Null).unwrap_or_default();
                 // a newly selected node with a language key: its key goes on top
@@ -1107,7 +1190,10 @@ impl View {
                 b.text(e).class("ins-empty");
             }
             (None, tab @ (Tab::Styles | Tab::Computed | Tab::Layout | Tab::Access | Tab::Props)) if !self.part_data.is_null() => self.part_tab(b, &mut refs, tab, j),
-            (None, Tab::Props) if self.editing => self.edit_props(b, &mut refs, j),
+            (None, Tab::Props) if self.editing => {
+                self.bindings(b, &mut refs);
+                self.edit_props(b, &mut refs, j)
+            }
             (None, Tab::Palette) => self.palette(b, &mut refs, j),
             (None, Tab::Changes) if self.editing => {
                 edit_changes(self, b, &mut refs, j, &self.state);
@@ -1120,8 +1206,11 @@ impl View {
             (None, Tab::Computed) => key_values(b, j.get("computedStyle").items().iter().map(|p| (text_of(p.get("name")), text_of(p.get("value")), false))),
             (None, Tab::Layout) => self.layout(b, &mut refs, j),
             (None, Tab::Access) => access(b, j),
-            (None, Tab::Props) => self.props(b, &mut refs, j),
-            (None, Tab::Signals) => signals(b, j),
+            (None, Tab::Props) => {
+                self.bindings(b, &mut refs);
+                self.props(b, &mut refs, j)
+            }
+            (None, Tab::Signals) => self.signals_tab(b, &mut refs, j),
             (None, Tab::Lang) => self.translations(b, &mut refs, j),
             (None, Tab::Changes) => changes(b, &mut refs, j),
             (None, Tab::Animations) => self.animations(b, &mut refs, j),
@@ -1135,6 +1224,15 @@ impl View {
             && let Some(last) = ui.find("ins-console-end")
         {
             ui.scroll_into_view(last, Default::default());
+        }
+        // a signal shown from a link: scroll to its row
+        if std::mem::take(&mut self.sig.reveal)
+            && self.tab == Tab::Signals
+            && let Some(path) = self.sig.selected.clone()
+            && let Some(k) = self.refs.iter().position(|r| *r == Ref::SigSelect(path.clone()))
+            && let Some(row) = ui.find(&format!("ins-r{k}"))
+        {
+            ui.scroll_into_view(row, Default::default());
         }
         if std::mem::take(&mut self.reveal)
             && let Some(k) = self.refs.iter().position(|r| Some(r) == selected.map(Ref::Select).as_ref())
@@ -1766,67 +1864,6 @@ fn access(b: &mut Builder, j: &Json) {
     let bounds = a.get("bounds").items().iter().map(|v| num(v.as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join(" ");
     let rows = [("role", text_of(a.get("role"))), ("name", text_of(a.get("name"))), ("value", text_of(a.get("value"))), ("description", text_of(a.get("description"))), ("states", list(a.get("states"))), ("actions", list(a.get("actions"))), ("bounds", bounds), ("children", a.get("childIds").items().len().to_string())];
     key_values(b, rows.into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_string(), v, false)));
-}
-
-/// The Signals tab: the state of the app by name. First the signals that
-/// the selected node reads, then all of them; under each one, who reads it.
-/// It answers "why did this not update?": the value is there or not, and
-/// the node is among the readers or not.
-fn signals(b: &mut Builder, j: &Json) {
-    let all = j.get("signals").items();
-    if all.is_empty() {
-        b.text("No signals. Markup reads signals in braces ({user.name}); code writes them with set_data.").class("ins-empty");
-        return;
-    }
-    let node = j.get("node").as_u64().unwrap_or(0);
-    let reads = |s: &Json| s.get("readers").items().iter().any(|r| r.get("nodeId").as_u64() == Some(node));
-    let value = |s: &Json| match s.get("kind").as_str() {
-        Some("list") => format!("list of {} rows", s.get("rows").as_u64().unwrap_or(0)),
-        Some("computed") if s.get("stale").as_bool() == Some(true) => format!("stale  = {}", text_of(s.get("expression"))),
-        Some("computed") => format!("{}  = {}", text_of(s.get("value")), text_of(s.get("expression"))),
-        _ if matches!(s.get("value"), Json::Null) => "(no value)".to_string(),
-        _ => text_of(s.get("value")),
-    };
-    let reader = |r: &Json| match r.get("kind").as_str() {
-        Some("property") => {
-            let e = r.get("expression").as_str().map(|e| format!("  {{{e}}}")).unwrap_or_default();
-            format!("<- {} of <{}>{e}", text_of(r.get("property")), text_of(r.get("type")))
-        }
-        Some("computed") => format!("<- computed {}", text_of(r.get("path"))),
-        _ => match r.get("expression").as_str() {
-            Some(e) if !e.is_empty() => format!("<- a watch on {{{e}}}"),
-            _ => "<- a watch".to_string(),
-        },
-    };
-    let list = |b: &mut Builder, key: &str, title: &str, pick: &dyn Fn(&Json) -> bool| {
-        let rows: Vec<&Json> = all.iter().filter(|s| pick(s)).collect();
-        if rows.is_empty() {
-            return;
-        }
-        b.text(title).key(format!("{key}-head")).class("ins-head");
-        for s in rows.iter().take(MAX_SIGNALS) {
-            let path = text_of(s.get("path"));
-            b.node("box").key(format!("{key}:{path}")).class("ins-kv").children(|b| {
-                b.text(&path).class("ins-key set");
-                b.text(&value(s)).class("ins-val");
-            });
-            let readers = s.get("readers").items();
-            for (i, r) in readers.iter().take(8).enumerate() {
-                b.text(&reader(r)).key(format!("{key}:{path}:{i}")).class(if r.get("nodeId").as_u64() == Some(node) { "ins-reader this" } else { "ins-reader" });
-            }
-            if readers.len() > 8 {
-                b.text(&format!("<- {} more readers", readers.len() - 8)).key(format!("{key}:{path}:more")).class("ins-reader");
-            }
-            if readers.is_empty() && s.get("kind").as_str() != Some("list") {
-                b.text("(no readers)").key(format!("{key}:{path}:none")).class("ins-reader");
-            }
-        }
-        if rows.len() > MAX_SIGNALS {
-            b.text(&format!("{} more signals (Renderfi.getSignals with a prefix lists them)", rows.len() - MAX_SIGNALS)).key(format!("{key}-more")).class("ins-empty");
-        }
-    };
-    list(b, "node", "The selected node reads", &reads);
-    list(b, "all", "All signals", &|_| true);
 }
 
 /// The Changes tab: the live edits, each with a way back, and the diff.

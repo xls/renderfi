@@ -794,6 +794,21 @@ impl Ui {
         }
     }
 
+    /// Mark more nodes with an outline in green, beside the highlight: the
+    /// nodes that read a signal the inspector shows. The outlines follow
+    /// the layout. An empty list takes them away.
+    pub fn set_highlight_nodes(&mut self, nodes: Vec<NodeId>) {
+        if self.frame.highlight_nodes != nodes {
+            self.frame.highlight_nodes = nodes;
+            self.frame.repaint();
+        }
+    }
+
+    /// The nodes set with [`Ui::set_highlight_nodes`].
+    pub fn highlight_nodes(&self) -> &[NodeId] {
+        &self.frame.highlight_nodes
+    }
+
     /// Shapes over the app's picture, for a tool that draws its own
     /// handles and guides (the layout editor). They are part of the frame
     /// and of screenshots; an empty list costs nothing.
