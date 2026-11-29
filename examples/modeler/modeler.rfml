@@ -220,17 +220,110 @@
 
       <dock-area size="372">
         <dock-panel id="animator" class="animator" title="Timeline" title-key="panel.timeline">
+          <!-- The animations of the scene: which one the timeline shows, playback and keys (apps/modeler/src/anim.rs). -->
           <box class="anim-bar">
+            <select id="anim-select" class="anim-select" on-change="anim.select" tooltip="The animation the timeline shows and plays" tooltip-key="tip.anim-select"/>
+            <input id="anim-name" class="anim-name" on-change="anim.rename" placeholder="Name" placeholder-key="anim.name" label="Rename the animation" label-key="tip.anim-name"/>
+            <button class="button" on-click="anim.new" tooltip="A new, empty animation" tooltip-key="tip.anim-new"><text text-key="anim.new">New</text></button>
+            <button class="button" on-click="anim.duplicate" tooltip="A copy of this animation" tooltip-key="tip.anim-duplicate"><text text-key="anim.duplicate">Duplicate</text></button>
+            <button class="button" on-click="anim.delete" tooltip="Delete this animation" tooltip-key="tip.anim-delete"><text text-key="anim.delete">Delete</text></button>
+            <box class="separator"/>
             <box class="button" on-click="anim.start" label-key="anim.start"><text>|&lt;</text></box>
-            <box class="button" on-click="anim.play"><text text-key="anim.play">Play</text></box>
+            <button id="anim-play" class="button" on-click="anim.play" tooltip="Play or pause (Space)" tooltip-key="tip.anim-play"><text text-key="anim.play">Play</text></button>
+            <button class="button" on-click="anim.stop" tooltip="Stop and go back to the first frame" tooltip-key="tip.anim-stop"><text text-key="anim.stop">Stop</text></button>
             <box class="button" on-click="anim.end" label-key="anim.end"><text>&gt;|</text></box>
+            <toggle id="anim-loop" checked on-change="anim.loop" text-key="anim.loop" tooltip="Play the range again and again" tooltip-key="tip.anim-loop">Loop</toggle>
+            <select id="anim-speed" class="anim-speed" value="1" on-change="anim.speed" tooltip="Playback speed" tooltip-key="tip.anim-speed">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="1">1×</option>
+              <option value="2">2×</option>
+            </select>
             <text class="frame-label" text-key="anim.frame.label">Frame</text>
-            <number-field id="frame" class="frame" value="62" min="0" max="250" step="1" precision="0" speed="0.25" on-change="anim.frame" tooltip="Current frame" tooltip-key="tip.frame"/>
-            <text class="frame-total" text-key="anim.frame.total" text-args="total=250">/ 250</text>
+            <number-field id="frame" class="frame" value="0" min="0" max="250" step="1" precision="0" speed="0.25" on-change="anim.frame" tooltip="Current frame" tooltip-key="tip.frame"/>
+            <text class="frame-label" text-key="anim.range.label">Range</text>
+            <number-field id="anim-from" class="frame" value="0" min="0" max="100000" step="1" precision="0" speed="0.25" on-change="anim.range" tooltip="First frame that plays" tooltip-key="tip.anim-from"/>
+            <number-field id="anim-to" class="frame" value="240" min="0" max="100000" step="1" precision="0" speed="0.25" on-change="anim.range" tooltip="Last frame that plays" tooltip-key="tip.anim-to"/>
             <box class="spacer"/>
+            <button class="button" on-click="anim.key" tooltip="Insert keys on the selected objects (I)" tooltip-key="tip.anim-key"><text text-key="anim.key">Insert Keys</text></button>
+            <toggle id="anim-autokey" on-change="anim.autokey" text-key="anim.autokey" tooltip="Moving, turning or scaling an object puts keys at the current frame" tooltip-key="tip.anim-autokey">Auto Key</toggle>
           </box>
           <!-- The timeline (apps/modeler/crates/timeline): the app fills it with TimelineView::new. -->
           <timeline id="timeline"/>
+        </dock-panel>
+        <!-- The materials of the scene (apps/modeler/src/materials.rs). -->
+        <dock-panel id="materials" class="materials" title="Materials" title-key="panel.materials">
+          <box class="mat-side">
+            <box class="mat-tools">
+              <button class="button" on-click="mat.new" tooltip="A new material for the selected objects" tooltip-key="tip.mat-new"><text text-key="mat.new">New</text></button>
+              <button class="button" on-click="mat.duplicate" tooltip="A copy of this material" tooltip-key="tip.mat-duplicate"><text text-key="mat.duplicate">Duplicate</text></button>
+              <button class="button" on-click="mat.delete" tooltip="Delete this material" tooltip-key="tip.mat-delete"><text text-key="mat.delete">Delete</text></button>
+              <button class="button" on-click="mat.assign" tooltip="Give this material to the selected objects" tooltip-key="tip.mat-assign"><text text-key="mat.assign">Assign</text></button>
+            </box>
+            <!-- one row per material: made by the app -->
+            <box id="mat-list" class="mat-list"/>
+          </box>
+          <box class="mat-editor">
+            <!-- the values: a property-grid with the app's schema -->
+            <property-grid id="mat-props" class="mat-props" on-change="mat.props" label-key="panel.materials"/>
+            <box class="mat-maps">
+              <box class="mat-map" on-drop="mat.drop.base" drop-accept="files" label="Drop an image file here" label-key="tip.map-drop">
+                <image class="mat-thumb" src="mat-map-base"/>
+                <box class="mat-map-side">
+                  <text class="mat-map-name" text-key="map.base">Base Color</text>
+                  <text class="mat-map-file" id="map-file-base">—</text>
+                  <box class="mat-map-buttons">
+                    <box class="button" on-click="mat.load.base"><text text-key="mat.load">Load…</text></box>
+                    <box class="button" on-click="mat.clear.base"><text text-key="mat.clear">Clear</text></box>
+                  </box>
+                </box>
+              </box>
+              <box class="mat-map" on-drop="mat.drop.metal-rough" drop-accept="files" label="Drop an image file here" label-key="tip.map-drop">
+                <image class="mat-thumb" src="mat-map-metal-rough"/>
+                <box class="mat-map-side">
+                  <text class="mat-map-name" text-key="map.metal-rough">Metallic-Roughness</text>
+                  <text class="mat-map-file" id="map-file-metal-rough">—</text>
+                  <box class="mat-map-buttons">
+                    <box class="button" on-click="mat.load.metal-rough"><text text-key="mat.load">Load…</text></box>
+                    <box class="button" on-click="mat.clear.metal-rough"><text text-key="mat.clear">Clear</text></box>
+                  </box>
+                </box>
+              </box>
+              <box class="mat-map" on-drop="mat.drop.normal" drop-accept="files" label="Drop an image file here" label-key="tip.map-drop">
+                <image class="mat-thumb" src="mat-map-normal"/>
+                <box class="mat-map-side">
+                  <text class="mat-map-name" text-key="map.normal">Normal</text>
+                  <text class="mat-map-file" id="map-file-normal">—</text>
+                  <box class="mat-map-buttons">
+                    <box class="button" on-click="mat.load.normal"><text text-key="mat.load">Load…</text></box>
+                    <box class="button" on-click="mat.clear.normal"><text text-key="mat.clear">Clear</text></box>
+                  </box>
+                </box>
+              </box>
+              <box class="mat-map" on-drop="mat.drop.occlusion" drop-accept="files" label="Drop an image file here" label-key="tip.map-drop">
+                <image class="mat-thumb" src="mat-map-occlusion"/>
+                <box class="mat-map-side">
+                  <text class="mat-map-name" text-key="map.occlusion">Occlusion</text>
+                  <text class="mat-map-file" id="map-file-occlusion">—</text>
+                  <box class="mat-map-buttons">
+                    <box class="button" on-click="mat.load.occlusion"><text text-key="mat.load">Load…</text></box>
+                    <box class="button" on-click="mat.clear.occlusion"><text text-key="mat.clear">Clear</text></box>
+                  </box>
+                </box>
+              </box>
+              <box class="mat-map" on-drop="mat.drop.emissive" drop-accept="files" label="Drop an image file here" label-key="tip.map-drop">
+                <image class="mat-thumb" src="mat-map-emissive"/>
+                <box class="mat-map-side">
+                  <text class="mat-map-name" text-key="map.emissive">Emissive</text>
+                  <text class="mat-map-file" id="map-file-emissive">—</text>
+                  <box class="mat-map-buttons">
+                    <box class="button" on-click="mat.load.emissive"><text text-key="mat.load">Load…</text></box>
+                    <box class="button" on-click="mat.clear.emissive"><text text-key="mat.clear">Clear</text></box>
+                  </box>
+                </box>
+              </box>
+            </box>
+          </box>
         </dock-panel>
       </dock-area>
     </dock-split>

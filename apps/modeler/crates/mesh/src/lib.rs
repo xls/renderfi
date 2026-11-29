@@ -26,6 +26,10 @@
 //! - [`scene`]: [`Scene`], the object tree with transforms, materials and
 //!   textures, and a text file format. Meshes and textures sit behind `Arc`,
 //!   so a clone of a scene is cheap (the app's undo keeps whole scenes).
+//! - [`material`]: [`Material`], the glTF metallic-roughness model with
+//!   its texture maps; a scene keeps a list of them.
+//! - [`animation`]: [`Animation`]s (keys on properties of objects and
+//!   materials) and [`Skin`]s (joints that bend a mesh).
 //! - [`obj`] and [`gltf`]: file import and export.
 //!
 //! # Conventions
@@ -51,15 +55,18 @@
 //! assert_eq!(cube.face_count(), 10);
 //! ```
 
+pub mod animation;
 pub mod bvh;
 pub mod gltf;
 mod json;
+pub mod material;
 pub mod math;
 pub mod obj;
 pub mod pick;
 pub mod polymesh;
 pub mod primitives;
 pub mod render;
+pub mod sample;
 pub mod scene;
 pub mod select;
 pub mod tools;
@@ -70,7 +77,9 @@ pub use math::{Aabb, Mat4, Quat, Ray, Transform, Vec3};
 pub use pick::{Pick, PickTarget, View};
 pub use polymesh::{MeshReport, PolyMesh, Stats};
 pub use render::TriBuffers;
-pub use scene::{Material, Object, ObjectId, Scene, Texture};
+pub use animation::{Animation, Channel, Key, Skin, SkinBinding, SkinWeights};
+pub use material::{AlphaMode, MapSlot, Material, Sampler, TexRef, UvTransform, Wrap};
+pub use scene::{Object, ObjectId, Scene, Texture};
 pub use select::{BitSet, SelectMode, Selection};
 
 #[cfg(test)]

@@ -7,6 +7,8 @@
 //! mesh through [`Object::mesh_mut`], which copies it only when another
 //! scene still shares it.
 
+use crate::animation::{Animation, Interp, Key, Property, Skin, SkinBinding, SkinWeights, Target};
+use crate::material::{AlphaMode, MapSlot, Material, Sampler, TexRef, UvTransform, Wrap};
 use crate::math::{Mat4, Quat, Transform, Vec3};
 use crate::polymesh::PolyMesh;
 use crate::util::{base64_decode, base64_encode};
@@ -17,31 +19,6 @@ use std::sync::Arc;
 /// after the object is removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjectId(pub u32);
-
-/// How an object looks (the glTF metallic-roughness model).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Material {
-    /// The material name from the file (`usemtl` in OBJ); may be empty.
-    pub name: String,
-    /// Red, green, blue, alpha in 0..1, linear.
-    pub base_color: [f32; 4],
-    pub metallic: f32,
-    pub roughness: f32,
-    /// An index into `Scene::textures` for the base colour.
-    pub texture: Option<usize>,
-}
-
-impl Default for Material {
-    fn default() -> Material {
-        Material {
-            name: String::new(),
-            base_color: [0.8, 0.8, 0.8, 1.0],
-            metallic: 0.0,
-            roughness: 0.5,
-            texture: None,
-        }
-    }
-}
 
 /// An image. Importers fill `encoded` and `mime` (the file bytes, for
 /// example a PNG); the app decodes them into `pixels` and sets the size.
@@ -70,7 +47,10 @@ pub struct Object {
     pub visible: bool,
     pub selectable: bool,
     pub mesh: Option<Arc<PolyMesh>>,
-    pub material: Material,
+    /// An index into `Scene::materials`; `None`: the default material.
+    pub material: Option<usize>,
+    /// Joints and weights that bend the mesh (see `animation::Skin`).
+    pub skin: Option<SkinBinding>,
     parent: Option<ObjectId>,
     children: Vec<ObjectId>,
 }
@@ -87,6 +67,7 @@ impl PartialEq for Object {
             && self.visible == o.visible
             && self.selectable == o.selectable
             && self.material == o.material
+            && self.skin == o.skin
             && self.parent == o.parent
             && self.children == o.children
             && match (&self.mesh, &o.mesh) {
@@ -106,7 +87,8 @@ impl Object {
             visible: true,
             selectable: true,
             mesh: None,
-            material: Material::default(),
+            material: None,
+            skin: None,
             parent: None,
             children: Vec::new(),
         }
@@ -136,12 +118,20 @@ impl Object {
 }
 
 /// The object tree. See the module docs.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Scene {
     /// Slot `i` holds the object with id `i`; removed objects leave `None`.
     objects: Vec<Option<Object>>,
     roots: Vec<ObjectId>,
+    /// The images that materials use.
     pub textures: Vec<Arc<Texture>>,
+    pub materials: Vec<Material>,
+    pub animations: Vec<Animation>,
+    /// The animation the timeline shows and plays.
+    pub active_animation: Option<usize>,
+    pub skins: Vec<Skin>,
+    /// Frames per second of the timeline.
+    pub fps: f32,
     /// The 3D cursor in world space.
     pub cursor: Vec3,
     selected: Vec<ObjectId>,
@@ -153,6 +143,11 @@ impl PartialEq for Scene {
         self.objects == o.objects
             && self.roots == o.roots
             && self.cursor == o.cursor
+            && self.materials == o.materials
+            && self.animations == o.animations
+            && self.active_animation == o.active_animation
+            && self.skins == o.skins
+            && self.fps == o.fps
             && self.selected == o.selected
             && self.active == o.active
             && self.textures.len() == o.textures.len()
@@ -161,6 +156,27 @@ impl PartialEq for Scene {
                 .iter()
                 .zip(&o.textures)
                 .all(|(a, b)| same(a, b))
+    }
+}
+
+/// The frame rate of a new scene.
+pub const DEFAULT_FPS: f32 = 24.0;
+
+impl Default for Scene {
+    fn default() -> Scene {
+        Scene {
+            objects: Vec::new(),
+            roots: Vec::new(),
+            textures: Vec::new(),
+            materials: Vec::new(),
+            animations: Vec::new(),
+            active_animation: None,
+            skins: Vec::new(),
+            fps: DEFAULT_FPS,
+            cursor: Vec3::ZERO,
+            selected: Vec::new(),
+            active: None,
+        }
     }
 }
 
@@ -365,23 +381,7 @@ impl Scene {
     /// A name that no object has: `name`, or the name with a number like
     /// ".001" at the end.
     pub fn unique_name(&self, name: &str) -> String {
-        let taken = |n: &str| self.iter().any(|(_, o)| o.name == n);
-        if !taken(name) {
-            return name.to_string();
-        }
-        // Drop an old ".123" ending, so "Cube.001" gives "Cube.002".
-        let base = match name.rsplit_once('.') {
-            Some((base, digits))
-                if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) =>
-            {
-                base
-            }
-            _ => name,
-        };
-        (1..)
-            .map(|i| format!("{base}.{i:03}"))
-            .find(|n| !taken(n))
-            .expect("the list of numbers does not end")
+        unique(name, |n| self.iter().any(|(_, o)| o.name == n))
     }
 
     // ----- transforms -----
@@ -484,10 +484,79 @@ impl Scene {
         self.active = id.filter(|&i| self.contains(i));
     }
 
-    /// Adds a texture and returns its index for `Material::texture`.
+    /// Adds a texture and returns its index for a map (`TexRef::image`).
     pub fn add_texture(&mut self, texture: Texture) -> usize {
         self.textures.push(Arc::new(texture));
         self.textures.len() - 1
+    }
+
+    // ----- materials -----
+
+    /// Material `index`, or the default material for `None` or an index
+    /// that does not exist.
+    pub fn material(&self, index: Option<usize>) -> &Material {
+        static DEFAULT: Material = Material::DEFAULT;
+        index.and_then(|i| self.materials.get(i)).unwrap_or(&DEFAULT)
+    }
+
+    /// The material of an object (the default one when it has none).
+    pub fn object_material(&self, id: ObjectId) -> &Material {
+        self.material(self.get(id).and_then(|o| o.material))
+    }
+
+    /// Adds a material and returns its index for `Object::material`.
+    pub fn add_material(&mut self, material: Material) -> usize {
+        self.materials.push(material);
+        self.materials.len() - 1
+    }
+
+    /// A material name no material has: `name`, or `name.001` and so on.
+    pub fn unique_material_name(&self, name: &str) -> String {
+        unique(name, |n| self.materials.iter().any(|m| m.name == n))
+    }
+
+    /// Copies material `index` with a new name; returns the copy's index.
+    pub fn duplicate_material(&mut self, index: usize) -> Option<usize> {
+        let mut copy = self.materials.get(index)?.clone();
+        copy.name = self.unique_material_name(&copy.name);
+        Some(self.add_material(copy))
+    }
+
+    /// Removes material `index`. Objects that used it get the default
+    /// material, its animation channels go, and later indices move down.
+    pub fn remove_material(&mut self, index: usize) -> Option<Material> {
+        if index >= self.materials.len() {
+            return None;
+        }
+        let shift = |i: usize| if i > index { i - 1 } else { i };
+        for o in self.objects.iter_mut().flatten() {
+            o.material = o.material.filter(|&m| m != index).map(shift);
+        }
+        for a in &mut self.animations {
+            a.channels.retain(|c| c.target != Target::Material(index));
+            for c in &mut a.channels {
+                if let Target::Material(m) = &mut c.target {
+                    *m = shift(*m);
+                }
+            }
+        }
+        Some(self.materials.remove(index))
+    }
+
+    // ----- animations -----
+
+    /// The animation the timeline shows.
+    pub fn active_animation(&self) -> Option<&Animation> {
+        self.animations.get(self.active_animation?)
+    }
+
+    pub fn active_animation_mut(&mut self) -> Option<&mut Animation> {
+        self.animations.get_mut(self.active_animation?)
+    }
+
+    /// An animation name no animation has.
+    pub fn unique_animation_name(&self, name: &str) -> String {
+        unique(name, |n| self.animations.iter().any(|a| a.name == n))
     }
 
     // ----- text format -----
@@ -496,7 +565,8 @@ impl Scene {
     /// pixels (the encoded image bytes are kept). Numbers are written so
     /// that [`Scene::load`] gives back the same values.
     pub fn save(&self) -> String {
-        let mut s = String::from("modeler-scene 1\n");
+        let mut s = String::from("modeler-scene 2\n");
+        let _ = writeln!(s, "fps {}", self.fps);
         let _ = writeln!(s, "cursor {}", floats(&self.cursor.to_array()));
         let _ = writeln!(s, "slots {}", self.objects.len());
         for texture in &self.textures {
@@ -505,6 +575,16 @@ impl Scene {
             let _ = writeln!(s, " mime {}", escape(&texture.mime));
             if !texture.encoded.is_empty() {
                 let _ = writeln!(s, " data {}", base64_encode(&texture.encoded));
+            }
+        }
+        for m in &self.materials {
+            save_material(&mut s, m);
+        }
+        for skin in &self.skins {
+            let _ = writeln!(s, "skin");
+            let _ = writeln!(s, " name {}", escape(&skin.name));
+            for (j, ibm) in skin.joints.iter().zip(&skin.inverse_bind) {
+                let _ = writeln!(s, " joint {} {}", j.0, floats(&ibm.0));
             }
         }
         for (id, _) in self.hierarchy() {
@@ -520,16 +600,16 @@ impl Scene {
                 floats(&[p.x, p.y, p.z, r.x, r.y, r.z, r.w, k.x, k.y, k.z])
             );
             let _ = writeln!(s, " flags {} {}", o.visible as u8, o.selectable as u8);
-            let m = &o.material;
-            let texture = m.texture.map_or("-".to_string(), |t| t.to_string());
-            let _ = writeln!(
-                s,
-                " material {} {} {} {texture}",
-                floats(&m.base_color),
-                m.metallic,
-                m.roughness
-            );
-            let _ = writeln!(s, " material_name {}", escape(&m.name));
+            if let Some(m) = o.material {
+                let _ = writeln!(s, " material {m}");
+            }
+            if let Some(skin) = &o.skin {
+                let w = &skin.weights;
+                let _ = writeln!(s, " skin {} {}", skin.skin, w.joints.len().min(w.weights.len()));
+                for (j, w) in w.joints.iter().zip(&w.weights) {
+                    let _ = writeln!(s, "w {} {} {} {} {}", j[0], j[1], j[2], j[3], floats(w));
+                }
+            }
             if let Some(mesh) = &o.mesh {
                 let _ = writeln!(
                     s,
@@ -557,6 +637,32 @@ impl Scene {
                 }
             }
         }
+        for a in &self.animations {
+            let _ = writeln!(s, "animation");
+            let _ = writeln!(s, " name {}", escape(&a.name));
+            let _ = writeln!(s, " range {} {}", a.range.0, a.range.1);
+            for c in &a.channels {
+                let (kind, index) = match c.target {
+                    Target::Object(id) => ("object", id.0 as usize),
+                    Target::Material(m) => ("material", m),
+                };
+                let _ = writeln!(s, " channel {kind} {index} {} {}", c.property.name(), c.keys.len());
+                for k in &c.keys {
+                    let _ = writeln!(
+                        s,
+                        "k {} {} {} {} {}",
+                        k.time,
+                        k.interp.name(),
+                        floats(&k.value),
+                        floats(&k.in_tangent),
+                        floats(&k.out_tangent)
+                    );
+                }
+            }
+        }
+        if let Some(a) = self.active_animation {
+            let _ = writeln!(s, "active_animation {a}");
+        }
         let ids = |list: &[ObjectId]| {
             list.iter()
                 .map(|i| i.0.to_string())
@@ -575,6 +681,57 @@ impl Scene {
     pub fn load(text: &str) -> Result<Scene, String> {
         Loader::new(text).load()
     }
+}
+
+/// Writes a `material` block.
+fn save_material(s: &mut String, m: &Material) {
+    let _ = writeln!(s, "material");
+    let _ = writeln!(s, " name {}", escape(&m.name));
+    let _ = writeln!(s, " color {}", floats(&m.base_color));
+    let _ = writeln!(s, " pbr {} {}", m.metallic, m.roughness);
+    let _ = writeln!(s, " emissive {}", floats(&m.emissive));
+    match m.alpha {
+        AlphaMode::Mask(cutoff) => {
+            let _ = writeln!(s, " alpha mask {cutoff}");
+        }
+        other => {
+            let _ = writeln!(s, " alpha {}", other.name());
+        }
+    }
+    let _ = writeln!(s, " double_sided {}", m.double_sided as u8);
+    let _ = writeln!(s, " normal_scale {}", m.normal_scale);
+    let _ = writeln!(s, " occlusion_strength {}", m.occlusion_strength);
+    for (slot, t) in m.maps() {
+        let tr = &t.transform;
+        let _ = writeln!(
+            s,
+            " map {} {} {} {} {} {} {}",
+            slot.name(),
+            t.image,
+            t.sampler.wrap[0].name(),
+            t.sampler.wrap[1].name(),
+            t.sampler.nearest as u8,
+            t.uv_set,
+            floats(&[tr.offset[0], tr.offset[1], tr.rotation, tr.scale[0], tr.scale[1]])
+        );
+    }
+}
+
+/// `name`, or the name with a number like ".001" at the end, so that
+/// `taken` is false for it.
+fn unique(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(name) {
+        return name.to_string();
+    }
+    // Drop an old ".123" ending, so "Cube.001" gives "Cube.002".
+    let base = match name.rsplit_once('.') {
+        Some((base, digits)) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => name,
+    };
+    (1..)
+        .map(|i| format!("{base}.{i:03}"))
+        .find(|n| !taken(n))
+        .expect("the list of numbers does not end")
 }
 
 /// Numbers with spaces between them. Rust prints the shortest text that
@@ -618,6 +775,9 @@ const MAX_SLOTS: usize = 1 << 24;
 enum Block {
     None,
     Texture,
+    Material,
+    Skin,
+    Animation,
     Object(ObjectId),
 }
 
@@ -673,13 +833,28 @@ impl<'a> Loader<'a> {
     }
 
     fn load(mut self) -> Result<Scene, String> {
-        if self.next_line() != Some(("modeler-scene", "1")) {
-            return self.err("not a modeler scene (version 1)");
+        if self.next_line() != Some(("modeler-scene", "2")) {
+            return self.err("not a modeler scene (version 2)");
         }
         let mut scene = Scene::new();
         let mut block = Block::None;
         while let Some((key, rest)) = self.next_line() {
             match (key, &block) {
+                ("active_animation", _) => {
+                    scene.active_animation = self.numbers::<usize>(rest)?.first().copied();
+                }
+                ("selected", _) => {
+                    for id in self.numbers::<u32>(rest)? {
+                        if scene.contains(ObjectId(id)) && !scene.is_selected(ObjectId(id)) {
+                            scene.selected.push(ObjectId(id));
+                        }
+                    }
+                }
+                ("active", _) => {
+                    let id = self.numbers::<u32>(rest)?.first().copied().map(ObjectId);
+                    scene.set_active(id);
+                }
+                ("fps", _) => scene.fps = self.floats::<1>(rest)?[0],
                 ("cursor", _) => scene.cursor = Vec3::from(self.floats::<3>(rest)?),
                 ("slots", _) => {
                     let n = self.numbers::<usize>(rest)?.first().copied().unwrap_or(0);
@@ -702,6 +877,27 @@ impl<'a> Loader<'a> {
                     });
                     block = Block::Texture;
                 }
+                ("material", Block::Object(id)) => {
+                    let index = self.numbers::<usize>(rest)?.first().copied();
+                    scene.get_mut(*id).expect("the object of this block").material = index;
+                }
+                ("material", _) => {
+                    scene.materials.push(Material::default());
+                    block = Block::Material;
+                }
+                ("skin", Block::Object(id)) => {
+                    let id = *id;
+                    let skin = self.skin_weights(rest)?;
+                    scene.get_mut(id).expect("the object of this block").skin = Some(skin);
+                }
+                ("skin", _) => {
+                    scene.skins.push(Skin { name: String::new(), joints: Vec::new(), inverse_bind: Vec::new() });
+                    block = Block::Skin;
+                }
+                ("animation", _) => {
+                    scene.animations.push(Animation::new("", 0.0));
+                    block = Block::Animation;
+                }
                 ("object", _) => block = Block::Object(self.object(&mut scene, rest)?),
                 ("name" | "mime" | "data", Block::Texture) => {
                     let texture =
@@ -715,7 +911,31 @@ impl<'a> Loader<'a> {
                         },
                     }
                 }
-                (_, &Block::Object(id)) if key != "selected" && key != "active" => {
+                (_, Block::Material) => {
+                    let mut m = scene.materials.pop().expect("a material block");
+                    self.material_line(&mut m, key, rest)?;
+                    scene.materials.push(m);
+                }
+                ("name", Block::Skin) => scene.skins.last_mut().expect("a skin block").name = unescape(rest),
+                ("joint", Block::Skin) => {
+                    let f = self.numbers::<f32>(rest)?;
+                    let (Some(&id), Ok(m)) = (f.first(), <[f32; 16]>::try_from(f.get(1..).unwrap_or(&[]))) else {
+                        return self.err("expected a joint id and 16 numbers");
+                    };
+                    let skin = scene.skins.last_mut().expect("a skin block");
+                    skin.joints.push(ObjectId(id as u32));
+                    skin.inverse_bind.push(Mat4(m));
+                }
+                ("name", Block::Animation) => scene.animations.last_mut().expect("an animation block").name = unescape(rest),
+                ("range", Block::Animation) => {
+                    let r = self.floats::<2>(rest)?;
+                    scene.animations.last_mut().expect("an animation block").range = (r[0], r[1]);
+                }
+                ("channel", Block::Animation) => {
+                    let channel = self.channel(rest)?;
+                    scene.animations.last_mut().expect("an animation block").channels.push(channel);
+                }
+                (_, &Block::Object(id)) => {
                     let mesh = if key == "mesh" {
                         Some(self.mesh(rest)?)
                     } else {
@@ -739,36 +959,110 @@ impl<'a> Loader<'a> {
                             };
                             (object.visible, object.selectable) = (visible != 0, selectable != 0);
                         }
-                        "material" => {
-                            let (numbers, texture) = rest.rsplit_once(' ').unwrap_or((rest, "-"));
-                            let f = self.floats::<6>(numbers)?;
-                            object.material.base_color = [f[0], f[1], f[2], f[3]];
-                            (object.material.metallic, object.material.roughness) = (f[4], f[5]);
-                            object.material.texture = match texture {
-                                "-" => None,
-                                index => Some(self.numbers::<usize>(index)?[0]),
-                            };
-                        }
-                        "material_name" => object.material.name = unescape(rest),
                         "mesh" => object.mesh = mesh.map(Arc::new),
                         _ => return self.err(format!("unknown line '{key}'")),
                     }
-                }
-                ("selected", _) => {
-                    for id in self.numbers::<u32>(rest)? {
-                        if scene.contains(ObjectId(id)) && !scene.is_selected(ObjectId(id)) {
-                            scene.selected.push(ObjectId(id));
-                        }
-                    }
-                }
-                ("active", _) => {
-                    let id = self.numbers::<u32>(rest)?.first().copied().map(ObjectId);
-                    scene.set_active(id);
                 }
                 _ => return self.err(format!("unknown line '{key}'")),
             }
         }
         Ok(scene)
+    }
+
+    /// One line of a `material` block.
+    fn material_line(&self, m: &mut Material, key: &str, rest: &str) -> Result<(), String> {
+        match key {
+            "name" => m.name = unescape(rest),
+            "color" => m.base_color = self.floats::<4>(rest)?,
+            "pbr" => [m.metallic, m.roughness] = self.floats::<2>(rest)?,
+            "emissive" => m.emissive = self.floats::<3>(rest)?,
+            "alpha" => {
+                m.alpha = match rest.split_once(' ') {
+                    Some(("mask", cutoff)) => AlphaMode::Mask(self.floats::<1>(cutoff)?[0]),
+                    None if rest == "opaque" => AlphaMode::Opaque,
+                    None if rest == "blend" => AlphaMode::Blend,
+                    _ => return self.err("bad alpha mode"),
+                }
+            }
+            "double_sided" => m.double_sided = rest.trim() == "1",
+            "normal_scale" => m.normal_scale = self.floats::<1>(rest)?[0],
+            "occlusion_strength" => m.occlusion_strength = self.floats::<1>(rest)?[0],
+            "map" => {
+                let parts: Vec<&str> = rest.split_ascii_whitespace().collect();
+                let [slot, image, wrap_u, wrap_v, nearest, uv_set, ..] = parts[..] else {
+                    return self.err("a map line is too short");
+                };
+                let (Some(slot), Some(wu), Some(wv)) = (MapSlot::from_name(slot), Wrap::from_name(wrap_u), Wrap::from_name(wrap_v)) else {
+                    return self.err("bad map line");
+                };
+                let t = self.floats::<5>(&parts[6..].join(" "))?;
+                *m.map_mut(slot) = Some(TexRef {
+                    image: self.numbers::<usize>(image)?[0],
+                    sampler: Sampler { wrap: [wu, wv], nearest: nearest == "1" },
+                    uv_set: self.numbers::<u32>(uv_set)?[0],
+                    transform: UvTransform { offset: [t[0], t[1]], rotation: t[2], scale: [t[3], t[4]] },
+                });
+            }
+            _ => return self.err(format!("unknown line '{key}'")),
+        }
+        Ok(())
+    }
+
+    /// A `skin <index> <count>` line of an object and its `w` lines.
+    fn skin_weights(&mut self, rest: &str) -> Result<SkinBinding, String> {
+        let header = self.numbers::<usize>(rest)?;
+        let &[skin, count] = header.as_slice() else {
+            return self.err("expected a skin index and a count");
+        };
+        if count > MAX_SLOTS {
+            return self.err("too many weights");
+        }
+        let mut weights = SkinWeights::default();
+        for _ in 0..count {
+            let line = self.expect("w")?;
+            let f = self.numbers::<f32>(line)?;
+            let Ok(f) = <[f32; 8]>::try_from(f) else {
+                return self.err("expected 8 numbers");
+            };
+            weights.joints.push([f[0] as u16, f[1] as u16, f[2] as u16, f[3] as u16]);
+            weights.weights.push([f[4], f[5], f[6], f[7]]);
+        }
+        Ok(SkinBinding { skin, weights: Arc::new(weights) })
+    }
+
+    /// A `channel <object|material> <index> <property> <count>` line and
+    /// its `k` lines.
+    fn channel(&mut self, rest: &str) -> Result<crate::animation::Channel, String> {
+        let parts: Vec<&str> = rest.split_ascii_whitespace().collect();
+        let [kind, index, property, count] = parts[..] else {
+            return self.err("a channel line needs 4 parts");
+        };
+        let index = self.numbers::<usize>(index)?[0];
+        let target = match kind {
+            "object" => Target::Object(ObjectId(index as u32)),
+            "material" => Target::Material(index),
+            _ => return self.err("bad channel target"),
+        };
+        let Some(property) = Property::from_name(property) else {
+            return self.err("bad channel property");
+        };
+        let count = self.numbers::<usize>(count)?[0];
+        if count > MAX_SLOTS {
+            return self.err("too many keys");
+        }
+        let mut channel = crate::animation::Channel::new(target, property);
+        for _ in 0..count {
+            let line = self.expect("k")?;
+            let (time, line) = line.split_once(' ').unwrap_or((line, ""));
+            let (interp, line) = line.split_once(' ').unwrap_or((line, ""));
+            let Some(interp) = Interp::from_name(interp) else {
+                return self.err("bad interpolation");
+            };
+            let f = self.floats::<12>(line)?;
+            let four = |at: usize| [f[at], f[at + 1], f[at + 2], f[at + 3]];
+            channel.keys.push(Key { time: self.floats::<1>(time)?[0], value: four(0), interp, in_tangent: four(4), out_tangent: four(8) });
+        }
+        Ok(channel)
     }
 
     /// Reads an `object <id> <parent or ->` line and adds the empty object.
@@ -1030,15 +1324,43 @@ mod tests {
             mime: "image/png".into(),
         });
         scene.add_texture(Texture::default());
-        let o = scene.get_mut(root).unwrap();
-        o.name = "a name\nwith a line break \\ and  spaces ".into();
-        o.material = Material {
+        scene.fps = 30.0;
+        scene.add_material(Material::named("unused"));
+        let paint = scene.add_material(Material {
             name: "red paint".into(),
             base_color: [1.0, 0.25, 0.1, 0.5],
             metallic: 0.3,
             roughness: 0.7,
-            texture: Some(texture),
-        };
+            emissive: [0.5, 0.0, 0.25],
+            alpha: AlphaMode::Mask(0.4),
+            double_sided: true,
+            base_map: Some(TexRef::new(texture)),
+            normal_map: Some(TexRef {
+                image: 1,
+                sampler: Sampler { wrap: [Wrap::Clamp, Wrap::Mirror], nearest: true },
+                uv_set: 1,
+                transform: UvTransform { offset: [0.5, 0.25], rotation: 0.1, scale: [2.0, 3.0] },
+            }),
+            normal_scale: 0.5,
+            occlusion_strength: 0.75,
+            ..Material::default()
+        });
+        scene.skins.push(Skin { name: "rig".into(), joints: vec![arm, hand], inverse_bind: vec![Mat4::IDENTITY, Mat4::translation(Vec3::X)] });
+        let o = scene.get_mut(root).unwrap();
+        o.name = "a name\nwith a line break \\ and  spaces ".into();
+        o.material = Some(paint);
+        let n = o.mesh.as_ref().unwrap().vertex_count();
+        o.skin = Some(SkinBinding { skin: 0, weights: Arc::new(SkinWeights { joints: vec![[0, 1, 0, 0]; n], weights: vec![[0.25, 0.75, 0.0, 0.0]; n] }) });
+        let mut anim = Animation::new("Walk", 2.5);
+        anim.channel_mut(Target::Object(arm), Property::Rotation).keys = vec![
+            Key::new(0.0, [0.0, 0.0, 0.0, 1.0]).with_interp(Interp::Cubic),
+            Key { time: 1.25, value: [0.0, 1.0, 0.0, 0.0], interp: Interp::Step, in_tangent: [0.5; 4], out_tangent: [-0.5; 4] },
+        ];
+        anim.channel_mut(Target::Material(paint), Property::Roughness).set_key(0.5, [0.1, 0.0, 0.0, 0.0]);
+        scene.animations.push(anim);
+        scene.animations.push(Animation::new("Empty", 1.0));
+        scene.active_animation = Some(1);
+        let o = scene.get_mut(root).unwrap();
         o.transform.scale = Vec3::new(1.0, 2.0, 1.0 / 3.0);
         scene.get_mut(arm).unwrap().visible = false;
         scene.get_mut(hand).unwrap().selectable = false;
@@ -1073,7 +1395,7 @@ mod tests {
     fn load_reports_bad_files() {
         assert!(Scene::load("").is_err());
         assert!(Scene::load("something else").is_err());
-        let bad = |body: &str| Scene::load(&format!("modeler-scene 1\n{body}")).unwrap_err();
+        let bad = |body: &str| Scene::load(&format!("modeler-scene 2\n{body}")).unwrap_err();
         assert!(bad("cursor 1 2").contains("line 2"));
         assert!(bad("object 0 5").contains("parent"));
         assert!(bad("object 0 -\nobject 0 -").contains("twice"));
@@ -1082,5 +1404,10 @@ mod tests {
         assert!(bad("slots 99999999999").contains("many"));
         assert!(bad("what 1").contains("unknown"));
         assert!(bad("texture 1 1\n data !!!").contains("base64"));
+        assert!(bad("material\n alpha sometimes").contains("alpha"));
+        assert!(bad("material\n map base 0 repeat").contains("short"));
+        assert!(bad("animation\n channel object 0 size 1\nk 0 linear 0 0 0 0 0 0 0 0 0 0 0 0").contains("property"));
+        assert!(bad("animation\n channel object 0 scale 1\nk 0 bouncy 0 0 0 0 0 0 0 0 0 0 0 0").contains("interpolation"));
+        assert!(Scene::load("modeler-scene 1\n").unwrap_err().contains("version 2"));
     }
 }

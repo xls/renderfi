@@ -116,6 +116,10 @@ pub fn open_with(ui: &mut Ui, theme: &str, lang: &str, panel: Option<&Panel>) ->
     for v in ["top", "front", "right", "persp"] {
         ui.set_image(&format!("view-{v}-3d"), 1, 1, vec![0xFF2A_2D33]);
     }
+    // the thumbnails of the Materials panel's maps (apps/modeler/src/materials.rs)
+    for map in ["base", "metal-rough", "normal", "occlusion", "emissive"] {
+        ui.set_image(&format!("mat-map-{map}"), 1, 1, vec![0]);
+    }
     register_view_stand_in(ui);
     // the markup uses the dock and widget node types
     rf_widgets::install(ui, &rf_widgets::WidgetsInfo::unstyled()).expect("widget types");

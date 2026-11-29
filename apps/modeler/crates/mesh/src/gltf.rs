@@ -7,29 +7,45 @@
 //! - The default scene and its node tree, with TRS or matrix transforms (a
 //!   matrix is split into TRS; shear is lost).
 //! - Meshes with triangle primitives (lists, strips and fans): `POSITION`,
-//!   `TEXCOORD_0`, and indices of any allowed type, or none. Vertices with
-//!   exactly the same position are merged per primitive, so the result is
-//!   an editable surface and not loose triangles.
-//! - Materials: base colour factor, metallic and roughness factors, and the
-//!   base colour texture.
-//! - Images, as encoded bytes in `Scene::textures` (texture `i` is glTF
-//!   image `i`). The app decodes them.
+//!   one set of texture coordinates (`TEXCOORD_n`, the set the base color
+//!   map reads), `JOINTS_0` and `WEIGHTS_0`, and indices of any allowed
+//!   type, or none. Vertices with exactly the same position are merged per
+//!   primitive, so the result is an editable surface and not loose
+//!   triangles.
+//! - Every material, in file order, into `Scene::materials` (glTF material
+//!   `i` is scene material `i`): the factors, the five maps (base color,
+//!   metallic-roughness, normal, occlusion, emissive) with their samplers
+//!   (wrap and filter), `texCoord` and `KHR_texture_transform`, the alpha
+//!   mode and cutoff, double-sided, `KHR_materials_emissive_strength`, and
+//!   the diffuse color and texture of `KHR_materials_pbrSpecularGlossiness`.
+//! - Images, as encoded bytes in `Scene::textures`. A material map names a
+//!   glTF texture, which names an image (`source`, or the `source` of
+//!   `EXT_texture_webp`) and a sampler. Here `Scene::textures` is the list
+//!   of images, and a map ([`TexRef`]) keeps the image index and the
+//!   sampler. The app decodes the images.
+//! - Skins: joints and inverse bind matrices into `Scene::skins`, the
+//!   joints and weights of each vertex into `Object::skin`.
+//! - Animations: translation, rotation and scale channels with LINEAR,
+//!   STEP and CUBICSPLINE samplers into `Scene::animations`; the first one
+//!   is the active one.
 //!
 //! What is not read: normals and tangents (normals come from the faces),
-//! vertex colours, more UV sets, skins, animations, cameras, lights,
-//! extensions, point and line primitives. Sparse accessors are refused
-//! with an error.
+//! vertex colours, a second UV set, morph targets and their weights,
+//! cameras, lights, other extensions, point and line primitives. Sparse
+//! accessors are refused with an error.
 
+use crate::animation::{Animation, Channel, Interp, Key, Property, Skin, SkinBinding, SkinWeights, Target};
 use crate::json::Json;
+use crate::material::{AlphaMode, Material, Sampler, TexRef, UvTransform, Wrap};
 use crate::math::{Mat4, Quat, Transform, Vec3};
 use crate::polymesh::PolyMesh;
-use crate::scene::{Material, Object, ObjectId, Scene, Texture};
+use crate::scene::{Object, ObjectId, Scene, Texture};
 use crate::util::{base64_decode, fast_map};
 use std::sync::Arc;
 
-const GLB_MAGIC: &[u8; 4] = b"glTF";
-const CHUNK_JSON: u32 = 0x4e4f_534a;
-const CHUNK_BIN: u32 = 0x004e_4942;
+pub(crate) const GLB_MAGIC: &[u8; 4] = b"glTF";
+pub(crate) const CHUNK_JSON: u32 = 0x4e4f_534a;
+pub(crate) const CHUNK_BIN: u32 = 0x004e_4942;
 
 /// Reads a `.gltf` or `.glb` file; the first bytes tell which one it is.
 ///
@@ -125,11 +141,13 @@ fn load_uri(uri: &str, resolve: Resolver) -> Result<Option<Vec<u8>>, String> {
 }
 
 /// The image type from the first bytes of a file.
-fn sniff_mime(bytes: &[u8]) -> &'static str {
+pub(crate) fn sniff_mime(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         "image/png"
     } else if bytes.starts_with(&[0xff, 0xd8]) {
         "image/jpeg"
+    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
     } else {
         ""
     }
@@ -142,7 +160,7 @@ struct Accessor<'a> {
     stride: usize,
     count: usize,
     component: usize,
-    /// Components per element (3 for VEC3).
+    /// Components per element (3 for VEC3, 16 for MAT4).
     width: usize,
     normalized: bool,
 }
@@ -171,12 +189,26 @@ impl Accessor<'_> {
 
     /// Element `i` as an index.
     fn index(&self, i: usize) -> u32 {
-        let b = &self.data[i * self.stride..];
+        self.uint(i, 0)
+    }
+
+    /// Component `c` of element `i` as an unsigned integer.
+    fn uint(&self, i: usize, c: usize) -> u32 {
+        let b = &self.data[i * self.stride + c * component_size(self.component)..];
         match self.component {
             5121 => u32::from(b[0]),
             5123 => u32::from(u16::from_le_bytes([b[0], b[1]])),
             _ => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
         }
+    }
+
+    /// Element `i` as up to four floats.
+    fn vec4(&self, i: usize) -> [f32; 4] {
+        let mut v = [0.0; 4];
+        for (c, slot) in v.iter_mut().enumerate().take(self.width) {
+            *slot = self.float(i, c);
+        }
+        v
     }
 }
 
@@ -189,17 +221,45 @@ fn component_size(component: usize) -> usize {
     }
 }
 
+/// The glTF sampler wrap mode.
+fn wrap_of(code: Option<usize>) -> Wrap {
+    match code {
+        Some(33071) => Wrap::Clamp,
+        Some(33648) => Wrap::Mirror,
+        _ => Wrap::Repeat,
+    }
+}
+
+/// Numbers of a JSON array as floats.
+fn floats(value: Option<&Json>) -> Vec<f32> {
+    value
+        .map_or(&[][..], Json::items)
+        .iter()
+        .map(|v| v.as_f64().unwrap_or(0.0) as f32)
+        .collect()
+}
+
 struct Importer {
     root: Json,
     buffers: Vec<Vec<u8>>,
     scene: Scene,
-    /// Per glTF mesh: its primitives as (mesh, material index). Filled on
-    /// first use, so two nodes with the same glTF mesh share the data.
+    /// Per glTF mesh: its primitives. Filled on first use, so two nodes
+    /// with the same glTF mesh share the data.
     meshes: Vec<Option<Primitives>>,
+    /// The object of each glTF node, once it is made.
+    nodes: Vec<Option<ObjectId>>,
 }
 
-/// The primitives of one glTF mesh: (mesh, material index).
-type Primitives = Vec<(Arc<PolyMesh>, Option<usize>)>;
+/// One triangle primitive of a glTF mesh.
+#[derive(Clone)]
+struct Primitive {
+    mesh: Arc<PolyMesh>,
+    material: Option<usize>,
+    /// From `JOINTS_0` and `WEIGHTS_0`, one per merged vertex.
+    weights: Option<Arc<SkinWeights>>,
+}
+
+type Primitives = Vec<Primitive>;
 
 impl Importer {
     fn new(root: Json, bin: Option<&[u8]>, resolve: Resolver) -> Result<Importer, String> {
@@ -225,9 +285,14 @@ impl Importer {
             buffers,
             scene: Scene::new(),
             meshes: Vec::new(),
+            nodes: Vec::new(),
         };
         importer.meshes.resize(importer.list("meshes").len(), None);
+        importer.nodes.resize(importer.list("nodes").len(), None);
         importer.images(resolve)?;
+        importer.scene.materials = (0..importer.list("materials").len())
+            .map(|i| importer.material(i))
+            .collect();
         Ok(importer)
     }
 
@@ -273,6 +338,7 @@ impl Importer {
             Some("VEC2") => 2,
             Some("VEC3") => 3,
             Some("VEC4") => 4,
+            Some("MAT4") => 16,
             _ => return Err("an accessor has a type that is not supported".to_string()),
         };
         let size = component_size(component) * width;
@@ -333,39 +399,109 @@ impl Importer {
         Ok(())
     }
 
-    fn material(&self, index: Option<usize>) -> Material {
-        let Some(m) = index.and_then(|i| self.list("materials").get(i)) else {
+    /// A map from a glTF texture info (`{"index": t, "texCoord": n, ...}`).
+    /// The texture names the image and the sampler.
+    fn tex_ref(&self, info: Option<&Json>) -> Option<TexRef> {
+        let info = info?;
+        let texture = self.list("textures").get(info.get("index")?.as_usize()?)?;
+        let webp = texture.get("extensions").and_then(|e| e.get("EXT_texture_webp"));
+        let image = texture
+            .get("source")
+            .or_else(|| webp?.get("source"))?
+            .as_usize()
+            .filter(|&i| i < self.scene.textures.len())?;
+        let mut sampler = Sampler::default();
+        if let Some(s) = texture
+            .get("sampler")
+            .and_then(Json::as_usize)
+            .and_then(|s| self.list("samplers").get(s))
+        {
+            let code = |key: &str| s.get(key).and_then(Json::as_usize);
+            sampler.wrap = [wrap_of(code("wrapS")), wrap_of(code("wrapT"))];
+            sampler.nearest = code("magFilter") == Some(9728);
+        }
+        let mut uv_set = info.get("texCoord").and_then(Json::as_usize).unwrap_or(0) as u32;
+        let mut transform = UvTransform::default();
+        if let Some(t) = info.get("extensions").and_then(|e| e.get("KHR_texture_transform")) {
+            if let [x, y] = floats(t.get("offset"))[..] {
+                transform.offset = [x, y];
+            }
+            if let [x, y] = floats(t.get("scale"))[..] {
+                transform.scale = [x, y];
+            }
+            transform.rotation = t.get("rotation").and_then(Json::as_f64).unwrap_or(0.0) as f32;
+            if let Some(n) = t.get("texCoord").and_then(Json::as_usize) {
+                uv_set = n as u32;
+            }
+        }
+        Some(TexRef {
+            image,
+            sampler,
+            uv_set,
+            transform,
+        })
+    }
+
+    /// glTF material `index` as a scene material.
+    fn material(&self, index: usize) -> Material {
+        let Some(m) = self.list("materials").get(index) else {
             return Material::default();
         };
         let pbr = m.get("pbrMetallicRoughness");
         let pbr_field = |key: &str| pbr.and_then(|p| p.get(key));
         let factor = |key: &str| pbr_field(key).and_then(Json::as_f64).unwrap_or(1.0) as f32;
-        let mut base_color = [1.0f32; 4];
-        let given = pbr_field("baseColorFactor").map_or(&[][..], Json::items);
-        for (slot, value) in base_color.iter_mut().zip(given) {
-            *slot = value.as_f64().unwrap_or(1.0) as f32;
-        }
-        // A glTF texture names an image; our texture list is the image list.
-        let texture = pbr_field("baseColorTexture")
-            .and_then(|t| t.get("index")?.as_usize())
-            .and_then(|t| self.list("textures").get(t)?.get("source")?.as_usize())
-            .filter(|&image| image < self.scene.textures.len());
-        Material {
-            name: m
-                .get("name")
-                .and_then(Json::as_str)
-                .unwrap_or("")
-                .to_string(),
-            base_color,
+        let number = |key: &str, default: f64| m.get(key).and_then(Json::as_f64).unwrap_or(default) as f32;
+        let mut out = Material {
+            name: m.get("name").and_then(Json::as_str).unwrap_or("").to_string(),
             metallic: factor("metallicFactor"),
             roughness: factor("roughnessFactor"),
-            texture,
+            base_map: self.tex_ref(pbr_field("baseColorTexture")),
+            metallic_roughness_map: self.tex_ref(pbr_field("metallicRoughnessTexture")),
+            normal_map: self.tex_ref(m.get("normalTexture")),
+            occlusion_map: self.tex_ref(m.get("occlusionTexture")),
+            emissive_map: self.tex_ref(m.get("emissiveTexture")),
+            double_sided: m.get("doubleSided") == Some(&Json::Bool(true)),
+            ..Material::default()
+        };
+        let mut base = [1.0f32; 4];
+        for (slot, value) in base.iter_mut().zip(floats(pbr_field("baseColorFactor"))) {
+            *slot = value;
         }
+        out.base_color = base;
+        let scale = |key: &str, field: &str| m.get(key).and_then(|t| t.get(field)).and_then(Json::as_f64);
+        out.normal_scale = scale("normalTexture", "scale").unwrap_or(1.0) as f32;
+        out.occlusion_strength = scale("occlusionTexture", "strength").unwrap_or(1.0) as f32;
+        if let [r, g, b] = floats(m.get("emissiveFactor"))[..] {
+            out.emissive = [r, g, b];
+        }
+        let extensions = m.get("extensions");
+        let extension = |name: &str| extensions.and_then(|e| e.get(name));
+        if let Some(strength) = extension("KHR_materials_emissive_strength")
+            .and_then(|e| e.get("emissiveStrength"))
+            .and_then(Json::as_f64)
+        {
+            out.emissive = out.emissive.map(|c| c * strength as f32);
+        }
+        // the older specular-glossiness model: keep its diffuse color
+        if let Some(sg) = extension("KHR_materials_pbrSpecularGlossiness").filter(|_| pbr.is_none()) {
+            if let Ok(diffuse) = <[f32; 4]>::try_from(floats(sg.get("diffuseFactor"))) {
+                out.base_color = diffuse;
+            }
+            out.base_map = self.tex_ref(sg.get("diffuseTexture"));
+            out.metallic = 0.0;
+            out.roughness = 1.0 - sg.get("glossinessFactor").and_then(Json::as_f64).unwrap_or(1.0) as f32;
+        }
+        out.alpha = match m.get("alphaMode").and_then(Json::as_str) {
+            Some("MASK") => AlphaMode::Mask(number("alphaCutoff", 0.5)),
+            Some("BLEND") => AlphaMode::Blend,
+            _ => AlphaMode::Opaque,
+        };
+        out
     }
 
     /// Turns one primitive into a mesh. `None` for a primitive that is not
     /// made of triangles.
-    fn primitive(&self, prim: &Json) -> Result<Option<PolyMesh>, String> {
+    fn primitive(&self, prim: &Json) -> Result<Option<Primitive>, String> {
         let mode = prim.get("mode").and_then(Json::as_usize).unwrap_or(4);
         if !(4..=6).contains(&mode) {
             return Ok(None);
@@ -376,10 +512,27 @@ impl Importer {
         if positions.width != 3 {
             return Err("POSITION must be VEC3".to_string());
         }
-        let uvs = match attribute("TEXCOORD_0") {
+        let material = prim.get("material").and_then(Json::as_usize);
+        // the UV set of the base color map (else of the first map)
+        let uv_set = self
+            .scene
+            .material(material)
+            .maps()
+            .next()
+            .map_or(0, |(_, t)| t.uv_set);
+        let uv_attribute = attribute(&format!("TEXCOORD_{uv_set}")).or_else(|| attribute("TEXCOORD_0"));
+        let uvs = match uv_attribute {
             Some(a) => {
                 Some(self.accessor(a)?).filter(|a| a.width == 2 && a.count >= positions.count)
             }
+            None => None,
+        };
+        let joints = match attribute("JOINTS_0") {
+            Some(a) => Some(self.accessor(a)?).filter(|a| a.width == 4 && a.count >= positions.count && matches!(a.component, 5121 | 5123)),
+            None => None,
+        };
+        let weights = match attribute("WEIGHTS_0") {
+            Some(a) => Some(self.accessor(a)?).filter(|a| a.width == 4 && a.count >= positions.count),
             None => None,
         };
         let indices: Vec<u32> = match prim.get("indices").and_then(Json::as_usize) {
@@ -402,6 +555,7 @@ impl Importer {
         } else {
             PolyMesh::new()
         };
+        let mut skin = SkinWeights::default();
         let mut merged = fast_map::<(u32, u32, u32), u32>(positions.count);
         let vertex_of: Vec<u32> = (0..positions.count)
             .map(|i| {
@@ -416,7 +570,14 @@ impl Importer {
                     (p.y + 0.0).to_bits(),
                     (p.z + 0.0).to_bits(),
                 );
-                *merged.entry(key).or_insert_with(|| mesh.add_vertex(p))
+                *merged.entry(key).or_insert_with(|| {
+                    // a merged vertex keeps the joints of its first copy
+                    if let (Some(j), Some(w)) = (&joints, &weights) {
+                        skin.joints.push([0, 1, 2, 3].map(|c| j.uint(i, c) as u16));
+                        skin.weights.push(w.vec4(i));
+                    }
+                    mesh.add_vertex(p)
+                })
             })
             .collect();
         let uv = |i: u32| {
@@ -451,7 +612,12 @@ impl Importer {
                 .skip(1)
                 .for_each(|t| triangle(indices[0], t[0], t[1])),
         }
-        Ok(Some(mesh))
+        let weights = (!skin.joints.is_empty()).then(|| Arc::new(skin));
+        Ok(Some(Primitive {
+            mesh: Arc::new(mesh),
+            material: material.filter(|&m| m < self.scene.materials.len()),
+            weights,
+        }))
     }
 
     /// The primitives of a glTF mesh, converted once.
@@ -465,11 +631,8 @@ impl Importer {
             .get(index)
             .and_then(|m| m.get("primitives"));
         for prim in prims.map_or(&[][..], Json::items) {
-            if let Some(mesh) = self.primitive(prim)? {
-                out.push((
-                    Arc::new(mesh),
-                    prim.get("material").and_then(Json::as_usize),
-                ));
+            if let Some(p) = self.primitive(prim)? {
+                out.push(p);
             }
         }
         if let Some(slot) = self.meshes.get_mut(index) {
@@ -479,30 +642,23 @@ impl Importer {
     }
 
     fn transform(node: &Json) -> Transform {
-        let floats = |key: &str| -> Vec<f32> {
-            let items = node.get(key).map_or(&[][..], Json::items);
-            items
-                .iter()
-                .map(|v| v.as_f64().unwrap_or(0.0) as f32)
-                .collect()
-        };
-        if let Ok(m) = <[f32; 16]>::try_from(floats("matrix")) {
+        if let Ok(m) = <[f32; 16]>::try_from(floats(node.get("matrix"))) {
             return Mat4(m).decompose();
         }
         let mut t = Transform::IDENTITY;
-        if let [x, y, z] = floats("translation")[..] {
+        if let [x, y, z] = floats(node.get("translation"))[..] {
             t.translation = Vec3::new(x, y, z);
         }
-        if let [x, y, z, w] = floats("rotation")[..] {
+        if let [x, y, z, w] = floats(node.get("rotation"))[..] {
             t.rotation = Quat::new(x, y, z, w).normalize();
         }
-        if let [x, y, z] = floats("scale")[..] {
+        if let [x, y, z] = floats(node.get("scale"))[..] {
             t.scale = Vec3::new(x, y, z);
         }
         t
     }
 
-    /// Builds the scene from the node tree.
+    /// Builds the scene from the node tree, then the skins and animations.
     fn scene(mut self) -> Result<Scene, String> {
         let node_count = self.list("nodes").len();
         let children_of = |node: &Json| -> Vec<usize> {
@@ -528,6 +684,8 @@ impl Importer {
                 (0..node_count).filter(|&n| !is_child[n]).collect()
             }
         };
+        // (object, its skin) of the skinned objects; joints are found later
+        let mut skinned: Vec<(ObjectId, usize, Arc<SkinWeights>)> = Vec::new();
         // Each node is used once; this also stops loops in a broken file.
         let mut seen = vec![false; node_count];
         let mut stack: Vec<(usize, Option<ObjectId>)> =
@@ -542,6 +700,7 @@ impl Importer {
                 Some(m) => self.mesh(m)?,
                 None => Vec::new(),
             };
+            let skin = node.get("skin").and_then(Json::as_usize);
             let mesh_name = mesh_index
                 .and_then(|m| self.list("meshes").get(m)?.get("name")?.as_str())
                 .map(str::to_string);
@@ -553,22 +712,127 @@ impl Importer {
             object.transform = Importer::transform(&node);
             // One primitive sits on the node itself. More primitives (one
             // per material) become children.
-            if let [(mesh, material)] = &prims[..] {
-                object.mesh = Some(mesh.clone());
-                object.material = self.material(*material);
+            let mut with_mesh = Vec::new();
+            if let [p] = &prims[..] {
+                object.mesh = Some(p.mesh.clone());
+                object.material = p.material;
             }
             let id = self.scene.add(object, parent);
+            if let Some(slot) = self.nodes.get_mut(index) {
+                *slot = Some(id);
+            }
+            if let [p] = &prims[..] {
+                with_mesh.push((id, p.weights.clone()));
+            }
             if prims.len() > 1 {
-                for (k, (mesh, material)) in prims.iter().enumerate() {
+                for (k, p) in prims.iter().enumerate() {
                     let mut part = Object::new(format!("{name}.{k}"));
-                    part.mesh = Some(mesh.clone());
-                    part.material = self.material(*material);
-                    self.scene.add(part, Some(id));
+                    part.mesh = Some(p.mesh.clone());
+                    part.material = p.material;
+                    let part = self.scene.add(part, Some(id));
+                    with_mesh.push((part, p.weights.clone()));
+                }
+            }
+            if let Some(skin) = skin {
+                for (object, weights) in with_mesh {
+                    if let Some(w) = weights {
+                        skinned.push((object, skin, w));
+                    }
                 }
             }
             stack.extend(children_of(&node).into_iter().rev().map(|c| (c, Some(id))));
         }
+        self.skins(skinned)?;
+        self.animations()?;
         Ok(self.scene)
+    }
+
+    /// The skins the objects use, with their joints as scene objects.
+    fn skins(&mut self, skinned: Vec<(ObjectId, usize, Arc<SkinWeights>)>) -> Result<(), String> {
+        // glTF skin index -> scene skin index
+        let mut made: Vec<Option<usize>> = vec![None; self.list("skins").len()];
+        for (object, skin, weights) in skinned {
+            let Some(json) = self.list("skins").get(skin) else { continue };
+            let index = match made[skin] {
+                Some(i) => i,
+                None => {
+                    let joints: Vec<ObjectId> = json
+                        .get("joints")
+                        .map_or(&[][..], Json::items)
+                        .iter()
+                        .map(|j| j.as_usize().and_then(|n| *self.nodes.get(n)?).unwrap_or(ObjectId(u32::MAX)))
+                        .collect();
+                    let mut inverse_bind = vec![Mat4::IDENTITY; joints.len()];
+                    if let Some(a) = json.get("inverseBindMatrices").and_then(Json::as_usize) {
+                        let a = self.accessor(a)?;
+                        if a.width != 16 {
+                            return Err("inverse bind matrices must be MAT4".to_string());
+                        }
+                        for (i, m) in inverse_bind.iter_mut().enumerate().take(a.count) {
+                            *m = Mat4(std::array::from_fn(|c| a.float(i, c)));
+                        }
+                    }
+                    let name = json.get("name").and_then(Json::as_str).unwrap_or("").to_string();
+                    self.scene.skins.push(Skin { name, joints, inverse_bind });
+                    made[skin] = Some(self.scene.skins.len() - 1);
+                    self.scene.skins.len() - 1
+                }
+            };
+            if let Some(o) = self.scene.get_mut(object) {
+                o.skin = Some(SkinBinding { skin: index, weights });
+            }
+        }
+        Ok(())
+    }
+
+    /// The node animations (translation, rotation, scale).
+    fn animations(&mut self) -> Result<(), String> {
+        let mut animations = Vec::new();
+        for (i, a) in self.list("animations").iter().enumerate() {
+            let samplers = a.get("samplers").map_or(&[][..], Json::items);
+            let name = a.get("name").and_then(Json::as_str).map_or_else(|| format!("Animation {i}"), str::to_string);
+            let mut animation = Animation::new(name, 0.0);
+            for c in a.get("channels").map_or(&[][..], Json::items) {
+                let target = c.get("target");
+                let node = target.and_then(|t| t.get("node")).and_then(Json::as_usize);
+                let Some(id) = node.and_then(|n| *self.nodes.get(n)?) else { continue };
+                let property = match target.and_then(|t| t.get("path")).and_then(Json::as_str) {
+                    Some("translation") => Property::Translation,
+                    Some("rotation") => Property::Rotation,
+                    Some("scale") => Property::Scale,
+                    _ => continue, // morph weights and pointers are not read
+                };
+                let Some(sampler) = c.get("sampler").and_then(Json::as_usize).and_then(|s| samplers.get(s)) else { continue };
+                let interp = match sampler.get("interpolation").and_then(Json::as_str) {
+                    Some("STEP") => Interp::Step,
+                    Some("CUBICSPLINE") => Interp::Cubic,
+                    _ => Interp::Linear,
+                };
+                let input = self.accessor(sampler.get("input").and_then(Json::as_usize).ok_or("an animation sampler has no input")?)?;
+                let output = self.accessor(sampler.get("output").and_then(Json::as_usize).ok_or("an animation sampler has no output")?)?;
+                let per_key = if interp == Interp::Cubic { 3 } else { 1 };
+                if input.width != 1 || output.width != property.dims() || output.count < input.count * per_key {
+                    return Err("an animation sampler has the wrong number of values".to_string());
+                }
+                let mut channel = Channel::new(Target::Object(id), property);
+                for k in 0..input.count {
+                    let time = input.float(k, 0);
+                    let mut key = Key::new(time, output.vec4(k * per_key + per_key / 2)).with_interp(interp);
+                    if interp == Interp::Cubic {
+                        key.in_tangent = output.vec4(k * 3);
+                        key.out_tangent = output.vec4(k * 3 + 2);
+                    }
+                    channel.keys.push(key);
+                }
+                channel.sort_keys();
+                animation.channels.push(channel);
+            }
+            animation.range = (0.0, animation.duration());
+            animations.push(animation);
+        }
+        self.scene.active_animation = (!animations.is_empty()).then_some(0);
+        self.scene.animations = animations;
+        Ok(())
     }
 }
 
@@ -579,54 +843,8 @@ mod tests {
     use crate::testutil::assert_closed;
     use crate::util::base64_encode;
 
-    /// A 1x1 PNG.
-    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    use crate::sample::{Bin, PNG_1X1 as PNG, glb};
 
-    /// Builds a binary buffer; each `push` returns (offset, length).
-    #[derive(Default)]
-    struct Bin(Vec<u8>);
-
-    impl Bin {
-        fn push(&mut self, bytes: &[u8]) -> (usize, usize) {
-            while !self.0.len().is_multiple_of(4) {
-                self.0.push(0);
-            }
-            self.0.extend_from_slice(bytes);
-            (self.0.len() - bytes.len(), bytes.len())
-        }
-
-        fn floats(&mut self, values: &[f32]) -> (usize, usize) {
-            let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-            self.push(&bytes)
-        }
-
-        fn u16s(&mut self, values: &[u16]) -> (usize, usize) {
-            let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-            self.push(&bytes)
-        }
-    }
-
-    /// Packs JSON and a binary chunk into a GLB file.
-    fn glb(json: &str, bin: &[u8]) -> Vec<u8> {
-        let mut json = json.as_bytes().to_vec();
-        while !json.len().is_multiple_of(4) {
-            json.push(b' ');
-        }
-        let mut bin = bin.to_vec();
-        while !bin.len().is_multiple_of(4) {
-            bin.push(0);
-        }
-        let total = 12 + 8 + json.len() + 8 + bin.len();
-        let mut out = GLB_MAGIC.to_vec();
-        for word in [2, total as u32, json.len() as u32, CHUNK_JSON] {
-            out.extend_from_slice(&word.to_le_bytes());
-        }
-        out.extend_from_slice(&json);
-        out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
-        out.extend_from_slice(&CHUNK_BIN.to_le_bytes());
-        out.extend_from_slice(&bin);
-        out
-    }
 
     fn no_files(_: &str) -> Option<Vec<u8>> {
         None
@@ -662,7 +880,7 @@ mod tests {
         let (_, object) = scene.iter().next().unwrap();
         // No node name: the mesh name is used. No scene: the node is a root.
         assert_eq!(object.name, "tri");
-        assert_eq!(object.material, Material::default());
+        assert_eq!(object.material, None);
         let mesh = object.mesh.as_deref().unwrap();
         assert_eq!((mesh.vertex_count(), mesh.face_count()), (3, 1));
         assert_eq!(mesh.face(0), &[0, 1, 2]);
@@ -735,10 +953,10 @@ mod tests {
         assert_closed(mesh, 2);
         assert!((mesh.signed_volume() - 8.0).abs() < 1e-4);
         assert_eq!(mesh.uvs().unwrap().len(), 36);
-        assert_eq!(turned.material.name, "red");
-        assert_eq!(turned.material.base_color, [1.0, 0.0, 0.0, 0.5]);
+        assert_eq!(scene.material(turned.material).name, "red");
+        assert_eq!(scene.material(turned.material).base_color, [1.0, 0.0, 0.0, 0.5]);
         assert_eq!(
-            (turned.material.metallic, turned.material.roughness),
+            (scene.material(turned.material).metallic, scene.material(turned.material).roughness),
             (0.25, 1.0)
         );
         assert_eq!(turned.transform.scale, Vec3::splat(2.0));
@@ -843,8 +1061,8 @@ mod tests {
         assert!(scene.get(order[0].0).unwrap().mesh.is_none());
         let textured = scene.get(order[1].0).unwrap();
         // glTF texture 1 points at image 0.
-        assert_eq!(textured.material.texture, Some(0));
-        assert_eq!(textured.material.roughness, 0.5);
+        assert_eq!(scene.material(textured.material).base_map.map(|t| t.image), Some(0));
+        assert_eq!(scene.material(textured.material).roughness, 0.5);
         let mesh = textured.mesh.as_deref().unwrap();
         assert_eq!((mesh.vertex_count(), mesh.face_count()), (4, 2));
         assert_eq!(mesh.face(1), &[0, 2, 3]);
@@ -856,7 +1074,7 @@ mod tests {
         // The second primitive has no indices: vertices 0, 1, 2 make one
         // triangle, the fourth vertex is left over.
         let plain = scene.get(order[2].0).unwrap();
-        assert_eq!(plain.material.texture, Some(1));
+        assert_eq!(scene.material(plain.material).base_map.map(|t| t.image), Some(1));
         assert_eq!(plain.mesh.as_deref().unwrap().face_count(), 1);
         assert!(!plain.mesh.as_deref().unwrap().has_uvs());
         // The scene with textures survives the scene file format.
@@ -905,6 +1123,58 @@ mod tests {
             meshes[0].face_uvs(0).unwrap(),
             &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
         );
+    }
+
+    #[test]
+    fn rigged_sample_with_maps_skin_and_animations() {
+        let scene = import(&crate::sample::rigged(), no_files).unwrap();
+        let id = |name: &str| scene.iter().find(|(_, o)| o.name == name).map(|(id, _)| id).unwrap();
+        let (body, boxed, root, tip) = (id("Body"), id("Box"), id("Root"), id("Tip"));
+        // texture 0 points at image 1 (the 2x2 PNG), with its sampler
+        assert_eq!(scene.textures.len(), 2);
+        assert_eq!(scene.textures[1].name, "checker");
+        let painted = scene.object_material(body);
+        assert_eq!(painted.name, "Painted");
+        let map = painted.base_map.unwrap();
+        assert_eq!(map.image, 1);
+        assert_eq!(map.sampler, Sampler { wrap: [Wrap::Clamp, Wrap::Mirror], nearest: true });
+        assert_eq!(map.transform.scale, [2.0, 1.0]);
+        assert_eq!((painted.roughness, painted.metallic, painted.emissive), (0.25, 0.0, [0.1; 3]));
+        let plain = scene.object_material(boxed);
+        assert_eq!((plain.name.as_str(), plain.base_color, plain.metallic), ("Plain", [1.0, 1.0, 0.0, 0.5], 1.0));
+        assert_eq!((plain.alpha, plain.double_sided), (AlphaMode::Blend, true));
+        assert_eq!(scene.materials.len(), 2);
+        // the skin: two joints, weights per merged vertex
+        assert_eq!(scene.skins.len(), 1);
+        assert_eq!(scene.skins[0].joints, [root, tip]);
+        let binding = scene.get(body).unwrap().skin.clone().unwrap();
+        assert_eq!(binding.weights.joints.len(), 6);
+        assert_eq!(binding.weights.weights[2], [0.5, 0.5, 0.0, 0.0]);
+        // the animations
+        assert_eq!(scene.animations.len(), 2);
+        assert_eq!(scene.active_animation, Some(0));
+        let wave = &scene.animations[0];
+        assert_eq!((wave.name.as_str(), wave.range), ("Wave", (0.0, 1.0)));
+        assert_eq!(wave.channels.len(), 2);
+        assert_eq!(wave.channels[1].keys[0].interp, Interp::Step);
+        let grow = &scene.animations[1];
+        assert_eq!(grow.channels[0].keys[0].interp, Interp::Cubic);
+        // play Wave at 1 s: the tip turns a quarter, the top of the body
+        // swings to -x; the box jumped up (STEP)
+        let mut posed = scene.clone();
+        assert!(posed.play(0, 1.0));
+        let top = posed.skinned_positions(body).unwrap()[4];
+        assert!(top.distance(Vec3::new(-1.0, 0.5, 0.0)) < 1e-4, "{top:?}");
+        assert_eq!(posed.get(boxed).unwrap().transform.translation, Vec3::new(3.0, 2.0, 0.0));
+        let mut half = scene.clone();
+        half.play(0, 0.5);
+        assert_eq!(half.get(boxed).unwrap().transform.translation, Vec3::new(3.0, 0.0, 0.0));
+        // Grow at 1 s: half way on a flat-tangent cubic is the middle
+        let mut grown = scene.clone();
+        grown.play(1, 1.0);
+        assert!(grown.get(boxed).unwrap().transform.scale.distance(Vec3::splat(2.0)) < 1e-5);
+        // everything survives the scene file
+        assert_eq!(Scene::load(&scene.save()).unwrap(), scene);
     }
 
     #[test]

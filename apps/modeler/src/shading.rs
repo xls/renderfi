@@ -212,6 +212,32 @@ pub struct Surface<'a> {
     pub specular: f32,
     /// The base color texture (multiplied with the color).
     pub texture: Option<&'a Arc<Texture3d>>,
+    /// See-through: drawn after what is behind, without depth writes.
+    pub blend: bool,
+    /// Both sides are drawn and lit (no tinted back faces).
+    pub double_sided: bool,
+}
+
+impl Surface<'_> {
+    /// A plain surface of one color.
+    pub fn plain(color: u32, specular: f32) -> Surface<'static> {
+        Surface { color, specular, texture: None, blend: false, double_sided: false }
+    }
+}
+
+/// A linear color (glTF factors) as the renderers take it: sRGB bytes,
+/// straight alpha 0xAARRGGBB.
+pub fn srgb_color(c: [f32; 4]) -> u32 {
+    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let s = |v: f32| b(mesh::material::linear_to_srgb(v));
+    (b(c[3]) << 24) | (s(c[0]) << 16) | (s(c[1]) << 8) | s(c[2])
+}
+
+/// A decoded image of the scene as the renderers take it. The sampler
+/// says how it repeats outside 0..1 and whether it is smoothed.
+pub fn texture3d(texture: &mesh::Texture, sampler: mesh::Sampler) -> Texture3d {
+    let _ = sampler;
+    Texture3d { width: texture.width, height: texture.height, pixels: texture.pixels.clone() }
 }
 
 /// Add one object in the view's shading mode. Only the Material mode
@@ -237,13 +263,22 @@ pub fn object(scene: &mut Scene3d, parts: &Parts, model: Mat4, look: &ViewLook, 
                 _ if look.matcap => (Shade::Matcap, SOLID, 0.0),
                 _ => (Shade::Studio, SOLID, 0.25),
             };
-            let style = DrawStyle { shade, specular, ..DrawStyle::default() };
-            match surface.texture.filter(|_| look.shading == Shading::Material) {
+            let material = look.shading == Shading::Material;
+            let mut style = DrawStyle { shade, specular, ..DrawStyle::default() };
+            if material && surface.blend {
+                style.depth_write = false;
+            }
+            if material && surface.double_sided {
+                style.cull = Cull::None;
+            }
+            match surface.texture.filter(|_| material) {
                 Some(texture) => scene.draw_textured(parts.solid, model, color, style, texture),
                 None => scene.draw(parts.solid, model, color, style),
             }
-            // the inside of an open mesh, tinted
-            scene.draw(parts.solid, model, BACK_FACE, DrawStyle { cull: Cull::Front, ..DrawStyle::flat() });
+            if !(material && surface.double_sided) {
+                // the inside of an open mesh, tinted
+                scene.draw(parts.solid, model, BACK_FACE, DrawStyle { cull: Cull::Front, ..DrawStyle::flat() });
+            }
         }
         Shading::Xray => {
             scene.draw(parts.solid, model, with_alpha(SOLID, 0x59), DrawStyle { shade: Shade::Studio, cull: Cull::None, depth_write: false, ..DrawStyle::default() });

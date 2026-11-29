@@ -349,7 +349,7 @@ fn the_lang_tab_edits_every_language() {
 
 #[test]
 fn a_pick_on_a_timeline_row_selects_the_dropdown_not_the_layer() {
-    let mut app = App::new();
+    let mut app = App::with_demo_timeline();
     // the Mode dropdown of a layer's row, in the left half of the window
     let in_view = |app: &App, k| app.ui.box_model(k).is_some_and(|b| b.border.width > 0.0 && b.border.x > 0.0 && b.border.x < W / 2.0 && b.border.y < H);
     let node = app.ui.select("select.tl-mode").unwrap().into_iter().find(|&k| in_view(&app, k)).expect("a mode dropdown in view");
@@ -377,7 +377,7 @@ fn a_pick_on_a_timeline_row_selects_the_dropdown_not_the_layer() {
 
 #[test]
 fn a_pick_on_the_timeline_selects_a_keyframe_part() {
-    let mut app = App::new();
+    let mut app = App::with_demo_timeline();
     // a key in the left half of the window (the panel is on the right)
     let in_view = |app: &App, k| app.ui.box_model(k).is_some_and(|b| b.border.width > 0.0 && b.border.x > 0.0 && b.border.x < W / 2.0 && b.border.y < H);
     let node = app.ui.select("tl-key").unwrap().into_iter().find(|&k| in_view(&app, k)).expect("a keyframe in view");

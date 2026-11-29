@@ -458,7 +458,7 @@ fn keyframes_move_the_cube_when_the_playhead_moves() {
     let mut t = T::new();
     let cube = t.at("view-persp", CUBE);
     t.move_to(cube);
-    // a key at frame 1, move, a key at frame 21
+    // a key at frame 0, move, a key at frame 21
     t.ch('k');
     t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 21.0);
     t.ch('g');
@@ -472,7 +472,7 @@ fn keyframes_move_the_cube_when_the_playhead_moves() {
     t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 11.0);
     let x = t.cube_position().x;
     assert!(x > 0.5 && x < 3.5, "{x}");
-    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 1.0);
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 0.0);
     assert!((t.cube_position() - CUBE).length() < 1e-5);
     t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 21.0);
     assert!((t.cube_position() - Vec3::new(4.0, 1.0, 0.0)).length() < 1e-5);
@@ -511,6 +511,29 @@ fn pictures() {
     t.png("edit-mode");
     t.ch('z');
     t.png("pie");
+    // the glTF sample: textures in the Material view, the animation in
+    // the timeline, then the Materials tab
+    let mut t = rigged();
+    for view in ["view-persp", "view-front"] {
+        let node = t.view(view);
+        t.ui.set(node, "shading", "material").unwrap();
+    }
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 18.0);
+    let body = t.at("view-persp", Vec3::new(0.0, 1.0, 0.0));
+    t.click(body, NONE);
+    t.png("gltf-animation");
+    // the tab next to Timeline (the dock switches tabs)
+    let node = modeler::dock_node(&t.ui);
+    let mut dock = rf_widgets::dock::Dock::attach(&mut t.ui, node).unwrap();
+    t.frame();
+    for input in [Input::PointerMove { x: 108.0, y: 617.0 }, Input::PointerDown { x: 108.0, y: 617.0, button: PointerButton::Primary, mods: NONE }, Input::PointerUp { x: 108.0, y: 617.0, button: PointerButton::Primary }] {
+        for a in t.timeline.input(&mut t.ui, &mut t.widgets, &mut t.scene, input) {
+            dock.handle(&mut t.ui, &a);
+        }
+        dock.frame(&mut t.ui);
+        t.frame();
+    }
+    t.png("materials");
 }
 
 /// Picking on the GPU (an id picture, read back) and on the CPU (a ray
@@ -1059,4 +1082,287 @@ fn tab_through_the_location_fields_moves_the_cube() {
     assert_eq!(t.ui.editing().and_then(|e| t.ui.get(e, "text").ok()), Some(Value::from("5")));
     t.key(Key::Escape, NONE);
     assert_eq!(t.cube_position(), Vec3::new(2.0, 1.0, -4.0), "Escape throws the typed number away");
+}
+
+// ---- glTF: textures, materials, animations, skins ----------------------------------
+
+/// The app with the small glTF of mesh::sample (a textured, skinned body,
+/// a box, two animations), decoded as File > Open does it.
+fn rigged() -> T {
+    let mut scene = mesh::gltf::import(&mesh::sample::rigged(), |_| None).unwrap();
+    files::decode_textures(&mut scene);
+    T::with(Doc::with_scene(scene))
+}
+
+fn object(t: &T, name: &str) -> mesh::ObjectId {
+    let d = t.doc();
+    d.scene().iter().find(|(_, o)| o.name == name).map(|(id, _)| id).unwrap()
+}
+
+/// The view `id` drawn on the CPU in `shading`, and where world points
+/// are in the picture.
+struct Shot {
+    pixels: Vec<u32>,
+    width: u32,
+    camera: rf_render::camera::Camera,
+}
+
+impl Shot {
+    fn take(t: &mut T, id: &str, shading: Shading) -> Shot {
+        let node = t.view(id);
+        t.ui.set(node, "shading", shading.name()).unwrap();
+        t.frame();
+        let doc = t.app.doc.clone();
+        let (width, height) = (400u32, 300u32);
+        let (scene, camera) = t
+            .ui
+            .with_native::<Viewport, _>(node, |v, _| {
+                let mut d = crate::lock(&doc);
+                (v.scene(&mut d, (width, height), 1.0), v.cam.camera(width as f32, height as f32))
+            })
+            .unwrap();
+        let mut soft = rf_render::soft3d::Soft3d::new(width, height);
+        soft.render(&scene);
+        Shot { pixels: soft.pixels(), width, camera }
+    }
+
+    /// The red, green and blue of the pixel where world point `p` is.
+    fn rgb(&self, p: Vec3) -> [u32; 3] {
+        let s = self.camera.project(p.to_array()).unwrap();
+        let px = self.pixels[s[1] as usize * self.width as usize + s[0] as usize];
+        [(px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF]
+    }
+}
+
+#[test]
+fn gltf_textures_show_in_the_material_view() {
+    let mut t = rigged();
+    // the base color map is the 2x2 PNG (texture 0 is image 1), its UVs
+    // scaled by 2 in u (KHR_texture_transform): the left quarter of the
+    // body shows the first column, red at the top and blue at the bottom
+    let shot = Shot::take(&mut t, "view-front", Shading::Material);
+    let [r, g, b] = shot.rgb(Vec3::new(-0.375, 1.5, 0.0));
+    assert!(r > 120 && g < 60 && b < 60, "red: {r} {g} {b}");
+    let [r, g, b] = shot.rgb(Vec3::new(-0.375, 0.5, 0.0));
+    assert!(b > 120 && r < 60 && g < 60, "blue: {r} {g} {b}");
+    // u 0.375 is the second column: green at the top
+    let [r, g, b] = shot.rgb(Vec3::new(-0.125, 1.5, 0.0));
+    assert!(g > 120 && r < 60 && b < 60, "green: {r} {g} {b}");
+    // the Solid mode has no textures: one gray
+    let solid = Shot::take(&mut t, "view-front", Shading::Solid);
+    let [r, g, b] = solid.rgb(Vec3::new(-0.375, 1.5, 0.0));
+    assert!(r.abs_diff(g) < 12 && g.abs_diff(b) < 20, "gray: {r} {g} {b}");
+}
+
+#[test]
+fn a_file_with_pictures_switches_solid_views_to_material() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/modeler-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rigged.glb");
+    std::fs::write(&path, mesh::sample::rigged()).unwrap();
+    let mut t = T::new();
+    assert_eq!(t.shading("view-persp"), Shading::Solid);
+    t.app.loader.open(&mut t.ui, &path, false);
+    for _ in 0..200 {
+        t.frame();
+        if !t.app.loader.is_loading() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(t.doc().scene().materials.len(), 2);
+    assert_eq!(t.shading("view-persp"), Shading::Material);
+    // the animation bar lists the file's animations
+    let select = t.ui.find("anim-select").unwrap();
+    assert_eq!(rf_widgets::select::options(&t.ui, select).len(), 2);
+    assert_eq!(rf_widgets::select::value(&t.ui, select), "0");
+}
+
+#[test]
+fn gltf_animations_play_on_the_timeline_and_skins_bend_the_body() {
+    let mut t = rigged();
+    let (body, boxed, tip) = (object(&t, "Body"), object(&t, "Box"), object(&t, "Tip"));
+    // Wave: one layer per animated object, keys at their frames (24 fps)
+    let names: Vec<&str> = t.scene.tracks.iter().map(|tr| tr.name.as_str()).collect();
+    assert_eq!(names, ["Tip", "Box"]);
+    let rotation = &t.scene.tracks[0].properties[1];
+    assert_eq!(rotation.keys().iter().map(|k| k.time).collect::<Vec<_>>(), [0.0, 24.0]);
+    assert_eq!(t.scene.tracks[1].properties[0].keys()[0].interp_out, timeline::Interp::Hold);
+    assert_eq!(t.scene.work_area, (0.0, 24.0));
+    // half way: the tip turned an eighth, the box has not jumped (STEP)
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 12.0);
+    {
+        let d = t.doc();
+        let q = d.scene().get(tip).unwrap().transform.rotation;
+        assert!((q.z - (std::f32::consts::PI / 8.0).sin()).abs() < 1e-4, "{q:?}");
+        assert_eq!(d.scene().get(boxed).unwrap().transform.translation, Vec3::new(3.0, 0.0, 0.0));
+    }
+    // at 1 s the box is up and the top of the body swings to -x: the
+    // views draw the bent mesh
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 24.0);
+    assert_eq!(t.doc().scene().get(boxed).unwrap().transform.translation, Vec3::new(3.0, 2.0, 0.0));
+    let solid = t.doc().with_parts(body, |p| p.solid.clone()).unwrap();
+    assert!(solid.positions.iter().any(|p| Vec3::from(*p).distance(Vec3::new(-1.0, 0.5, 0.0)) < 1e-4), "the bent top");
+    let wire = t.doc().with_parts(body, |p| p.wire.clone()).unwrap();
+    assert!(Vec3::from(wire.positions[4]).distance(Vec3::new(-1.0, 0.5, 0.0)) < 1e-4);
+    // the pixels show it: the bent top is where the body was not
+    let shot = Shot::take(&mut t, "view-front", Shading::Solid);
+    let [r, g, b] = shot.rgb(Vec3::new(-0.8, 0.6, 0.0));
+    let empty = Shot::take(&mut t, "view-front", Shading::Wire);
+    assert_ne!([r, g, b], empty.rgb(Vec3::new(-0.8, 0.6, 0.0)), "the bent body covers this point");
+
+    // the other animation: Grow scales the box on a cubic curve
+    let select = t.ui.find("anim-select").unwrap();
+    rf_widgets::select::set_value(&mut t.ui, select, "1").unwrap();
+    t.actions(vec![renderfi::Action { name: "anim.select".into(), event: "change", node: select, target: select, ..Default::default() }]);
+    assert_eq!(t.doc().scene().active_animation, Some(1));
+    assert_eq!(t.scene.tracks.len(), 1);
+    assert_eq!(t.scene.tracks[0].properties[2].keys()[0].interp_out, timeline::Interp::Bezier);
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 24.0);
+    assert!(t.doc().scene().get(boxed).unwrap().transform.scale.distance(Vec3::splat(2.0)) < 1e-4);
+    // the graph shows the curve that plays
+    let shown = t.scene.tracks[0].properties[2].evaluate(12.0)[0];
+    let played = t.doc().scene().animations[1].channels[0].sample(0.5).unwrap()[0];
+    assert!((shown as f32 - played).abs() < 1e-3, "{shown} vs {played}");
+    // choosing an animation is one undo step
+    t.choose("edit.undo");
+    assert_eq!(t.doc().scene().active_animation, Some(0));
+    assert_eq!(t.scene.tracks.len(), 2);
+}
+
+#[test]
+fn a_timeline_edit_goes_into_the_animation_and_undo_takes_it_back() {
+    let mut t = rigged();
+    let boxed = object(&t, "Box");
+    // the box's location keys: make them linear in the timeline
+    for k in t.scene.tracks[1].properties[0].keys_mut() {
+        k.selected = true;
+    }
+    let node = t.timeline.node();
+    let a = renderfi::Action { name: "timeline:interp-linear".into(), event: "click", node, target: node, ..Default::default() };
+    assert!(t.timeline.handle(&mut t.ui, &mut t.widgets, &mut t.scene, &a));
+    t.actions(Vec::new());
+    let y = |t: &mut T, frame: f64| {
+        t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, frame);
+        t.doc().scene().get(boxed).unwrap().transform.translation.y
+    };
+    assert!((y(&mut t, 12.0) - 1.0).abs() < 1e-4, "linear now");
+    let channel = t.doc().scene().animations[0].channels.iter().find(|c| c.target == mesh::animation::Target::Object(boxed)).cloned().unwrap();
+    assert_eq!(channel.keys[0].interp, mesh::animation::Interp::Linear);
+    t.choose("edit.undo");
+    assert!(y(&mut t, 12.0).abs() < 1e-4, "a step again");
+    t.choose("edit.redo");
+    assert!((y(&mut t, 12.0) - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn new_animations_keys_and_playback() {
+    let mut t = T::new();
+    assert!(t.doc().scene().animations.is_empty());
+    t.choose("anim.new");
+    assert_eq!(t.doc().scene().animations[0].name, "Action");
+    t.choose("anim.new");
+    assert_eq!(t.doc().scene().animations[1].name, "Action.001");
+    assert_eq!(t.doc().scene().active_animation, Some(1));
+    t.choose("anim.delete");
+    assert_eq!(t.doc().scene().animations.len(), 1);
+    // I in object mode keys the selected cube at the playhead
+    let cube = t.at("view-persp", CUBE);
+    t.move_to(cube);
+    t.ch('i');
+    t.app.show_frame(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene, 24.0);
+    t.ch('g');
+    t.ch('y');
+    t.ch('2');
+    t.key(Key::Enter, NONE);
+    t.ch('i');
+    assert_eq!(t.scene.tracks.len(), 1);
+    assert_eq!(t.scene.tracks[0].properties[0].keys().len(), 2);
+    // play in real time: half a second in, at 24 fps
+    t.app.playing = Some((std::time::Instant::now() - std::time::Duration::from_millis(500), 0.0));
+    t.app.play(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene);
+    let frame = t.scene.playhead;
+    assert!((12.0..14.0).contains(&frame), "{frame}");
+    assert!(t.cube_position().y > 1.5 && t.cube_position().y < 2.5);
+    // double speed; past the end of the range it loops
+    t.app.speed = 2.0;
+    t.app.playing = Some((std::time::Instant::now() - std::time::Duration::from_millis(700), 0.0));
+    t.app.play(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene);
+    let range = t.scene.work_area;
+    assert!(t.scene.playhead >= range.0 && t.scene.playhead <= range.1);
+    t.choose("anim.stop");
+    assert!(t.app.playing.is_none());
+    assert_eq!(t.scene.playhead, range.0);
+    // rename
+    let name = t.ui.find("anim-name").unwrap();
+    t.ui.set(name, atoms::TEXT, "Jump").unwrap();
+    t.actions(vec![renderfi::Action { name: "anim.rename".into(), event: "change", node: name, target: name, ..Default::default() }]);
+    assert_eq!(t.doc().scene().animations[0].name, "Jump");
+}
+
+#[test]
+fn the_materials_panel_edits_materials_and_undo_puts_them_back() {
+    let mut t = T::new();
+    assert_eq!(t.doc().scene().materials.len(), 1);
+    t.choose("mat.new");
+    let cube = t.doc().scene().roots()[0];
+    assert_eq!(t.doc().scene().materials.len(), 2);
+    assert_eq!(t.doc().scene().get(cube).unwrap().material, Some(1), "the new material is the selection's");
+    assert_eq!(t.app.materials.current, Some(1));
+    // a value of the editor
+    let grid = t.ui.find("mat-props").unwrap();
+    assert!(t.widgets.paste_property(&mut t.ui, grid, "roughness", "0.9"));
+    let sent = t.widgets.take_actions();
+    t.actions(sent);
+    assert_eq!(t.doc().scene().materials[1].roughness, 0.9);
+    t.choose("edit.undo");
+    assert_eq!(t.doc().scene().materials[1].roughness, 0.5);
+    assert!(t.widgets.paste_property(&mut t.ui, grid, "alpha-mode", "blend"));
+    let sent = t.widgets.take_actions();
+    t.actions(sent);
+    assert_eq!(t.doc().scene().materials[1].alpha, mesh::AlphaMode::Blend);
+    // the list: two rows, the current one marked
+    let rows = t.ui.find_by_class("mat-row");
+    assert_eq!(rows.len(), 2);
+    // assign the first material again
+    let first = rows[0];
+    let a = renderfi::Action { name: "mat.pick.0".into(), event: "click", node: first, target: first, ..Default::default() };
+    t.actions(vec![a]);
+    assert_eq!(t.app.materials.current, Some(0));
+    t.choose("mat.assign");
+    assert_eq!(t.doc().scene().get(cube).unwrap().material, Some(0));
+    // an image dropped on the base color map
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/modeler-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let png = dir.join("checker.png");
+    let bytes = mesh::sample::png_2x2();
+    std::fs::write(&png, bytes).unwrap();
+    let map = t.ui.find_by_class("mat-map")[0];
+    let drop = renderfi::Action { name: "mat.drop.base".into(), event: "drop", node: map, target: map, payload: renderfi::Value::from(png.to_string_lossy().to_string()), ..Default::default() };
+    t.actions(vec![drop]);
+    for _ in 0..200 {
+        t.frame();
+        if !t.app.loader.is_loading() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let image = t.doc().scene().materials[0].base_map.map(|m| m.image);
+    let image = image.expect("the map has the image");
+    assert_eq!(t.doc().scene().textures[image].width, 2);
+    let label = t.ui.find("map-file-base").unwrap();
+    assert_eq!(t.ui.shown_text(label), "checker.png");
+    // the cube shows it in the Material view
+    t.choose("mat.clear.base");
+    assert!(t.doc().scene().materials[0].base_map.is_none());
+    t.choose("edit.undo");
+    assert!(t.doc().scene().materials[0].base_map.is_some());
+    // delete the second material: nothing uses it
+    let rows = t.ui.find_by_class("mat-row");
+    let a = renderfi::Action { name: "mat.pick.1".into(), event: "click", node: rows[1], target: rows[1], ..Default::default() };
+    t.actions(vec![a]);
+    t.choose("mat.delete");
+    assert_eq!(t.doc().scene().materials.len(), 1);
+    t.choose("edit.undo");
+    assert_eq!(t.doc().scene().materials.len(), 2);
 }

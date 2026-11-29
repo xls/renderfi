@@ -68,14 +68,11 @@ pub fn properties_schema() -> PropertySchema {
         )
 }
 
-fn color_u32(c: [f32; 4]) -> u32 {
-    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-    (b(c[3]) << 24) | (b(c[0]) << 16) | (b(c[1]) << 8) | b(c[2])
-}
-
-fn color_f32(c: u32) -> [f32; 4] {
+/// A color of a color field (sRGB, 0xAARRGGBB) as a linear glTF factor.
+pub fn linear_color(c: u32) -> [f32; 4] {
     let f = |shift: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
-    [f(16), f(8), f(0), f(24)]
+    let lin = |shift: u32| mesh::material::srgb_to_linear(f(shift));
+    [lin(16), lin(8), lin(0), f(24)]
 }
 
 fn set_select(ui: &mut Ui, id: &str, value: &str) {
@@ -174,9 +171,10 @@ impl Panels {
         for (field, n) in [("verts", stats.map(|s| s.verts)), ("edges", stats.map(|s| s.edges)), ("faces", stats.map(|s| s.faces)), ("tris", stats.map(|s| s.tris))] {
             grid.set_value(field, n.map_or("—".to_string(), |n| n.to_string()).as_str());
         }
-        grid.set_value("color", color_u32(object.material.base_color));
-        grid.set_value("metallic", object.material.metallic as f64);
-        grid.set_value("roughness", object.material.roughness as f64);
+        let material = scene.material(object.material);
+        grid.set_value("color", crate::shading::srgb_color(material.base_color));
+        grid.set_value("metallic", material.metallic as f64);
+        grid.set_value("roughness", material.roughness as f64);
     }
 
     fn sync_header(&mut self, ui: &mut Ui, doc: &Doc) {
@@ -304,11 +302,11 @@ impl Panels {
             ("rotation", PropValue::Vec3(v)) => doc.set_transform_field(id, 1, v),
             ("scale", PropValue::Vec3(v)) => doc.set_transform_field(id, 2, v),
             (field, value) => {
-                if let Some(o) = doc.state.scene.get_mut(id) {
+                if let Some(m) = doc.material_of_mut(id) {
                     match (field, value) {
-                        ("color", PropValue::Color(c)) => o.material.base_color = color_f32(c),
-                        ("metallic", PropValue::Number(n)) => o.material.metallic = n as f32,
-                        ("roughness", PropValue::Number(n)) => o.material.roughness = n as f32,
+                        ("color", PropValue::Color(c)) => m.base_color = linear_color(c),
+                        ("metallic", PropValue::Number(n)) => m.metallic = n as f32,
+                        ("roughness", PropValue::Number(n)) => m.roughness = n as f32,
                         _ => {}
                     }
                 }
