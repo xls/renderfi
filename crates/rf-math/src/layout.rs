@@ -27,6 +27,25 @@ pub enum Item {
     Rule { x: f32, y: f32, width: f32, height: f32, color: Option<u32> },
     /// A line (strikes of `menclose`).
     Line { x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: Option<u32> },
+    /// The box of a node while it is laid out ([`layout_edit`]); it moves
+    /// with the node's items. Not in [`Layout::items`]: see [`Layout::marks`].
+    #[doc(hidden)]
+    Mark(Mark),
+}
+
+/// Where a node of the tree went ([`layout_edit`]): its box, with `x` at
+/// its left edge and `y` at its baseline. `key` is the address of the node
+/// in the tree that was laid out (valid while that tree is not changed).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Mark {
+    pub key: usize,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    /// Height above the baseline.
+    pub h: f32,
+    /// Depth below the baseline.
+    pub d: f32,
 }
 
 /// A formula laid out.
@@ -40,6 +59,8 @@ pub struct Layout {
     /// The math axis above the baseline: where fraction bars and minus signs are.
     pub axis: f32,
     pub items: Vec<Item>,
+    /// The box of every node, for an editor ([`layout_edit`] only).
+    pub marks: Vec<Mark>,
 }
 
 /// The ink boxes of glyphs (xmin, ymin, xmax, ymax in font units), kept
@@ -167,16 +188,39 @@ struct Engine<'a> {
     size: f32,
     metrics: &'a mut Metrics,
     items: Vec<Item>,
+    /// For an editor: mark the box of every node, and show an empty row
+    /// as a box to type into.
+    edit: bool,
 }
 
 /// Lay out a formula with the math font `font` of `fonts` at `size` pixels.
 /// `display`: display style (a formula on its own line), else inline style.
 pub fn layout(node: &Node, fonts: &FontCollection, font: FontId, size: f32, display: bool, metrics: &mut Metrics) -> Layout {
+    run(node, fonts, font, size, display, metrics, false)
+}
+
+/// [`layout`] for an editor: [`Layout::marks`] has the box of every node,
+/// and an empty row is drawn as a small empty box (a place to type into).
+pub fn layout_edit(node: &Node, fonts: &FontCollection, font: FontId, size: f32, display: bool, metrics: &mut Metrics) -> Layout {
+    run(node, fonts, font, size, display, metrics, true)
+}
+
+fn run(node: &Node, fonts: &FontCollection, font: FontId, size: f32, display: bool, metrics: &mut Metrics, edit: bool) -> Layout {
     let Some(face) = fonts.get(font) else { return Layout::default() };
-    let mut e = Engine { fonts, font, face, math: face.math(), upem: face.metrics().units_per_em.max(1) as f32, size, metrics, items: Vec::new() };
+    let mut e = Engine { fonts, font, face, math: face.math(), upem: face.metrics().units_per_em.max(1) as f32, size, metrics, items: Vec::new(), edit };
     let s = Sty { display, level: 0, cramped: false, variant: None, color: None, scale: 1.0 };
     let b = e.node(node, s, Ask::NONE);
-    Layout { width: b.w, ascent: b.h, descent: b.d, axis: e.c(C::AxisHeight, s), items: e.items }
+    let mut marks = Vec::new();
+    if edit {
+        e.items.retain(|i| match i {
+            Item::Mark(m) => {
+                marks.push(*m);
+                false
+            }
+            _ => true,
+        });
+    }
+    Layout { width: b.w, ascent: b.h, descent: b.d, axis: e.c(C::AxisHeight, s), items: e.items, marks }
 }
 
 impl Engine<'_> {
@@ -216,7 +260,7 @@ impl Engine<'_> {
     fn place(&mut self, b: &Bx, dx: f32, up: f32) {
         for item in &mut self.items[b.start..b.end] {
             match item {
-                Item::Glyph { x, y, .. } | Item::Rule { x, y, .. } => {
+                Item::Glyph { x, y, .. } | Item::Rule { x, y, .. } | Item::Mark(Mark { x, y, .. }) => {
                     *x += dx;
                     *y -= up;
                 }
@@ -304,6 +348,36 @@ impl Engine<'_> {
     // ---- nodes ----------------------------------------------------------------
 
     fn node(&mut self, node: &Node, s: Sty, ask: Ask) -> Bx {
+        if !self.edit {
+            return self.node_inner(node, s, ask);
+        }
+        let mut b = match node {
+            Node::Row(list) if list.is_empty() => self.placeholder(s),
+            _ => self.node_inner(node, s, ask),
+        };
+        // (a box whose items do not end here is not marked: its mark
+        // would not move with it)
+        if b.end == self.items.len() {
+            self.items.push(Item::Mark(Mark { key: node as *const Node as usize, x: 0.0, y: 0.0, w: b.w, h: b.h, d: b.d }));
+            b.end = self.items.len();
+        }
+        b
+    }
+
+    /// An empty row in an editor: a small open box, as high as a letter.
+    fn placeholder(&mut self, s: Sty) -> Bx {
+        let start = self.items.len();
+        let px = self.px(s);
+        let (w, h, d) = (0.6 * px, 0.68 * px, 0.08 * px);
+        let t = (0.05 * px).max(0.5);
+        let color = Some(0x9980_8080);
+        for (x, y, rw, rh) in [(0.0, -h, w, t), (0.0, d - t, w, t), (0.0, -h, t, h + d), (w - t, -h, t, h + d)] {
+            self.items.push(Item::Rule { x: x + 0.05 * px, y, width: rw, height: rh, color });
+        }
+        self.close(start, w + 0.1 * px, h, d)
+    }
+
+    fn node_inner(&mut self, node: &Node, s: Sty, ask: Ask) -> Bx {
         let start = self.items.len();
         match node {
             Node::Row(list) if list.len() == 1 => self.node(&list[0], s, ask),

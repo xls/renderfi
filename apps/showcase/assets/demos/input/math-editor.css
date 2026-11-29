@@ -1,0 +1,12 @@
+/* math with editable is one native widget: it draws the caret, the
+   selection and the empty boxes to type into. CSS gives it its color and
+   font size; the box around it is plain CSS. */
+.i-math .toolbar { flex-wrap: wrap; gap: 4 }
+.i-math .tb { min-width: 30; height: 28; padding: 0 8 }
+.i-math .tb.on { background-color: var(--accent); color: var(--accent-fg) }
+.i-math .sep { width: 1; height: 20; background-color: var(--line); margin: 0 4 }
+.i-math .eq { max-width: 720; min-height: 120; padding: 16 20; border-width: 1; border-color: var(--line); border-radius: 8;
+  background-color: var(--field); justify-content: center }
+.i-math .eq math { font-size: 30 }
+.i-math .said { font-family: mono; font-size: 13; color: var(--accent) }
+.i-math .linear { color: var(--muted) }

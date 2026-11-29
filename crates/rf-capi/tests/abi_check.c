@@ -1382,6 +1382,29 @@ _Static_assert(offsetof(RfBeforeInput, inputType) == 24, "offset of RfBeforeInpu
 _Static_assert(offsetof(RfBeforeInput, pData) == 32, "offset of RfBeforeInput.pData");
 _Static_assert(offsetof(RfBeforeInput, pDataLength) == 40, "offset of RfBeforeInput.pDataLength");
 _Static_assert(offsetof(RfBeforeInput, target) == 48, "offset of RfBeforeInput.target");
+_Static_assert(sizeof(RfMathEditInfo) == 48, "size of RfMathEditInfo");
+_Static_assert(_Alignof(RfMathEditInfo) == 8, "alignment of RfMathEditInfo");
+_Static_assert(offsetof(RfMathEditInfo, sType) == 0, "offset of RfMathEditInfo.sType");
+_Static_assert(offsetof(RfMathEditInfo, pNext) == 8, "offset of RfMathEditInfo.pNext");
+_Static_assert(offsetof(RfMathEditInfo, command) == 16, "offset of RfMathEditInfo.command");
+_Static_assert(offsetof(RfMathEditInfo, pText) == 24, "offset of RfMathEditInfo.pText");
+_Static_assert(offsetof(RfMathEditInfo, pTextLength) == 32, "offset of RfMathEditInfo.pTextLength");
+_Static_assert(offsetof(RfMathEditInfo, rows) == 40, "offset of RfMathEditInfo.rows");
+_Static_assert(offsetof(RfMathEditInfo, columns) == 44, "offset of RfMathEditInfo.columns");
+_Static_assert(sizeof(RfMathEditState) == 56, "size of RfMathEditState");
+_Static_assert(_Alignof(RfMathEditState) == 8, "alignment of RfMathEditState");
+_Static_assert(offsetof(RfMathEditState, sType) == 0, "offset of RfMathEditState.sType");
+_Static_assert(offsetof(RfMathEditState, pNext) == 8, "offset of RfMathEditState.pNext");
+_Static_assert(offsetof(RfMathEditState, canUndo) == 16, "offset of RfMathEditState.canUndo");
+_Static_assert(offsetof(RfMathEditState, canRedo) == 20, "offset of RfMathEditState.canRedo");
+_Static_assert(offsetof(RfMathEditState, hasSelection) == 24, "offset of RfMathEditState.hasSelection");
+_Static_assert(offsetof(RfMathEditState, empty) == 28, "offset of RfMathEditState.empty");
+_Static_assert(offsetof(RfMathEditState, structure) == 32, "offset of RfMathEditState.structure");
+_Static_assert(offsetof(RfMathEditState, depth) == 36, "offset of RfMathEditState.depth");
+_Static_assert(offsetof(RfMathEditState, rows) == 40, "offset of RfMathEditState.rows");
+_Static_assert(offsetof(RfMathEditState, columns) == 44, "offset of RfMathEditState.columns");
+_Static_assert(offsetof(RfMathEditState, row) == 48, "offset of RfMathEditState.row");
+_Static_assert(offsetof(RfMathEditState, column) == 52, "offset of RfMathEditState.column");
 #endif
 
 _Static_assert(RF_SUCCESS == 0, "RF_SUCCESS");
@@ -1496,6 +1519,8 @@ _Static_assert(RF_STRUCTURE_TYPE_TEXT_FORMAT == 90, "RF_STRUCTURE_TYPE_TEXT_FORM
 _Static_assert(RF_STRUCTURE_TYPE_TEXT_SELECTION == 91, "RF_STRUCTURE_TYPE_TEXT_SELECTION");
 _Static_assert(RF_STRUCTURE_TYPE_BEFORE_INPUT == 92, "RF_STRUCTURE_TYPE_BEFORE_INPUT");
 _Static_assert(RF_STRUCTURE_TYPE_SAVED_STATE_INFO == 93, "RF_STRUCTURE_TYPE_SAVED_STATE_INFO");
+_Static_assert(RF_STRUCTURE_TYPE_MATH_EDIT_INFO == 94, "RF_STRUCTURE_TYPE_MATH_EDIT_INFO");
+_Static_assert(RF_STRUCTURE_TYPE_MATH_EDIT_STATE == 95, "RF_STRUCTURE_TYPE_MATH_EDIT_STATE");
 _Static_assert(RF_INPUT_POINTER_MOVE == 0, "RF_INPUT_POINTER_MOVE");
 _Static_assert(RF_INPUT_POINTER_DOWN == 1, "RF_INPUT_POINTER_DOWN");
 _Static_assert(RF_INPUT_POINTER_UP == 2, "RF_INPUT_POINTER_UP");
@@ -2150,5 +2175,36 @@ _Static_assert(RF_EDIT_INPUT_FORMAT_FONT_COLOR == 31, "RF_EDIT_INPUT_FORMAT_FONT
 _Static_assert(RF_EDIT_INPUT_FORMAT_BACK_COLOR == 32, "RF_EDIT_INPUT_FORMAT_BACK_COLOR");
 _Static_assert(RF_EDIT_INPUT_FORMAT_FONT_NAME == 33, "RF_EDIT_INPUT_FORMAT_FONT_NAME");
 _Static_assert(RF_EDIT_INPUT_FORMAT_FONT_SIZE == 34, "RF_EDIT_INPUT_FORMAT_FONT_SIZE");
+_Static_assert(RF_MATH_COMMAND_INSERT_TEXT == 0, "RF_MATH_COMMAND_INSERT_TEXT");
+_Static_assert(RF_MATH_COMMAND_INSERT_SYMBOL == 1, "RF_MATH_COMMAND_INSERT_SYMBOL");
+_Static_assert(RF_MATH_COMMAND_INSERT_TEX == 2, "RF_MATH_COMMAND_INSERT_TEX");
+_Static_assert(RF_MATH_COMMAND_SET_MATHML == 3, "RF_MATH_COMMAND_SET_MATHML");
+_Static_assert(RF_MATH_COMMAND_FRACTION == 4, "RF_MATH_COMMAND_FRACTION");
+_Static_assert(RF_MATH_COMMAND_SQUARE_ROOT == 5, "RF_MATH_COMMAND_SQUARE_ROOT");
+_Static_assert(RF_MATH_COMMAND_ROOT == 6, "RF_MATH_COMMAND_ROOT");
+_Static_assert(RF_MATH_COMMAND_SUPERSCRIPT == 7, "RF_MATH_COMMAND_SUPERSCRIPT");
+_Static_assert(RF_MATH_COMMAND_SUBSCRIPT == 8, "RF_MATH_COMMAND_SUBSCRIPT");
+_Static_assert(RF_MATH_COMMAND_PARENTHESES == 9, "RF_MATH_COMMAND_PARENTHESES");
+_Static_assert(RF_MATH_COMMAND_MATRIX == 10, "RF_MATH_COMMAND_MATRIX");
+_Static_assert(RF_MATH_COMMAND_ADD_ROW == 11, "RF_MATH_COMMAND_ADD_ROW");
+_Static_assert(RF_MATH_COMMAND_ADD_COLUMN == 12, "RF_MATH_COMMAND_ADD_COLUMN");
+_Static_assert(RF_MATH_COMMAND_REMOVE_ROW == 13, "RF_MATH_COMMAND_REMOVE_ROW");
+_Static_assert(RF_MATH_COMMAND_REMOVE_COLUMN == 14, "RF_MATH_COMMAND_REMOVE_COLUMN");
+_Static_assert(RF_MATH_COMMAND_DELETE_BACKWARD == 15, "RF_MATH_COMMAND_DELETE_BACKWARD");
+_Static_assert(RF_MATH_COMMAND_DELETE_FORWARD == 16, "RF_MATH_COMMAND_DELETE_FORWARD");
+_Static_assert(RF_MATH_COMMAND_SELECT_ALL == 17, "RF_MATH_COMMAND_SELECT_ALL");
+_Static_assert(RF_MATH_COMMAND_UNDO == 18, "RF_MATH_COMMAND_UNDO");
+_Static_assert(RF_MATH_COMMAND_REDO == 19, "RF_MATH_COMMAND_REDO");
+_Static_assert(RF_MATH_COMMAND_COPY == 20, "RF_MATH_COMMAND_COPY");
+_Static_assert(RF_MATH_COMMAND_CUT == 21, "RF_MATH_COMMAND_CUT");
+_Static_assert(RF_MATH_COMMAND_PASTE == 22, "RF_MATH_COMMAND_PASTE");
+_Static_assert(RF_MATH_STRUCTURE_FORMULA == 0, "RF_MATH_STRUCTURE_FORMULA");
+_Static_assert(RF_MATH_STRUCTURE_FRACTION == 1, "RF_MATH_STRUCTURE_FRACTION");
+_Static_assert(RF_MATH_STRUCTURE_ROOT == 2, "RF_MATH_STRUCTURE_ROOT");
+_Static_assert(RF_MATH_STRUCTURE_SCRIPT == 3, "RF_MATH_STRUCTURE_SCRIPT");
+_Static_assert(RF_MATH_STRUCTURE_LIMITS == 4, "RF_MATH_STRUCTURE_LIMITS");
+_Static_assert(RF_MATH_STRUCTURE_MATRIX == 5, "RF_MATH_STRUCTURE_MATRIX");
+_Static_assert(RF_MATH_STRUCTURE_FENCE == 6, "RF_MATH_STRUCTURE_FENCE");
+_Static_assert(RF_MATH_STRUCTURE_GROUP == 7, "RF_MATH_STRUCTURE_GROUP");
 
 int rf_abi_check(void) { return 0; }

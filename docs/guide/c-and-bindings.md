@@ -113,6 +113,7 @@ The mark `group=<path>` in the spec gives the object of each function. rf-gen ch
 | `node.dataGrid` | `node.dataGrid` | the data of a data-grid | `setData`, `setCell`, `getCell`, `nextEvent` |
 | `node.dock` | `node.dock` | the panels of a dock | `attach`, `movePanel`, `saveLayout`, `restoreLayout` |
 | `node.codeEditor` | `node.codeEditor` | the text, language and language server of a code-editor | `setText`, `getText`, `setLanguage`, `setDiagnostics` |
+| `node.math` | `node.math` | an editable formula (math with `editable`): commands and the toolbar state | `edit`, `getEditState` |
 | `node.propertyGrid` | `node.propertyGrid` | the values of a property-grid | `setValues`, `nextEvent`, `paste` |
 | `node.nodeGraph` | `node.nodeGraph` | the view of a node-graph | `setView`, `getView`, `convertPoint` |
 | `node.controls` | `node.controls` | context menus, toasts, drawers | `openContextMenu`, `dismissToast`, `setDrawerOpen` |

@@ -3571,6 +3571,22 @@ element's content, or a TeX subset in `tex="..."`.
 - **Accessibility.** The role `math` (AT-SPI `ROLE_MATH`) and a spoken
   form made from the tree (`speech.rs`) as the name: "fraction a over b
   end fraction".
+- **Editing is opt-in** (`editable`, `edit.rs`). The editor works on the
+  same tree in a normal form: every place to type into is a row (a
+  numerator, a script, a cell, the inside of fences; fences are a row of
+  open sign, row, close sign; a number is one item per digit). A position
+  is a path of (item, row of the item) and a place in that row, so a
+  selection is always a run of whole items of one row: it cannot cut a
+  fraction in half. Templates, Backspace and the commands change the tree
+  and keep whole snapshots for undo (formulas are small). The layout of an
+  editable formula (`layout_edit`) marks the box of every node with an
+  item that moves with the node's items (keyed by the node's address in
+  the tree that was laid out), and draws empty rows as open boxes;
+  `Geometry` turns the marks into caret places per row for the caret, the
+  selection, clicks and Up and Down. The formula goes out as MathML (the
+  `text` property, so a `{bind}` follows) or as TeX (`tex::write`: the
+  linear form for the clipboard and screen readers). A formula that is not
+  editable lays out as before, with no marks.
 
 What the engine got for this, each small and useful to other widgets:
 

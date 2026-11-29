@@ -16,6 +16,10 @@
 //!   the engine's text selection: a press or a drag over the text around
 //!   it selects it, and a copy gives its source as text and MathML as
 //!   HTML (`Ui::copy_selection`, Ctrl+C).
+//! - With `editable` (`<math editable="true">`) a formula is an equation
+//!   editor: a caret that moves through the structure, typing with
+//!   templates, commands for a toolbar ([`edit()`], [`edit_state`]), undo,
+//!   and TeX and MathML on the clipboard. The model is [`edit::Editor`].
 //!
 //! One formula is one node (a native widget). It is parsed when its source
 //! changes and laid out when the source, font, size or style changes; the
@@ -62,6 +66,7 @@
 //! Guide: `docs/guide/math.md`.
 
 pub mod alphabet;
+pub mod edit;
 pub mod layout;
 pub mod mathml;
 pub mod opdict;
@@ -71,10 +76,10 @@ pub mod tex;
 pub mod tree;
 mod widget;
 
-pub use layout::{Item, Layout, Metrics, layout};
+pub use layout::{Item, Layout, Mark, Metrics, layout, layout_edit};
 pub use speech::speak;
 pub use tex::ParseError;
 pub use tree::{Len, Node, Op, Style, Variant};
 #[cfg(feature = "bundled-font")]
 pub use widget::{bundled_font, register};
-pub use widget::{MathStats, MathWidget, register_with_font, stats};
+pub use widget::{MathBeforeInput, MathStats, MathWidget, clipboard, edit, edit_mathml, edit_state, move_caret, register_with_font, set_before_input, stats, with_editor};
