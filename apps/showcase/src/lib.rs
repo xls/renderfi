@@ -118,6 +118,9 @@ pub struct Showcase {
     markup: String,
     /// An edit waits to be applied until this UI time.
     pending: Option<(Source, f64)>,
+    /// Code completion, hover docs, color squares and image previews in
+    /// the two editors, from the live registry (rf-complete).
+    assist: rf_complete::Assist,
     /// The node that holds the copies of the demo on the stage.
     copies: Option<NodeId>,
     /// How many copies the stage shows (the stress switch).
@@ -209,6 +212,7 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         css: String::new(),
         markup: String::new(),
         pending: None,
+        assist: rf_complete::Assist::new(),
         copies: None,
         count: 1,
         nodes_per_copy: 0,
@@ -228,6 +232,8 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         skin_choice: skin_choice.to_string(),
     };
     show.set_reduced(ui, reduced);
+    show.assist.attach(ui, show.nodes.css, rf_complete::Language::Css);
+    show.assist.attach(ui, show.nodes.markup, rf_complete::Language::Markup);
     // what this build has: the demos that wait for work are checked once
     for (i, d) in DEMOS.iter().enumerate() {
         if d.needs.is_some() {
@@ -418,6 +424,10 @@ impl Showcase {
             }
         }
         code::set_diagnostics(ui, self.nodes.css, css_diags);
+        // the editors' completion follows: the variables and classes of
+        // the new sheet, the classes and ids of the demo's markup
+        self.assist.provider().set_markup(&self.markup);
+        self.assist.refresh(ui);
         // a demo that waits for work this build does not have shows its
         // card, until an edit makes it work
         let gate = self.checks.get(&self.current).cloned();
@@ -753,7 +763,10 @@ impl Showcase {
         for event in code::take_events(ui, node) {
             match event {
                 CodeEvent::Change(_) | CodeEvent::Resync => changed = true,
-                _ => {}
+                // a completion list, a hover doc, an image preview
+                other => {
+                    self.assist.handle_with(ui, &mut self.widgets, node, &other);
+                }
             }
         }
         if !changed {
