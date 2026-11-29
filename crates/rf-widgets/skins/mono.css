@@ -40,6 +40,8 @@
   --graph-title: #101010; --graph-node-line: #e8e8e8;
   --graph-wire: #e8e8e8; --graph-port: #e8e8e8; --graph-shadow: transparent; --graph-node-radius: 0; --graph-wire-width: 1;
   --graph-title-size: 11; --graph-label-size: 10;
+  --graph-control-bg: #101010; --graph-control-fg: #e8e8e8; --graph-control-line: #e8e8e8; --graph-control-radius: 0;
+  --graph-control-hover: #e8e8e824; --graph-control-active: #e8e8e840; --graph-control-shadow: none;
 
   --code-bg: #101010; --code-gutter: #101010; --code-fg: #e8e8e8; --code-current-line: #e8e8e814; --code-selection: #e8e8e850;
   --code-line-number: #a0a0a0; --code-line-number-active: #e8e8e8; --code-caret: #e8e8e8; --code-indent-guide: #e8e8e830;
@@ -72,6 +74,8 @@
   --graph-bg: #ffffff; --graph-grid: #e4e4e4; --graph-node: #ffffff; --graph-header: #141414; --graph-text: #141414;
   --graph-title: #ffffff; --graph-node-line: #141414;
   --graph-wire: #141414; --graph-port: #141414;
+  --graph-control-bg: #ffffff; --graph-control-fg: #141414; --graph-control-line: #141414;
+  --graph-control-hover: #14141418; --graph-control-active: #14141430;
 
   --code-bg: #ffffff; --code-gutter: #ffffff; --code-fg: #141414; --code-current-line: #14141410; --code-selection: #14141440;
   --code-line-number: #5c5c5c; --code-line-number-active: #141414; --code-caret: #141414; --code-indent-guide: #14141430;

@@ -188,28 +188,34 @@ pub enum AlphaMode3d {
 /// ```text
 /// base      = base_color * srgb_to_linear(base_map)       (alpha: not decoded)
 /// roughness = roughness * map.g      metallic = metallic * map.b
+/// roughness = max(roughness, MIN_ROUGHNESS), made wider where the mesh
+///             normal turns fast between pixels (specular anti-aliasing)
 /// n         = the mesh normal, bent by the normal map, in view space
-/// key       = max(dot(n, -light), 0)      fill = max(dot(n, FILL), 0)
-/// h         = normalize(-light + (0, 0, 1))
-/// a         = max(roughness^2, MATERIAL_MIN_A)
-/// power     = max(2 / a^2 - 2, 1)
-/// highlight = (power + 2) / 8 * max(dot(n, h), 0)^power * STUDIO_KEY * key
-/// ambient   = srgb_to_linear(Scene3d::ambient) * mix(1, occlusion_map.r, occlusion_strength)
+/// v         = (0, 0, 1)      nv = clamp(dot(n, v), 0.0001, 1)
 /// diffuse   = base.rgb * (1 - metallic)
 /// f0        = mix(0.04, base.rgb, metallic)
-/// rgb       = diffuse * (ambient + STUDIO_KEY * key + STUDIO_FILL * fill)
-///           + f0 * (ambient + STUDIO_FILL * fill + highlight)
+/// brdf(l)   = ((1 - F) * diffuse + F * D * V * pi) * max(dot(n, l), 0)
+///             GGX D, height-correlated Smith V, Schlick F (glTF spec)
+/// ambient   = srgb_to_linear(Scene3d::ambient) * mix(1, occlusion_map.r, occlusion_strength)
+/// rgb       = STUDIO_KEY * brdf(-light) + STUDIO_FILL * brdf(FILL)
+///           + diffuse * ambient + (f0 * A + B) * (ambient + sky)
+///             A, B: Karis' fit of the split sum; sky: a soft light from
+///             above in the view (STUDIO_SKY), seen only in reflections
 ///           + emissive * srgb_to_linear(emissive_map)
-/// pixel     = linear_to_srgb(min(rgb, 1)), alpha as `alpha` says
+/// pixel     = linear_to_srgb(tone_map(rgb)), alpha as `alpha` says
 /// ```
 ///
-/// The highlight is a Blinn-Phong lobe whose width follows the roughness.
-/// The normal map is in tangent space (glTF: x along u, y up in the
-/// picture, z out of the surface). The mesh has no tangents: the tangent
-/// frame comes from how the position and the texture coordinates change
-/// from one pixel to the next (a cotangent frame). `srgb_to_linear` and
-/// `linear_to_srgb` are the exact sRGB curves. This is a preview, not a full
-/// physically based renderer: there is no environment light and no shadow.
+/// `tone_map` is the Khronos PBR Neutral tone mapping: colors up to 0.76
+/// stay as they are, brighter ones (highlights) roll off to white. The
+/// normal map is in tangent space (glTF: x along u, y up in the picture, z
+/// out of the surface). The mesh has no tangents: the tangent frame comes
+/// from how the position and the texture coordinates change from one pixel
+/// to the next (a cotangent frame); where the texture coordinates span no
+/// area the normal map is not used. The mesh normals should be smooth
+/// where the surface is smooth: with flat normals each triangle shows as
+/// one flat mirror. `srgb_to_linear` and `linear_to_srgb` are the exact
+/// sRGB curves. This is a preview, not a full physically based renderer:
+/// the light from all around has one color, and there is no shadow.
 ///
 /// The CPU (`Soft3d`), Vulkan, Direct3D 12 and Metal draw it with the same
 /// maths. A renderer that cannot make a material's textures (too large,

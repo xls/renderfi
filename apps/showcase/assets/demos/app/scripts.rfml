@@ -5,7 +5,7 @@
     <text class="src">&lt;box id="counter"&gt;
   &lt;script type="text/angelscript"&gt;
     int count = 0;
-    void inc() { count++; ui.setText("count", "" + count); }
+    void inc() &#123; count++; ui.setText("count", "" + count); &#125;
   &lt;/script&gt;
   &lt;text id="count"&gt;0&lt;/text&gt;
   &lt;button on-click="inc"&gt;&lt;text&gt;Add one&lt;/text&gt;&lt;/button&gt;

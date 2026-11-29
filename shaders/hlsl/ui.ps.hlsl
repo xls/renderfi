@@ -12,6 +12,7 @@
 //   GLSL (ui.frag)          HLSL (this file)
 //   text_coverage           text_coverage
 //   lcd_text                lcd_text                (only with LCD)
+//   border_over_fill        border_over_fill
 //   box_coverage            box_coverage
 //   half_plane_coverage     half_plane_coverage
 //   round_coverage          round_coverage
@@ -188,6 +189,16 @@ void lcd_text(int2 texel, float4 tint, float gamma, out float4 color, out float4
     blend = tint.a * coverage.rgbg;
 }
 #endif
+
+// A box with a border, in one pixel: `outer` is the part of the pixel inside
+// the box, `inner` the part inside the border's inner edge, and the colors
+// are premultiplied. The fill shows alone on the inner part, and under the
+// border on the ring (CSS draws the background under the border). On a
+// pixel of the outer edge an opaque border so hides the fill: no fringe of
+// the fill's color shows outside the border.
+float4 border_over_fill(float4 fill, float4 border, float outer, float inner) {
+    return fill * inner + (border + fill * (1.0 - border.a)) * (outer - inner);
+}
 
 // Part of the pixel at center `p` that is inside the rectangle `r`. Exact.
 float box_coverage(float2 p, float4 r) {
@@ -427,9 +438,7 @@ float4 transformed(float2 p) {
             inner = local_round_coverage(q, float4(v_rect.xy + width, v_rect.zw - width), max(radius - width, 0.0));
         }
         float t = clamp((q.y - v_rect.y) / (v_rect.w - v_rect.y), 0.0, 1.0);
-        float4 fill = lerp(v_color0, v_color1, t) * outer;
-        float4 border = v_border * (outer - inner);
-        color = border + fill * (1.0 - border.a);
+        color = border_over_fill(lerp(v_color0, v_color1, t), v_border, outer, inner);
     } else if (kind == KIND_MASK) {
         color = v_color0 * text_coverage(filtered(u_mask, q).r, v_shape.x);
     } else if (kind == KIND_SHADOW) {
@@ -777,13 +786,13 @@ float4 styled_box(float2 p, uint flags) {
     float4 r = e.bounds;
     float outer = radii_coverage(q, r, e.round_rect, e.local);
     uint base = index + ((flags & BOX_SIDE_COLORS) != 0u ? 2u : 1u);
-    float4 color = box_fill(q, e, base, flags) * outer;
+    float4 fill = box_fill(q, e, base, flags);
+    float4 color = fill * outer;
     if ((flags & BOX_BORDER) != 0u) {
         float4 w = e.transform;
         float4 inside = float4(r.xy + w.wx, r.zw - w.yz);
         float inner = min(outer, radii_coverage(q, inside, max(e.round_rect - w.wyyw, 0.0), max(e.local - w.xxzz, 0.0)));
-        float4 border = box_border(q, r, w, e, index, flags) * (outer - inner);
-        color = border + color * (1.0 - border.a); // border over fill
+        color = border_over_fill(fill, box_border(q, r, w, e, index, flags), outer, inner);
     }
     return color * box_clip(p, q);
 }
@@ -975,9 +984,7 @@ PsOut main(PsIn input) {
             inner = round_coverage(p, float4(v_rect.xy + width, v_rect.zw - width), max(radius - width, 0.0));
         }
         float t = clamp((p.y - v_rect.y) / (v_rect.w - v_rect.y), 0.0, 1.0);
-        float4 fill = lerp(v_color0, v_color1, t) * outer;
-        float4 border = v_border * (outer - inner);
-        color = border + fill * (1.0 - border.a); // border over fill
+        color = border_over_fill(lerp(v_color0, v_color1, t), v_border, outer, inner);
     } else if (v_kind == KIND_MASK) {
         color = v_color0 * text_coverage(u_mask.Load(int3(int2(p) + v_texel, 0)).r, v_shape.x);
     } else if (v_kind == KIND_SHADOW) {

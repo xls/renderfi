@@ -158,6 +158,8 @@ A view subscribes to a live query and follows it. Call its `sync` once per frame
 
 - `ListView` fills a data list for `<repeat each={path}>`. A row's key is the record key, its fields are the record's fields (`{item.title}`). An insert builds one row, a remove destroys one, a move moves its nodes, and a changed field sets only the properties bound to it. The other rows are not touched (renderfi's `Ui::splice_list` and `Ui::move_list_row`).
 - `GridView` makes the live query the source of a data grid. Nothing is copied: the grid asks for the cells it paints. A change of rows out of view costs no paint (`datagrid::refresh_rows`). An edit in a cell becomes a patch of the record; a click on a header sorts the query.
+- `RecordView` keeps the first row of a query in a record signal: the field `title` is the signal `<path>.title`, so a detail panel shows it with `{selected.title}`. A change writes only the fields that differ. (C: `RF_STORE_VIEW_RECORD`.)
+- A list view writes a list signal and a record view writes a record signal, so [expressions](state.md#expressions) over them need no code: `{count(todos, "done")} of {len(todos)} done`, `<show when={len(todos) == 0}>`.
 - `TreeView` fills a tree view: a parent field gives the tree, siblings are in the query's order.
 - `ChartView` fills one series of a chart from an x and a y field. A changed y costs O(log n) (`Series::set_y`), new points at the end are appended.
 

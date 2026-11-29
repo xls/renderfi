@@ -225,6 +225,7 @@ undo.shade = Schattierung
 undo.parent = Überordnen
 undo.rename = Umbenennen
 undo.visibility = Sichtbarkeit
+undo.lock = Sperre
 undo.open = Datei öffnen
 undo.import = Datei importieren
 undo.new = Neue Szene

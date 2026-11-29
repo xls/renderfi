@@ -104,7 +104,8 @@ int main(void) {
     RfField f1[2] = { { "name", 4, str("main.c") }, { "color", 5, str("#8ec5ff") } };
     RfField f2[2] = { { "name", 4, str("renderfi.h") }, { "color", 5, str("#ffa040") } };
     RfRow rows[2] = { { "a", 1, f1, 2 }, { "b", 1, f2, 2 } };
-    CHECK(rfSetList(ctx, "files", 5, rows, 2));
+    RfSignalWrite files = { .sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE, .op = RF_SIGNAL_OP_SET_LIST, .path = "files", .pathLength = 5, .pRows = rows, .rowCount = 2 };
+    CHECK(rfWriteSignals(ctx, &files, 1));
 
     /* errors carry readable diagnostics */
     RfNode bad_node;

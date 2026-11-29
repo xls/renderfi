@@ -795,6 +795,71 @@ fn widget_pictures() {
     }
 }
 
+/// Pictures of the node graph demo in every skin and side: at rest, with
+/// the pointer on a control, and with the focus on one; in the default
+/// skin also zoomed with the wheel, with the zoom buttons, out to the
+/// smallest zoom (zoom out is disabled there) and locked. For people to
+/// look at (out/showcase/nodegraph/*.png; never compared, never committed).
+#[test]
+fn node_graph_pictures() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = here.join("../../out/showcase/nodegraph");
+    let skins: Vec<&str> = Skin::ALL.iter().map(|s| s.name()).chain(["platform"]).collect();
+    for skin in skins {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let mut t = open_app_with(skin, scheme);
+            // (tall enough that the whole graph is in the window)
+            t.set_size(showcase::SIZE.0, showcase::SIZE.1 + 200.0);
+            open_demo(&mut t, "widgets/node-graph");
+            t.advance(1.0);
+            let name = format!("{skin}-{scheme:?}").to_lowercase();
+            let shot = |t: &mut TestApp<App>, what: &str| {
+                let s = t.screenshot_of(&css("node-graph"));
+                let _ = std::fs::create_dir_all(&out);
+                s.save(&out.join(format!("{name}{what}.png"))).expect("the picture is saved");
+            };
+            let control = |n: usize| css(".graph-control").nth(n);
+            // (a zoom glides for a short time; the animated wire never ends,
+            // so no settle. A widget gets its next frame once a frame was
+            // shown: each step is drawn, as in a window)
+            let glide = |t: &mut TestApp<App>| {
+                for _ in 0..30 {
+                    t.advance(1.0 / 60.0);
+                    t.ui.display_list();
+                }
+            };
+            shot(&mut t, "");
+            t.hover(control(1));
+            t.advance(1.0);
+            shot(&mut t, "-hover");
+            // the focus on a control: its ring shows
+            t.click(css("node-graph").offset(400.0, 300.0));
+            t.focus(&control(2));
+            t.advance(0.1);
+            shot(&mut t, "-focus");
+            if skin == "default" {
+                let r = t.rect(&css("node-graph"));
+                t.wheel(css("node-graph").offset(r.width * 0.3, r.height * 0.5), 0.0, -240.0);
+                glide(&mut t);
+                shot(&mut t, "-wheel");
+                t.click(control(0));
+                t.click(control(0));
+                glide(&mut t);
+                shot(&mut t, "-zoom-in");
+                for _ in 0..40 {
+                    t.click(control(1));
+                }
+                glide(&mut t);
+                shot(&mut t, "-zoom-out");
+                t.click(control(2));
+                t.click(control(3));
+                glide(&mut t);
+                shot(&mut t, "-locked");
+            }
+        }
+    }
+}
+
 /// The brightest green channel of `s` in the box x0..x1, y0..y1 (screen pixels).
 fn brightest(s: &renderfi::Surface, x0: f32, x1: f32, y0: f32, y1: f32) -> u32 {
     let (x0, x1, y0, y1) = (x0.max(0.0) as u32, x1 as u32, y0.max(0.0) as u32, y1 as u32);
@@ -866,6 +931,60 @@ fn frame_costs() {
 /// The tree demo: its three columns show with their cells under them, a
 /// click on Name sorts one way and then the other at every click, and
 /// Size sorts by the number of bytes, not by the text "12 kB".
+/// The signals demo: a handler writes a signal, an input and a checkbox
+/// write theirs (two-way), and the texts, the classes and the show
+/// element follow. Only "Add" and "Remove" are actions of the app.
+#[test]
+fn the_state_demo_follows_its_signals() {
+    let mut t = open_app();
+    open_demo(&mut t, "app/state");
+    let shown = |t: &TestApp<App>, sel: &str| -> Vec<String> {
+        t.ui.select(sel).unwrap().iter().map(|&n| t.ui.get(n, "text").unwrap().as_str().unwrap_or("").to_string()).collect()
+    };
+    assert_eq!(shown(&t, ".a-state .big"), ["0"]);
+    // the counter: no action reaches the app
+    let plus = t.ui.select(".a-state .try").unwrap()[0];
+    for _ in 0..3 {
+        t.click(rf_testkit::node(plus));
+    }
+    t.frame();
+    assert_eq!(shown(&t, ".a-state .big"), ["3"]);
+    assert_eq!(t.ui.data("demo.count"), Some(&renderfi::Value::Int(3)));
+    // the list: one of three tasks is done
+    assert_eq!(shown(&t, ".a-state .todos > text.muted"), ["1 of 3 done"]);
+    assert_eq!(t.ui.select(".a-state .todo.done").unwrap().len(), 1);
+    // a checkbox writes the row's signal; the count and the class follow
+    let boxes = t.ui.select(".a-state .todo checkbox").unwrap();
+    t.click(rf_testkit::node(boxes[1]));
+    t.click(rf_testkit::node(boxes[2]));
+    t.frame();
+    assert_eq!(shown(&t, ".a-state .todos > text.muted"), ["3 of 3 done"]);
+    assert_eq!(t.ui.select(".a-state .todo.done").unwrap().len(), 3);
+    assert_eq!(shown(&t, ".a-state .ok"), ["All done."], "the show element built its text");
+    // typing writes the draft; "Add" is the app's action
+    let draft = t.ui.select(".a-state .todos input").unwrap()[0];
+    t.click(rf_testkit::node(draft));
+    t.type_text("Ship it");
+    t.frame();
+    assert_eq!(t.ui.data("demo.draft").and_then(|v| v.as_str()), Some("Ship it"));
+    t.click(text("Add"));
+    t.frame();
+    assert_eq!(shown(&t, ".a-state .todos > text.muted"), ["3 of 4 done"]);
+    assert!(t.ui.select(".a-state .ok").unwrap().is_empty(), "not all are done: the show element removed its text");
+    assert_eq!(shown(&t, ".a-state .todo .title").last().map(String::as_str), Some("Ship it"));
+    assert_eq!(t.ui.get(draft, "text").unwrap().as_str(), Some(""), "the app cleared the draft signal, and the field followed");
+    // the state of the component: closed, then open
+    let head = t.ui.select(".a-state .more-head").unwrap()[0];
+    assert_eq!(shown(&t, ".a-state .more-head .mark"), ["▸"]);
+    t.click(rf_testkit::node(head));
+    t.frame();
+    assert_eq!(shown(&t, ".a-state .more-head .mark"), ["▾"]);
+    assert_eq!(t.ui.take_warnings(), Vec::<String>::new());
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    t.advance(1.0); // (the check marks finish their transition)
+    t.save_screenshot(&here.join("../../out/showcase/app-state.png"));
+}
+
 #[test]
 fn the_tree_demo_shows_its_columns_and_sorts() {
     let mut t = open_app();

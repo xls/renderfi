@@ -79,13 +79,15 @@ The window version of this program is the region `window` of `crates/renderfi/ex
 
 ## State and actions
 
-- The state lives in your code, not in the UI. After a change, set the data again. Only the bound properties change.
+- The state that the UI shows is in **signals**: values with a name (`user.name`, `todos`). Markup reads them in braces, also in expressions (`{count(todos, "done")} of {len(todos)}`), and writes them with `{bind path}` and handlers (`on-click={open = !open}`). Code writes them with `ui.set_data` and `ui.set_list`. Only the readers of a written signal change. Read [state.md](../../../docs/guide/state.md) first.
+- A value that follows from other values is an expression or a computed signal (`ui.set_computed`), never code that copies values. A watch (`ui.watch`) is only for work outside the UI (save, send).
 - An action has the name you wrote in the markup (`on-click="file.save"`) and facts about what happened (`node`, `target`, `event`, `x`, `y`, `key`).
 - A row of a list sends its key in the action name: bind `on-click={item.open}` and give the row the field `open` with the value `open:` and the key.
 - Setting a property from code never sends an action.
-- Other threads change the UI through `ui.data_sender()` or `ui.remote()`. They never touch the `Ui`.
+- Other threads change the UI through `ui.signal_sender()` or `ui.remote()`. They never touch the `Ui`.
+- When something does not update, read `ui.dump_signals()`: every signal with its value and who reads it.
 
-The region `state` of `crates/renderfi/examples/guide_port.rs` is a small, complete example: a struct, `show` and `action`.
+`crates/renderfi/examples/guide_state.rs` has small, complete examples. The region `state` of `crates/renderfi/examples/guide_port.rs` is a ported React app: the state in signals, and code only for two actions.
 
 ## The inspector and the profiler
 

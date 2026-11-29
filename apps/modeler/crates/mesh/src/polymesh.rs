@@ -4,6 +4,12 @@
 //! (the corners) in counter-clockwise order seen from the front. Optional
 //! UVs are stored per face corner. All ids are plain `u32` indices.
 //!
+//! A mesh may also have its own normals, one per face corner, for example
+//! the normals of an imported file. They are kept while the faces and
+//! the vertices stay as they are (faces may be removed or turned around,
+//! the whole mesh may be transformed). Moving vertices or adding faces
+//! drops them: then the normals are made from the faces again.
+//!
 //! Edges are not stored: an edge exists when a face uses it. The edge table
 //! (and who is next to whom) is built on first use and kept until the faces
 //! change. Edge indices are stable while the faces do not change; moving
@@ -105,6 +111,8 @@ pub struct PolyMesh {
     face_start: Vec<u32>,
     corners: Vec<u32>,
     uvs: Option<Vec<[f32; 2]>>,
+    /// The mesh's own unit normals, one per corner (see the module docs).
+    normals: Option<Vec<Vec3>>,
     topo: OnceLock<Topology>,
 }
 
@@ -120,6 +128,7 @@ impl PartialEq for PolyMesh {
             && self.face_start == o.face_start
             && self.corners == o.corners
             && self.uvs == o.uvs
+            && self.normals == o.normals
     }
 }
 
@@ -129,6 +138,7 @@ impl fmt::Debug for PolyMesh {
             .field("positions", &self.positions)
             .field("faces", &self.faces().collect::<Vec<_>>())
             .field("uvs", &self.uvs)
+            .field("normals", &self.normals)
             .finish()
     }
 }
@@ -141,6 +151,7 @@ impl PolyMesh {
             face_start: vec![0],
             corners: Vec::new(),
             uvs: None,
+            normals: None,
             topo: OnceLock::new(),
         }
     }
@@ -199,8 +210,10 @@ impl PolyMesh {
         &self.positions
     }
 
-    /// Moving vertices keeps the edge table.
+    /// Moving vertices keeps the edge table. It drops the mesh's own
+    /// normals: they would no longer fit.
     pub fn positions_mut(&mut self) -> &mut [Vec3] {
+        self.normals = None;
         &mut self.positions
     }
 
@@ -214,9 +227,10 @@ impl PolyMesh {
     }
 
     /// The corner array for edits in place. The caller must keep every face
-    /// valid.
+    /// valid. It drops the mesh's own normals.
     pub(crate) fn corners_mut(&mut self) -> &mut [u32] {
         self.topo.take();
+        self.normals = None;
         &mut self.corners
     }
 
@@ -271,6 +285,27 @@ impl PolyMesh {
         true
     }
 
+    pub fn has_normals(&self) -> bool {
+        self.normals.is_some()
+    }
+
+    /// The mesh's own normals, one per corner in the order of
+    /// [`PolyMesh::corners`], if it has them.
+    pub fn normals(&self) -> Option<&[Vec3]> {
+        self.normals.as_deref()
+    }
+
+    /// Sets the mesh's own normals, one unit vector per corner. Returns
+    /// false (and changes nothing) when the length is not the corner count.
+    /// `None` removes them.
+    pub fn set_normals(&mut self, normals: Option<Vec<Vec3>>) -> bool {
+        if normals.as_ref().is_some_and(|n| n.len() != self.corners.len()) {
+            return false;
+        }
+        self.normals = normals;
+        true
+    }
+
     // ----- building -----
 
     pub fn add_vertex(&mut self, p: Vec3) -> u32 {
@@ -305,9 +340,10 @@ impl PolyMesh {
     }
 
     /// Adds a face without checks. The UVs are used only when the mesh
-    /// stores UVs; missing ones are zero.
+    /// stores UVs; missing ones are zero. It drops the mesh's own normals.
     pub(crate) fn push_face(&mut self, verts: &[u32], uvs: &[[f32; 2]]) -> u32 {
         self.topo.take();
+        self.normals = None;
         self.corners.extend_from_slice(verts);
         if let Some(all) = &mut self.uvs {
             let n = uvs.len().min(verts.len());
@@ -319,11 +355,20 @@ impl PolyMesh {
     }
 
     /// Adds all vertices and faces of another mesh. Returns the index of the
-    /// first new vertex and of the first new face.
+    /// first new vertex and of the first new face. Own normals stay only
+    /// when both meshes have them (or this one has no faces yet).
     pub fn append(&mut self, other: &PolyMesh) -> (u32, u32) {
         self.topo.take();
         let (v0, f0) = (self.positions.len() as u32, self.face_count() as u32);
         let c0 = self.corners.len() as u32;
+        self.normals = match (self.normals.take(), &other.normals) {
+            (Some(mut mine), Some(theirs)) => {
+                mine.extend_from_slice(theirs);
+                Some(mine)
+            }
+            (None, Some(theirs)) if c0 == 0 => Some(theirs.clone()),
+            _ => None,
+        };
         if other.uvs.is_some() && self.uvs.is_none() {
             self.uvs = Some(vec![[0.0; 2]; self.corners.len()]);
         }
@@ -355,7 +400,10 @@ impl PolyMesh {
             let len = range.len();
             self.corners.copy_within(range.clone(), write);
             if let Some(uvs) = &mut self.uvs {
-                uvs.copy_within(range, write);
+                uvs.copy_within(range.clone(), write);
+            }
+            if let Some(normals) = &mut self.normals {
+                normals.copy_within(range, write);
             }
             write += len;
             kept += 1;
@@ -365,6 +413,9 @@ impl PolyMesh {
         self.corners.truncate(write);
         if let Some(uvs) = &mut self.uvs {
             uvs.truncate(write);
+        }
+        if let Some(normals) = &mut self.normals {
+            normals.truncate(write);
         }
     }
 
@@ -423,12 +474,27 @@ impl PolyMesh {
         if let Some(uvs) = &mut self.uvs {
             uvs[range.start + 1..range.end].reverse();
         }
+        if let Some(normals) = &mut self.normals {
+            let face = &mut normals[range.clone()];
+            face[1..].reverse();
+            face.iter_mut().for_each(|n| *n = -*n);
+        }
     }
 
-    /// Moves all vertices by a matrix.
+    /// Moves all vertices by a matrix. Own normals turn with the mesh (by
+    /// the inverse transpose of the matrix).
     pub fn transform(&mut self, m: &Mat4) {
         for p in &mut self.positions {
             *p = m.transform_point(*p);
+        }
+        if let Some(normals) = &mut self.normals {
+            match m.inverse() {
+                Some(inv) => {
+                    let it = inv.transpose();
+                    normals.iter_mut().for_each(|n| *n = it.transform_vector(*n).normalize());
+                }
+                None => self.normals = None,
+            }
         }
     }
 
@@ -634,6 +700,15 @@ impl PolyMesh {
                 self.corners.len()
             ));
         }
+        if let Some(normals) = &self.normals
+            && normals.len() != self.corners.len()
+        {
+            return Err(format!(
+                "{} normals for {} corners",
+                normals.len(),
+                self.corners.len()
+            ));
+        }
         let mut sorted: Vec<u32> = Vec::new();
         // (hash of the sorted vertices, face) to find double faces.
         let mut keys: Vec<(u64, u32)> = Vec::with_capacity(self.face_count());
@@ -791,6 +866,35 @@ mod tests {
         assert_eq!(m.face(0), &[0, 1, 2]);
         assert!(m.validate().is_ok());
         assert!(!m.set_uvs(Some(vec![[0.0; 2]; 2])));
+    }
+
+    #[test]
+    fn own_normals_stay_while_the_surface_stays() {
+        let mut m = two_tris();
+        let n: Vec<Vec3> = (0..m.corner_count()).map(|i| Vec3::new(0.0, (i as f32 * 0.1).sin(), 1.0).normalize()).collect();
+        assert!(!m.set_normals(Some(n[..2].to_vec())), "one per corner");
+        assert!(m.set_normals(Some(n.clone())));
+        assert!(m.validate().is_ok());
+        // turned around: the face's normals turn too, in the corners' order
+        m.reverse_face(1);
+        assert_eq!(m.normals().unwrap()[3], -n[3]);
+        assert_eq!(m.normals().unwrap()[4], -n[5]);
+        m.reverse_face(1);
+        // removing a face keeps the others' normals
+        m.retain_faces(|f| f == 1);
+        assert_eq!(m.normals().unwrap(), &n[3..]);
+        // a rotation turns them with the mesh
+        m.transform(&Mat4::rotation(crate::math::Quat::from_axis_angle(Vec3::Y, std::f32::consts::FRAC_PI_2)));
+        assert!((m.normals().unwrap()[0] - Vec3::new(n[3].z, n[3].y, -n[3].x)).length() < 1e-5);
+        // appending a mesh without normals, moving vertices or adding a face drops them
+        let mut a = m.clone();
+        a.append(&two_tris());
+        assert!(!a.has_normals());
+        let mut b = m.clone();
+        b.positions_mut()[0] = Vec3::ONE;
+        assert!(!b.has_normals());
+        m.add_face(&[0, 1, 2]);
+        assert!(!m.has_normals());
     }
 
     #[test]

@@ -68,24 +68,50 @@ graph-edge[animated] { --edge-dash: 6 4; animation: graph-edge-flow 0.5s linear 
 @keyframes graph-edge-flow { from { --edge-dash-offset: 0 } to { --edge-dash-offset: -10 } }
 
 /* Parts over the graph: they do not pan or zoom. */
-graph-panel, graph-controls, graph-minimap {
+graph-panel, graph-minimap {
   border-radius: 6px;
-  border: 1px solid var(--border, #353a43);
-  background-color: var(--graph-panel, var(--surface, #1d2026));
+  border: 1px solid var(--graph-control-line, var(--border, #353a43));
+  background-color: var(--graph-panel, var(--graph-control-bg, var(--surface, #1d2026)));
 }
-graph-panel, graph-controls { flex-direction: column; padding: 2px; gap: 2px }
-graph-minimap { width: 160px; height: 110px; --minimap-node: #8a93a180; --minimap-view: var(--accent, #4a8cff) }
+graph-panel { flex-direction: column; padding: 2px; gap: 2px }
+graph-minimap { width: 160px; height: 110px; --minimap-node: #8a93a180; --minimap-view: var(--accent, #4a8cff); }
+
+/* A button of the graph: an icon (or a short text) in a square. */
 graph-button {
   width: 26px;
   height: 26px;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   border-radius: 4px;
+  color: var(--graph-control-fg, var(--graph-text, #d8dbe0));
   cursor: pointer;
-  font-size: 15px;
+  font-size: 13px;
 }
-graph-button:hover { background-color: #ffffff18 }
-graph-button:active { background-color: #ffffff28 }
+graph-button > svg { width: 14px; height: 14px; flex-shrink: 0; pointer-events: none }
+graph-button:hover { background-color: var(--graph-control-hover, #ffffff18) }
+graph-button:active { background-color: var(--graph-control-active, #ffffff28) }
+graph-button:focus-visible { outline: 2px solid var(--focus-ring, var(--accent, #4a8cff)); outline-offset: -2px }
+graph-button:disabled { opacity: 0.4; cursor: default; background-color: transparent }
+graph-button:checked { color: var(--accent, #4a8cff) }
+
+/* The controls, as React Flow's <Controls>: a column of square buttons
+   with a line between them. The buttons are inside the component
+   (lib.rs, CONTROLS), so its scoped style draws them; the skins set the
+   --graph-control-* variables: --graph-control-bg, --graph-control-fg,
+   --graph-control-line, --graph-control-hover, --graph-control-active,
+   --graph-control-radius, --graph-control-shadow. A page restyles a
+   button with graph-controls::part(button). */
+graph-controls {
+  flex-direction: column;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border-radius: var(--graph-control-radius, 6px);
+  border: 1px solid var(--graph-control-line, var(--graph-node-line, var(--border, #353a43)));
+  background-color: var(--graph-control-bg, var(--graph-node, var(--surface, #23272e)));
+  box-shadow: var(--graph-control-shadow, 0 2px 6px #00000040);
+}
 
 /* A toolbar over a node: shown while the node is hovered or selected. */
 node-toolbar {
@@ -98,8 +124,8 @@ node-toolbar {
   gap: 2px;
   padding: 2px;
   border-radius: 6px;
-  border: 1px solid var(--border, #353a43);
-  background-color: var(--graph-panel, var(--surface, #1d2026));
+  border: 1px solid var(--graph-control-line, var(--border, #353a43));
+  background-color: var(--graph-panel, var(--graph-control-bg, var(--surface, #1d2026)));
   cursor: default;
 }
 graph-node:hover > node-toolbar, graph-node[selected] > node-toolbar { display: flex }

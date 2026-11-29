@@ -109,3 +109,52 @@ fn text_decoration_styles() {
     app.expect_golden(&golden(), "text-decorations");
     app.expect_no_problems();
 }
+
+/// Round corners with borders, as CSS draws them, at 1x, 1.25x and 1.5x
+/// (one picture, the three one below the other): one width and one color,
+/// widths that differ, a color per side, a border wider than the radius,
+/// radii that do not fit (made smaller by one factor), elliptical corners,
+/// a see-through border over the background, and the frame of a document
+/// that is not trusted inside a container with round corners (the sandbox
+/// demo of the showcase). The pixel rules (nothing outside the curve, no
+/// gap, no seam, no fringe) are checked in crates/rf-render/tests/gpu/boxes.rs.
+#[test]
+fn border_corners() {
+    const MARKUP: &str = r#"<box style="flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 12; padding: 12; width: 400; background-color: #1d1f23">
+      <style>
+        .b { width: 80; height: 56; background-color: #2f5fb8; border-color: #f2b84b }
+      </style>
+      <box class="b" style="border-radius: 6; border-width: 1"/>
+      <box class="b" style="border-radius: 12; border-width: 3"/>
+      <box class="b" style="border-radius: 14 10 16 8; border-width: 2 6 4 1"/>
+      <box class="b" style="border-radius: 12; border-width: 4; border-color: #e04040 #40c060 #f2b84b #40c060"/>
+      <box class="b" style="border-radius: 10 0 16 6; border-width: 2 8 5 3; border-color: #e04040 #40c060 #e04040 #f2b84b"/>
+      <box class="b" style="border-radius: 5 8 5 3; border-width: 9 7 9 7"/>
+      <box class="b" style="height: 40; width: 112; border-radius: 40 30 30 40; border-width: 3"/>
+      <box class="b" style="border-radius: 30px / 12px; border-width: 3 6"/>
+      <box class="b" style="border-radius: 12; border-width: 4; border-color: #f2b84b80"/>
+      <box id="frame" style="width: 120; height: 64; border-radius: 6; border-width: 1; border-color: #3a3d44; background-color: #1d1f23"/>
+    </box>"#;
+    const PAGE: &str = r#"<box style="padding: 8"><box style="position: fixed; left: 0; top: 0; width: 3000; height: 3000; background-color: #e0505030"/><text style="color: #f2b84b">Hello</text></box>"#;
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(MARKUP).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    let frame = ui.find("frame").unwrap();
+    let policy = renderfi::DocumentPolicy::untrusted().badge("Not trusted");
+    ui.load_document(frame, renderfi::DocumentSource::Markup { text: PAGE, base: None }, &policy).unwrap();
+    let (w, h) = (400.0, 260.0);
+    ui.update(w, h);
+    let shots: Vec<_> = [1.0f32, 1.25, 1.5].iter().map(|&s| ui.render(w as u32, h as u32, s)).collect();
+    // one picture: the three one below the other
+    let mut all = renderfi::Surface::new(shots[2].width(), shots.iter().map(|s| s.height()).sum());
+    let mut top = 0;
+    for shot in &shots {
+        let (to, stride) = all.pixels_mut();
+        for (y, row) in shot.rows().enumerate() {
+            let at = ((top + y as u32) * stride) as usize;
+            to[at..at + row.len()].copy_from_slice(row);
+        }
+        top += shot.height();
+    }
+    golden().check("border-corners").text("txt", &ui.dump_tree()).hash(&all).finish();
+}

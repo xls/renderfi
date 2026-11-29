@@ -1887,19 +1887,31 @@ unsafe fn fuzz_step() -> (&'static str, RfResult) {
             58 => {
                 let (p, n) = wstr();
                 let a = fuzz_atom(ctx);
-                go!("rfBind", rfBind(ctx, node, a, p, n))
+                go!("rfBindProperty", rfBindProperty(ctx, node, a, p, n))
             }
             59 => {
                 let (p, n) = wstr();
-                let v = wvalue();
-                go!("rfSetData", rfSetData(ctx, p, n, &v))
+                let mut w: RfSignalWrite = std::mem::zeroed();
+                w.sType = if chance(20) { 0 } else { RF_STRUCTURE_TYPE_SIGNAL_WRITE };
+                w.op = below(9) as RfSignalOp;
+                (w.path, w.pathLength) = (p, n);
+                w.value = wvalue();
+                go!("rfWriteSignals", rfWriteSignals(ctx, &w, below(2) as u32))
             }
             60 => {
                 let fields = [RfField { name: wstr().0, nameLength: 0, value: wvalue() }, RfField { name: "a".as_ptr() as *const c_char, nameLength: 1, value: wvalue() }];
                 let (k, kn) = wstr();
                 let rows = [RfRow { key: k, keyLength: kn, pFields: fields.as_ptr(), fieldCount: below(3) as u32 }, RfRow { key: k, keyLength: kn, pFields: std::ptr::null(), fieldCount: below(2) as u32 }];
                 let (p, n) = wstr();
-                go!("rfSetList", rfSetList(ctx, p, n, rows.as_ptr(), below(3) as u32))
+                let mut w: RfSignalWrite = std::mem::zeroed();
+                w.sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE;
+                w.op = pick(&[RF_SIGNAL_OP_SET_LIST, RF_SIGNAL_OP_SPLICE_LIST, RF_SIGNAL_OP_SET_RECORD, RF_SIGNAL_OP_PATCH_ROW, RF_SIGNAL_OP_MOVE_ROW]);
+                (w.path, w.pathLength) = (p, n);
+                (w.pRows, w.rowCount) = (rows.as_ptr(), below(3) as u32);
+                (w.pFields, w.fieldCount) = (fields.as_ptr(), below(3) as u32);
+                (w.index, w.removeCount, w.toIndex) = (below(4) as u32, below(4) as u32, below(4) as u32);
+                w.value = wvalue();
+                go!("rfWriteSignals", rfWriteSignals(ctx, &w, 1))
             }
             61 => {
                 let sheet = pick(&[

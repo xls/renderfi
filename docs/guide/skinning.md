@@ -266,6 +266,8 @@ The nodes of a graph are boxes, so rules style them (`graph-node`, `node-port`, 
 | `--graph-wire`, `--graph-port`, `--graph-wire-width` | grays, `2` | wires and ports |
 | `--graph-shadow`, `--graph-node-radius` | black at 31%, `8` | the shadow and the corners of a node |
 | `--graph-select`, `--graph-lod`, `--graph-panel` | `--accent`, the wire color, `--surface` | the selection box, a node far away, the panels over the graph |
+| `--graph-control-bg`, `--graph-control-fg`, `--graph-control-line` | the node colors | the buttons of `graph-controls`, their icons and the lines between them (also the minimap and the panels) |
+| `--graph-control-hover`, `--graph-control-active`, `--graph-control-radius`, `--graph-control-shadow` | light tints, `6`, a soft shadow | a button under the pointer and pressed, the corners and the shadow of the controls |
 
 **code-editor**
 

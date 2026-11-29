@@ -150,13 +150,15 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text [1148 367.9 38x15] text="Access"
       box #ins-r52 .ins-tab [1191 365.4 41x20] on-click="rf-inspector:do" role=tab
         text [1195 367.9 33x15] text="Props"
-      box #ins-r53 .ins-tab [1233 365.4 36x20] on-click="rf-inspector:do" role=tab
-        text [1237 367.9 28x15] text="Lang"
-      box #ins-r54 .ins-tab [1270 365.4 58x20] on-click="rf-inspector:do" role=tab
-        text [1274 367.9 50x15] text="Changes"
-      box #ins-r55 .ins-tab [985 386.4 72x20] on-click="rf-inspector:do" role=tab
+      box #ins-r53 .ins-tab [1233 365.4 49x20] on-click="rf-inspector:do" role=tab
+        text [1237 367.9 41x15] text="Signals"
+      box #ins-r54 .ins-tab [1283 365.4 36x20] on-click="rf-inspector:do" role=tab
+        text [1287 367.9 28x15] text="Lang"
+      box #ins-r55 .ins-tab [1320 365.4 58x20] on-click="rf-inspector:do" role=tab
+        text [1324 367.9 50x15] text="Changes"
+      box #ins-r56 .ins-tab [985 386.4 72x20] on-click="rf-inspector:do" role=tab
         text [989 388.9 64x15] text="Animations"
-      box #ins-r56 .ins-tab [1058 386.4 54x20] on-click="rf-inspector:do" role=tab
+      box #ins-r57 .ins-tab [1058 386.4 54x20] on-click="rf-inspector:do" role=tab
         text [1062 388.9 46x15] text="Console"
     box .ins-panel [981 409.4 418x489.6]
       box .ins-box .margin [991 421.4 398x165]
@@ -183,7 +185,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           text .ins-box-num [1294 502.9 16x14] text="0"
         text .ins-box-num [1182 569.4 16x14] text="0"
       box .ins-actions [981 592.4 418x34]
-        box #ins-r57 .ins-btn [991 598.4 128x22] on-click="rf-inspector:do" role=button
+        box #ins-r58 .ins-btn [991 598.4 128x22] on-click="rf-inspector:do" role=button
           text [999 601.9 112x15] text="Keep the overlay on"
       text .ins-head [981 626.4 418x22] text="Flex and grid"
       box .ins-kv [981 648.4 418x20]

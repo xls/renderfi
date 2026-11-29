@@ -12,9 +12,9 @@
     <box class="widget-card">
       <text class="label">closable, many tabs in a narrow strip</text>
       <tabs class="narrow" active="1" closable>
-        <tab title="main.rs"><text class="page">fn main() {}</text></tab>
+        <tab title="main.rs"><text class="page">fn main() &#123;&#125;</text></tab>
         <tab title="lib.rs"><text class="page">pub mod widgets;</text></tab>
-        <tab title="widgets.css"><text class="page">button { height: 26 }</text></tab>
+        <tab title="widgets.css"><text class="page">button &#123; height: 26 &#125;</text></tab>
         <tab title="README.md"><text class="page"># renderfi</text></tab>
         <tab title="Cargo.toml"><text class="page">[package]</text></tab>
       </tabs>

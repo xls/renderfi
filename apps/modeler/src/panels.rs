@@ -11,7 +11,7 @@
 //! - The `outliner_*`, `property_*` and `header` functions take what the
 //!   user did in a panel and change the document, each as one undo step.
 
-use crate::doc::{Doc, Mode, Orientation, Pivot, SnapTo, Tool};
+use crate::doc::{Doc, Flag, Mode, Orientation, Pivot, SnapTo, Tool};
 use crate::nav::NavPreset;
 use mesh::{MapSlot, ObjectId, SelectMode};
 use renderfi::schema::PropValue;
@@ -28,6 +28,8 @@ struct Row {
     name: String,
     visible: bool,
     selectable: bool,
+    /// Hidden by itself or by an object above it: the row is dimmed.
+    hidden: bool,
 }
 
 pub struct Panels {
@@ -137,7 +139,7 @@ impl Panels {
         let rows: Vec<Row> = scene
             .hierarchy()
             .into_iter()
-            .filter_map(|(id, depth)| scene.get(id).map(|o| Row { id, depth, name: o.name.clone(), visible: o.visible, selectable: o.selectable }))
+            .filter_map(|(id, depth)| scene.get(id).map(|o| Row { id, depth, name: o.name.clone(), visible: o.visible, selectable: o.selectable, hidden: !scene.is_visible(id) }))
             .collect();
         if rows != self.rows {
             // the hierarchy, a name or a switch changed: a new model. The
@@ -150,6 +152,9 @@ impl Panels {
                 // the parent is the last row before this one that is one level up
                 let parent = (0..i).rev().find(|&p| rows[p].depth + 1 == row.depth).map(|p| items[p]);
                 let item = model.add_with_icon(parent, row.name.clone(), "ol-mesh");
+                if row.hidden {
+                    model.item_mut(item).kind = "hidden".into();
+                }
                 model.set_flag(item, 0, row.visible);
                 model.set_flag(item, 1, !row.selectable);
                 model.set_expanded(item, !closed.contains(&row.id));
@@ -300,7 +305,12 @@ impl Panels {
         doc.set_mode(Mode::Object);
         let scene = &mut doc.state.scene;
         scene.clear_selection();
-        picked.into_iter().for_each(|id| scene.select(id, true));
+        // a hidden or locked object cannot be selected, also not here
+        for id in picked {
+            if scene.is_pickable(id) {
+                scene.select(id, true);
+            }
+        }
         if let Some(a) = active.filter(|a| scene.is_selected(*a)) {
             scene.set_active(Some(a));
         }
@@ -347,14 +357,8 @@ impl Panels {
             }
             TreeEvent::Toggle { item, toggle, on } => {
                 let Some(id) = self.object(item) else { return };
-                doc.edit("undo.visibility", |d| {
-                    if let Some(o) = d.state.scene.get_mut(id) {
-                        match toggle {
-                            0 => o.visible = on,
-                            _ => o.selectable = !on,
-                        }
-                    }
-                });
+                // the eye is on while the object is shown, the lock while it is locked
+                doc.set_object_flag(id, if toggle == 0 { Flag::Hidden } else { Flag::Locked }, if toggle == 0 { !on } else { on });
             }
             _ => {}
         }

@@ -241,8 +241,8 @@ The list of properties is in [CSS](css.md#properties). `docs/api.json` has the s
 
 ## Data binding
 
-`attr={path}` ties a property to a data path. The app sets the value with `Ui::set_data(path, value)`.
-Only the bound properties change. Nothing is diffed or rebuilt.
+The state of the UI is in **signals**: values with a name, like `user.name`. `attr={path}` ties a property to a signal, and braces in text show one. The app writes the value with `Ui::set_data(path, value)`.
+Only the readers of that signal change. Nothing is diffed or rebuilt. [State: signals](state.md) is the full page; this is the short form.
 
 ```html
 <box style="flex-direction: column; gap: 4">
@@ -251,12 +251,27 @@ Only the bound properties change. Nothing is diffed or rebuilt.
 </box>
 ```
 
-- A path is dotted names: letters, digits, `_` and `-` (`user.name`, `scene.objects.3.x`).
-- A binding works on **attributes**. Braces in text content are plain text: `<text>{user.name}</text>` shows the braces.
-- Any property can be bound: `text`, `color`, `width`, `class`, `on-click`, `value` of a widget.
+- A path is dotted names (`user.name`, `scene.objects.3.x`).
+- Braces work in **attributes** (`text={user.name}`) and in **text content** (`<text>Hello {user.name}</text>`), as in JSX. A brace that is text is written `&#123;` and `&#125;`. In a text with `text-args`, `{name}` is a placeholder of the arguments ([languages](themes-and-languages.md#languages)).
+- Between the braces is a path or a small **expression**: `{count * 2}`, `{done ? "task done" : "task"}`, `{count(todos, "done")}`, `class={["row", done && "done"]}`. The language is a strict subset of JavaScript; [the table is in state.md](state.md#expressions).
+- Any property can be bound: `text`, `color`, `width`, `class`, `on-click`, `value` of a widget, a custom property (`--level={pct}`).
   The value is converted like the text of an attribute, so `set_data("user.progress", "40%")` is a width.
-- If the value is set before the markup loads, the property gets it at once.
-- A wrong value is returned by `set_data` as a list of `(node, error)`.
+- `attr={bind path}` is a **two-way** binding: a change by the user writes the signal.
+- `on-click={open = !open}` is a **handler** that writes a signal: no action goes to the app.
+- If the value is set before the markup loads, the property gets it at once. A later write shows at the next `update`.
+- A value that a property cannot take is a warning (`ui.take_warnings()`) that names the signal and the node.
+
+```html
+<box style="flex-direction: column; gap: 6">
+  <text>Hello {user.name}, you have {inbox.count} new mails.</text>
+  <text class={["badge", inbox.count > 0 && "on"]}>{inbox.count > 99 ? "99+" : inbox.count}</text>
+  <input text={bind user.name} placeholder="Your name"/>
+  <button on-click={inbox.count = 0}><text>Mark all as read</text></button>
+  <show when={inbox.count == 0}><text>Nothing new.</text></show>
+</box>
+```
+
+`<show when={expression}>` builds its children while the expression is true and removes them while it is false. It adds no box of its own.
 
 ```rust
 // from: crates/renderfi/examples/guide_api.rs#api-bindings
@@ -275,11 +290,10 @@ pub fn data_bindings() {
         .unwrap();
     ui.set_root(root).unwrap();
 
-    // one value: every property bound to the path changes, and nothing else is touched
-    let errors = ui.set_data("user.name", "Ada"); // errors of the bound properties, if any
-    assert!(errors.is_empty());
+    // one value: every property bound to the path changes at the next update, and nothing else is touched
+    ui.set_data("user.name", "Ada");
     ui.set_data("user.color", "#ffa040");
-    assert_eq!(ui.data("user.name"), Some(&Value::from("Ada")));
+    assert_eq!(ui.data("user.name"), Some(&Value::from("Ada"))); // the value is stored at once
 
     // a list: rows have a key and fields. Rows are matched by key, so a row that stays keeps its nodes.
     let rows = |labels: &[&str]| labels.iter().map(|l| Row::new(l.to_lowercase()).with("label", *l)).collect::<Vec<_>>();
@@ -289,15 +303,16 @@ pub fn data_bindings() {
     assert_eq!(ui.list_keys("tags"), ["ui", "rust"]);
 
     // from another thread: the changes wait for the next update
-    let sender = ui.data_sender();
+    let sender = ui.signal_sender();
     std::thread::spawn(move || sender.set("user.name", "Grace")).join().unwrap();
     ui.update(300.0, 100.0);
     assert_eq!(ui.data("user.name"), Some(&Value::from("Grace")));
 
-    // bind in code, what `attr={path}` does in markup
+    // bind in code, what `attr={...}` does in markup: a path or an expression
     let first = ui.context().node(root).unwrap().children[0];
     ui.bind(first, "opacity", "user.opacity").unwrap();
     ui.set_data("user.opacity", 0.5);
+    ui.flush_signals(); // what `update` does first: the readers of the written signals follow
     assert_eq!(ui.get(first, "opacity"), Ok(Value::Float(0.5)));
     assert!(ui.binding_count() >= 3);
     assert!(ui.take_warnings().is_empty());
@@ -324,6 +339,7 @@ pub fn data_bindings() {
 - Rows are matched by key. New rows are built, removed rows are destroyed, moved rows move, and kept rows keep their nodes and state.
 - `item` works only inside `repeat`. The template is built once at load to find errors early.
 - The action of a row: bind the handler to a field, `on-click={item.open}`, with the field `"open:" + key`. See [actions](#events-and-actions).
+- Expressions read the list: `{len(files)}`, `{count(files, "selected")}`, `{sum(files, "size")}`. A field of a row is a signal (`files.<key>.<field>`), so `checked={bind item.selected}` writes the row. See [lists in state.md](state.md#lists).
 
 A **virtual list** builds only the rows in view. Put `row-height` on the `repeat` and put it inside a scroll container.
 Every row must be exactly that tall. 100 000 rows scroll at full speed.
@@ -509,6 +525,7 @@ Rules to know:
 - Escape during a drag sends `drag-cancel`.
 - A node with `on-dismiss` gets a `dismiss` for **every** press outside it, even when it is hidden with `display: none`. Create popups when they open and destroy them when they close.
 - `ui.set_pointer_capture(Some(node))` (C: `rfSetPointerCapture`), like `setPointerCapture` on the web: until the button goes up, the moves, the release and the click go to `node` and it keeps `:hover`, wherever the pointer is. Call it for the `press` action. It ends by itself when the button goes up or the system takes the pointer.
+- **Hover while a node holds the pointer.** A node holds the pressed pointer when it has the capture, and also by itself during a running `on-drag` drag (sliders, number fields, dock tabs, tree rows), a splitter drag, a pan or long press that won, a native widget that took the press (the node graph, the 3D views), a held scroll bar and a `scroll-drag` drag. While it holds the pointer, as on the web: `:hover` and `:active` stay on that node and the nodes above it (a node inside it that was under the press, like the knob of a slider, keeps them too); no other node gets `:hover` or `on-hover` enter and leave; the cursor stays the one of that node. When the button goes up (or Escape cancels the drag), the node under the pointer gets `:hover` and its `on-hover` enter in the same input call, so the next frame shows it. A text selection and the drag of a `draggable` node (drag and drop, which marks its targets with `:drop-target`) hold nothing: the hover follows the pointer. `Action::target` of a drag is still the node under the pointer, so drop targets work.
 
 ### Gestures
 
