@@ -220,7 +220,8 @@ impl Builder {
         let entry = &self.clips[clip];
         let (b, transformed) = (entry.bounds, entry.transformed != 0.0);
         let r = if instance.kind & KIND_LOCAL == 0 { instance.rect } else { device_box(&instance.rect, entry) };
-        if !(r[0].max(b[0]) < r[2].min(b[2]) && r[1].max(b[1]) < r[3].min(b[3])) {
+        let seen = [r[0].max(b[0]), r[1].max(b[1]), r[2].min(b[2]), r[3].min(b[3])];
+        if !(seen[0] < seen[2] && seen[1] < seen[3]) {
             return false;
         }
         instance.clip = clip as u32;
@@ -246,6 +247,7 @@ impl Builder {
         let batch = self.batches.last_mut().expect("there is a batch");
         batch.count += 1;
         batch.transformed |= transformed;
+        batch.bounds = super::grown(&batch.bounds, &seen);
         self.instances.push(instance);
         if !BOXES_TAKE_PLAIN {
             // what comes next is plain again

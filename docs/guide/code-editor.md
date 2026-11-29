@@ -98,7 +98,7 @@ The keys follow the platform. The key table of the UI (`Ui::edit_keys`, `renderf
 | Ctrl+Enter | Cmd+Enter | a new line below |
 | Ctrl+Shift+[ , Ctrl+Shift+] | Cmd+Alt+[ , Cmd+Alt+] | fold and unfold the block at the caret |
 | Ctrl+Shift+\ | Cmd+Shift+\ | jump to the matching bracket |
-| Ctrl+Space | Ctrl+Space | ask for completions |
+| Ctrl+Space | Ctrl+Space | ask for completions; with the list open, hide or show the doc beside it |
 | F12, Alt+click | the same | ask for the definition |
 | Ctrl+S | Cmd+S | `on-save` |
 | Alt+Z | Alt+Z | word wrap on and off (see [Word wrap](#word-wrap)) |
@@ -233,26 +233,37 @@ Markers, diagnostics, folds and find matches move with the text when it changes.
 
 ## Popups
 
-The editor has four popups: the completion list, the doc of the selected item, signature help and the hover tooltip with its picture. They are nodes in the top layer, not drawings of the editor. So the editor's box and the scroll containers around it never cut them. A list that has no room below its line opens above it, and every popup stays inside the window. The keys stay with the editor: Up, Down, Page Up and Page Down move in the list, Enter and Tab put the item in, and Escape closes it. A click on a row puts that item in, and the editor keeps the focus. When the editor loses the focus, the popups close. When their line scrolls out of view, they close too.
+The editor has four popups: the completion list, the doc of the selected item, signature help and the hover tooltip with its picture. They are nodes in the top layer, not drawings of the editor. So the editor's box and the scroll containers around it never cut them.
+
+- **The list.** It shows twelve rows. More items scroll, with the normal scroll bar. The selected row stays in view. The list has one width for all its items, from its longest item (between 220 and 560 pixels). So its width stays the same while you type and scroll.
+- **The doc.** The doc of the selected item is a small window of its own beside the list: right of it, else left of it, else under it. It has its own size limits (400 by 300 pixels) and scrolls. So a long doc never changes the size of the list. Ctrl+Space while the list is open hides the doc window and shows it again.
+- **Rich text.** A doc is Markdown-like text. Each line is a paragraph. A line can be a heading (`#`) or a list item (`-`, `*`, `1.`), and ``` starts and ends a code block. In a line, `` `code` `` is code, `**bold**` is bold, `*italic*` is italic, and a link in Markdown form shows its text in the link color. The doc of a property from rf-complete has a short head (the name, the kind and the default), then the values of an enum as a short list, then the description.
+- **Signature help and tooltips** have the same look. Their doc is rich text too.
+- **Placing.** A list that has no room below its line opens above it. While it is open it stays on that side, so it does not jump while you type. Every popup stays inside the window.
+- **Keys and focus.** The keys stay with the editor: Up, Down, Page Up and Page Down move in the list, Enter and Tab put the item in, and Escape closes it. A click on a row puts that item in. A drag of the scroll bar scrolls the list. The editor keeps the focus. When the focus goes away, the popups close. When their line scrolls out of view, they close too.
 
 The popups need the widgets in the UI, as the find bar does. They are parts of the editor:
 
 | part | what it is |
 |---|---|
 | `popup` | every popup. It also has the class of what it shows: `completion`, `signature` or `hover` (so `code-editor::part(completion)` is the list) |
+| `popup-list` | the rows: a scroll container (`max-height` sets how many rows show) |
 | `popup-row` | a row of the list (class `selected`) |
 | `popup-icon`, `popup-swatch` | the mark of the item's kind, or its color square |
 | `popup-label`, `popup-detail` | the text of the item, and the text at its right |
+| `popup-details` | the doc window beside the list |
 | `popup-line`, `popup-text` | the line of signature help and its pieces (class `active` for the current parameter) |
-| `popup-doc` | the doc: beside the list (class `side`) or under the line |
+| `popup-doc` | the doc under the line of signature help or a tooltip |
+| `popup-para`, `popup-code` | a paragraph (class `heading` or `item`) and a code block of a doc |
 | `popup-picture` | the picture of a tooltip |
 
 ```css
 code-editor::part(completion) { border-radius: 8 }
-code-editor::part(popup-row) { height: 22 }
+code-editor::part(popup-list) { max-height: 160 }
+code-editor::part(popup-details) { max-width: 520 }
 ```
 
-The default look uses the editor's variables: `--code-popup`, `--code-popup-fg`, `--code-popup-border`, `--code-popup-selected` and `--code-popup-radius`. The popups are a general mechanism of rf-widgets: another native widget gives its popups the same way (`rf_widgets::overlay`, `Widgets::register_overlays`).
+The default look uses the editor's variables: `--code-popup`, `--code-popup-fg`, `--code-popup-border`, `--code-popup-selected` and `--code-popup-radius`. The popups are a general mechanism of rf-widgets: another native widget gives its popups the same way (`rf_widgets::overlay`, `Widgets::register_overlays`). A spec can have a list, a `width`, a doc and `details` for the window beside it.
 
 ## Themes
 

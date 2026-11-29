@@ -70,7 +70,8 @@ const MINIMAP_W: f32 = 96.0;
 const MINIMAP_LH: f32 = 3.0;
 /// Rows per minimap tile.
 const TILE_ROWS: usize = 64;
-const POPUP_ROWS: usize = 10;
+/// Rows a completion list shows at once (Page Up and Page Down move by them).
+const POPUP_ROWS: usize = 12;
 const HOVER_DELAY: f64 = 0.5;
 const DOUBLE_CLICK: f64 = 0.4;
 
@@ -383,6 +384,9 @@ pub struct CodeEditor {
     /// any shows: a paint that finds others asks for a frame.
     pub(crate) popups_fetched: Vec<crate::overlay::OverlaySpec>,
     popups_shown: bool,
+    /// The doc of the selected completion shows beside the list (Ctrl+Space
+    /// while the list is open turns it off and on).
+    pub(crate) show_details: bool,
     /// The rows of each line when word wrap is on.
     wrapping: Wrap,
     /// Lines changed that the minimap has not drawn again yet.
@@ -439,6 +443,7 @@ impl CodeEditor {
             minimap_change: None,
             popups_fetched: Vec::new(),
             popups_shown: false,
+            show_details: true,
         };
         let text = cx.prop_string("text");
         if !text.is_empty() {
@@ -1057,6 +1062,11 @@ impl CodeEditor {
             }
             C::WordWrap => {
                 self.set_wrap(cx, !self.wrap);
+                reveal = false;
+            }
+            // with the list open: the doc beside it on and off
+            C::Complete if self.completion.is_some() => {
+                self.show_details = !self.show_details;
                 reveal = false;
             }
             C::Complete => {
@@ -2199,11 +2209,9 @@ impl NativeWidget for CodeEditor {
                 cx.request_repaint();
                 Handled::Yes
             }
+            // (the popups close when the focus stays away: `overlays` looks;
+            // a press on the scroll bar of the list gives it back at once)
             Event::FocusIn | Event::FocusOut => {
-                if matches!(event, Event::FocusOut) {
-                    self.completion = None;
-                    self.signature = None;
-                }
                 cx.request_repaint();
                 Handled::No
             }

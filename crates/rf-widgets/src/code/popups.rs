@@ -5,7 +5,14 @@
 //! no scroll container cuts them. The editor keeps the keys.
 
 use super::super::model::Pos;
-use super::{CodeEditor, POPUP_ROWS};
+use super::CodeEditor;
+
+/// The rows a completion list has at most (it scrolls; more items than
+/// this are left out: type more to find them).
+const LIST_MAX_ROWS: usize = 500;
+/// The width of a completion list: from its longest item, within these.
+const LIST_MIN_W: f32 = 220.0;
+const LIST_MAX_W: f32 = 560.0;
 use crate::overlay::{OverlayPicture, OverlayRow, OverlaySource, OverlaySpec};
 use renderfi::native::{Rect, WidgetCx};
 use renderfi::{NodeId, Ui};
@@ -46,6 +53,12 @@ impl CodeEditor {
         if self.completion.is_none() && self.signature.is_none() && self.tooltip.is_none() {
             return Vec::new();
         }
+        // the focus went away (and did not come back in the same input):
+        // the list and signature help close, as in other editors
+        if !cx.is_focused() {
+            self.completion = None;
+            self.signature = None;
+        }
         self.measure_now(cx);
         let mut out = Vec::new();
         let in_view = |e: &CodeEditor, row: usize| {
@@ -62,11 +75,16 @@ impl CodeEditor {
         if let Some(c) = &self.completion {
             let p = self.doc.pos(c.list.start.min(self.doc.len()));
             let row = self.place(p).0;
+            // one width for the whole list, from all its items: it stays
+            // the same while the user types (the list filters) and scrolls
+            let chars = |t: &str| t.chars().count() as f32;
+            let label = c.list.items.iter().map(|i| chars(&i.label)).fold(0.0, f32::max);
+            let detail = c.list.items.iter().map(|i| chars(&i.detail)).fold(0.0, f32::max);
+            let width = ((label + detail + 3.0) * self.cw + 48.0).clamp(LIST_MIN_W, LIST_MAX_W);
             let rows = c
                 .shown
                 .iter()
-                .skip(c.top)
-                .take(POPUP_ROWS)
+                .take(LIST_MAX_ROWS)
                 .map(|&i| {
                     let item = &c.list.items[i];
                     let (letter, var) = item.kind.icon();
@@ -84,8 +102,10 @@ impl CodeEditor {
                 anchor: Rect::new((self.popup_x(p) - 24.0).max(0.0), self.row_y(row), 1.0, self.lh),
                 role: "listbox",
                 rows,
-                selected: c.selected.checked_sub(c.top),
-                doc: c.current().map(|i| i.doc.clone()).unwrap_or_default(),
+                selected: Some(c.selected).filter(|&s| s < LIST_MAX_ROWS),
+                // the doc of the selected item: its own window beside the list
+                details: if self.show_details { c.current().map(|i| i.doc.clone()).unwrap_or_default() } else { String::new() },
+                width,
                 class: "code",
                 ..OverlaySpec::default()
             });

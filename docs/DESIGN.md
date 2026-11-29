@@ -2537,7 +2537,8 @@ nor the frame rate here. It is for apps whose renderer part is large.
   Wayland `wl_surface.damage_buffer` (each shm buffer is brought up to
   date with the boxes it is behind), X11 one `XPutImage` per box, Windows
   one `SetDIBitsToDevice` per box. macOS still shows the whole frame.
-  `Renderer::damage` gives the boxes; GPU backends do not use them yet.
+  `Renderer::damage` gives the boxes. The GPU backends have their own
+  damage, made from the instances (4.4).
 - **Zones** (rf-trace): `cpu.render` and inside it `cpu.damage` (the
   walk and the diff), `cpu.record` (commands to fatmap), `cpu.flush`
   (fatmap draws, on all threads), `cpu.text`, `cpu.shadow`,
@@ -2573,6 +2574,107 @@ with `MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072`; with
 fatmap 0.12 the slider drag had 11,000 to 17,000). fatmap 0.13 makes a
 clip mask as large as the clip, keeps masks and buffers for the next
 frame and has the scissor that draws a changed box in place.
+
+### 4.4 The GPU renderers: frames that cost what changed
+
+A GPU frame used to be built, written and drawn in full for every change:
+all instances made again, all of them written to the GPU's buffers, every
+pixel of the window shaded again. Now the cost follows the change, in
+three steps. Each step gives the same frame, or the same pixels, as a
+frame made in full. Code: `rf-render/src/gpu/keep.rs` (the builder) and
+`gpu/renderer.rs` (the frame code of every GPU backend).
+
+- **Kept instances.** The display list is made of kept pieces (2.5.1,
+  point 4): a nested list stays the same list while nothing in it
+  changes. The builder keeps what a piece made (instances, clip entries,
+  batches) together with the state the piece was walked in: the clip and
+  the transform around it, the offset, the scale, the batch it adds to.
+  While the list and that state are the same, the kept bytes are copied
+  in place of a new walk. The builder fills two lists in turns, so a
+  piece that was at the same place two frames ago is not even copied.
+  The frame is equal, to the byte, to the frame of a full walk. A piece
+  is not kept when its walk depends on more than that state: an effect
+  layer, a backdrop, a 3D transform, a render target, a sprite that lives
+  for one frame. When the atlas gives up regions, nothing kept holds.
+  The kept bytes of all pieces have a budget (48 MB); past it all are
+  dropped and come again as needed.
+- **Changed bytes.** The builder says which instances and clip entries
+  differ from the frame before (`Builder::changed`). The buffers of a
+  frame slot stay as the slot's last frame wrote them; a frame writes
+  only the range that changed since (`Device::write_frame_part`).
+- **Damage.** The builder says which pixels can differ from the frame
+  before (`Builder::damage`). The instances of the two frames are matched
+  in order: a piece that was copied matches itself, the instances between
+  are compared one by one (the instance, its clip entry, the numbers of a
+  styled box, the pipeline its batch is drawn with). A pixel outside the
+  box of every instance that is not matched is touched by the same
+  instances in both frames, in the same order, so it keeps its color. A
+  window image (or the offscreen image) keeps the picture of the last
+  frame drawn into it, and a frame draws only the damage: the render pass
+  keeps the image; for each box of damage the box is cleared and the
+  batches that can touch it are drawn with the scissor at the box
+  (`Batch::bounds` says which). A swapchain has several images, each with
+  the picture of another frame: each one gets the damage of all frames
+  since it was drawn. The damage of a frame also goes to the window
+  system, which then composes less (Vulkan:
+  `VK_KHR_incremental_present`).
+- **When everything is drawn.** The first frame; a new size, scale or
+  clear color; a frame with effect layers, a 3D transform or a sprite
+  that lives for one frame (now or in the frame before); after the atlas
+  gave up regions; after a frame for another surface (a render target);
+  when more than 60% of the target is damaged. An instance that shows a
+  render target counts as changed in every frame.
+- **Which backends.** The kept instances and the changed bytes are in the
+  shared builder: every GPU backend has them. Writing a part of the
+  buffers and drawing only the damage need three calls of the device
+  (`write_frame_part`, `retained`, `begin_part`, with defaults that write
+  and draw everything). Vulkan has them. Direct3D 12, Metal and WebGPU
+  still write and draw every frame in full.
+- **The pictures of window images.** Vulkan does not promise that a
+  swapchain image keeps its pixels after it was shown. The window systems
+  keep them, and other toolkits rely on that too. The rf-vulkan example
+  `retain_window` checks it on the machine it runs on: it shows frames in
+  a window that closes by itself, reads each window image back and
+  compares it with the frame drawn in full. `RF_GPU_RETAIN=0` (or
+  `GpuRenderer::set_keep(false)`) turns all of this off.
+- **Kept layer pictures have a budget.** A layer with a cache key
+  (`will-change`, a fade, a filter) keeps its textures from frame to
+  frame. All kept pictures together stay under
+  `BuilderOptions::layer_budget` (256 MB by default, four bytes a pixel).
+  A new picture that does not fit takes the room of the ones shown least
+  recently, never of one that the frame being built has used. A picture
+  larger than the budget is not kept: its layer is drawn in every frame.
+  `BuildStats::layer_bytes` says how much is kept.
+- **What is not done: region layers.** A dock area, a panel or a scroll
+  container does not get a texture of its own. With the damage, a part of
+  the window that did not change is not drawn again, which is what such a
+  layer is for, and it costs no memory: the window image is the kept
+  picture. What a texture per region would add is scrolling and moving
+  without drawing the content again. That is not the same picture in
+  every case: content drawn into a texture and put over what is behind
+  it blends in other steps than content drawn in place, text in it has no
+  LCD smoothing, and a shape at another place on the pixel grid gets
+  other edge pixels. So it was left out: every shortcut here must give
+  the same pixels. A scrolled list is built and drawn again inside its
+  box only.
+- **Long lists.** A node with 256 children or more keeps the ink bounds
+  of its children in groups of 32 (`InkGroups` in `renderfi/src/frame.rs`).
+  The display list and the hit test look at a group at a time, so the
+  rows of a long list that are out of view cost one test for 32 rows.
+- **Exact by test.** `rf-render/src/gpu/keep_tests.rs`: random pieces
+  with random changes, a builder that keeps against one that keeps
+  nothing: the same instances, clip entries and batches, the changed
+  ranges hold every changed byte, the damage holds every pixel that is
+  drawn in another way. `renderfi/src/kept_tests.rs` does the same
+  comparison of the two builders for every list of its random UI.
+  `rf-render/tests/gpu/retain.rs` (run by rf-vulkan): a UI with random
+  changes drawn by a renderer that keeps and by one that draws in full:
+  the same pixels (19,200 frames over 8 seeds in the long run).
+  `renderfi/tests/hover_budget.rs` fails when a hover frame costs more
+  than its budget: nodes styled, instances made again, bytes changed,
+  pixels drawn again, and the time.
+
+Numbers are in `docs/perf-log.md`, section 6.
 
 ### 4.0.1 The modeler app
 
