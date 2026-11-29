@@ -89,7 +89,7 @@ pub unsafe extern "C" fn rfWriteSignals(context: RfContext, pWrites: *const RfSi
             c.signal_sender.write(ops);
             return RF_QUEUED;
         }
-        match unsafe { c.ui() }.write_signals(ops) {
+        match unsafe { c.ui() }.write_signals_from(renderfi::WriteSource::CApi, ops) {
             Ok(()) => RF_SUCCESS,
             Err(why) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfWriteSignals: {why}; nothing was written")),
         }
