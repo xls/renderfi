@@ -6436,6 +6436,13 @@ impl FrameState {
 
     /// Move the layout glides on to `now` (paint only: nothing is laid out).
     fn step_glides(&mut self, now: f64) {
+        // A node with no place now does not glide. (`unplace` ends its
+        // glide; after `invalidate` a node that got no place is not
+        // unplaced: it has no layout from before.)
+        let gone: Vec<NodeId> = self.glides.away().filter(|&n| self.layout(n).is_none()).collect();
+        for n in gone {
+            self.glides.unplaced(n);
+        }
         let (kept, mut moved) = (&mut self.kept, false);
         self.animating |= self.glides.step(now, |n| {
             kept.touch(n);

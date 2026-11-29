@@ -1179,3 +1179,20 @@ fn a_new_variable_on_a_widget_in_a_layer_draws_it_again() {
         Step::Update,
     ]);
 }
+
+/// A node that glides and gets no place (moved into a field) stops
+/// gliding, also in an update that starts over. (Random test with
+/// `RF_CASES=3000`, case 2894.)
+#[test]
+fn a_node_without_a_place_does_not_glide() {
+    same_after(&[
+        Step::Op(Op::Add { parent: n(1), at: 0, kind: "box", class: "regc", word: "x y z", made: n(2) }),
+        Step::Update,
+        Step::Op(Op::Style(n(2), "transition: layout 0.2s".into())),
+        Step::Op(Op::Style(n(1), "border-left-width: 4px".into())),
+        Step::Op(Op::Add { parent: n(1), at: 7, kind: "textarea", class: "revwrap", word: "two words", made: n(6) }),
+        Step::Update,
+        Step::Op(Op::Move { n: n(2), to: n(6), at: 6 }),
+        Step::Update,
+    ]);
+}

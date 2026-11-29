@@ -2595,6 +2595,12 @@ impl Glides {
         self.pins.retain(|n, _| nodes.contains_key(n));
     }
 
+    /// The nodes drawn away from their place now: those that glide and
+    /// those pinned where they were.
+    pub fn away(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.runs.keys().chain(self.pins.keys()).copied()
+    }
+
     /// Forget `node` (it left the tree).
     pub fn forget(&mut self, node: NodeId) {
         if !self.nodes.is_empty() {
