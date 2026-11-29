@@ -1852,6 +1852,8 @@ mod fontvariant_tests;
 #[cfg(test)]
 mod web_tests;
 #[cfg(test)]
+mod subgrid_tests;
+#[cfg(test)]
 mod cascade_tests;
 #[cfg(test)]
 mod counters_tests;

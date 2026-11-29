@@ -267,6 +267,7 @@ fn box_edges(style: &Style, base_w: Option<f32>) -> Bx {
 
 /// Margins resolved against the containing block width (CSS). Auto margins
 /// are 0 in `v` and flagged in `auto`.
+#[derive(Clone, Copy)]
 struct Margins {
     v: Edges<f32>,
     auto: Edges<bool>,
@@ -702,6 +703,8 @@ struct Ctx<'t, T: LayoutTree> {
     contents: Vec<(T::NodeId, Size<f32>, usize)>,
     /// Lists for flex layouts, one set per level of nesting.
     flex_bufs: Vec<FlexBufs<T::NodeId>>,
+    /// What grids lend their subgrids (see `grid.rs`).
+    sub: grid::Subs<T::NodeId>,
 }
 
 /// The lists one flex layout works with (see `Ctx::flex`).
@@ -721,7 +724,7 @@ impl<N> Default for FlexBufs<N> {
 
 /// Run `f` on a computation over `tree` with `cache`, then write the layouts back.
 fn run<T: LayoutTree>(tree: &mut T, cache: &mut LayoutCache<T::NodeId>, f: impl FnOnce(&mut Ctx<T>)) {
-    let mut ctx = Ctx { tree: &*tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0, contents: Vec::new(), flex_bufs: Vec::new() };
+    let mut ctx = Ctx { tree: &*tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0, contents: Vec::new(), flex_bufs: Vec::new(), sub: Default::default() };
     f(&mut ctx);
     let (out, frags, contents) = (std::mem::take(&mut ctx.out), std::mem::take(&mut ctx.frags), std::mem::take(&mut ctx.contents));
     // (a content size goes on the rect the node has at that point: written
@@ -807,7 +810,7 @@ pub(crate) fn measure_node<T: LayoutTree>(
     }
     let available = san_size(available);
     let parent = Size { width: definite(available.width), height: definite(available.height) };
-    let mut ctx = Ctx { tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0, contents: Vec::new(), flex_bufs: Vec::new() };
+    let mut ctx = Ctx { tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0, contents: Vec::new(), flex_bufs: Vec::new(), sub: Default::default() };
     let size = ctx.compute(node, Inputs::measure(NONE, parent, available)).size;
     Size { width: san(size.width).max(0.0), height: san(size.height).max(0.0) }
 }
@@ -871,8 +874,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         // (a box with `display: contents` keeps no layout: its parent lays
         // out its children, unless it is the root)
+        // (nor does a subgrid: its parent lays it out)
         let mut parent = self.tree.parent(node)?;
-        while self.tree.style(parent).display == Display::Contents
+        while (self.tree.style(parent).display == Display::Contents || grid::is_subgrid(self.tree, parent))
             && let Some(up) = self.tree.parent(parent)
         {
             parent = up;
@@ -932,7 +936,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             && style.display != Display::None
             && !lends(self.tree, node)
             && !(style.size.width.is_intrinsic() || style.size.height.is_intrinsic() || has_content_limits(style))
-            && !(ps.display == Display::Block && ps.columns.any());
+            && !(ps.display == Display::Block && ps.columns.any())
+            // (a subgrid is laid out with tracks its parent gives it)
+            && !grid::is_subgrid(self.tree, node);
         let same = |a: &Output, b: &Output| {
             let bits = |o: &Output| [o.size.width, o.size.height, o.top.pos, o.top.neg, o.bottom.pos, o.bottom.neg, o.baseline].map(f32::to_bits);
             bits(a) == bits(b) && a.through == b.through
@@ -1176,7 +1182,11 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let idx = self.tree.index(node);
         let key = cache::key(&inp);
         let shape = cache::shape(simple, content);
+        // a subgrid's results come from the tracks its parent lends it,
+        // which are not in the key: it keeps none
+        let lent = !self.sub.is_empty() && style.display == Display::Grid && self.lent(node, idx);
         let hit = match inp.mode {
+            _ if lent => None,
             Mode::Measure => self.cache.measured(idx, &key),
             // same constraints and nothing changed below: the subtree keeps its layout
             Mode::Layout => self.cache.laid_out(idx, &key),
@@ -1223,6 +1233,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // (Not the baseline of a box with layout containment: the bottom of its box.)
         let from_content = (inp.baseline && !contained) || intrinsic || has_content_limits(style);
         match inp.mode {
+            _ if lent => {}
             // Content size is only reported in layout mode.
             Mode::Measure => {
                 out.fixed &= !from_content;
@@ -1235,6 +1246,18 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
         }
         out
+    }
+
+    /// A grid lends `node` its tracks now (see `grid.rs`): it keeps no
+    /// results, nor what it had before (hidden, or no subgrid).
+    #[cold]
+    #[inline(never)]
+    fn lent(&mut self, node: T::NodeId, idx: usize) -> bool {
+        let lent = self.sub.lends(node);
+        if lent {
+            self.cache.forget(idx);
+        }
+        lent
     }
 
     /// A leaf measured at the width it asked for at max-content, when the

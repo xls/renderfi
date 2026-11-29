@@ -535,3 +535,278 @@ fn display_contents_lends_its_children_to_the_grid() {
     assert_rect(&t, b, 0.0, 0.0, 50.0, 20.0);
     assert_eq!(t.layout(root).rect.height, 40.0);
 }
+
+// ---- subgrid -------------------------------------------------------------------
+
+/// A grid item at `col` / `row` that is a subgrid in `bits` (1: columns, 2: rows).
+fn sub(bits: u8, col: GridPlacement, row: GridPlacement) -> Style {
+    with(Style { grid_column: col, grid_row: row, ..grid(vec![], vec![]) }, |g| g.extra_mut().subgrid = bits)
+}
+
+#[test]
+fn parse_subgrid() {
+    let l = parse_track_list("subgrid [a] [b c][d]").unwrap();
+    assert!(l.subgrid && l.tracks.is_empty());
+    assert_eq!(l.names, vec![(name_hash("a"), 0), (name_hash("b"), 1), (name_hash("c"), 1), (name_hash("d"), 2)]);
+    assert!(parse_track_list("SubGrid").unwrap().subgrid);
+    for bad in ["subgrid 10px", "subgrid [a", "subgrid repeat(2, [a])", "subgridx"] {
+        assert!(parse_track_list(bad).is_err(), "`{bad}` should not parse");
+    }
+    assert!(parse_tracks("subgrid").is_err(), "a plain track list has no subgrid");
+    assert!(parse_track_list("masonry").unwrap_err().contains("masonry is not supported"));
+}
+
+#[test]
+fn subgrid_shares_the_parent_tracks() {
+    // 100px 1fr 50px in 400: the subgrid's three columns are 100, 250, 50
+    let mut t = Tree::default();
+    let kids: Vec<usize> = (0..3).map(|_| t.fixed(s(), 10.0, 20.0)).collect();
+    let sg = t.node(sub(1, GridPlacement::lines(1, 4), GridPlacement::AUTO), &kids);
+    let root = t.node(grid(vec![px(100.0), Fr(1.0), px(50.0)], vec![]), &[sg]);
+    t.run(root, Definite(400.0), MaxContent);
+    assert_rect(&t, sg, 0.0, 0.0, 400.0, 20.0);
+    assert_rect(&t, kids[0], 0.0, 0.0, 100.0, 20.0);
+    assert_rect(&t, kids[1], 100.0, 0.0, 250.0, 20.0);
+    assert_rect(&t, kids[2], 350.0, 0.0, 50.0, 20.0);
+}
+
+#[test]
+fn subgrid_items_size_the_parent_tracks() {
+    // auto auto at max-content: column 1 = max(30, 80), column 2 = 20
+    let mut t = Tree::default();
+    let a = t.fixed(at(GridPlacement::lines(1, 2), GridPlacement::lines(1, 2)), 30.0, 10.0);
+    let b = t.fixed(s(), 80.0, 10.0);
+    let c = t.fixed(s(), 20.0, 10.0);
+    let sg = t.node(sub(1, GridPlacement::lines(1, 3), GridPlacement::lines(2, 3)), &[b, c]);
+    let root = t.node(grid(vec![TrackSize::Auto; 2], vec![]), &[a, sg]);
+    t.run(root, MaxContent, MaxContent);
+    assert_rect(&t, root, 0.0, 0.0, 100.0, 20.0);
+    assert_rect(&t, a, 0.0, 0.0, 80.0, 10.0);
+    assert_rect(&t, sg, 0.0, 10.0, 100.0, 10.0);
+    assert_rect(&t, b, 0.0, 0.0, 80.0, 10.0);
+    assert_rect(&t, c, 80.0, 0.0, 20.0, 10.0);
+}
+
+#[test]
+fn subgrid_margin_border_and_padding_count_at_its_edges() {
+    // padding-left 10 and margin-left 3 come on top of b (80) in column 1:
+    // 93; border-right 5 on top of c (20) in column 2: 25
+    let mut t = Tree::default();
+    let a = t.fixed(at(GridPlacement::lines(1, 2), GridPlacement::lines(1, 2)), 30.0, 10.0);
+    let b = t.fixed(s(), 80.0, 10.0);
+    let c = t.fixed(s(), 20.0, 10.0);
+    let mut st = sub(1, GridPlacement::lines(1, 3), GridPlacement::lines(2, 3));
+    st.padding.left = Px(10.0);
+    st.border.right = 5.0;
+    st.margin.left = Px(3.0);
+    let sg = t.node(st, &[b, c]);
+    let root = t.node(grid(vec![TrackSize::Auto; 2], vec![]), &[a, sg]);
+    t.run(root, MaxContent, MaxContent);
+    assert_rect(&t, root, 0.0, 0.0, 118.0, 20.0);
+    assert_rect(&t, a, 0.0, 0.0, 93.0, 10.0);
+    assert_rect(&t, sg, 3.0, 10.0, 115.0, 10.0);
+    assert_rect(&t, b, 10.0, 0.0, 80.0, 10.0);
+    assert_rect(&t, c, 90.0, 0.0, 20.0, 10.0);
+}
+
+#[test]
+fn empty_subgrid_still_counts_its_padding() {
+    let mut t = Tree::default();
+    let mut st = sub(1, GridPlacement::AUTO, GridPlacement::AUTO);
+    st.padding = Edges { left: Px(15.0), right: Px(5.0), top: Px(0.0), bottom: Px(0.0) };
+    let sg = t.leaf(st);
+    let root = t.node(grid(vec![TrackSize::Auto], vec![]), &[sg]);
+    t.run(root, MaxContent, MaxContent);
+    assert_rect(&t, root, 0.0, 0.0, 20.0, 0.0);
+}
+
+#[test]
+fn subgrid_sees_line_names_and_areas() {
+    let named = |s: &str| parse_placement(s).unwrap();
+    let mut t = Tree::default();
+    let b = t.leaf(at(named("b / c"), GridPlacement::AUTO));
+    let y = t.leaf(at(named("y / d"), GridPlacement::AUTO));
+    let x = t.leaf(at(named("x"), GridPlacement::AUTO));
+    let head = t.leaf(at(named("head"), GridPlacement::AUTO));
+    let own = parse_track_list("subgrid [x] [y]").unwrap();
+    // (its rows are its own)
+    let sg = t.node(
+        with(sub(1, GridPlacement::lines(1, 4), GridPlacement::AUTO), |g| {
+            g.extra_mut().names[0] = own.names;
+            g.auto_rows = px(10.0);
+        }),
+        &[b, y, x, head],
+    );
+    let list = parse_track_list("[a] 50px [b] 60px [c] 70px [d]").unwrap();
+    let g = with(grid(list.tracks, vec![]), |g| {
+        let e = g.extra_mut();
+        e.names[0] = list.names;
+        e.areas = parse_areas(r#""head head head""#).unwrap();
+    });
+    let root = t.node(g, &[sg]);
+    t.run(root, Definite(180.0), MaxContent);
+    assert_rect(&t, b, 50.0, 0.0, 60.0, 10.0);
+    assert_rect(&t, y, 50.0, 10.0, 130.0, 10.0);
+    assert_rect(&t, x, 0.0, 20.0, 50.0, 10.0);
+    assert_rect(&t, head, 0.0, 30.0, 180.0, 10.0);
+}
+
+#[test]
+fn subgrid_gaps_inherited_and_own() {
+    let run = |own: Option<f32>| {
+        let mut t = Tree::default();
+        let kids: Vec<usize> = (0..3).map(|_| t.fixed(s(), 1.0, 10.0)).collect();
+        let mut st = sub(1, GridPlacement::lines(1, 4), GridPlacement::AUTO);
+        if let Some(g) = own {
+            st.gap.width = g;
+            st.grid_mut().extra_mut().own_gap = 1;
+        }
+        let sg = t.node(st, &kids);
+        let root = t.node(Style { gap: Size { width: 10.0, height: 0.0 }, ..grid(vec![px(50.0); 3], vec![]) }, &[sg]);
+        t.run(root, Definite(170.0), MaxContent);
+        kids.iter().map(|&k| (t.layout(k).rect.x, t.layout(k).rect.width)).collect::<Vec<_>>()
+    };
+    // `normal`: the parent's gap
+    assert_eq!(run(None), vec![(0.0, 50.0), (60.0, 50.0), (120.0, 50.0)]);
+    // its own gap of 20, put in the middle of the parent's gaps of 10
+    assert_eq!(run(Some(20.0)), vec![(0.0, 45.0), (65.0, 40.0), (125.0, 45.0)]);
+    // an own gap of 0 is a gap too
+    assert_eq!(run(Some(0.0)), vec![(0.0, 55.0), (55.0, 60.0), (115.0, 55.0)]);
+
+    // a larger gap of its own makes the parent's tracks larger: half of
+    // the difference (30 - 10) / 2 on each inner side of an item
+    let mut t = Tree::default();
+    let kids: Vec<usize> = (0..2).map(|_| t.fixed(s(), 40.0, 10.0)).collect();
+    let mut st = sub(1, GridPlacement::lines(1, 3), GridPlacement::AUTO);
+    st.gap.width = 30.0;
+    st.grid_mut().extra_mut().own_gap = 1;
+    let sg = t.node(st, &kids);
+    let root = t.node(Style { gap: Size { width: 10.0, height: 0.0 }, ..grid(vec![TrackSize::Auto; 2], vec![]) }, &[sg]);
+    t.run(root, MaxContent, MaxContent);
+    assert_rect(&t, root, 0.0, 0.0, 110.0, 10.0);
+    assert_rect(&t, kids[0], 0.0, 0.0, 40.0, 10.0);
+    assert_rect(&t, kids[1], 70.0, 0.0, 40.0, 10.0);
+}
+
+#[test]
+fn nested_subgrids() {
+    // a subgrid in a subgrid: the item of the inner one sizes column 3
+    let mut t = Tree::default();
+    let a = t.fixed(at(GridPlacement::lines(1, 2), GridPlacement::lines(2, 3)), 30.0, 10.0);
+    let b = t.fixed(at(GridPlacement::lines(2, 3), GridPlacement::lines(2, 3)), 20.0, 10.0);
+    let deep = t.fixed(at(GridPlacement::lines(2, 3), GridPlacement::AUTO), 90.0, 10.0);
+    let inner = t.node(sub(1, GridPlacement::lines(2, 4), GridPlacement::AUTO), &[deep]);
+    let outer = t.node(sub(1, GridPlacement::lines(1, 4), GridPlacement::lines(1, 2)), &[inner]);
+    let root = t.node(grid(vec![TrackSize::Auto; 3], vec![]), &[outer, a, b]);
+    t.run(root, MaxContent, MaxContent);
+    assert_rect(&t, root, 0.0, 0.0, 140.0, 20.0);
+    assert_rect(&t, outer, 0.0, 0.0, 140.0, 10.0);
+    assert_rect(&t, inner, 30.0, 0.0, 110.0, 10.0);
+    assert_rect(&t, deep, 20.0, 0.0, 90.0, 10.0);
+    assert_rect(&t, b, 30.0, 10.0, 20.0, 10.0);
+}
+
+#[test]
+fn subgrid_rows_line_up_cards() {
+    // two cards side by side, each a subgrid over both rows: the titles
+    // and the bodies line up (rows 40 and 50)
+    let mut t = Tree::default();
+    let t1 = t.fixed(s(), 10.0, 20.0);
+    let b1 = t.fixed(s(), 10.0, 50.0);
+    let t2 = t.fixed(s(), 10.0, 40.0);
+    let b2 = t.fixed(s(), 10.0, 30.0);
+    let c1 = t.node(sub(2, GridPlacement::lines(1, 2), GridPlacement::lines(1, 3)), &[t1, b1]);
+    let c2 = t.node(sub(2, GridPlacement::lines(2, 3), GridPlacement::lines(1, 3)), &[t2, b2]);
+    let root = t.node(grid(vec![px(100.0); 2], vec![TrackSize::Auto; 2]), &[c1, c2]);
+    t.run(root, Definite(200.0), MaxContent);
+    assert_rect(&t, root, 0.0, 0.0, 200.0, 90.0);
+    assert_rect(&t, c2, 100.0, 0.0, 100.0, 90.0);
+    assert_rect(&t, t1, 0.0, 0.0, 100.0, 40.0);
+    assert_rect(&t, b1, 0.0, 40.0, 100.0, 50.0);
+    assert_rect(&t, b2, 0.0, 40.0, 100.0, 50.0);
+}
+
+#[test]
+fn subgrid_rows_with_text_that_wraps() {
+    // the subgrid's own columns (not lent) decide how wide its text is,
+    // and so how tall the shared row is: 80 chars in 100 px = 7 lines
+    let mut t = Tree::default();
+    let text = t.text(s(), 80, 4);
+    let card = t.node(with(sub(2, GridPlacement::lines(1, 2), GridPlacement::lines(1, 2)), |g| g.columns = vec![px(100.0)]), &[text]);
+    let other = t.fixed(at(GridPlacement::lines(2, 3), GridPlacement::lines(1, 2)), 10.0, 20.0);
+    let root = t.node(grid(vec![px(300.0), px(100.0)], vec![TrackSize::Auto]), &[card, other]);
+    t.run(root, Definite(400.0), MaxContent);
+    assert_rect(&t, text, 0.0, 0.0, 100.0, 112.0);
+    assert_rect(&t, other, 300.0, 0.0, 100.0, 112.0);
+}
+
+#[test]
+fn subgrid_in_both_axes() {
+    let mut t = Tree::default();
+    let sizes = [(10.0, 10.0), (30.0, 20.0), (20.0, 30.0), (5.0, 5.0)];
+    let kids: Vec<usize> = sizes.iter().map(|&(w, h)| t.fixed(s(), w, h)).collect();
+    let sg = t.node(sub(3, GridPlacement::lines(1, 3), GridPlacement::lines(1, 3)), &kids);
+    let root = t.node(grid(vec![TrackSize::Auto; 2], vec![TrackSize::Auto; 2]), &[sg]);
+    t.run(root, MaxContent, MaxContent);
+    assert_rect(&t, root, 0.0, 0.0, 50.0, 50.0);
+    assert_rect(&t, kids[0], 0.0, 0.0, 20.0, 20.0);
+    assert_rect(&t, kids[1], 20.0, 0.0, 30.0, 20.0);
+    assert_rect(&t, kids[2], 0.0, 20.0, 20.0, 30.0);
+    assert_rect(&t, kids[3], 20.0, 20.0, 30.0, 30.0);
+}
+
+#[test]
+fn subgrid_right_to_left() {
+    let run = |sub_rtl: bool| {
+        let mut t = Tree::default();
+        let k = t.fixed(at(GridPlacement::lines(1, 2), GridPlacement::AUTO), 1.0, 10.0);
+        let sg = t.node(Style { rtl: sub_rtl, ..sub(1, GridPlacement::lines(1, 4), GridPlacement::AUTO) }, &[k]);
+        let root = t.node(Style { rtl: true, ..grid(vec![px(50.0), px(60.0), px(70.0)], vec![]) }, &[sg]);
+        t.run(root, Definite(180.0), MaxContent);
+        let r = t.layout(k).rect;
+        (r.x, r.width)
+    };
+    // the same direction: its first column is the parent's first, at the right
+    assert_eq!(run(true), (130.0, 50.0));
+    // the other direction: its first column is at its left, the parent's last
+    assert_eq!(run(false), (0.0, 70.0));
+}
+
+#[test]
+fn subgrid_outside_a_grid_is_a_plain_grid() {
+    let mut t = Tree::default();
+    let kids: Vec<usize> = (0..2).map(|_| t.fixed(s(), 10.0, 20.0)).collect();
+    let sg = t.node(sub(1, GridPlacement::AUTO, GridPlacement::AUTO), &kids);
+    let root = t.node(s(), &[sg]);
+    t.run(root, Definite(100.0), MaxContent);
+    // `none`: one implicit column, a row for each item
+    assert_rect(&t, kids[0], 0.0, 0.0, 10.0, 20.0);
+    assert_rect(&t, kids[1], 0.0, 20.0, 10.0, 20.0);
+}
+
+#[test]
+fn subgrid_makes_no_implicit_tracks() {
+    let line = |a: i32| GridPlacement { start: GridLine::Line(a), end: GridLine::Auto };
+    let mut t = Tree::default();
+    let wide = t.leaf(at(GridPlacement::lines(3, 5), GridPlacement::AUTO));
+    let far = t.leaf(at(line(5), GridPlacement::AUTO));
+    let sg = t.node(with(sub(1, GridPlacement::lines(1, 3), GridPlacement::AUTO), |g| g.auto_rows = px(10.0)), &[wide, far]);
+    let root = t.node(grid(vec![px(50.0); 3], vec![]), &[sg]);
+    t.run(root, Definite(150.0), MaxContent);
+    // a span of 2 at line 3 of 2 tracks: both tracks; line 5: the last track
+    assert_rect(&t, wide, 0.0, 0.0, 100.0, 10.0);
+    assert_rect(&t, far, 50.0, 10.0, 50.0, 10.0);
+    assert_rect(&t, sg, 0.0, 0.0, 100.0, 20.0);
+}
+
+#[test]
+fn subgrid_through_display_contents() {
+    let mut t = Tree::default();
+    let b = t.fixed(s(), 80.0, 10.0);
+    let c = t.fixed(s(), 20.0, 10.0);
+    let sg = t.node(sub(1, GridPlacement::lines(1, 3), GridPlacement::AUTO), &[b, c]);
+    let wrap = t.node(Style { display: Display::Contents, ..s() }, &[sg]);
+    let root = t.node(grid(vec![TrackSize::Auto; 2], vec![]), &[wrap]);
+    t.run(root, MaxContent, MaxContent);
+    assert_rect(&t, c, 80.0, 0.0, 20.0, 10.0);
+}

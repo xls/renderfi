@@ -1048,8 +1048,8 @@ change, made the form be scanned again).
 - `display: block` is HTML normal flow for block boxes: they stack, fill
   the width, and their margins collapse. `display: grid` is CSS Grid: track
   sizing with `fr`, `minmax`, `repeat` and `auto`, line and span placement,
-  and auto-placement (dense too). Not yet: named lines and areas,
-  `auto-fill`/`auto-fit`, subgrid.
+  and auto-placement (dense too), named lines and areas,
+  `auto-fill`/`auto-fit` and subgrids (Grid Level 2). Not yet: masonry.
 - **Boxes in text** (HTML `inline-block`). Inline flow exists inside `text`
   nodes only. `span`, `b` and `code` children are rich text. Every other
   child (a box, an `svg`, an `image`, a widget) flows in the text like a

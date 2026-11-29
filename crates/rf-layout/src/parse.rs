@@ -9,22 +9,46 @@ use crate::{AutoRepeat, GridAreas, GridLine, GridPlacement, MAX_TRACKS, TrackLis
 /// brackets (`[main-start]`) are skipped.
 ///
 /// `repeat(auto-fill | auto-fit, ...)` is an error here: see
-/// [`parse_track_list`]. Not supported: `subgrid`, `masonry`.
+/// [`parse_track_list`], and so is `subgrid`. Not supported: `masonry`.
 pub fn parse_tracks(s: &str) -> Result<Vec<TrackSize>, String> {
     let list = parse_track_list(s)?;
     if list.auto.is_some() {
         return Err("repeat(auto-fill | auto-fit, ...) needs a grid container".into());
     }
+    if list.subgrid {
+        return Err("subgrid needs a grid container".into());
+    }
     Ok(list.tracks)
 }
 
 /// Parse a whole track list: the tracks, the line names in brackets and
-/// one `repeat(auto-fill | auto-fit, tracks)`.
+/// one `repeat(auto-fill | auto-fit, tracks)`. Or `subgrid` with the names
+/// of its lines: `subgrid [a] [b c] [d]` names lines 1, 2 and 3.
 pub fn parse_track_list(s: &str) -> Result<TrackList, String> {
     let s = s.trim().to_ascii_lowercase();
     let mut out = TrackList::default();
-    if s == "subgrid" || s.starts_with("subgrid ") {
-        return Err("subgrid is not supported; give the tracks again (the same sizes as the parent's)".into());
+    if let Some(rest) = s.strip_prefix("subgrid").filter(|r| r.is_empty() || r.starts_with(|c: char| c.is_whitespace() || c == '[')) {
+        out.subgrid = true;
+        let mut rest = rest.trim_start();
+        let mut line = 0;
+        while !rest.is_empty() {
+            let inner = rest.strip_prefix('[').and_then(|r| r.split_once(']'));
+            let Some((names, after)) = inner.filter(|(n, _)| !n.contains('[')) else {
+                return Err(format!("subgrid takes only line names in brackets, found `{rest}`"));
+            };
+            if line > MAX_TRACKS {
+                return Err(format!("more than {MAX_TRACKS} tracks"));
+            }
+            for n in names.split_whitespace() {
+                out.names.push((name_hash(n), line));
+            }
+            line += 1;
+            rest = after.trim_start();
+        }
+        return Ok(out);
+    }
+    if s == "masonry" {
+        return Err("masonry is not supported; place the items in rows or columns, or use flex columns".into());
     }
     if s != "none" {
         track_list(&s, &mut out, true)?;

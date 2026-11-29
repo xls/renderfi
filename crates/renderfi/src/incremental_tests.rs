@@ -13,6 +13,8 @@ pub(crate) const CSS: &str = "
     .row { flex-direction: row; gap: 3 }
     .col { flex-direction: column; gap: 2 }
     .grid { display: grid; grid-template-columns: 1fr 2fr 60px; gap: 4 }
+    .sub { display: grid; grid-template-columns: subgrid [s]; grid-template-rows: subgrid; grid-column: span 2 }
+    .subr { display: grid; grid-template-rows: subgrid; grid-row: span 2; column-gap: 7px; padding: 3px 5px }
     .block { display: block; margin: 4 }
     .fixed { width: 90; height: 40; overflow: hidden }
     .grow { flex-grow: 1 }
@@ -110,7 +112,7 @@ pub(crate) const CSS: &str = "
     .gen + .gen::before { content: '+' }
 ";
 
-pub(crate) const CLASSES: &[&str] = &["gen", "row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk", "cq", "cqs", "inh", "rev", "reg", "regc"];
+pub(crate) const CLASSES: &[&str] = &["gen", "row", "col", "grid", "sub", "subr", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk", "cq", "cqs", "inh", "rev", "reg", "regc"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "a paragraph of many short words that goes on and on, long enough to fill a few columns of a box with columns", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
@@ -159,6 +161,9 @@ const PROPS: &[(&str, &[&str])] = &[
     ("bottom", &["auto", "3"]),
     ("display", &["flex", "block", "none", "grid", "contents", "flow-root", "list-item", "contents-box", "inline flex"]),
     ("list-style", &["disc", "none", "lower-roman inside", "'- '"]),
+    ("grid-template-columns", &["none", "subgrid", "subgrid [a] [b]", "30px 1fr"]),
+    ("grid-template-rows", &["none", "subgrid", "auto 20px"]),
+    ("grid-column", &["auto", "span 2", "1 / 3", "a / span 2"]),
     ("overflow", &["visible", "hidden", "scroll", "auto", "clip"]),
     ("color", &["#ff0000", "#00ff00", "#8080ff", "light-dark(#ff0000, #0000ff)", "rgb(from currentcolor r g b / 50%)", "lab(50 20 20)"]),
     ("color-scheme", &["normal", "light", "dark", "light dark"]),
