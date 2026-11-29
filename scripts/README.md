@@ -37,6 +37,7 @@ That changes no setting. The scripts need no administrator rights.
 | `bootstrap.sh` | `bootstrap.ps1` | `bootstrap.cmd` | Gets fatmap, the CPU renderer, at the commit of `third_party/fatmap.lock`. |
 | `bootstrap_angelscript.sh` | `bootstrap_angelscript.ps1` | `bootstrap_angelscript.cmd` | Gets AngelScript for the example script host. |
 | `build_angelscript_example.sh` | `build_angelscript_example.ps1` | `build_angelscript_example.cmd` | Builds the AngelScript example host and runs its test. `--no-test`, `--no-cargo`, `--no-fetch`. |
+| `build_plugin_example.sh` | `build_plugin_example.ps1` | `build_plugin_example.cmd` | Builds the example plugins static and dynamic (`examples/plugins`) and runs the example app both ways. `--no-test`, `--no-cargo`. |
 | `build_c_example.sh` | `build_c_example.ps1` | `build_c_example.cmd` | Builds and runs a C example (`hello`, or the name you give). |
 | `build_c_assets_example.sh` | `build_c_assets_example.ps1` | `build_c_assets_example.cmd` | Packs assets into a C array and builds the example that uses it. |
 | `build_cpp_example.sh` | `build_cpp_example.ps1` | `build_cpp_example.cmd` | Builds and runs the C++ examples. |

@@ -461,6 +461,14 @@ name = "rf-plugin"
 version = "0.1.0"
 
 [[package]]
+name = "rf-plugin-meter"
+version = "0.1.0"
+dependencies = [
+ "rf-capi",
+ "rf-plugin",
+]
+
+[[package]]
 name = "rf-profiler"
 version = "0.1.0"
 dependencies = [

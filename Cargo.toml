@@ -68,6 +68,7 @@ members = [
     "examples/mixer",
     "examples/net_demo",
     "examples/store_sync",
+    "examples/plugins/meter",
     "bench/renderfi",
 ]
 # The competitor benchmarks are separate Cargo projects with crates.io
