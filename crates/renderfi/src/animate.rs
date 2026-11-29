@@ -424,14 +424,16 @@ enum Val {
     /// A `font-stretch` as a percentage (100 is normal).
     Stretch(f32),
     TextShadows(Vec<rf_core::deco::TextShadow>),
-    /// A `mask-image` (`None`: no mask).
-    Mask(Option<MaskImage>),
+    /// The `mask-image` of each mask layer (empty: no mask).
+    Mask(Vec<MaskImage>),
     /// `font-variation-settings`: axis values.
     Tags(rf_core::style::TagSettings),
     /// A `mask-position`.
     MaskPos([rf_core::effects::Len; 2]),
-    /// A `mask-size`.
-    MaskSize(rf_core::deco::BgSize),
+    /// A `mask-size`, one per mask layer.
+    MaskSize(Vec<rf_core::deco::BgSize>),
+    /// A `mask-position`, one per mask layer.
+    MaskPositions(Vec<[rf_core::effects::Len; 2]>),
     Blend(Blend),
 }
 
@@ -472,6 +474,25 @@ impl Val {
     }
 }
 
+/// The mask layers `layers` with the images `images`: the same layers
+/// with other images, or (for another count) a layer per image that takes
+/// its other values from `layers`, again from the first one when the list
+/// ends (a layer of the defaults when there is none).
+fn mask_layers_with(layers: &[rf_core::effects::MaskLayer], images: Vec<MaskImage>) -> Vec<rf_core::effects::MaskLayer> {
+    images
+        .into_iter()
+        .enumerate()
+        .map(|(i, image)| {
+            let mut m = match layers.get(i % layers.len().max(1)) {
+                Some(m) => m.clone(),
+                None => rf_core::effects::parse_masks("linear-gradient(#000, #000)", "", "", "", "", "", "", "").ok().and_then(|l| l.into_iter().next()).expect("a plain mask layer"),
+            };
+            m.layer.image = image;
+            m
+        })
+        .collect()
+}
+
 fn origin_val(o: &TransformOrigin) -> Val {
     Val::O(Some([o.x, o.y, o.x_percent, o.y_percent, o.z]))
 }
@@ -489,7 +510,7 @@ fn flip(a: &Val, b: &Val, t: f32) -> Val {
 fn blends(a: &Val, b: &Val) -> bool {
     match (a, b) {
         (Val::Shadows(x), Val::Shadows(y)) => rf_core::deco::mix_shadows(x, y, 0.5).is_some(),
-        (Val::Mask(Some(x)), Val::Mask(Some(y))) => rf_core::deco::mix_image(x, y, 0.5).is_some(),
+        (Val::Mask(x), Val::Mask(y)) if x.len() == y.len() && !x.is_empty() => x.iter().zip(y).all(|(x, y)| rf_core::deco::mix_image(x, y, 0.5).is_some()),
         (Val::Mask(_), Val::Mask(_)) | (Val::Blend(_), Val::Blend(_)) => false,
         _ => true,
     }
@@ -506,8 +527,15 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
         (Val::Weight(x), Val::Weight(y)) => Val::Weight(l(*x, *y)),
         (Val::Stretch(x), Val::Stretch(y)) => Val::Stretch(l(*x, *y)),
         (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(TextShadows::mix_lists(x, y, t)),
-        (Val::Mask(Some(x)), Val::Mask(Some(y))) => rf_core::deco::mix_image(x, y, t).map_or_else(|| flip(a, b, t), |m| Val::Mask(Some(m))),
+        // image by image while the lists have the same length and the images blend
+        (Val::Mask(x), Val::Mask(y)) if x.len() == y.len() && !x.is_empty() => {
+            x.iter().zip(y).map(|(x, y)| rf_core::deco::mix_image(x, y, t)).collect::<Option<Vec<_>>>().map_or_else(|| flip(a, b, t), Val::Mask)
+        }
         (Val::Mask(_), Val::Mask(_)) | (Val::Blend(_), Val::Blend(_)) => flip(a, b, t),
+        // layer by layer; a shorter list starts again from its first value
+        (Val::MaskPositions(x), Val::MaskPositions(y)) if !x.is_empty() && !y.is_empty() => {
+            Val::MaskPositions((0..x.len().max(y.len())).map(|i| [x[i % x.len()][0].mix(y[i % y.len()][0], t), x[i % x.len()][1].mix(y[i % y.len()][1], t)]).collect())
+        }
         // axis by axis; an axis only one side has goes from or to its default (left out)
         (Val::Tags(x), Val::Tags(y)) => {
             let mut out = x.clone();
@@ -523,9 +551,8 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
             Val::Tags(out)
         }
         (Val::MaskPos([x0, y0]), Val::MaskPos([x1, y1])) => Val::MaskPos([x0.mix(*x1, t), y0.mix(*y1, t)]),
-        (Val::MaskSize(x), Val::MaskSize(y)) => {
-            let from = rf_core::effects::MaskPlace { size: *x, ..Default::default() };
-            Val::MaskSize(from.mix(&rf_core::effects::MaskPlace { size: *y, ..Default::default() }, t).size)
+        (Val::MaskSize(x), Val::MaskSize(y)) if !x.is_empty() && !y.is_empty() => {
+            Val::MaskSize((0..x.len().max(y.len())).map(|i| rf_core::effects::mix_size(x[i % x.len()], y[i % y.len()], t)).collect())
         }
         (Val::F(x), Val::F(y)) => Val::F(l(*x, *y)),
         (Val::C(x), Val::C(y)) => Val::C(lerp_color(*x, *y, t)),
@@ -758,23 +785,26 @@ static FIELDS: &[Field] = &[
     },
     Field {
         name: "mask-image",
-        get: |s| Val::Mask(s.paint.effects.as_ref().and_then(|e| e.mask.clone())),
+        get: |s| Val::Mask(s.paint.effects.as_ref().map_or_else(Vec::new, |e| e.masks.iter().map(|m| m.layer.image.clone()).collect())),
         set: |s, v| {
             if let Val::Mask(x) = v {
-                s.paint.effects_mut().mask = x;
+                let e = s.paint.effects_mut();
+                e.masks = mask_layers_with(&e.masks, x);
                 s.paint.trim_effects();
             }
         },
     },
     Field {
         name: "mask-position",
-        get: |s| Val::MaskPos(s.paint.effects.as_ref().map_or([rf_core::effects::Len::ZERO; 2], |e| [e.mask_place.x, e.mask_place.y])),
+        get: |s| Val::MaskPositions(s.paint.effects.as_ref().map_or_else(Vec::new, |e| e.masks.iter().map(|m| [m.layer.x, m.layer.y]).collect())),
         set: |s, v| {
-            if let Val::MaskPos([x, y]) = v
-                && s.paint.effects.as_ref().is_some_and(|e| e.mask.is_some())
+            if let Val::MaskPositions(p) = v
+                && !p.is_empty()
+                && let Some(e) = s.paint.effects.as_mut()
             {
-                let e = s.paint.effects_mut();
-                (e.mask_place.x, e.mask_place.y) = (x, y);
+                for (i, m) in e.masks.iter_mut().enumerate() {
+                    [m.layer.x, m.layer.y] = p[i % p.len()];
+                }
             }
         },
     },
@@ -793,12 +823,15 @@ static FIELDS: &[Field] = &[
     },
     Field {
         name: "mask-size",
-        get: |s| Val::MaskSize(s.paint.effects.as_ref().map_or(rf_core::deco::BgSize::Auto, |e| e.mask_place.size)),
+        get: |s| Val::MaskSize(s.paint.effects.as_ref().map_or_else(Vec::new, |e| e.masks.iter().map(|m| m.layer.size).collect())),
         set: |s, v| {
             if let Val::MaskSize(x) = v
-                && s.paint.effects.as_ref().is_some_and(|e| e.mask.is_some())
+                && !x.is_empty()
+                && let Some(e) = s.paint.effects.as_mut()
             {
-                s.paint.effects_mut().mask_place.size = x;
+                for (i, m) in e.masks.iter_mut().enumerate() {
+                    m.layer.size = x[i % x.len()];
+                }
             }
         },
     },
@@ -1253,13 +1286,14 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
         }),
         // (a shadow without a color: black, the text color is not known here)
         Val::TextShadows(_) => Val::TextShadows(TextShadows::parse_env(t, 0xFF00_0000, env).ok()?.list()),
-        Val::Mask(_) => Val::Mask(MaskImage::parse(t).ok()?),
+        Val::Mask(_) => Val::Mask(rf_core::effects::split_top(t, ',').into_iter().filter_map(|one| MaskImage::parse(one).transpose()).collect::<Result<Vec<_>, _>>().ok()?),
         Val::Tags(_) => Val::Tags(rf_core::style::parse_tag_settings(t)?),
         Val::MaskPos(_) => {
             let (x, y) = rf_core::deco::parse_position(&t.to_ascii_lowercase())?;
             Val::MaskPos([x, y])
         }
-        Val::MaskSize(_) => Val::MaskSize(rf_core::deco::parse_size(&t.to_ascii_lowercase())?),
+        Val::MaskSize(_) => Val::MaskSize(rf_core::effects::split_top(t, ',').into_iter().map(|one| rf_core::deco::parse_size(&one.to_ascii_lowercase())).collect::<Option<Vec<_>>>()?),
+        Val::MaskPositions(_) => Val::MaskPositions(rf_core::effects::split_top(t, ',').into_iter().map(|one| rf_core::deco::parse_position(&one.to_ascii_lowercase()).map(|(x, y)| [x, y])).collect::<Option<Vec<_>>>()?),
         Val::Blend(_) => Val::Blend(Blend::parse(t)?),
     })
 }

@@ -10,7 +10,7 @@ use crate::types::TypeInfo;
 use crate::math::LenEnv;
 use crate::value::{Length, LengthUnit, Value};
 use crate::deco::{BoxDeco, Line, Side, TextShadows};
-use crate::effects::{Blend, ClipPath, FilterList, MaskImage, NodeEffects};
+use crate::effects::{Blend, ClipPath, FilterList, NodeEffects};
 use crate::intern::{Interned, Table};
 use rf_util::mem::Counter;
 use std::sync::LazyLock;
@@ -1037,8 +1037,8 @@ impl PaintStyle {
     /// is put on screen (`opacity`, `transform`, `filter`,
     /// `backdrop-filter`, `mix-blend-mode`, `will-change`).
     pub fn same_content(&self, other: &PaintStyle) -> bool {
-        fn shape(p: &PaintStyle) -> (Option<&MaskImage>, Option<crate::effects::MaskPlace>, Option<&ClipPath>) {
-            p.effects.as_ref().map_or((None, None, None), |e| (e.mask.as_ref(), Some(e.mask_place), e.clip_path.as_ref()))
+        fn shape(p: &PaintStyle) -> (&[crate::effects::MaskLayer], Option<&ClipPath>) {
+            p.effects.as_ref().map_or((&[], None), |e| (&e.masks[..], e.clip_path.as_ref()))
         }
         self.background == other.background
             && self.gradient_to == other.gradient_to
@@ -2221,7 +2221,7 @@ fn is_deco(name: Atom) -> bool {
 
 /// The effect properties (see `effects.rs`).
 fn is_effect(name: Atom) -> bool {
-    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::MASK_SIZE | a::MASK_POSITION | a::MASK_REPEAT | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE | a::ISOLATION)
+    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::MASK_SIZE | a::MASK_POSITION | a::MASK_REPEAT | a::MASK_CLIP | a::MASK_ORIGIN | a::MASK_COMPOSITE | a::MASK_MODE | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE | a::ISOLATION)
 }
 
 impl StyleBase {
@@ -3403,19 +3403,6 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
         match *name {
             a::FILTER => read(FilterList::parse_as("filter", text).map(|l| e.filter = l)),
             a::BACKDROP_FILTER => read(FilterList::parse_as("backdrop-filter", text).map(|l| e.backdrop = l)),
-            a::MASK_IMAGE => read(MaskImage::parse(text).map(|m| e.mask = m)),
-            a::MASK_SIZE => match crate::deco::parse_size(&text.to_ascii_lowercase()) {
-                Some(size) => e.mask_place.size = size,
-                None => warnings.push(format!("mask-size: '{text}' is not auto, cover, contain or one or two lengths")),
-            },
-            a::MASK_POSITION => match crate::deco::parse_position(&text.to_ascii_lowercase()) {
-                Some((x, y)) => (e.mask_place.x, e.mask_place.y) = (x, y),
-                None => warnings.push(format!("mask-position: '{text}' is not one or two of left, center, right, top, bottom or a length")),
-            },
-            a::MASK_REPEAT => match crate::deco::parse_repeat(&text.to_ascii_lowercase()) {
-                Some((x, y)) => (e.mask_place.repeat_x, e.mask_place.repeat_y) = (x, y),
-                None => warnings.push(format!("mask-repeat: '{text}' is not {}", crate::deco::REPEAT_VALUES)),
-            },
             a::CLIP_PATH => read(ClipPath::parse(text).map(|c| e.clip_path = c)),
             a::WILL_CHANGE => e.will_change = NodeEffects::parse_will_change(text),
             a::MIX_BLEND_MODE => {
@@ -3427,9 +3414,15 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
             _ => {}
         }
     }
-    // (a place without a mask image is nothing)
-    if e.mask.is_none() {
-        e.mask_place = Default::default();
+    // the mask layers: the image list says how many there are (a place
+    // without a mask image is nothing)
+    let text = |name: Atom| set.iter().find(|(n, _)| *n == name).and_then(|(_, v)| v.as_str()).unwrap_or_default();
+    let image = text(a::MASK_IMAGE);
+    if !image.is_empty() {
+        match crate::effects::parse_masks(image, text(a::MASK_SIZE), text(a::MASK_POSITION), text(a::MASK_REPEAT), text(a::MASK_CLIP), text(a::MASK_ORIGIN), text(a::MASK_COMPOSITE), text(a::MASK_MODE)) {
+            Ok(masks) => e.masks = masks,
+            Err(w) => warnings.push(w),
+        }
     }
     (!e.is_none()).then(|| Box::new(e))
 }

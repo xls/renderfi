@@ -437,21 +437,86 @@ pub fn blend_channel(mode: BlendMode, cb: f32, cs: f32) -> f32 {
         }
         BlendMode::Difference => (cb - cs).abs(),
         BlendMode::Exclusion => cb + cs - 2.0 * cb * cs,
+        // (the other modes mix whole colours: see `blend_color`)
+        _ => cs,
+    }
+}
+
+/// The luminosity of a straight colour r g b (W3C: 0.3, 0.59, 0.11).
+fn lum(c: [f32; 3]) -> f32 {
+    0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+}
+
+/// `c` moved to the luminosity `l`, with the colour cut back into 0..1
+/// along the line to its gray.
+fn set_lum(c: [f32; 3], l: f32) -> [f32; 3] {
+    let d = l - lum(c);
+    let c = c.map(|v| v + d);
+    let l = lum(c);
+    let (n, x) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+    c.map(|v| {
+        let mut v = v;
+        if n < 0.0 && l - n > 1e-6 {
+            v = l + (v - l) * l / (l - n);
+        }
+        if x > 1.0 && x - l > 1e-6 {
+            v = l + (v - l) * (1.0 - l) / (x - l);
+        }
+        v
+    })
+}
+
+fn sat(c: [f32; 3]) -> f32 {
+    c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
+}
+
+/// `c` with the saturation `s`: its largest channel becomes `s`, its
+/// smallest 0 and the middle one in proportion.
+fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
+    let (n, x) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+    if x <= n {
+        return [0.0; 3];
+    }
+    c.map(|v| (v - n) * s / (x - n))
+}
+
+/// The blend function B(Cb, Cs) of a mode on a straight colour r g b,
+/// 0 to 1: the separable modes channel by channel, `hue`, `saturation`,
+/// `color` and `luminosity` on the whole colour.
+pub fn blend_color(mode: BlendMode, cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    match mode {
+        BlendMode::Hue => set_lum(set_sat(cs, sat(cb)), lum(cb)),
+        BlendMode::Saturation => set_lum(set_sat(cb, sat(cs)), lum(cb)),
+        BlendMode::Color => set_lum(cs, lum(cb)),
+        BlendMode::Luminosity => set_lum(cb, lum(cs)),
+        _ => std::array::from_fn(|i| blend_channel(mode, cb[i], cs[i])),
     }
 }
 
 /// Premultiplied `src` blended onto premultiplied `dst` with `mode`:
 /// `co = cs (1 - ab) + cb (1 - as) + as ab B(Cb, Cs)`, `ao = as + ab - as ab`
-/// (small letters premultiplied, capitals straight).
+/// (small letters premultiplied, capitals straight). The operators:
+/// `plus-lighter` is `min(s + d, 1)`, `source-in` is `s ab`, `source-out`
+/// is `s (1 - ab)`, `xor` is `s (1 - ab) + d (1 - as)`.
 pub fn blend(mode: BlendMode, src: u32, dst: u32) -> u32 {
     let (s, d) = (unpack(src).map(|v| v / 255.0), unpack(dst).map(|v| v / 255.0));
     let (sa, da) = (s[3], d[3]);
-    let mut out = [0.0; 4];
-    for i in 0..3 {
-        let cs = if sa > 0.0 { (s[i] / sa).min(1.0) } else { 0.0 };
-        let cb = if da > 0.0 { (d[i] / da).min(1.0) } else { 0.0 };
-        out[i] = s[i] * (1.0 - da) + d[i] * (1.0 - sa) + sa * da * blend_channel(mode, cb, cs);
-    }
-    out[3] = sa + da - sa * da;
+    let out: [f32; 4] = match mode {
+        BlendMode::PlusLighter => std::array::from_fn(|i| (s[i] + d[i]).min(1.0)),
+        BlendMode::SourceIn => s.map(|v| v * da),
+        BlendMode::SourceOut => s.map(|v| v * (1.0 - da)),
+        BlendMode::Xor => std::array::from_fn(|i| s[i] * (1.0 - da) + d[i] * (1.0 - sa)),
+        _ => {
+            // (pixels are b g r a: the colour functions take r g b)
+            let straight = |p: &[f32; 4], a: f32| if a > 0.0 { [(p[2] / a).min(1.0), (p[1] / a).min(1.0), (p[0] / a).min(1.0)] } else { [0.0; 3] };
+            let b = blend_color(mode, straight(&d, da), straight(&s, sa));
+            let mut out = [0.0; 4];
+            for i in 0..3 {
+                out[i] = s[i] * (1.0 - da) + d[i] * (1.0 - sa) + sa * da * b[2 - i];
+            }
+            out[3] = sa + da - sa * da;
+            out
+        }
+    };
     pack(out.map(|v| v * 255.0))
 }

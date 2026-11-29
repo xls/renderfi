@@ -59,7 +59,7 @@ pub fn mix_color(a: u32, b: u32, t: f32) -> u32 {
 }
 
 /// Split on `sep` where it is not inside parentheses.
-pub(crate) fn split_top(s: &str, sep: char) -> Vec<&str> {
+pub fn split_top(s: &str, sep: char) -> Vec<&str> {
     let (mut depth, mut start) = (0i32, 0);
     let mut parts = Vec::new();
     for (i, ch) in s.char_indices() {
@@ -685,9 +685,9 @@ pub struct NodeEffects {
     pub filter: FilterList,
     pub backdrop: FilterList,
     pub blend: Blend,
-    pub mask: Option<MaskImage>,
-    /// `mask-size`, `mask-position` and `mask-repeat` of the mask image.
-    pub mask_place: MaskPlace,
+    /// The mask layers (`mask-image` and the other `mask-` properties).
+    /// The first layer is on top. Empty: no mask.
+    pub masks: Vec<MaskLayer>,
     pub clip_path: Option<ClipPath>,
     /// `will-change: transform`, `opacity` or `filter`: keep the node's
     /// picture as a layer, so these can change without drawing it again.
@@ -697,34 +697,137 @@ pub struct NodeEffects {
     pub isolate: bool,
 }
 
-/// Where the mask image is: `mask-size` (`auto`: a gradient fills the
-/// box, a picture has its own size), `mask-position` (from the top left
-/// corner; a percentage lines up that point of the image with that point
-/// of the box) and `mask-repeat` (both ways by default).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MaskPlace {
-    pub size: crate::deco::BgSize,
-    pub x: Len,
-    pub y: Len,
-    pub repeat_x: crate::deco::Repeat,
-    pub repeat_y: crate::deco::Repeat,
+/// `mask-composite`: how a mask layer is put together with the layers
+/// below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum Composite {
+    /// The layer over the ones below (source-over).
+    #[default]
+    Add,
+    /// The layer where the ones below are not (source-out).
+    Subtract,
+    /// The layer only where the ones below are (source-in).
+    Intersect,
+    /// Where one of the two is, but not both (xor).
+    Exclude,
 }
 
-impl Default for MaskPlace {
-    fn default() -> Self {
-        MaskPlace { size: crate::deco::BgSize::Auto, x: Len::ZERO, y: Len::ZERO, repeat_x: crate::deco::Repeat::Repeat, repeat_y: crate::deco::Repeat::Repeat }
+impl Composite {
+    /// `add`, `subtract`, `intersect`, `exclude`, or the words of
+    /// `-webkit-mask-composite`: `source-over`, `source-out`, `source-in`, `xor`.
+    pub fn parse(s: &str) -> Option<Composite> {
+        Some(match s.trim().to_ascii_lowercase().as_str() {
+            "add" | "source-over" => Composite::Add,
+            "subtract" | "source-out" => Composite::Subtract,
+            "intersect" | "source-in" => Composite::Intersect,
+            "exclude" | "xor" => Composite::Exclude,
+            _ => return None,
+        })
     }
 }
 
-impl MaskPlace {
-    /// Between two places: sizes of the same kind and the positions blend.
-    pub fn mix(&self, to: &MaskPlace, t: f32) -> MaskPlace {
-        use crate::deco::BgSize;
-        let size = match (self.size, to.size) {
-            (BgSize::Size(Some(a), Some(b)), BgSize::Size(Some(c), Some(d))) => BgSize::Size(Some(a.mix(c, t)), Some(b.mix(d, t))),
-            (a, b) => if t < 0.5 { a } else { b },
+/// `mask-mode`: what of the mask image counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum MaskMode {
+    /// `match-source`: the alpha, for a picture and a gradient.
+    #[default]
+    MatchSource,
+    Alpha,
+    /// The luminance of the colours, times their alpha.
+    Luminance,
+}
+
+impl MaskMode {
+    pub fn parse(s: &str) -> Option<MaskMode> {
+        Some(match s.trim().to_ascii_lowercase().as_str() {
+            "match-source" => MaskMode::MatchSource,
+            "alpha" => MaskMode::Alpha,
+            "luminance" => MaskMode::Luminance,
+            _ => return None,
+        })
+    }
+}
+
+/// One mask layer: the image with its size, place, repeat, `mask-origin`
+/// and `mask-clip` (as a background layer has them), and how it is put
+/// together with the layers below.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaskLayer {
+    /// `clip` is `mask-clip`, `origin` is `mask-origin` (both the border
+    /// box by default).
+    pub layer: crate::deco::BgLayer,
+    /// `mask-clip: no-clip`: the layer is not cut to a box.
+    pub no_clip: bool,
+    pub composite: Composite,
+    pub mode: MaskMode,
+}
+
+/// The box of a `mask-clip` or `mask-origin` word. `fill-box` is the
+/// content box, `stroke-box` and `view-box` are the border box (as for a
+/// box that is not SVG). `None`: not such a word.
+pub fn mask_box(s: &str) -> Option<crate::deco::BgBox> {
+    use crate::deco::BgBox;
+    Some(match s.trim().to_ascii_lowercase().as_str() {
+        // (`border`, `padding` and `content`: the old words of `-webkit-mask-clip`)
+        "border-box" | "stroke-box" | "view-box" | "border" => BgBox::Border,
+        "padding-box" | "padding" => BgBox::Padding,
+        "content-box" | "fill-box" | "content" => BgBox::Content,
+        _ => return None,
+    })
+}
+
+/// The mask layers from the `mask-` properties, each a comma list (an
+/// empty text: the default). The images say how many layers there are; a
+/// shorter list starts again from its first value, as in CSS.
+#[allow(clippy::too_many_arguments)]
+pub fn parse_masks(image: &str, size: &str, position: &str, repeat: &str, clip: &str, origin: &str, composite: &str, mode: &str) -> Result<Vec<MaskLayer>, String> {
+    let layers = crate::deco::parse_layers_as("mask", image, size, position, repeat)?;
+    if layers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = |s: &str| -> Vec<String> { if s.trim().is_empty() { Vec::new() } else { split_top(s.trim(), ',').into_iter().map(str::to_string).collect() } };
+    let (clips, origins, composites, modes) = (list(clip), list(origin), list(composite), list(mode));
+    let pick = |l: &[String], i: usize| -> Option<String> { (!l.is_empty()).then(|| l[i % l.len()].clone()) };
+    let mut out = Vec::with_capacity(layers.len());
+    for (i, mut layer) in layers.into_iter().enumerate() {
+        layer.origin = crate::deco::BgBox::Border;
+        let mut no_clip = false;
+        if let Some(c) = pick(&clips, i) {
+            if c.trim().eq_ignore_ascii_case("no-clip") {
+                no_clip = true;
+            } else {
+                layer.clip = mask_box(&c).ok_or_else(|| format!("mask-clip: '{c}' is not border-box, padding-box, content-box, fill-box, stroke-box, view-box or no-clip"))?;
+            }
+        }
+        if let Some(o) = pick(&origins, i) {
+            layer.origin = mask_box(&o).ok_or_else(|| format!("mask-origin: '{o}' is not border-box, padding-box, content-box, fill-box, stroke-box or view-box"))?;
+        }
+        let composite = match pick(&composites, i) {
+            Some(c) => Composite::parse(&c).ok_or_else(|| format!("mask-composite: '{c}' is not add, subtract, intersect or exclude"))?,
+            None => Composite::Add,
         };
-        MaskPlace { size, x: self.x.mix(to.x, t), y: self.y.mix(to.y, t), ..if t < 0.5 { *self } else { *to } }
+        let mode = match pick(&modes, i) {
+            Some(m) => MaskMode::parse(&m).ok_or_else(|| format!("mask-mode: '{m}' is not alpha, luminance or match-source"))?,
+            None => MaskMode::MatchSource,
+        };
+        out.push(MaskLayer { layer, no_clip, composite, mode });
+    }
+    Ok(out)
+}
+
+/// Between two `mask-size` or `background-size` values: sizes of the same
+/// kind blend, others switch at the middle.
+pub fn mix_size(a: crate::deco::BgSize, b: crate::deco::BgSize, t: f32) -> crate::deco::BgSize {
+    use crate::deco::BgSize;
+    match (a, b) {
+        (BgSize::Size(Some(a), Some(b)), BgSize::Size(Some(c), Some(d))) => BgSize::Size(Some(a.mix(c, t)), Some(b.mix(d, t))),
+        (a, b) => {
+            if t < 0.5 {
+                a
+            } else {
+                b
+            }
+        }
     }
 }
 

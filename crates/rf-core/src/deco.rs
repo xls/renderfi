@@ -516,6 +516,12 @@ pub const REPEAT_VALUES: &str = "repeat, no-repeat, repeat-x, repeat-y, space, r
 /// or repeats starts again from its first value, as in CSS. The first
 /// layer is drawn on top. An image of `none` is no layer.
 pub fn parse_layers(image: &str, size: &str, position: &str, repeat: &str) -> Result<Vec<BgLayer>, String> {
+    parse_layers_as("background", image, size, position, repeat)
+}
+
+/// [`parse_layers`] for the properties that start with `prefix`
+/// (`background` or `mask`: the names in errors).
+pub fn parse_layers_as(prefix: &str, image: &str, size: &str, position: &str, repeat: &str) -> Result<Vec<BgLayer>, String> {
     let image = image.trim();
     if image.is_empty() || image.eq_ignore_ascii_case("none") {
         return Ok(Vec::new());
@@ -524,14 +530,14 @@ pub fn parse_layers(image: &str, size: &str, position: &str, repeat: &str) -> Re
     let (sizes, positions, repeats) = (list(size), list(position), list(repeat));
     let mut layers = Vec::new();
     for (i, one) in split_top(image, ',').into_iter().enumerate() {
-        let Some(image) = Image::parse_as("background-image", one)? else { continue };
+        let Some(image) = Image::parse_as(&format!("{prefix}-image"), one)? else { continue };
         fn pick(l: &[String], i: usize) -> &str {
             &l[i % l.len()]
         }
         let at = |l| pick(l, i);
-        let size = parse_size(at(&sizes)).ok_or_else(|| format!("background-size: '{}' is not auto, cover, contain or one or two lengths", at(&sizes)))?;
-        let (x, y) = parse_position(at(&positions)).ok_or_else(|| format!("background-position: '{}' is not one or two of left, center, right, top, bottom or a length", at(&positions)))?;
-        let (repeat_x, repeat_y) = parse_repeat(at(&repeats)).ok_or_else(|| format!("background-repeat: '{}' is not {REPEAT_VALUES}", at(&repeats)))?;
+        let size = parse_size(at(&sizes)).ok_or_else(|| format!("{prefix}-size: '{}' is not auto, cover, contain or one or two lengths", at(&sizes)))?;
+        let (x, y) = parse_position(at(&positions)).ok_or_else(|| format!("{prefix}-position: '{}' is not one or two of left, center, right, top, bottom or a length", at(&positions)))?;
+        let (repeat_x, repeat_y) = parse_repeat(at(&repeats)).ok_or_else(|| format!("{prefix}-repeat: '{}' is not {REPEAT_VALUES}", at(&repeats)))?;
         layers.push(BgLayer { image, size, x, y, repeat_x, repeat_y, opacity: 1.0, clip: BgBox::Border, origin: BgBox::Padding });
     }
     Ok(layers)

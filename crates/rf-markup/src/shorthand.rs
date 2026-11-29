@@ -425,6 +425,41 @@ fn background(value: &str) -> Option<[Option<String>; 8]> {
     Some([color, Some(images.join(", ")), Some(sizes.join(", ")), Some(places.join(", ")), Some(repeats.join(", ")), gradient_to, origins, clips])
 }
 
+/// `mask`: layers separated by commas, each a picture, a place (`/` a
+/// size), a repeat, one or two boxes (origin, then clip; `no-clip` is a
+/// clip), a composite word and a mode word, in any order. The values are
+/// in the order of the longhands of `mask`.
+fn mask(value: &str) -> Option<[String; 8]> {
+    let mut lists: [Vec<String>; 8] = Default::default();
+    for layer in crate::css::split_top_level(value, ',') {
+        let (mut boxes, mut composite, mut mode, mut rest) = (Vec::new(), None, None, Vec::new());
+        for tok in tokens(layer, "/") {
+            let low = tok.to_ascii_lowercase();
+            match low.as_str() {
+                "border-box" | "padding-box" | "content-box" | "fill-box" | "stroke-box" | "view-box" | "no-clip" if boxes.len() < 2 => boxes.push(low),
+                "add" | "subtract" | "intersect" | "exclude" if composite.is_none() => composite = Some(low),
+                "alpha" | "luminance" | "match-source" if mode.is_none() => mode = Some(low),
+                _ => rest.push(tok),
+            }
+        }
+        let [color, image, size, place, repeat, ..] = background(&rest.join(" "))?;
+        if color.as_deref() != Some("transparent") {
+            return None;
+        }
+        // one box is the origin and the clip (`no-clip` only the clip)
+        let origin = boxes.first().filter(|b| *b != "no-clip").cloned().unwrap_or_else(|| "border-box".to_string());
+        let clip = boxes.last().cloned().unwrap_or_else(|| "border-box".to_string());
+        if boxes.len() == 2 && boxes[0] == "no-clip" {
+            return None;
+        }
+        let parts = [image.unwrap_or_else(|| "none".to_string()), place.unwrap_or_else(|| "0 0".to_string()), size.unwrap_or_else(|| "auto".to_string()), repeat.unwrap_or_else(|| "repeat".to_string()), origin, clip, composite.unwrap_or_else(|| "add".to_string()), mode.unwrap_or_else(|| "match-source".to_string())];
+        for (list, part) in lists.iter_mut().zip(parts) {
+            list.push(part);
+        }
+    }
+    Some(lists.map(|l| l.join(", ")))
+}
+
 /// The longhands a shorthand sets, whatever its value (for a value that
 /// waits for a `var()`).
 fn longhands(name: &str) -> Option<Vec<String>> {
@@ -468,7 +503,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family", "font-variant-caps", "font-stretch"]),
         "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric"]),
         "list-style" => list(&["list-style-type"]),
-        "mask" => list(&["mask-image", "mask-position", "mask-size", "mask-repeat"]),
+        "mask" => list(&["mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip", "mask-composite", "mask-mode"]),
         "columns" => list(&["column-width", "column-count"]),
         "container" => list(&["container-name", "container-type"]),
         "column-rule" => list(&["column-rule-width", "column-rule-style", "column-rule-color"]),
@@ -504,6 +539,9 @@ fn alias(name: &str) -> Option<&'static str> {
         "-webkit-mask-size" => "mask-size",
         "-webkit-mask-position" => "mask-position",
         "-webkit-mask-repeat" => "mask-repeat",
+        "-webkit-mask-clip" => "mask-clip",
+        "-webkit-mask-origin" => "mask-origin",
+        "-webkit-mask-composite" => "mask-composite",
         "-webkit-user-select" => "user-select",
         "-webkit-appearance" => "appearance",
         // (it fills the glyphs: renderfi takes it as the text color)
@@ -653,19 +691,10 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
                 None => {}
             }
         }
-        // one layer: a picture, a place (`/` a size) and a repeat, as in
-        // `background`; the mode and composite words are taken and left out
         "mask" => {
-            let words = ["alpha", "luminance", "match-source", "add", "subtract", "intersect", "exclude"];
-            let kept: Vec<&str> = tokens(value, "").into_iter().filter(|w| !words.iter().any(|x| w.eq_ignore_ascii_case(x))).collect();
-            let [color, image, size, place, repeat, ..] = background(&kept.join(" "))?;
-            if color.as_deref() != Some("transparent") || tokens(value, ",").contains(&",") {
-                return None;
+            for (n, v) in names.iter().zip(mask(value)?) {
+                out(n, v);
             }
-            out(&names[0], image.unwrap_or_else(|| "none".to_string()));
-            out(&names[1], place.unwrap_or_else(|| "0 0".to_string()));
-            out(&names[2], size.unwrap_or_else(|| "auto".to_string()));
-            out(&names[3], repeat.unwrap_or_else(|| "repeat".to_string()));
         }
         "background" => {
             for (n, v) in names.iter().zip(background(value)?) {
@@ -1156,8 +1185,18 @@ mod tests {
         assert_eq!(resolve_pending("flex-basis", "\u{1}flex\u{1}2 10px"), Some("10px".to_string()));
         assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}2 10px"), Some("2".to_string()));
         assert_eq!(resolve_pending("flex-grow", "\u{1}flex\u{1}1 2 3 4"), None);
-        assert_eq!(ex("mask", "url(m.svg) center / contain no-repeat"), "mask-image: url(m.svg); mask-position: center; mask-size: contain; mask-repeat: no-repeat");
-        assert_eq!(ex("-webkit-mask", "linear-gradient(black, transparent) luminance"), "mask-image: linear-gradient(black, transparent); mask-position: 0 0; mask-size: auto; mask-repeat: repeat");
+        let rest = "mask-origin: border-box; mask-clip: border-box; mask-composite: add; mask-mode: match-source";
+        assert_eq!(ex("mask", "url(m.svg) center / contain no-repeat"), format!("mask-image: url(m.svg); mask-position: center; mask-size: contain; mask-repeat: no-repeat; {rest}"));
+        assert_eq!(
+            ex("-webkit-mask", "linear-gradient(black, transparent) luminance"),
+            "mask-image: linear-gradient(black, transparent); mask-position: 0 0; mask-size: auto; mask-repeat: repeat; mask-origin: border-box; mask-clip: border-box; mask-composite: add; mask-mode: luminance"
+        );
+        // several layers, each with its boxes, composite and mode
+        assert_eq!(
+            ex("mask", "url(a.png) padding-box no-clip subtract, linear-gradient(red, blue) content-box alpha"),
+            "mask-image: url(a.png), linear-gradient(red, blue); mask-position: 0 0, 0 0; mask-size: auto, auto; mask-repeat: repeat, repeat; mask-origin: padding-box, content-box; mask-clip: no-clip, content-box; mask-composite: subtract, add; mask-mode: match-source, alpha"
+        );
+        assert_eq!(ex("mask", "url(a.png) no-clip border-box"), "invalid");
         assert_eq!(ex("mask", "red"), "invalid");
         assert_eq!(ex("-webkit-background-clip", "text"), "background-clip: text");
         assert_eq!(ex("-webkit-user-select", "none"), "user-select: none");

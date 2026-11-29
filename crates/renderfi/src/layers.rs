@@ -25,7 +25,8 @@
 //! filter of the node can change and nothing is recorded. The layer's
 //! `cache` pair tells a GPU backend the same thing, so it keeps the texture.
 
-use rf_core::effects::{Blend, ClipShape, FilterFn, FilterList, MaskImage, NodeEffects};
+use rf_core::deco::BgBox;
+use rf_core::effects::{Blend, ClipShape, Composite, FilterFn, FilterList, MaskImage, MaskLayer, MaskMode, NodeEffects};
 use rf_core::style::PaintStyle;
 use rf_core::NodeId;
 use rf_render::{BlendMode, Cmd, ColorMatrix, DisplayList, FillRule, Filter, FilterOp, Image, Layer, Paint, Path, PathVerb, Rect, Spread};
@@ -60,12 +61,15 @@ pub(crate) struct Chunk {
 /// What a mask list was made from: the same key gives the same mask.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MaskKey {
-    image: Option<MaskImage>,
-    place: rf_core::effects::MaskPlace,
+    masks: Vec<MaskLayer>,
     shape: Option<ClipShape>,
-    size: (f32, f32),
-    /// Id and version of the pixels of a `url()` mask.
-    pixels: Option<(u64, u64)>,
+    /// The border box (at 0,0), the padding box and the content box.
+    boxes: [Rect; 3],
+    /// Where a layer with `mask-clip: no-clip` is painted: the border box
+    /// and what the node draws outside it.
+    area: Rect,
+    /// Id and version of the pixels of each `url()` mask.
+    pixels: Vec<(u64, u64)>,
 }
 
 /// The effects alone ask for a layer. `shape`: the node's `clip-path` in px,
@@ -76,7 +80,7 @@ pub(crate) fn effect_layer(e: &NodeEffects, shape: Option<&ClipShape>) -> bool {
         (None, Some(c)) => !matches!(c, rf_core::effects::ClipPath::Inset { .. } | rf_core::effects::ClipPath::Circle { .. }),
         (None, None) => false,
     };
-    !e.filter.is_none() || e.blend != Blend::Normal || e.mask.is_some() || e.will_change || e.isolate || masked
+    !e.filter.is_none() || e.blend != Blend::Normal || !e.masks.is_empty() || e.will_change || e.isolate || masked
 }
 
 /// A CSS filter list as the renderer's filter (neighbour colour functions
@@ -117,24 +121,65 @@ fn rect_path(width: f32, height: f32) -> Arc<Path> {
     Arc::new(Path::new(vec![PathVerb::MoveTo(0.0, 0.0), PathVerb::LineTo(width, 0.0), PathVerb::LineTo(width, height), PathVerb::LineTo(0.0, height), PathVerb::Close]))
 }
 
-/// The key of the mask of a node `width x height`, or `None` without one.
-pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, width: f32, height: f32, images: &HashMap<String, Arc<Image>>) -> Option<MaskKey> {
+/// The boxes a mask layer can be cut to or measured from, with the
+/// border box `rect` at 0,0: the border box, the padding box and the
+/// content box (`content` is where the layout put it).
+pub(crate) fn mask_boxes(ps: &PaintStyle, rect: &Rect, content: &Rect) -> [Rect; 3] {
+    let w = ps.border_sides().map(|s| s.0);
+    let border = Rect::new(0.0, 0.0, rect.width, rect.height);
+    let padding = Rect::new(w[3], w[0], (rect.width - w[1] - w[3]).max(0.0), (rect.height - w[0] - w[2]).max(0.0));
+    [border, padding, Rect::new(content.x - rect.x, content.y - rect.y, content.width, content.height)]
+}
+
+/// The key of the mask of a node, or `None` without one. `boxes`: see
+/// [`mask_boxes`]; `bounds`: a box around what the node draws, with its
+/// corner at 0,0 (x0 y0 x1 y1).
+pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, boxes: [Rect; 3], bounds: [f32; 4], images: &HashMap<String, Arc<Image>>) -> Option<MaskKey> {
     let shape = shape.filter(|s| !matches!(s, ClipShape::Round { .. }));
-    if e.mask.is_none() && shape.is_none() {
+    if e.masks.is_empty() && shape.is_none() {
         return None;
     }
-    let pixels = match &e.mask {
-        Some(MaskImage::Url(name)) => images.get(name).map(|i| (i.id(), i.version())),
-        _ => None,
+    let pixels = e
+        .masks
+        .iter()
+        .filter_map(|m| match &m.layer.image {
+            MaskImage::Url(name) => images.get(name).map(|i| (i.id(), i.version())),
+            _ => None,
+        })
+        .collect();
+    let b = boxes[0];
+    let area = if e.masks.iter().any(|m| m.no_clip) {
+        let (x0, y0, x1, y1) = (bounds[0].min(0.0), bounds[1].min(0.0), bounds[2].max(b.width), bounds[3].max(b.height));
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    } else {
+        b
     };
-    Some(MaskKey { image: e.mask.clone(), place: e.mask_place, shape, size: (width, height), pixels })
+    Some(MaskKey { masks: e.masks.clone(), shape, boxes, area, pixels })
+}
+
+/// `mask-mode: luminance`: the alpha becomes the luminance of the straight
+/// colour (the layer's own alpha multiplies it after, as a mask).
+fn luminance_to_alpha() -> ColorMatrix {
+    let mut m = ColorMatrix([0.0; 20]);
+    m.0[15..18].copy_from_slice(&[0.2126, 0.7152, 0.0722]);
+    m
+}
+
+/// The renderer's operator for a `mask-composite`.
+fn composite_mode(c: Composite) -> BlendMode {
+    match c {
+        Composite::Add => BlendMode::Normal,
+        Composite::Subtract => BlendMode::SourceOut,
+        Composite::Intersect => BlendMode::SourceIn,
+        Composite::Exclude => BlendMode::Xor,
+    }
 }
 
 /// The mask of `key` as a drawing with the node's corner at 0,0: its alpha
-/// is what stays of the node. With a `mask-image` and a shape, the image is
-/// drawn inside the shape.
+/// is what stays of the node. The layers are drawn from the bottom one
+/// up, each put together with those below by its `mask-composite`. With
+/// mask layers and a shape, the layers are drawn inside the shape.
 pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> DisplayList {
-    let (w, h) = key.size;
     let mut dl = DisplayList::new();
     let white = Paint::Solid(0xFFFF_FFFF);
     let shape_path = key.shape.as_ref().map(|shape| match shape {
@@ -147,40 +192,86 @@ pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> 
         // (a rounded box is a clip, not a mask: `mask_key` leaves it out)
         ClipShape::Round { rect, .. } => rect_path(rect[2] - rect[0], rect[3] - rect[1]),
     });
-    let Some(image) = &key.image else {
+    if key.masks.is_empty() {
         if let Some(path) = shape_path {
             dl.path(path, rf_render::IDENTITY, Some((white, FillRule::NonZero)), None);
         }
         return dl;
-    };
-    // an image inside a shape: the shape is the mask of a layer with the image
+    }
+    // mask layers inside a shape: the shape is the mask of a layer with them
     if let Some(path) = &shape_path {
         let mut shape = DisplayList::new();
         shape.path(path.clone(), rf_render::IDENTITY, Some((white, FillRule::NonZero)), None);
-        dl.push_layer(Layer { mask: Some(Arc::new(shape)), ..Layer::new(Rect::new(0.0, 0.0, w, h)) });
+        dl.push_layer(Layer { mask: Some(Arc::new(shape)), ..Layer::new(key.area) });
     }
-    // where the image is, and its tiles (`mask-size`, `-position`, `-repeat`)
-    let own = match image {
-        MaskImage::Url(name) => images.get(name).map(|i| (i.width as f32, i.height as f32)),
-        _ => None,
-    };
-    let p = &key.place;
-    let area = Rect::new(0.0, 0.0, w, h);
-    let tiles = crate::deco::tiles_of(p.size, p.x, p.y, (p.repeat_x, p.repeat_y), &area, own);
-    if tiles.tile.width > 0.0 && tiles.tile.height > 0.0 {
-        let ((x0, x1), (y0, y1)) = tiles.range(&area);
-        if (x1 - x0) * (y1 - y0) <= 1024 {
-            for ty in y0..y1 {
-                for tx in x0..x1 {
-                    mask_tile(&mut dl, image, tiles.at(tx, ty), images);
-                }
-            }
+    let last = key.masks.len() - 1;
+    for (i, m) in key.masks.iter().enumerate().rev() {
+        // (the bottom layer has nothing below it to be put together with)
+        let blend = if i == last { BlendMode::Normal } else { composite_mode(m.composite) };
+        let mut one = DisplayList::new();
+        mask_layer(&mut one, m, key, images);
+        if m.mode == MaskMode::Luminance {
+            // the luminance, times the layer's own alpha
+            let one = Arc::new(one);
+            dl.push_layer(Layer { blend, filter: Some(rf_render::effect::filter([FilterOp::Color(luminance_to_alpha())])), mask: Some(one.clone()), ..Layer::new(key.area) });
+            dl.list(one, (0.0, 0.0));
+            dl.pop_layer();
+        } else if blend != BlendMode::Normal {
+            dl.push_layer(Layer { blend, ..Layer::new(key.area) });
+            dl.cmds.extend(one.cmds);
+            dl.pop_layer();
+        } else {
+            dl.cmds.extend(one.cmds);
         }
     }
     if shape_path.is_some() {
         dl.pop_layer();
     }
     dl
+}
+
+/// One mask layer: its image in tiles (`mask-size`, `-position`,
+/// `-repeat`, measured from the `mask-origin` box), cut to the
+/// `mask-clip` box.
+fn mask_layer(dl: &mut DisplayList, m: &MaskLayer, key: &MaskKey, images: &HashMap<String, Arc<Image>>) {
+    let l = &m.layer;
+    let pick = |b: BgBox| match b {
+        BgBox::Padding => key.boxes[1],
+        BgBox::Content => key.boxes[2],
+        BgBox::Border | BgBox::Text => key.boxes[0],
+    };
+    let (origin, clip) = (pick(l.origin), if m.no_clip { key.area } else { pick(l.clip) });
+    let own = match &l.image {
+        MaskImage::Url(name) => match images.get(name) {
+            Some(i) => Some((i.width as f32, i.height as f32)),
+            // not loaded (yet): the layer is transparent
+            None => return,
+        },
+        _ => None,
+    };
+    let tiles = crate::deco::tiles_of(l.size, l.x, l.y, (l.repeat_x, l.repeat_y), &origin, own);
+    if !(tiles.tile.width > 0.0 && tiles.tile.height > 0.0) {
+        return;
+    }
+    let ((x0, x1), (y0, y1)) = tiles.range(&clip);
+    if (x1 - x0) * (y1 - y0) > 1024 {
+        return;
+    }
+    // a tile that reaches past the clip box is cut
+    let (first, end) = (tiles.at(x0, y0), tiles.at(x1 - 1, y1 - 1));
+    let past = first.x < clip.x || first.y < clip.y || end.x + end.width > clip.x + clip.width || end.y + end.height > clip.y + clip.height;
+    let cut = past && !m.no_clip;
+    if cut {
+        dl.push_clip(clip, 0.0);
+    }
+    for ty in y0..y1 {
+        for tx in x0..x1 {
+            mask_tile(dl, &l.image, tiles.at(tx, ty), images);
+        }
+    }
+    if cut {
+        dl.pop_clip();
+    }
 }
 
 /// One tile of a mask image, at `r`.

@@ -319,7 +319,7 @@ fn a_kept_backdrop_costs_less() {
     }
 }
 
-const MODES: [BlendMode; 11] = [
+const MODES: [BlendMode; 19] = [
     BlendMode::Multiply,
     BlendMode::Screen,
     BlendMode::Overlay,
@@ -331,6 +331,14 @@ const MODES: [BlendMode; 11] = [
     BlendMode::SoftLight,
     BlendMode::Difference,
     BlendMode::Exclusion,
+    BlendMode::Hue,
+    BlendMode::Saturation,
+    BlendMode::Color,
+    BlendMode::Luminosity,
+    BlendMode::PlusLighter,
+    BlendMode::SourceIn,
+    BlendMode::SourceOut,
+    BlendMode::Xor,
 ];
 
 fn blend_modes() -> DisplayList {
@@ -354,9 +362,9 @@ fn every_blend_mode_matches() {
     // Color-dodge and color-burn divide by a colour: where that is nearly
     // zero, one step of rounding becomes several (a few pixels).
     let limits = Limits { exact: 4, edge_fraction: 0.001, worst: 10 };
-    compare(&mut gpu, "fx-blend-modes", &blend_modes(), &FontCollection::new(), 490, 210, 1.0, limits);
+    compare(&mut gpu, "fx-blend-modes", &blend_modes(), &FontCollection::new(), 490, 410, 1.0, limits);
     // onto a target that is not opaque: the alpha of the result counts too
-    compare_on(&mut gpu, "fx-blend-modes-clear", &blend_modes(), &FontCollection::new(), 490, 210, 1.0, 0x0000_0000, limits);
+    compare_on(&mut gpu, "fx-blend-modes-clear", &blend_modes(), &FontCollection::new(), 490, 410, 1.0, 0x0000_0000, limits);
 
     // with opacity, and with a rounded clip around it
     let mut dl = DisplayList::new();
@@ -486,6 +494,46 @@ fn styled_scroll_bars_and_a_backdrop_match() {
         // the backdrop (x 140 to 240) is blue, the dialog at its middle white
         assert_eq!(s.pixel(145, 150) & 0xFF_FFFF, 0x00_00FF, "{who}: the ::backdrop color");
         assert_eq!(s.pixel(190, 80) & 0xFF_FFFF, 0xFF_FFFF, "{who}: the dialog");
+    }
+}
+
+/// Mask layers put together with `mask-composite`, a `luminance` mask,
+/// `mask-clip` and `mask-origin`, from CSS: the GPU and fatmap agree, and
+/// both show what each layer does.
+#[test]
+fn mask_layers_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut ui = renderfi::Ui::with_threads(0);
+    let css = "
+        .root { width: 400; height: 100; flex-direction: row; gap: 0; background-color: #000 }
+        .m { width: 80; height: 100; flex-shrink: 0; background-color: #fff; border: 10px solid #fff; padding: 10px }
+        .add { mask: linear-gradient(black, black) left / 50% 100% no-repeat, linear-gradient(black, black) top / 100% 50% no-repeat }
+        .sub { mask: linear-gradient(black, black) left / 50% 100% no-repeat subtract, linear-gradient(black, black) top / 100% 50% no-repeat }
+        .int { mask: linear-gradient(black, black) left / 50% 100% no-repeat intersect, linear-gradient(black, black) top / 100% 50% no-repeat }
+        .exc { mask: linear-gradient(black, black) left / 50% 100% no-repeat exclude, linear-gradient(black, black) top / 100% 50% no-repeat }
+        .lum { mask: linear-gradient(to right, black, white) luminance content-box }";
+    ui.set_stylesheet("masks", css).unwrap();
+    let root = ui.load_markup(r#"<box class="root"><box class="m add"/><box class="m sub"/><box class="m int"/><box class="m exc"/><box class="m lum"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let (list, fonts) = ui.prepare_frame(400.0, 100.0);
+    let (_, got) = compare_on(&mut gpu, "fx-mask-layers", list, fonts, 400, 100, 1.0, CLEAR, PASSES);
+    let mut want = rf_render::Surface::new(400, 100);
+    rf_render::FatmapRenderer::new(0).render(list, fonts, &mut want, 1.0, CLEAR);
+    for (who, s) in [("fatmap", &want), ("gpu", &got)] {
+        let lit = |x: u32, y: u32| s.pixel(x, y) & 0xFF > 0x80;
+        // each box is 80 x 100; the quarters: top left (both layers), top
+        // right (the top layer only), bottom left (the left layer only),
+        // bottom right (none)
+        let quarters = |i: u32| [lit(i * 80 + 20, 25), lit(i * 80 + 60, 25), lit(i * 80 + 20, 75), lit(i * 80 + 60, 75)];
+        assert_eq!(quarters(0), [true, true, true, false], "{who}: add");
+        assert_eq!(quarters(1), [false, false, true, false], "{who}: subtract");
+        assert_eq!(quarters(2), [true, false, false, false], "{who}: intersect");
+        assert_eq!(quarters(3), [false, true, true, false], "{who}: exclude");
+        // luminance from black (hidden) to white (shown), cut to the content box (20 px in)
+        let v = |x: u32| s.pixel(x, 50) & 0xFF;
+        let (a, b, c, d, e) = (v(322), v(341), v(360), v(378), v(385));
+        assert!(a < 0x08 && b < 0x20 && (0x60..0xA0).contains(&c) && d > 0xD0 && e < 0x08, "{who}: luminance {a:x} {b:x} {c:x} {d:x} {e:x}");
+        assert!(s.pixel(350, 5) & 0xFF < 0x08, "{who}: mask-clip: content-box hides the border");
     }
 }
 

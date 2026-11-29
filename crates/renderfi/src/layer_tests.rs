@@ -416,3 +416,83 @@ fn isolation_makes_a_group_for_blend_modes_and_a_stacking_context() {
     let mut ui = ui_with("", &markup("isolate"));
     assert_eq!(ui.render(400, 300, 1.0).pixel(50, 50), 0xFF00_FF00, "isolated: the child is in the node's own stacking context");
 }
+
+#[test]
+fn mask_layers_read_every_mask_property_and_the_webkit_spellings() {
+    use rf_core::deco::BgBox;
+    use rf_core::effects::{Composite, MaskMode};
+    let css = ".panel { -webkit-mask: url(a.png) center / 10px 20px no-repeat padding-box, linear-gradient(red, blue) luminance no-clip;
+                        -webkit-mask-composite: source-in, xor; mask-origin: content-box, fill-box }";
+    let ui = ui_with(css, PANEL);
+    let panel = ui.find("panel").unwrap();
+    let e = ui.layout(panel).unwrap().style.paint.effects.clone().unwrap();
+    assert_eq!(e.masks.len(), 2);
+    let (a, b) = (&e.masks[0], &e.masks[1]);
+    assert_eq!((a.layer.clip, a.layer.origin, a.no_clip, a.composite, a.mode), (BgBox::Padding, BgBox::Content, false, Composite::Intersect, MaskMode::MatchSource));
+    assert_eq!((b.layer.origin, b.no_clip, b.composite, b.mode), (BgBox::Content, true, Composite::Exclude, MaskMode::Luminance));
+    assert_eq!(a.layer.size, rf_core::deco::BgSize::Size(Some(rf_core::effects::Len::px(10.0)), Some(rf_core::effects::Len::px(20.0))));
+    let mut ui = ui_with(".panel { mask-image: linear-gradient(red, blue); mask-composite: sideways }", PANEL);
+    let w = ui.take_warnings().join("\n");
+    assert!(w.contains("mask-composite: 'sideways'"), "{w}");
+}
+
+#[test]
+fn mask_layers_are_drawn_bottom_up_with_their_composite_and_change_with_their_properties() {
+    // a red box; the top layer covers the left half, the bottom one the top half
+    let css = "#m { width: 200; height: 100; background-color: #ff0000;
+                    mask: linear-gradient(#000, #000) left / 50% 100% no-repeat, linear-gradient(#000, #000) top / 100% 50% no-repeat }
+               #m.sub { mask-composite: subtract, add }
+               #m.lum { mask: linear-gradient(white, white) luminance }
+               #m.lum.dark { mask: linear-gradient(black, black) luminance }";
+    let markup = r#"<box style="width: 400; height: 300; background-color: #ffffff"><box id="m"/></box>"#;
+    let mut ui = ui_with(css, markup);
+    let m = ui.find("m").unwrap();
+    let quarters = |ui: &mut Ui| {
+        let s = ui.render(400, 300, 1.0);
+        [(50, 25), (150, 25), (50, 75), (150, 75)].map(|(x, y)| s.pixel(x, y) == 0xFFFF_0000)
+    };
+    assert_eq!(quarters(&mut ui), [true, true, true, false], "add: both layers");
+    // the composite changes: the mask is made again
+    ui.set_class(m, "sub", true).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(quarters(&mut ui), [false, false, true, false], "subtract: the left half without the top half");
+    let list = frame(&mut ui);
+    let mask = layers(&list)[0].mask.as_ref().unwrap().flatten();
+    assert!(layers(&mask).iter().any(|l| l.blend == BlendMode::SourceOut), "the top layer is put on with source-out");
+    // luminance: white shows, black hides, whatever the alpha is
+    ui.set_class(m, "sub", false).unwrap();
+    ui.set_class(m, "lum", true).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(quarters(&mut ui), [true; 4], "white shows");
+    ui.set_class(m, "dark", true).unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.render(400, 300, 1.0).pixel(150, 75), 0xFFFF_FFFF, "black hides");
+    assert!(ui.take_warnings().is_empty());
+}
+
+#[test]
+fn the_positions_and_sizes_of_mask_layers_animate_layer_by_layer() {
+    let css = "#m { width: 200; height: 100; background-color: #ff0000; transition: mask-position 100ms linear, mask-size 100ms linear;
+                    mask-image: linear-gradient(#000, #000), linear-gradient(#000, #000); mask-repeat: no-repeat;
+                    mask-size: 10px 10px, 20px 20px; mask-position: 0 0, 100px 0 }
+               #m.on { mask-size: 30px 30px, 40px 40px; mask-position: 100px 50px, 0 50px }";
+    let markup = r#"<box style="width: 400; height: 300"><box id="m"/></box>"#;
+    let mut ui = ui_with(css, markup);
+    let m = ui.find("m").unwrap();
+    ui.set_class(m, "on", true).unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.05);
+    ui.update(400.0, 300.0);
+    let e = ui.layout(m).unwrap().style.paint.effects.clone().unwrap();
+    let px = rf_core::effects::Len::px;
+    assert_eq!([e.masks[0].layer.x, e.masks[0].layer.y, e.masks[1].layer.x, e.masks[1].layer.y], [px(50.0), px(25.0), px(50.0), px(25.0)]);
+    assert_eq!(e.masks[1].layer.size, rf_core::deco::BgSize::Size(Some(px(30.0)), Some(px(30.0))));
+    // keyframes with a list of positions
+    let css = "@keyframes k { from { mask-position: 0 0, 0 0 } to { mask-position: 100px 0, 0 100px } }
+               #m { width: 200; height: 100; mask-image: linear-gradient(#000, #000), radial-gradient(#000, #0000); mask-size: 10px 10px; mask-repeat: no-repeat; animation: k 1s linear }";
+    let mut ui = ui_with(css, markup);
+    ui.set_time(0.5);
+    ui.update(400.0, 300.0);
+    let e = ui.layout(ui.find("m").unwrap()).unwrap().style.paint.effects.clone().unwrap();
+    assert_eq!([e.masks[0].layer.x, e.masks[1].layer.y], [px(50.0), px(50.0)]);
+}

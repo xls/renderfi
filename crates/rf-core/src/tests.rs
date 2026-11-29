@@ -712,7 +712,7 @@ fn effect_properties_reach_the_computed_style_and_mark_only_composite() {
     ctx.set(n, "clip-path", "circle(10px)").unwrap();
     assert_eq!(ctx.node(n).unwrap().dirty, dirty::COMPOSITE | dirty::PAINT);
     let e = style(&ctx).paint.effects.expect("effects");
-    assert_eq!((e.filter.0.clone(), e.blend, e.will_change, e.clip_path.is_some(), e.mask.is_none()), (vec![FilterFn::Blur(3.0)], Blend::Screen, true, true, true));
+    assert_eq!((e.filter.0.clone(), e.blend, e.will_change, e.clip_path.is_some(), e.masks.is_empty()), (vec![FilterFn::Blur(3.0)], Blend::Screen, true, true, true));
     // back to nothing
     for p in ["filter", "will-change", "clip-path"] {
         ctx.set(n, p, "").unwrap();

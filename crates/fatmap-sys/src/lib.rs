@@ -36,8 +36,11 @@ pub const FM3D_DEPTH_ZERO_ONE: c_int = 1;
 /// `fm2d_repetition`: the pattern is shown once.
 pub const FM2D_NO_REPEAT: c_int = 3;
 pub const FM_OP_SRC_OVER: c_int = 0;
+pub const FM_OP_SRC_IN: c_int = 1;
+pub const FM_OP_SRC_OUT: c_int = 2;
 pub const FM_OP_LIGHTER: c_int = 8;
 pub const FM_OP_COPY: c_int = 9;
+pub const FM_OP_XOR: c_int = 10;
 pub const FM_OP_MULTIPLY: c_int = 12;
 pub const FM_OP_SCREEN: c_int = 13;
 pub const FM_OP_OVERLAY: c_int = 14;
@@ -49,6 +52,10 @@ pub const FM_OP_HARD_LIGHT: c_int = 19;
 pub const FM_OP_SOFT_LIGHT: c_int = 20;
 pub const FM_OP_DIFFERENCE: c_int = 21;
 pub const FM_OP_EXCLUSION: c_int = 22;
+pub const FM_OP_HUE: c_int = 23;
+pub const FM_OP_SATURATION: c_int = 24;
+pub const FM_OP_COLOR: c_int = 25;
+pub const FM_OP_LUMINOSITY: c_int = 26;
 
 #[repr(C)]
 #[derive(Debug)]

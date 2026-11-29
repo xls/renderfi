@@ -35,7 +35,12 @@
 //   blur_pass               blur_pass               (only with EFFECTS)
 //   color_matrix            color_matrix            (only with EFFECTS)
 //   hard_light              hard_light              (only with EFFECTS)
+//   color_lum               color_lum               (only with EFFECTS)
+//   color_sat               color_sat               (only with EFFECTS)
+//   set_lum                 set_lum                 (only with EFFECTS)
+//   set_sat                 set_sat                 (only with EFFECTS)
 //   blend_function          blend_function          (only with EFFECTS)
+//   operate                 operate                 (only with EFFECTS)
 //   blend_onto              blend_onto              (only with EFFECTS)
 //   box_space               box_space               (only with EFFECTS)
 //   box_clip                box_clip                (only with EFFECTS)
@@ -501,6 +506,7 @@ static const uint FLAG_REPLACE = 0x80u; // u_mask is a copy of what is below: re
 static const uint FLAG_CLAMP = 0x100u; // outside the texels that count: the nearest one (else transparent)
 static const uint FLAG_DEVICE = 0x200u; // read u_color by device pixel, also inside a transform
 static const uint FLAG_RADII = 0x400u; // the shape has a radius per corner: across in rest, down in round_space
+static const uint FLAG_OPERATOR = 0x800u; // with FLAG_BACKDROP: the low four bits are a Porter-Duff operator
 static const uint FLAG_DOWN = 1u; // KIND_BLUR: down (else across)
 
 // The texel `t` of a pool texture. `texels` (x0 y0 x1 y1) are the ones that count.
@@ -555,6 +561,37 @@ float3 hard_light(float3 cb, float3 cs) {
     float3 screen = cb + (2.0 * cs - 1.0) - cb * (2.0 * cs - 1.0);
     return lerp(screen, cb * 2.0 * cs, step(cs, float3(0.5, 0.5, 0.5)));
 }
+// The non-separable modes (hue, saturation, color, luminosity) work on
+// the luminosity and the saturation of whole colors.
+float color_lum(float3 c) {
+    return 0.3 * c.x + 0.59 * c.y + 0.11 * c.z;
+}
+float color_sat(float3 c) {
+    return max(c.x, max(c.y, c.z)) - min(c.x, min(c.y, c.z));
+}
+// `c` moved to the luminosity `l`, cut back into 0..1 along the line to its gray.
+float3 set_lum(float3 c, float l) {
+    float3 o = c + (l - color_lum(c));
+    float m = color_lum(o);
+    float n = min(o.x, min(o.y, o.z));
+    float x = max(o.x, max(o.y, o.z));
+    if (n < 0.0 && m - n > 1e-6) {
+        o = m + (o - m) * m / (m - n);
+    }
+    if (x > 1.0 && x - m > 1e-6) {
+        o = m + (o - m) * (1.0 - m) / (x - m);
+    }
+    return o;
+}
+// `c` with the saturation `s`: its largest channel becomes `s`, its smallest 0.
+float3 set_sat(float3 c, float s) {
+    float n = min(c.x, min(c.y, c.z));
+    float x = max(c.x, max(c.y, c.z));
+    if (x <= n) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    return (c - n) * s / (x - n);
+}
 float3 blend_function(uint mode, float3 cb, float3 cs) {
     if (mode == 1u) { // multiply
         return cb * cs;
@@ -581,8 +618,29 @@ float3 blend_function(uint mode, float3 cb, float3 cs) {
         return abs(cb - cs);
     } else if (mode == 11u) { // exclusion
         return cb + cs - 2.0 * cb * cs;
+    } else if (mode == 12u) { // hue
+        return set_lum(set_sat(cs, color_sat(cb)), color_lum(cb));
+    } else if (mode == 13u) { // saturation
+        return set_lum(set_sat(cb, color_sat(cs)), color_lum(cb));
+    } else if (mode == 14u) { // color
+        return set_lum(cs, color_lum(cb));
+    } else if (mode == 15u) { // luminosity
+        return set_lum(cb, color_lum(cs));
     }
     return cs;
+}
+
+// A Porter-Duff operator on premultiplied colors: 0 plus-lighter,
+// 1 source-in, 2 source-out, 3 xor.
+float4 operate(uint op, float4 src, float4 dst) {
+    if (op == 0u) {
+        return min(src + dst, float4(1.0, 1.0, 1.0, 1.0));
+    } else if (op == 1u) {
+        return src * dst.a;
+    } else if (op == 2u) {
+        return src * (1.0 - dst.a);
+    }
+    return src * (1.0 - dst.a) + dst * (1.0 - src.a);
 }
 
 // Premultiplied `src` blended onto premultiplied `dst`:
@@ -1134,6 +1192,9 @@ float4 effect(float2 p) {
     float4 below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true);
     if ((flags & FLAG_REPLACE) != 0u) {
         return lerp(below, color, cover);
+    }
+    if ((flags & FLAG_OPERATOR) != 0u) {
+        return lerp(below, operate(flags & FLAG_BLEND_MASK, color, below), cover);
     }
     return blend_onto(flags & FLAG_BLEND_MASK, color * cover, below);
 }

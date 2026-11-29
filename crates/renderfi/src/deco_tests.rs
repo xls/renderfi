@@ -441,7 +441,7 @@ fn corners_sides_outline_weight_and_text_shadow_animate() {
 #[test]
 fn masks_blend_as_gradients_and_blend_modes_flip() {
     let (ui, b) = half_way("mask-image", "mask-image: linear-gradient(0deg, #000000, #00000000)", "mask-image: linear-gradient(180deg, #000000, #000000)");
-    let mask = ui.layout(b).unwrap().style.paint.effects.clone().unwrap().mask.unwrap();
+    let mask = ui.layout(b).unwrap().style.paint.effects.clone().unwrap().masks[0].layer.image.clone();
     let Image::Linear { angle, stops, .. } = mask else { panic!() };
     assert_eq!((angle, stops[1].color), (90.0, 0x8000_0000));
 

@@ -7876,7 +7876,7 @@ impl FrameState {
                         let effects = ps.effects.as_deref();
                         let shape = effects.and_then(|e| e.clip_path.as_ref()).map(|c| c.geometry(l.rect.width, l.rect.height));
                         if let Some(bounds) = rf_render::bounds_of(&list.cmds) {
-                            let key = effects.and_then(|e| crate::layers::mask_key(e, shape, l.rect.width, l.rect.height, images));
+                            let key = effects.and_then(|e| crate::layers::mask_key(e, shape, crate::layers::mask_boxes(ps, &l.rect, &l.content), bounds, images));
                             // the mask of the last recording, when it is the same
                             let kept = chunks.remove(&id).and_then(|c| c.mask).filter(|(k, _)| Some(k) == key.as_ref());
                             let mask = key.map(|key| kept.unwrap_or_else(|| {

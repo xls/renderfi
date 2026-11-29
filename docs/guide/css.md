@@ -342,8 +342,11 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `object-fit` | `fill`, `contain`, `cover`, `none`, `scale-down`: how an image's picture fills its box. Not set: the `fit` attribute (see [drawing](drawing.md#image)) | `fill` |
 | `object-position` | like `background-position`: where the picture sits in the box | the center |
 | `image-rendering` | `auto`, `smooth`, `high-quality`, `crisp-edges`, `pixelated` (inherited). The last two take the nearest pixel | `auto` |
-| `mask-image` | `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`, `url(name)`, or `none` | none |
-| `mask-size`, `mask-position`, `mask-repeat` | like `background-size`, `background-position`, `background-repeat` (`repeat`, `no-repeat`, `repeat-x`, `repeat-y`, `space`, `round`) | `auto`, top left, `repeat` |
+| `mask-image` | mask layers separated by commas: `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`, `url(name)`, or `none` | none |
+| `mask-size`, `mask-position`, `mask-repeat` | like `background-size`, `background-position`, `background-repeat` (`repeat`, `no-repeat`, `repeat-x`, `repeat-y`, `space`, `round`), one per layer | `auto`, top left, `repeat` |
+| `mask-clip`, `mask-origin` | `border-box`, `padding-box`, `content-box` (`fill-box` is the content box, `stroke-box` and `view-box` the border box); `mask-clip` also takes `no-clip`. One per layer | `border-box` |
+| `mask-composite` | `add`, `subtract`, `intersect`, `exclude`, one per layer (see [Effects](#effects)) | `add` |
+| `mask-mode` | `match-source`, `alpha`, `luminance`, one per layer | `match-source` |
 | `clip-path` | `inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`, or `none` | none |
 | `will-change` | `transform`, `opacity`, `filter` (a comma list), or `auto` | `auto` |
 | `transform` | up to six functions such as `translate`, `rotate`, `scale`, `skew`, `matrix`, `rotateY`, `translateZ`, `perspective`, or `none` (see [Transform](#transform) and [3D transforms](#3d-transforms)) | none |
@@ -1707,6 +1710,22 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 .spot { mask-image: radial-gradient(circle at 50% 50%, #000000 40%, transparent 70%) }
 ```
 
+**Mask layers.** `mask-image` takes several images separated by commas, as `background-image` does. The first one is on top. Each other `mask-` property is a comma list with one value per layer; a shorter list starts again from its first value.
+
+- `mask-composite` says how a layer is put together with the layers below it: `add` (the default: over them), `subtract` (the layer where the ones below are not), `intersect` (only where both are) and `exclude` (where one of the two is, but not both). The bottom layer has nothing below it.
+- `mask-mode: luminance` takes the brightness of the colours, times their alpha: white shows the node, black hides it. `alpha` and `match-source` (the default) take the alpha.
+- `mask-origin` is the box `mask-position` and `mask-size` measure from, and `mask-clip` the box the layer is cut to. Both are the border box by default. Outside the clip box the layer hides the node. `mask-clip: no-clip` does not cut the layer: it also masks what the node draws outside its border box.
+
+The `mask` shorthand sets all of them for each layer: an image, a place, `/` a size, a repeat, one or two boxes (origin, then clip; `no-clip` is a clip), a composite word and a mode word, in any order.
+
+```css
+.ring { mask: radial-gradient(circle, #000 0 40%, transparent 41%) subtract, linear-gradient(#000, #000) }
+.corners { mask: linear-gradient(#000, #000) left / 50% 100% no-repeat intersect, linear-gradient(#000, #000) top / 100% 50% no-repeat }
+.photo-fade { mask: linear-gradient(to right, black, white) luminance content-box }
+```
+
+A mask is drawn once while the node keeps its size and its mask properties: a node that only moves or fades uses the same mask again.
+
 **`clip-path`** cuts a node to a shape. Nothing outside the shape is drawn, and the pointer does not hit the node there. Lengths are `px` or `%` of the border box.
 
 - `inset(top right bottom left round radius)`. One to four lengths, like `margin`. `round` is optional.
@@ -1738,7 +1757,7 @@ Things to know:
 - Text inside a layer is drawn gray, not with LCD smoothing.
 - `filter`, `backdrop-filter` and `clip-path` animate. Filter lists blend function by function. A function that is missing in one list counts as one that changes nothing, so `filter: none` blends to `blur(8px)`. Lists with different functions at the same place switch at the end. Shapes of the same kind blend, polygons need the same number of points.
 - A node type with a property of its own that is called `filter` (the search text of `tree-view`, `property-grid` and `combo-box`) keeps that meaning. Put the CSS filter on a `box` around it.
-- Not supported: several masks, `clip-path: path()` and `url()`, the blend modes `hue`, `saturation`, `color` and `luminosity`.
+- Not supported: `clip-path: path()` and `url()`, the blend modes `hue`, `saturation`, `color` and `luminosity`.
 
 ### Transitions
 
@@ -1752,7 +1771,7 @@ How the new values blend:
 
 - **Shadows** (`box-shadow`, `text-shadow`) blend shadow by shadow. A list that is shorter counts as filled up with shadows that show nothing, so `none` grows into a shadow.
 - **Backgrounds** (`background-image`): two gradients of the same kind with the same number of stops blend stop by stop, with the angle and the center. All other pairs cross-fade.
-- **`mask-image`** blends like a background when both are gradients with the same stops.
+- **`mask-image`** blends like a background when both are gradients with the same stops, layer by layer while both lists have the same number of layers. `mask-position` and `mask-size` blend layer by layer.
 - **`font-weight`** goes through the numbers between. The text follows smoothly: a variable font moves along its `wght` axis, and other fonts blend their faces or are drawn heavier or lighter, in steps of 25 (see [how weights are drawn](#how-weights-are-drawn)).
 - **`transform`** blends function by function as long as both lists have the same kind of function at the same place. From the first pair that differs, the rest of both lists is blended as one matrix. So `translate(10px) rotate(20deg)` to `translate(50px) scale(2)` moves in a straight line.
 - Some pairs have nothing in between: two blend modes, a picture and a gradient, an outer shadow and an `inset` one. A transition of `all` switches them at once. A transition that names the property, and keyframes, switch them half way.
@@ -1964,7 +1983,7 @@ A shorthand is split into its longhands when the sheet is parsed, as on the web,
 | `border-radius` (1 to 4 values, `a / b`) | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` |
 | `outline` | `outline-width`, `outline-style`, `outline-color` |
 | `background` | `background-color`, `background-image`, `background-size`, `background-position`, `background-repeat` |
-| `mask` (one layer: a picture, a place, `/` a size, a repeat) | `mask-image`, `mask-position`, `mask-size`, `mask-repeat`. The words of `mask-mode` and `mask-composite` are read and left out |
+| `mask` (layers separated by commas: a picture, a place, `/` a size, a repeat, one or two boxes, a composite and a mode word) | `mask-image`, `mask-position`, `mask-size`, `mask-repeat`, `mask-origin`, `mask-clip`, `mask-composite`, `mask-mode` |
 | `transition` | `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay`, `transition-behavior` |
 | `animation` | `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state` |
 
@@ -1983,7 +2002,7 @@ Web CSS still writes some properties with the `-webkit-` prefix. renderfi reads 
 | `-webkit-background-clip` | `background-clip` (`text` too) |
 | `-webkit-text-fill-color` | `color`. On the web it fills only the glyphs; here it also changes `currentColor`. Write it after `color` |
 | `-webkit-backdrop-filter` | `backdrop-filter` |
-| `-webkit-mask`, `-webkit-mask-image`, `-webkit-mask-size`, `-webkit-mask-position`, `-webkit-mask-repeat` | `mask` and its longhands |
+| `-webkit-mask`, `-webkit-mask-image`, `-webkit-mask-size`, `-webkit-mask-position`, `-webkit-mask-repeat`, `-webkit-mask-clip`, `-webkit-mask-origin`, `-webkit-mask-composite` | `mask` and its longhands. `-webkit-mask-composite` also takes the old words `source-over`, `source-out`, `source-in` and `xor` |
 | `-webkit-user-select` | `user-select` |
 | `-webkit-appearance` | `appearance` |
 | `-webkit-font-smoothing`, `-moz-osx-font-smoothing` | `font-smooth` (`antialiased` is `grayscale`) |
@@ -2043,7 +2062,6 @@ Each row says what you write, what happens, and what to use.
 | you write | what happens | use instead |
 |---|---|---|
 | `border-image` | unknown property | `border-style`, a background picture |
-| `mask` (the shorthand), `mask-mode`, `mask-composite`, several mask layers | unknown property / error | `mask-image`, `mask-size`, `mask-position`, `mask-repeat` |
 | `background-attachment` | unknown property | not supported |
 | `clip-path: path()` | error | `polygon()`, `circle()`, `ellipse()`, `inset()` |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed, or an `@font-face` names it | `ui.enable_system_fonts()` or `@font-face`, and end the list with `sans` or `mono` |

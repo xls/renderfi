@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 79 | 20 | 32 | 3 |
+| 1. CSS | 80 | 19 | 33 | 3 |
 | 2. DOM and platform APIs | 33 | 21 | 5 | 1 |
 | 3. Library patterns | 25 | 6 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -104,7 +104,8 @@ The largest missing parts for a port of a React app:
 | `box-shadow: 0 1px 2px black, inset 0 0 4px red` | the same, several shadows: [Box shadow](guide/css.md#box-shadow) | done | `crates/renderfi/src/deco_tests.rs` | `effects/shadows` |
 | `opacity: 0.5`, `mix-blend-mode: multiply`, `filter: blur(4px)`, `backdrop-filter: blur(8px)`, `will-change: transform` | the same: [Effects](guide/css.md#effects) | done | `crates/renderfi/src/layer_tests.rs` | `effects/filters`, `effects/glass`, `effects/blend` |
 | `filter: url(#f)` | the filter functions; SVG filters are not drawn | missing | | |
-| `mask-image`, `mask-size`, `mask-position`, `mask-repeat`, `mask: url(m.svg) center / contain no-repeat` | one mask layer. `mask-mode` and `mask-composite` are missing (their words in `mask` are left out): [Effects](guide/css.md#effects) | partial | `crates/renderfi/src/layer_tests.rs`, `crates/renderfi/src/deco_tests.rs` | `effects/mask` |
+| `mask-image`, `mask-size`, `mask-position`, `mask-repeat`, `mask: url(m.svg) center / contain no-repeat`, `mask-image: linear-gradient(black, black), radial-gradient(black, transparent)`, `mask-composite: intersect`, `mask-mode: luminance`, `mask-clip: content-box`, `mask-origin: padding-box`, `mask: url(a.png) no-clip subtract, linear-gradient(black, black) luminance`, `-webkit-mask-composite: source-in` | the same, with several layers: [Effects](guide/css.md#effects) | done | `crates/renderfi/src/layer_tests.rs` (`mask_layers_are_drawn_bottom_up_with_their_composite_and_change_with_their_properties`), `crates/rf-render/tests/gpu/effects.rs` (`mask_layers_match`), `crates/renderfi/src/deco_tests.rs` | `effects/mask` |
+| `mask-border: url(frame.png) 30 round` | a mask layer, `clip-path` | missing | | |
 | `clip-path: circle(50%)` | `polygon()`, `circle()`, `ellipse()`, `inset()`; not `path()`: [Effects](guide/css.md#effects) | partial | `crates/renderfi/src/layer_tests.rs` | `effects/clip-path` |
 | `transform: rotate(10deg) scale(1.2)`, `transform: matrix(1, 0, 0, 1, 10, 10)`, `transform-origin` | the same: [Transform](guide/css.md#transform) | done | `crates/renderfi/src/tests.rs` | `transitions/transform`, `transitions/origin` |
 | `transform-box: fill-box` | the box of a node is its border box | missing | | |
