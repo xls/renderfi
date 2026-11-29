@@ -70,7 +70,7 @@ pub fn setup() -> (Ui, NodeId) {
 }
 ```
 
-Run it: `cargo run --release -p rf-nodegraph --example guide_nodegraph` (writes `out/guide/nodegraph.png`). A larger demo is `cargo run --release -p rf-nodegraph --example nodegraph` (PNGs) and `cargo run --release -p nodegraph` (a window).
+Run it: `cargo run --release -p rf-nodegraph --example guide_nodegraph` (writes `out/guide/nodegraph.png`). A larger demo is `cargo run --release -p rf-nodegraph --example nodegraph` (PNGs) and `cargo run --release -p nodegraph` (a window; `NODEGRAPH_NODES=5000` shows a large graph).
 
 ## The node types
 

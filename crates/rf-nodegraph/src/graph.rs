@@ -327,6 +327,8 @@ pub struct NodeGraph {
     lod: bool,
     /// The child drawn over the other nodes (the one last pressed).
     front: Option<usize>,
+    /// The minimaps among the children: they show the view.
+    minimaps: Vec<NodeId>,
     drag: Drag,
     validator: Option<Validator>,
     path_fn: Option<PathFn>,
@@ -391,6 +393,7 @@ impl NodeGraph {
             any_animated: false,
             lod: false,
             front: None,
+            minimaps: Vec::new(),
             drag: Drag::None,
             validator: None,
             path_fn: None,
@@ -521,8 +524,7 @@ impl NodeGraph {
 
     /// The minimaps over the graph show the view: they paint again.
     fn tell_panels(&self, cx: &mut WidgetCx) {
-        let minimaps: Vec<NodeId> = cx.children().iter().copied().filter(|&c| self.names.is(cx.context(), c, self.names.t_minimap)).collect();
-        minimaps.into_iter().for_each(|m| cx.request_repaint_of(m));
+        self.minimaps.iter().for_each(|&m| cx.request_repaint_of(m));
     }
 
     // ---- the model -------------------------------------------------------
@@ -611,9 +613,13 @@ impl NodeGraph {
         let front = self.front.and_then(|i| self.items.get(i).map(|_| i)).and_then(|i| self.index_of.iter().find(|(_, v)| **v == i).map(|(k, _)| *k));
         self.items.clear();
         self.index_of.clear();
+        self.minimaps.clear();
         for i in 0..children.len() {
             let node = children.node(i);
             self.index_of.insert(node, i);
+            if self.names.is(ctx, node, self.names.t_minimap) {
+                self.minimaps.push(node);
+            }
             let item = match self.kind_of(ctx, node) {
                 Item::Node(_) => {
                     let n = self.read_node(ctx, children, i, old_nodes.remove(&node));
