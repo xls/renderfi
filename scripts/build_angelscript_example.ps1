@@ -158,8 +158,8 @@ try {
 
     # the example plugin in C as a DLL, for the test of native plugins
     New-Item -ItemType Directory -Force -Path "$out\plugins\gauge", "$out\obj" | Out-Null
-    Invoke-Tool $cxx @("/nologo", "/std:c11", "/O2", "/MD", "/utf-8", "/D_CRT_SECURE_NO_WARNINGS", "/DRF_PLUGIN_DYNAMIC", "/Iinclude", "/Iexamples\plugins\gauge",
-        "/LD", "/TC", "examples\plugins\gauge\gauge.c", "/Fo$out\obj\", "/Fe$out\plugins\gauge\gauge.dll")
+    Invoke-Tool $cxx (@("/nologo", "/std:c11", "/O2", "/MD", "/utf-8", "/D_CRT_SECURE_NO_WARNINGS", "/DRF_PLUGIN_DYNAMIC", "/Iinclude", "/Iexamples\plugins\gauge",
+        "/LD", "/TC", "examples\plugins\gauge\gauge.c", "/Fo$out\obj\", "/Fe$out\plugins\gauge\gauge.dll", "/link") + $RuntimeLibs)
     Copy-Item "examples\plugins\gauge\gauge.rfplugin" "$out\plugins\gauge\"
 
     if ($test) {

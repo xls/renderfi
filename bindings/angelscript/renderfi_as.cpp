@@ -2178,7 +2178,7 @@ struct M_RfPluginLoadInfo {
     std::string path;
     RfPluginLoadFlags flags{};
 };
-inline void toC(const M_RfPluginLoadInfo& m, RfPluginLoadInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfPluginLoadInfo& m, RfPluginLoadInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO;
     c.pNext = nullptr;
@@ -2186,7 +2186,7 @@ inline void toC(const M_RfPluginLoadInfo& m, RfPluginLoadInfo& c, Scratch& s) {
     c.pathLength = m.path.size();
     c.flags = m.flags;
 }
-inline void fromC(const RfPluginLoadInfo& c, M_RfPluginLoadInfo& m) {
+[[maybe_unused]] inline void fromC(const RfPluginLoadInfo& c, M_RfPluginLoadInfo& m) {
     m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
     m.flags = c.flags;
 }
@@ -2201,7 +2201,7 @@ struct M_RfPluginState {
     RfOwner owner{};
     bool dynamic{};
 };
-inline void toC(const M_RfPluginState& m, RfPluginState& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfPluginState& m, RfPluginState& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_PLUGIN_STATE;
     c.pNext = nullptr;
@@ -2218,7 +2218,7 @@ inline void toC(const M_RfPluginState& m, RfPluginState& c, Scratch& s) {
     c.owner = m.owner;
     c.dynamic = (RfBool32)((m.dynamic) ? 1 : 0);
 }
-inline void fromC(const RfPluginState& c, M_RfPluginState& m) {
+[[maybe_unused]] inline void fromC(const RfPluginState& c, M_RfPluginState& m) {
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     m.version.assign(c.version ? c.version : "", c.version ? c.versionLength : 0);
     m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
@@ -2233,12 +2233,12 @@ struct M_RfShapedGlyph {
     uint32_t glyph{};
     uint32_t count{};
 };
-inline void toC(const M_RfShapedGlyph& m, RfShapedGlyph& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfShapedGlyph& m, RfShapedGlyph& c, Scratch& s) {
     (void)s;
     c.glyph = (uint32_t)(m.glyph);
     c.count = (uint32_t)(m.count);
 }
-inline void fromC(const RfShapedGlyph& c, M_RfShapedGlyph& m) {
+[[maybe_unused]] inline void fromC(const RfShapedGlyph& c, M_RfShapedGlyph& m) {
     m.glyph = (uint32_t)(c.glyph);
     m.count = (uint32_t)(c.count);
 }
@@ -2249,7 +2249,7 @@ struct M_RfImageData {
     uint32_t height{};
     ArrRef pPixels;
 };
-inline void toC(const M_RfImageData& m, RfImageData& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfImageData& m, RfImageData& c, Scratch& s) {
     c.width = (uint32_t)(m.width);
     c.height = (uint32_t)(m.height);
     if (m.pPixels.p && m.pPixels.p->GetSize()) {
@@ -2260,7 +2260,7 @@ inline void toC(const M_RfImageData& m, RfImageData& c, Scratch& s) {
         c.pixelCount = (size_t)n;
     }
 }
-inline void fromC(const RfImageData& c, M_RfImageData& m) {
+[[maybe_unused]] inline void fromC(const RfImageData& c, M_RfImageData& m) {
     m.width = (uint32_t)(c.width);
     m.height = (uint32_t)(c.height);
 }

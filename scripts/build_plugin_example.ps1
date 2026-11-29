@@ -57,7 +57,7 @@ try {
     $flags = @("/nologo", "/std:c11", "/W4", "/O2", "/MD", "/utf-8", "/D_CRT_SECURE_NO_WARNINGS", "/Iinclude", "/Iexamples\plugins\gauge")
 
     # the C plugin: a DLL next to its manifest (dynamic) ...
-    Invoke-Tool $cc ($flags + @("/DRF_PLUGIN_DYNAMIC", "/LD", "examples\plugins\gauge\gauge.c", "/Fo$out\obj\", "/Fe$out\folder\gauge\gauge.dll"))
+    Invoke-Tool $cc ($flags + @("/DRF_PLUGIN_DYNAMIC", "/LD", "examples\plugins\gauge\gauge.c", "/Fo$out\obj\", "/Fe$out\folder\gauge\gauge.dll", "/link") + $RuntimeLibs)
     Copy-Item "examples\plugins\gauge\gauge.rfplugin" "$out\folder\gauge\"
     # ... and an object file for apps that link it in (static)
     Invoke-Tool $cc ($flags + @("/c", "examples\plugins\gauge\gauge.c", "/Fo$out\gauge.obj"))
@@ -67,8 +67,8 @@ try {
     Copy-Item "examples\plugins\meter\meter.rfplugin" "$out\folder\meter\"
 
     # the example app, both ways
-    Invoke-Tool $cc ($flags + @("examples\plugins\app\main.c", "/Fo$out\obj\", "/Fe$out\plugin_app.exe", "/link", $lib) + $native)
-    Invoke-Tool $cc ($flags + @("/DRF_STATIC_PLUGINS", "examples\plugins\app\main.c", "$out\gauge.obj", "$out\rf_static_plugins.c", "/Fo$out\obj\", "/Fe$out\plugin_app_static.exe", "/link", $lib) + $native)
+    Invoke-Tool $cc ($flags + @("examples\plugins\app\main.c", "/Fo$out\obj\", "/Fe$out\plugin_app.exe", "/link", $lib) + $native + $RuntimeLibs)
+    Invoke-Tool $cc ($flags + @("/DRF_STATIC_PLUGINS", "examples\plugins\app\main.c", "$out\gauge.obj", "$out\rf_static_plugins.c", "/Fo$out\obj\", "/Fe$out\plugin_app_static.exe", "/link", $lib) + $native + $RuntimeLibs)
     Write-Output "built $out\plugin_app.exe and $out\plugin_app_static.exe"
 
     if ($test) {
