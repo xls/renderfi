@@ -51,7 +51,7 @@ fn each_axis_has_its_own_overflow() {
 /// clip reaches far along y, children below the box show and are hit.
 #[test]
 fn a_clip_along_one_axis_leaves_the_other_open() {
-    let css = ".c { width: 100; height: 50; overflow-x: clip; overflow-y: visible } .big { width: 300; height: 200; flex-shrink: 0 }";
+    let css = ".c { width: 100; height: 50; overflow-x: clip; overflow-y: visible } .big { width: 300; height: 200; flex-shrink: 0; background-color: #00ff00 }";
     let mut ui = page(css, r#"<box><box id="c" class="c"><box id="big" class="big"/></box></box>"#);
     let style = ui.layout(ui.find("c").unwrap()).unwrap().style.clone();
     assert!(!style.paint.clip && style.scroll.axes & ScrollStyle::CLIP_X != 0 && style.scroll.axes & ScrollStyle::CLIP_Y == 0);
@@ -67,7 +67,7 @@ fn a_clip_along_one_axis_leaves_the_other_open() {
 /// box (and from the border box with `border-box`).
 #[test]
 fn overflow_clip_margin_grows_the_clip() {
-    let css = ".c { width: 100; height: 50; overflow: clip; overflow-clip-margin: 8px } .d { width: 100; height: 50; border-width: 2; overflow: clip; overflow-clip-margin: border-box 4px } .big { width: 300; height: 200; flex-shrink: 0 }";
+    let css = ".c { width: 100; height: 50; overflow: clip; overflow-clip-margin: 8px } .d { width: 100; height: 50; border-width: 2; overflow: clip; overflow-clip-margin: border-box 4px } .big { width: 300; height: 200; flex-shrink: 0; background-color: #00ff00 }";
     let mut ui = page(css, r#"<box style="flex-direction: column"><box id="c" class="c"><box class="big"/></box><box id="d" class="d"><box class="big"/></box></box>"#);
     let c = clips(&mut ui);
     assert!(c.contains(&(-8.0, -8.0, 116.0, 66.0)), "{c:?}");
