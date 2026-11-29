@@ -783,7 +783,9 @@ pub(crate) struct FrameState {
     /// The nodes the last style pass found moving (they made `animating` true).
     ran: Vec<NodeId>,
     /// A node of `asleep_above` got another transform, clip or
-    /// `visibility`: nodes asleep may show now (`sleep_pass` looks).
+    /// `visibility`: nodes asleep may show now; or a node got another
+    /// `visibility`, or a transform that does not move by itself: a moving
+    /// node may be hidden now (`sleep_pass` looks).
     pub(crate) sleep_moved: bool,
     /// `Animator::started` when `sleep_pass` last looked.
     sleep_seen: u64,
@@ -5074,7 +5076,11 @@ impl FrameState {
                 // (what can be seen where: a transform, a clip, `visibility`, the paint order)
                 if !equal && (l.style.paint.transform != cs.paint.transform || l.style.paint.clip != cs.paint.clip || l.style.text.hidden != cs.text.hidden || (l.style.z_index, l.style.sticky) != (cs.z_index, cs.sticky)) {
                     self.style_moved = true;
-                    if !self.asleep_above.is_empty() && self.asleep_above.contains(&id) {
+                    // (nodes asleep may show now; a moving node may be
+                    // hidden now and go to sleep: not for a transform that
+                    // moves by itself, every frame)
+                    let moved_once = !transform_animating && l.style.paint.transform != cs.paint.transform;
+                    if (!self.asleep_above.is_empty() && self.asleep_above.contains(&id)) || l.style.text.hidden != cs.text.hidden || moved_once {
                         self.sleep_moved = true;
                     }
                 }
@@ -5399,8 +5405,11 @@ impl FrameState {
         for w in warnings {
             self.warn(w);
         }
-        // (a transform moved from code needs one more frame once it rests)
-        self.animating = any_running || self.code_moves.any_moving();
+        // (a transform moved from code needs one more frame once it rests;
+        // a node that sleeps, styled again for another change, does not
+        // keep the UI animating: see `sleep_pass`)
+        let awake = any_running && (self.asleep.is_empty() || self.ran.iter().any(|n| !self.asleep.contains(n)));
+        self.animating = awake || self.code_moves.any_moving();
         // the focus scopes, in tree order
         if !self.modal_set.is_empty() || !self.modals.is_empty() {
             let mut modals = tree_order(ctx, self.modal_set.iter().copied());
@@ -6121,11 +6130,13 @@ impl FrameState {
         let frags = self.local.borrow();
         let frags = frags.frags.get(&id)?;
         // (pieces from a parent it has left, or that has no columns now, are
-        // old; so are they in a text or a widget that places its children,
-        // which lay out what is inside them themselves, columns or not)
+        // old; so are they in a text (also in a span in one: the span is a
+        // piece of the text's lines, not a box with columns) or a widget
+        // that places its children, which lay out what is inside them
+        // themselves, columns or not)
         let parent = ctx.node(id)?.parent?;
         let ps = &self.layout_style(parent)?.layout;
-        if ps.display != L::Display::Block || !ps.columns.any() || is_kind(ctx, parent, types.text) || self.placing.contains(&parent) {
+        if ps.display != L::Display::Block || !ps.columns.any() || in_text(ctx, id, *types) || self.placing.contains(&parent) {
             return None;
         }
         Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())
