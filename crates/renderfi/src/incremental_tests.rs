@@ -409,7 +409,13 @@ fn text_shape(t: &rf_text::TextLayout) -> impl PartialEq + std::fmt::Debug + use
 
 /// The two texts are the same but for numbers that differ by less than a
 /// thousandth (the printed forms of two commands).
-fn nearly(a: &str, b: &str) -> bool {
+pub(crate) fn nearly(a: &str, b: &str) -> bool {
+    nearly_within(a, b, 1e-3)
+}
+
+/// The two texts are the same but for numbers that differ by less than
+/// `most`.
+pub(crate) fn nearly_within(a: &str, b: &str, most: f64) -> bool {
     let number = |c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | 'e');
     let (mut a, mut b) = (a, b);
     loop {
@@ -423,7 +429,7 @@ fn nearly(a: &str, b: &str) -> bool {
         }
         let (i, j) = (a.find(|c| !number(c)).unwrap_or(a.len()), b.find(|c| !number(c)).unwrap_or(b.len()));
         let close = match (a[..i].parse::<f64>(), b[..j].parse::<f64>()) {
-            (Ok(x), Ok(y)) => (x - y).abs() < 1e-3,
+            (Ok(x), Ok(y)) => (x - y).abs() < most,
             _ => a[..i] == b[..j],
         };
         if !close {

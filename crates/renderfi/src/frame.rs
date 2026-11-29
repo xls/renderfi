@@ -5039,7 +5039,8 @@ impl FrameState {
                     let same_look = l.icon() == icon.as_ref() && l.bar() == bar;
                     let (old, shown) = (&l.style, l.transform_animating == transform_animating && same_look);
                     let content = old.paint.same_content(&cs.paint) && old.layout == cs.layout && old.text == cs.text && old.vertical_align == cs.vertical_align && (old.z_index, old.sticky, &old.column_rule) == (cs.z_index, cs.sticky, &cs.column_rule);
-                    let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look;
+                    // (a native widget draws itself off or on)
+                    let own = dirty & !rf_core::tree::dirty::COMPOSITE != 0 || !content || !same_look || l.is_off() != (pointer & POINTER_OFF != 0);
                     (own || dirty != 0 || !shown || **old != *cs).then_some(own)
                 }
             };
@@ -5052,7 +5053,9 @@ impl FrameState {
                 // a hovered node, say) keeps its kept piece (kept.rs).
                 let same_vars = self.vars[i].as_ref().is_some_and(|v| Arc::ptr_eq(v, &vars));
                 let equal = Arc::ptr_eq(&l.style, &cs) || *l.style == *cs;
-                if !(same_vars && equal && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
+                // (a native widget draws itself off or on: `PaintKey::off`)
+                let same_off = l.is_off() == (pointer & POINTER_OFF != 0);
+                if !(same_vars && equal && same_off && l.bar() == bar && l.icon() == icon.as_ref() && l.transform_animating == transform_animating && l.layout_animating == layout_animating) {
                     self.kept.touch(id);
                 }
                 l.edit_rare(bar == ScrollbarStyle::DEFAULT, |r| r.bar = bar);
