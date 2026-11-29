@@ -201,6 +201,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [charts-and-markdown.md](charts-and-markdown.md) | `rf-charts` (line, area, bar, scatter, pie and sparkline charts, a million points) and `rf-markdown` (a Markdown viewer) |
 | [math.md](math.md) | `rf-math`: formulas from MathML or TeX, in a line of text or on their own, laid out with the font's MATH table |
 | [observers.md](observers.md) | reacting to layout: resize and intersection observers (`ResizeObserver`, `IntersectionObserver`), `in-view` and `content-width` bound to signals, `on-resize` and `on-intersect`, lazy rows and `loading="lazy"`, the loop rule, what it costs |
+| [virtual-lists.md](virtual-lists.md) | lists of any length: `repeat` with `item-size` or `virtual` builds only the rows in view; rows of any height, horizontal lists, grids, sticky headers, chats, loading more, going to a row, the keyboard, screen readers, the `Virtualizer` |
 | [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion, scroll bars (drag, page, jump, hover) and their look |
 | [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, the GPU renderers and the CPU one, clipboard, pointer lock, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
@@ -215,6 +216,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
 | [scripting.md](scripting.md) | script sections in markup (`<script type="...">`), the script host registry, how to write a host for a language, generated script bindings, the AngelScript host, plugins and hot reload |
 | [plugins.md](plugins.md) | plugins: widget types, text and image providers and functions in code of your own, linked in (static) or loaded from a folder (dynamic), hot reload, the function registry, plugins in the language server |
+| [rich-text.md](rich-text.md) | `contenteditable`: rich text editing in place, with commands, beforeinput and input, the Selection API, undo, the clipboard and the input method; porting Lexical, Slate and TipTap |
 | [code-editor.md](code-editor.md) | `code-editor`: a code editor with syntax colors, folding, many carets, find, a minimap and editor services for language servers |
 | [data-store.md](data-store.md) | `rf-store`: a local database with live queries, transactions from any thread, views for lists, grids, trees and charts, and crash-safe saving; the sync pattern (outbox, optimistic writes, rollback, offline) |
 | [data-grid.md](data-grid.md) | `data-grid`: a table for a million rows with selection, editing, sorting, copy and paste |

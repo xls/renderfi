@@ -253,7 +253,7 @@ A list signal holds rows. A row has a **key**, unique in the list, and fields. `
 
 - The fields of a row are signals of their own: `todos.<key>.<field>`. A change of one field runs the readers of that field, and the list functions over the list.
 - A key follows the path rules (letters, digits, `_`, `-`). Use ids, not names.
-- `on-click={item.remove}` binds the name of an action to a field (`"todo.remove:" + key`). The app gets that action. See [markup.md](markup.md#lists-with-repeat) for virtual lists (`row-height`).
+- `on-click={item.remove}` binds the name of an action to a field (`"todo.remove:" + key`). The app gets that action. A list of any length can be virtual: only the rows in view have nodes ([virtual-lists.md](virtual-lists.md)).
 - Sorting and filtering are not markup: set the list in the order to show, or use an [rf-store](data-store.md) query, whose views write list signals.
 
 ## Handlers that write a signal

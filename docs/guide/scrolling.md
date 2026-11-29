@@ -11,7 +11,7 @@ A node with `overflow: scroll` is a **scroll container**: its children can be la
 - **Scroll bars.** Drag the thumb, or click the track to page. See [Scroll bars](#scroll-bars).
 - **Reduced motion.** When the user asks the system for less motion, nothing glides, flings or bounces: the view jumps.
 
-A scroll only changes the scroll offset. It never restyles or lays out anything, so a scroll frame costs only a new display list, and virtual lists (`repeat` with `row-height`, `tree-view`) build only the rows that come into view. When nothing moves, `ui.is_animating()` is false and the app loop sleeps.
+A scroll only changes the scroll offset. It never restyles or lays out anything, so a scroll frame costs only a new display list, and virtual lists ([`repeat` with `item-size` or `virtual`](virtual-lists.md), `tree-view`) build only the rows that come into view. When nothing moves, `ui.is_animating()` is false and the app loop sleeps.
 
 ## Scroll bars
 

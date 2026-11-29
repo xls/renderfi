@@ -101,6 +101,11 @@ export function mockGpu() {
   const encoder = {
     beginRenderPass(d) {
       const a = d.colorAttachments[0];
+      if (d.depthStencilAttachment) {
+        // a pass of the 3D pipeline: only counted
+        gpu.passes3d = (gpu.passes3d ?? 0) + 1;
+        return { setPipeline() {}, setBindGroup() {}, setVertexBuffer() {}, setIndexBuffer() {}, drawIndexed() {}, end() {} };
+      }
       const pass = { target: a.view === "canvas" ? "canvas" : "texture", load: a.loadOp === "load", clear: Array.from(a.clearValue), groups: [], vertex: null, pipeline: null, draws: [] };
       return {
         setPipeline: (p) => (pass.pipeline = p),

@@ -756,6 +756,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "web-3d"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+ "rf-render",
+ "rf-vulkan",
+]
+
+[[package]]
 name = "web-effects"
 version = "0.1.0"
 dependencies = [

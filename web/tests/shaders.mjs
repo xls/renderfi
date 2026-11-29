@@ -9,15 +9,14 @@
 
 import { readFileSync } from "node:fs";
 
-/** The same cut as `rf_webgpu::shaders::variant`: "plain", "TRANSFORMS"
- * or "EFFECTS" (which has the TRANSFORMS lines too). */
-function variant(source, name) {
+/** The same cut as `rf_webgpu::shaders::cut`: the lines between
+ * `// #ifdef NAME` and `// #endif` stay when NAME is in `defines`. */
+function cut(source, defines) {
   const out = [];
   let skip = false;
   for (const line of source.split("\n")) {
     const text = line.trim();
-    if (text === "// #ifdef TRANSFORMS") skip = name === "plain";
-    else if (text === "// #ifdef EFFECTS") skip = name !== "EFFECTS";
+    if (text.startsWith("// #ifdef ")) skip = !defines.includes(text.slice("// #ifdef ".length));
     else if (text === "// #endif") skip = false;
     else if (!skip && text !== "" && !text.startsWith("//")) out.push(line.split(" // ")[0].trimEnd());
   }
@@ -32,15 +31,19 @@ if (!device) {
 }
 const folder = new URL("../../shaders/wgsl/", import.meta.url);
 let failed = 0;
+// each file with the defines of each variant rf-webgpu makes of it
 for (const [file, variants] of [
-  ["ui.vert.wgsl", ["plain"]],
-  ["ui.frag.wgsl", ["plain", "TRANSFORMS", "EFFECTS"]],
+  ["ui.vert.wgsl", [[]]],
+  ["ui.frag.wgsl", [[], ["TRANSFORMS"], ["TRANSFORMS", "EFFECTS"]]],
+  ["mesh3d.vert.wgsl", [[], ["MATERIAL"]]],
+  ["mesh3d.frag.wgsl", [[], ["TEXTURED"]]],
+  ["mesh3d.material.frag.wgsl", [[]]],
 ]) {
   const source = readFileSync(new URL(file, folder), "utf8");
-  for (const name of variants) {
-    const label = `${file}${name === "plain" ? "" : ` (${name})`}`;
+  for (const defines of variants) {
+    const label = `${file}${defines.length ? ` (${defines.join(" ")})` : ""}`;
     device.pushErrorScope("validation");
-    const module = device.createShaderModule({ code: variant(source, name) });
+    const module = device.createShaderModule({ code: cut(source, defines) });
     const info = await module.getCompilationInfo();
     const error = await device.popErrorScope();
     const errors = info.messages.filter((m) => m.type === "error").map((m) => `${m.lineNum}:${m.linePos} ${m.message}`);

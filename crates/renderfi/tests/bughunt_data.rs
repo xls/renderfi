@@ -4,7 +4,7 @@ use renderfi::{Row, Ui};
 
 const PAGE: &str = r#"<box>
   <box id="scroller" style="flex-direction: column; width: 200; height: 200; overflow: scroll">
-    <repeat each={big} row-height="20" style="flex-direction: column">
+    <repeat each={big} item-size="20" style="flex-direction: column">
       <box class="row"><text text={item.name}/><text text={item.size}/></box>
     </repeat>
   </box>
@@ -73,7 +73,7 @@ fn lists_with_odd_rows() {
     // a row height that changes, zero and negative
     let repeat = ui.context().node(scroller).unwrap().children[0];
     for h in [0.0, -5.0, 1e-6, 1e9, 20.0] {
-        let _ = ui.set(repeat, "row-height", h);
+        let _ = ui.set(repeat, "item-size", h);
         let rows: Vec<Row> = (0..300).map(|i| Row::new(format!("r{i}")).with("name", format!("Row {i}"))).collect();
         ui.set_list("big", rows);
         ui.update(400.0, 400.0);
@@ -89,7 +89,6 @@ fn lists_with_odd_rows() {
 /// position only when the window changes, which it does not while the
 /// scroll container still has the old offset.
 #[test]
-#[ignore = "bug: a virtual list that shrinks while scrolled far down shows no rows"]
 fn virtual_list_shrinks_while_scrolled() {
     let mut ui = Ui::with_threads(1);
     let root = ui.load_markup(PAGE).unwrap();
