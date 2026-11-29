@@ -4330,6 +4330,11 @@ public final class Store {
     /// Closures given to the C API, kept alive while it may call them.
     var callbacks: [String: AnyObject] = [:]
 
+    /// Takes over `handle`: this object frees it when it goes.
+    public init(_ handle: OpaquePointer) {
+        self.handle = handle
+    }
+
     deinit {
         rfDestroyStore(handle)
     }
@@ -4369,6 +4374,11 @@ public final class StoreQuery {
     public let handle: OpaquePointer
     /// Closures given to the C API, kept alive while it may call them.
     var callbacks: [String: AnyObject] = [:]
+
+    /// Takes over `handle`: this object frees it when it goes.
+    public init(_ handle: OpaquePointer) {
+        self.handle = handle
+    }
 
     deinit {
         rfDestroyStoreQuery(handle)
