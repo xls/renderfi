@@ -303,8 +303,9 @@ pub trait NativeWidget: Any + Send {
     /// focus, [`Ui::takes_text`](crate::Ui::takes_text) is true: app loops
     /// pass typed text to it and turn the input method on, and its keys are
     /// not shortcuts of the app. False (the default) for a viewport, a graph
-    /// or a chart: letters and digits stay shortcuts. Asked once, when the
-    /// instance is made.
+    /// or a chart: letters and digits stay shortcuts. Asked when the
+    /// instance is made and after its properties change (a property may
+    /// turn editing on, like `editable` on `math`).
     fn takes_text(&self) -> bool {
         false
     }
@@ -1137,6 +1138,18 @@ impl WidgetCx<'_> {
     /// `Ui::take_actions`) with event "emit", this node and `payload`.
     pub fn emit(&mut self, name: &str, payload: impl Into<Value>) {
         self.out.actions.push(Action { name: Arc::from(name), event: "emit", node: self.node, target: self.node, payload: payload.into(), ..Default::default() });
+    }
+
+    /// Send the action of one of the node's event handlers, as the engine
+    /// does for its own editable nodes: `fire("input", "insertText")` sends
+    /// the action that `on-input` names, with the event "input". For an
+    /// editor: `beforeinput`, `input`, `selectionchange`, `change`.
+    /// Nothing when the node has no such handler.
+    pub fn fire(&mut self, event: &'static str, payload: impl Into<Value>) {
+        let name = self.prop_string(&format!("on-{event}"));
+        if !name.is_empty() {
+            self.out.actions.push(Action { name, event, node: self.node, target: self.node, payload: payload.into(), ..Default::default() });
+        }
     }
 
     /// Set a property of the node (so bindings and CSS selectors see state
@@ -2828,6 +2841,10 @@ impl Ui {
         }
         for (node, changed, _) in changed_nodes {
             self.native_call(node, |w, cx| w.props_changed(cx, &changed));
+            // (a property can make a widget take text: `<math editable>`)
+            if let Some(s) = self.native.get_mut().slot_mut(node) {
+                s.takes_text = s.widget.takes_text();
+            }
         }
     }
 

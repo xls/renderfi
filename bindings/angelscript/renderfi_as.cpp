@@ -3819,6 +3819,71 @@ struct M_RfBeforeInput {
     fromC(c.target, m.target);
 }
 
+// What rfMathEdit does.
+struct M_RfMathEditInfo {
+    RfMathCommand command{};
+    std::string pText;
+    uint32_t rows{};
+    uint32_t columns{};
+};
+[[maybe_unused]] inline void toC(const M_RfMathEditInfo& m, RfMathEditInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_MATH_EDIT_INFO;
+    c.pNext = nullptr;
+    c.command = m.command;
+    c.pText = m.pText.empty() ? nullptr : m.pText.data();
+    c.pTextLength = m.pText.size();
+    c.rows = (uint32_t)(m.rows);
+    c.columns = (uint32_t)(m.columns);
+}
+[[maybe_unused]] inline void fromC(const RfMathEditInfo& c, M_RfMathEditInfo& m) {
+    m.command = c.command;
+    m.pText.assign(c.pText ? c.pText : "", c.pText ? c.pTextLength : 0);
+    m.rows = (uint32_t)(c.rows);
+    m.columns = (uint32_t)(c.columns);
+}
+
+// The state of an editable formula for a toolbar.
+struct M_RfMathEditState {
+    bool canUndo{};
+    bool canRedo{};
+    bool hasSelection{};
+    bool empty{};
+    RfMathStructure structure{};
+    uint32_t depth{};
+    uint32_t rows{};
+    uint32_t columns{};
+    uint32_t row{};
+    uint32_t column{};
+};
+[[maybe_unused]] inline void toC(const M_RfMathEditState& m, RfMathEditState& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_MATH_EDIT_STATE;
+    c.pNext = nullptr;
+    c.canUndo = (RfBool32)((m.canUndo) ? 1 : 0);
+    c.canRedo = (RfBool32)((m.canRedo) ? 1 : 0);
+    c.hasSelection = (RfBool32)((m.hasSelection) ? 1 : 0);
+    c.empty = (RfBool32)((m.empty) ? 1 : 0);
+    c.structure = m.structure;
+    c.depth = (uint32_t)(m.depth);
+    c.rows = (uint32_t)(m.rows);
+    c.columns = (uint32_t)(m.columns);
+    c.row = (uint32_t)(m.row);
+    c.column = (uint32_t)(m.column);
+}
+[[maybe_unused]] inline void fromC(const RfMathEditState& c, M_RfMathEditState& m) {
+    m.canUndo = (c.canUndo) != 0;
+    m.canRedo = (c.canRedo) != 0;
+    m.hasSelection = (c.hasSelection) != 0;
+    m.empty = (c.empty) != 0;
+    m.structure = c.structure;
+    m.depth = (uint32_t)(c.depth);
+    m.rows = (uint32_t)(c.rows);
+    m.columns = (uint32_t)(c.columns);
+    m.row = (uint32_t)(c.row);
+    m.column = (uint32_t)(c.column);
+}
+
 void fa_RfValue_number_get(asIScriptGeneric* gen) {
     M_RfValue* m = static_cast<M_RfValue*>(gen->GetObject());
     asUINT i = gen->GetArgDWord(0);
@@ -4334,6 +4399,11 @@ void g_part_node_dock(asIScriptGeneric* gen) {
 }
 
 void g_part_node_codeEditor(asIScriptGeneric* gen) {
+    RfNode n = *static_cast<RfNode*>(gen->GetObject());
+    gen->SetReturnObject(&n);
+}
+
+void g_part_node_math(asIScriptGeneric* gen) {
     RfNode n = *static_cast<RfNode*>(gen->GetObject());
     gen->SetReturnObject(&n);
 }
@@ -7798,6 +7868,35 @@ void g_rfSetBeforeInputCallback(asIScriptGeneric* gen) {
     setSlot(gen->GetEngine(), "rfSetBeforeInputCallback", static_cast<const void*>(self), cb1);
 }
 
+void g_rfEnableMath(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfResult r = rfEnableMath(self);
+    if (r < 0) { fail("rfEnableMath", r); return; }
+}
+
+void g_rfMathEdit(asIScriptGeneric* gen) {
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    Scratch s;
+    RfMathEditInfo c0{};
+    toC(*static_cast<const M_RfMathEditInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfMathEdit(self, node, &c0);
+    if (r < 0) { fail("rfMathEdit", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfMathGetEditState(asIScriptGeneric* gen) {
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    RfMathEditState o2{};
+    o2.sType = RF_STRUCTURE_TYPE_MATH_EDIT_STATE;
+    RfResult r = rfMathGetEditState(self, node, &o2);
+    if (r < 0) { fail("rfMathGetEditState", r); return; }
+    M_RfMathEditState rv_; fromC(o2, rv_); gen->SetReturnObject(&rv_);
+}
+
 // ---- native widgets written in script ----
 
 constexpr size_t kWidgetMethodCount = 9;
@@ -8222,6 +8321,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "TextBlockKind",
         "TextAlign",
         "EditInputType",
+        "MathCommand",
+        "MathStructure",
     };
     for (const char* n : kEnums)
         if ((r = e->RegisterEnum(n)) < 0) return bad(r, n);
@@ -8339,6 +8440,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_TEXT_SELECTION", 91},
         {"StructureType", "RF_STRUCTURE_TYPE_BEFORE_INPUT", 92},
         {"StructureType", "RF_STRUCTURE_TYPE_SAVED_STATE_INFO", 93},
+        {"StructureType", "RF_STRUCTURE_TYPE_MATH_EDIT_INFO", 94},
+        {"StructureType", "RF_STRUCTURE_TYPE_MATH_EDIT_STATE", 95},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -8910,6 +9013,37 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"EditInputType", "RF_EDIT_INPUT_FORMAT_BACK_COLOR", 32},
         {"EditInputType", "RF_EDIT_INPUT_FORMAT_FONT_NAME", 33},
         {"EditInputType", "RF_EDIT_INPUT_FORMAT_FONT_SIZE", 34},
+        {"MathCommand", "RF_MATH_COMMAND_INSERT_TEXT", 0},
+        {"MathCommand", "RF_MATH_COMMAND_INSERT_SYMBOL", 1},
+        {"MathCommand", "RF_MATH_COMMAND_INSERT_TEX", 2},
+        {"MathCommand", "RF_MATH_COMMAND_SET_MATHML", 3},
+        {"MathCommand", "RF_MATH_COMMAND_FRACTION", 4},
+        {"MathCommand", "RF_MATH_COMMAND_SQUARE_ROOT", 5},
+        {"MathCommand", "RF_MATH_COMMAND_ROOT", 6},
+        {"MathCommand", "RF_MATH_COMMAND_SUPERSCRIPT", 7},
+        {"MathCommand", "RF_MATH_COMMAND_SUBSCRIPT", 8},
+        {"MathCommand", "RF_MATH_COMMAND_PARENTHESES", 9},
+        {"MathCommand", "RF_MATH_COMMAND_MATRIX", 10},
+        {"MathCommand", "RF_MATH_COMMAND_ADD_ROW", 11},
+        {"MathCommand", "RF_MATH_COMMAND_ADD_COLUMN", 12},
+        {"MathCommand", "RF_MATH_COMMAND_REMOVE_ROW", 13},
+        {"MathCommand", "RF_MATH_COMMAND_REMOVE_COLUMN", 14},
+        {"MathCommand", "RF_MATH_COMMAND_DELETE_BACKWARD", 15},
+        {"MathCommand", "RF_MATH_COMMAND_DELETE_FORWARD", 16},
+        {"MathCommand", "RF_MATH_COMMAND_SELECT_ALL", 17},
+        {"MathCommand", "RF_MATH_COMMAND_UNDO", 18},
+        {"MathCommand", "RF_MATH_COMMAND_REDO", 19},
+        {"MathCommand", "RF_MATH_COMMAND_COPY", 20},
+        {"MathCommand", "RF_MATH_COMMAND_CUT", 21},
+        {"MathCommand", "RF_MATH_COMMAND_PASTE", 22},
+        {"MathStructure", "RF_MATH_STRUCTURE_FORMULA", 0},
+        {"MathStructure", "RF_MATH_STRUCTURE_FRACTION", 1},
+        {"MathStructure", "RF_MATH_STRUCTURE_ROOT", 2},
+        {"MathStructure", "RF_MATH_STRUCTURE_SCRIPT", 3},
+        {"MathStructure", "RF_MATH_STRUCTURE_LIMITS", 4},
+        {"MathStructure", "RF_MATH_STRUCTURE_MATRIX", 5},
+        {"MathStructure", "RF_MATH_STRUCTURE_FENCE", 6},
+        {"MathStructure", "RF_MATH_STRUCTURE_GROUP", 7},
     };
     for (const EnumValue& v : kEnumValues)
         if ((r = e->RegisterEnumValue(v.type, v.name, v.value)) < 0) return bad(r, v.name);
@@ -9181,11 +9315,14 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TextFormat", (int)sizeof(M_RfTextFormat), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTextFormat>()},
         {"TextSelection", (int)sizeof(M_RfTextSelection), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTextSelection>()},
         {"BeforeInput", (int)sizeof(M_RfBeforeInput), asOBJ_VALUE | asGetTypeTraits<M_RfBeforeInput>()},
+        {"MathEditInfo", (int)sizeof(M_RfMathEditInfo), asOBJ_VALUE | asGetTypeTraits<M_RfMathEditInfo>()},
+        {"MathEditState", (int)sizeof(M_RfMathEditState), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfMathEditState>()},
         {"NodeScroll", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"NodeTree", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"NodeDataGrid", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"NodeDock", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"NodeCodeEditor", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"NodeMath", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"NodePropertyGrid", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"NodeNodeGraph", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"NodeControls", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
@@ -9499,6 +9636,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"BeforeInput", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfBeforeInput>},
         {"BeforeInput", asBEHAVE_CONSTRUCT, "void f(const BeforeInput &in other)", valueCopy<M_RfBeforeInput>},
         {"BeforeInput", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfBeforeInput>},
+        {"MathEditInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfMathEditInfo>},
+        {"MathEditInfo", asBEHAVE_CONSTRUCT, "void f(const MathEditInfo &in other)", valueCopy<M_RfMathEditInfo>},
+        {"MathEditInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfMathEditInfo>},
+        {"MathEditState", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfMathEditState>},
         {"IntSignal", asBEHAVE_CONSTRUCT, "void f()", valueCtor<ScriptSignal>},
         {"IntSignal", asBEHAVE_CONSTRUCT, "void f(Context@ ui, const string &in path, int64 initial = 0)", signalNewInt},
         {"IntSignal", asBEHAVE_CONSTRUCT, "void f(const IntSignal &in other)", valueCopy<ScriptSignal>},
@@ -10179,6 +10320,20 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"BeforeInput", "EditInputType inputType", asOFFSET(M_RfBeforeInput, inputType)},
         {"BeforeInput", "string pData", asOFFSET(M_RfBeforeInput, pData)},
         {"BeforeInput", "TextSelection target", asOFFSET(M_RfBeforeInput, target)},
+        {"MathEditInfo", "MathCommand command", asOFFSET(M_RfMathEditInfo, command)},
+        {"MathEditInfo", "string pText", asOFFSET(M_RfMathEditInfo, pText)},
+        {"MathEditInfo", "uint rows", asOFFSET(M_RfMathEditInfo, rows)},
+        {"MathEditInfo", "uint columns", asOFFSET(M_RfMathEditInfo, columns)},
+        {"MathEditState", "bool canUndo", asOFFSET(M_RfMathEditState, canUndo)},
+        {"MathEditState", "bool canRedo", asOFFSET(M_RfMathEditState, canRedo)},
+        {"MathEditState", "bool hasSelection", asOFFSET(M_RfMathEditState, hasSelection)},
+        {"MathEditState", "bool empty", asOFFSET(M_RfMathEditState, empty)},
+        {"MathEditState", "MathStructure structure", asOFFSET(M_RfMathEditState, structure)},
+        {"MathEditState", "uint depth", asOFFSET(M_RfMathEditState, depth)},
+        {"MathEditState", "uint rows", asOFFSET(M_RfMathEditState, rows)},
+        {"MathEditState", "uint columns", asOFFSET(M_RfMathEditState, columns)},
+        {"MathEditState", "uint row", asOFFSET(M_RfMathEditState, row)},
+        {"MathEditState", "uint column", asOFFSET(M_RfMathEditState, column)},
     };
     for (const Property& p : kProperties)
         if ((r = e->RegisterObjectProperty(p.type, p.decl, p.offset)) < 0) return bad(r, p.decl);
@@ -10299,6 +10454,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StoreViewInfo", nullptr, "StoreViewInfo &opAssign(const StoreViewInfo &in other)", valueAssign<M_RfStoreViewInfo>, 0},
         {"TextEditInfo", nullptr, "TextEditInfo &opAssign(const TextEditInfo &in other)", valueAssign<M_RfTextEditInfo>, 0},
         {"BeforeInput", nullptr, "BeforeInput &opAssign(const BeforeInput &in other)", valueAssign<M_RfBeforeInput>, 0},
+        {"MathEditInfo", nullptr, "MathEditInfo &opAssign(const MathEditInfo &in other)", valueAssign<M_RfMathEditInfo>, 0},
         {"Context", nullptr, "UiData@ get_data() property", g_part_ui_data, 0},
         {"Context", nullptr, "UiUndo@ get_undo() property", g_part_ui_undo, 0},
         {"Context", nullptr, "UiStyles@ get_styles() property", g_part_ui_styles, 0},
@@ -10323,6 +10479,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Node", nullptr, "NodeDataGrid get_dataGrid() const property", g_part_node_dataGrid, 0},
         {"Node", nullptr, "NodeDock get_dock() const property", g_part_node_dock, 0},
         {"Node", nullptr, "NodeCodeEditor get_codeEditor() const property", g_part_node_codeEditor, 0},
+        {"Node", nullptr, "NodeMath get_math() const property", g_part_node_math, 0},
         {"Node", nullptr, "NodePropertyGrid get_propertyGrid() const property", g_part_node_propertyGrid, 0},
         {"Node", nullptr, "NodeNodeGraph get_nodeGraph() const property", g_part_node_nodeGraph, 0},
         {"Node", nullptr, "NodeControls get_controls() const property", g_part_node_controls, 0},
@@ -10675,6 +10832,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"UiEditing", nullptr, "bool getSelection(Node node, TextSelection &out selection)", g_rfGetTextSelection, RF_FEATURE_CONTENTEDITABLE_BIT},
         {"UiEditing", nullptr, "void setSelection(const TextSelection &in selection)", g_rfSetTextSelection, RF_FEATURE_CONTENTEDITABLE_BIT},
         {"UiEditing", nullptr, "void setBeforeInputCallback(Node node, BeforeInputFn@+ callback)", g_rfSetBeforeInputCallback, RF_FEATURE_CONTENTEDITABLE_BIT},
+        {"UiEngineTypes", nullptr, "void enableMath()", g_rfEnableMath, RF_FEATURE_WIDGETS_BIT},
+        {"NodeMath", nullptr, "bool edit(const MathEditInfo &in info)", g_rfMathEdit, RF_FEATURE_WIDGETS_BIT},
+        {"NodeMath", nullptr, "MathEditState getEditState()", g_rfMathGetEditState, RF_FEATURE_WIDGETS_BIT},
         {"UiEngineTypes", nullptr, "TypeId registerWidget(const TypeCreateInfo &in info, const string &in className)", g_registerWidget, 0},
         {"UiData", nullptr, "void set(const string &in path, const Value &in value)", g_setSignal, 0},
         {"UiData", nullptr, "Value signal(const string &in path)", g_signal, 0},
@@ -11500,6 +11660,20 @@ int setArg(asIScriptContext* context, asUINT arg, const RfBeforeInput & value, H
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfMathEditInfo & value, Holder& holder) {
+    M_RfMathEditInfo* m = new M_RfMathEditInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfMathEditInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfMathEditState & value, Holder& holder) {
+    M_RfMathEditState* m = new M_RfMathEditState();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfMathEditState*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 // ---- docs of the API, for editors ----
 
 namespace {
@@ -11833,6 +12007,20 @@ const DocEntry kDocs[] = {
     {"LocaleInfo", "What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting."},
     {"LocaleInfo::format", "The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep."},
     {"LocaleInfo::language", "The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep."},
+    {"MathCommand", "What rfMathEdit does to an editable formula (a math node with editable): the commands of a toolbar and of the keys. Each one that changes the formula is one undo step and sends beforeinput and input like the user's own edits."},
+    {"MathEditInfo", "What rfMathEdit does."},
+    {"MathEditInfo::columns", "RF_MATH_COMMAND_MATRIX: the columns (1 to 50). Else 0."},
+    {"MathEditInfo::pText", "RF_MATH_COMMAND_INSERT_TEXT, RF_MATH_COMMAND_INSERT_SYMBOL, RF_MATH_COMMAND_INSERT_TEX and RF_MATH_COMMAND_SET_MATHML: the text. Else NULL."},
+    {"MathEditInfo::rows", "RF_MATH_COMMAND_MATRIX: the rows (1 to 50). Else 0."},
+    {"MathEditState", "The state of an editable formula for a toolbar."},
+    {"MathEditState::column", "The caret's column in the matrix, from 0."},
+    {"MathEditState::columns", "Its columns, else 0."},
+    {"MathEditState::depth", "How deep the caret is: 0 in the content of the formula."},
+    {"MathEditState::empty", "The formula has nothing in it."},
+    {"MathEditState::row", "The caret's row in the matrix, from 0."},
+    {"MathEditState::rows", "In a matrix (the nearest one around the caret): its rows. Else 0."},
+    {"MathEditState::structure", "The part the caret is in."},
+    {"MathStructure", "The part of a formula the caret is in (the nearest one)."},
     {"MeshVertex", "One vertex of a mesh (rfCreateMesh)."},
     {"MeshVertex::color", "Straight alpha 0xAARRGGBB, multiplied with the color of the draw. When every vertex has 0 the mesh has no colors of its own (white)."},
     {"MeshVertex::get_normal", "For lighting. Not used by lines and points. (3 values)"},
@@ -11883,6 +12071,7 @@ const DocEntry kDocs[] = {
     {"Node::get_controls", "Context menus, toasts and drawers."},
     {"Node::get_dataGrid", "The data of a data-grid node."},
     {"Node::get_dock", "The panels of a dock node."},
+    {"Node::get_math", "An editable formula (math with editable): its commands and the state for a toolbar."},
     {"Node::get_nodeGraph", "The view of a node-graph node."},
     {"Node::get_propertyGrid", "The values of a property-grid node."},
     {"Node::get_scroll", "Scrolling of a node (like `element.scrollTo` and `scrollIntoView`)."},
@@ -11966,6 +12155,9 @@ const DocEntry kDocs[] = {
     {"NodeGraphViewInfo::panY", "As panX."},
     {"NodeGraphViewInfo::zoom", "SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom."},
     {"NodeGraphViewMode", "What rfNodeGraphSetView does with the view of a node-graph."},
+    {"NodeMath", "An editable formula (math with editable): its commands and the state for a toolbar."},
+    {"NodeMath::edit", "Run a command on an editable formula, like a button of a toolbar (the caret and the selection are the formula's own). The actions it gives (beforeinput, input, selectionchange) are queued like those of user input. RF_EMPTY when nothing changed; RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable."},
+    {"NodeMath::getEditState", "The state of an editable formula for a toolbar: undo, redo, the selection, the part the caret is in. RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable."},
     {"NodeNodeGraph", "The view of a node-graph node."},
     {"NodeNodeGraph::convertPoint", "Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
     {"NodeNodeGraph::getView", "The pan and zoom of a node-graph node. RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
@@ -12280,7 +12472,7 @@ const DocEntry kDocs[] = {
     {"RF_FEATURE_TIFF_BIT", "TIFF images."},
     {"RF_FEATURE_TOOLS_BIT", "The developer tools of rfInstallTools: the profiler, the inspector, the layout editor and the inspection protocol (feature tools)."},
     {"RF_FEATURE_WEBP_BIT", "WebP images."},
-    {"RF_FEATURE_WIDGETS_BIT", "rf-widgets: rfEnableWidgets, the data grid (feature widgets)."},
+    {"RF_FEATURE_WIDGETS_BIT", "rf-widgets: rfEnableWidgets, the data grid, and math with rfEnableMath (feature widgets)."},
     {"RF_FETCH_ACCEPT_INVALID_CERTS_BIT", "Do not check the TLS certificate. Only for a test server with a certificate of its own."},
     {"RF_FETCH_BODY_BYTES", "pBody as it is; contentType says what it is."},
     {"RF_FETCH_BODY_FORM", "pFields as an HTML form (application/x-www-form-urlencoded)."},
@@ -12394,6 +12586,35 @@ const DocEntry kDocs[] = {
     {"RF_LIFECYCLE_QUIT_REQUESTED", "The system or the user asks the app to quit (log out, shut down, Cmd+Q, the page closes: beforeunload, pagehide). Save now. With rfSetPreventQuit the system's quit is refused where it can be; quit by yourself after asking the user."},
     {"RF_LIFECYCLE_RESUME", "The system woke up, or the page was thawed. Times jumped: check timers and connections."},
     {"RF_LIFECYCLE_SHOWN", "The window can be seen again (visibilitychange to visible). It draws one frame at once."},
+    {"RF_MATH_COMMAND_ADD_COLUMN", "A column after the caret's column."},
+    {"RF_MATH_COMMAND_ADD_ROW", "A row after the caret's row of the matrix the caret is in."},
+    {"RF_MATH_COMMAND_COPY", "Copy the selection: TeX as text, MathML as HTML."},
+    {"RF_MATH_COMMAND_CUT", "Copy the selection and delete it."},
+    {"RF_MATH_COMMAND_DELETE_BACKWARD", "Backspace: into a part from the right; an empty template or script goes; at the start of a part it is taken apart."},
+    {"RF_MATH_COMMAND_DELETE_FORWARD", "Delete."},
+    {"RF_MATH_COMMAND_FRACTION", "A fraction: the selection, or the operand before the caret, is the numerator."},
+    {"RF_MATH_COMMAND_INSERT_SYMBOL", "One symbol in pText: a TeX name without the backslash (alpha, leq, sum, sin, frac) or the symbol itself."},
+    {"RF_MATH_COMMAND_INSERT_TEX", "TeX (the linear form) or MathML in pText, put in at the caret in place of the selection."},
+    {"RF_MATH_COMMAND_INSERT_TEXT", "pText as typed on the keyboard: letters become identifiers, digits numbers, signs operators; / ^ _ and ( make templates; sin, sqrt and pi typed as letters become what they name; \\name starts a command."},
+    {"RF_MATH_COMMAND_MATRIX", "A matrix of rows x columns (1 to 50 each) in parentheses."},
+    {"RF_MATH_COMMAND_PARENTHESES", "Parentheses that grow with their content, around the selection."},
+    {"RF_MATH_COMMAND_PASTE", "Ask the host for the clipboard: MathML or TeX goes in as a formula, other text is typed."},
+    {"RF_MATH_COMMAND_REMOVE_COLUMN", "Remove the caret's column (not the last one)."},
+    {"RF_MATH_COMMAND_REMOVE_ROW", "Remove the caret's row (not the last one)."},
+    {"RF_MATH_COMMAND_ROOT", "A root with an index around the selection; the caret goes to the index."},
+    {"RF_MATH_COMMAND_SELECT_ALL", "Select the whole formula."},
+    {"RF_MATH_COMMAND_SET_MATHML", "The whole formula from MathML in pText (one undo step)."},
+    {"RF_MATH_COMMAND_SQUARE_ROOT", "A square root around the selection."},
+    {"RF_MATH_COMMAND_SUBSCRIPT", "A subscript on the item before the caret, or on the selection."},
+    {"RF_MATH_COMMAND_SUPERSCRIPT", "A superscript on the item before the caret, or on the selection."},
+    {"RF_MATH_STRUCTURE_FENCE", "Between two fences (parentheses)."},
+    {"RF_MATH_STRUCTURE_FORMULA", "The content of the formula itself."},
+    {"RF_MATH_STRUCTURE_FRACTION", "A numerator or a denominator."},
+    {"RF_MATH_STRUCTURE_GROUP", "A styled or framed group."},
+    {"RF_MATH_STRUCTURE_LIMITS", "The limits of a big operator, or what is over or under a base."},
+    {"RF_MATH_STRUCTURE_MATRIX", "A cell of a matrix."},
+    {"RF_MATH_STRUCTURE_ROOT", "A square root, or the base or index of a root."},
+    {"RF_MATH_STRUCTURE_SCRIPT", "A superscript, a subscript or their base."},
     {"RF_MODE_DEBUG", "For the developer: the inspector and the inspection protocol are on, source positions are kept."},
     {"RF_MODE_EDITOR", "Inside an editor that shows and changes the app. Everything of debug mode holds too."},
     {"RF_MODE_RELEASE", "For users: no debug tools, no editor parts."},
@@ -12986,6 +13207,7 @@ const DocEntry kDocs[] = {
     {"UiEngineScripts::reportDiagnostic", "For hosts: report a problem of a script section (a compiler error in load or reload, an error while it runs). It is kept with the section (rfGetScriptDiagnostics; a load or reload starts the list again), and added to the context's diagnostics (rfNextDiagnostic) with the file and the line in the file: for a script inside markup the line of the .rfml file. Allowed inside callbacks."},
     {"UiEngineScripts::setCacheDirectory", "Keep the artifacts of script hosts with a compile stage in this folder too (made when the first one is written), so that the next start of the app takes them from there and compiles nothing. Empty: in memory only."},
     {"UiEngineTypes", "Node types and reflection: register, find and describe types, atoms, the schema."},
+    {"UiEngineTypes::enableMath", "Register the math node type of rf-math with its bundled font (Latin Modern Math): <math tex=\"...\"/>, or MathML as the content of the element. Set the bool property editable (<math editable=\"true\">) and the formula is an equation editor: a caret that moves into numerators, scripts, roots, matrix cells and out, Shift+arrows that select whole parts, typing with templates, undo and the clipboard. Each edit writes the formula back to its text property as MathML (to tex when that is set), so a two-way binding {bind path} follows, and sends the actions of on-beforeinput, on-input and on-selectionchange. A second call does nothing."},
     {"UiEngineTypes::enumerate", "Two-call idiom: pass NULL to get the count, then an array."},
     {"UiEngineTypes::find", "Look a type up by name."},
     {"UiEngineTypes::getAtomName", "The string of an atom; the pointer is valid for the context's lifetime."},

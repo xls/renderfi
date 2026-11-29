@@ -197,6 +197,8 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_TEXT_SELECTION = 91,
     RF_STRUCTURE_TYPE_BEFORE_INPUT = 92,
     RF_STRUCTURE_TYPE_SAVED_STATE_INFO = 93,
+    RF_STRUCTURE_TYPE_MATH_EDIT_INFO = 94,
+    RF_STRUCTURE_TYPE_MATH_EDIT_STATE = 95,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -1255,7 +1257,7 @@ typedef struct RfExtensionProperties {
 
 /* The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT. */
 typedef enum RfFeatureFlagBits {
-    RF_FEATURE_WIDGETS_BIT = 0x00000001, /* rf-widgets: rfEnableWidgets, the data grid (feature widgets). */
+    RF_FEATURE_WIDGETS_BIT = 0x00000001, /* rf-widgets: rfEnableWidgets, the data grid, and math with rfEnableMath (feature widgets). */
     RF_FEATURE_CODE_EDITOR_BIT = 0x00000002, /* The code editor: the rfCodeEditor functions (feature code-editor). */
     RF_FEATURE_LANGUAGE_SERVER_BIT = 0x00000004, /* Language servers for the code editor (feature lsp). */
     RF_FEATURE_TOOLS_BIT = 0x00000008, /* The developer tools of rfInstallTools: the profiler, the inspector, the layout editor and the inspection protocol (feature tools). */
@@ -3105,6 +3107,74 @@ typedef struct RfBeforeInput {
 /* Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library. [thread: owner, reenter: none] */
 typedef RfBool32 (RF_CALL *RfBeforeInputFn)(void* userData, const RfBeforeInput* pInput);
 
+/* What rfMathEdit does to an editable formula (a math node with editable): the commands of a toolbar and of the keys. Each one that changes the formula is one undo step and sends beforeinput and input like the user's own edits. */
+typedef enum RfMathCommand {
+    RF_MATH_COMMAND_INSERT_TEXT = 0, /* pText as typed on the keyboard: letters become identifiers, digits numbers, signs operators; / ^ _ and ( make templates; sin, sqrt and pi typed as letters become what they name; \name starts a command. */
+    RF_MATH_COMMAND_INSERT_SYMBOL = 1, /* One symbol in pText: a TeX name without the backslash (alpha, leq, sum, sin, frac) or the symbol itself. */
+    RF_MATH_COMMAND_INSERT_TEX = 2, /* TeX (the linear form) or MathML in pText, put in at the caret in place of the selection. */
+    RF_MATH_COMMAND_SET_MATHML = 3, /* The whole formula from MathML in pText (one undo step). */
+    RF_MATH_COMMAND_FRACTION = 4, /* A fraction: the selection, or the operand before the caret, is the numerator. */
+    RF_MATH_COMMAND_SQUARE_ROOT = 5, /* A square root around the selection. */
+    RF_MATH_COMMAND_ROOT = 6, /* A root with an index around the selection; the caret goes to the index. */
+    RF_MATH_COMMAND_SUPERSCRIPT = 7, /* A superscript on the item before the caret, or on the selection. */
+    RF_MATH_COMMAND_SUBSCRIPT = 8, /* A subscript on the item before the caret, or on the selection. */
+    RF_MATH_COMMAND_PARENTHESES = 9, /* Parentheses that grow with their content, around the selection. */
+    RF_MATH_COMMAND_MATRIX = 10, /* A matrix of rows x columns (1 to 50 each) in parentheses. */
+    RF_MATH_COMMAND_ADD_ROW = 11, /* A row after the caret's row of the matrix the caret is in. */
+    RF_MATH_COMMAND_ADD_COLUMN = 12, /* A column after the caret's column. */
+    RF_MATH_COMMAND_REMOVE_ROW = 13, /* Remove the caret's row (not the last one). */
+    RF_MATH_COMMAND_REMOVE_COLUMN = 14, /* Remove the caret's column (not the last one). */
+    RF_MATH_COMMAND_DELETE_BACKWARD = 15, /* Backspace: into a part from the right; an empty template or script goes; at the start of a part it is taken apart. */
+    RF_MATH_COMMAND_DELETE_FORWARD = 16, /* Delete. */
+    RF_MATH_COMMAND_SELECT_ALL = 17, /* Select the whole formula. */
+    RF_MATH_COMMAND_UNDO = 18,
+    RF_MATH_COMMAND_REDO = 19,
+    RF_MATH_COMMAND_COPY = 20, /* Copy the selection: TeX as text, MathML as HTML. */
+    RF_MATH_COMMAND_CUT = 21, /* Copy the selection and delete it. */
+    RF_MATH_COMMAND_PASTE = 22, /* Ask the host for the clipboard: MathML or TeX goes in as a formula, other text is typed. */
+    RF_MATH_COMMAND_MAX_ENUM = 0x7FFFFFFF
+} RfMathCommand;
+
+/* The part of a formula the caret is in (the nearest one). */
+typedef enum RfMathStructure {
+    RF_MATH_STRUCTURE_FORMULA = 0, /* The content of the formula itself. */
+    RF_MATH_STRUCTURE_FRACTION = 1, /* A numerator or a denominator. */
+    RF_MATH_STRUCTURE_ROOT = 2, /* A square root, or the base or index of a root. */
+    RF_MATH_STRUCTURE_SCRIPT = 3, /* A superscript, a subscript or their base. */
+    RF_MATH_STRUCTURE_LIMITS = 4, /* The limits of a big operator, or what is over or under a base. */
+    RF_MATH_STRUCTURE_MATRIX = 5, /* A cell of a matrix. */
+    RF_MATH_STRUCTURE_FENCE = 6, /* Between two fences (parentheses). */
+    RF_MATH_STRUCTURE_GROUP = 7, /* A styled or framed group. */
+    RF_MATH_STRUCTURE_MAX_ENUM = 0x7FFFFFFF
+} RfMathStructure;
+
+/* What rfMathEdit does. */
+typedef struct RfMathEditInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfMathCommand command;
+    const char* pText; /* RF_MATH_COMMAND_INSERT_TEXT, RF_MATH_COMMAND_INSERT_SYMBOL, RF_MATH_COMMAND_INSERT_TEX and RF_MATH_COMMAND_SET_MATHML: the text. Else NULL. [nullable] */
+    size_t pTextLength;
+    uint32_t rows; /* RF_MATH_COMMAND_MATRIX: the rows (1 to 50). Else 0. */
+    uint32_t columns; /* RF_MATH_COMMAND_MATRIX: the columns (1 to 50). Else 0. */
+} RfMathEditInfo;
+
+/* The state of an editable formula for a toolbar. */
+typedef struct RfMathEditState {
+    RfStructureType sType;
+    const void* pNext;
+    RfBool32 canUndo;
+    RfBool32 canRedo;
+    RfBool32 hasSelection;
+    RfBool32 empty; /* The formula has nothing in it. */
+    RfMathStructure structure; /* The part the caret is in. */
+    uint32_t depth; /* How deep the caret is: 0 in the content of the formula. */
+    uint32_t rows; /* In a matrix (the nearest one around the caret): its rows. Else 0. */
+    uint32_t columns; /* Its columns, else 0. */
+    uint32_t row; /* The caret's row in the matrix, from 0. */
+    uint32_t column; /* The caret's column in the matrix, from 0. */
+} RfMathEditState;
+
 /* ---- functions ---------------------------------------------------------- */
 
 typedef uint32_t (RF_CALL *PFN_rfGetApiVersion)(void);
@@ -3471,6 +3541,9 @@ typedef RfResult (RF_CALL *PFN_rfGetTextFormat)(RfContext context, RfNode node, 
 typedef RfResult (RF_CALL *PFN_rfGetTextSelection)(RfContext context, RfNode node, RfTextSelection* pSelection);
 typedef RfResult (RF_CALL *PFN_rfSetTextSelection)(RfContext context, const RfTextSelection* pSelection);
 typedef RfResult (RF_CALL *PFN_rfSetBeforeInputCallback)(RfContext context, RfNode node, RfBeforeInputFn callback, void* userData);
+typedef RfResult (RF_CALL *PFN_rfEnableMath)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfMathEdit)(RfContext context, RfNode node, const RfMathEditInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfMathGetEditState)(RfContext context, RfNode node, RfMathEditState* pState);
 
 /* Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works. [thread: free, read] */
 RF_API uint32_t RF_CALL rfGetApiVersion(void);
@@ -5179,6 +5252,20 @@ RF_API RfResult RF_CALL rfSetTextSelection(RfContext context, const RfTextSelect
  * userData (in, optional): Given back to the callback.
  */
 RF_API RfResult RF_CALL rfSetBeforeInputCallback(RfContext context, RfNode node, RfBeforeInputFn callback, void* userData);
+
+/* Register the math node type of rf-math with its bundled font (Latin Modern Math): <math tex="..."/>, or MathML as the content of the element. Set the bool property editable (<math editable="true">) and the formula is an equation editor: a caret that moves into numerators, scripts, roots, matrix cells and out, Shift+arrows that select whole parts, typing with templates, undo and the clipboard. Each edit writes the formula back to its text property as MathML (to tex when that is set), so a two-way binding {bind path} follows, and sends the actions of on-beforeinput, on-input and on-selectionchange. A second call does nothing. [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfEnableMath(RfContext context);
+
+/* Run a command on an editable formula, like a button of a toolbar (the caret and the selection are the formula's own). The actions it gives (beforeinput, input, selectionchange) are queued like those of user input. RF_EMPTY when nothing changed; RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable. [thread: owner] [feature: widgets] [may return RF_EMPTY]
+ * node (in): The math node (0: the focused node).
+ */
+RF_API RfResult RF_CALL rfMathEdit(RfContext context, RfNode node, const RfMathEditInfo* pInfo);
+
+/* The state of an editable formula for a toolbar: undo, redo, the selection, the part the caret is in. RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable. [thread: owner, read] [feature: widgets]
+ * node (in): The math node (0: the focused node).
+ * pState (out)
+ */
+RF_API RfResult RF_CALL rfMathGetEditState(RfContext context, RfNode node, RfMathEditState* pState);
 
 #ifdef __cplusplus
 }

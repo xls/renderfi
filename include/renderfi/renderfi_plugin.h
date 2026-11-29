@@ -404,6 +404,9 @@ typedef struct RfPluginApi {
     PFN_rfGetTextSelection rfGetTextSelection;
     PFN_rfSetTextSelection rfSetTextSelection;
     PFN_rfSetBeforeInputCallback rfSetBeforeInputCallback;
+    PFN_rfEnableMath rfEnableMath;
+    PFN_rfMathEdit rfMathEdit;
+    PFN_rfMathGetEditState rfMathGetEditState;
 } RfPluginApi;
 
 /* The table of this plugin (RF_PLUGIN_INSTALL defines it). */
@@ -780,6 +783,9 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfGetTextSelection = (PFN_rfGetTextSelection)pContext->getProcAddress("rfGetTextSelection", 18);
     rf_plugin_api.rfSetTextSelection = (PFN_rfSetTextSelection)pContext->getProcAddress("rfSetTextSelection", 18);
     rf_plugin_api.rfSetBeforeInputCallback = (PFN_rfSetBeforeInputCallback)pContext->getProcAddress("rfSetBeforeInputCallback", 24);
+    rf_plugin_api.rfEnableMath = (PFN_rfEnableMath)pContext->getProcAddress("rfEnableMath", 12);
+    rf_plugin_api.rfMathEdit = (PFN_rfMathEdit)pContext->getProcAddress("rfMathEdit", 10);
+    rf_plugin_api.rfMathGetEditState = (PFN_rfMathGetEditState)pContext->getProcAddress("rfMathGetEditState", 18);
     return RF_SUCCESS;
 }
 
@@ -1148,6 +1154,9 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfGetTextSelection rf_plugin_api.rfGetTextSelection
 #define rfSetTextSelection rf_plugin_api.rfSetTextSelection
 #define rfSetBeforeInputCallback rf_plugin_api.rfSetBeforeInputCallback
+#define rfEnableMath rf_plugin_api.rfEnableMath
+#define rfMathEdit rf_plugin_api.rfMathEdit
+#define rfMathGetEditState rf_plugin_api.rfMathGetEditState
 
 #define RF_PLUGIN_API_DEFINE_ RF_PLUGIN_C_BEGIN_ RfPluginApi rf_plugin_api; RF_PLUGIN_C_END_
 #define RF_PLUGIN_API_LOAD_(c) do { RfResult r_ = rf_plugin_load_api(c); if (r_ < 0) return r_; } while (0)

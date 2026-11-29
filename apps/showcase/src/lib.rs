@@ -25,6 +25,16 @@ pub mod app;
 pub mod demos;
 mod feature_demo;
 mod gesture_demo;
+#[cfg(not(target_arch = "wasm32"))]
+mod math_demo;
+/// (the web build has no rf-math: the equation editor waits there)
+#[cfg(target_arch = "wasm32")]
+mod math_demo {
+    pub fn init(_: &mut renderfi::Ui) {}
+    pub fn handle(_: &mut renderfi::Ui, _: &renderfi::Action) -> bool {
+        false
+    }
+}
 mod rich_demo;
 mod motion_demo;
 mod virtual_demo;
@@ -286,6 +296,7 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         }
     }
     ui.set_data("speed.text", "1.0x");
+    math_demo::init(ui);
     show.open(ui, 0);
     show
 }
@@ -751,7 +762,7 @@ impl Showcase {
             }
             return true;
         }
-        if self.trees.handle(ui, &mut self.widgets, a) || self.extras.handle(ui, &mut self.widgets, a) || gesture_demo::handle(ui, a) || rich_demo::handle(ui, a) || motion_demo::handle(ui, a) || virtual_demo::handle(ui, a) {
+        if self.trees.handle(ui, &mut self.widgets, a) || self.extras.handle(ui, &mut self.widgets, a) || gesture_demo::handle(ui, a) || rich_demo::handle(ui, a) || math_demo::handle(ui, a) || motion_demo::handle(ui, a) || virtual_demo::handle(ui, a) {
             return true;
         }
         if let Some(selector) = name.strip_prefix("scroll:") {

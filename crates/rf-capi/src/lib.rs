@@ -26,6 +26,8 @@ mod tree;
 mod dock;
 #[cfg(feature = "widgets")]
 mod kit;
+#[cfg(feature = "widgets")]
+mod math;
 pub mod generated;
 mod lifecycle;
 #[cfg(feature = "net")]
@@ -2886,6 +2888,8 @@ pub use signals::*;
 pub use dock::*;
 #[cfg(feature = "widgets")]
 pub use kit::*;
+#[cfg(feature = "widgets")]
+pub use math::*;
 pub use owner::*;
 pub use plugin::*;
 pub use providers::*;

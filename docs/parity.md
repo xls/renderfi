@@ -35,7 +35,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 |---|---|---|---|---|
 | 1. CSS | 80 | 19 | 33 | 3 |
 | 2. DOM and platform APIs | 33 | 21 | 5 | 1 |
-| 3. Library patterns | 25 | 6 | 1 | 0 |
+| 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
@@ -321,6 +321,7 @@ The largest missing parts for a port of a React app:
 | date pickers, color pickers, toasts | widgets of rf-widgets: [date-picker and time-picker](guide/widgets.md#date-picker-and-time-picker) | done | `crates/rf-widgets/tests/overlays.rs` | `widgets/pickers`, `widgets/toast` |
 | command palettes (cmdk) | none. The building blocks are the combo-box and the search-field | missing | | |
 | Markdown, syntax colors, math (react-markdown, KaTeX) | rf-markdown, rf-syntax, rf-math: [markdown](guide/charts-and-markdown.md#markdown), [Math](guide/math.md) | done | `crates/rf-markdown/tests/render.rs`, `crates/rf-math/tests/tex.rs` | `widgets/markdown`, `widgets/code-editor`, `text/math` |
+| equation editors (MathQuill, MathLive) | `<math editable>` of rf-math: a structural caret, templates by typing (`/`, `^`, `_`, `sqrt`), commands and the state for a toolbar, undo, the clipboard as TeX and MathML, a binding as MathML: [Editing formulas](guide/math.md#editing-formulas) | partial | `crates/rf-math/tests/edit.rs`, `crates/rf-math/tests/edit_widget.rs` | `input/math-editor` |
 | undo and redo libraries | rf-app-kit: commands and a stack, undo for a UI: [Undo and redo](guide/app-kit.md#undo-and-redo) | done | `crates/renderfi/examples/guide_appkit.rs` | `widgets/text-fields` |
 
 ## 4. Renderfi-only features

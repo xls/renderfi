@@ -188,5 +188,7 @@ JSValue toJS(JSContext* js, const RfTextEditInfo& value);
 JSValue toJS(JSContext* js, const RfTextFormat& value);
 JSValue toJS(JSContext* js, const RfTextSelection& value);
 JSValue toJS(JSContext* js, const RfBeforeInput& value);
+JSValue toJS(JSContext* js, const RfMathEditInfo& value);
+JSValue toJS(JSContext* js, const RfMathEditState& value);
 
 } // namespace rfqjs

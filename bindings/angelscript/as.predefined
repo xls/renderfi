@@ -120,6 +120,8 @@ enum StructureType {
     RF_STRUCTURE_TYPE_TEXT_SELECTION = 91,
     RF_STRUCTURE_TYPE_BEFORE_INPUT = 92,
     RF_STRUCTURE_TYPE_SAVED_STATE_INFO = 93,
+    RF_STRUCTURE_TYPE_MATH_EDIT_INFO = 94,
+    RF_STRUCTURE_TYPE_MATH_EDIT_STATE = 95,
 }
 
 // Kind of an RfInputEvent.
@@ -1001,6 +1003,45 @@ enum EditInputType {
     RF_EDIT_INPUT_FORMAT_FONT_SIZE = 34,
 }
 
+// What rfMathEdit does to an editable formula (a math node with editable): the commands of a toolbar and of the keys. Each one that changes the formula is one undo step and sends beforeinput and input like the user's own edits.
+enum MathCommand {
+    RF_MATH_COMMAND_INSERT_TEXT = 0,
+    RF_MATH_COMMAND_INSERT_SYMBOL = 1,
+    RF_MATH_COMMAND_INSERT_TEX = 2,
+    RF_MATH_COMMAND_SET_MATHML = 3,
+    RF_MATH_COMMAND_FRACTION = 4,
+    RF_MATH_COMMAND_SQUARE_ROOT = 5,
+    RF_MATH_COMMAND_ROOT = 6,
+    RF_MATH_COMMAND_SUPERSCRIPT = 7,
+    RF_MATH_COMMAND_SUBSCRIPT = 8,
+    RF_MATH_COMMAND_PARENTHESES = 9,
+    RF_MATH_COMMAND_MATRIX = 10,
+    RF_MATH_COMMAND_ADD_ROW = 11,
+    RF_MATH_COMMAND_ADD_COLUMN = 12,
+    RF_MATH_COMMAND_REMOVE_ROW = 13,
+    RF_MATH_COMMAND_REMOVE_COLUMN = 14,
+    RF_MATH_COMMAND_DELETE_BACKWARD = 15,
+    RF_MATH_COMMAND_DELETE_FORWARD = 16,
+    RF_MATH_COMMAND_SELECT_ALL = 17,
+    RF_MATH_COMMAND_UNDO = 18,
+    RF_MATH_COMMAND_REDO = 19,
+    RF_MATH_COMMAND_COPY = 20,
+    RF_MATH_COMMAND_CUT = 21,
+    RF_MATH_COMMAND_PASTE = 22,
+}
+
+// The part of a formula the caret is in (the nearest one).
+enum MathStructure {
+    RF_MATH_STRUCTURE_FORMULA = 0,
+    RF_MATH_STRUCTURE_FRACTION = 1,
+    RF_MATH_STRUCTURE_ROOT = 2,
+    RF_MATH_STRUCTURE_SCRIPT = 3,
+    RF_MATH_STRUCTURE_LIMITS = 4,
+    RF_MATH_STRUCTURE_MATRIX = 5,
+    RF_MATH_STRUCTURE_FENCE = 6,
+    RF_MATH_STRUCTURE_GROUP = 7,
+}
+
 typedef uint ModifierFlags;
 typedef uint PropertyFlags;
 typedef uint ChildSpaceFlags;
@@ -1718,6 +1759,8 @@ class UiEngineTypes {
     EventInfo getEventInfo(TypeId type, uint index);
     // Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets.
     void registerCodeEditor();
+    // Register the math node type of rf-math with its bundled font (Latin Modern Math): <math tex="..."/>, or MathML as the content of the element. Set the bool property editable (<math editable="true">) and the formula is an equation editor: a caret that moves into numerators, scripts, roots, matrix cells and out, Shift+arrows that select whole parts, typing with templates, undo and the clipboard. Each edit writes the formula back to its text property as MathML (to tex when that is set), so a two-way binding {bind path} follows, and sends the actions of on-beforeinput, on-input and on-selectionchange. A second call does nothing.
+    void enableMath();
     // Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields.
     TypeId registerWidget(const TypeCreateInfo &in info, const string &in className);
 }
@@ -1814,6 +1857,8 @@ class Node {
     NodeDock get_dock() const property;
     // The text, language and language server of a code-editor node.
     NodeCodeEditor get_codeEditor() const property;
+    // An editable formula (math with editable): its commands and the state for a toolbar.
+    NodeMath get_math() const property;
     // The values of a property-grid node.
     NodePropertyGrid get_propertyGrid() const property;
     // The view of a node-graph node.
@@ -3822,6 +3867,42 @@ class BeforeInput {
     BeforeInput &opAssign(const BeforeInput &in other);
 }
 
+// What rfMathEdit does.
+class MathEditInfo {
+    MathCommand command;
+    // RF_MATH_COMMAND_INSERT_TEXT, RF_MATH_COMMAND_INSERT_SYMBOL, RF_MATH_COMMAND_INSERT_TEX and RF_MATH_COMMAND_SET_MATHML: the text. Else NULL.
+    string pText;
+    // RF_MATH_COMMAND_MATRIX: the rows (1 to 50). Else 0.
+    uint rows;
+    // RF_MATH_COMMAND_MATRIX: the columns (1 to 50). Else 0.
+    uint columns;
+    MathEditInfo();
+    MathEditInfo(const MathEditInfo &in other);
+    MathEditInfo &opAssign(const MathEditInfo &in other);
+}
+
+// The state of an editable formula for a toolbar.
+class MathEditState {
+    bool canUndo;
+    bool canRedo;
+    bool hasSelection;
+    // The formula has nothing in it.
+    bool empty;
+    // The part the caret is in.
+    MathStructure structure;
+    // How deep the caret is: 0 in the content of the formula.
+    uint depth;
+    // In a matrix (the nearest one around the caret): its rows. Else 0.
+    uint rows;
+    // Its columns, else 0.
+    uint columns;
+    // The caret's row in the matrix, from 0.
+    uint row;
+    // The caret's column in the matrix, from 0.
+    uint column;
+    MathEditState();
+}
+
 // Scrolling of a node (like `element.scrollTo` and `scrollIntoView`).
 class NodeScroll {
     // Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
@@ -3924,6 +4005,14 @@ class NodeCodeEditor {
     string getLanguageServerStatus();
     // Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code.
     bool attachScript(const CodeEditorScriptInfo &in info);
+}
+
+// An editable formula (math with editable): its commands and the state for a toolbar.
+class NodeMath {
+    // Run a command on an editable formula, like a button of a toolbar (the caret and the selection are the formula's own). The actions it gives (beforeinput, input, selectionchange) are queued like those of user input. RF_EMPTY when nothing changed; RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable.
+    bool edit(const MathEditInfo &in info);
+    // The state of an editable formula for a toolbar: undo, redo, the selection, the part the caret is in. RF_ERROR_INVALID_ARGUMENT when the node is not a math node with editable.
+    MathEditState getEditState();
 }
 
 // The values of a property-grid node.
