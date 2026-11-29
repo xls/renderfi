@@ -1,0 +1,12 @@
+/* Observers in markup: in-view and content-width write signals after the
+   layout of a frame, before it is drawn; classes follow them. The fade is
+   a plain transition. */
+.s-obs .badge { padding: 4 10; border-radius: 10; background-color: var(--panel) }
+.s-obs .badge.wide { background-color: var(--accent); color: var(--accent-fg) }
+.s-obs .list { flex-direction: column; width: 360; height: 240; overflow: scroll; scroll-behavior: smooth;
+               border-radius: 8; background-color: var(--panel) }
+.s-obs .o-row { height: 40; padding: 0 12; flex-shrink: 0; align-items: center }
+.s-obs .o-row:nth-child(even) { background-color: #ffffff08 }
+.s-obs .o-text { opacity: 0; transform: translateX(-24px); transition: opacity 0.4s ease-out, transform 0.4s ease-out }
+.s-obs .o-text.shown { opacity: 1; transform: none }
+.s-obs .o-end { height: 48; padding: 0 12; flex-shrink: 0; align-items: center; color: var(--accent) }

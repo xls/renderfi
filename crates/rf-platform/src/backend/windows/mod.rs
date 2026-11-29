@@ -57,6 +57,7 @@
 
 mod clipboard;
 mod com;
+mod darkmode;
 mod dnd;
 mod ffi;
 mod fiber;
@@ -564,6 +565,8 @@ impl WindowsBackend {
             if helper == 0 {
                 return Err(last_error("CreateWindowExW (helper window)"));
             }
+            // Dark common dialogs and menus (the title bar is set per window).
+            darkmode::set(crate::appearance::env_scheme());
             // 0 on Windows before 10 version 1803: see `Shared::timer`.
             let timer = CreateWaitableTimerExW(null(), null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 
@@ -645,5 +648,9 @@ impl BackendImpl for WindowsBackend {
 
     fn appearance(&self) -> Appearance {
         self.shared.settings.get().appearance
+    }
+
+    fn set_preferred_dark(&mut self, dark: Option<bool>) {
+        darkmode::set(dark);
     }
 }

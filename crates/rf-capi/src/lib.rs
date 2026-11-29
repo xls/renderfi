@@ -34,6 +34,7 @@ mod net;
 #[path = "no_net.rs"]
 mod net;
 mod cancel;
+mod observe;
 #[cfg(feature = "router")]
 mod router;
 #[cfg(not(feature = "router"))]
@@ -1109,6 +1110,8 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
         "rotate" => RF_ACTION_ROTATE,
         "rotate-end" => RF_ACTION_ROTATE_END,
         "motion-end" => RF_ACTION_MOTION_END,
+        "resize" => RF_ACTION_RESIZE,
+        "intersect" => RF_ACTION_INTERSECT,
         _ => RF_ACTION_EMIT,
     }
 }
@@ -2765,6 +2768,7 @@ pub use net::{
     rfSocketRelease, rfSocketSend, rfStorageClear, rfStorageGetCount, rfStorageGetItem, rfStorageGetKey, rfStorageOpen, rfStorageRemoveItem, rfStorageSetItem,
 };
 pub use cancel::{rfCancel, rfCreateCancelGroup, rfDestroyCancelGroup, rfGetCancelReason};
+pub use observe::{rfCreateObserver, rfDestroyObserver, rfDisconnectObserver, rfNextObserverEntry, rfObserve, rfUnobserve};
 #[cfg(feature = "router")]
 pub use router::{rfGetRoute, rfNavigate};
 #[cfg(feature = "lsp")]

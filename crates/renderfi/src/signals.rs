@@ -300,6 +300,12 @@ pub const ENV_SIGNALS: &[(&str, &str)] = &[
 ];
 
 impl Signals {
+    /// Some of `props` of `node` are bound to a signal (`in-view={bind
+    /// path}`): observers (observe.rs) look for nodes that want them.
+    pub(crate) fn binds_any(&self, node: NodeId, props: &[Atom]) -> bool {
+        !self.bound.is_empty() && self.bound.get(&node).is_some_and(|b| b.props.iter().any(|(p, _, _)| props.contains(p)))
+    }
+
     /// For memory reports: about the bytes, and how many signals there are.
     pub(crate) fn memory(&self) -> (usize, usize) {
         use rf_util::mem::{map_bytes, vec_bytes};
@@ -1332,7 +1338,7 @@ impl Ui {
     /// that `on-click={open = !open}` gives its node. The expression is
     /// run with the names of the row (`scope`) and of the component
     /// instance the node is in, and its value is written to the signal.
-    fn run_handler(&mut self, node: NodeId, name: &str) {
+    pub(crate) fn run_handler(&mut self, node: NodeId, name: &str) {
         let Some((source, scope)) = name[1..].rsplit_once("}@") else { return };
         let expr = match self.signals.exprs.get(source, Form::Handler) {
             Ok(e) => e,

@@ -46,7 +46,7 @@ Make these lists before you write code. Mark each line `done`, `partial` or `mis
 | feature | parity matrix | status |
 |---|---|---|
 | color-mix() | part 1 | done |
-| IntersectionObserver for lazy pictures | part 2 | partial: pictures are lazy by default, there is no event |
+| IntersectionObserver for lazy pictures | part 2 | done: `<image loading="lazy">`, or `in-view={bind path}` on the row |
 
 ## Libraries
 | library | used for | port as | status |

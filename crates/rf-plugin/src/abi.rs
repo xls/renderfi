@@ -205,6 +205,8 @@ pub const RF_STRUCTURE_TYPE_SIGNAL_CHANGE: RfStructureType = 79;
 pub const RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO: RfStructureType = 80;
 pub const RF_STRUCTURE_TYPE_NAVIGATE_INFO: RfStructureType = 81;
 pub const RF_STRUCTURE_TYPE_ROUTE_INFO: RfStructureType = 82;
+pub const RF_STRUCTURE_TYPE_OBSERVER_INFO: RfStructureType = 83;
+pub const RF_STRUCTURE_TYPE_OBSERVER_ENTRY: RfStructureType = 84;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -382,6 +384,10 @@ pub const RF_ACTION_ROTATE_END: RfActionEvent = 35;
 pub const RF_ACTION_MOTION_END: RfActionEvent = 36;
 /// The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)
 pub const RF_ACTION_NAVIGATE: RfActionEvent = 37;
+/// on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)
+pub const RF_ACTION_RESIZE: RfActionEvent = 38;
+/// on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)
+pub const RF_ACTION_INTERSECT: RfActionEvent = 39;
 
 /// How rfSetMotion moves a value.
 pub type RfMotionKind = i32;
@@ -3157,6 +3163,79 @@ pub struct RfCancelGroupInfo {
     pub timeoutMs: u32,
 }
 
+/// A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. [own: caller, destroy: rfDestroyObserver]
+pub type RfObserver = u64;
+
+/// What an observer watches.
+pub type RfObserverKind = i32;
+/// The size of a box of the node (ResizeObserver).
+pub const RF_OBSERVER_KIND_RESIZE: RfObserverKind = 0;
+/// How much of the node is in the view of a root (IntersectionObserver).
+pub const RF_OBSERVER_KIND_INTERSECTION: RfObserverKind = 1;
+
+/// Which box of a node a resize observer measures.
+pub type RfResizeBox = i32;
+/// Inside the padding (the default, as on the web).
+pub const RF_RESIZE_BOX_CONTENT_BOX: RfResizeBox = 0;
+/// With the padding and the border.
+pub const RF_RESIZE_BOX_BORDER_BOX: RfResizeBox = 1;
+/// The content box in device pixels (times the pixel scale, rounded), for a canvas or a render target that must match the screen.
+pub const RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX: RfResizeBox = 2;
+
+/// How an observer watches. Zero it, set sType and kind; zero means the default for the rest.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfObserverInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub kind: RfObserverKind,
+    /// RESIZE: the box whose size counts. An entry has all three sizes.
+    pub resizeBox: RfResizeBox,
+    /// INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window.
+    pub root: RfNode,
+    /// INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px.
+    pub rootMargin: *const c_char,
+    pub rootMarginLength: usize,
+    /// INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0.
+    pub pThresholds: *const f32,
+    pub thresholdCount: u32,
+    /// INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px.
+    pub scrollMargin: *const c_char,
+    pub scrollMarginLength: usize,
+    /// The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none.
+    pub owner: RfNode,
+}
+
+/// What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfObserverEntry {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub observer: RfObserver,
+    /// The observed node.
+    pub node: RfNode,
+    pub kind: RfObserverKind,
+    /// The UI clock (seconds) of the frame.
+    pub time: f64,
+    /// The size of the content box (0 for a node that is not laid out or is inside display: none).
+    pub contentBox: RfSize,
+    /// The size of the border box.
+    pub borderBox: RfSize,
+    /// The content box in device pixels.
+    pub devicePixelContentBox: RfSize,
+    /// INTERSECTION: the border box of the node on screen (boundingClientRect).
+    pub boundingRect: RfRect,
+    /// INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show).
+    pub intersectionRect: RfRect,
+    /// INTERSECTION: the view of the root, grown by rootMargin.
+    pub rootBounds: RfRect,
+    /// INTERSECTION: the part of the node that shows, 0 to 1 (by area).
+    pub intersectionRatio: f32,
+    /// INTERSECTION: some of the node is in view (also a box of no area that touches the view).
+    pub isIntersecting: RfBool32,
+}
+
 /// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease]
 pub type RfFetch = u64;
 
@@ -4041,6 +4120,12 @@ pub type PFN_rfCreateCancelGroup = unsafe extern "C" fn(RfContext, *const RfCanc
 pub type PFN_rfCancel = unsafe extern "C" fn(RfContext, RfCancelGroup) -> RfResult;
 pub type PFN_rfGetCancelReason = unsafe extern "C" fn(RfContext, RfCancelGroup, *mut RfCancelReason) -> RfResult;
 pub type PFN_rfDestroyCancelGroup = unsafe extern "C" fn(RfContext, RfCancelGroup) -> RfResult;
+pub type PFN_rfCreateObserver = unsafe extern "C" fn(RfContext, *const RfObserverInfo, *mut RfObserver) -> RfResult;
+pub type PFN_rfObserve = unsafe extern "C" fn(RfContext, RfObserver, RfNode) -> RfResult;
+pub type PFN_rfUnobserve = unsafe extern "C" fn(RfContext, RfObserver, RfNode) -> RfResult;
+pub type PFN_rfDisconnectObserver = unsafe extern "C" fn(RfContext, RfObserver) -> RfResult;
+pub type PFN_rfDestroyObserver = unsafe extern "C" fn(RfContext, RfObserver) -> RfResult;
+pub type PFN_rfNextObserverEntry = unsafe extern "C" fn(RfContext, *mut RfObserverEntry) -> RfResult;
 pub type PFN_rfFetch = unsafe extern "C" fn(RfContext, *const RfFetchInfo, RfFetchFn, *mut c_void, RfNetFreeFn, *mut RfFetch) -> RfResult;
 pub type PFN_rfFetchGetState = unsafe extern "C" fn(RfContext, RfFetch, *mut RfFetchEvent) -> RfResult;
 pub type PFN_rfFetchGetHeader = unsafe extern "C" fn(RfContext, RfFetch, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
@@ -4387,6 +4472,12 @@ pub struct Api {
     pub rfCancel: PFN_rfCancel,
     pub rfGetCancelReason: PFN_rfGetCancelReason,
     pub rfDestroyCancelGroup: PFN_rfDestroyCancelGroup,
+    pub rfCreateObserver: PFN_rfCreateObserver,
+    pub rfObserve: PFN_rfObserve,
+    pub rfUnobserve: PFN_rfUnobserve,
+    pub rfDisconnectObserver: PFN_rfDisconnectObserver,
+    pub rfDestroyObserver: PFN_rfDestroyObserver,
+    pub rfNextObserverEntry: PFN_rfNextObserverEntry,
     pub rfFetch: PFN_rfFetch,
     pub rfFetchGetState: PFN_rfFetchGetState,
     pub rfFetchGetHeader: PFN_rfFetchGetHeader,
@@ -4743,6 +4834,12 @@ impl Api {
             rfCancel: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCancel>(f("rfCancel")?) },
             rfGetCancelReason: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetCancelReason>(f("rfGetCancelReason")?) },
             rfDestroyCancelGroup: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyCancelGroup>(f("rfDestroyCancelGroup")?) },
+            rfCreateObserver: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCreateObserver>(f("rfCreateObserver")?) },
+            rfObserve: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfObserve>(f("rfObserve")?) },
+            rfUnobserve: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfUnobserve>(f("rfUnobserve")?) },
+            rfDisconnectObserver: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDisconnectObserver>(f("rfDisconnectObserver")?) },
+            rfDestroyObserver: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDestroyObserver>(f("rfDestroyObserver")?) },
+            rfNextObserverEntry: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNextObserverEntry>(f("rfNextObserverEntry")?) },
             rfFetch: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFetch>(f("rfFetch")?) },
             rfFetchGetState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFetchGetState>(f("rfFetchGetState")?) },
             rfFetchGetHeader: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFetchGetHeader>(f("rfFetchGetHeader")?) },

@@ -157,6 +157,8 @@ RF_STRUCTURE_TYPE_SIGNAL_CHANGE = 79
 RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO = 80
 RF_STRUCTURE_TYPE_NAVIGATE_INFO = 81
 RF_STRUCTURE_TYPE_ROUTE_INFO = 82
+RF_STRUCTURE_TYPE_OBSERVER_INFO = 83
+RF_STRUCTURE_TYPE_OBSERVER_ENTRY = 84
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -258,6 +260,8 @@ RF_ACTION_ROTATE = 34
 RF_ACTION_ROTATE_END = 35
 RF_ACTION_MOTION_END = 36
 RF_ACTION_NAVIGATE = 37
+RF_ACTION_RESIZE = 38
+RF_ACTION_INTERSECT = 39
 
 RfMotionKind = ctypes.c_int32
 RF_MOTION_KIND_SET = 0
@@ -2330,6 +2334,58 @@ class RfCancelGroupInfo(_Struct):
     ]
     _stype_ = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO
 
+RfObserver = ctypes.c_uint64
+RfObserverKind = ctypes.c_int32
+RF_OBSERVER_KIND_RESIZE = 0
+RF_OBSERVER_KIND_INTERSECTION = 1
+
+RfResizeBox = ctypes.c_int32
+RF_RESIZE_BOX_CONTENT_BOX = 0
+RF_RESIZE_BOX_BORDER_BOX = 1
+RF_RESIZE_BOX_DEVICE_PIXEL_CONTENT_BOX = 2
+
+
+class RfObserverInfo(_Struct):
+    """How an observer watches. Zero it, set sType and kind; zero means the default for the rest."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("kind", RfObserverKind),
+        ("resizeBox", RfResizeBox),
+        ("root", RfNode),
+        ("rootMargin", ctypes.POINTER(ctypes.c_char)),
+        ("rootMarginLength", ctypes.c_size_t),
+        ("pThresholds", ctypes.POINTER(ctypes.c_float)),
+        ("thresholdCount", ctypes.c_uint32),
+        ("scrollMargin", ctypes.POINTER(ctypes.c_char)),
+        ("scrollMarginLength", ctypes.c_size_t),
+        ("owner", RfNode),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_OBSERVER_INFO
+    _strings_ = ("rootMargin", "scrollMargin",)
+    __setattr__ = _Struct._set_field
+
+
+class RfObserverEntry(_Struct):
+    """What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it)."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("observer", RfObserver),
+        ("node", RfNode),
+        ("kind", RfObserverKind),
+        ("time", ctypes.c_double),
+        ("contentBox", RfSize),
+        ("borderBox", RfSize),
+        ("devicePixelContentBox", RfSize),
+        ("boundingRect", RfRect),
+        ("intersectionRect", RfRect),
+        ("rootBounds", RfRect),
+        ("intersectionRatio", ctypes.c_float),
+        ("isIntersecting", RfBool32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_OBSERVER_ENTRY
+
 RfFetch = ctypes.c_uint64
 RfSocket = ctypes.c_uint64
 RfHttpMethod = ctypes.c_int32
@@ -3097,6 +3153,12 @@ _SIGNATURES = {
     "rfCancel": (RfResult, [RfContext, RfCancelGroup]),
     "rfGetCancelReason": (RfResult, [RfContext, RfCancelGroup, ctypes.POINTER(RfCancelReason)]),
     "rfDestroyCancelGroup": (RfResult, [RfContext, RfCancelGroup]),
+    "rfCreateObserver": (RfResult, [RfContext, ctypes.POINTER(RfObserverInfo), ctypes.POINTER(RfObserver)]),
+    "rfObserve": (RfResult, [RfContext, RfObserver, RfNode]),
+    "rfUnobserve": (RfResult, [RfContext, RfObserver, RfNode]),
+    "rfDisconnectObserver": (RfResult, [RfContext, RfObserver]),
+    "rfDestroyObserver": (RfResult, [RfContext, RfObserver]),
+    "rfNextObserverEntry": (RfResult, [RfContext, ctypes.POINTER(RfObserverEntry)]),
     "rfFetch": (RfResult, [RfContext, ctypes.POINTER(RfFetchInfo), RfFetchFn, ctypes.c_void_p, RfNetFreeFn, ctypes.POINTER(RfFetch)]),
     "rfFetchGetState": (RfResult, [RfContext, RfFetch, ctypes.POINTER(RfFetchEvent)]),
     "rfFetchGetHeader": (RfResult, [RfContext, RfFetch, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
@@ -3370,6 +3432,13 @@ def find_function(lib, context, name):
         return None
     return pInfo
 
+def next_observer_entry(lib, context):
+    """Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order. Returns None for RF_EMPTY."""
+    pEntry = RfObserverEntry()
+    if _ok(lib, context, lib.rfNextObserverEntry(context, ctypes.byref(pEntry)), "rfNextObserverEntry") == RF_EMPTY:
+        return None
+    return pEntry
+
 def socket_next_event(lib, context, socket):
     """Take the next event of a socket that has no callback. RF_EMPTY when there is none. Returns None for RF_EMPTY."""
     pEvent = RfSocketEvent()
@@ -3414,6 +3483,12 @@ def create_cancel_group(lib, context, pInfo):
     pGroup = RfCancelGroup()
     _ok(lib, context, lib.rfCreateCancelGroup(context, ctypes.byref(pInfo), ctypes.byref(pGroup)), "rfCreateCancelGroup")
     return Owned(lib.rfDestroyCancelGroup, pGroup, context)
+
+def create_observer(lib, context, pInfo):
+    """Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist. Returns an Owned: `with` (or close()) frees it with rfDestroyObserver."""
+    pObserver = RfObserver()
+    _ok(lib, context, lib.rfCreateObserver(context, ctypes.byref(pInfo), ctypes.byref(pObserver)), "rfCreateObserver")
+    return Owned(lib.rfDestroyObserver, pObserver, context)
 
 def create_store(lib, pInfo):
     """Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. Returns an Owned: `with` (or close()) frees it with rfDestroyStore."""

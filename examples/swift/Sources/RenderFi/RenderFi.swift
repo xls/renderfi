@@ -134,6 +134,8 @@ public enum StructureType: Int32 {
     case cancelGroupInfo = 80
     case navigateInfo = 81
     case routeInfo = 82
+    case observerInfo = 83
+    case observerEntry = 84
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -338,6 +340,10 @@ public enum ActionEvent: Int32 {
     case motionEnd = 36
     /// The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)
     case navigate = 37
+    /// on-resize: the content box of the node got another size after a layout; dx, dy are its width and height (rfUpdate queues it)
+    case resize = 38
+    /// on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)
+    case intersect = 39
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1416,6 +1422,32 @@ public enum CancelReason: Int32 {
     public var c: RfCancelReason { RfCancelReason(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfCancelReason) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What an observer watches.
+public enum ObserverKind: Int32 {
+    /// The size of a box of the node (ResizeObserver).
+    case resize = 0
+    /// How much of the node is in the view of a root (IntersectionObserver).
+    case intersection = 1
+    /// The C value, for the C functions.
+    public var c: RfObserverKind { RfObserverKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfObserverKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Which box of a node a resize observer measures.
+public enum ResizeBox: Int32 {
+    /// Inside the padding (the default, as on the web).
+    case contentBox = 0
+    /// With the padding and the border.
+    case borderBox = 1
+    /// The content box in device pixels (times the pixel scale, rounded), for a canvas or a render target that must match the screen.
+    case devicePixelContentBox = 2
+    /// The C value, for the C functions.
+    public var c: RfResizeBox { RfResizeBox(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfResizeBox) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// The method of an HTTP request.
@@ -3967,6 +3999,49 @@ public final class Context {
         return res__
     }
 
+    /// Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist.
+    public func createObserver(_ pInfo: RfObserverInfo) throws -> Observer {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_OBSERVER_INFO
+        var pObserver_ = RfObserver()
+        let res__ = try check(rfCreateObserver(handle, &pInfo_, &pObserver_), "rfCreateObserver")
+        _ = res__
+        return Observer(pObserver_, context: self)
+    }
+
+    /// Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing.
+    @discardableResult public func observe(_ observer: RfObserver, _ node: Node) throws -> Int32 {
+        let res__ = try check(rfObserve(handle, observer, node.handle), "rfObserve")
+        return res__
+    }
+
+    /// Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it.
+    @discardableResult public func unobserve(_ observer: RfObserver, _ node: Node) throws -> Int32 {
+        let res__ = try check(rfUnobserve(handle, observer, node.handle), "rfUnobserve")
+        return res__
+    }
+
+    /// Stop watching all nodes (observer.disconnect). The observer can watch nodes again.
+    @discardableResult public func disconnectObserver(_ observer: RfObserver) throws -> Int32 {
+        let res__ = try check(rfDisconnectObserver(handle, observer), "rfDisconnectObserver")
+        return res__
+    }
+
+    /// End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid.
+    @discardableResult public func destroyObserver(_ observer: RfObserver) throws -> Int32 {
+        let res__ = try check(rfDestroyObserver(handle, observer), "rfDestroyObserver")
+        return res__
+    }
+
+    /// Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order.
+    public func nextObserverEntry() throws -> RfObserverEntry? {
+        var pEntry_ = RfObserverEntry()
+        pEntry_.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY
+        let res__ = try check(rfNextObserverEntry(handle, &pEntry_), "rfNextObserverEntry")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pEntry_
+    }
+
     // rfFetch: not wrapped by the rules, call the C function.
     /// Where a request is now: type is DONE once it ended.
     public func fetchGetState(_ fetch: RfFetch) throws -> RfFetchEvent {
@@ -4194,6 +4269,22 @@ public final class CancelGroup {
 
     deinit {
         rfDestroyCancelGroup(context.handle, handle)
+    }
+}
+
+/// A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed.
+/// Owns the handle: rfDestroyObserver frees it when this goes (the context stays alive until then).
+public final class Observer {
+    public let handle: RfObserver
+    public let context: Context
+
+    init(_ handle: RfObserver, context: Context) {
+        self.handle = handle
+        self.context = context
+    }
+
+    deinit {
+        rfDestroyObserver(context.handle, handle)
     }
 }
 

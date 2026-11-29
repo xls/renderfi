@@ -6627,6 +6627,86 @@ impl FrameState {
         outside(self.ink_of(ctx, ink, id), off, clip)
     }
 
+    /// For intersection observers (observe.rs): what of the inside of
+    /// `parent` can be in the view of `root` (`None`: the window), with the
+    /// view grown by `grow` (left, top, right, bottom, in pixels; negative
+    /// shrinks) and the box of each scroll container in between grown by
+    /// `scroll_grow` (its size, in that order; the `scrollMargin` of the web). Like `clip_of`, but only geometry counts (opacity and
+    /// effects do not move boxes), and the boxes that clip above the root
+    /// do not cut its view, as on the web. `Inside::All` where it is not
+    /// known (a transform, a node drawn out of tree order).
+    pub(crate) fn observer_view(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, parent: NodeId, root: Option<NodeId>, grow: Bounds, scroll_grow: &dyn Fn((f32, f32)) -> Bounds) -> crate::skip::Inside {
+        use crate::skip::Inside;
+        let mut path: Vec<NodeId> = std::iter::successors(Some(parent), |&n| ctx.node(n).and_then(|n| n.parent)).collect();
+        if self.root.is_none() || path.last().copied() != self.root {
+            return Inside::Nothing; // not in the tree that shows
+        }
+        if path.iter().any(|&n| self.layout_style(n).is_none_or(|s| s.layout.display == L::Display::None)) || (!self.skips.is_empty() && path.iter().any(|&p| self.skips.skipped(p))) {
+            return Inside::Nothing;
+        }
+        if let Some(r) = root {
+            // (a node that is not inside the root is never in its view)
+            let Some(at) = path.iter().position(|&n| n == r) else { return Inside::Nothing };
+            // (the nodes above the root move the root and the nodes inside alike)
+            if path[at + 1..].iter().any(|&p| self.fixed.contains(&p) || self.layout(p).is_some_and(|l| l.style.paint.transform.is_some() || l.transform_animating)) {
+                return Inside::All;
+            }
+        }
+        let Some(origin) = self.layout(parent).map(|l| (l.rect.x, l.rect.y)) else { return Inside::Nothing };
+        if self.spaces || self.lift_path.contains(&parent) {
+            return Inside::All;
+        }
+        let (w, h) = (f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2));
+        let mut clip: Bounds = match root {
+            None => [-grow[0], -grow[1], w + grow[2], h + grow[3]],
+            Some(_) => [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY],
+        };
+        let mut off = (0.0f32, 0.0f32);
+        let mut inside_root = root.is_none();
+        path.reverse();
+        for &p in &path {
+            let Some(pl) = self.layout(p) else { return Inside::All };
+            let ps = &pl.style.paint;
+            if inside_root && (ps.transform.is_some() || pl.transform_animating || pl.layout_animating || pl.placing().is_some() || pl.child_space().is_some() || self.lifted.contains(&p) || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p))) {
+                return Inside::All;
+            }
+            let b = pl.style.layout.border;
+            let pad = [pl.rect.x + b.left - off.0, pl.rect.y + b.top - off.1, pl.rect.x + pl.rect.width - b.right - off.0, pl.rect.y + pl.rect.height - b.bottom - off.1];
+            if Some(p) == root {
+                clip = [pad[0] - grow[0], pad[1] - grow[1], pad[2] + grow[2], pad[3] + grow[3]];
+                inside_root = true;
+            } else if inside_root && ps.clip {
+                let g = scroll_grow((pad[2] - pad[0], pad[3] - pad[1]));
+                clip = intersection(clip, [pad[0] - g[0], pad[1] - g[1], pad[2] + g[2], pad[3] + g[3]]);
+            }
+            if ps.clip
+                && let Some(s) = scroll.get(&p)
+            {
+                off = (off.0 + s.0, off.1 + s.1);
+            }
+        }
+        Inside::Clip { clip, off, origin }
+    }
+
+    /// For observers: the border box of `node` from its parent's corner
+    /// (left, top, right, bottom), as the last layout placed it. `None`:
+    /// no box, or a box that may be drawn elsewhere (a transform, a motion,
+    /// position fixed or sticky): look at the node itself.
+    pub(crate) fn rect_in_parent(&self, node: NodeId) -> Option<Bounds> {
+        let l = self.layout(node)?;
+        if l.style.paint.transform.is_some() || l.transform_animating || l.layout_animating || self.fixed.contains(&node) || self.sticky.contains(&node) || self.lifted.contains(&node) || (!self.poses.is_empty() && self.poses.contains_key(&node)) {
+            return None;
+        }
+        let local = self.local.borrow();
+        local.rects.get(node.index()?)?.map(|l| [l.rect.x, l.rect.y, l.rect.x + l.rect.width, l.rect.y + l.rect.height])
+    }
+
+    /// For observers: a node is inside a node whose content is skipped
+    /// (`content-visibility`), so it has no box that shows.
+    pub(crate) fn in_skipped(&self, ctx: &Context, node: NodeId) -> bool {
+        !self.skips.is_empty() && std::iter::successors(ctx.node(node).and_then(|n| n.parent), |&n| ctx.node(n).and_then(|n| n.parent)).any(|p| self.skips.skipped(p))
+    }
+
     /// What the nodes of `path` (a node and the nodes above it, up to the
     /// root) leave to see of what is inside the first: the window cut by
     /// every node of the path that clips, and the scroll offsets of those
