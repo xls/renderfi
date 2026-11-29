@@ -122,7 +122,6 @@ fn settings_form() {
     handle(&mut h, a);
     let a = h.press_on("volume", Key::Right);
     handle(&mut h, a);
-    drop(handle);
     assert_eq!((s.name.as_str(), s.autosave, s.volume), ("Ada", true, 41.0));
     for a in h.click("reset") {
         saved |= settings_action(&mut h.ui, &mut s, &a);

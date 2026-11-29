@@ -818,6 +818,11 @@ impl Platform {
     pub fn set_preferred_dark(&self, dark: Option<bool>) {
         self.imp().set_preferred_dark(dark);
     }
+    /// The headless platform: the calls of [`Platform::set_preferred_dark`]
+    /// so far, oldest first (for tests). Other backends give none.
+    pub fn preferred_dark_calls(&self) -> Vec<Option<bool>> {
+        self.imp().preferred_dark_calls()
+    }
     /// Gives `handler` what the OS asks of the app as a whole
     /// ([`AppEvent`]). It is called on the UI thread, from inside
     /// `wait_events`; requests that came before (at launch) are given at
@@ -876,6 +881,14 @@ impl Window {
     /// Current scale factor (physical pixels per logical pixel).
     pub fn scale(&self) -> f32 {
         self.imp.size().2
+    }
+    /// The safe area insets: how far a notch, round corners or a home bar
+    /// cover the window from its top, right, bottom and left edge, in
+    /// logical pixels (CSS `env(safe-area-inset-top)` ...). The web
+    /// backend reads the browser's own `env()` values; a desktop window
+    /// has none (all 0). A `Resized` event comes when they change.
+    pub fn safe_area(&self) -> [f32; 4] {
+        self.imp.safe_area()
     }
     /// The stripe layout of the screen the window is on: `RF_SUBPIXEL` when
     /// set, else what the window system reports (Wayland: `wl_output`

@@ -116,6 +116,7 @@
       {"name": "RF_STRUCTURE_TYPE_WATCH_INFO", "value": 78, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_SIGNAL_CHANGE", "value": 79, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO", "value": 80, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_CSS_ENV_INFO", "value": 81, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_NAVIGATE_INFO", "value": 81, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_ROUTE_INFO", "value": 82, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_OBSERVER_INFO", "value": 83, "doc": ""},
@@ -279,7 +280,17 @@
       {"name": "RF_LENGTH_UNIT_EXPR", "value": 12, "doc": "A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value."},
       {"name": "RF_LENGTH_UNIT_MIN_CONTENT", "value": 13, "doc": "min-content: the smallest size the content can take (number ignored)."},
       {"name": "RF_LENGTH_UNIT_MAX_CONTENT", "value": 14, "doc": "max-content: the size of the content without wrapping (number ignored)."},
-      {"name": "RF_LENGTH_UNIT_FIT_CONTENT", "value": 15, "doc": "fit-content: the content's size, within the space offered (number ignored)."}
+      {"name": "RF_LENGTH_UNIT_FIT_CONTENT", "value": 15, "doc": "fit-content: the content's size, within the space offered (number ignored)."},
+      {"name": "RF_LENGTH_UNIT_CQW", "value": 16, "doc": "Percent of the nearest container's width."},
+      {"name": "RF_LENGTH_UNIT_CQH", "value": 17, "doc": "Percent of the nearest container's height."},
+      {"name": "RF_LENGTH_UNIT_CQI", "value": 18, "doc": "Percent of the nearest container's inline size (its width)."},
+      {"name": "RF_LENGTH_UNIT_CQB", "value": 19, "doc": "Percent of the nearest container's block size (its height)."},
+      {"name": "RF_LENGTH_UNIT_CQMIN", "value": 20, "doc": "Percent of the smaller side of the nearest container."},
+      {"name": "RF_LENGTH_UNIT_CQMAX", "value": 21, "doc": "Percent of the larger side of the nearest container."},
+      {"name": "RF_LENGTH_UNIT_LH", "value": 22, "doc": "Times the node's line height."},
+      {"name": "RF_LENGTH_UNIT_RLH", "value": 23, "doc": "Times the root node's line height."},
+      {"name": "RF_LENGTH_UNIT_CAP", "value": 24, "doc": "The height of a capital letter (taken as 0.7 em)."},
+      {"name": "RF_LENGTH_UNIT_IC", "value": 25, "doc": "The width of a CJK ideograph (taken as one em)."}
     ]},
     {"kind": "enum", "name": "RfSubpixelOrder", "type": "int32_t", "doc": "How the color stripes of the screen's pixels are laid out (for LCD text).", "values": [
       {"name": "RF_SUBPIXEL_ORDER_UNKNOWN", "value": 0, "doc": "Not known: text uses gray smoothing."},
@@ -398,6 +409,16 @@
       {"name": "setX", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "setY", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "behavior", "type": "RfScrollBehavior", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfCssEnvInfo", "sType": "RF_STRUCTURE_TYPE_CSS_ENV_INFO", "doc": "What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "safeAreaInsetTop", "type": "float", "array": null, "len": null, "nullable": false, "doc": "env(safe-area-inset-top) in logical pixels."},
+      {"name": "safeAreaInsetRight", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "safeAreaInsetBottom", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "safeAreaInsetLeft", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "hasTitlebarArea", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."},
+      {"name": "titlebarArea", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfScrollToIndexInfo", "sType": "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", "doc": "How rfScrollToIndex shows a row of a virtual repeat.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -1680,9 +1701,13 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "mode", "type": "RfMode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetPreferredColorScheme", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. (rfSetSkinScheme picks the side of a widget skin.)", "params": [
+    {"kind": "function", "name": "rfSetPreferredColorScheme", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "scheme", "type": "RfPreferredColorScheme", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetCssEnv", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfCssEnvInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetSubpixelOrder", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

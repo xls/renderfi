@@ -125,7 +125,7 @@ pub use gesture::{Axis, Pan, PanStep, PinchPhase};
 pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
-    Atom, Color, Context, Error, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
+    Atom, Color, Context, CssEnv, Error, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
@@ -180,6 +180,8 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("sandbox", cfg!(feature = "sandbox")),
     ("html-preset", cfg!(feature = "html-preset")),
     ("contenteditable", cfg!(feature = "contenteditable")),
+    ("observers", cfg!(feature = "observers")),
+    ("virtual-lists", cfg!(feature = "virtual-lists")),
     ("inspect", cfg!(feature = "inspect")),
     ("accessibility", cfg!(feature = "accessibility")),
     ("animations", cfg!(feature = "animations")),
@@ -901,6 +903,8 @@ impl Ui {
             contrast: self.look.contrast,
             hover: self.look.hover,
             pointer: self.look.pointer,
+            // (1 until a renderer or the window sets the scale)
+            resolution: if self.frame.pixel_scale > 0.0 { self.frame.pixel_scale } else { 1.0 },
         }
     }
 
@@ -929,9 +933,18 @@ impl Ui {
     /// (prefers-color-scheme)`: `Some(Dark)` or `Some(Light)` whatever the
     /// system says, `None` to follow the system again. (The C API calls
     /// it `rfSetPreferredColorScheme`. The light or dark side of a widget
-    /// skin is another thing: `rf_widgets::skin::set_scheme`.)
+    /// skin is another thing: `rf_widgets::skin::set_scheme`.) In a window
+    /// of rf-app the system's dialogs and menus follow it too (Windows).
     pub fn set_preferred_color_scheme(&mut self, scheme: Option<ColorScheme>) {
         self.set_look(Look { forced_scheme: scheme, ..self.look });
+    }
+
+    /// The app's own choice of color scheme
+    /// ([`Ui::set_preferred_color_scheme`]): `None` follows the system.
+    /// rf-app's `AppWindow` gives it to the platform, so the system's
+    /// dialogs and menus (Windows) use the same scheme.
+    pub fn chosen_color_scheme(&self) -> Option<ColorScheme> {
+        self.look.forced_scheme
     }
 
     /// The color scheme `@media (prefers-color-scheme)` sees now.
@@ -1568,7 +1581,28 @@ impl Ui {
         if scale > 0.0 && scale != self.frame.pixel_scale {
             self.frame.pixel_scale = scale;
             self.frame.invalidate_paint();
+            // `@media (min-resolution: 2dppx)`: decided when the index is
+            // made, so a new index (only when a sheet asks)
+            if self.sheets.iter().any(|(_, s)| s.rules.iter().any(|r| r.media.as_ref().is_some_and(rf_markup::Media::reads_resolution))) {
+                self.rebuild_style_index();
+            }
         }
+    }
+
+    /// Set what CSS `env()` reads: the safe area insets of a screen with a
+    /// notch or round corners (`env(safe-area-inset-top)` ...) and the
+    /// title bar area of a window whose content goes under the title bar
+    /// (`env(titlebar-area-x)` ...). All 0 and no title bar area by
+    /// default (a desktop window). rf-app sets it from the platform. Only
+    /// the nodes whose styles read `env()` are styled again. (The C API
+    /// calls it `rfSetCssEnv`.)
+    pub fn set_css_env(&mut self, env: CssEnv) {
+        self.frame.set_css_env(env);
+    }
+
+    /// What CSS `env()` reads now (see [`Ui::set_css_env`]).
+    pub fn css_env(&self) -> CssEnv {
+        self.frame.css_env()
     }
 
     /// How the color stripes of the screen's pixels are laid out; `None`
@@ -1726,6 +1760,8 @@ mod space3d_tests;
 mod single_transform_tests;
 #[cfg(test)]
 mod object_fit_tests;
+#[cfg(test)]
+mod values_tests;
 #[cfg(test)]
 mod kept_tests;
 mod exit;

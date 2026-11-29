@@ -14,15 +14,14 @@ fn bindings_bytes(ui: &Ui) -> u64 {
     ui.memory_usage().entries.iter().find(|e| e.category == "data/bindings").map_or(0, |e| e.bytes)
 }
 
-/// BUG (leak): every row of a `<repeat>` that is built adds entries to the
-/// binding table (`data.bindings`: one per `{item.field}`), keyed by
-/// `list.key.field`. When the row goes away (scrolled out of a virtual
-/// list, or removed from the list) its nodes are destroyed and its values
-/// are forgotten, but the binding entries stay: a key string and a vector
-/// for every row that was ever shown. A log or chat view whose rows have
-/// new keys all the time grows without bound.
+/// Every field of a row is a signal (`list.key.field`), and every
+/// `{item.field}` of a built row reads it. When rows go away (scrolled out
+/// of a virtual list, or removed from the list) their signals are freed.
+/// The bug was that the store kept the memory of the most rows it ever
+/// had: the free slots, the readers' lists of the freed signals, and the
+/// tables at their largest. Now freed slots at the end go away and the
+/// tables shrink, so an emptied list gives its memory back.
 #[test]
-#[ignore = "bug: data bindings of removed repeat rows are never dropped (leak)"]
 fn bindings_of_removed_rows_are_dropped() {
     let mut ui = Ui::with_threads(1);
     let root = ui.load_markup(PAGE).unwrap();

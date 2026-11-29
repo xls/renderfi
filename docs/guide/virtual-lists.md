@@ -2,6 +2,8 @@
 
 A list of 100 000 rows does not need 100 000 sets of nodes. A **virtual list** builds only the rows near the view of its scroll container, and builds the others when they come into view. It is one building block: a `<repeat>` with `item-size`, `virtual` or `estimate-size`. The rows are plain markup with bindings, so they can be anything: a line of text, a card, a message, a photo.
 
+Virtual lists are the renderfi Cargo feature `virtual-lists` (on by default; see [slim builds](slim-builds.md)).
+
 | what you want | write |
 |---|---|
 | rows of one height (the fastest form) | `<repeat each={rows} item-size="24">` |

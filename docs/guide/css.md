@@ -435,7 +435,7 @@ The handler properties (`on-click` ...) and the accessibility properties (`role`
 | form | where | examples |
 |---|---|---|
 | number | lengths, floats | `8`, `8px`, `0.5`, `1.5em`, `50%` (for `opacity`, `font-size`, `line-height`) |
-| length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `2em`, `1.5rem`, `10vw`, `calc(100% - 2rem)`, `min(100%, 40rem)`, `clamp(1rem, 2.5vw, 2rem)` |
+| length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `2em`, `1.5rem`, `10vw`, `100dvh`, `2lh`, `calc(100% - 2rem)`, `min(100%, 40rem)`, `clamp(1rem, 2.5vw, 2rem)`, `round(33%, 8px)`, `env(safe-area-inset-top)` |
 | edges | `margin`, `padding` | `8`, `4 8`, `4 8 2`, `4 8 2 1` |
 | color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `hsl(210 50% 40%)`, `hsla()`, `hwb(120 20% 40%)`, `lab(50 20 20)`, `lch(54 107 41)`, `oklch(0.63 0.26 29)`, `oklab(0.63 0.22 0.13)`, `color(display-p3 1 0.5 0)`, `color-mix(in oklab, red 30%, blue)`, `light-dark(black, white)`, `rgb(from red r g b / 50%)`, `transparent`, `currentColor`, and every CSS color name (`navy`, `rebeccapurple` ...) |
 | keyword | enums | `column`, `space-between` |
@@ -450,10 +450,29 @@ The other units are the web's:
 | `rem` | the root node's font size |
 | `vw`, `vh` | 1% of the window's width, height |
 | `vmin`, `vmax` | 1% of the window's smaller, larger side |
+| `svh`, `lvh`, `dvh`, `svw`, `lvw`, `dvw`, `svmin` ... `dvmax` | the same as `vh`, `vw`, `vmin` and `vmax`: a window has no browser bars that come and go, so the small, large and dynamic viewports are one |
+| `vi`, `vb` (and `svi` ... `dvb`) | the same as `vw` and `vh`: the inline axis is always horizontal |
 | `ch`, `ex` | half an em (the font is not measured for them) |
+| `cap` | 0.7 em; `ic`: one em |
+| `lh` | the node's line height (for `line-height` itself: the parent's) |
+| `rlh` | the root node's line height |
+| `cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax` | 1% of the nearest container (see [@container](#container)) |
 
 These units become pixels when the style is computed, so layout pays nothing for them.
-A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` makes a window resize restyle every node (as a media query that changes does); without them a resize restyles only the root.
+A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` (in any form) makes a window resize restyle every node (as a media query that changes does); without them a resize restyles only the root.
+On the web build the canvas has the size of the visible page, so the viewport units measure what a browser calls the dynamic viewport.
+
+`env(name)` and `env(name, fallback)` give a length that the platform reports. `safe-area-inset-top`, `-right`, `-bottom` and `-left` are the parts of the window that a notch, round corners or a home bar cover; they are 0 on a desktop window. `titlebar-area-x`, `-y`, `-width` and `-height` are the title bar area of a window whose content goes under its title bar; while there is none, `env()` gives the fallback (0 without one). A name that renderfi does not know gives the fallback; without a fallback the value is an error. `env()` goes in every length, also inside `calc()`, `min()`, `max()` and `clamp()`.
+The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area })` (C: `rfSetCssEnv` with an `RfCssEnvInfo`). rf-app's window sets the safe area from the platform (`Window::safe_area`): the web build reads the browser's own `env(safe-area-inset-*)`, and a desktop window has none. A change styles again only the nodes whose styles read `env()`.
+
+```css
+.toolbar {
+  padding-top: env(safe-area-inset-top);
+  padding-left: max(env(safe-area-inset-left), 12px);
+  height: calc(44px + env(safe-area-inset-top));
+}
+.titlebar { height: env(titlebar-area-height, 32px) }
+```
 
 `currentColor` is the node's text color (for `color` itself: the parent's).
 
@@ -563,6 +582,25 @@ The result is kept as percent plus pixels, so it costs nothing extra in layout, 
 Without a percentage inside they are a plain number of pixels when the style is computed.
 With one (`min(100%, 600px)`) layout works the value out where it uses it; such a length does not animate smoothly (it jumps at the end).
 
+The other math functions of CSS work the same way, inside `calc()` and alone:
+
+| function | gives |
+|---|---|
+| `round(a, b)`, `round(up \| down \| to-zero \| nearest, a, b)` | `a` rounded to a multiple of `b` (a half goes up). For a plain number `b` can be left out (it is 1) |
+| `mod(a, b)`, `rem(a, b)` | the remainder of `a / b`: `mod` with the sign of `b`, `rem` with the sign of `a` |
+| `abs(a)`, `sign(a)` | the size of `a`; -1, 0 or 1 (a number) |
+| `sin()`, `cos()`, `tan()` | of an angle (`30deg`, `0.5turn`, `1rad`, `100grad`) or a number in radians; a number |
+| `asin()`, `acos()`, `atan()`, `atan2(y, x)` | an angle |
+| `pow(a, b)`, `sqrt(a)`, `exp(a)`, `log(a)`, `log(a, base)` | numbers |
+| `hypot(a, b, ...)` | the length of a vector: `hypot(3px, 4px)` is `5px` |
+
+The constants are `pi`, `e`, `infinity`, `-infinity` and `NaN`. Numbers may have an exponent (`1e3`).
+The types are checked as in CSS: a sum adds values of one type, a product has a plain number on one side, a length divided by a length is a number (`calc(100vw / 1px)`), and `sin()` takes an angle or a number.
+A value that is infinite becomes the largest length (`calc(infinity * 1px)`, a common way to write "fully round"), and `NaN` becomes 0.
+The math works wherever a length, a number or an angle goes: sizes, `opacity`, `line-height`, `transform` (`rotate(calc(1turn / 8))`), `rotate` and `scale`.
+A function with a percentage inside waits for layout, like `min()`: `round(33%, 8px)` rounds a third of the containing block.
+Color channels do not take math yet.
+
 ```css
 .calc {
   width: calc(100% - 24px);
@@ -572,6 +610,13 @@ With one (`min(100%, 600px)`) layout works the value out where it uses it; such 
   max-width: min(100%, 40rem);
   font-size: clamp(1rem, 2.5vw, 2rem);
   min-height: calc(100vh - 3em);
+}
+.more-math {
+  width: round(33%, 8px);
+  height: calc(sin(30deg) * 40px);
+  margin-left: mod(100px, 30px);
+  border-radius: calc(infinity * 1px);
+  transform: rotate(atan2(1, 2));
 }
 ```
 
@@ -714,7 +759,16 @@ Features about the user and the device are decided when the stylesheet is indexe
 
 `@media` can stand inside `@layer`, `@supports`, `@container` and `@media` blocks, and inside a rule (see [nesting](#nesting)).
 
-Not supported: `resolution` (pictures follow the scale by themselves) and the old `device-width` features: the block is skipped with a warning.
+`(min-resolution: 2dppx)`, `(max-resolution: ...)`, `(resolution: ...)` and the range form `(resolution >= 2x)` ask the window's scale: device pixels per CSS pixel, set with `ui.set_pixel_scale` (rf-app and the renderers set it). The units are `dppx`, `x`, `dpi` (96 per dppx) and `dpcm`. The old `(-webkit-min-device-pixel-ratio: 2)`, `-webkit-max-` and `(-webkit-device-pixel-ratio: 2)` take a plain number. Like the other device features they are decided when the stylesheet is indexed; a new scale makes a new index only when a sheet asks about the resolution. Pictures do not need it: SVG and `image-set()` follow the scale by themselves.
+
+```css
+.logo { background-image: url(logo.png) }
+@media (min-resolution: 2dppx) {
+  .hairline { border-width: 0.5px }
+}
+```
+
+Not supported: the old `device-width` features: the block is skipped with a warning.
 
 ### inherit, initial, unset, revert
 
@@ -775,7 +829,7 @@ The answer is found once, when the sheets are indexed. Rules that fail are dropp
 ### @container
 
 `container-type: inline-size` (or `size`) makes a node a container. `@container (min-width: 400px) { ... }` rules then hold for the nodes inside it while its content box fits; `@container card (...)` asks the nearest container named `card` (`container-name: card`, or the shorthand `container: card / inline-size`).
-The conditions are those of `@media` for the size: `min-width`, `max-width`, `min-height`, `max-height`, the range form, `inline-size` and `block-size`, joined with `and`. An `inline-size` container answers only for its width.
+The conditions are those of `@media` for the size: `min-width`, `max-width`, `min-height`, `max-height`, the range form, `inline-size`, `block-size`, `orientation` and `aspect-ratio`, joined with `and`, `or` and `not`. An `inline-size` container answers only for its width.
 
 A container's asked sizes never come from its content: where the content would give the width (the height too for `size`), the box is sized as if it were empty. Give a container a width, or let its parent stretch it. This is what makes the queries safe: the size of a container does not depend on the styles inside it.
 
@@ -784,8 +838,6 @@ How it works, and what it costs:
 - A size change that crosses no threshold costs one comparison per container. A sheet without `@container` rules pays nothing, and neither does a UI without containers.
 - A new container knows its size only after its first layout, so the first `update` of a UI with containers lays out twice.
 
-Not supported: `@container` inside `@container`, `not`, `or`, style queries, and the units `cqw`, `cqh`.
-
 ```css
 .card { container: card / inline-size }
 .card .body { flex-direction: column }
@@ -793,6 +845,21 @@ Not supported: `@container` inside `@container`, `not`, `or`, style queries, and
   .card .body { flex-direction: row }
 }
 ```
+
+Style queries ask about a custom property of the container: `@container style(--theme: dark) { ... }` holds when the property has that value, and `style(--theme)` when it has any value. Any node is a style container, as in CSS: without a name the query reads the parent, with a name (`@container card style(--x: 1)`) the nearest container of that name (it needs a `container-type`). Values are compared as written, without the spaces around them. Style queries join with size queries and with each other by `and`, `or` and `not`. Only custom properties can be asked (`style(color: red)` is an error, as in the browsers).
+A `@container` block inside another one holds when both hold, each for its own container.
+
+```css
+.panel { --tone: warm }
+@container style(--tone: warm) {
+  .title { color: #b4502a }
+}
+@container card (min-width: 400px) {
+  @container style(--wide) { .body { gap: 24px } }
+}
+```
+
+The units `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` are 1% of the nearest container's content box (of the window when there is none).
 
 ### Containment
 
@@ -1987,11 +2054,11 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 ```css bad
 .card::first-letter { color: red }
 @namespace svg url(http://www.w3.org/2000/svg);
-@media (min-resolution: 2dppx) { .card { color: white } }
+@media (dynamic-range: high) { .card { color: white } }
 ```
 
 ```text
 1:6: the pseudo-element '::first-letter' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
 2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; renderfi has no XML namespaces: leave it out
-3:8: unsupported media feature '(min-resolution)': pictures follow the scale by themselves (image-set and svg); supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
+3:8: unsupported media feature '(dynamic-range)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
 ```

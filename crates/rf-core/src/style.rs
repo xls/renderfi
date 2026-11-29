@@ -367,12 +367,12 @@ impl TransformList {
         for (slot, text) in list.0.iter_mut().zip(functions) {
             let (name, args) = text.strip_suffix(')').and_then(|t| t.split_once('(')).ok_or_else(|| format!("transform: '{text}' is not a function"))?;
             let name = name.trim();
-            let args: Vec<&str> = args.split(',').map(str::trim).collect();
+            let args: Vec<&str> = split_commas(args);
             let bad = || format!("transform: wrong arguments in '{text}'");
             let length = |i: usize| args.get(i).map_or(Some((0.0, 0.0)), |a| px_percent(a)).ok_or_else(bad);
             // a z distance: px only
             let depth = |i: usize| px_percent(args[i]).filter(|(_, percent)| *percent == 0.0).map(|(px, _)| px).ok_or_else(bad);
-            let number = |i: usize| args[i].parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(bad);
+            let number = |i: usize| parse_number(args[i]).ok_or_else(bad);
             let angle = |i: usize| parse_angle(args[i]).ok_or_else(bad);
             let count = |range: std::ops::RangeInclusive<usize>| if range.contains(&args.len()) { Ok(()) } else { Err(bad()) };
             *slot = match name {
@@ -676,7 +676,7 @@ impl Single {
                         _ => return Err(bad()),
                     },
                     [a, b, c] => {
-                        let n = |w: &str| w.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(bad);
+                        let n = |w: &str| parse_number(w).ok_or_else(bad);
                         [n(a)?, n(b)?, n(c)?]
                     }
                     _ => return Err(bad()),
@@ -689,8 +689,8 @@ impl Single {
                     return Err(bad());
                 }
                 let number = |w: &str| match w.strip_suffix('%') {
-                    Some(p) => p.trim().parse::<f32>().ok().map(|v| v / 100.0),
-                    None => w.parse::<f32>().ok(),
+                    Some(p) if !w.contains('(') => p.trim().parse::<f32>().ok().map(|v| v / 100.0),
+                    _ => parse_number(w),
                 }
                 .filter(|v| v.is_finite())
                 .ok_or_else(bad);
@@ -729,14 +729,51 @@ fn split_functions(s: &str) -> Vec<&str> {
     out
 }
 
-/// [`parse_angle`] for a value with a unit only (`45deg`, not `45`).
+/// [`parse_angle`] for a value with a unit only (`45deg`, not `45`), or
+/// math that gives an angle (`calc(45deg * 2)`, `atan2(1, 1)`).
 fn parse_angle_unit(s: &str) -> Option<f32> {
     let lower = s.to_ascii_lowercase();
+    if lower.contains('(') {
+        return crate::math::parse_angle(&lower);
+    }
     ["deg", "grad", "rad", "turn"].iter().any(|u| lower.ends_with(u)).then(|| parse_angle(&lower)).flatten()
 }
 
-/// `45deg`, `0.5turn`, `1.57rad`, `50grad`, or a plain number (degrees). Result in degrees.
+/// Split the arguments of a function at the commas that are not inside
+/// brackets (`atan2(1, 2), 3` is two).
+fn split_commas(s: &str) -> Vec<&str> {
+    let (mut depth, mut start) = (0, 0);
+    let mut out = Vec::new();
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(s[start..].trim());
+    out
+}
+
+/// A number, or math that gives one (`calc(1 / 3)`, `sin(30deg)`).
+pub(crate) fn parse_number(s: &str) -> Option<f32> {
+    match s.parse::<f32>() {
+        Ok(v) => v.is_finite().then_some(v),
+        Err(_) if s.contains('(') => crate::math::parse_number(s),
+        Err(_) => None,
+    }
+}
+
+/// `45deg`, `0.5turn`, `1.57rad`, `50grad`, a plain number (degrees), or
+/// math that gives an angle (`calc(90deg / 2)`). Result in degrees.
 pub(crate) fn parse_angle(s: &str) -> Option<f32> {
+    if s.contains('(') {
+        return crate::math::parse_angle(s).or_else(|| crate::math::parse_number(s).filter(|v| *v == 0.0));
+    }
     let (number, to_degrees) = [("deg", 1.0), ("grad", 0.9), ("rad", 180.0 / std::f32::consts::PI), ("turn", 360.0)]
         .iter()
         .find_map(|(unit, k)| s.strip_suffix(unit).map(|n| (n, *k)))
@@ -1962,12 +1999,18 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
     let is_root = env.rem.is_nan();
     let mut local = LenEnv::new(parent_text.font_size, if is_root { TextStyle::ROOT.font_size } else { env.rem }, env.viewport);
     local.container = env.container;
-    let (mut color, mut accent) = (None, None);
+    local.css_env = env.css_env;
+    local.rlh = env.rlh;
+    // (`lh` in `line-height` is the parent's line height)
+    local.lh = parent_text.font_size * parent_text.line_height;
+    let (mut color, mut accent, mut line_height) = (None, None, None);
     // (a value of `Null` in the sheet is CSS `inherit` for a text property)
-    for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR)) {
+    for (name, value) in all().filter(|(name, _)| matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR | a::LINE_HEIGHT)) {
         match (*name, value) {
             (a::COLOR, _) => color = Some(value),
             (a::ACCENT_COLOR, _) => accent = Some(value),
+            // (after the font size: `1.5em` is of the node's own)
+            (a::LINE_HEIGHT, _) => line_height = Some(value),
             (_, Value::Null) => inherit_text(&mut cs.text, parent_text, *name),
             _ => {
                 apply(ctx, &mut cs, &mut late, &local, *name, value);
@@ -1992,15 +2035,24 @@ pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyl
         cx.accent = cs.text.rare().accent();
     }
     local.em = cs.text.font_size;
+    match line_height {
+        Some(Value::Null) => inherit_text(&mut cs.text, parent_text, a::LINE_HEIGHT),
+        Some(value) => {
+            apply(ctx, &mut cs, &mut late, &local, a::LINE_HEIGHT, value);
+        }
+        None => {}
+    }
+    local.lh = cs.text.font_size * cs.text.line_height;
     if is_root {
         local.rem = cs.text.font_size;
+        local.rlh = local.lh;
     }
     let first = inherited.len() + normal.len();
     let last = first + set.len();
     read |= crate::color::with_context(cx, || {
         for (i, (name, value)) in all().enumerate() {
             let used = match value {
-                _ if matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR) => true,
+                _ if matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR | a::LINE_HEIGHT) => true,
                 Value::Null => {
                     inherit_text(&mut cs.text, parent_text, *name);
                     true
