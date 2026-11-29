@@ -2017,6 +2017,11 @@ impl NativeWidget for DataGrid {
             }
             _ => {}
         }
+        // a grid with no rows has no active cell to show the focus: the
+        // ring goes around the grid (drawn only while the focus shows)
+        if self.empty() {
+            cx.focus_ring(p, Rect::new(0.0, 0.0, w, h), 0.0);
+        }
         self.buf = text;
         self.skin.put(c);
     }

@@ -49,6 +49,7 @@ dependencies = [
  "rf-app",
  "rf-audio",
  "rf-platform",
+ "rf-testkit",
 ]
 
 [[package]]
@@ -231,6 +232,7 @@ dependencies = [
  "rf-platform",
  "rf-render",
  "rf-store",
+ "rf-testkit",
  "rf-trace",
  "rf-util",
  "rf-widgets",
@@ -241,6 +243,7 @@ name = "rf-charts"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-testkit",
  "rf-util",
 ]
 
@@ -383,6 +386,7 @@ dependencies = [
  "renderfi",
  "rf-math",
  "rf-syntax",
+ "rf-testkit",
  "rf-util",
 ]
 
@@ -432,6 +436,7 @@ name = "rf-nodegraph"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-testkit",
  "rf-widgets",
 ]
 
@@ -456,6 +461,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-charts",
+ "rf-testkit",
  "rf-tool",
  "rf-trace",
  "rf-util",

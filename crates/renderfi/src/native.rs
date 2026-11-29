@@ -1641,6 +1641,10 @@ pub struct NativeStats {
     pub layouts: u32,
     /// Calls of `inspect` (only tools ask for parts).
     pub inspects: u32,
+    /// Input the widget got: pointer presses and moves, the wheel, keys,
+    /// text, drops, edit commands and pastes. A widget that takes no
+    /// input (disabled, inert) gets none: tests check it with this.
+    pub inputs: u32,
 }
 
 /// One widget instance and its caches.
@@ -2356,10 +2360,20 @@ impl Ui {
     /// gets no input here (see the module docs).
     fn native_event(&mut self, node: NodeId, event: &Event) -> Option<Handled> {
         rf_trace::zone!("native.event");
-        if event.is_input() && self.native_off(node) {
-            return None;
+        if event.is_input() {
+            if self.native_off(node) {
+                return None;
+            }
+            self.native_input(node);
         }
         self.native_call(node, |w, cx| w.event(cx, event))
+    }
+
+    /// Count an input for the widget of `node` (`NativeStats::inputs`).
+    fn native_input(&mut self, node: NodeId) {
+        if let Some(s) = self.native.get_mut().slot_mut(node) {
+            s.stats.inputs += 1;
+        }
     }
 
     /// The node takes no input: `disabled` or `inert` here or above, or
@@ -2381,6 +2395,7 @@ impl Ui {
         if self.native_off(node) {
             return false;
         }
+        self.native_input(node);
         if self.native_call(node, |w, cx| w.command(cx, command)) == Some(Handled::Yes) {
             return true;
         }
@@ -3024,7 +3039,10 @@ impl Ui {
     /// Pasted text for the focused native widget (hook in `Ui::paste`).
     pub(crate) fn native_paste(&mut self, s: &str) -> Vec<Action> {
         match self.input.focused.filter(|&f| self.native.get_mut().has(f)) {
-            Some(f) if !self.native_off(f) && self.native_call(f, |w, cx| w.paste(cx, s)) == Some(Handled::Yes) => self.take_actions(),
+            Some(f) if !self.native_off(f) => {
+                self.native_input(f);
+                if self.native_call(f, |w, cx| w.paste(cx, s)) == Some(Handled::Yes) { self.take_actions() } else { Vec::new() }
+            }
             _ => Vec::new(),
         }
     }

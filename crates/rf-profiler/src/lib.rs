@@ -128,6 +128,8 @@ pub mod history;
 pub mod memory;
 pub mod model;
 mod widgets;
+#[cfg(test)]
+mod contract_tests;
 
 pub use history::{FrameRec, HistoryStats, Part};
 pub use model::{Column, FrameStat, Hit, ZoneStat};

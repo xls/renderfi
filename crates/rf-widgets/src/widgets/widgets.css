@@ -428,7 +428,7 @@ tree-row.loading tree-label { color: var(--muted, #9aa0aa) }
    --focus-ring, or restyle these rules (:where() keeps them weak). The ring
    is on the part the user looks at: the box of a checkbox, the track of a
    toggle, the circle of a radio, the thumb of a slider. */
-:where(button, select, combo-box, segment, tab, dialog-button, accordion-header, crumb, carousel-arrow):focus-visible,
+:where(button, select, combo-box, segment, tab, dialog-button, accordion-header, crumb, carousel-arrow, carousel):focus-visible,
 :where(checkbox:focus-visible) check-box,
 :where(toggle:focus-visible) toggle-track,
 :where(radio:focus-visible) radio-circle,

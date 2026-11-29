@@ -11,7 +11,7 @@ fn math_keeps_the_rules_of_native_widgets() {
     let make = || {
         let mut ui = Ui::with_threads(1);
         rf_math::register(&mut ui).unwrap();
-        ui
+        Box::new(ui)
     };
     let problems = check_native_widgets(&make, &[NativeCase::new("math").markup(r#"<math id="w" tex="\frac{a}{b}"/>"#)]);
     assert!(problems.is_empty(), "{}", problems.join("\n"));

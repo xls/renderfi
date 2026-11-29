@@ -78,6 +78,8 @@ rf-app-kit = { path = "../rf-app-kit" }
 rf-store = { path = "../rf-store", default-features = false, features = ["ui", "sqlite"], optional = true }
 
 [dev-dependencies]
+# The checklist of native widgets, for a widget made with rfRegisterType.
+rf-testkit = { path = "../rf-testkit" }
 # The document tests sign a bundle.
 rf-bundle = { path = "../rf-bundle" }
 # The network test uses rf-net's local test server.

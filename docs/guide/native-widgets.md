@@ -23,6 +23,95 @@ A native widget is still a normal node:
 5. **One thread.** Widget instances live on the UI's owner thread and every callback runs there. Other threads reach a widget through properties (`Remote`, `Transaction`, `DataSender`, `rfSetProperty`): the change lands at the next `update` and arrives as "properties changed".
 6. **Paint only what shows.** A grid with a million cells paints the cells in view, and describes the cells in view to screen readers.
 
+## What the engine does for every widget
+
+A widget made of nodes (a button, a list) gets the rules of the engine for free. A native widget paints its own content, but it is a node too, so the engine applies the same rules to it **before the widget sees an event**. A widget cannot forget a rule, and it must not write one again. A new rule of the engine reaches every native widget on the same day.
+
+| rule | the engine does | the widget gives |
+|---|---|---|
+| `disabled`, `inert`, a modal that is open in front | the widget gets no pointer, wheel, key, text, drop or paste, no edit command and no focus. CSS dims it (`:disabled`) and sets the cursor (`cursor: not-allowed`). Screen readers hear "disabled" | nothing. `cx.is_disabled()` says so in `paint`, to leave out what only a live widget shows (a caret) |
+| `pointer-events: none` | the pointer goes to what is behind | nothing |
+| Tab and the focus | a press gives the focus to a widget that Tab stops at (`focusable`, or an `on-click` or `on-key` handler), with any mouse button. Tab reaches it and leaves it. The widget is painted again when it gets or loses the focus | the type default `focusable: true`. No `cx.focus()` on a press, no repaint on `FocusIn` and `FocusOut` |
+| the focus ring | `:focus-visible` matches the node when the focus came from the keyboard: CSS draws a ring around the node | for a ring around a part (the active cell): `cx.focus_ring(painter, rect, radius)` in `paint`. It draws the skin's ring (`--focus-ring`, else `--accent`; `--focus-ring-width`, else 2) only while the focus shows |
+| the edit keys | copy, cut, paste, select all, undo and redo come as `command`, from the keys of the platform (Ctrl+C, Cmd+C, Ctrl+Insert ...), the edit menu and screen readers | `command`, for a widget that edits. No key table |
+| selection and copy | `user-select` decides whether the user may select. The engine starts the selection on a press, joins it with the text selection around the widget, paints it (`::selection`) and copies it: Ctrl+C, the edit menu, Select All, the primary selection on Linux, `Ui::copy_selection` | `selectable` (what it offers) and `copy` (the content) |
+| the cursor | the node's `cursor`; the text cursor over text the user can select | `cursor(x, y)`, only where a part needs another one |
+| drops | `on-drop` and `drop-accept` on the node make it a drop target, with `:drop-target` and the actions of any node | nothing. `Event::DropOver` says where the drag is, to show where a drop would land |
+| screen readers | the node is in the tree with its `role`, its name (`label`) and its states | a `role` and a `label` default, and the parts inside in `access` |
+
+The checklist test runs every native widget type through these rules: see [The checklist](#the-checklist).
+
+### Selection and copy
+
+A widget says what it offers, with `selectable`:
+
+| `Selectable` | for | what happens |
+|---|---|---|
+| `None` (the default) | a widget with nothing to copy | nothing |
+| `Whole` | a formula, a chip, a picture with a meaning | it is one unit in the text selection, like an image in text. Where `user-select` allows it, a press selects it, a drag over the text around it takes it, and Select All takes it. `copy` is asked with the range `0..1` |
+| `Text(text)` | a widget that shows text of its own | the user selects ranges of it like the text of a text node. `select_at(cx, x, y)` gives the byte offset at a point, `select_rects(cx, start, end)` the rectangles of a range (the engine paints them). `copy` gives the bytes of the range by default |
+| `Own` | an editor, a grid of cells | the widget keeps its own selection, like a text field: `user-select` does not apply. `copy` is asked with `0..0` and gives the selected part |
+
+`user-select` is opt-in, as for text: with nothing set (or `none`) a press on a `Whole` or `Text` widget selects nothing, and with `text` or `all` on the node or above it (the HTML preset sets `text` on `:root`) it does. See "Selecting text" in [css.md](css.md).
+
+`math` is selected as a whole. This is all its code for selection and copy:
+
+```rust
+// from: crates/rf-math/src/widget.rs#select
+    /// A formula is selected as a whole, like an image in text. The
+    /// engine does it: `user-select` decides whether a press selects, the
+    /// selection joins that of the text around the formula, and the
+    /// engine paints it and copies it.
+    fn selectable(&self) -> Selectable<'_> {
+        Selectable::Whole
+    }
+
+    /// For the clipboard: the source as text, MathML as HTML.
+    fn copy(&self, _cx: &WidgetCx, _range: std::ops::Range<usize>) -> Option<Clip> {
+        Some(self.clip())
+    }
+```
+
+A widget with a selection of its own says `Own` and gives the selected part in `copy` (the text view of [Text](#text) does). Ctrl+C then works with no more code. A widget that also cuts, pastes or undoes handles `command`: copy and cut call `cx.copy_to_clipboard(text)` (or `cx.copy_clip(clip)` with HTML next to the text), paste calls `cx.request_paste()` and the text comes to `paste`. When the app serves the clipboard keys itself (`ui.set_clipboard_keys(false)`), these calls do nothing: the widget only sends its events.
+
+### The checklist
+
+`rf_testkit::check_native_widgets` runs **every native widget type of a `Ui`** through the same checks. A type that breaks a rule gives a problem text that names the type, the rule and what to do. Put the test next to the widget: a new widget type in the `Ui` is checked from then on, also when nobody adds a case for it.
+
+```rust
+// from: crates/renderfi/tests/guide.rs#checklist
+/// The checklist for the widget of native-widgets.md: every native widget
+/// type the UI has is run through the rules of the engine. The case gives
+/// the markup; the element with `id="w"` is checked.
+#[test]
+fn the_level_meter_keeps_the_rules_of_native_widgets() {
+    use rf_testkit::{NativeCase, check_native_widgets};
+    let make = || {
+        let mut ui = Ui::with_threads(1);
+        guide_native::register(&mut ui);
+        Box::new(ui)
+    };
+    let cases = [NativeCase::new("level-meter").markup(r#"<level-meter id="w" value="0.4"/>"#)];
+    let problems = check_native_widgets(&make, &cases);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+```
+
+| rule | what is checked |
+|---|---|
+| `ScreenReader` | the node, or a part it describes in `access`, has a role and a name |
+| `Tab` | a widget that takes the focus is reached by Tab |
+| `TabOut` | Tab and Shift+Tab leave the widget: it does not use the Tab key |
+| `FocusRing` | with the focus from the keyboard the picture is another one (`cx.focus_ring`, or a `:focus-visible` rule) |
+| `Disabled` | with `disabled`, with `inert` and with `pointer-events: none` no input reaches the widget (`ui.native_stats(node).inputs`), no action comes out and nothing reaches the clipboard. The cursor of `:disabled` shows. Screen readers hear "disabled" |
+| `UserSelect` | a widget that is selected by `user-select` is not selected without it or with `none`, and is selected with `text` |
+| `Copy` | Ctrl+C and the Copy command give what the widget offers. A widget that offers nothing puts nothing on the clipboard. No widget uses the clipboard when the app serves the clipboard keys |
+| `Cursor` | `cursor` gives a CSS cursor keyword, and none with `pointer-events: none` |
+
+A `NativeCase` gives a type its markup (`markup`), its data (`setup`) and the rules that do not hold for it, with the reason (`skip`): the code editor keeps the Tab key, because Tab indents. `rf_testkit::widget_cases()` has the cases of the native widgets of rf-widgets, for an app that installs them. A widget made with `rfRegisterType` is checked the same way (`crates/rf-capi/src/native_contract_tests.rs`).
+
+The engine's native widgets each have this test: `math`, `chart`, `markdown`, the node graph and its minimap, the code editor, the data grid, the carousel, the views of the profiler, the 3D view of the modeler and the widgets of the showcase and the mixer.
+
 ## Rust
 
 Implement `renderfi::native::NativeWidget`. Only `paint` is required.
@@ -193,6 +282,11 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `event(cx, event) -> Handled` | input | see the events below |
 | `cursor(x, y) -> Option<&str>` | the pointer is over the widget | a `cursor` keyword; `None` uses the node's `cursor` property |
 | `props_changed(cx, changed)` | at `update`, when properties of the node changed | the widget is painted again after it |
+| `command(cx, command) -> Handled` | an edit command: copy, cut, paste, select all, undo, redo | from the edit keys of the platform while the widget has the focus, the edit menu, a screen reader or `ui.edit_command`. A key whose command is not used comes as `Event::Key` after it |
+| `paste(cx, text) -> Handled` | pasted text arrived (the answer to `cx.request_paste()`) | default: the same as typed text |
+| `selectable() -> Selectable` | often: keep it cheap | what the widget offers for selection and copy (see [Selection and copy](#selection-and-copy)) |
+| `select_at(cx, x, y) -> usize`, `select_rects(cx, start, end) -> Vec<Rect>` | for `Selectable::Text` | the byte offset at a point, and where a range is |
+| `copy(cx, range) -> Option<Clip>` | the selection is copied or read | the text, and HTML when there is a richer form |
 | `access(cx, builder)` | the accessibility tree is built | describe the parts inside (`begin`, `value`, `action`, `checked`, `selected`, `focused`, `end`; `table(rows, cols)` and `cell(row, col)` make them a table that counts the rows not in view, as the data grid does) |
 | `inspect(cx, builder)` | only when a tool asks for the parts (never in a frame) | describe the parts inside for the inspector, `rf-inspect` and tests (see [Parts for tools](#parts-for-tools)). Default: the nodes of `access` |
 | `set_region(cx, path, name, value) -> Result` | a tool changes a part's property | change the data as a user's edit does; `Err` says why not |
@@ -207,6 +301,8 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 |---|---|
 | `prop(name)`, `prop_f32`, `prop_bool`, `prop_string`, `prop_color`, `prop_atom(atom)` | the node's properties (what was set, else the type's default) |
 | `size()`, `pixel_scale()`, `time()`, `is_focused()` | content box size, device pixels per pixel, the UI clock, focus |
+| `focus_visible()`, `is_disabled()` | the focus shows (it came from the keyboard: CSS `:focus-visible`); the node is `disabled` or `inert` or below such a node |
+| `focus_ring(painter, rect, radius) -> bool` | in `paint`: the skin's focus ring around a part, drawn only while the focus shows |
 | `style()`, `text_style()` | the computed style: CSS `color`, `font-size`, `font-weight`, `font-family` |
 | `var(name)`, `color_var(name, fallback)` | CSS variables in effect at the node: the theme |
 | `vars_changed(&mut stamp)` | true when the variables at the node are not the ones the `VarsStamp` remembers. A widget that reads many variables keeps the parsed values and reads them again only then (`rf_widgets::skin::Kept` does it: see [skinning](skinning.md#a-native-widget-of-your-own)) |
@@ -226,7 +322,9 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `set(name, value)` | set a property of the node (a zoom level the user changed) |
 | `set_on(node, name, value)` | set a property of another node: a child that is part of the widget, or a widget this one works with |
 | `request_repaint_of(node)` | ask another native widget to paint again (one that shows what this widget holds) |
-| `focus()`, `blur()`, `capture_pointer()`, `release_pointer()` | keyboard focus and pointer capture |
+| `focus()`, `blur()`, `capture_pointer()`, `release_pointer()` | keyboard focus and pointer capture. A press focuses the widget by itself; `focus()` is for other moments (an inner editor closed). It is refused for a widget that takes no input |
+| `copy_to_clipboard(text)`, `copy_clip(clip)`, `request_paste()`, `request_primary_paste()` | the clipboard, in `command`: the host does it after the event. They do nothing when the app serves the clipboard keys itself (`clipboard_keys()` is false) |
+| `selection_changed()` | the widget's own selection changed (for the primary selection on Linux). Cheap: call it at every change |
 | `set_ime_area(rect)`, `clear_ime_area()` | where the caret is, for the input method (see [Text](#text)) |
 
 ### The painter
@@ -253,17 +351,21 @@ Moving and scaling through the painter cost nothing extra: rectangles and text a
 | `PointerDown { x, y, button, mods }` | return `Handled::Yes` to **capture** the pointer: moves and the release then arrive also outside the box, until all buttons are up |
 | `PointerMove { x, y, buttons, mods }`, `PointerUp`, `PointerEnter`, `PointerLeave` | |
 | `Wheel { x, y, dx, dy, mods }` | `Handled::Yes` keeps the container from scrolling |
-| `Key { key, pressed, mods }`, `Text(text)`, `ImePreedit(text)` | while the widget has the focus; an unused key goes on to the engine (Tab moves the focus, `on-key`) |
-| `FocusIn`, `FocusOut` | a press on the widget focuses it when the type is `focusable` |
+| `Key { key, pressed, mods }`, `Text(text)`, `ImePreedit(text)` | while the widget has the focus; an unused key goes on to the engine (Tab moves the focus, `on-key`). The edit keys come as `command` first |
+| `FocusIn`, `FocusOut` | a press on the widget focuses it when the type is `focusable`. The engine paints the widget again: ask for no repaint |
+| `DropOver { x, y }`, `DropLeave`, `Drop { x, y, mime, data }` | a drag from outside the window is over the widget, and its node takes it (`on-drop`, `drop-accept`). The app gets the `on-drop` action as for any node |
 | `Frame { time }` | asked for with `request_frame` |
 | `AccessAction { id, action }` | a screen reader (or `ui.access_action`) ran an action on a part |
+
+A widget that takes no input (`disabled`, `inert`, outside an open modal) gets none of the pointer, wheel, key, text and drop events. A release (`PointerUp`), `PointerLeave` and `FocusOut` still come, so a drag that was running ends.
 
 Turn the input method on while a native widget has the focus: `window.set_ime_allowed(ui.editing().is_some() || ui.native_focused())`.
 
 ### From the app
 
 - `ui.with_native::<T, _>(node, |widget, cx| ...)` runs code on the widget of a node: the way to hand it data that does not fit in properties (a graph, a table model).
-- `ui.native_stats(node)` counts paints and measures, for tests.
+- `ui.native_stats(node)` counts paints, measures and the input the widget got, for tests.
+- `ui.native_types()` gives the names of the native widget types, `ui.native_selectable(node)` what a widget offers for selection: the checklist uses them.
 - `ui.take_actions()` returns actions a widget made outside `ui.input` (during `update`, or from `with_native`).
 
 ### Children
@@ -759,13 +861,22 @@ The callbacks for tools (the inspector, `rf-inspect`, tests) are in a second str
 | `inspect(instance, widget, builder)` | describe the parts inside (rows, cells, keys) with the `rfInspect*` functions, in local coordinates. Called only when a tool asks, never in a frame. NULL, or no struct: the parts are the nodes of `access` |
 | `setRegion(instance, widget, path, pathLength, name, nameLength, pValue) -> RfResult` | a tool changes an editable property of a part (`path` is `row:12/cell:3`, `pValue` has the property's type). Change the data as a user edit does and ask for a repaint. A negative result says no; `rfWidgetSetRegionError` says why |
 
+What the widget offers for selection and copy is in a third struct, `RfNativeWidgetSelectInfo`, chained the same way:
+
+| field | |
+|---|---|
+| `kind` | `RF_WIDGET_SELECT_NONE`, `RF_WIDGET_SELECT_WHOLE` (selected as a whole, by `user-select`) or `RF_WIDGET_SELECT_OWN` (the widget keeps its own selection) |
+| `copy(instance, widget) -> RfBool32` | give the content with `rfWidgetSetClipboard(widget, &content)` (an `RfClipboardContent`: text, and HTML or NULL). Return 0 for nothing to copy |
+
+The engine's rules hold for a C widget as for one in Rust (see [What the engine does for every widget](#what-the-engine-does-for-every-widget)). An edit command comes as the event `RF_WIDGET_EVENT_COMMAND` with `RfWidgetEvent.command` (an `RfEditCommand`): copy and cut call `rfWidgetSetClipboard`, paste calls `rfWidgetRequestPaste` and the text comes as `RF_WIDGET_EVENT_TEXT`. A drag over a widget whose node is a drop target comes as `RF_WIDGET_EVENT_DROP_OVER`, `RF_WIDGET_EVENT_DROP_LEAVE` and `RF_WIDGET_EVENT_DROP` (the MIME type in `text`, the bytes in `pData`). `RfWidgetState` has `focusVisible` and `disabled`, and `rfWidgetPaintFocusRing(widget, painter, &rect, radius, &drawn)` draws the skin's ring while the focus shows. A widget that shows text of its own for selection by ranges (`Selectable::Text`) is only in Rust for now.
+
 `rfDumpRegions(ctx, node, ...)` gives the parts of a node as text (window coordinates) and `rfSetRegionProperty(ctx, node, path, name, pValue)` changes a property, as a tool does. Tests use them.
 
 Inside a callback use the handles it gets. They are valid until the callback returns.
 
 | handle | functions |
 |---|---|
-| `RfWidget` | `rfWidgetGetState` (context, node, size, scale, time, focus, computed text style), `rfWidgetGetProperty`, `rfWidgetGetVariable`, `rfWidgetMeasureText`, `rfWidgetLayoutText`, `rfWidgetRequestRepaint`, `rfWidgetRequestLayout`, `rfWidgetRequestFrame`, `rfWidgetFocus`, `rfWidgetEmit`, `rfWidgetSetProperty`, `rfWidgetSetImeArea`, `rfWidgetGetChildren`, `rfWidgetMeasureChild` |
+| `RfWidget` | `rfWidgetGetState` (context, node, size, scale, time, focus, focus-visible, disabled, computed text style), `rfWidgetGetProperty`, `rfWidgetGetVariable`, `rfWidgetMeasureText`, `rfWidgetLayoutText`, `rfWidgetRequestRepaint`, `rfWidgetRequestLayout`, `rfWidgetRequestFrame`, `rfWidgetFocus`, `rfWidgetEmit`, `rfWidgetSetProperty`, `rfWidgetSetImeArea`, `rfWidgetGetChildren`, `rfWidgetMeasureChild`, `rfWidgetSetClipboard`, `rfWidgetRequestPaste`, `rfWidgetPaintFocusRing` |
 | `RfPainter` | `rfPaintRect`, `rfPaintGradient`, `rfPaintBorder`, `rfPaintText`, `rfPaintTextLayout`, `rfPaintPath` (canvas commands), `rfPaintImage`, `rfPaintPushClip` / `rfPaintPopClip`, `rfPaintPushTransform` / `rfPaintPopTransform` |
 | `RfAccessBuilder` | `rfAccessBegin`, `rfAccessSetValue`, `rfAccessAddAction`, `rfAccessEnd` |
 | `RfInspectBuilder` (inspect callback) | `rfInspectBegin` (kind, id, rectangle), `rfInspectEnd`, `rfInspectSetLabel`, `rfInspectSetState` (`RfRegionStateFlags`: selected, hover, focused, disabled), `rfInspectAddProperty` (name, `RfValue`, editable), `rfInspectAddChoice` (name, word, the words one per line, editable), `rfInspectAddVariable` (a CSS variable that styles the part), `rfInspectSetAccessId` |

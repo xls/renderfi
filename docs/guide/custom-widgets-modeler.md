@@ -51,7 +51,12 @@ pub fn register(ui: &mut Ui, doc: Shared) {
     let props = vec![prop("view", PropKind::String, "persp"), prop("shading", PropKind::String, "solid")];
     let floor = Arc::new(Floor::new(10.0, 1.0));
     let dot = Arc::new(shading::dot_mesh());
-    ui.register_native("viewport-3d", "box", props, &[], move |cx| {
+    let defaults = [("role", renderfi::Value::from("region"))];
+    ui.register_native("viewport-3d", "box", props, &defaults, move |cx| {
+        // a name for screen readers, unless the markup gives one
+        if cx.prop_string("label").is_empty() {
+            cx.set("label", format!("3D view: {}", cx.prop_string("view")));
+        }
         let cam = match AxisView::from_name(&cx.prop_string("view")) {
             Some(axis) => ViewCamera::axis(axis),
             None => ViewCamera::perspective(),

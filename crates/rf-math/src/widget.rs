@@ -190,6 +190,7 @@ impl NativeWidget for MathWidget {
         p.glyphs(run_color, run);
     }
 
+    // region: select
     /// A formula is selected as a whole, like an image in text. The
     /// engine does it: `user-select` decides whether a press selects, the
     /// selection joins that of the text around the formula, and the
@@ -202,6 +203,7 @@ impl NativeWidget for MathWidget {
     fn copy(&self, _cx: &WidgetCx, _range: std::ops::Range<usize>) -> Option<Clip> {
         Some(self.clip())
     }
+    // endregion
 
     fn props_changed(&mut self, cx: &mut WidgetCx, changed: &[Atom]) {
         if changed.iter().any(|a| self.watch.contains(a)) {

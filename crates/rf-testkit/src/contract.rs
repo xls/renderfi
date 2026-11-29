@@ -12,8 +12,9 @@
 //! |---|---|
 //! | [`Rule::ScreenReader`] | the node, or a part it describes, has a role and a name |
 //! | [`Rule::Tab`] | a widget that takes the focus is reached by Tab |
+//! | [`Rule::TabOut`] | Tab and Shift+Tab leave the widget again: it does not use the Tab key |
 //! | [`Rule::FocusRing`] | with the focus from the keyboard, the picture is another one |
-//! | [`Rule::Disabled`] | `disabled`, `inert` and `pointer-events: none`: no action, no clipboard, no repaint; the cursor of CSS shows; screen readers hear "disabled" |
+//! | [`Rule::Disabled`] | `disabled`, `inert` and `pointer-events: none`: no input reaches the widget, no action, no clipboard; the cursor of CSS shows; screen readers hear "disabled" |
 //! | [`Rule::UserSelect`] | a widget that is selected by `user-select` is not selected without it, and is with it |
 //! | [`Rule::Copy`] | copy gives what the widget offers; a widget that offers nothing puts nothing on the clipboard; no widget copies when the app serves the clipboard keys |
 //! | [`Rule::Cursor`] | the cursor the widget asks for is a CSS cursor keyword |
@@ -24,7 +25,7 @@
 //!     &|| {
 //!         let mut ui = renderfi::Ui::with_threads(1);
 //!         // register the types of the crate here
-//!         ui
+//!         Box::new(ui)
 //!     },
 //!     &[NativeCase::new("level-meter").markup(r#"<level-meter id="w" value="0.4"/>"#)],
 //! );
@@ -32,12 +33,14 @@
 //! ```
 
 use renderfi::{ClipboardRequest, Input, Key, Modifiers, NodeId, PointerButton, Selectable, Ui};
+use std::ops::DerefMut;
 
 /// One rule of the checklist (see the module documentation).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
     ScreenReader,
     Tab,
+    TabOut,
     FocusRing,
     Disabled,
     UserSelect,
@@ -46,7 +49,7 @@ pub enum Rule {
 }
 
 impl Rule {
-    pub const ALL: [Rule; 7] = [Rule::ScreenReader, Rule::Tab, Rule::FocusRing, Rule::Disabled, Rule::UserSelect, Rule::Copy, Rule::Cursor];
+    pub const ALL: [Rule; 8] = [Rule::ScreenReader, Rule::Tab, Rule::TabOut, Rule::FocusRing, Rule::Disabled, Rule::UserSelect, Rule::Copy, Rule::Cursor];
 }
 
 /// How one native widget type is checked: its markup, its data, and the
@@ -87,6 +90,36 @@ impl NativeCase {
     }
 }
 
+/// The cases of the native widgets of rf-widgets (the code editor, the
+/// data grid, the carousel), with data in them and the rules that do not
+/// hold for them. For the checklist of an app or a crate that installs
+/// the widgets: add its own cases to these.
+pub fn widget_cases() -> Vec<NativeCase> {
+    use rf_widgets::datagrid::{self, CellValue, Column, VecSource};
+    vec![
+        NativeCase::new("code-editor")
+            .markup(r#"<code-editor id="w" style="width: 300; height: 120"/>"#)
+            .setup(|ui, w| {
+                rf_widgets::code::set_text(ui, w, "let a = 1;\nlet b = 2;\n");
+            })
+            .skip(Rule::TabOut, "Tab and Shift+Tab indent in a code editor, as in every code editor"),
+        NativeCase::new("data-grid")
+            .markup(r#"<data-grid id="w" style="width: 320; height: 160"/>"#)
+            .setup(|ui, w| {
+                let mut source = VecSource::new(vec![Column::text("Name"), Column::number("Size", 0)]);
+                source.extend((0..5).map(|i| vec![CellValue::Text(format!("row {i}")), CellValue::Number(i as f64)]));
+                datagrid::set_source(ui, w, Box::new(source));
+            })
+            .skip(Rule::TabOut, "Tab and Shift+Tab move to the next and the last cell, as in a spreadsheet"),
+        NativeCase::new("carousel").markup(
+            r##"<carousel id="w" label="Pictures" style="width: 300; height: 120">
+                 <box style="background-color: #204060"><text>one</text></box>
+                 <box style="background-color: #406020"><text>two</text></box>
+               </carousel>"##,
+        ),
+    ]
+}
+
 const W: f32 = 640.0;
 const H: f32 = 480.0;
 
@@ -100,14 +133,14 @@ const CURSORS: [&str; 36] = [
 const CTRL: Modifiers = Modifiers { ctrl: true, shift: false, alt: false, logo: false };
 
 /// A page with the widget of a case in it, between two lines of text.
-struct Scene {
-    ui: Ui,
+struct Scene<H> {
+    ui: H,
     w: NodeId,
 }
 
-impl Scene {
+impl<H: DerefMut<Target = Ui>> Scene<H> {
     /// `page`: CSS declarations of the page; `css`: rules.
-    fn new(make: &dyn Fn() -> Ui, case: &NativeCase, page: &str, css: &str) -> Result<Scene, String> {
+    fn new(make: &dyn Fn() -> H, case: &NativeCase, page: &str, css: &str) -> Result<Scene<H>, String> {
         let mut ui = make();
         ui.set_time(1.0);
         // (the PC table on every OS: the same keys in every run)
@@ -118,6 +151,7 @@ impl Scene {
             r##"<box id="page" style="flex-direction: column; align-items: flex-start; padding: 20; gap: 10; width: 100%; height: 100%; background-color: #202428; color: #e0e4e8; {page}">
   <style>{css}</style>
   <text id="before">before</text>
+  <box id="stop" focusable="true" style="width: 20; height: 10"/>
   {widget}
   <text id="after">after</text>
 </box>"##
@@ -127,12 +161,16 @@ impl Scene {
         let w = ui.find("w").ok_or("the markup has no element with id=\"w\"")?;
         ui.update(W, H);
         if let Some(setup) = &case.setup {
-            setup(&mut ui, w);
+            setup(&mut *ui, w);
         }
         let mut s = Scene { ui, w };
         s.frame();
         if !s.ui.is_native(s.w) {
             return Err("the element with id=\"w\" is not a native widget".into());
+        }
+        let r = s.ui.screen_rect(s.w).unwrap_or_default();
+        if r.width < 8.0 || r.height < 8.0 {
+            return Err(format!("the widget is {} x {} pixels: too small to check. Give it a size in the markup of its case", r.width, r.height));
         }
         s.ui.take_clipboard_requests();
         Ok(s)
@@ -153,17 +191,30 @@ impl Scene {
         (r.x + r.width * fx, r.y + r.height * fy)
     }
 
+    /// How many of these actions come from the widget (a press on a
+    /// widget that takes no input goes to what is behind it: those
+    /// actions are not the widget's).
+    fn own(&self, actions: Vec<renderfi::Action>) -> usize {
+        actions.iter().filter(|a| a.node == self.w || a.target == self.w).count()
+    }
+
+    /// Send an event. Returns the number of actions of the widget.
+    fn send(&mut self, event: Input) -> usize {
+        let actions = self.ui.input(event);
+        self.own(actions)
+    }
+
     fn press(&mut self, fx: f32, fy: f32) -> usize {
         let (x, y) = self.point(fx, fy);
-        let mut n = self.ui.input(Input::PointerMove { x, y }).len();
-        n += self.ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() }).len();
-        n += self.ui.input(Input::PointerUp { x, y, button: PointerButton::Primary }).len();
+        let mut n = self.send(Input::PointerMove { x, y });
+        n += self.send(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+        n += self.send(Input::PointerUp { x, y, button: PointerButton::Primary });
         n
     }
 
     fn key(&mut self, key: Key, mods: Modifiers) -> usize {
-        let n = self.ui.input(Input::Key { key: key.clone(), pressed: true, mods }).len();
-        n + self.ui.input(Input::Key { key, pressed: false, mods }).len()
+        let n = self.send(Input::Key { key: key.clone(), pressed: true, mods });
+        n + self.send(Input::Key { key, pressed: false, mods })
     }
 
     /// What was put on the clipboard since the last call.
@@ -171,8 +222,9 @@ impl Scene {
         self.ui.take_clipboard_requests().into_iter().filter_map(|r| if let ClipboardRequest::Set { primary: false, clip } = r { Some(clip) } else { None }).collect()
     }
 
-    fn paints(&self) -> u32 {
-        self.ui.native_stats(self.w).map_or(0, |s| s.paints)
+    /// How much input the widget got so far.
+    fn inputs(&self) -> u32 {
+        self.ui.native_stats(self.w).map_or(0, |s| s.inputs)
     }
 
     fn picture(&mut self) -> u64 {
@@ -195,11 +247,12 @@ impl Scene {
 
 /// Run every native widget type that `make` registers through the
 /// checklist (see the module documentation). `make` gives a new `Ui` with
-/// the types registered; it is called once per check. `cases` say how a
+/// the types registered (a `Box<Ui>`, or anything that owns one and gives
+/// it out, like a context of the C API); it is called once per check. `cases` say how a
 /// type is shown and which rules do not hold for it; a type without a
 /// case is checked as an empty element. Returns the problems, one text
 /// per broken rule; empty when every type keeps every rule.
-pub fn check_native_widgets(make: &dyn Fn() -> Ui, cases: &[NativeCase]) -> Vec<String> {
+pub fn check_native_widgets<H: DerefMut<Target = Ui>>(make: &dyn Fn() -> H, cases: &[NativeCase]) -> Vec<String> {
     let types = make().native_types();
     let mut problems = Vec::new();
     for c in cases {
@@ -222,10 +275,11 @@ pub fn check_native_widgets(make: &dyn Fn() -> Ui, cases: &[NativeCase]) -> Vec<
     problems
 }
 
-fn check(make: &dyn Fn() -> Ui, case: &NativeCase, rule: Rule) -> Result<(), String> {
+fn check<H: DerefMut<Target = Ui>>(make: &dyn Fn() -> H, case: &NativeCase, rule: Rule) -> Result<(), String> {
     match rule {
         Rule::ScreenReader => screen_reader(make, case),
         Rule::Tab => tab(make, case),
+        Rule::TabOut => tab_out(make, case),
         Rule::FocusRing => focus_ring(make, case),
         Rule::Disabled => disabled(make, case),
         Rule::UserSelect => user_select(make, case),
@@ -234,7 +288,7 @@ fn check(make: &dyn Fn() -> Ui, case: &NativeCase, rule: Rule) -> Result<(), Str
     }
 }
 
-fn screen_reader(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
+fn screen_reader<H: DerefMut<Target = Ui>>(make: &dyn Fn() -> H, case: &NativeCase) -> Result<(), String> {
     let s = Scene::new(make, case, "", "")?;
     let node = s.access().ok_or("the widget is not in the accessibility tree")?;
     fn named(n: &renderfi::AccessNode) -> bool {
@@ -250,7 +304,7 @@ fn screen_reader(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String>
 }
 
 /// Tab until the widget has the focus. False: Tab does not reach it.
-fn tab_to(s: &mut Scene) -> bool {
+fn tab_to<H: DerefMut<Target = Ui>>(s: &mut Scene<H>) -> bool {
     let stops = s.ui.focus_order(None).len();
     for _ in 0..=stops {
         s.key(Key::Tab, Modifiers::default());
@@ -261,7 +315,7 @@ fn tab_to(s: &mut Scene) -> bool {
     false
 }
 
-fn tab(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
+fn tab<H: DerefMut<Target = Ui>>(make: &dyn Fn() -> H, case: &NativeCase) -> Result<(), String> {
     let mut s = Scene::new(make, case, "", "")?;
     let takes_focus = {
         s.press(0.5, 0.5);
@@ -270,12 +324,7 @@ fn tab(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
     let mut s = Scene::new(make, case, "", "")?;
     if s.ui.can_focus(s.w) {
         if !tab_to(&mut s) {
-            return Err("the widget can take the focus, but Tab does not reach it (it took the Tab key, or it is not in the focus order)".into());
-        }
-        // Tab leaves it again: a widget must not keep the Tab key
-        s.key(Key::Tab, Modifiers { shift: true, ..Modifiers::default() });
-        if s.ui.focused() == Some(s.w) && s.ui.focus_order(None).len() > 1 {
-            return Err("Shift+Tab does not leave the widget: it uses the Tab key".into());
+            return Err("the widget can take the focus, but Tab does not reach it (it is not in the focus order)".into());
         }
     } else if takes_focus && s.ui.native_selectable(s.w).is_some_and(|k| k == Selectable::Own) {
         return Err("a press gives the widget the focus and it keeps a selection, but Tab does not stop at it: give the type the default `focusable: true`".into());
@@ -283,7 +332,22 @@ fn tab(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
     Ok(())
 }
 
-fn focus_ring(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
+fn tab_out<H: DerefMut<Target = Ui>>(make: &dyn Fn() -> H, case: &NativeCase) -> Result<(), String> {
+    for (name, shift) in [("Tab", false), ("Shift+Tab", true)] {
+        let mut s = Scene::new(make, case, "", "")?;
+        if !s.ui.can_focus(s.w) || !tab_to(&mut s) {
+            return Ok(());
+        }
+        // (the page has another Tab stop before the widget, and Tab goes round)
+        s.key(Key::Tab, Modifiers { shift, ..Modifiers::default() });
+        if s.ui.focused() == Some(s.w) {
+            return Err(format!("{name} does not leave the widget: it uses the Tab key, so a keyboard user is caught in it"));
+        }
+    }
+    Ok(())
+}
+
+fn focus_ring<H: DerefMut<Target = Ui>>(make: &dyn Fn() -> H, case: &NativeCase) -> Result<(), String> {
     let mut s = Scene::new(make, case, "", "")?;
     if !s.ui.can_focus(s.w) {
         return Ok(());
@@ -299,10 +363,10 @@ fn focus_ring(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
 }
 
 /// Every kind of pointer input at the widget. Returns the actions that came back.
-fn pointer_input(s: &mut Scene) -> usize {
+fn pointer_input<H: DerefMut<Target = Ui>>(s: &mut Scene<H>) -> usize {
     let (x, y) = s.point(0.5, 0.5);
-    let mut actions = s.ui.input(Input::PointerMove { x, y }).len();
-    actions += s.ui.input(Input::Wheel { dx: 0.0, dy: 40.0 }).len();
+    let mut actions = s.send(Input::PointerMove { x, y });
+    actions += s.send(Input::Wheel { dx: 0.0, dy: 40.0 });
     for (fx, fy) in [(0.5, 0.5), (0.1, 0.1), (0.9, 0.9), (0.5, 0.5)] {
         actions += s.press(fx, fy);
     }
@@ -311,7 +375,7 @@ fn pointer_input(s: &mut Scene) -> usize {
 
 /// Every kind of keyboard input, edit command and paste. Returns the
 /// actions that came back.
-fn key_input(s: &mut Scene) -> usize {
+fn key_input<H: DerefMut<Target = Ui>>(s: &mut Scene<H>) -> usize {
     let mut actions = 0;
     for key in [Key::Char('a'), Key::Enter, Key::Char(' '), Key::Down, Key::Right, Key::Delete, Key::Escape] {
         actions += s.key(key, Modifiers::default());
@@ -319,41 +383,42 @@ fn key_input(s: &mut Scene) -> usize {
     for c in ['a', 'c', 'x', 'v', 'z'] {
         actions += s.key(Key::Char(c), CTRL);
     }
-    actions += s.ui.input(Input::Text("x".into())).len();
+    actions += s.send(Input::Text("x".into()));
     for cmd in renderfi::EditCommand::ALL {
-        actions += s.ui.edit_command(cmd).len();
+        let out = s.ui.edit_command(cmd);
+        actions += s.own(out);
     }
-    actions + s.ui.paste(Some("pasted"), None).len()
+    let out = s.ui.paste(Some("pasted"), None);
+    actions + s.own(out)
 }
 
-fn disabled(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
+fn disabled<H: DerefMut<Target = Ui>>(make: &dyn Fn() -> H, case: &NativeCase) -> Result<(), String> {
     for (what, prop) in [("disabled", "disabled"), ("inert", "inert")] {
         let mut s = Scene::new(make, case, "", "#w:disabled { cursor: not-allowed }")?;
         s.ui.set(s.w, prop, true).map_err(|e| e.to_string())?;
         s.frame();
         s.ui.take_clipboard_requests();
         // the pointer
-        let paints = s.paints();
+        let inputs = s.inputs();
         let actions = pointer_input(&mut s);
         s.frame();
         if actions != 0 {
             return Err(format!("{what}: the pointer made {actions} action(s)"));
         }
-        if s.paints() != paints {
-            return Err(format!("{what}: the widget was painted again after pointer input: it changed"));
+        if s.inputs() != inputs {
+            return Err(format!("{what}: the widget got pointer input"));
         }
         // the keyboard, with the focus from code, as an app can give it:
         // keys must still not arrive
         s.ui.focus(Some(s.w));
         s.frame();
-        let paints = s.paints();
         let actions = key_input(&mut s);
         s.frame();
         if actions != 0 {
             return Err(format!("{what}: keys, text, edit commands or a paste made {actions} action(s)"));
         }
-        if s.paints() != paints {
-            return Err(format!("{what}: the widget was painted again after keys: it changed"));
+        if s.inputs() != inputs {
+            return Err(format!("{what}: the widget got keys, text, an edit command or a paste"));
         }
         if !s.ui.take_clipboard_requests().is_empty() {
             return Err(format!("{what}: input reached the clipboard"));
@@ -372,20 +437,21 @@ fn disabled(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
     }
     // `pointer-events: none`: the pointer goes through
     let mut s = Scene::new(make, case, "", "#w { pointer-events: none }")?;
-    let paints = s.paints();
+    let inputs = s.inputs();
     let mut actions = s.press(0.5, 0.5);
     let (x, y) = s.point(0.5, 0.5);
-    actions += s.ui.input(Input::PointerMove { x, y }).len();
-    actions += s.ui.input(Input::Wheel { dx: 0.0, dy: 40.0 }).len();
+    actions += s.send(Input::PointerMove { x, y });
+    actions += s.send(Input::Wheel { dx: 0.0, dy: 40.0 });
     s.frame();
-    if actions != 0 || s.paints() != paints {
-        return Err("pointer-events: none: the widget still reacts to the pointer".into());
+    if actions != 0 || s.inputs() != inputs {
+        return Err("pointer-events: none: the widget still gets the pointer".into());
     }
     Ok(())
 }
 
-fn user_select(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
-    let kind = Scene::new(make, case, "", "")?.ui.native_selectable(Scene::new(make, case, "", "")?.w).unwrap_or_default();
+fn user_select<H: DerefMut<Target = Ui>>(make: &dyn Fn() -> H, case: &NativeCase) -> Result<(), String> {
+    let first = Scene::new(make, case, "", "")?;
+    let kind = first.ui.native_selectable(first.w).unwrap_or_default();
     if !matches!(kind, Selectable::Whole | Selectable::Text(_)) {
         // nothing of it takes part in the text selection: `user-select` has nothing to decide
         return Ok(());
@@ -429,7 +495,7 @@ fn user_select(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
     Ok(())
 }
 
-fn copy(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
+fn copy<H: DerefMut<Target = Ui>>(make: &dyn Fn() -> H, case: &NativeCase) -> Result<(), String> {
     let mut s = Scene::new(make, case, "user-select: text", "")?;
     let kind = s.ui.native_selectable(s.w).unwrap_or_default();
     match kind {
@@ -444,19 +510,31 @@ fn copy(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
                 return Err("the widget puts something on the clipboard, but it says that it offers nothing to select (`selectable`). Say `Selectable::Own` and give the content in `copy`".into());
             }
         }
-        Selectable::Whole | Selectable::Text(_) => {
-            s.ui.select_all_text(None);
+        Selectable::Whole => {
+            // a press selects the widget alone: Ctrl+C must give what it is
+            s.press(0.5, 0.5);
+            if s.ui.text_selection() != [(s.w, 0, 1)] {
+                return Ok(()); // (the rule UserSelect says why)
+            }
             s.copied();
             s.key(Key::Char('c'), CTRL);
-            let clips = s.copied();
-            let has_content = !matches!(&kind, Selectable::Text(t) if t.is_empty());
-            if has_content && !clips.iter().any(|c| !c.text.is_empty()) {
+            if !s.copied().iter().any(|c| !c.text.is_empty()) {
                 return Err("the widget is selected, but Ctrl+C copies no text (`copy` gives nothing)".into());
             }
             // the edit menu's Copy: the same
             s.ui.edit_command(renderfi::EditCommand::Copy);
-            if has_content && s.copied().is_empty() {
+            if s.copied().is_empty() {
                 return Err("the Copy command (the edit menu) copies nothing".into());
+            }
+        }
+        Selectable::Text(text) => {
+            // Select All takes the text of the widget with the text around it
+            s.ui.select_all_text(None);
+            s.copied();
+            s.key(Key::Char('c'), CTRL);
+            let clips = s.copied();
+            if !text.is_empty() && !clips.iter().any(|c| c.text.contains(&*text)) {
+                return Err("the text of the widget is selected, but Ctrl+C does not copy it (`copy` gives another text)".into());
             }
         }
         Selectable::Own => {
@@ -486,7 +564,7 @@ fn copy(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
     Ok(())
 }
 
-fn cursor(make: &dyn Fn() -> Ui, case: &NativeCase) -> Result<(), String> {
+fn cursor<H: DerefMut<Target = Ui>>(make: &dyn Fn() -> H, case: &NativeCase) -> Result<(), String> {
     let mut s = Scene::new(make, case, "", "")?;
     for (fx, fy) in [(0.5, 0.5), (0.02, 0.02), (0.98, 0.5), (0.5, 0.98), (0.25, 0.75)] {
         let (x, y) = s.point(fx, fy);

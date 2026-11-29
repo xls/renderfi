@@ -50,6 +50,8 @@ mod store;
 mod undo;
 #[cfg(test)]
 mod panic_tests;
+#[cfg(test)]
+mod native_contract_tests;
 
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};

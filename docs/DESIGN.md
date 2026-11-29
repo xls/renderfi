@@ -725,6 +725,40 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   accessibility nodes inside one of the widget's own (a widget in a
   table cell). The wheel over a child goes to the native widget above it
   when no scroll container is between.
+- **The rules of nodes are the engine's, also for a widget that paints
+  itself.** Each native widget once had its own code for the focus, the
+  edit keys, selection and copy, so a new rule of the engine (opt-in text
+  selection, `user-select`) did not reach it: a formula was selected on
+  any press. Now every event for a widget goes through one gate
+  (`Ui::native_event`), and the engine does the rules there:
+  a widget that is `disabled`, `inert` or outside the focus scope gets no
+  input, no edit command, no paste and no focus (`NativeStats::inputs`
+  counts what arrives, for tests); a press gives the focus to a Tab stop,
+  with any button, and the widget is painted again when the focus moves;
+  the edit keys of `EditKeys` come as `NativeWidget::command`, so no
+  widget has a key table; `WidgetCx::focus_ring` draws the skin's ring
+  only while `:focus-visible` holds; a widget whose node is a drop target
+  is told where the drag is (`Event::DropOver`).
+- **One selection model.** A widget says what it offers
+  (`NativeWidget::selectable`): nothing, itself as a whole, a text, or a
+  selection of its own. A `Whole` widget is one unit in the text selection
+  of select.rs (a text node with one character) and a `Text` widget is a
+  text node: the same `user-select` rules, the same press, drag, Select
+  All and copy, and the engine paints the highlight behind the widget's
+  cached drawing (no repaint of the widget). `copy` gives the content,
+  with HTML next to the text. An `Own` widget (an editor, a grid) is like
+  a text field: `user-select` does not apply, and its `copy` answers
+  `Ui::copy_selection`, `Ui::selected_text`, the primary selection and a
+  Copy that `command` did not use. Nothing is kept for this: the store is
+  asked only when a selection changes or is painted.
+- **A checklist, not a review.** `rf_testkit::check_native_widgets` runs
+  every native type of a `Ui` through the rules (screen reader name, Tab,
+  Tab out, focus ring, disabled, `user-select`, copy, cursor). Each crate
+  with a native widget has the test, and a type without a case is checked
+  as an empty element, so a new widget cannot skip it. It found widgets
+  that took the focus and did not show it (the chart, the carousel, an
+  empty grid) and widgets with no name (the 3D view, the profiler's
+  views).
 - **Input method.** A widget that edits text gives its caret area
   (`set_ime_area`, local). `Ui::ime_area` maps it to the window through
   scrolling and transforms, the opposite way of pointer events.
@@ -2967,9 +3001,10 @@ element's content, or a TeX subset in `tex="..."`.
   register the type has no math font, and `rf-markdown` registers it with
   the first formula of a document. Another math font is chosen with
   `register_with_font`, `math-font`, `--math-font` or `font-family`.
-- **Selection and copy.** A press selects the formula as a whole (focus
-  and a highlight). `rf_math::copy_selection` returns the source as text
-  and MathML as HTML; the app owns the clipboard.
+- **Selection and copy.** A formula is selected as a whole, by the
+  engine's text selection (2.4.4): the widget says `Selectable::Whole`
+  and gives its source as text and MathML as HTML in `copy`. `user-select`
+  decides, as for text; the widget has no selection code.
 - **Accessibility.** The role `math` (AT-SPI `ROLE_MATH`) and a spoken
   form made from the tree (`speech.rs`) as the name: "fraction a over b
   end fraction".

@@ -14,7 +14,7 @@ Start at the top. Go down only when the row above cannot do it.
 | markup component | the look is boxes and text, and the app does the logic | `<component name=".." props=".." actions="..">` | nothing extra |
 | node type with defaults | you want a new name with properties, a default look and a default handler | `ctx.add_type(name, base, doc, defaults, props)` (C: `rfRegisterType`) | nothing extra |
 | composite widget | a control made of a few styled parts with its own keys, drags or popup | `impl rf_widgets::Composite`, `widgets.attach_composite` | a few nodes; code runs on input |
-| native widget | the content is too much or too free for nodes: thousands of items, curves, a plot | `ui.register_native(name, base, props, defaults, factory)` (C: `rfRegisterType` with `RfNativeWidgetInfo`) | one node; you measure, paint, hit test and describe it yourself |
+| native widget | the content is too much or too free for nodes: thousands of items, curves, a plot | `ui.register_native(name, base, props, defaults, factory)` (C: `rfRegisterType` with `RfNativeWidgetInfo`) | one node; you measure, paint, hit test and describe it yourself. The engine still does the rules of nodes for it (see below) |
 | add-in | it is a tool around the app, not a control in it (an overlay, a panel, its own window) | `impl rf_app::AddIn`, `rf_app::add_in(&mut ui, tool)` | one branch per event and frame |
 
 The same table with more words: [widgets.md](../../../docs/guide/widgets.md#markup-composite-or-native).
@@ -89,6 +89,40 @@ const PAGE: &str = r##"
 
 The widget itself is the region `widget` of `crates/renderfi/examples/guide_native.rs`. Read [native-widgets.md](../../../docs/guide/native-widgets.md) for the callbacks, and [custom-widgets-modeler.md](../../../docs/guide/custom-widgets-modeler.md) for a large one.
 
+## What the engine does for a native widget, and what you give
+
+A native widget is a node, and the engine applies the rules of nodes to it before the widget sees an event. Do not write these again: a widget with its own code for them misses the next rule of the engine.
+
+| the engine does | you give |
+|---|---|
+| no input for a widget that is `disabled`, `inert` or behind an open modal; `pointer-events: none`; the cursor and the dimming of `:disabled` | nothing (`cx.is_disabled()` in `paint`, when the picture differs) |
+| the focus on a press, Tab to it and away from it, a repaint when the focus moves, `:focus-visible` | the default `focusable: true`. For a ring around a part: `cx.focus_ring(painter, rect, radius)` in `paint`. No `cx.focus()` on a press, no key table for Tab |
+| the edit keys of the platform, the edit menu and screen readers, as one call | `command(cx, EditCommand)`, only when the widget edits |
+| `user-select`, the selection on a press and a drag, its highlight, Ctrl+C, Select All, the clipboard | `selectable()`: `Whole` (selected as one unit), `Text(text)` (ranges of its text), `Own` (it keeps its own selection) or nothing; and `copy(cx, range)` for the content |
+| the node's `cursor` | `cursor(x, y)`, only where a part needs another one |
+| drop targets (`on-drop`, `drop-accept`, `:drop-target`) | nothing (`Event::DropOver` says where the drag is) |
+| the node in the accessibility tree | the defaults `role` and `label`, and the parts inside in `access` |
+
+`math` is selected as a whole. This is all its code for selection and copy:
+
+```rust
+// from: crates/rf-math/src/widget.rs#select
+    /// A formula is selected as a whole, like an image in text. The
+    /// engine does it: `user-select` decides whether a press selects, the
+    /// selection joins that of the text around the formula, and the
+    /// engine paints it and copies it.
+    fn selectable(&self) -> Selectable<'_> {
+        Selectable::Whole
+    }
+
+    /// For the clipboard: the source as text, MathML as HTML.
+    fn copy(&self, _cx: &WidgetCx, _range: std::ops::Range<usize>) -> Option<Clip> {
+        Some(self.clip())
+    }
+```
+
+In C the same comes through `RfNativeWidgetSelectInfo` (chained to `RfNativeWidgetInfo.pNext`), the event `RF_WIDGET_EVENT_COMMAND`, `rfWidgetSetClipboard`, `rfWidgetRequestPaste` and `rfWidgetPaintFocusRing`. The long form: [native-widgets.md](../../../docs/guide/native-widgets.md#what-the-engine-does-for-every-widget).
+
 ## The parts of the work
 
 | part | what to do | read | example |
@@ -96,7 +130,9 @@ The widget itself is the region `widget` of `crates/renderfi/examples/guide_nati
 | properties | typed props with flags: `LAYOUT` when it changes the size, `PAINT` when it changes the picture | [native-widgets.md](../../../docs/guide/native-widgets.md#rust) | `crates/renderfi/examples/guide_native.rs` |
 | events | the widget asks through its context: `cx.emit(action, payload)` sends an action to the app; it never changes the UI itself | [native-widgets.md](../../../docs/guide/native-widgets.md#events) | `crates/renderfi/examples/guide_native.rs` |
 | actions | a `Composite` gets actions whose name starts with `widget:`; `cx.changed()` sends the node's `on-change` | [widgets.md](../../../docs/guide/widgets.md#composite-widgets) | `crates/renderfi/examples/guide_composite.rs` |
-| accessibility | give the type a `role` default; a native widget describes its inner parts in `access` | [native-widgets.md](../../../docs/guide/native-widgets.md#the-callbacks) | `crates/renderfi/examples/guide_native.rs` |
+| accessibility | give the type a `role` and a `label` default; a native widget describes its inner parts in `access` | [native-widgets.md](../../../docs/guide/native-widgets.md#the-callbacks) | `crates/renderfi/examples/guide_native.rs` |
+| selection and copy | `selectable` and `copy`; the engine does the rest | [native-widgets.md](../../../docs/guide/native-widgets.md#selection-and-copy) | `crates/rf-math/src/widget.rs`, the text view of `crates/renderfi/examples/guide_native.rs` |
+| the checklist | one test per crate runs every native type through the rules | [native-widgets.md](../../../docs/guide/native-widgets.md#the-checklist) | `crates/rf-math/tests/native_contract.rs` |
 | inspector regions | `inspect` names the parts inside a native widget, `set_region` lets a tool change one | [inspecting.md](../../../docs/guide/inspecting.md#parts-of-native-widgets) | the region `parts` of `crates/renderfi/examples/guide_native.rs` |
 | skin hooks | parts are nodes with a type name or a `part` name, so `widget::part(name)` styles them; a native widget reads CSS variables | [skinning.md](../../../docs/guide/skinning.md#a-native-widget-of-your-own) | the region `native-skin` of `crates/renderfi/examples/guide_skins.rs` |
 | C, C++, Python | `rfRegisterType` with the callback table | [native-widgets.md](../../../docs/guide/native-widgets.md#c-and-c) | `examples/cpp/scope.cpp`, `examples/python/widget.py` |
@@ -112,10 +148,31 @@ The widget itself is the region `widget` of `crates/renderfi/examples/guide_nati
 5. Every callback runs on the owner thread.
 6. Read the look from CSS variables with a fallback, so skins and themes work (the skill `skin-a-ui`).
 7. Describe what is inside for screen readers (`access`). A widget that draws text nobody can read is not done.
+8. Do not write a rule of the engine again: no focus call on a press, no table of edit keys, no selection highlight, no test for `disabled`. Say what the widget offers and let the engine do it.
 
 ## Tests and goldens
 
 - Test with real input and no window: `rf-testkit` (`TestApp`, locators, `click`, `drag`, `expect`). See [testing.md](../../../docs/guide/testing.md) and the skill `test-and-debug`.
 - Check the accessibility tree as text: `ui.dump_accessibility()`.
+- Run the checklist for a native widget. It checks every native type of the `Ui` (Tab, the focus ring, disabled, `user-select`, copy, the cursor, the screen reader's name), and a widget that breaks a rule fails the test with a text that says what to do:
+
+```rust
+// from: crates/renderfi/tests/guide.rs#checklist
+/// The checklist for the widget of native-widgets.md: every native widget
+/// type the UI has is run through the rules of the engine. The case gives
+/// the markup; the element with `id="w"` is checked.
+#[test]
+fn the_level_meter_keeps_the_rules_of_native_widgets() {
+    use rf_testkit::{NativeCase, check_native_widgets};
+    let make = || {
+        let mut ui = Ui::with_threads(1);
+        guide_native::register(&mut ui);
+        Box::new(ui)
+    };
+    let cases = [NativeCase::new("level-meter").markup(r#"<level-meter id="w" value="0.4"/>"#)];
+    let problems = check_native_widgets(&make, &cases);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+```
 - A golden is a `.txt` file (the tree) and a `.hash` file (the pixels). Never commit a PNG. Never write goldens new (`RF_BLESS=1`) without a review of the difference.
 - A widget for renderfi itself goes into an optional crate or a Cargo feature, not into the core (the skill `contribute-to-renderfi`). Its type and properties must be in the guide: the test `every_type_and_property_is_documented` of `crates/renderfi/tests/guide.rs` fails until they are.
