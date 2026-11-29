@@ -1,10 +1,12 @@
 <box class="demo t-box">
-  <text class="hint">Hover a tile, or press the button: padding, border-radius, border-width and opacity transition.</text>
+  <text class="hint">Hover a tile, or press the button: radius, shadow, border, gradient, glow and padding move.</text>
   <button class="switch try" on-click="toggle"><text>All of them</text></button>
-  <box class="row">
-    <box class="tile pad"><box class="inner"><text>padding</text></box></box>
-    <box class="tile round"><box class="inner"><text>radius</text></box></box>
-    <box class="tile thick"><box class="inner"><text>border</text></box></box>
-    <box class="tile fade"><box class="inner"><text>opacity</text></box></box>
+  <box class="row tiles">
+    <box class="tile round"><text class="name">radius</text><text class="what">square to round</text></box>
+    <box class="tile lift"><text class="name">shadow</text><text class="what">a soft lift</text></box>
+    <box class="tile frame"><text class="name">border</text><text class="what">width and colour</text></box>
+    <box class="tile sky"><text class="name">gradient</text><text class="what">stop by stop</text></box>
+    <box class="tile neon"><text class="name">glow</text><text class="what">three shadows</text></box>
+    <box class="tile pad"><box class="inner"><text class="name">padding</text></box></box>
   </box>
 </box>
