@@ -667,9 +667,6 @@ fn the_custom_skin_styles_the_list_of_its_select() {
     // the picture: cream inside the list, pink on the chosen row
     let (p, r) = (t.ui.screen_rect(popup).unwrap(), t.ui.screen_rect(rows_of(&t, popup)[1]).unwrap());
     let shot = t.screenshot();
-    if let Some(dir) = std::env::var_os("RF_SHOT_DIR") {
-        shot.save(&std::path::Path::new(&dir).join("custom-skin-list.png")).unwrap();
-    }
     assert_eq!(shot.pixel((p.x + p.width - 6.0) as u32, (p.y + 6.0) as u32) & 0xFF_FFFF, 0xFF_F6D6, "the list is cream");
     assert_eq!(shot.pixel((r.x + r.width - 6.0) as u32, (r.y + 4.0) as u32) & 0xFF_FFFF, 0xFF_4F9A, "the chosen row is pink");
 }
