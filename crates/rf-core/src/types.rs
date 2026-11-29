@@ -352,6 +352,12 @@ impl Registry {
         }
     }
 
+    /// Some type has the property `prop`. (A name can be an atom for other
+    /// reasons: an event, a keyword.)
+    pub fn is_property_of_some_type(&self, prop: Atom) -> bool {
+        self.types.iter().any(|t| t.property(prop).is_some())
+    }
+
     pub fn get(&self, id: TypeId) -> Option<&Arc<TypeInfo>> {
         if id.0 == 0 {
             return None;
