@@ -334,9 +334,18 @@ fn keys_move_the_selection_and_change_the_view() {
     assert_eq!(emitted(&key(&mut ui, Key::Right, Modifiers::default())), vec!["graph.move noise 40 40 50 40"]);
     assert_eq!(emitted(&key(&mut ui, Key::Down, Modifiers { shift: true, ..Modifiers::default() })), vec!["graph.move noise 50 40 50 90"]);
     assert_eq!(num(&ui, "noise", "y"), 90.0);
+    // the zoom keys glide (tests/zoom.rs): let the clock run
+    let glide = |ui: &mut Ui| {
+        for _ in 0..30 {
+            ui.set_time(ui.now() + 1.0 / 60.0);
+            frame(ui);
+        }
+    };
     key(&mut ui, Key::Char('+'), Modifiers::default());
-    assert_eq!(rf_nodegraph::view(&mut ui, g).unwrap().zoom, 1.25);
+    glide(&mut ui);
+    assert!((rf_nodegraph::view(&mut ui, g).unwrap().zoom - 1.2).abs() < 1e-5);
     key(&mut ui, Key::Char('0'), Modifiers::default());
+    glide(&mut ui);
     assert!((rf_nodegraph::view(&mut ui, g).unwrap().zoom - 1.0).abs() < 1e-6);
     // PageDown goes to the next node, Ctrl+A selects all
     assert_eq!(emitted(&key(&mut ui, Key::PageDown, Modifiers::default())), vec!["graph.select mix"]);

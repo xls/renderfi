@@ -49,6 +49,7 @@ pub(crate) struct CView {
 
 enum View {
     List(ListView),
+    Record(rf_store::view::RecordView),
     #[cfg(feature = "widgets")]
     Grid(rf_store::view::GridView),
     #[cfg(feature = "widgets")]
@@ -504,6 +505,14 @@ pub unsafe extern "C" fn rfBindStoreQuery(context: RfContext, query: RfStoreQuer
                 };
                 View::List(ListView::new(ui, &q.live, path))
             }
+            RF_STORE_VIEW_RECORD => {
+                let path = match text(info.path, info.pathLength, "the path") {
+                    Ok(p) if !p.is_empty() => p,
+                    Ok(_) => return fail(RF_ERROR_INVALID_ARGUMENT, "rfBindStoreQuery: a record needs a path"),
+                    Err(r) => return r,
+                };
+                View::Record(rf_store::view::RecordView::new(ui, &q.live, path))
+            }
             #[cfg(feature = "widgets")]
             RF_STORE_VIEW_DATA_GRID => {
                 let writer = unsafe { &*q.store }.writer.clone();
@@ -542,6 +551,9 @@ pub(crate) fn sync_views(c: &CContext, ui: &mut Ui) {
         match &mut v.view {
             View::List(l) => {
                 l.sync(ui);
+            }
+            View::Record(r) => {
+                r.sync(ui);
             }
             #[cfg(feature = "widgets")]
             View::Grid(g) => {

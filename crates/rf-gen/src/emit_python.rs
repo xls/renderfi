@@ -167,6 +167,11 @@ pub fn binding(spec: &Spec) -> String {
     if spec.structs().any(|s| s.name == "RfNativeWidgetInfo") {
         o.push_str(include_str!("native_widget.py"));
     }
+    // signals as attributes of a model, and watches (plain Python; it uses
+    // to_value and from_value of the file above)
+    if spec.funcs().any(|f| f.name == "rfWriteSignals") && spec.funcs().any(|f| f.name == "rfCreateWatch") && spec.structs().any(|s| s.name == "RfNativeWidgetInfo") {
+        o.push_str(include_str!("signals.py"));
+    }
     o
 }
 

@@ -213,3 +213,21 @@ a host outside the core.
 | `dist` build profile for shipping (review 15) | done |
 | Cargo features for slim builds: core switches, widget groups, image decoders, tools, a slim C library; `scripts/check_features.sh`; a game HUD example on the core alone | done |
 | fatmap through a bootstrap script instead of a submodule | done |
+
+## 8. Reactive state: signals (built)
+
+[design/reactive-state.md](design/reactive-state.md) makes the data bindings of
+today (`{path}`, `set_data`, `set_list`) into signals in the core: named
+values that know who reads them (properties, expressions, repeats, `<show>`,
+CSS variables, native widgets, watches), flushed once per frame into the
+incremental pipeline with no virtual DOM. Markup gets small, pure expressions
+(`{count * 2}`, `{a ? "x" : "y"}`, a few built-ins; safe in sandboxed
+documents), two-way `value={bind form.name}`, `<show when>`, component
+`state=` and `bind` props. Code in every language watches signals through
+six C functions, with sugar per binding (typed handles in Rust and C++,
+`@Signal` in Swift, descriptors in Python).
+
+Status: built (2026-11-29). The guide page is [guide/state.md](guide/state.md),
+the numbers are in [perf-log.md](perf-log.md). Open: a native widget as a
+reader of a signal (a widget binds a property today); following single fields
+of a list in list functions; the Swift sugar is not compiled on Linux.

@@ -379,6 +379,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
 | `scroll-padding` | edges: 1 to 4 numbers | `0` |
 | `scroll-drag` | `none`, `mouse` (a mouse drag scrolls the container, and it flings on) | `none` |
+| `scrollbar-gutter` | `auto`, `stable`, `stable both-edges` (room for the scroll bar as padding, so the bar never covers content) | `auto` |
 | `touch-action` | `auto`, `none`, `pan-x`, `pan-y`, `pan-x pan-y`, `manipulation` (the pans a scroll container may take from a drag that starts on the node: a mouse drag of a `scroll-drag` container, a finger on a touch screen) | `auto` |
 
 They are explained in [Scrolling](scrolling.md).

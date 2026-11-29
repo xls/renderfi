@@ -10,7 +10,7 @@
 static const char* MARKUP =
     "<box style='flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0'>"
     "  <style> .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42 } </style>"
-    "  <text text={title}>Title</text>"
+    "  <text id='title'>{title} ({len(files)} files)</text>"
     "  <repeat each={files} style='flex-direction: column'><text text={item.name}/></repeat>"
     "  <canvas src='plot' style='height: 60; background-color: #111317'/>"
     "</box>";
@@ -21,12 +21,18 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
     ui.setRoot(root);
     ui.setStylesheet("theme", ".btn:hover { background-color: #454953 }");
 
-    RfValue title = rf::value(std::string_view("Hello from C++"));
-    ui.setData("title", &title);
+    // the state is in signals: the markup reads them in braces
+    rf::setSignal(ui, "title", "Hello from C++");
     RfField f1[1] = {{"name", 4, rf::value(std::string_view("main.cpp"))}};
     RfField f2[1] = {{"name", 4, rf::value(std::string_view("renderfi.hpp"))}};
     RfRow rows[2] = {{"a", 1, f1, 1}, {"b", 1, f2, 1}};
-    ui.setList("files", rows, 2);
+    RfSignalWrite list = rf::init<RfSignalWrite>();  // sType is set
+    list.op = RF_SIGNAL_OP_SET_LIST;
+    list.path = "files";
+    list.pathLength = 5;
+    list.pRows = rows;
+    list.rowCount = 2;
+    ui.writeSignals(&list, 1);
 
     // markup gives no handles to its nodes: keep the handles of nodes you make yourself
     auto set = [&](RfNode node, const char* prop, std::string_view text) {
@@ -41,6 +47,28 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
     button = make(root, "box", "btn", {});
     set(button, "on-click", "go");
     make(button, "text", {}, "Go");
+}
+// endregion
+
+// region: cpp-signals
+// rf::Signal<T> is a typed handle of a signal. A value that follows from other
+// values is a computed signal: an expression, with no list of dependencies.
+// rf::watch runs a callable when a signal changed: for work outside the UI.
+static void signals(rf::Context& ui) {
+    rf::Signal<double> price{ui, "cart.price", 2.5};
+    rf::Signal<int64_t> qty{ui, "cart.qty", 2};
+    rf::setComputed(ui, "cart.total", "cart.price * cart.qty");
+
+    int saves = 0;
+    rf::SignalWatch watch = rf::watch(ui, "cart.total", [&](const RfSignalChange&) { saves++; });  // it ends with the object
+
+    qty = 3;   // a write
+    qty += 1;  // read, then write
+    int64_t n = qty;
+    rf::Signal<double> total{ui, "cart.total"};  // a computed signal reads like any other
+    if (n != 4 || total.get() != 10.0) throw rf::Error(RF_ERROR_INVALID_ARGUMENT, "cart.total is not 10");
+    ui.update(480, 300);  // the readers follow here, and the watch is called once
+    if (saves != 1) throw rf::Error(RF_ERROR_INVALID_ARGUMENT, "the watch did not run once");
 }
 // endregion
 
@@ -134,6 +162,7 @@ int main() {
         RfNode root, button;
         setup(ui, root, button);
         draw(ui);
+        signals(ui);
         if (click(ui, button, "go") != 1) { std::fprintf(stderr, "the click made no action\n"); return 1; }
         if (read_tree(ui) != 2) { std::fprintf(stderr, "expected 2 rows\n"); return 1; }
         add_from_thread(ui, root);

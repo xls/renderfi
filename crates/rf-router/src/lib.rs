@@ -47,6 +47,7 @@
 //! let mut router = Router::new();
 //! router.start(&mut ui, "/users/7");
 //! assert_eq!(router.param("id"), Some("7"));
+//! ui.update(300.0, 200.0); // bound properties take their values at the update
 //! assert_eq!(ui.get(ui.find("name").unwrap(), "text").unwrap().as_str(), Some("7"));
 //! router.navigate(&mut ui, "/");
 //! router.back(&mut ui);

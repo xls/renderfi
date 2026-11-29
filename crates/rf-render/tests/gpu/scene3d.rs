@@ -460,6 +460,95 @@ fn materials_match_the_cpu() {
     check(&mut gpu, "style-materials-again", &scene);
 }
 
+/// A normal map of one texel: the tangent space normal (x, y, z), -1..1.
+fn flat_normal_map(x: f32, y: f32, z: f32) -> Arc<Texture3d> {
+    let byte = |v: f32| ((v * 0.5 + 0.5) * 255.0).round() as u32;
+    made(1, 1, Wrap::Repeat, true, move |_, _| 0xFF00_0000 | byte(x) << 16 | byte(y) << 8 | byte(z))
+}
+
+/// The mean brightness (r + g + b) and the number of white pixels (every
+/// channel 250 or more) of a picture, over the pixels that are not the
+/// background.
+fn brightness(s: &Surface) -> (f64, usize) {
+    let (mut sum, mut count, mut white) = (0.0, 0usize, 0usize);
+    for y in 0..s.height() {
+        for x in 0..s.width() {
+            let p = s.pixel(x, y);
+            if p & 0xFF_FFFF == BACK & 0xFF_FFFF {
+                continue;
+            }
+            let c = [(p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF];
+            sum += f64::from(c[0] + c[1] + c[2]);
+            count += 1;
+            white += usize::from(c.iter().all(|&v| v >= 250));
+        }
+    }
+    (sum / count.max(1) as f64, white)
+}
+
+/// One sphere with `material`, seen from the front, lit from above.
+fn one_ball(ball: &Arc<Mesh>, material: &Arc<Material3d>) -> Scene3d {
+    let aspect = WIDTH as f32 / HEIGHT as f32;
+    let mut scene = Scene3d::new(BACK, look_at([0.0, 0.0, 3.2], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]), perspective(0.75, aspect, 0.1, 100.0));
+    scene.light = [0.0, -1.0, -0.2];
+    scene.ambient = 0x0030_3438;
+    scene.draw_material(ball, IDENTITY4, DrawStyle::default(), material);
+    scene
+}
+
+/// The glTF lighting of materials, on the GPU as on the CPU: a sweep of
+/// roughness (from a mirror to fully rough) on plastic and on metal, and
+/// the conventions of the normal map. A flat normal map (0, 0, 1) changes
+/// nothing; one that tilts the normals up (green, glTF: y is up in the
+/// picture) makes a sphere lit from above brighter, and turning green
+/// around makes it darker, so a flipped tangent frame shows. A smooth
+/// sphere has a small round highlight that rolls off: no large area is
+/// pure white.
+#[test]
+fn materials_follow_gltf() {
+    let Some(mut gpu) = renderer() else { return };
+    let ball = Arc::new(Mesh::sphere(0.7, 32));
+    let mut sweep = camera(false);
+    sweep.ambient = 0x0030_3438;
+    for (k, roughness) in [0.0, 0.1, 0.25, 0.5, 0.75, 1.0].into_iter().enumerate() {
+        for (row, metallic) in [0.0, 1.0].into_iter().enumerate() {
+            let m = Arc::new(Material3d { base_color: [0.8, 0.5, 0.2, 1.0], metallic, roughness, ..Material3d::default() });
+            let small = Arc::new(Mesh::sphere(0.35, 24));
+            sweep.draw_material(&small, translate(-2.0 + 0.8 * k as f32, 0.4 + 0.9 * row as f32, 0.0), DrawStyle::default(), &m);
+        }
+    }
+    check(&mut gpu, "style-materials-roughness", &sweep);
+
+    let plain = Arc::new(Material3d { base_color: [0.6, 0.6, 0.6, 1.0], roughness: 0.5, ..Material3d::default() });
+    let with_map = |map: Arc<Texture3d>| Arc::new(Material3d { normal_map: Some(map), ..(*plain).clone() });
+    let pictures: Vec<(Surface, Surface)> = [plain.clone(), with_map(flat_normal_map(0.0, 0.0, 1.0)), with_map(flat_normal_map(0.0, 0.6, 0.8)), with_map(flat_normal_map(0.0, -0.6, 0.8))]
+        .iter()
+        .zip(["style-normal-none", "style-normal-flat", "style-normal-up", "style-normal-down"])
+        .map(|(m, name)| {
+            let scene = one_ball(&ball, m);
+            let want = cpu(&only(soft(&scene, WIDTH, HEIGHT), WIDTH, HEIGHT), WIDTH, HEIGHT);
+            (want, check(&mut gpu, name, &scene))
+        })
+        .collect();
+    for (k, (want, got)) in pictures.iter().enumerate() {
+        eprintln!("normal map {k}: CPU {:?}, GPU {:?}", brightness(want), brightness(got));
+    }
+    // a flat normal map is the same as none (on the CPU and on the GPU)
+    for which in [0, 1] {
+        let pick = |k: usize| if which == 0 { &pictures[k].0 } else { &pictures[k].1 };
+        compare_surfaces("style-normal-flat-is-none", pick(0), pick(1), Limits { exact: 2, edge_fraction: 0.0, worst: 2 });
+        let (up, down, none) = (brightness(pick(2)).0, brightness(pick(3)).0, brightness(pick(0)).0);
+        assert!(up > none + 10.0 && down < none - 10.0, "normals tilted up are lit more from above: up {up:.1}, none {none:.1}, down {down:.1}");
+    }
+
+    // a mirror-smooth sphere: one small highlight, not a white area
+    let mirror = Arc::new(Material3d { base_color: [0.1, 0.1, 0.12, 1.0], roughness: 0.0, ..Material3d::default() });
+    let scene = one_ball(&ball, &mirror);
+    let got = check(&mut gpu, "style-materials-mirror", &scene);
+    let (_, white) = brightness(&got);
+    assert!(white < 60, "{white} pixels of the smooth sphere are pure white");
+}
+
 // ---- exact colors and reading a target back (picking) -----------------------------
 
 const ID_WIDTH: u32 = 96;

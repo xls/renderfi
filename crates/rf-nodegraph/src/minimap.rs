@@ -35,7 +35,8 @@ impl Minimap {
     fn picture(&self, cx: &WidgetCx) -> Option<Picture> {
         let (ctx, n) = (cx.context(), &self.names);
         let graph = ctx.node(cx.node())?.parent?;
-        let size = cx.rect_of(graph)?;
+        // (the size of the graph's content box: the part the graph shows)
+        let size = self.shared.sizes.lock().unwrap().get(&graph).copied().or_else(|| cx.rect_of(graph).map(|r| Size::new(r.width, r.height)))?;
         let view = Viewport::new(num(ctx, graph, n.pan_x), num(ctx, graph, n.pan_y), num(ctx, graph, n.zoom)).visible(size.width, size.height);
         let mut nodes = Vec::new();
         let (mut x0, mut y0, mut x1, mut y1) = (view.x, view.y, view.x + view.width, view.y + view.height);

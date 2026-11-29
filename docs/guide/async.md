@@ -162,9 +162,9 @@ renderfi has no effects with dependency lists. Start work where the reason for i
 | a search box that aborts the last request | keep a child token; `old.cancel()` and a new `parent.child()` for each query |
 | `AbortSignal.timeout(5000)` | `CancelToken::with_timeout(Duration::from_secs(5))` or `Request::timeout` |
 | `Promise.race`, `AbortSignal.any` | `token.run(fut)`, `CancelToken::any` |
-| loading, error and data state (`useQuery`, `useSWR`) | three data paths the task sets: `user.loading`, `user.error`, `user.name`; markup binds them (`class`, `display`, `text`) |
+| loading, error and data state (`useQuery`, `useSWR`) | three signals the task writes: `user.loading`, `user.error`, `user.name`; markup binds them (`class`, `display`, `text`) |
 | retry | a loop in the task: `for attempt in 0..3 { match fetch.await { Ok(r) => break, Err(e) if attempt < 2 => continue, ... } }` |
 | stale data while it reloads (SWR) | keep the old data paths, set `user.loading` to true, set the new data when it comes |
 | a cache shared by screens (React Query) | none built in: keep a map in the app, or the rows in [rf-store](data-store.md) |
 
-There are no signals (reactive values) in renderfi yet. The data paths of [data binding](markup.md#data-binding) are the hook point: a task that ends sets the paths, and every bound property changes with no diff.
+The data paths are [signals](state.md): a task that ends writes `user.loading`, `user.error` and `user.name`, and every expression and binding that reads them changes, with no diff. A [watch](state.md#watches-work-outside-the-ui) may start the request when a signal changes (a search query); give the request a child token and cancel the last one first, so only the newest answer arrives.

@@ -50,6 +50,8 @@
 
   --graph-bg: #1e1e20; --graph-grid: #2a2a2d; --graph-node: #38383c; --graph-header: #4a4a4f;
   --graph-text: #e3e3e6; --graph-wire: #98989f; --graph-node-radius: 9; --graph-shadow: #00000070;
+  --graph-control-bg: #38383c; --graph-control-fg: #e3e3e6; --graph-control-line: #4a4a4f; --graph-control-radius: 8;
+  --graph-control-hover: #ffffff1c; --graph-control-active: #ffffff2e; --graph-control-shadow: 0 3px 10px #00000066;
 
   --code-bg: #1e1e20; --code-gutter: #1e1e20; --code-current-line: #2a2a2d; --code-selection: #0a4a9a;
   /* line numbers the theme draws a little too dim (3:1 at least) */
@@ -87,6 +89,8 @@
 
   --graph-bg: #f6f6f6; --graph-grid: #e6e6e8; --graph-node: #ffffff; --graph-header: #e9e9eb;
   --graph-text: #262628; --graph-wire: #8e8e93; --graph-shadow: #0000002e;
+  --graph-control-bg: #ffffff; --graph-control-fg: #262628; --graph-control-line: #e3e3e6; --graph-control-radius: 8;
+  --graph-control-hover: #0000000f; --graph-control-active: #0000001c; --graph-control-shadow: 0 2px 8px #00000024;
 
   --code-bg: #ffffff; --code-gutter: #ffffff; --code-current-line: #f2f6fc; --code-selection: #b3d7ff;
   --code-line-number: #80868f; --code-string: #3f8a3e;

@@ -1446,14 +1446,11 @@ fn plain_box(dl: &mut DisplayList, ps: &rf_core::style::PaintStyle, r: Rect, op:
         Some((top, bottom)) => Fill::VerticalGradient(with_opacity(top, op), with_opacity(bottom, op)),
         None => Fill::Solid(with_opacity(ps.background, op)),
     };
-    let border = with_opacity(ps.border_color, op);
-    // Under an opaque border, end the background in the middle of
-    // the border: else its soft (antialiased) edge shows through
-    // the border's soft edge as a light rim around round shapes.
-    let inset = if ps.border_width > 0.0 && border >> 24 == 0xFF { ps.border_width * 0.5 } else { 0.0 };
-    let bg = Rect::new(r.x + inset, r.y + inset, r.width - 2.0 * inset, r.height - 2.0 * inset);
-    dl.rect(bg, (ps.border_radius - inset).max(0.0), fill);
-    dl.border(r, ps.border_radius, ps.border_width, border);
+    // the background on the whole border box, under the border: the
+    // renderers keep its soft edge from showing through an opaque border
+    // (the GPU draws both as one shape)
+    dl.rect(r, ps.border_radius, fill);
+    dl.border(r, ps.border_radius, ps.border_width, with_opacity(ps.border_color, op));
 }
 
 /// The font of a text style. Plain sans and mono text (nearly all text)
@@ -4538,12 +4535,41 @@ impl FrameState {
             }
             let (px, py) = self.point_in_box(ctx, scroll, n, x, y);
             // (two decimals: enough for a pixel, and short text)
-            let decl = |name: &str, v: f32| Declaration { name: name.into(), value: format!("{}px", (v * 100.0).round() / 100.0), important: false, pos: Default::default() };
-            let own: Arc<[Declaration]> = Arc::new([decl("--press-x", px), decl("--press-y", py)]);
-            if self.press.get(&n).is_none_or(|old| **old != *own) {
-                self.press.insert(n, own);
-                self.press_dirty.push(n);
-            }
+            let (px, py) = (format!("{}px", (px * 100.0).round() / 100.0), format!("{}px", (py * 100.0).round() / 100.0));
+            self.set_own_var(n, "--press-x", Some(&px));
+            self.set_own_var(n, "--press-y", Some(&py));
+        }
+    }
+
+    /// Set a custom property (`--name`) of the node's own style, or take
+    /// it away (None). It is stronger than the rules of the sheets, the
+    /// subtree inherits it, and `var()` reads it. Only the node and what is
+    /// below it are styled again. A node with no own custom property costs
+    /// nothing: the map has no entry for it.
+    pub(crate) fn set_own_var(&mut self, node: NodeId, name: &str, value: Option<&str>) {
+        let old = self.press.get(&node);
+        if old.is_none() && value.is_none() {
+            return;
+        }
+        let mut decls: Vec<Declaration> = old.map(|d| d.iter().filter(|d| d.name != name).cloned().collect()).unwrap_or_default();
+        if let Some(v) = value {
+            decls.push(Declaration { name: name.into(), value: v.trim().to_string(), important: false, pos: Default::default() });
+        }
+        if old.is_some_and(|o| **o == *decls) {
+            return;
+        }
+        match decls.is_empty() {
+            true => self.press.remove(&node),
+            false => self.press.insert(node, decls.into()),
+        };
+        self.press_dirty.push(node);
+    }
+
+    /// The custom properties of the node's own style: (name, value).
+    pub(crate) fn own_vars(&self, node: NodeId) -> Vec<(String, String)> {
+        match self.press.is_empty() {
+            true => Vec::new(),
+            false => self.press.get(&node).map(|d| d.iter().map(|d| (d.name.clone(), d.value.clone())).collect()).unwrap_or_default(),
         }
     }
 
@@ -5009,6 +5035,28 @@ impl FrameState {
         };
         // the scroll bar of a scroll container: from the skin's variables
         let bar = if cs.layout.overflow == L::Overflow::Scroll && !vars.is_empty() { ScrollbarStyle::read(|n| vars.get(n).map(String::as_str), "", ScrollbarStyle::DEFAULT) } else { ScrollbarStyle::DEFAULT };
+        // `scrollbar-gutter`: the room of the bar is padding, so content never lies under it
+        if cs.scroll.gutter != style::Gutter::Auto && cs.layout.overflow == L::Overflow::Scroll {
+            let t = bar.strip();
+            if t > 0.0 {
+                let more = |d: L::Dimension| match d {
+                    L::Dimension::Px(p) => L::Dimension::Px(p + t),
+                    L::Dimension::Percent(p) => L::Dimension::Calc(p, t),
+                    L::Dimension::Calc(p, x) => L::Dimension::Calc(p, x + t),
+                    other => other,
+                };
+                let both = cs.scroll.gutter == style::Gutter::Both;
+                let c = Arc::make_mut(&mut cs);
+                let rtl = c.text.rtl;
+                let p = &mut c.layout.padding;
+                if rtl || both {
+                    p.left = more(p.left);
+                }
+                if !rtl || both {
+                    p.right = more(p.right);
+                }
+            }
+        }
         let key = (ctx.node(id).map_or(TypeId(0), |n| n.ty), sheet.as_ref().map_or(0, |s| Arc::as_ptr(s) as usize));
         // a native widget can use every text property for its size
         let whole_text = pass.inputs.native.is_some_and(|n| n.borrow().has(id));
@@ -6972,7 +7020,11 @@ impl FrameState {
                             if !self.contained.is_empty()
                                 && let Some(Some(badge)) = self.contained.get(&id)
                             {
-                                badge.draw(&mut dl, Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
+                                // the box the children are clipped to, as on entry
+                                let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
+                                let r = if snapping { snap(r, self.pixel_scale) } else { r };
+                                let (clip, radii) = crate::deco::child_clip(&l.style.paint, &r);
+                                badge.draw(&mut dl, clip, radii);
                             }
                         }
                         dl.pop_clip_radii(crate::deco::clip_is_layer(&l.style.paint, &l.rect));
@@ -7917,11 +7969,15 @@ pub(crate) fn fmt_value(ctx: &Context, v: &Value) -> String {
 }
 
 impl Badge {
-    /// A frame around `r` (the container's box) and the label in its top
-    /// right corner, over the document's own drawing.
-    fn draw(&self, dl: &mut DisplayList, r: Rect) {
+    /// A frame along the inside of `r` and the label in its top right
+    /// corner, over the document's own drawing. `r` and `radii` are the
+    /// clip of the container's children (its padding box, with the inner
+    /// radii of its corners): the frame follows the round corners of the
+    /// clip, so it is as wide in a corner as along a side.
+    fn draw(&self, dl: &mut DisplayList, r: Rect, radii: rf_render::styled::Radii) {
+        use rf_render::styled::{BorderSide, BoxFill, StyledBox};
         const COLOR: u32 = 0xFFD9_7706;
-        dl.border(r, 0.0, 2.0, COLOR);
+        dl.styled_box(StyledBox { rect: r, radii, fill: BoxFill::None, border: [BorderSide::solid(2.0, COLOR); 4] });
         let (w, h) = (self.size.0 + 10.0, self.size.1 + 4.0);
         let bg = Rect::new(r.x + r.width - w, r.y, w, h);
         dl.rect(bg, 0.0, Fill::Solid(COLOR));

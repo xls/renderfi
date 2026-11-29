@@ -58,7 +58,7 @@ def make(ctx, parent, type_name, classes=None, css=None, text=None):
 MARKUP = """
 <box style='flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0'>
   <style> .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42 } </style>
-  <text text={title}>Title</text>
+  <text id='title'>{title} ({len(files)} files)</text>
   <repeat each={files} style='flex-direction: column'><text text={item.name}/></repeat>
   <canvas src='plot' style='height: 60; background-color: #111317'/>
 </box>
@@ -75,22 +75,40 @@ def setup(ctx):
     name, css = rf.utf8("theme"), rf.utf8(".btn:hover { background-color: #454953 }")
     check(lib.rfSetStylesheet(ctx, name[0], name[1], css[0], css[1]))
 
-    path = rf.utf8("title")
-    check(lib.rfSetData(ctx, path[0], path[1], ctypes.byref(value("Hello from Python"))))
-    fields = (rf.RfField * 2)(field("name", "main.py"), field("name", "renderfi.py"))
-    rows = (rf.RfRow * 2)()
-    for i, key in enumerate(["a", "b"]):
-        row = rf.RfRow(key=key, pFields=ctypes.pointer(fields[i]), fieldCount=1)
-        keep.append(row)
-        rows[i] = row
-    files = rf.utf8("files")
-    check(lib.rfSetList(ctx, files[0], files[1], rows, 2))
+    # the state is in signals: the markup reads them in braces
+    rf.set_signal(lib, ctx, "title", "Hello from Python")
+    rf.set_list(lib, ctx, "files", [("a", {"name": "main.py"}), ("b", {"name": "renderfi.py"})])
 
     # markup gives no handles to its nodes: keep the handles of nodes you make yourself
     button = make(ctx, root, "box", classes="btn")
     set_property(ctx, button, "on-click", "go")
     make(ctx, button, "text", text="Go")
     return root, button
+# endregion
+
+# region: py-signals
+class Cart(rf.Model):
+    """Signals as attributes: reading reads the signal, setting writes it."""
+    price = rf.signal("cart.price", 2.5)
+    qty = rf.signal("cart.qty", 2)
+    total = rf.signal("cart.total")  # a computed signal: see below
+
+def signals(ctx):
+    cart = Cart(lib, ctx)
+    # a value that follows from other values is a computed signal: an expression,
+    # with no code and no list of dependencies
+    rf.set_computed(lib, ctx, "cart.total", "cart.price * cart.qty")
+    saves = []
+
+    @cart.watch("cart.total")  # a watch: for work outside the UI (save, send)
+    def save(change):
+        saves.append(change.value)
+
+    cart.qty = 4
+    assert cart.total == 10, cart.total  # true at once: computed when it is read
+    check(lib.rfUpdate(ctx, 480.0, 300.0))  # the readers follow here, and the watch runs once
+    assert saves == [10], saves
+    cart.close()
 # endregion
 
 # region: py-input
@@ -234,6 +252,7 @@ ctx = rf.RfContext()
 check(lib.rfCreateContext(ctypes.byref(info), ctypes.byref(ctx)))
 root, button = setup(ctx)
 draw(ctx)
+signals(ctx)
 bulk(ctx, root)
 assert click(ctx, button) == ["go"], "the click made no action"
 texts, top, parent = read_tree(ctx)

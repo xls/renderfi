@@ -1863,7 +1863,7 @@ Docking is splits, tab groups and panels you can drag around, like Blender or VS
       <dock-panel id="search" title="Search"><text>No results</text></dock-panel>
     </dock-area>
     <dock-split axis="column">
-      <dock-area><dock-panel id="editor" title="Editor"><text>fn main() {}</text></dock-panel></dock-area>
+      <dock-area><dock-panel id="editor" title="Editor"><text>fn main() &#123;&#125;</text></dock-panel></dock-area>
       <dock-area size="120"><dock-panel id="log" title="Log" hide-tab><text>Build finished</text></dock-panel></dock-area>
     </dock-split>
   </dock-split>

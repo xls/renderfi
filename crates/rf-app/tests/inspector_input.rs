@@ -33,6 +33,11 @@ const MARKUP: &str = r##"<box id="app" style="flex-direction: row; width: 100%; 
       <box style="height: 60; flex-shrink: 0"><text>4</text></box>
       <box style="height: 60; flex-shrink: 0"><text>5</text></box>
     </box>
+    <box id="list2" style="width: 200; height: 120; overflow: scroll; flex-direction: column">
+      <box style="height: 100; flex-shrink: 0"><text>a</text></box>
+      <box style="height: 100; flex-shrink: 0"><text>b</text></box>
+      <box style="height: 100; flex-shrink: 0"><text>c</text></box>
+    </box>
   </box>
   <box id="side" style="width: 380; height: 100%; flex-direction: column"/>
 </box>"##;
@@ -371,4 +376,37 @@ fn docking_keeps_the_pick_and_the_editor() {
     app.key(pf::Key::Escape, pf::Modifiers::default());
     assert!(!app.editing());
     app.app_works("h");
+}
+
+/// While the layout editor (or a pick) takes the pointer's moves, the
+/// wheel still scrolls what is under the pointer now, not what was under
+/// it when the editor started.
+#[test]
+fn the_wheel_scrolls_what_is_under_the_pointer_while_editing() {
+    for docked in [true, false] {
+        let mut app = App::new();
+        app.open_over();
+        if docked {
+            app.dock();
+        }
+        let scroll_of = |app: &App, id: &str| app.ui.scroll_offset(app.ui.find(id).unwrap()).1;
+        app.move_to(app.at("list"));
+        app.hotkey('e');
+        assert!(app.editing());
+        // over the other list, then the wheel: that one scrolls
+        app.move_to(app.at("list2"));
+        let (one, two) = (scroll_of(&app, "list"), scroll_of(&app, "list2"));
+        app.wheel(40.0);
+        app.turns(30);
+        assert_eq!(scroll_of(&app, "list"), one, "docked {docked}: the list the pointer left did not scroll");
+        assert!(scroll_of(&app, "list2") != two, "docked {docked}: the list under the pointer scrolls");
+        // the same while a pick waits
+        app.hotkey('c');
+        assert!(app.picking());
+        app.move_to(app.at("list"));
+        let (one, two) = (scroll_of(&app, "list"), scroll_of(&app, "list2"));
+        app.wheel(40.0);
+        app.turns(30);
+        assert!(scroll_of(&app, "list") != one && scroll_of(&app, "list2") == two, "docked {docked}: a pick waits");
+    }
 }

@@ -381,6 +381,8 @@ unsafe extern "C" fn material_fragments(io: *const fm::fm3d_fs_io) {
                     dp_dy: [ddy(position[0], i), ddy(position[1], i), ddy(position[2], i)],
                     duv_dx: [ddx(u, i), ddx(v, i)],
                     duv_dy: [ddy(u, i), ddy(v, i)],
+                    dn_dx: [ddx(normal[0], i), ddx(normal[1], i), ddx(normal[2], i)],
+                    dn_dy: [ddy(normal[0], i), ddy(normal[1], i), ddy(normal[2], i)],
                     back_facing,
                     texels: std::array::from_fn(|m| [texels[m][0][i], texels[m][1][i], texels[m][2][i], texels[m][3][i]]),
                 };
@@ -1139,6 +1141,15 @@ mod tests {
         Material3d { base_color: [0.0, 0.0, 0.0, 1.0], metallic: 1.0, emissive: [1.0; 3], ..Material3d::default() }
     }
 
+    /// The pixel a glowing material (see [`glowing`]) shows for the sRGB
+    /// color `texel` of its emissive map: the texel in linear light after
+    /// the tone mapping.
+    fn glow(texel: u32) -> u32 {
+        let [r, g, b, _] = channels(texel).map(|c| srgb_to_linear(c as f32 / 255.0));
+        let [r, g, b] = crate::mesh3d::tone_map([r, g, b]).map(|c| (crate::scene3d::linear_to_srgb(c.clamp(0.0, 1.0)) * 255.0).round() as u32);
+        0xFF00_0000 | r << 16 | g << 8 | b
+    }
+
     #[test]
     fn srgb_curves_are_exact_and_inverse() {
         assert_eq!(srgb_to_linear(0.0), 0.0);
@@ -1164,11 +1175,12 @@ mod tests {
         let texels = vec![0xFF80_4020, 0xFF10_C0F0, 0xFFFF_FFFF, 0xFF03_0201];
         let map = nearest(2, 2, texels.clone());
         let px = material_picture(dark.clone(), &uv_square(0.0, 1.0), Material3d { emissive_map: Some(map), ..glowing() });
-        // sRGB to linear and back: the texel again
+        // sRGB to linear, the tone mapping, and back
         for (x, y, texel) in [(20, 20, texels[0]), (44, 20, texels[1]), (20, 44, texels[2]), (44, 44, texels[3])] {
-            assert_near(at(&px, x, y), texel, 1, &format!("{x},{y}"));
+            assert_near(at(&px, x, y), glow(texel), 1, &format!("{x},{y}"));
         }
-        // the factor scales the light (in linear light)
+        // the factor scales the light (in linear light); a dim pure color
+        // stays as it is
         let px = material_picture(dark.clone(), &uv_square(0.0, 1.0), Material3d { emissive: [0.214_041, 0.0, 0.0], ..glowing() });
         assert_near(at(&px, 32, 32), 0xFF80_0000, 1, "half red");
         // without emissive light the black metal is black
@@ -1193,8 +1205,6 @@ mod tests {
         let byte = |c: f32| (c * 255.0).round() as u32;
         let want = 0xFF00_0000 | byte(want[0]) << 16 | byte(want[1]) << 8 | byte(want[2]);
         assert_near(at(&px, 32, 32), want, 1, "the formula");
-        // brighter than the texel: the key and fill light add up to more than 1
-        assert!(brightness_of(at(&px, 32, 32)) > brightness_of(texel));
         // the light turned away: only the ambient and the fill light are left
         let px_away = material_picture(lit_scene([0.0, 0.0, 1.0], 0x0030_2010), &uv_square(0.0, 1.0), material);
         assert!(brightness_of(at(&px_away, 32, 32)) + 100 < brightness_of(at(&px, 32, 32)));
@@ -1342,6 +1352,8 @@ mod tests {
         for (wrap, want) in cases {
             for (path, px) in [("plain", plain(&texture(wrap, true))), ("material", glowing_map(&texture(wrap, true)))] {
                 for (x, want) in xs.iter().zip(want) {
+                    // the material's light is tone mapped
+                    let want = if path == "material" { glow(want) } else { want };
                     assert_near(at(&px, *x, 32), want, 1, &format!("{wrap:?} {path} at {x}"));
                 }
             }

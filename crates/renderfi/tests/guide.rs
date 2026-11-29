@@ -79,6 +79,9 @@ mod guide_port;
 #[path = "../examples/guide_propgrid.rs"]
 mod guide_propgrid;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_state.rs"]
+mod guide_state;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_rtl.rs"]
 mod guide_rtl;
 #[allow(dead_code, unused)]
@@ -191,6 +194,10 @@ fn example_port() {
 #[test]
 fn example_propgrid() {
     guide_propgrid::main();
+}
+#[test]
+fn example_state() {
+    guide_state::main();
 }
 #[test]
 fn example_tree() {

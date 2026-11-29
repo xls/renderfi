@@ -87,6 +87,10 @@ impl Agent {
         }
         let Some(editor) = self.edit.editor.as_deref_mut() else { return false };
         let used = self.edit.canvas.event(editor, ui, input);
+        // the app does not see the move, but its wheel scrolls what is under the pointer now
+        if let (true, Input::PointerMove { x, y }) = (used, input) {
+            ui.note_pointer(Some((*x, *y)));
+        }
         self.edit_frame(ui);
         used
     }
