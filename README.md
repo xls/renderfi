@@ -166,6 +166,7 @@ features leave out what an app does not use
 | `rf-image` | own image decoders (PNG, JPEG, WebP, GIF, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and a thumbnail pipeline that decodes at the size on screen |
 | `rf-lsp`, `rf-syntax` | a language server client and syntax highlighting for the code editor; a language server for RFML and CSS (`rfml-language-server`) |
 | `rf-complete` | code completion, hover docs, color values and image previews for RFML and CSS, read from the live type registry |
+| `rf-plugin` | write plugins in Rust: the C ABI as Rust types and the table of functions a plugin calls (see [docs/guide/plugins.md](docs/guide/plugins.md)) |
 | `rf-term` | terminal emulation (used by the `vterm` app) |
 | `rf-services` | file dialogs, notifications, single instance, URL schemes |
 | `rf-bundle` | asset bundles, also signed (Ed25519) for remote UI |

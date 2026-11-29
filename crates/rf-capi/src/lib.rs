@@ -41,6 +41,8 @@ mod native;
 #[cfg(feature = "node-graph")]
 mod nodegraph;
 mod owner;
+mod plugin;
+mod providers;
 mod reads;
 mod scene;
 mod schema;
@@ -50,6 +52,8 @@ mod store;
 mod undo;
 #[cfg(test)]
 mod panic_tests;
+#[cfg(test)]
+mod native_contract_tests;
 
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
@@ -289,6 +293,27 @@ fn fail(code: RfResult, msg: impl Into<String>) -> RfResult {
     LAST_ERROR.with(|e| *e.borrow_mut() = msg.into());
     ERROR_SET.with(|s| s.set(true));
     code
+}
+
+/// The text of the last error of this thread (rfGetLastError).
+fn last_error_text() -> String {
+    LAST_ERROR.with(|e| e.borrow().clone())
+}
+
+/// The Rust `Ui` of a context, for Rust programs that host plugins through
+/// the C API (the language server, tests): they make the context with
+/// rfCreateContext, load plugins with rfLoadPlugins, and read the UI with
+/// the Rust API. `None` for a handle that is not a live context, off its
+/// owner thread, or while a callback of the context runs.
+///
+/// # Safety
+///
+/// The reference must not be used across a call of a C API function on
+/// the same context (that function uses the `Ui` too).
+#[allow(clippy::mut_from_ref)]
+pub unsafe fn context_ui<'a>(context: RfContext) -> Option<&'a mut Ui> {
+    let c = unsafe { ctx_ref(context) }?;
+    (c.is_owner() && !c.is_busy()).then(|| unsafe { c.ui() })
 }
 
 /// A pointer argument is NULL (`what` names it: "pInfo", "pText or pLength").
@@ -2730,6 +2755,8 @@ pub use dock::*;
 #[cfg(feature = "widgets")]
 pub use kit::*;
 pub use owner::*;
+pub use plugin::*;
+pub use providers::*;
 pub use scene::*;
 pub use script::*;
 pub use undo::*;

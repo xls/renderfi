@@ -110,7 +110,7 @@ pub type PaintState = (u64, u64, u64, u32, u32);
 pub use rf_core::tree::dirty;
 /// A CSS color (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, a name) as straight alpha 0xAARRGGBB.
 pub use rf_core::value::{named_colors, parse_color};
-pub use native::{NativeWidget, VarsStamp, WidgetCx};
+pub use native::{NativeWidget, Selectable, VarsStamp, WidgetCx};
 pub use material::Material;
 pub use regions::{InspectBuilder, Region, RegionEdit, RegionPath, RegionProp, RegionSelector, RegionSet, RegionState, Picked};
 /// The clock: `Instant` that also works in a browser.
@@ -1317,7 +1317,7 @@ impl Ui {
         self.edit_scroll_into_view();
         let edit = self.edit_view();
         let now = self.now();
-        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.native_focus());
         self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
     }
 
@@ -1329,7 +1329,7 @@ impl Ui {
         self.edit_scroll_into_view();
         let edit = self.edit_view();
         let now = self.now();
-        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.native_focus());
         self.frame.flat_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
     }
 
@@ -1393,7 +1393,7 @@ impl Ui {
         let edit = self.edit_view();
         let now = self.now();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
-        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.input.focused);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.native_focus());
         let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native);
         (dl, &self.fonts)
     }

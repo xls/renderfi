@@ -1388,3 +1388,43 @@ fn the_materials_panel_edits_materials_and_undo_puts_them_back() {
     t.choose("edit.undo");
     assert_eq!(t.doc().scene().materials.len(), 2);
 }
+
+/// A UI with everything the modeler registers.
+struct Registered {
+    ui: Ui,
+    _modeler: modeler::Modeler,
+}
+
+impl std::ops::Deref for Registered {
+    type Target = Ui;
+    fn deref(&self) -> &Ui {
+        &self.ui
+    }
+}
+
+impl std::ops::DerefMut for Registered {
+    fn deref_mut(&mut self) -> &mut Ui {
+        &mut self.ui
+    }
+}
+
+/// The checklist of native widgets (`rf_testkit::check_native_widgets`)
+/// for the 3D view and for the native widgets of the crates the modeler
+/// uses, with the modeler's stylesheet: Tab, the focus ring, disabled,
+/// `user-select`, copy, the cursor and the screen reader's name.
+#[test]
+fn every_native_widget_of_the_modeler_keeps_the_rules() {
+    use rf_testkit::{NativeCase, check_native_widgets};
+    let make = || {
+        let mut ui = Ui::with_threads(1);
+        ui.set_time(0.0);
+        viewport::register(&mut ui, Doc::new().shared());
+        files::Loader::install(&mut ui);
+        let modeler = modeler::open(&mut ui, "dark", "en");
+        Registered { ui, _modeler: modeler }
+    };
+    let mut cases = rf_testkit::widget_cases();
+    cases.push(NativeCase::new("viewport-3d").markup(r#"<viewport-3d id="w" view="persp" style="width: 320; height: 200"/>"#));
+    let problems = check_native_widgets(&make, &cases);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

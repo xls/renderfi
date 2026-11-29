@@ -1010,7 +1010,7 @@ So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line 
 **`vertical-align`** on a span takes `sub`, `super`, a length and a percentage of the line height: the span is lowered or raised and its line grows to make room (`sub` by a fifth of the font size, `super` by a third). The font size stays: set a smaller one as browsers' built-in sheets do.
 On a box in text, `text-top` and `text-bottom` put the box at the top or bottom of the letters, worked out from the font size (0.9 em above and 0.25 em below the baseline).
 
-**Selecting text.** As in a browser, the user can select the text of text nodes with the mouse, and copy it with Ctrl+C (Cmd+C on macOS) or the right-click menu. The app reads it with `Ui::selected_text` (the same call that gives the selection of a text field).
+**Selecting text.** As in a browser, the user can select the text of text nodes with the mouse, and copy it with Ctrl+C (Cmd+C on macOS) or the right-click menu. The app reads it with `Ui::selected_text` (the same call that gives the selection of a text field). Native widgets take part by the same rules: a `math` formula is selected as a whole where `user-select` allows it, and a native widget with text of its own is selected like a text node ([native-widgets.md](native-widgets.md#selection-and-copy)).
 A press starts the selection and a drag extends it; a double click selects a word, a third click the whole text node; Shift with a press extends the selection there is.
 
 ```css

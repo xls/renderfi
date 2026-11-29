@@ -102,10 +102,6 @@ impl NativeWidget for Fader {
                 self.set(cx, self.value - 0.01);
                 Handled::Yes
             }
-            Event::FocusIn | Event::FocusOut => {
-                cx.request_repaint();
-                Handled::No
-            }
             _ => Handled::No,
         }
     }
@@ -167,6 +163,8 @@ impl NativeWidget for Knob {
         let (c, r) = ((x0 + d / 2.0, y0 + d / 2.0), d / 2.0 - 4.0);
         let accent = cx.color_var("--accent", 0xFF4A_8CFF);
         p.line(c.0, c.1, c.0 + a.cos() * r, c.1 + a.sin() * r, accent, 2.0);
+        // the skin's focus ring, while the focus shows (the engine decides)
+        cx.focus_ring(p, Rect::new(x0, y0, d, d), d / 2.0);
     }
 
     fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
@@ -291,5 +289,7 @@ pub fn register(ui: &mut Ui) {
         Box::new(Knob { value: cx.prop_f32("value"), value_atom: cx.atom("value"), grab: None, last_down: f64::NEG_INFINITY })
     })
     .expect("mix-knob");
-    ui.register_native("mix-meter", "box", vec![], &[], |_| Box::new(Meter { levels: [(METER_FLOOR, METER_FLOOR); 2], clipped: false })).expect("mix-meter");
+    // (a name for screen readers: the meter draws no text)
+    let meter = [("role", Value::from("progressbar")), ("label", Value::from("Level"))];
+    ui.register_native("mix-meter", "box", vec![], &meter, |_| Box::new(Meter { levels: [(METER_FLOOR, METER_FLOOR); 2], clipped: false })).expect("mix-meter");
 }

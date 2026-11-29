@@ -14,5 +14,7 @@ rf-trace = { path = "../rf-trace" }
 rf-tool = { path = "../rf-tool" }
 
 [dev-dependencies]
+# The checklist of native widgets (tests/native_contract.rs).
+rf-testkit = { path = "../rf-testkit" }
 # the demo also draws frames on the GPU when there is one, for the GPU lane
 rf-vulkan = { path = "../rf-vulkan" }

@@ -16,6 +16,7 @@ Read [testing.md](../../../docs/guide/testing.md) and [troubleshooting.md](../..
 | does the UI do the right thing? | `rf-testkit`: find elements, click, type, drag, wait, check |
 | is the layout right? | `ui.dump_tree()`: every box as text |
 | what does a screen reader get? | `ui.dump_accessibility()` |
+| does a native widget keep the rules of the engine (Tab, the focus ring, disabled, `user-select`, copy, the cursor)? | `rf_testkit::check_native_widgets`: the checklist for every native type of a `Ui` |
 | what was skipped? | `ui.take_warnings()` and `ui.take_errors()` |
 | does it still look the same? | a golden: a `.txt` file and a `.hash` file |
 | does a change keep every incremental path right? | the random tests with `RF_SEED` and `RF_CASES` |

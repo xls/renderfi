@@ -13,10 +13,10 @@ use super::wrap::{self, Wrap};
 use super::services::{CompletionPopup, Completions, HoverPicture, Inline, InlineKind, SignatureHelp};
 use super::keys::CodeCommand;
 use super::{CodeEvent, MarkerKind};
-use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx};
+use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Selectable, Size, TextLayout, WidgetCx};
 use renderfi::style::TextStyle;
 use renderfi::scrollbar::{Axis, BarGeom, Scrollbar, ScrollbarStyle};
-use renderfi::{Atom, EditCommand, EditKeys, Image, Key, Modifiers, PathVerb, PointerButton};
+use renderfi::{Atom, Clip, EditCommand, EditKeys, Image, Key, Modifiers, PathVerb, PointerButton};
 use rf_syntax::{Kind, Token};
 use std::sync::Arc;
 
@@ -715,7 +715,7 @@ impl CodeEditor {
     }
 
     /// Copy, cut, paste, select all, undo and redo: from the keys of the
-    /// platform (`WidgetCx::edit_command`) and from the edit menu.
+    /// platform (the engine maps them) and from the edit menu.
     fn edit_command(&mut self, cx: &mut WidgetCx, command: EditCommand) -> Handled {
         let d = &mut self.doc;
         let mut reveal = true;
@@ -856,10 +856,8 @@ impl CodeEditor {
     }
 
     fn key(&mut self, cx: &mut WidgetCx, key: &Key, m: Modifiers) -> Handled {
-        // copy, paste, undo...: the same keys as every editable widget
-        if let Some(command) = cx.edit_command(key, m) {
-            return self.edit_command(cx, command);
-        }
+        // (copy, paste, undo...: the engine maps these keys for every widget
+        // and they come as `command`)
         // the key set of the platform: Cmd on a Mac, Ctrl on a PC
         let keys = cx.edit_keys();
         let mac = keys == EditKeys::Mac;
@@ -1090,7 +1088,7 @@ impl CodeEditor {
     }
 
     fn pointer_down(&mut self, cx: &mut WidgetCx, x: f32, y: f32, button: PointerButton, m: Modifiers) -> Handled {
-        cx.focus();
+        // (the engine gave the editor the focus: it is a Tab stop)
         self.tooltip = None;
         let (w, h) = (self.size.width, self.size.height);
         // the scroll bars (renderfi::scrollbar): drag the thumb, page on the track
@@ -2210,9 +2208,9 @@ impl NativeWidget for CodeEditor {
                 Handled::Yes
             }
             // (the popups close when the focus stays away: `overlays` looks;
-            // a press on the scroll bar of the list gives it back at once)
+            // a press on the scroll bar of the list gives it back at once.
+            // The engine paints the editor again when the focus moves.)
             Event::FocusIn | Event::FocusOut => {
-                cx.request_repaint();
                 Handled::No
             }
             Event::Frame { time } => {
@@ -2238,8 +2236,14 @@ impl NativeWidget for CodeEditor {
         if self.paste_text(cx, text) { Handled::Yes } else { Handled::No }
     }
 
-    fn selected_text(&self) -> Option<String> {
-        (!self.doc.sels.iter().all(Sel::is_empty)).then(|| self.doc.copy_text())
+    /// The editor keeps its own selection, like a text field.
+    fn selectable(&self) -> Selectable<'_> {
+        Selectable::Own
+    }
+
+    /// The selected text (the primary selection on Linux, `Ui::selected_text`).
+    fn copy(&self, _cx: &WidgetCx, _range: std::ops::Range<usize>) -> Option<Clip> {
+        (!self.doc.sels.iter().all(Sel::is_empty)).then(|| Clip { text: self.doc.copy_text(), html: None })
     }
 
     fn cursor(&self, x: f32, y: f32) -> Option<&str> {

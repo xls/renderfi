@@ -9,6 +9,8 @@ description = "A node graph editor for renderfi: nodes are real UI (any markup i
 renderfi = { path = "../renderfi", default-features = false }
 
 [dev-dependencies]
+# The checklist of native widgets (tests/native_contract.rs).
+rf-testkit = { path = "../rf-testkit" }
 # The tests and the bench use renderfi with its default features (fonts).
 renderfi = { path = "../renderfi" }
 # Widgets inside nodes (a slider, a select) in the tests and examples.

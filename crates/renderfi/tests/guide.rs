@@ -1057,3 +1057,21 @@ fn the_parity_matrix_is_true() {
         std::fs::write(&path, format!("{}{}{}", &text[..start], want, &text[end..])).unwrap();
     }
 }
+
+// region: checklist
+/// The checklist for the widget of native-widgets.md: every native widget
+/// type the UI has is run through the rules of the engine. The case gives
+/// the markup; the element with `id="w"` is checked.
+#[test]
+fn the_level_meter_keeps_the_rules_of_native_widgets() {
+    use rf_testkit::{NativeCase, check_native_widgets};
+    let make = || {
+        let mut ui = Ui::with_threads(1);
+        guide_native::register(&mut ui);
+        Box::new(ui)
+    };
+    let cases = [NativeCase::new("level-meter").markup(r#"<level-meter id="w" value="0.4"/>"#)];
+    let problems = check_native_widgets(&make, &cases);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+// endregion

@@ -21,6 +21,36 @@
 //! ui.register_native("meter", "box", props, &[], |_| Box::new(Meter)).unwrap();
 //! ```
 //!
+//! # What the engine does for every widget
+//!
+//! A native widget is a node, so the rules of nodes hold for it, and the
+//! engine applies them before the widget sees an event. A widget cannot
+//! forget them, and it must not do them again:
+//!
+//! - **Disabled, inert, focus scopes.** A widget whose node is `disabled`
+//!   or `inert` (or is below such a node, or outside the open modal) gets
+//!   no pointer, wheel, key, text or drop events, no edit commands, no
+//!   paste and no focus. CSS dims it (`:disabled`) and gives it the cursor
+//!   (`cursor: not-allowed`). [`WidgetCx::is_disabled`] says so for `paint`.
+//! - **`pointer-events: none`** takes the pointer away, as for any node.
+//! - **Focus.** A press gives the focus to a widget that Tab stops at
+//!   (`focusable`, or an `on-click` or `on-key` handler), and Tab reaches
+//!   it: the widget does not ask for the focus on a press.
+//!   [`WidgetCx::focus`] is for other moments (an inner editor closed).
+//!   The widget is painted again when it gets or loses the focus. CSS draws the ring around the node
+//!   (`:focus-visible`); [`WidgetCx::focus_ring`] draws it around a part.
+//! - **The edit keys.** Copy, cut, paste, select all, undo and redo come
+//!   as [`NativeWidget::command`], from the keys of the platform, the edit
+//!   menu and screen readers alike. A widget does not map these keys.
+//! - **Selection and copy.** A widget says what it offers
+//!   ([`NativeWidget::selectable`]). The engine decides from `user-select`
+//!   whether a press selects, keeps the selection with that of the text
+//!   around the widget, paints it and copies it.
+//! - **The cursor** is the node's `cursor` unless
+//!   [`NativeWidget::cursor`] names one for a position.
+//! - **Drops.** `on-drop` and `drop-accept` on the node make it a drop
+//!   target; the widget is told where the drag is ([`Event::DropOver`]).
+//!
 //! # Rules
 //!
 //! - **Coordinates** are local: logical pixels from the top left of the
@@ -57,7 +87,7 @@ use crate::frame::{NodeLayout, TextCache};
 use crate::regions::Region;
 pub use crate::regions::{InspectBuilder, RegionPath};
 use crate::clipboard::EditEnv;
-use crate::{AccessNode, Action, ClipboardRequest, EditCommand, FontSet, Input, Key, Modifiers, PointerButton, Ui};
+use crate::{AccessNode, Action, Clip, ClipboardRequest, EditCommand, FontSet, Input, Key, Modifiers, PointerButton, Ui};
 use rf_core::style::{ComputedStyle, TextStyle};
 use rf_core::{Atom, Context, Error, NodeId, PropDesc, TypeId, Value};
 use rf_layout as L;
@@ -65,6 +95,7 @@ use rf_markup::Vars;
 use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, Matrix3d, Path, PathVerb, Transform, mul, with_opacity};
 use rf_text::{FontCollection, FontId, GlyphId};
 use std::any::Any;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -121,6 +152,16 @@ pub enum Event {
     ImePreedit(String),
     FocusIn,
     FocusOut,
+    /// A drag from outside the window is over the widget, and the node
+    /// takes it (`on-drop`, `drop-accept`): show where a drop would land.
+    /// Sent for every move until [`Event::DropLeave`] or [`Event::Drop`].
+    DropOver { x: f32, y: f32 },
+    /// The drag left, or the node no longer takes it.
+    DropLeave,
+    /// The data was dropped here. The app gets the `on-drop` action as for
+    /// any node; the widget can say which of its parts was hit
+    /// ([`WidgetCx::emit`]).
+    Drop { x: f32, y: f32, mime: Arc<str>, data: Arc<[u8]> },
     /// The frame asked for with [`WidgetCx::request_frame`]; `time` in seconds.
     Frame { time: f64 },
     /// A screen reader or a test ran `action` on the virtual node `id`
@@ -130,6 +171,37 @@ pub enum Event {
     /// [`AccessBuilder::range`], such as a scroll bar: scroll there). See
     /// `Ui::access_set_value`.
     AccessSetValue { id: u64, value: f64 },
+}
+
+impl Event {
+    /// Input of the user: what a disabled or inert widget does not get.
+    /// (A release is not in the list: it ends a drag that was running.)
+    fn is_input(&self) -> bool {
+        !matches!(self, Event::PointerUp { .. } | Event::PointerEnter | Event::PointerLeave | Event::FocusIn | Event::FocusOut | Event::DropLeave | Event::Frame { .. })
+    }
+}
+
+/// What a widget offers the user to select and copy
+/// ([`NativeWidget::selectable`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Selectable<'a> {
+    /// Nothing can be selected (the default).
+    #[default]
+    None,
+    /// The widget is selected as a whole, like an image in text: a
+    /// formula, a chip. `user-select` on the node or above it decides
+    /// whether the user may select it. [`NativeWidget::copy`] gives it
+    /// (asked with the range 0..1).
+    Whole,
+    /// The widget shows this text, and the user selects ranges of it like
+    /// the text of a text node. `user-select` decides.
+    /// [`NativeWidget::select_at`] and [`NativeWidget::select_rects`] say
+    /// where the text is.
+    Text(Cow<'a, str>),
+    /// The widget keeps a selection of its own, like a text field: an
+    /// editor, a grid of cells. `user-select` does not apply.
+    /// [`NativeWidget::copy`] gives the selected part (asked with 0..0).
+    Own,
 }
 
 /// A widget written in native code. One instance per node, made by the
@@ -234,12 +306,15 @@ pub trait NativeWidget: Any + Send {
         None
     }
 
-    /// Run an edit command (copy, cut, paste, select all, undo, redo):
-    /// from rf-widgets' edit menu, a screen reader or `Ui::edit_command`.
-    /// A widget that edits text maps its keys with
-    /// [`WidgetCx::edit_command`] and runs the same code for both. Copy
+    /// Run an edit command (copy, cut, paste, select all, undo, redo). It
+    /// comes from the edit keys of the platform while the widget has the
+    /// focus (the engine maps them: Ctrl+C, Cmd+C, Ctrl+Insert ...), from
+    /// rf-widgets' edit menu, a screen reader or `Ui::edit_command`. Copy
     /// and cut give the text with [`WidgetCx::copy_to_clipboard`], paste
-    /// asks with [`WidgetCx::request_paste`].
+    /// asks with [`WidgetCx::request_paste`]. A key whose command is not
+    /// used comes as [`Event::Key`] after it. A widget that only copies
+    /// needs no code here: the engine copies what [`NativeWidget::copy`]
+    /// gives.
     fn command(&mut self, cx: &mut WidgetCx, command: EditCommand) -> Handled {
         let _ = (cx, command);
         Handled::No
@@ -252,10 +327,41 @@ pub trait NativeWidget: Any + Send {
         self.event(cx, &Event::Text(text.to_string()))
     }
 
-    /// The selected text (`Ui::selected_text`, the primary selection on
-    /// Linux). `None`: nothing is selected.
-    fn selected_text(&self) -> Option<String> {
-        None
+    /// What the widget offers the user to select and copy. The engine does
+    /// the rest: it reads `user-select`, starts the selection on a press,
+    /// extends it over the text around the widget, paints it behind the
+    /// widget's drawing and copies it (Ctrl+C, the edit menu, Select All,
+    /// the primary selection on Linux). Cheap: asked often.
+    fn selectable(&self) -> Selectable<'_> {
+        Selectable::None
+    }
+
+    /// For [`Selectable::Text`]: the byte offset in the text at a local
+    /// position (the place between two characters nearest to it).
+    fn select_at(&self, cx: &WidgetCx, x: f32, y: f32) -> usize {
+        let _ = (cx, x, y);
+        0
+    }
+
+    /// For [`Selectable::Text`]: where the bytes `start..end` of the text
+    /// are, as local rectangles (one per line). The engine paints the
+    /// selection there. The default is the whole content box.
+    fn select_rects(&self, cx: &WidgetCx, start: usize, end: usize) -> Vec<Rect> {
+        let _ = (start, end);
+        vec![Rect::new(0.0, 0.0, cx.size().width, cx.size().height)]
+    }
+
+    /// The content for the clipboard: the text, and HTML when there is a
+    /// richer form. `range` is the selected part: 0..1 for
+    /// [`Selectable::Whole`], bytes of the text for [`Selectable::Text`]
+    /// (the default gives them), 0..0 for the selection of a
+    /// [`Selectable::Own`] widget. `None`: nothing to copy.
+    fn copy(&self, cx: &WidgetCx, range: std::ops::Range<usize>) -> Option<Clip> {
+        let _ = cx;
+        match self.selectable() {
+            Selectable::Text(t) => t.get(range).filter(|t| !t.is_empty()).map(|t| Clip { text: t.to_string(), html: None }),
+            _ => None,
+        }
     }
 }
 
@@ -564,6 +670,10 @@ pub struct WidgetCx<'a> {
     now: f64,
     focused: bool,
     focus_within: bool,
+    /// The focus shows (`:focus-visible`): it came from the keyboard or code.
+    focus_visible: bool,
+    /// `disabled` or `inert` here or above.
+    disabled: bool,
     /// How scrolling feels (`Ui::scroll_config`): for the widget's own scroll bars.
     scroll: crate::ScrollConfig,
     /// Measures child nodes; only while measuring and laying out.
@@ -657,6 +767,36 @@ impl WidgetCx<'_> {
 
     pub fn is_focused(&self) -> bool {
         self.focused
+    }
+
+    /// The focus is on the node and it shows (CSS `:focus-visible`): it
+    /// came from the keyboard or from code, not from a press.
+    pub fn focus_visible(&self) -> bool {
+        self.focus_visible
+    }
+
+    /// The node is `disabled` or `inert`, or below such a node: it gets no
+    /// input. For `paint` (CSS dims the node with `:disabled`; a widget
+    /// may also leave out what only a live widget shows, like a caret).
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    /// Draw the focus ring around a part of the widget (the active cell,
+    /// the focused key), when the focus shows ([`WidgetCx::focus_visible`]);
+    /// else nothing is drawn. The ring is the skin's: the color
+    /// `--focus-ring` (else `--accent`) and the width `--focus-ring-width`
+    /// (else 2). For a ring around the whole node, use CSS:
+    /// `my-widget:focus-visible { outline: ... }`. True when it was drawn.
+    pub fn focus_ring(&self, painter: &mut Painter, rect: Rect, radius: f32) -> bool {
+        if !self.focus_visible {
+            return false;
+        }
+        let accent = self.color_var("--accent", 0xFF4A_8CFF);
+        let color = self.color_var("--focus-ring", accent);
+        let width = self.var("--focus-ring-width").and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok()).filter(|w| *w > 0.0).unwrap_or(2.0);
+        painter.border(rect, radius, width, color);
+        true
     }
 
     /// How scrolling feels (`Ui::scroll_config`): reduced motion, and
@@ -928,8 +1068,14 @@ impl WidgetCx<'_> {
     /// nothing when the app serves the clipboard itself
     /// ([`WidgetCx::clipboard_keys`] is false).
     pub fn copy_to_clipboard(&mut self, text: String) {
+        self.copy_clip(Clip { text, html: None });
+    }
+
+    /// [`WidgetCx::copy_to_clipboard`] with a richer form next to the text
+    /// (`clip.html` goes as `text/html`).
+    pub fn copy_clip(&mut self, clip: Clip) {
         if self.edit.clipboard {
-            self.out.clipboard.push(ClipboardRequest::Set { primary: false, clip: crate::Clip { text, html: None } });
+            self.out.clipboard.push(ClipboardRequest::Set { primary: false, clip });
         }
     }
 
@@ -1473,6 +1619,8 @@ struct PaintKey {
     vars: Option<Arc<Vars>>,
     /// The clip (border box) relative to the content box, and its radius.
     clip: (f32, f32, f32, f32, f32),
+    /// `WidgetCx::is_disabled`.
+    off: bool,
 }
 
 impl PartialEq for PaintKey {
@@ -1482,7 +1630,7 @@ impl PartialEq for PaintKey {
             (None, None) => true,
             _ => false,
         };
-        self.size == o.size && self.scale == o.scale && self.opacity == o.opacity && self.text == o.text && self.clip == o.clip && vars
+        self.size == o.size && self.scale == o.scale && self.opacity == o.opacity && self.text == o.text && self.clip == o.clip && self.off == o.off && vars
     }
 }
 
@@ -1499,6 +1647,10 @@ pub struct NativeStats {
     pub layouts: u32,
     /// Calls of `inspect` (only tools ask for parts).
     pub inspects: u32,
+    /// Input the widget got: pointer presses and moves, the wheel, keys,
+    /// text, drops, edit commands and pastes. A widget that takes no
+    /// input (disabled, inert) gets none: tests check it with this.
+    pub inputs: u32,
 }
 
 /// One widget instance and its caches.
@@ -1762,7 +1914,7 @@ impl<'a> LayoutHook<'a> {
         let vars = self.vars.get(node.index()?).and_then(|v| v.as_ref());
         let sheet = self.sheets.get(node.index()?).and_then(|s| s.as_deref());
         let focus_within = focus_within(ctx, self.focused, node);
-        let mut cx = WidgetCx { node, ctx, text, style, vars, sheet, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, scroll, sizer, edit: EditEnv::default(), frame: None, pointer: None, out: &mut out };
+        let mut cx = WidgetCx { node, ctx, text, style, vars, sheet, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), focus_within, focus_visible: false, disabled: false, scroll, sizer, edit: EditEnv::default(), frame: None, pointer: None, out: &mut out };
         let r = f(taken.slot(), &mut cx);
         drop(taken); // the slot goes back
         Some((r, out))
@@ -1859,7 +2011,15 @@ pub(crate) struct PaintHook<'a> {
     font_set: Option<FontSet>,
     vectors: &'a crate::vectors::VectorStore,
     now: f64,
-    focused: Option<NodeId>,
+    focus: Focus,
+}
+
+/// Where the keyboard focus is, for painting.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Focus {
+    pub node: Option<NodeId>,
+    /// The node `:focus-visible` matches.
+    pub visible: Option<NodeId>,
 }
 
 /// What the frame knows about the node being painted.
@@ -1882,9 +2042,9 @@ pub(crate) struct PaintArgs<'a> {
 
 impl<'a> PaintHook<'a> {
     /// None when the UI has no native widget instances.
-    pub(crate) fn new(store: &'a RefCell<NativeStore>, fonts: &'a FontCollection, font_set: Option<FontSet>, vectors: &'a crate::vectors::VectorStore, now: f64, focused: Option<NodeId>) -> Option<PaintHook<'a>> {
+    pub(crate) fn new(store: &'a RefCell<NativeStore>, fonts: &'a FontCollection, font_set: Option<FontSet>, vectors: &'a crate::vectors::VectorStore, now: f64, focus: Focus) -> Option<PaintHook<'a>> {
         let has = store.borrow().has_instances();
-        has.then_some(PaintHook { store, fonts, font_set, vectors, now, focused })
+        has.then_some(PaintHook { store, fonts, font_set, vectors, now, focus })
     }
 
     /// A display list is being built: a frame will be shown.
@@ -1916,6 +2076,7 @@ impl<'a> PaintHook<'a> {
             text: l.style.text,
             vars: a.vars.cloned(),
             clip: (r.x - origin.0, r.y - origin.1, r.width, r.height, radius),
+            off: l.is_off(),
         };
         if slot.painted.as_ref() != Some(&key) {
             let text = TextEnv { fonts: self.fonts, set: self.font_set, cache: a.cache };
@@ -1930,8 +2091,10 @@ impl<'a> PaintHook<'a> {
                 size: Size::new(l.content.width, l.content.height),
                 scale: a.scale,
                 now: self.now,
-                focused: self.focused == Some(id),
-                focus_within: focus_within(a.ctx, self.focused, id),
+                focused: self.focus.node == Some(id),
+                focus_within: focus_within(a.ctx, self.focus.node, id),
+                focus_visible: self.focus.visible == Some(id),
+                disabled: l.is_off(),
                 scroll,
                 sizer: None,
                 edit: EditEnv::default(),
@@ -1966,6 +2129,47 @@ impl<'a> PaintHook<'a> {
             if !out.is_empty() {
                 pending.push((id, out));
             }
+        }
+        // the selected part (select.rs), behind the widget's drawing as
+        // behind the glyphs of text: the engine paints it for every widget
+        if !a.frame.selected.is_empty()
+            && let Some(&(from, to)) = a.frame.selected.get(&id)
+        {
+            let size = Size::new(l.content.width, l.content.height);
+            let rects = match slot.widget.selectable() {
+                Selectable::Text(_) => {
+                    let mut out = Outbox::default();
+                    let cx = WidgetCx {
+                        node: id,
+                        ctx: a.ctx,
+                        text: TextEnv { fonts: self.fonts, set: self.font_set, cache: a.cache },
+                        style: Some(&l.style),
+                        vars: a.vars,
+                        sheet: a.sheet,
+                        size,
+                        scale: a.scale,
+                        now: self.now,
+                        focused: self.focus.node == Some(id),
+                        focus_within: false,
+                        focus_visible: self.focus.visible == Some(id),
+                        disabled: l.is_off(),
+                        scroll,
+                        sizer: None,
+                        edit: EditEnv::default(),
+                        frame: Some(a.frame),
+                        pointer: None,
+                        out: &mut out,
+                    };
+                    slot.widget.select_rects(&cx, from, to)
+                }
+                _ => vec![Rect::new(0.0, 0.0, size.width, size.height)],
+            };
+            let fill = crate::textfield::selection_fill(&l.style.text, a.opacity);
+            dl.push_clip(r, radius);
+            for q in rects {
+                dl.rect(Rect::new(origin.0 + q.x, origin.1 + q.y, q.width, q.height), 0.0, fill);
+            }
+            dl.pop_clip();
         }
         // one command, however much the widget draws; a widget that only
         // moved (scrolling) keeps its list and gets another offset
@@ -2016,6 +2220,38 @@ impl Ui {
     /// Is `node` a native widget with a live instance?
     pub fn is_native(&self, node: NodeId) -> bool {
         self.native.borrow().has(node)
+    }
+
+    /// The names of the node types that are native widgets, in the order
+    /// they were registered. For tools and tests that check every type
+    /// (`rf_testkit::check_native_widgets`).
+    pub fn native_types(&self) -> Vec<Arc<str>> {
+        let store = self.native.borrow();
+        store.types.iter().filter_map(|(t, _)| self.ctx.registry().get(*t).map(|info| self.ctx.atom_name(info.name).unwrap_or_default())).collect()
+    }
+
+    /// What the native widget of `node` offers for selection and copy
+    /// ([`NativeWidget::selectable`]). None: not a native widget.
+    pub fn native_selectable(&self, node: NodeId) -> Option<Selectable<'static>> {
+        let store = self.native.borrow();
+        Some(match store.slot(node)?.widget.selectable() {
+            Selectable::None => Selectable::None,
+            Selectable::Whole => Selectable::Whole,
+            Selectable::Own => Selectable::Own,
+            Selectable::Text(t) => Selectable::Text(Cow::Owned(t.into_owned())),
+        })
+    }
+
+    /// The cursor keyword the native widget under the pointer asks for
+    /// now, as it gave it ([`NativeWidget::cursor`]), also when it is no
+    /// CSS cursor keyword (then [`Ui::cursor`] shows the node's cursor).
+    /// For tests.
+    pub fn native_cursor_keyword(&self) -> Option<String> {
+        let store = self.native.borrow();
+        let node = store.capture.or(self.input.hovered)?;
+        let (x, y) = self.input.pointer?;
+        let (x, y) = self.native_local(node, x, y);
+        store.slot(node)?.widget.cursor(x, y).map(str::to_string)
     }
 
     /// How often the widget of `node` was painted and measured.
@@ -2109,6 +2345,8 @@ impl Ui {
                 now: self.now(),
                 focused: self.input.focused == Some(node),
                 focus_within: focus_within(&self.ctx, self.input.focused, node),
+                focus_visible: self.input.focus_visible == Some(node),
+                disabled: l.is_some_and(|l| l.is_off()),
                 scroll: self.input.physics.config,
                 sizer: None,
                 edit: self.edit_env(),
@@ -2123,9 +2361,115 @@ impl Ui {
         Some(r)
     }
 
+    /// Send an event to the widget of `node`. This is the one way in for
+    /// events: a widget that is disabled, inert or outside the focus scope
+    /// gets no input here (see the module docs).
     fn native_event(&mut self, node: NodeId, event: &Event) -> Option<Handled> {
         rf_trace::zone!("native.event");
+        if event.is_input() {
+            if self.native_off(node) {
+                return None;
+            }
+            self.native_input(node);
+        }
         self.native_call(node, |w, cx| w.event(cx, event))
+    }
+
+    /// Count an input for the widget of `node` (`NativeStats::inputs`).
+    fn native_input(&mut self, node: NodeId) {
+        if let Some(s) = self.native.get_mut().slot_mut(node) {
+            s.stats.inputs += 1;
+        }
+    }
+
+    /// The node takes no input: `disabled` or `inert` here or above, or
+    /// outside the active focus scope.
+    fn native_off(&self, node: NodeId) -> bool {
+        self.frame.layout(node).is_some_and(|l| l.is_off()) || !self.in_scope(node)
+    }
+
+    /// Where the focus is, for the paint hook.
+    pub(crate) fn native_focus(&self) -> Focus {
+        Focus { node: self.input.focused, visible: self.input.focus_visible }
+    }
+
+    /// Run an edit command on the widget of `node`: its own code
+    /// ([`NativeWidget::command`]), else for Copy what it gives to copy.
+    /// `explicit`: asked by a call (the edit menu), not by a key: the
+    /// clipboard is used also when the app serves the keys itself.
+    fn native_edit(&mut self, node: NodeId, command: EditCommand, explicit: bool) -> bool {
+        if self.native_off(node) {
+            return false;
+        }
+        self.native_input(node);
+        if self.native_call(node, |w, cx| w.command(cx, command)) == Some(Handled::Yes) {
+            return true;
+        }
+        if command == EditCommand::Copy
+            && (explicit || self.input.clip.env.clipboard)
+            && let Some(clip) = self.native_own_selection(node)
+        {
+            self.input.clip.requests.push(ClipboardRequest::Set { primary: false, clip });
+            return true;
+        }
+        false
+    }
+
+    /// The selected part of a widget that keeps its own selection
+    /// ([`Selectable::Own`]), for the clipboard.
+    fn native_own_selection(&self, node: NodeId) -> Option<Clip> {
+        self.native_read(node, |w, cx, _| matches!(w.selectable(), Selectable::Own).then(|| w.copy(cx, 0..0)).flatten())?.0
+    }
+
+    // ---- selection (hooks in select.rs) ------------------------------------
+
+    /// How much the widget of `node` adds to the text selection: 1 for a
+    /// widget selected as a whole, the length of its text for one with
+    /// text. None for other widgets and other nodes.
+    pub(crate) fn native_select_len(&self, node: NodeId) -> Option<usize> {
+        let store = self.native.borrow();
+        if !store.has_instances() {
+            return None;
+        }
+        match store.slot(node)?.widget.selectable() {
+            Selectable::Whole => Some(1),
+            Selectable::Text(t) => Some(t.len()),
+            Selectable::None | Selectable::Own => None,
+        }
+    }
+
+    /// The widget of `node` is selected as a whole ([`Selectable::Whole`]).
+    pub(crate) fn native_selects_whole(&self, node: NodeId) -> bool {
+        let store = self.native.borrow();
+        store.has_instances() && store.slot(node).is_some_and(|s| matches!(s.widget.selectable(), Selectable::Whole))
+    }
+
+    /// The selectable text of the widget of `node` (empty for a widget
+    /// selected as a whole).
+    pub(crate) fn native_select_text(&self, node: NodeId) -> String {
+        let store = self.native.borrow();
+        match store.slot(node).map(|s| s.widget.selectable()) {
+            Some(Selectable::Text(t)) => t.into_owned(),
+            _ => String::new(),
+        }
+    }
+
+    /// The offset in the widget's selectable content under the window
+    /// point (x, y): for a widget selected as a whole, 0 in its left half
+    /// and 1 in its right half.
+    pub(crate) fn native_select_at(&self, node: NodeId, x: f32, y: f32) -> usize {
+        let (x, y) = self.native_local(node, x, y);
+        self.native_read(node, |w, cx, _| match w.selectable() {
+            Selectable::Text(t) => w.select_at(cx, x, y).min(t.len()),
+            _ => (x >= cx.size().width / 2.0) as usize,
+        })
+        .map_or(0, |(at, _)| at)
+    }
+
+    /// What the widget of `node` gives the clipboard for a part of its
+    /// selectable content.
+    pub(crate) fn native_copy(&self, node: NodeId, start: usize, end: usize) -> Option<Clip> {
+        self.native_read(node, |w, cx, _| w.copy(cx, start..end))?.0
     }
 
     /// Do what a widget asked for during a callback.
@@ -2197,7 +2541,9 @@ impl Ui {
             self.input.clip.native_changes += 1;
         }
         match out.focus {
-            Some(true) => self.focus(Some(node)),
+            // (a widget that takes no input cannot take the focus)
+            Some(true) if !self.native_off(node) => self.focus(Some(node)),
+            Some(true) => {}
             Some(false) if self.input.focused == Some(node) => self.focus(None),
             _ => {}
         }
@@ -2317,6 +2663,8 @@ impl Ui {
                 now: self.now(),
                 focused: false,
                 focus_within: false,
+                focus_visible: false,
+                disabled: false,
                 scroll: self.input.physics.config,
                 sizer: None,
                 edit: self.edit_env(),
@@ -2510,7 +2858,11 @@ impl Ui {
             }
             Input::Key { key, pressed, mods } => {
                 self.input.mods = *mods;
-                focused.is_some_and(|f| self.native_event(f, &Event::Key { key: key.clone(), pressed: *pressed, mods: *mods }) == Some(Handled::Yes))
+                focused.is_some_and(|f| {
+                    // the edit keys of the platform, one table for every widget
+                    let command = if *pressed { self.edit_command_of(key, *mods) } else { None };
+                    command.is_some_and(|c| self.native_edit(f, c, false)) || self.native_event(f, &Event::Key { key: key.clone(), pressed: *pressed, mods: *mods }) == Some(Handled::Yes)
+                })
             }
             Input::Text(t) => focused.is_some_and(|f| self.native_event(f, &Event::Text(t.clone())) == Some(Handled::Yes)),
             Input::ImePreedit(t) => focused.is_some_and(|f| self.native_event(f, &Event::ImePreedit(t.clone())) == Some(Handled::Yes)),
@@ -2568,6 +2920,14 @@ impl Ui {
                 let store = self.native.get_mut();
                 store.buttons |= button_bit(button);
                 if let Some(node) = store.capture.or(under) {
+                    // the engine's press gave the focus for the primary button;
+                    // the other buttons focus a widget too (a middle click
+                    // pastes, a right click opens a menu for what is there)
+                    if button != PointerButton::Primary && self.input.focused != Some(node) && self.can_focus(node) {
+                        self.input.focus_by_pointer = true;
+                        self.focus(Some(node));
+                        self.input.focus_by_pointer = false;
+                    }
                     let used = self.native_pointer(node, x, y, |x, y, _, mods| Event::PointerDown { x, y, button, mods });
                     let store = self.native.get_mut();
                     if used == Some(Handled::Yes) && store.capture.is_none() && store.has(node) {
@@ -2590,6 +2950,26 @@ impl Ui {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A drag from outside moved over the drop target `now`, after it was
+    /// over `old` (hook in `drop_update` and `drop`): the widgets among
+    /// them are told. `dropped`: the data, when this is the drop.
+    pub(crate) fn native_dropping(&mut self, old: Option<NodeId>, now: Option<NodeId>, (x, y): (f32, f32), dropped: Option<(&str, &[u8])>) {
+        if !self.native.get_mut().has_instances() {
+            return;
+        }
+        if let Some(o) = old.filter(|&o| Some(o) != now && self.native.get_mut().has(o)) {
+            self.native_event(o, &Event::DropLeave);
+        }
+        if let Some(n) = now.filter(|&n| self.native.get_mut().has(n)) {
+            let (x, y) = self.native_local(n, x, y);
+            let event = match dropped {
+                Some((mime, data)) => Event::Drop { x, y, mime: Arc::from(mime), data: Arc::from(data) },
+                None => Event::DropOver { x, y },
+            };
+            self.native_event(n, &event);
         }
     }
 
@@ -2644,6 +3024,13 @@ impl Ui {
         if let Some(n) = new {
             self.native_event(n, &Event::FocusIn);
         }
+        // a widget shows the focus: both are painted again
+        for n in [old, new].into_iter().flatten() {
+            if self.native.get_mut().has(n) {
+                self.native.get_mut().mark_dirty(n);
+                self.frame.repaint_node(n);
+            }
+        }
     }
 
     /// Text for the focused native widget (pasted text when no field is
@@ -2658,24 +3045,32 @@ impl Ui {
     /// Pasted text for the focused native widget (hook in `Ui::paste`).
     pub(crate) fn native_paste(&mut self, s: &str) -> Vec<Action> {
         match self.input.focused.filter(|&f| self.native.get_mut().has(f)) {
-            Some(f) if self.native_call(f, |w, cx| w.paste(cx, s)) == Some(Handled::Yes) => self.take_actions(),
+            Some(f) if !self.native_off(f) => {
+                self.native_input(f);
+                if self.native_call(f, |w, cx| w.paste(cx, s)) == Some(Handled::Yes) { self.take_actions() } else { Vec::new() }
+            }
             _ => Vec::new(),
         }
     }
 
     /// An edit command for a native widget (hook in `Ui::edit_command`).
-    pub(crate) fn native_command(&mut self, node: NodeId, command: EditCommand) -> Vec<Action> {
-        match self.native_call(node, |w, cx| w.command(cx, command)) {
-            Some(Handled::Yes) => self.take_actions(),
-            _ => Vec::new(),
-        }
+    /// None: the widget did not use it.
+    pub(crate) fn native_command(&mut self, node: NodeId, command: EditCommand) -> Option<Vec<Action>> {
+        self.native_edit(node, command, true).then(|| self.take_actions())
     }
 
-    /// The selected text of the focused native widget, if one has the focus.
-    pub(crate) fn native_selected_text(&self) -> Option<Option<String>> {
+    /// The focused native widget, when it keeps a selection of its own
+    /// ([`Selectable::Own`]): its selection is the UI's selection then.
+    pub(crate) fn native_selecting(&self) -> Option<NodeId> {
         let store = self.native.borrow();
-        let f = self.input.focused.filter(|&f| store.has(f))?;
-        Some(store.slot(f).and_then(|s| s.widget.selected_text()))
+        self.input.focused.filter(|&f| store.slot(f).is_some_and(|s| matches!(s.widget.selectable(), Selectable::Own)))
+    }
+
+    /// The selection of the focused native widget, if one that keeps its
+    /// own selection has the focus (the inner None: it is empty).
+    pub(crate) fn native_selected_clip(&self) -> Option<Option<Clip>> {
+        let f = self.native_selecting()?;
+        Some(self.native_own_selection(f))
     }
 
     /// A mouse button is held on a native widget (a drag may be selecting).
@@ -2782,6 +3177,8 @@ impl Ui {
             now: self.now(),
             focused: self.input.focused == Some(node),
             focus_within: focus_within(&self.ctx, self.input.focused, node),
+            focus_visible: self.input.focus_visible == Some(node),
+            disabled: l.is_off(),
             scroll: self.input.physics.config,
             sizer: None,
             edit: self.edit_env(),
@@ -2802,3 +3199,7 @@ impl Ui {
 #[cfg(test)]
 #[path = "native_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "native_contract_tests.rs"]
+mod contract_tests;

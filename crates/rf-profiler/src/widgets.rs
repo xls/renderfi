@@ -51,23 +51,24 @@ pub const SLOWEST: &str = "profiler-slowest";
 
 /// Register the widget types of a profiler.
 pub fn register(ui: &mut Ui, shared: &Arc<Shared>) -> Result<(), Error> {
-    let focusable = [("focusable", Value::Bool(false))];
+    // not Tab stops; each view has a name for screen readers
+    let view = |label: &str| [("focusable", Value::Bool(false)), ("role", Value::from("region")), ("label", Value::from(label))];
     let s = shared.clone();
-    ui.register_native(BARS, "box", vec![], &focusable, move |_| Box::new(Bars { shared: s.clone(), hover: None, anchor: None }))?;
+    ui.register_native(BARS, "box", vec![], &view("Frame times"), move |_| Box::new(Bars { shared: s.clone(), hover: None, anchor: None }))?;
     let s = shared.clone();
-    ui.register_native(FLAME, "box", vec![], &focusable, move |_| {
+    ui.register_native(FLAME, "box", vec![], &view("Flame graph"), move |_| {
         Box::new(Flame { shared: s.clone(), content: 0.0, scroll: 0.0, drag: None, pointer: (0.0, 0.0) })
     })?;
     let s = shared.clone();
-    ui.register_native(TABLE, "box", vec![], &focusable, move |_| Box::new(Table { shared: s.clone(), scroll: 0.0, hover: None }))?;
+    ui.register_native(TABLE, "box", vec![], &view("Zones"), move |_| Box::new(Table { shared: s.clone(), scroll: 0.0, hover: None }))?;
     let s = shared.clone();
-    ui.register_native(COUNTERS, "box", vec![], &focusable, move |_| Box::new(Counters { shared: s.clone(), scroll: 0.0, content: 0.0, pointer: None }))?;
+    ui.register_native(COUNTERS, "box", vec![], &view("Counters"), move |_| Box::new(Counters { shared: s.clone(), scroll: 0.0, content: 0.0, pointer: None }))?;
     let s = shared.clone();
-    ui.register_native(MEMORY, "box", vec![], &focusable, move |_| Box::new(Memory { shared: s.clone(), scroll: 0.0 }))?;
+    ui.register_native(MEMORY, "box", vec![], &view("Memory"), move |_| Box::new(Memory { shared: s.clone(), scroll: 0.0 }))?;
     let s = shared.clone();
-    ui.register_native(HISTORY, "box", vec![], &focusable, move |_| Box::new(Gaps { shared: s.clone(), hover: None }))?;
+    ui.register_native(HISTORY, "box", vec![], &view("Frame history"), move |_| Box::new(Gaps { shared: s.clone(), hover: None }))?;
     let s = shared.clone();
-    ui.register_native(SLOWEST, "box", vec![], &focusable, move |_| Box::new(Slowest { shared: s.clone(), hover: None }))?;
+    ui.register_native(SLOWEST, "box", vec![], &view("Slowest frames"), move |_| Box::new(Slowest { shared: s.clone(), hover: None }))?;
     Ok(())
 }
 

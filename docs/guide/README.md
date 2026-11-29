@@ -209,6 +209,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [assets.md](assets.md) | files: one binary with its markup, CSS, languages and images inside, `<link>`, `<include>`, `@import`, the network, loading remote UI safely (documents with a policy), hot reload |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
 | [scripting.md](scripting.md) | script sections in markup (`<script type="...">`), the script host registry, how to write a host for a language, generated script bindings, the AngelScript host, plugins and hot reload |
+| [plugins.md](plugins.md) | plugins: widget types, text and image providers and functions in code of your own, linked in (static) or loaded from a folder (dynamic), hot reload, the function registry, plugins in the language server |
 | [code-editor.md](code-editor.md) | `code-editor`: a code editor with syntax colors, folding, many carets, find, a minimap and editor services for language servers |
 | [data-store.md](data-store.md) | `rf-store`: a local database with live queries, transactions from any thread, views for lists, grids, trees and charts, and crash-safe saving; the sync pattern (outbox, optimistic writes, rollback, offline) |
 | [data-grid.md](data-grid.md) | `data-grid`: a table for a million rows with selection, editing, sorting, copy and paste |

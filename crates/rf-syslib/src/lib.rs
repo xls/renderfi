@@ -99,6 +99,40 @@ impl Library {
     }
 }
 
+/// A library file opened by its path: a plugin. Like [`Library`] it is
+/// never closed, because other threads may still run its code; a newer
+/// build of the file is opened from another path (a copy) instead.
+#[derive(Debug)]
+pub struct DynLib {
+    handle: *mut c_void,
+    path: String,
+}
+
+// SAFETY: as for `Library`.
+unsafe impl Send for DynLib {}
+unsafe impl Sync for DynLib {}
+
+impl DynLib {
+    /// Opens a library file by its path.
+    pub fn open(path: &std::path::Path) -> Result<DynLib, String> {
+        let name = path.to_str().ok_or_else(|| format!("{} is not a UTF-8 path", path.display()))?;
+        let handle = sys::open(name).map_err(|r| format!("cannot load {name} ({r})"))?;
+        Ok(DynLib { handle, path: name.to_string() })
+    }
+
+    /// The path it was opened from.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The address of a symbol, or `None` when the library has none.
+    pub fn sym(&self, name: &str) -> Option<*mut c_void> {
+        let c = CString::new(name).ok()?;
+        let p = sys::sym(self.handle, &c);
+        (!p.is_null()).then_some(p)
+    }
+}
+
 #[cfg(unix)]
 mod sys {
     use std::ffi::{CStr, CString, c_char, c_int, c_void};

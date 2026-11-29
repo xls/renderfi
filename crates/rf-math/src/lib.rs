@@ -12,8 +12,10 @@
 //!   from the font's glyph variants and assemblies.
 //! - [`speak`] is the spoken form for screen readers; the node has the
 //!   role `math` and this text as its name.
-//! - [`copy_selection`] gives the formula the user pressed on for the
-//!   clipboard: its source as text and MathML as HTML.
+//! - A formula is selected as a whole where `user-select` allows it, by
+//!   the engine's text selection: a press or a drag over the text around
+//!   it selects it, and a copy gives its source as text and MathML as
+//!   HTML (`Ui::copy_selection`, Ctrl+C).
 //!
 //! One formula is one node (a native widget). It is parsed when its source
 //! changes and laid out when the source, font, size or style changes; the
@@ -75,4 +77,4 @@ pub use tex::ParseError;
 pub use tree::{Len, Node, Op, Style, Variant};
 #[cfg(feature = "bundled-font")]
 pub use widget::{bundled_font, register};
-pub use widget::{COPY, MathStats, MathWidget, copy_selection, register_with_font, stats};
+pub use widget::{MathStats, MathWidget, register_with_font, stats};

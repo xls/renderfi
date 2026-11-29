@@ -1,0 +1,11 @@
+# The functions of the meter plugin (src/lib.rs). `cargo run -p rf-gen`
+# writes src/functions.rs from it (the calls with values and the
+# registration) and meter.h (for C and C++ apps).
+
+api meter 0.1.0
+
+fn rfMeterSetPeak -> RfResult thread=owner "Set the peak of a plugin-meter node, 0 to 1: its width follows, in percent of its parent."
+  in RfContext context ""
+  in RfNode node ""
+  in float peak ""
+end

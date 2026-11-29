@@ -18,6 +18,13 @@
 //! takes all of it. A selection that starts inside a `contain` box stays
 //! inside it.
 //!
+//! Native widgets take part (native.rs, `NativeWidget::selectable`): one
+//! that is selected as a whole is one unit in the selection, like a text
+//! node with one character; one that shows text of its own is like a text
+//! node. The same `user-select` rules decide for them, the same press,
+//! drag, Select All and copy work on them, and the engine paints the
+//! selection. So a widget does not write this again.
+//!
 //! A press on text looks up the values of the pressed node and the nodes
 //! above it; only a selection walks the text nodes.
 
@@ -99,11 +106,12 @@ impl Ui {
     }
 
     /// True when the user can select the text of `node` with the mouse:
-    /// a plain text node whose `user-select` is not `none`, and no
-    /// `on-drag` above it (a press there starts a drag). The mouse cursor
-    /// `auto` is the text cursor over such text.
+    /// a plain text node (or a native widget that offers a selection)
+    /// whose `user-select` is not `none`, and no `on-drag` above it (a
+    /// press there starts a drag). The mouse cursor `auto` is the text
+    /// cursor over such text.
     pub(crate) fn text_selectable(&self, node: NodeId) -> bool {
-        if self.plain_text(node).is_none() || self.press_drags(node) {
+        if self.unit_len(node).is_none() || self.press_drags(node) {
             return false;
         }
         // the nearest value that is not `auto` decides (no list needed)
@@ -153,6 +161,16 @@ impl Ui {
         l.text.as_ref()
     }
 
+    /// How long the selectable content of `node` is: the laid-out text of a
+    /// plain text node, or what a native widget offers (native.rs). None:
+    /// the node has nothing to select.
+    fn unit_len(&self, node: NodeId) -> Option<usize> {
+        match self.plain_text(node) {
+            Some(t) => Some(t.text_len),
+            None => self.native_select_len(node).filter(|_| self.frame.layout(node).is_some_and(|l| l.style.layout.display != rf_layout::Display::None)),
+        }
+    }
+
     /// The text nodes at and below `top` in tree order, with their rules
     /// and text lengths. Hidden subtrees are left out.
     fn text_nodes(&self, top: NodeId) -> Vec<(NodeId, Rule, usize)> {
@@ -165,8 +183,8 @@ impl Ui {
                 continue;
             }
             let rule = parent.child(n, self.own_user_select(n));
-            if let Some(t) = self.plain_text(n) {
-                out.push((n, rule, t.text_len));
+            if let Some(len) = self.unit_len(n) {
+                out.push((n, rule, len));
             }
             if let Some(x) = self.ctx.node(n) {
                 stack.extend(x.children.iter().rev().map(|&c| (c, rule)));
@@ -177,7 +195,7 @@ impl Ui {
 
     /// The offset in the text of `node` under the window point (x, y).
     fn text_point(&self, node: NodeId, x: f32, y: f32) -> usize {
-        let Some(t) = self.plain_text(node) else { return 0 };
+        let Some(t) = self.plain_text(node) else { return self.native_select_at(node, x, y) };
         let (px, py) = self.frame.point_in(&self.ctx, &self.input.scroll, node, x, y);
         t.hit(px, py).0
     }
@@ -185,6 +203,9 @@ impl Ui {
     /// The text a text node lays out, as one string (the offsets of its
     /// layout are offsets in it).
     fn laid_text(&self, node: NodeId) -> String {
+        if self.plain_text(node).is_none() {
+            return self.native_select_text(node);
+        }
         self.frame.laid_text(&self.ctx, node, self.languages.active_table())
     }
 
@@ -196,7 +217,7 @@ impl Ui {
         let old = self.input.text_sel.take();
         // a press that can start an `on-drag` drag or a drag scroll
         // (`scroll-drag: mouse`) does not select
-        let start = hit.filter(|&n| self.plain_text(n).is_some() && !self.press_drags(n) && !self.drag_scroll_armed()).map(|n| (n, self.user_select_rule(n))).filter(|(_, r)| r.selectable());
+        let start = hit.filter(|&n| self.unit_len(n).is_some() && !self.press_drags(n) && !self.drag_scroll_armed()).map(|n| (n, self.user_select_rule(n))).filter(|(_, r)| r.selectable());
         let Some((n, rule)) = start else {
             if old.is_some() {
                 self.apply_text_selection();
@@ -210,9 +231,12 @@ impl Ui {
             _ => 1,
         };
         self.input.text_clicks = Some((n, clicks, now, (x, y)));
+        let len = self.unit_len(n).unwrap_or(0);
         let (a, z) = match clicks {
+            // (a widget that is selected as a whole: any press takes all of it)
+            _ if self.native_selects_whole(n) => (0, 1),
             2 => rf_text::words::word_at(&self.laid_text(n), at),
-            3 => (0, self.plain_text(n).map_or(0, |t| t.text_len)),
+            3 => (0, len),
             _ => (at, at),
         };
         let mut sel = TextSelection { first: ((n, a), (n, z)), focus: (n, z), within: rule.contain, dragging: true };
@@ -228,7 +252,7 @@ impl Ui {
     /// the text under it (over other things it stays as it is).
     pub(crate) fn text_select_drag(&mut self, x: f32, y: f32) {
         let Some(s) = self.input.text_sel.filter(|s| s.dragging) else { return };
-        let Some(n) = self.hit_test(x, y).filter(|&n| self.plain_text(n).is_some()) else { return };
+        let Some(n) = self.hit_test(x, y).filter(|&n| self.unit_len(n).is_some()) else { return };
         if s.within.is_some_and(|w| !self.ctx.tree().is_ancestor(w, n)) {
             return;
         }
@@ -308,7 +332,10 @@ impl Ui {
     /// `None` when none is selected.
     pub(crate) fn selected_plain_text(&self) -> Option<String> {
         let sel = self.text_selection();
-        let part = |&(n, a, z): &(NodeId, usize, usize)| self.laid_text(n).get(a..z).unwrap_or_default().to_string();
+        let part = |&(n, a, z): &(NodeId, usize, usize)| match self.plain_text(n) {
+            Some(_) => self.laid_text(n).get(a..z).unwrap_or_default().to_string(),
+            None => self.native_copy(n, a, z).map(|c| c.text).unwrap_or_default(),
+        };
         (!sel.is_empty()).then(|| sel.iter().map(part).collect::<Vec<_>>().join("\n"))
     }
 

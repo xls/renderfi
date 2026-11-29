@@ -766,7 +766,7 @@ pub(crate) struct FrameState {
     /// style pass takes, made again when `awake_key` is another
     /// (`Animator::signature` and the changes of `asleep`).
     awake: Vec<NodeId>,
-    awake_key: ((u64, usize), u64),
+    awake_key: ((u64, u64), u64),
     asleep_changes: u64,
     /// The nodes asleep and every node above them.
     asleep_above: FastSet<NodeId>,
@@ -1140,6 +1140,13 @@ const POINTER_OFF: u8 = 2;
 /// by a stylesheet, not its type's default): the pointer shows that
 /// cursor (`cursor: not-allowed`), though the node takes no input.
 const POINTER_DISABLED_CURSOR: u8 = 4;
+
+impl NodeLayout {
+    /// `disabled` or `inert` here or above: the node takes no input.
+    pub(crate) fn is_off(&self) -> bool {
+        self.pointer & POINTER_OFF != 0
+    }
+}
 
 /// What a node hands down to its children when styles are computed.
 #[derive(Clone)]

@@ -61,10 +61,9 @@ impl NativeWidget for DotRating {
             }
             p.border(r, DOT / 2.0, 1.5, if n <= self.value { accent } else { line });
         }
-        if cx.is_focused() {
-            let s = cx.size();
-            p.border(Rect::new(-3.0, y - 3.0, s.width + 6.0, DOT + 6.0), DOT / 2.0 + 3.0, 1.0, accent);
-        }
+        // the skin's focus ring, while the focus shows (the engine decides)
+        let s = cx.size();
+        cx.focus_ring(p, Rect::new(-3.0, y - 3.0, s.width + 6.0, DOT + 6.0), DOT / 2.0 + 3.0);
     }
 
     fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
@@ -95,10 +94,6 @@ impl NativeWidget for DotRating {
             Event::Key { key: Key::Left | Key::Down, pressed: true, .. } => {
                 self.set(cx, self.value.saturating_sub(1));
                 Handled::Yes
-            }
-            Event::FocusIn | Event::FocusOut => {
-                cx.request_repaint();
-                Handled::No
             }
             _ => Handled::No,
         }

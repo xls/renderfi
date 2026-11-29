@@ -657,7 +657,7 @@ struct M_RfMotionInfo {
     ArrRef pPoints;
     std::string actionName;
 };
-inline void toC(const M_RfMotionInfo& m, RfMotionInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfMotionInfo& m, RfMotionInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_MOTION_INFO;
     c.pNext = nullptr;
     c.node = m.node;
@@ -679,7 +679,7 @@ inline void toC(const M_RfMotionInfo& m, RfMotionInfo& c, Scratch& s) {
     c.actionName = m.actionName.empty() ? nullptr : m.actionName.data();
     c.actionNameLength = m.actionName.size();
 }
-inline void fromC(const RfMotionInfo& c, M_RfMotionInfo& m) {
+[[maybe_unused]] inline void fromC(const RfMotionInfo& c, M_RfMotionInfo& m) {
     m.node = c.node;
     m.channel = c.channel;
     m.kind = c.kind;
@@ -829,9 +829,10 @@ struct M_RfWidgetEvent {
     std::string text;
     double time{};
     uint64_t accessId{};
+    RfEditCommand command{};
+    ArrRef pData;
 };
 [[maybe_unused]] inline void toC(const M_RfWidgetEvent& m, RfWidgetEvent& c, Scratch& s) {
-    (void)s;
     c.sType = RF_STRUCTURE_TYPE_WIDGET_EVENT;
     c.pNext = nullptr;
     c.type = m.type;
@@ -848,6 +849,14 @@ struct M_RfWidgetEvent {
     c.textLength = m.text.size();
     c.time = (double)(m.time);
     c.accessId = (uint64_t)(m.accessId);
+    c.command = m.command;
+    if (m.pData.p && m.pData.p->GetSize()) {
+        asUINT n = m.pData.p->GetSize();
+        uint8_t* p = s.alloc<uint8_t>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (uint8_t)(*static_cast<const uint8_t*>(m.pData.p->At(i)));
+        c.pData = p;
+        c.dataLength = (size_t)n;
+    }
 }
 [[maybe_unused]] inline void fromC(const RfWidgetEvent& c, M_RfWidgetEvent& m) {
     m.type = c.type;
@@ -863,6 +872,7 @@ struct M_RfWidgetEvent {
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
     m.time = (double)(c.time);
     m.accessId = (uint64_t)(c.accessId);
+    m.command = c.command;
 }
 
 // What a native widget can ask about its node.
@@ -878,6 +888,8 @@ struct M_RfWidgetState {
     float fontSize{};
     bool bold{};
     bool monospace{};
+    bool focusVisible{};
+    bool disabled{};
 };
 [[maybe_unused]] inline void toC(const M_RfWidgetState& m, RfWidgetState& c, Scratch& s) {
     (void)s;
@@ -894,6 +906,8 @@ struct M_RfWidgetState {
     c.fontSize = (float)(m.fontSize);
     c.bold = (RfBool32)((m.bold) ? 1 : 0);
     c.monospace = (RfBool32)((m.monospace) ? 1 : 0);
+    c.focusVisible = (RfBool32)((m.focusVisible) ? 1 : 0);
+    c.disabled = (RfBool32)((m.disabled) ? 1 : 0);
 }
 [[maybe_unused]] inline void fromC(const RfWidgetState& c, M_RfWidgetState& m) {
     m.context = c.context;
@@ -907,6 +921,8 @@ struct M_RfWidgetState {
     m.fontSize = (float)(c.fontSize);
     m.bold = (c.bold) != 0;
     m.monospace = (c.monospace) != 0;
+    m.focusVisible = (c.focusVisible) != 0;
+    m.disabled = (c.disabled) != 0;
 }
 
 // How to draw or measure text in a native widget. Start from the RfWidgetState values.
@@ -982,6 +998,25 @@ struct M_RfTextLine {
     m.height = (float)(c.height);
     m.baseline = (float)(c.baseline);
     m.width = (float)(c.width);
+}
+
+// What a native widget gives the clipboard (rfWidgetSetClipboard).
+struct M_RfClipboardContent {
+    std::string text;
+    std::string html;
+};
+[[maybe_unused]] inline void toC(const M_RfClipboardContent& m, RfClipboardContent& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT;
+    c.pNext = nullptr;
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+    c.html = m.html.empty() ? nullptr : m.html.data();
+    c.htmlLength = m.html.size();
+}
+[[maybe_unused]] inline void fromC(const RfClipboardContent& c, M_RfClipboardContent& m) {
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+    m.html.assign(c.html ? c.html : "", c.html ? c.htmlLength : 0);
 }
 
 // One row of a data list: a key unique in the list, and its fields.
@@ -2228,6 +2263,98 @@ struct M_RfScriptDiagnostic {
     m.message.assign(c.message ? c.message : "", c.message ? c.messageLength : 0);
 }
 
+// Where rfLoadPlugins finds plugins.
+struct M_RfPluginLoadInfo {
+    std::string path;
+    RfPluginLoadFlags flags{};
+};
+[[maybe_unused]] inline void toC(const M_RfPluginLoadInfo& m, RfPluginLoadInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO;
+    c.pNext = nullptr;
+    c.path = m.path.data();
+    c.pathLength = m.path.size();
+    c.flags = m.flags;
+}
+[[maybe_unused]] inline void fromC(const RfPluginLoadInfo& c, M_RfPluginLoadInfo& m) {
+    m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
+    m.flags = c.flags;
+}
+
+// A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins.
+struct M_RfPluginState {
+    std::string name;
+    std::string version;
+    std::string path;
+    std::string widgets;
+    std::string providers;
+    RfOwner owner{};
+    bool dynamic{};
+};
+[[maybe_unused]] inline void toC(const M_RfPluginState& m, RfPluginState& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_PLUGIN_STATE;
+    c.pNext = nullptr;
+    c.name = m.name.data();
+    c.nameLength = m.name.size();
+    c.version = m.version.data();
+    c.versionLength = m.version.size();
+    c.path = m.path.data();
+    c.pathLength = m.path.size();
+    c.widgets = m.widgets.data();
+    c.widgetsLength = m.widgets.size();
+    c.providers = m.providers.data();
+    c.providersLength = m.providers.size();
+    c.owner = m.owner;
+    c.dynamic = (RfBool32)((m.dynamic) ? 1 : 0);
+}
+[[maybe_unused]] inline void fromC(const RfPluginState& c, M_RfPluginState& m) {
+    m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
+    m.version.assign(c.version ? c.version : "", c.version ? c.versionLength : 0);
+    m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
+    m.widgets.assign(c.widgets ? c.widgets : "", c.widgets ? c.widgetsLength : 0);
+    m.providers.assign(c.providers ? c.providers : "", c.providers ? c.providersLength : 0);
+    m.owner = c.owner;
+    m.dynamic = (c.dynamic) != 0;
+}
+
+// One glyph of a shaped run (RfTextShapeFn).
+struct M_RfShapedGlyph {
+    uint32_t glyph{};
+    uint32_t count{};
+};
+[[maybe_unused]] inline void toC(const M_RfShapedGlyph& m, RfShapedGlyph& c, Scratch& s) {
+    (void)s;
+    c.glyph = (uint32_t)(m.glyph);
+    c.count = (uint32_t)(m.count);
+}
+[[maybe_unused]] inline void fromC(const RfShapedGlyph& c, M_RfShapedGlyph& m) {
+    m.glyph = (uint32_t)(c.glyph);
+    m.count = (uint32_t)(c.count);
+}
+
+// An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom.
+struct M_RfImageData {
+    uint32_t width{};
+    uint32_t height{};
+    ArrRef pPixels;
+};
+[[maybe_unused]] inline void toC(const M_RfImageData& m, RfImageData& c, Scratch& s) {
+    c.width = (uint32_t)(m.width);
+    c.height = (uint32_t)(m.height);
+    if (m.pPixels.p && m.pPixels.p->GetSize()) {
+        asUINT n = m.pPixels.p->GetSize();
+        uint32_t* p = s.alloc<uint32_t>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (uint32_t)(*static_cast<const uint32_t*>(m.pPixels.p->At(i)));
+        c.pPixels = p;
+        c.pixelCount = (size_t)n;
+    }
+}
+[[maybe_unused]] inline void fromC(const RfImageData& c, M_RfImageData& m) {
+    m.width = (uint32_t)(c.width);
+    m.height = (uint32_t)(c.height);
+}
+
 // One vertex of a mesh (rfCreateMesh).
 struct M_RfMeshVertex {
     float position[3]{};
@@ -2971,6 +3098,11 @@ void ctor_RfTypeCreateInfo(asIScriptGeneric* gen) {
     m->pEvents.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<EventDesc>"));
 }
 
+void ctor_RfWidgetEvent(asIScriptGeneric* gen) {
+    M_RfWidgetEvent* m = new (gen->GetObject()) M_RfWidgetEvent();
+    m->pData.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"));
+}
+
 void ctor_RfRow(asIScriptGeneric* gen) {
     M_RfRow* m = new (gen->GetObject()) M_RfRow();
     m->pFields.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<Field>"));
@@ -3013,6 +3145,17 @@ void ctor_RfGridRange_fields(asIScriptGeneric* gen) {
     m->row1 = (uint32_t)((uint32_t)gen->GetArgDWord(1));
     m->column0 = (uint32_t)((uint32_t)gen->GetArgDWord(2));
     m->column1 = (uint32_t)((uint32_t)gen->GetArgDWord(3));
+}
+
+void ctor_RfShapedGlyph_fields(asIScriptGeneric* gen) {
+    M_RfShapedGlyph* m = new (gen->GetObject()) M_RfShapedGlyph();
+    m->glyph = (uint32_t)((uint32_t)gen->GetArgDWord(0));
+    m->count = (uint32_t)((uint32_t)gen->GetArgDWord(1));
+}
+
+void ctor_RfImageData(asIScriptGeneric* gen) {
+    M_RfImageData* m = new (gen->GetObject()) M_RfImageData();
+    m->pPixels.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint>"));
 }
 
 void fa_RfMeshVertex_position_get(asIScriptGeneric* gen) {
@@ -3452,6 +3595,38 @@ void g_rfWidgetFocus(asIScriptGeneric* gen) {
     if (!checkLive(self, "Widget")) return;
     RfResult r = rfWidgetFocus(self);
     if (r < 0) { fail("rfWidgetFocus", r); return; }
+}
+
+void g_rfWidgetSetClipboard(asIScriptGeneric* gen) {
+    RfWidget self = static_cast<RfWidget>(gen->GetObject());
+    if (!checkLive(self, "Widget")) return;
+    Scratch s;
+    RfClipboardContent c0{};
+    toC(*static_cast<const M_RfClipboardContent*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfWidgetSetClipboard(self, &c0);
+    if (r < 0) { fail("rfWidgetSetClipboard", r); return; }
+}
+
+void g_rfWidgetRequestPaste(asIScriptGeneric* gen) {
+    RfWidget self = static_cast<RfWidget>(gen->GetObject());
+    if (!checkLive(self, "Widget")) return;
+    RfResult r = rfWidgetRequestPaste(self);
+    if (r < 0) { fail("rfWidgetRequestPaste", r); return; }
+}
+
+void g_rfWidgetPaintFocusRing(asIScriptGeneric* gen) {
+    RfWidget self = static_cast<RfWidget>(gen->GetObject());
+    if (!checkLive(self, "Widget")) return;
+    Scratch s;
+    RfPainter v0 = static_cast<RfPainter>(gen->GetArgObject(0));
+    if (!checkLive(v0, "Painter")) return;
+    RfRect c1{};
+    toC(*static_cast<const M_RfRect*>(gen->GetArgAddress(1)), c1, s);
+    float v2 = (float)gen->GetArgFloat(2);
+    RfBool32 o4{};
+    RfResult r = rfWidgetPaintFocusRing(self, v0, &c1, v2, &o4);
+    if (r < 0) { fail("rfWidgetPaintFocusRing", r); return; }
+    gen->SetReturnByte((o4) ? 1 : 0);
 }
 
 void g_rfWidgetEmit(asIScriptGeneric* gen) {
@@ -5820,6 +5995,48 @@ void g_rfCancelTimer(asIScriptGeneric* gen) {
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
+void g_rfLoadPlugins(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfPluginLoadInfo c0{};
+    toC(*static_cast<const M_RfPluginLoadInfo*>(gen->GetArgAddress(0)), c0, s);
+    uint32_t o2{};
+    RfResult r = rfLoadPlugins(self, &c0, &o2);
+    if (r < 0) { fail("rfLoadPlugins", r); return; }
+    gen->SetReturnDWord((asDWORD)(o2));
+}
+
+void g_rfUnloadPlugin(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfUnloadPlugin(self, a0.data(), a0.size());
+    if (r < 0) { fail("rfUnloadPlugin", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfReloadPlugin(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfReloadPlugin(self, a0.data(), a0.size());
+    if (r < 0) { fail("rfReloadPlugin", r); return; }
+}
+
+void g_rfEnumeratePlugins(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    uint32_t o2n = 0;
+    std::vector<RfPluginState> o2;
+    RfResult r = rfEnumeratePlugins(self, &o2n, nullptr);
+    if (r < 0) { fail("rfEnumeratePlugins", r); return; }
+    o2.resize(o2n);
+    r = rfEnumeratePlugins(self, &o2n, o2.data());
+    if (r < 0) { fail("rfEnumeratePlugins", r); return; }
+    o2.resize(o2n);
+    CScriptArray* ao2 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<PluginState>"), (asUINT)(o2n));
+    for (asUINT i = 0; i < (asUINT)(o2n); i++) fromC(o2.data()[i], *static_cast<M_RfPluginState*>(ao2->At(i)));
+    gen->SetReturnObject(ao2);
+    ao2->Release();
+}
+
 void g_rfCreateMesh(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
@@ -6409,6 +6626,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "PointerKind",
         "PointerButton",
         "WidgetEventType",
+        "EditCommand",
+        "WidgetSelectKind",
         "PropertyFieldKind",
         "ImageFormat",
         "DocumentSourceType",
@@ -6533,6 +6752,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW", 57},
         {"StructureType", "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", 58},
         {"StructureType", "RF_STRUCTURE_TYPE_MOTION_INFO", 59},
+        {"StructureType", "RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO", 60},
+        {"StructureType", "RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT", 61},
+        {"StructureType", "RF_STRUCTURE_TYPE_PLUGIN_CONTEXT", 62},
+        {"StructureType", "RF_STRUCTURE_TYPE_PLUGIN_INFO", 63},
+        {"StructureType", "RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO", 64},
+        {"StructureType", "RF_STRUCTURE_TYPE_PLUGIN_STATE", 65},
+        {"StructureType", "RF_STRUCTURE_TYPE_FUNCTION_INFO", 66},
+        {"StructureType", "RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO", 67},
+        {"StructureType", "RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO", 68},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -6694,6 +6922,19 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WidgetEventType", "RF_WIDGET_EVENT_FOCUS_OUT", 11},
         {"WidgetEventType", "RF_WIDGET_EVENT_FRAME", 12},
         {"WidgetEventType", "RF_WIDGET_EVENT_ACCESS_ACTION", 13},
+        {"WidgetEventType", "RF_WIDGET_EVENT_COMMAND", 14},
+        {"WidgetEventType", "RF_WIDGET_EVENT_DROP_OVER", 15},
+        {"WidgetEventType", "RF_WIDGET_EVENT_DROP_LEAVE", 16},
+        {"WidgetEventType", "RF_WIDGET_EVENT_DROP", 17},
+        {"EditCommand", "RF_EDIT_COMMAND_COPY", 0},
+        {"EditCommand", "RF_EDIT_COMMAND_CUT", 1},
+        {"EditCommand", "RF_EDIT_COMMAND_PASTE", 2},
+        {"EditCommand", "RF_EDIT_COMMAND_SELECT_ALL", 3},
+        {"EditCommand", "RF_EDIT_COMMAND_UNDO", 4},
+        {"EditCommand", "RF_EDIT_COMMAND_REDO", 5},
+        {"WidgetSelectKind", "RF_WIDGET_SELECT_NONE", 0},
+        {"WidgetSelectKind", "RF_WIDGET_SELECT_WHOLE", 1},
+        {"WidgetSelectKind", "RF_WIDGET_SELECT_OWN", 2},
         {"PropertyFieldKind", "RF_PROPERTY_FIELD_NUMBER", 0},
         {"PropertyFieldKind", "RF_PROPERTY_FIELD_INT", 1},
         {"PropertyFieldKind", "RF_PROPERTY_FIELD_BOOL", 2},
@@ -6938,13 +7179,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppFlags", "uint"},
         {"ToolFlags", "uint"},
         {"GridColumnFlags", "uint"},
+        {"PluginLoadFlags", "uint"},
+        {"ImageProviderFlags", "uint"},
         {"FetchFlags", "uint"},
         {"Atom", "uint"},
         {"TypeId", "uint"},
     };
     for (const Pair& t : kTypedefs)
         if ((r = e->RegisterTypedef(t.a, t.b)) < 0) return bad(r, t.a);
-    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 8u, };
+    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, };
     static const char* const kConsts[] = {
         "const ModifierFlags RF_MODIFIER_SHIFT_BIT",
         "const ModifierFlags RF_MODIFIER_CTRL_BIT",
@@ -7010,6 +7253,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const GridColumnFlags RF_GRID_COLUMN_READ_ONLY_BIT",
         "const GridColumnFlags RF_GRID_COLUMN_NOT_SORTABLE_BIT",
         "const GridColumnFlags RF_GRID_COLUMN_THOUSANDS_BIT",
+        "const PluginLoadFlags RF_PLUGIN_LOAD_COPY_BIT",
+        "const ImageProviderFlags RF_IMAGE_PROVIDER_FIRST_BIT",
         "const FetchFlags RF_FETCH_STREAM_BIT",
         "const FetchFlags RF_FETCH_NO_REDIRECTS_BIT",
         "const FetchFlags RF_FETCH_NO_COOKIES_BIT",
@@ -7061,6 +7306,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TextStyle", (int)sizeof(M_RfTextStyle), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTextStyle>()},
         {"TextMetrics", (int)sizeof(M_RfTextMetrics), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTextMetrics>()},
         {"TextLine", (int)sizeof(M_RfTextLine), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTextLine>()},
+        {"ClipboardContent", (int)sizeof(M_RfClipboardContent), asOBJ_VALUE | asGetTypeTraits<M_RfClipboardContent>()},
         {"Row", (int)sizeof(M_RfRow), asOBJ_VALUE | asGetTypeTraits<M_RfRow>()},
         {"PropertyField", (int)sizeof(M_RfPropertyField), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyField>()},
         {"ContextCreateInfo", (int)sizeof(M_RfContextCreateInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfContextCreateInfo>()},
@@ -7100,6 +7346,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Diagnostic", (int)sizeof(M_RfDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfDiagnostic>()},
         {"ScriptInfo", (int)sizeof(M_RfScriptInfo), asOBJ_VALUE | asGetTypeTraits<M_RfScriptInfo>()},
         {"ScriptDiagnostic", (int)sizeof(M_RfScriptDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfScriptDiagnostic>()},
+        {"PluginLoadInfo", (int)sizeof(M_RfPluginLoadInfo), asOBJ_VALUE | asGetTypeTraits<M_RfPluginLoadInfo>()},
+        {"PluginState", (int)sizeof(M_RfPluginState), asOBJ_VALUE | asGetTypeTraits<M_RfPluginState>()},
+        {"ShapedGlyph", (int)sizeof(M_RfShapedGlyph), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfShapedGlyph>()},
+        {"ImageData", (int)sizeof(M_RfImageData), asOBJ_VALUE | asGetTypeTraits<M_RfImageData>()},
         {"MeshVertex", (int)sizeof(M_RfMeshVertex), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfMeshVertex>()},
         {"Draw3d", (int)sizeof(M_RfDraw3d), asOBJ_VALUE | asGetTypeTraits<M_RfDraw3d>()},
         {"Scene3d", (int)sizeof(M_RfScene3d), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScene3d>()},
@@ -7179,13 +7429,16 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TypeCreateInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfTypeCreateInfo},
         {"TypeCreateInfo", asBEHAVE_CONSTRUCT, "void f(const TypeCreateInfo &in other)", valueCopy<M_RfTypeCreateInfo>},
         {"TypeCreateInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfTypeCreateInfo>},
-        {"WidgetEvent", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfWidgetEvent>},
+        {"WidgetEvent", asBEHAVE_CONSTRUCT, "void f()", ctor_RfWidgetEvent},
         {"WidgetEvent", asBEHAVE_CONSTRUCT, "void f(const WidgetEvent &in other)", valueCopy<M_RfWidgetEvent>},
         {"WidgetEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfWidgetEvent>},
         {"WidgetState", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfWidgetState>},
         {"TextStyle", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTextStyle>},
         {"TextMetrics", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTextMetrics>},
         {"TextLine", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTextLine>},
+        {"ClipboardContent", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfClipboardContent>},
+        {"ClipboardContent", asBEHAVE_CONSTRUCT, "void f(const ClipboardContent &in other)", valueCopy<M_RfClipboardContent>},
+        {"ClipboardContent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfClipboardContent>},
         {"Row", asBEHAVE_CONSTRUCT, "void f()", ctor_RfRow},
         {"Row", asBEHAVE_CONSTRUCT, "void f(const Row &in other)", valueCopy<M_RfRow>},
         {"Row", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfRow>},
@@ -7282,6 +7535,17 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScriptDiagnostic", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScriptDiagnostic>},
         {"ScriptDiagnostic", asBEHAVE_CONSTRUCT, "void f(const ScriptDiagnostic &in other)", valueCopy<M_RfScriptDiagnostic>},
         {"ScriptDiagnostic", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfScriptDiagnostic>},
+        {"PluginLoadInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPluginLoadInfo>},
+        {"PluginLoadInfo", asBEHAVE_CONSTRUCT, "void f(const PluginLoadInfo &in other)", valueCopy<M_RfPluginLoadInfo>},
+        {"PluginLoadInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPluginLoadInfo>},
+        {"PluginState", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPluginState>},
+        {"PluginState", asBEHAVE_CONSTRUCT, "void f(const PluginState &in other)", valueCopy<M_RfPluginState>},
+        {"PluginState", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPluginState>},
+        {"ShapedGlyph", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfShapedGlyph>},
+        {"ShapedGlyph", asBEHAVE_CONSTRUCT, "void f(uint glyph, uint count)", ctor_RfShapedGlyph_fields},
+        {"ImageData", asBEHAVE_CONSTRUCT, "void f()", ctor_RfImageData},
+        {"ImageData", asBEHAVE_CONSTRUCT, "void f(const ImageData &in other)", valueCopy<M_RfImageData>},
+        {"ImageData", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfImageData>},
         {"MeshVertex", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfMeshVertex>},
         {"Draw3d", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfDraw3d>},
         {"Draw3d", asBEHAVE_CONSTRUCT, "void f(const Draw3d &in other)", valueCopy<M_RfDraw3d>},
@@ -7450,6 +7714,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WidgetEvent", "string text", asOFFSET(M_RfWidgetEvent, text)},
         {"WidgetEvent", "double time", asOFFSET(M_RfWidgetEvent, time)},
         {"WidgetEvent", "uint64 accessId", asOFFSET(M_RfWidgetEvent, accessId)},
+        {"WidgetEvent", "EditCommand command", asOFFSET(M_RfWidgetEvent, command)},
+        {"WidgetEvent", "array<uint8>@ data", asOFFSET(M_RfWidgetEvent, pData)},
         {"WidgetState", "Context@ context", asOFFSET(M_RfWidgetState, context)},
         {"WidgetState", "Node node", asOFFSET(M_RfWidgetState, node)},
         {"WidgetState", "float width", asOFFSET(M_RfWidgetState, width)},
@@ -7461,6 +7727,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WidgetState", "float fontSize", asOFFSET(M_RfWidgetState, fontSize)},
         {"WidgetState", "bool bold", asOFFSET(M_RfWidgetState, bold)},
         {"WidgetState", "bool monospace", asOFFSET(M_RfWidgetState, monospace)},
+        {"WidgetState", "bool focusVisible", asOFFSET(M_RfWidgetState, focusVisible)},
+        {"WidgetState", "bool disabled", asOFFSET(M_RfWidgetState, disabled)},
         {"TextStyle", "uint color", asOFFSET(M_RfTextStyle, color)},
         {"TextStyle", "float fontSize", asOFFSET(M_RfTextStyle, fontSize)},
         {"TextStyle", "bool bold", asOFFSET(M_RfTextStyle, bold)},
@@ -7475,6 +7743,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TextLine", "float height", asOFFSET(M_RfTextLine, height)},
         {"TextLine", "float baseline", asOFFSET(M_RfTextLine, baseline)},
         {"TextLine", "float width", asOFFSET(M_RfTextLine, width)},
+        {"ClipboardContent", "string text", asOFFSET(M_RfClipboardContent, text)},
+        {"ClipboardContent", "string html", asOFFSET(M_RfClipboardContent, html)},
         {"Row", "string key", asOFFSET(M_RfRow, key)},
         {"Row", "array<Field>@ fields", asOFFSET(M_RfRow, pFields)},
         {"PropertyField", "string id", asOFFSET(M_RfPropertyField, id)},
@@ -7730,6 +8000,20 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScriptDiagnostic", "uint column", asOFFSET(M_RfScriptDiagnostic, column)},
         {"ScriptDiagnostic", "Node node", asOFFSET(M_RfScriptDiagnostic, node)},
         {"ScriptDiagnostic", "string message", asOFFSET(M_RfScriptDiagnostic, message)},
+        {"PluginLoadInfo", "string path", asOFFSET(M_RfPluginLoadInfo, path)},
+        {"PluginLoadInfo", "PluginLoadFlags flags", asOFFSET(M_RfPluginLoadInfo, flags)},
+        {"PluginState", "string name", asOFFSET(M_RfPluginState, name)},
+        {"PluginState", "string version", asOFFSET(M_RfPluginState, version)},
+        {"PluginState", "string path", asOFFSET(M_RfPluginState, path)},
+        {"PluginState", "string widgets", asOFFSET(M_RfPluginState, widgets)},
+        {"PluginState", "string providers", asOFFSET(M_RfPluginState, providers)},
+        {"PluginState", "Owner owner", asOFFSET(M_RfPluginState, owner)},
+        {"PluginState", "bool dynamic", asOFFSET(M_RfPluginState, dynamic)},
+        {"ShapedGlyph", "uint glyph", asOFFSET(M_RfShapedGlyph, glyph)},
+        {"ShapedGlyph", "uint count", asOFFSET(M_RfShapedGlyph, count)},
+        {"ImageData", "uint width", asOFFSET(M_RfImageData, width)},
+        {"ImageData", "uint height", asOFFSET(M_RfImageData, height)},
+        {"ImageData", "array<uint>@ pixels", asOFFSET(M_RfImageData, pPixels)},
         {"MeshVertex", "uint color", asOFFSET(M_RfMeshVertex, color)},
         {"Draw3d", "string mesh", asOFFSET(M_RfDraw3d, mesh)},
         {"Draw3d", "uint color", asOFFSET(M_RfDraw3d, color)},
@@ -7874,6 +8158,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"EventDesc", "EventDesc &opAssign(const EventDesc &in other)", valueAssign<M_RfEventDesc>, 0},
         {"TypeCreateInfo", "TypeCreateInfo &opAssign(const TypeCreateInfo &in other)", valueAssign<M_RfTypeCreateInfo>, 0},
         {"WidgetEvent", "WidgetEvent &opAssign(const WidgetEvent &in other)", valueAssign<M_RfWidgetEvent>, 0},
+        {"ClipboardContent", "ClipboardContent &opAssign(const ClipboardContent &in other)", valueAssign<M_RfClipboardContent>, 0},
         {"Row", "Row &opAssign(const Row &in other)", valueAssign<M_RfRow>, 0},
         {"PropertyField", "PropertyField &opAssign(const PropertyField &in other)", valueAssign<M_RfPropertyField>, 0},
         {"TypeInfo", "TypeInfo &opAssign(const TypeInfo &in other)", valueAssign<M_RfTypeInfo>, 0},
@@ -7903,6 +8188,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Diagnostic", "Diagnostic &opAssign(const Diagnostic &in other)", valueAssign<M_RfDiagnostic>, 0},
         {"ScriptInfo", "ScriptInfo &opAssign(const ScriptInfo &in other)", valueAssign<M_RfScriptInfo>, 0},
         {"ScriptDiagnostic", "ScriptDiagnostic &opAssign(const ScriptDiagnostic &in other)", valueAssign<M_RfScriptDiagnostic>, 0},
+        {"PluginLoadInfo", "PluginLoadInfo &opAssign(const PluginLoadInfo &in other)", valueAssign<M_RfPluginLoadInfo>, 0},
+        {"PluginState", "PluginState &opAssign(const PluginState &in other)", valueAssign<M_RfPluginState>, 0},
+        {"ImageData", "ImageData &opAssign(const ImageData &in other)", valueAssign<M_RfImageData>, 0},
         {"MeshVertex", "float get_position(uint index) const property", fa_RfMeshVertex_position_get, 0},
         {"MeshVertex", "void set_position(uint index, float value) property", fa_RfMeshVertex_position_set, 0},
         {"MeshVertex", "float get_normal(uint index) const property", fa_RfMeshVertex_normal_get, 0},
@@ -7956,6 +8244,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Widget", "void moveChild(uint index, const ChildPlacement &in placement)", g_rfWidgetMoveChild, 0},
         {"Widget", "void setChildSpace(const ChildSpace &in space)", g_rfWidgetSetChildSpace, 0},
         {"Widget", "void focus()", g_rfWidgetFocus, 0},
+        {"Widget", "void setClipboard(const ClipboardContent &in content)", g_rfWidgetSetClipboard, 0},
+        {"Widget", "void requestPaste()", g_rfWidgetRequestPaste, 0},
+        {"Widget", "bool paintFocusRing(Painter@ painter, const Rect &in rect, float radius)", g_rfWidgetPaintFocusRing, 0},
         {"Widget", "void emit(const string &in name, const Value &in payload)", g_rfWidgetEmit, 0},
         {"Widget", "void emit(const string &in name)", g_rfWidgetEmit_1, 0},
         {"Widget", "void setProperty(Atom property_, const Value &in value)", g_rfWidgetSetProperty, 0},
@@ -8203,6 +8494,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Widget", "void fail(const string &in message)", g_rfWidgetFail, 0},
         {"Context", "void setTimer(const string &in name, uint intervalMs, bool repeat)", g_rfSetTimer, 0},
         {"Context", "bool cancelTimer(const string &in name)", g_rfCancelTimer, 0},
+        {"Context", "uint loadPlugins(const PluginLoadInfo &in info)", g_rfLoadPlugins, 0},
+        {"Context", "bool unloadPlugin(const string &in name)", g_rfUnloadPlugin, 0},
+        {"Context", "void reloadPlugin(const string &in name)", g_rfReloadPlugin, 0},
+        {"Context", "array<PluginState>@ enumeratePlugins()", g_rfEnumeratePlugins, 0},
         {"Context", "void createMesh(const string &in name, const array<MeshVertex>@+ vertices, const array<uint>@+ indices)", g_rfCreateMesh, 0},
         {"Context", "bool destroyMesh(const string &in name)", g_rfDestroyMesh, 0},
         {"Context", "void setTargetScene(const string &in name, const Scene3d &in scene, const array<Draw3d>@+ draws)", g_rfSetTargetScene, 0},
@@ -8383,6 +8678,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfTextLine & value, Hold
     M_RfTextLine* m = new M_RfTextLine();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfTextLine*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfClipboardContent & value, Holder& holder) {
+    M_RfClipboardContent* m = new M_RfClipboardContent();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfClipboardContent*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -8656,6 +8958,34 @@ int setArg(asIScriptContext* context, asUINT arg, const RfScriptDiagnostic & val
     M_RfScriptDiagnostic* m = new M_RfScriptDiagnostic();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfScriptDiagnostic*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfPluginLoadInfo & value, Holder& holder) {
+    M_RfPluginLoadInfo* m = new M_RfPluginLoadInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfPluginLoadInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfPluginState & value, Holder& holder) {
+    M_RfPluginState* m = new M_RfPluginState();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfPluginState*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfShapedGlyph & value, Holder& holder) {
+    M_RfShapedGlyph* m = new M_RfShapedGlyph();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfShapedGlyph*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfImageData & value, Holder& holder) {
+    M_RfImageData* m = new M_RfImageData();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfImageData*>(p); });
     return context->SetArgAddress(arg, m);
 }
 

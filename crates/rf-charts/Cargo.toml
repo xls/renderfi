@@ -9,5 +9,7 @@ description = "Charts for renderfi: line, area, bar, scatter, pie and sparkline 
 renderfi = { path = "../renderfi" }
 
 [dev-dependencies]
+# The checklist of native widgets (tests/native_contract.rs).
+rf-testkit = { path = "../rf-testkit" }
 # Random Unicode text for the fuzz tests.
 rf-util = { path = "../rf-util" }

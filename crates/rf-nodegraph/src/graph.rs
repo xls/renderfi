@@ -1276,7 +1276,12 @@ impl NodeGraph {
             (PointerButton::Primary, Target::EdgeLabel(k)) => self.click_select(cx, None, Some(k), mods),
             _ => return Handled::No,
         }
-        cx.focus();
+        // The engine gives the graph the focus for a press on the graph
+        // itself. A press on a part that is a child node (a header, a port,
+        // a button of a node) is a press on that node: ask for the keys.
+        if !cx.is_focused() {
+            cx.focus();
+        }
         Handled::Yes
     }
 
@@ -1620,9 +1625,8 @@ impl NativeWidget for NodeGraph {
                 Handled::Yes
             }
             Event::Key { ref key, pressed: true, mods } => {
-                if let Some(command) = cx.edit_command(key, mods) {
-                    return self.command(cx, command);
-                }
+                // (copy, cut, paste, undo...: the engine maps these keys for
+                // every widget and they come as `command`)
                 let step = if self.snap > 0.0 { self.snap } else { 10.0 } * if mods.shift { 5.0 } else { 1.0 };
                 let used = match key {
                     Key::Delete | Key::Backspace => self.run(cx, "delete"),

@@ -15,6 +15,8 @@
 //   out/angelscript/rf_as_host --window --live examples/angelscript/live/counter.rfml
 //                                                    a component's script in an editor, applied as you type
 //   out/angelscript/rf_as_host --test DIR            the headless test of the scripts in DIR
+//   out/angelscript/rf_as_host --plugins DIR a.as    native plugins (rfLoadPlugins) first: their
+//                                                    functions are script functions (gaugeSetLevel)
 //
 // What a script may define (all optional):
 //   void load()                       after every (re)load, with the plugin's owner current
@@ -40,6 +42,7 @@
 #include "scriptmath.h"
 #include "scriptstdstring.h"
 
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -116,6 +119,92 @@ static std::string readFile(const std::string& path, bool* ok) {
     return s.str();
 }
 
+// A function of a native plugin, bound as a script function. The binding
+// lives as long as the engine; `call` is NULL while no plugin has the
+// function (it was unloaded), and a hot reload puts the new code in place.
+struct PluginFunction {
+    std::string name;
+    std::vector<RfValueType> params;
+    RfValueType result = RF_VALUE_TYPE_NULL;
+    RfFunctionCallFn call = nullptr;
+    RfContext ui = nullptr;
+    // the config group of its declaration, removed when no script uses it
+    std::string group;
+};
+
+// The script type of a value type of the registry (RfFunctionInfo).
+static const char* scriptType(RfValueType t, bool param) {
+    switch (t) {
+    case RF_VALUE_TYPE_BOOL: return "bool";
+    case RF_VALUE_TYPE_INT: return "int64";
+    case RF_VALUE_TYPE_FLOAT: return "double";
+    case RF_VALUE_TYPE_STRING: return param ? "const string &in" : nullptr;
+    case RF_VALUE_TYPE_COLOR: return "uint";
+    case RF_VALUE_TYPE_NODE: return "Node";
+    case RF_VALUE_TYPE_NULL: return param ? nullptr : "void";
+    default: return nullptr;
+    }
+}
+
+// rfGaugeSetLevel -> gaugeSetLevel: the name a script calls.
+static std::string scriptName(const std::string& c) {
+    std::string n = c.compare(0, 2, "rf") == 0 ? c.substr(2) : c;
+    if (!n.empty()) n[0] = (char)std::tolower((unsigned char)n[0]);
+    return n;
+}
+
+// The call of every function of a native plugin from script: the arguments
+// become RfValues, the result comes back, a negative result is a script
+// exception with the text of rfGetLastError.
+static void callPluginFunction(asIScriptGeneric* gen) {
+    auto* f = static_cast<PluginFunction*>(gen->GetAuxiliary());
+    asIScriptContext* c = asGetActiveContext();
+    if (!f->call) {
+        if (c) c->SetException((f->name + ": its plugin is not loaded").c_str());
+        return;
+    }
+    std::vector<RfValue> args(f->params.size());
+    for (size_t i = 0; i < f->params.size(); i++) {
+        RfValue& v = args[i];
+        v.type = f->params[i];
+        switch (f->params[i]) {
+        case RF_VALUE_TYPE_BOOL: v.integer = gen->GetArgByte((asUINT)i) != 0; break;
+        case RF_VALUE_TYPE_INT: v.integer = (int64_t)gen->GetArgQWord((asUINT)i); break;
+        case RF_VALUE_TYPE_FLOAT: v.number[0] = gen->GetArgDouble((asUINT)i); break;
+        case RF_VALUE_TYPE_COLOR: v.integer = gen->GetArgDWord((asUINT)i); break;
+        case RF_VALUE_TYPE_NODE: v.integer = (int64_t)*static_cast<RfNode*>(gen->GetArgObject((asUINT)i)); break;
+        case RF_VALUE_TYPE_STRING: {
+            auto* str = static_cast<std::string*>(gen->GetArgAddress((asUINT)i));
+            v.string = str->data();
+            v.stringLength = str->size();
+            break;
+        }
+        default: break;
+        }
+    }
+    RfValue out{};
+    RfResult r = f->call(f->ui, args.data(), (uint32_t)args.size(), &out);
+    if (r < 0) {
+        const char* m = nullptr;
+        size_t n = 0;
+        rfGetLastError(f->ui, &m, &n);
+        if (c) c->SetException((f->name + " failed: " + std::string(m ? m : "", n)).c_str());
+        return;
+    }
+    switch (f->result) {
+    case RF_VALUE_TYPE_BOOL: gen->SetReturnByte(out.integer != 0); break;
+    case RF_VALUE_TYPE_INT: gen->SetReturnQWord((asQWORD)out.integer); break;
+    case RF_VALUE_TYPE_FLOAT: gen->SetReturnDouble(out.number[0]); break;
+    case RF_VALUE_TYPE_COLOR: gen->SetReturnDWord((asDWORD)out.integer); break;
+    case RF_VALUE_TYPE_NODE: {
+        RfNode node = (RfNode)out.integer;
+        gen->SetReturnObject(&node);
+        break;
+    }
+    default: break;
+    }
+}
+
 struct Plugin {
     std::string path;
     std::string name;
@@ -145,6 +234,8 @@ public:
     std::vector<std::unique_ptr<Plugin>> plugins;
     // The script sections of markup that run, by their handle.
     std::map<RfScript, Section> sections;
+    // The functions of native plugins, bound as script functions, by name.
+    std::map<std::string, std::unique_ptr<PluginFunction>> pluginFunctions;
     float width = 1024, height = 768;
     bool quiet = false;
     bool quit = false;
@@ -277,6 +368,110 @@ public:
             if (!ec && t != p.mtime) reload(p);
         }
     }
+
+    // ---- native plugins (rfLoadPlugins) ----
+    //
+    // A native plugin adds widget types, providers and functions. Its widget
+    // types are used by name in markup like built-in ones; its functions are
+    // in the registry (rfEnumerateFunctions) with their argument types, and
+    // the host binds each one as a global script function (rfGaugeSetLevel
+    // is gaugeSetLevel). Load native plugins before the scripts that call
+    // them: a script binds its calls when it is built.
+
+    // region: native-plugins
+    // Load the native plugins of a folder and bind their functions.
+    int loadNativePlugins(const std::string& folder) {
+        RfPluginLoadInfo info{};
+        info.sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO;
+        info.path = folder.data();
+        info.pathLength = folder.size();
+        info.flags = RF_PLUGIN_LOAD_COPY_BIT; // they can be built again while the host runs
+        uint32_t loaded = 0;
+        if (rfLoadPlugins(ui, &info, &loaded) < 0) return -1;
+        bindPluginFunctions();
+        return (int)loaded;
+    }
+
+    // Hot reload a native plugin: its functions get the new code. Scripts
+    // keep their bindings, so a function whose arguments did not change
+    // goes on working without a rebuild of the script.
+    bool reloadNativePlugin(const std::string& name) {
+        bool ok = rfReloadPlugin(ui, name.data(), name.size()) >= 0;
+        bindPluginFunctions();
+        return ok;
+    }
+
+    // Unload a native plugin: its functions throw a script exception from
+    // now on, and their declarations go once no script uses them.
+    bool unloadNativePlugin(const std::string& name) {
+        bool ok = rfUnloadPlugin(ui, name.data(), name.size()) == RF_SUCCESS;
+        bindPluginFunctions();
+        return ok;
+    }
+
+    // Bind the functions of the registry: new ones get a declaration in a
+    // config group of their own, known ones get the code that is loaded
+    // now, and the ones no plugin has any more get none.
+    void bindPluginFunctions() {
+        for (auto& [name, f] : pluginFunctions) f->call = nullptr;
+        uint32_t count = 0;
+        rfEnumerateFunctions(ui, &count, nullptr);
+        std::vector<RfFunctionInfo> infos(count);
+        for (RfFunctionInfo& i : infos) i.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO;
+        if (count) rfEnumerateFunctions(ui, &count, infos.data());
+        for (uint32_t k = 0; k < count; k++) {
+            const RfFunctionInfo& info = infos[k];
+            std::string name(info.name, info.nameLength);
+            std::vector<RfValueType> params(info.pParamTypes, info.pParamTypes + info.paramCount);
+            auto it = pluginFunctions.find(name);
+            if (it != pluginFunctions.end() && it->second->params == params && it->second->result == info.resultType) {
+                it->second->call = info.call; // the same declaration, the code loaded now
+                continue;
+            }
+            if (it != pluginFunctions.end()) {
+                // new arguments: the old declaration goes first, when no script uses it
+                if (engine->RemoveConfigGroup(it->second->group.c_str()) < 0) {
+                    rfas::report(ui, info.owner, RF_SEVERITY_WARNING, name + ": its arguments changed; build the scripts that call it again");
+                    continue;
+                }
+                pluginFunctions.erase(it);
+            }
+            std::string decl = scriptType(info.resultType, false) ? scriptType(info.resultType, false) : "";
+            decl += " " + scriptName(name) + "(";
+            bool bindable = !decl.empty() && decl[0] != ' ';
+            for (size_t p = 0; p < params.size(); p++) {
+                const char* t = scriptType(params[p], true);
+                if (!t) bindable = false;
+                decl += (p ? ", " : "") + std::string(t ? t : "");
+            }
+            decl += ")";
+            if (!bindable) continue;
+            auto f = std::make_unique<PluginFunction>();
+            f->name = name;
+            f->params = params;
+            f->result = info.resultType;
+            f->call = info.call;
+            f->ui = ui;
+            f->group = "plugin-function:" + name;
+            engine->BeginConfigGroup(f->group.c_str());
+            int r = engine->RegisterGlobalFunction(decl.c_str(), asFUNCTION(callPluginFunction), asCALL_GENERIC, f.get());
+            engine->EndConfigGroup();
+            if (r < 0) {
+                rfas::report(ui, info.owner, RF_SEVERITY_ERROR, name + ": cannot be bound as '" + decl + "'");
+                engine->RemoveConfigGroup(f->group.c_str());
+                continue;
+            }
+            pluginFunctions[name] = std::move(f);
+        }
+        // the declarations of functions that are gone, when no script uses them
+        for (auto it = pluginFunctions.begin(); it != pluginFunctions.end();) {
+            if (!it->second->call && engine->RemoveConfigGroup(it->second->group.c_str()) >= 0)
+                it = pluginFunctions.erase(it);
+            else
+                ++it;
+        }
+    }
+    // endregion
 
     // Call a function of a plugin by its declaration (nothing when the script
     // has none), with the plugin's owner current. A script error becomes a
@@ -1287,8 +1482,61 @@ static void testLive(Test& t, const std::string& dir, const std::string& work) {
     t.check(sectionInt(h, id, "lastValue") == 20 && h.liveProblems.empty(), "the failed widget paints again (it shows " + std::to_string(sectionInt(h, id, "lastValue")) + ")");
 }
 
+// Native plugins: the gauge plugin (C, examples/plugins/gauge) built as a
+// shared library into RF_AS_PLUGINS. A script uses its widget and its
+// functions; a hot reload keeps the script working; after an unload the
+// call is a script error, and the host goes on.
+static void testNativePlugins(Test& t, const std::string& work) {
+    const char* folder = std::getenv("RF_AS_PLUGINS");
+    if (!folder || !fs::is_directory(folder)) {
+        std::printf("-- native plugins: skipped (RF_AS_PLUGINS is not a folder)\n");
+        return;
+    }
+    std::printf("-- native plugins: the gauge plugin's widget and functions from a script\n");
+    Host h;
+    h.quiet = true;
+    t.check(h.init(), "native plugins: host starts");
+    t.check(h.loadNativePlugins(folder) == 1, "native plugins: the gauge loads");
+    fs::create_directories(work);
+    std::string path = work + "/native.as";
+    {
+        std::ofstream f(path);
+        f << "Node gauge;\n"
+             "void load() {\n"
+             "    gauge = ui.getNodeById(\"native-gauge\");\n"
+             "    if (gauge.isNull()) {\n"
+             "        gauge = ui.loadMarkup(\"<plugin-gauge id='native-gauge'/>\");\n"
+             "        ui.appendChild(ui.getNodeById(\"host-main\"), gauge);\n"
+             "    }\n"
+             "    gaugeSetLevel(gauge, 0.25);\n"
+             "}\n"
+             "double level() { return gaugeGetLevel(gauge); }\n";
+    }
+    Plugin* p = h.load(path);
+    t.check(p != nullptr, "native plugins: a script that calls them builds");
+    if (!p) return;
+    h.frame();
+    auto level = [&]() {
+        double v = -1;
+        bool ok = h.call(*p, "double level()", {}, [&](asIScriptContext* c) { v = c->GetReturnDouble(); });
+        return ok ? v : -1;
+    };
+    t.check(node(h, "native-gauge") != 0, "native plugins: the plugin's widget is in the tree");
+    t.check(level() == 0.25, "native plugins: gaugeSetLevel and gaugeGetLevel work from script");
+    t.check(h.reloadNativePlugin("gauge"), "native plugins: hot reload");
+    h.frame();
+    t.check(level() == 0.25, "native plugins: after the reload the script calls the new code");
+    errors(h);
+    t.check(h.unloadNativePlugin("gauge"), "native plugins: unload");
+    t.check(node(h, "native-gauge") == 0, "native plugins: the widget goes with the plugin");
+    t.check(level() == -1, "native plugins: a call after the unload is a script error");
+    std::string e = errors(h);
+    t.check(e.find("its plugin is not loaded") != std::string::npos, "native plugins: the error says the plugin is gone: " + e.substr(0, e.find('\n')));
+}
+
 static int runTest(const std::string& dir, const std::string& work) {
     Test t;
+    testNativePlugins(t, work);
     testHello(t, dir, work);
     testWidget(t, dir, work);
     testEditor(t, dir, work);
@@ -1344,7 +1592,7 @@ static int runWindow(Host& h) {
 }
 
 int main(int argc, char** argv) {
-    std::vector<std::string> files;
+    std::vector<std::string> files, pluginFolders;
     std::string live;
     bool window = false;
     for (int i = 1; i < argc; i++) {
@@ -1357,13 +1605,17 @@ int main(int argc, char** argv) {
             std::string work = std::getenv("RF_AS_WORK") ? std::getenv("RF_AS_WORK") : "out/angelscript/work";
             return runTest(argv[i + 1], work);
         }
+        if (a == "--plugins" && i + 1 < argc) {
+            pluginFolders.push_back(argv[++i]);
+            continue;
+        }
         if (a == "--window")
             window = true;
         else
             files.push_back(a);
     }
     if (files.empty() && live.empty()) {
-        std::fprintf(stderr, "usage: rf_as_host [--window] script.as...  |  rf_as_host [--window] --live FILE.rfml  |  rf_as_host --test DIR\n");
+        std::fprintf(stderr, "usage: rf_as_host [--window] [--plugins DIR] script.as...  |  rf_as_host [--window] --live FILE.rfml  |  rf_as_host --test DIR\n");
         return 2;
     }
     Host h;
@@ -1371,6 +1623,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "cannot start: no context or the bindings did not register\n");
         return 1;
     }
+    // native plugins first: the scripts call their functions
+    for (const std::string& d : pluginFolders)
+        if (h.loadNativePlugins(d) < 0) std::fprintf(stderr, "cannot load the plugins of %s\n", d.c_str());
     for (const std::string& f : files)
         if (!h.load(f)) std::fprintf(stderr, "cannot load %s\n", f.c_str());
     if (!live.empty() && !h.openLive(live)) std::fprintf(stderr, "cannot open the live demo with %s\n", live.c_str());

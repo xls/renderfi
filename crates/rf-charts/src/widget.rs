@@ -1197,6 +1197,10 @@ impl NativeWidget for Chart {
         }
         self.paint_legend(p, &c, &style);
         self.paint_hover(p, &c, &style);
+        // the keys zoom and pan: show where the keyboard is (the engine
+        // draws the ring only while the focus shows)
+        let size = cx.size();
+        cx.focus_ring(p, Rect::new(0.0, 0.0, size.width, size.height), 2.0);
     }
 
     fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {

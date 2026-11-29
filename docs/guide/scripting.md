@@ -754,6 +754,20 @@ class at its next callback, and the fields of the same name and type are
 copied from the old object. In the test, a meter at level 4 that failed is
 fixed by editing the script, comes back, and a click makes it 5.
 
+### Native plugins in the AngelScript host
+
+`rf_as_host --plugins DIR a.as` loads the native plugins of a folder
+(`rfLoadPlugins`) before the scripts. Their widget types work in markup by
+name. Their functions come from the registry (`rfEnumerateFunctions`) with
+their argument types, and the host binds each one as a global script
+function in a config group of its own: `rfGaugeSetLevel` of the gauge
+plugin is `gaugeSetLevel(Node node, double level)`. One generic trampoline
+(`callPluginFunction` in `examples/angelscript/host.cpp`) turns the
+arguments into values and calls the plugin. A hot reload of the plugin puts
+the new code under the same declaration, so a script keeps working; after
+an unload a call is a script error, and the declaration goes once no
+script uses it. See [plugins.md](plugins.md#dynamic-mode-the-function-registry).
+
 ## The headless test
 
 `out/angelscript/rf_as_host --test examples/angelscript/scripts` runs the
@@ -783,6 +797,15 @@ The live demo:
   the line of the `.rfml` file.
 - An error in the gauge's `paint` stops that gauge only. A fixed text
   brings it back.
+
+Native plugins (when `RF_AS_PLUGINS` names a folder; the build script
+builds the gauge plugin of `examples/plugins/gauge` into it):
+
+- A script uses the plugin's widget and calls `gaugeSetLevel` and
+  `gaugeGetLevel`.
+- After a hot reload of the plugin the script calls the new code.
+- After an unload the widget is gone, and a call is a script error that
+  says the plugin is not loaded.
 
 `cargo test -p rf-gen` runs it (`tests/angelscript_host.rs`) when a C++
 compiler, `third_party/angelscript` and a current

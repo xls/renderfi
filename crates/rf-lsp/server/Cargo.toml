@@ -1,0 +1,21 @@
+[package]
+name = "rfml-language-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A language server for RFML markup and CSS, on stdin and stdout. It answers from a UI with every widget of rf-widgets, and loads plugin libraries so that their widgets complete too."
+publish = false
+
+# `cargo install --path crates/rf-lsp/server`
+[[bin]]
+name = "rfml-language-server"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+rf-lsp = { path = ".." }
+# The UI is the one of a C context: plugins (rfLoadPlugins) are loaded into
+# it like into an app, and the Rust API reads it.
+rf-capi = { path = "../../rf-capi" }
+renderfi = { path = "../../renderfi" }
+rf-util = { path = "../../rf-util" }
