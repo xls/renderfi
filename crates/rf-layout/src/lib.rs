@@ -810,6 +810,22 @@ pub fn measure_node<T: LayoutTree>(
     algo::measure_node(tree, node, available, cache)
 }
 
+/// [`measure_node`] with border-box sizes that are fixed already (`known`)
+/// and the percentage base `parent`: the size of an absolutely positioned
+/// box that is placed by its caller (CSS anchor positioning), with its
+/// `auto` sizes from the content and no larger than `available` allows
+/// (when the content can wrap).
+pub fn measure_node_known<T: LayoutTree>(
+    tree: &T,
+    node: T::NodeId,
+    known: Size<Option<f32>>,
+    parent: Size<Option<f32>>,
+    available: Size<AvailableSpace>,
+    cache: &mut LayoutCache<T::NodeId>,
+) -> Size<f32> {
+    algo::measure_known(tree, node, known, parent, available, cache)
+}
+
 /// Lay out the subtree under `root` with the root's border box exactly
 /// `size` (CSS sizes of the root do not change it), placed at (0, 0).
 /// `Position::Fixed` nodes below are placed against `fixed`, the space of

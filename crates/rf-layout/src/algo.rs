@@ -815,6 +815,23 @@ pub(crate) fn measure_node<T: LayoutTree>(
     Size { width: san(size.width).max(0.0), height: san(size.height).max(0.0) }
 }
 
+pub(crate) fn measure_known<T: LayoutTree>(
+    tree: &T,
+    node: T::NodeId,
+    known: Size<Option<f32>>,
+    parent: Size<Option<f32>>,
+    available: Size<AvailableSpace>,
+    cache: &mut LayoutCache<T::NodeId>,
+) -> Size<f32> {
+    if tree.style(node).display == Display::None {
+        return Size::default();
+    }
+    let known = Size { width: known.width.map(|v| san(v).max(0.0)), height: known.height.map(|v| san(v).max(0.0)) };
+    let mut ctx = Ctx { tree, cache, out: Vec::new(), frags: Vec::new(), out_from: 0, contents: Vec::new(), flex_bufs: Vec::new(), sub: Default::default() };
+    let size = ctx.compute(node, Inputs::measure(known, parent, san_size(available))).size;
+    Size { width: san(size.width).max(0.0), height: san(size.height).max(0.0) }
+}
+
 impl<'t, T: LayoutTree> Ctx<'t, T> {
     fn root(&mut self, root: T::NodeId, available: Size<AvailableSpace>) {
         let style = self.tree.style(root);

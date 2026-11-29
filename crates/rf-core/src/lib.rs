@@ -2,6 +2,7 @@
 //!
 //! Zero external dependencies. See docs/DESIGN.md for the architecture.
 
+pub mod anchoring;
 pub mod atom;
 pub mod builtin;
 pub mod color;

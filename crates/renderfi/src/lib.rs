@@ -276,6 +276,8 @@ pub struct Ui {
     clear_color: u32,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
     keyframes: HashMap<String, rf_markup::Keyframes>,
+    /// `@position-try` rules of all stylesheets by name (a later one wins).
+    position_tries: HashMap<String, Arc<rf_markup::PositionTry>>,
     /// Nodes removed with `Ui::remove` that show their exit motion (exit.rs).
     exits: exit::Exits,
     /// View transitions (view_transition.rs).
@@ -389,6 +391,7 @@ impl Ui {
             material_wish: rf_util::Material::None,
             clear_color: 0xFF00_0000,
             keyframes: HashMap::new(),
+            position_tries: HashMap::new(),
             exits: exit::Exits::default(),
             vt: view_transition::ViewTransitions::default(),
             registered: frame::Registered::default(),
@@ -1015,7 +1018,8 @@ impl Ui {
         // (keyframes of sandboxed documents first: a name the app uses stays the app's)
         let is_doc = |s: &&&rf_markup::Stylesheet| s.scope >= sandbox::DOC_SCOPE_BASE;
         let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
-        self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        self.keyframes = by_trust.clone().flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        self.position_tries = by_trust.flat_map(|s| s.position_tries.iter()).map(|t| (t.name.clone(), Arc::new(t.clone()))).collect();
         self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).collect::<Vec<_>>());
         if sheets.iter().any(|s| !s.font_faces.is_empty()) {
             self.load_font_faces(&sheets);
@@ -1336,7 +1340,11 @@ impl Ui {
             reduced_motion: self.reduced_motion(),
             exiting: self.exits_pending(),
             dark: self.preferred_color_scheme() == ColorScheme::Dark,
+            scroll: &self.input.scroll,
+            position_tries: &self.position_tries,
         };
+        // (anchored nodes that try other places: did their anchors scroll? anchor_pos.rs)
+        self.frame.anchors_scrolled(&self.ctx, &self.input.scroll);
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
         if self.exits_pending() {
             self.exits_after_update();
@@ -1802,6 +1810,8 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod incremental_tests;
+#[cfg(test)]
+mod anchor_pos_tests;
 // bug hunt 2026-11-28: more random differential tests (tests only)
 #[cfg(test)]
 mod bughunt_tests;

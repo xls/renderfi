@@ -1077,3 +1077,27 @@ fn a_node_is_measured_and_laid_out_for_a_given_size() {
     compute_layout_sized(&mut t, fixed, Size { width: 77.0, height: 9.0 }, Size { width: None, height: None }, Size { width: 800.0, height: 600.0 }, &mut LayoutCache::new());
     assert_eq!(t.layout(fixed).rect, Rect { x: 0.0, y: 0.0, width: 77.0, height: 9.0 });
 }
+
+#[test]
+fn measure_node_known_keeps_the_known_sizes_and_fits_the_rest() {
+    // (CSS anchor positioning: the engine gives the sizes it has worked out)
+    let mut t = Tree::default();
+    let text = t.text(Style::default(), 20, 5); // 160 wide on one line
+    let pad = Edges::all(Px(10.0));
+    let card = t.node(Style { flex_direction: FlexDirection::Column, padding: pad, ..Style::default() }, &[text]);
+    let room = Size { width: Definite(500.0), height: Definite(500.0) };
+    let none = Size { width: None, height: None };
+    // nothing known: the size of the content in the room
+    let s = measure_node_known(&t, card, none, none, room, &mut LayoutCache::new());
+    assert_eq!((s.width, s.height), (180.0, 36.0));
+    // a known width: the text wraps in it, the height follows
+    let s = measure_node_known(&t, card, Size { width: Some(100.0), height: None }, none, room, &mut LayoutCache::new());
+    assert_eq!((s.width, s.height), (100.0, 52.0));
+    // a known height stays, whatever the content (not below the padding)
+    let s = measure_node_known(&t, card, Size { width: None, height: Some(30.0) }, none, room, &mut LayoutCache::new());
+    assert_eq!((s.width, s.height), (180.0, 30.0));
+    // a small room: the width fits it
+    let s = measure_node_known(&t, card, none, none, Size { width: Definite(60.0), height: Definite(500.0) }, &mut LayoutCache::new());
+    assert_eq!(s.width, 60.0);
+    assert!(t.nodes.iter().all(|n| n.layout.is_none()), "measuring writes no layouts");
+}

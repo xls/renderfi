@@ -110,9 +110,15 @@ pub(crate) const CSS: &str = "
     .gen:empty::before { content: 'e' }
     .big > .gen::after { content: none }
     .gen + .gen::before { content: '+' }
+    .anc { anchor-name: --a }
+    .anc2 { anchor-name: --b, --c; anchor-scope: --c }
+    .tip { position: absolute; position-anchor: --a; top: anchor(bottom); left: anchor(center, 4px); width: 30px; height: 12px; position-try-fallbacks: flip-block, --side }
+    .pop { position: fixed; position-anchor: --b; position-area: bottom span-right; position-visibility: anchors-visible no-overflow; justify-self: anchor-center }
+    .sz { position: absolute; position-anchor: --a; width: anchor-size(width); min-height: anchor-size(--b height, 5px); top: calc(anchor(top) - 10px); left: anchor(--c right, 0px); margin-left: anchor-size(height) }
+    @position-try --side { top: anchor(top); left: anchor(right); margin: 0 4px }
 ";
 
-pub(crate) const CLASSES: &[&str] = &["gen", "row", "col", "grid", "sub", "subr", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk", "cq", "cqs", "inh", "rev", "reg", "regc"];
+pub(crate) const CLASSES: &[&str] = &["gen", "row", "col", "grid", "sub", "subr", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em", "units", "short", "pin", "stick", "over", "under", "ghost", "auto", "clipped", "base", "revwrap", "cbox", "fit", "cols", "cols3", "span", "deco", "dots", "brk", "cq", "cqs", "inh", "rev", "reg", "regc", "anc", "anc2", "tip", "pop", "sz"];
 // with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
 const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "a paragraph of many short words that goes on and on, long enough to fill a few columns of a box with columns", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
@@ -195,6 +201,11 @@ const PROPS: &[(&str, &[&str])] = &[
     ("kind", &["", "note"]),
     ("len", &["1", "4", "9"]),
     ("inert", &["true", "false"]),
+    ("anchor-name", &["none", "--a", "--b"]),
+    ("position-anchor", &["auto", "--a", "--b", "none"]),
+    ("position-area", &["none", "top", "left span-bottom", "center"]),
+    ("position-try-fallbacks", &["none", "flip-inline", "flip-start, --side"]),
+    ("anchor-scope", &["none", "all"]),
     ("modal", &["true", "false"]),
     ("password", &["true", "false"]),
 ];
@@ -1302,4 +1313,45 @@ fn a_text_broken_by_columns_is_whole_in_a_span_in_a_text() {
     if let Some(e) = replay(&steps) {
         panic!("{e}");
     }
+}
+
+#[test]
+fn an_anchored_node_that_a_widget_places_is_left_to_the_widget() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 3, kind: "text", class: "base", word: "x y z", made: node(2) }),
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "pile", class: "gen", word: "two words", made: node(3) }),
+        Step::Op(Op::Add { parent: node(3), at: 2, kind: "pile", class: "sz", word: "family", made: node(4) }),
+        Step::Update,
+        Step::Op(Op::Toggle(node(2), "rev")),
+        Step::Update,
+    ]);
+}
+
+#[test]
+fn an_anchor_inside_a_later_anchored_node_is_not_used() {
+    // the box anchors to a text inside the tagged node, which anchors to the box
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 1, kind: "tagged", class: "ghost", word: "", made: node(2) }),
+        Step::Op(Op::Toggle(node(2), "sz")),
+        Step::Op(Op::Add { parent: node(2), at: 5, kind: "text", class: "anc2", word: "x y z", made: node(3) }),
+        Step::Op(Op::Add { parent: node(1), at: 0, kind: "meter", class: "cq", word: "", made: node(4) }),
+        Step::Op(Op::Add { parent: node(4), at: 4, kind: "box", class: "anc", word: "", made: node(5) }),
+        Step::Op(Op::Toggle(node(5), "pop")),
+        Step::Update,
+        Step::Op(Op::Toggle(node(2), "em")),
+        Step::Update,
+    ]);
+}
+
+#[test]
+fn an_anchored_box_inside_a_text_is_left_to_the_text() {
+    same_as_full(&[
+        Step::Op(Op::Add { parent: node(1), at: 2, kind: "box", class: "wide", word: "", made: node(2) }),
+        Step::Op(Op::Add { parent: node(2), at: 0, kind: "text", class: "pin", word: "", made: node(3) }),
+        Step::Op(Op::Add { parent: node(3), at: 4, kind: "text", class: "cq", word: "", made: node(4) }),
+        Step::Op(Op::Add { parent: node(4), at: 1, kind: "meter", class: "tip", word: "", made: node(5) }),
+        Step::Update,
+        Step::Op(Op::Size(300.0, 200.0)),
+        Step::Update,
+    ]);
 }

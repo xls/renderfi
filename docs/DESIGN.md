@@ -1688,6 +1688,27 @@ renderfi.
   nothing above a fixed node.
   **`position: sticky`** stays in the flow and is shifted only when drawn,
   so scrolling lays out nothing.
+- **Anchor positioning** (`renderfi/src/anchor_pos.rs`, 2026-11-30). The
+  values (`anchor()`, `anchor-size()`, `position-area`, fallbacks) are
+  kept beside the style (`rf_core::anchoring::AnchorStyle`); the layout
+  style has `auto` there, so rf-layout knows nothing of anchors. After the
+  layout and the places of all other boxes, one pass places the anchored
+  nodes in tree order: it finds each anchor (the last acceptable node of
+  the name), works out the containing block, the insets and the size of
+  each place it can try, takes the first that fits, lays out the subtree
+  at that size with the kept cache (nothing happens when the size is the
+  same) and places it. Cost: nothing without anchored nodes (one test of
+  an empty map); with them, the pass runs only in updates that lay
+  something out, and costs a few tree walks per anchored node. Scrolling
+  is like `sticky`: an anchored node is in the sticky set and is drawn
+  moved by as much as the scroll offsets moved its default anchor since
+  it was placed, with no layout. A node with fallbacks or `no-overflow`
+  is placed with the scroll offsets of now, and is placed again in the
+  next update when a scroll offset moves its anchors; the other nodes are
+  placed as if nothing were scrolled, so their places do not depend on
+  the scroll offsets (an incremental update gives a full one's boxes).
+  Anchored nodes are lifted (drawn from their stacking context), so
+  culling never skips one that a scroll moved into view.
 - **`visibility`**, `overflow: auto` (the same as `scroll`: bars show only
   when needed) and `clip` (the same as `hidden`). A box has one overflow
   mode: the stronger of `overflow-x` and `overflow-y`.

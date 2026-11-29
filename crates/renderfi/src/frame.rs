@@ -21,6 +21,9 @@ use std::sync::Arc;
 use rf_util::{FastMap, FastSet};
 use rf_util::time::Instant;
 
+#[path = "anchor_pos.rs"]
+mod anchor_pos;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
     pub nodes: usize,
@@ -718,6 +721,11 @@ pub(crate) struct StyleInputs<'a> {
     /// The app's color scheme is dark (`Ui::preferred_color_scheme`): the
     /// side of `light-dark()` where `color-scheme` does not choose one.
     pub dark: bool,
+    /// The scroll offsets of now: anchored nodes are placed with them
+    /// (anchor_pos.rs).
+    pub scroll: &'a HashMap<NodeId, (f32, f32)>,
+    /// The `@position-try` rules of the sheets by name (a later one wins).
+    pub position_tries: &'a HashMap<String, Arc<rf_markup::PositionTry>>,
 }
 
 /// The HTML preset paints the page like a browser: the background of the
@@ -775,8 +783,18 @@ pub(crate) struct FrameState {
     /// Nodes with `position: fixed`, also the ones under a transform
     /// (which are placed as absolute nodes, so not in `fixed`).
     declared_fixed: FastSet<NodeId>,
-    /// The `position: sticky` nodes.
+    /// The `position: sticky` nodes, and the anchored ones (both are drawn
+    /// moved by scrolling).
     sticky: FastSet<NodeId>,
+    /// Absolutely and fixed positioned nodes that anchors place, with what
+    /// their last placing found (anchor_pos.rs). They are in `lifted` and
+    /// `sticky` too. Empty in most apps.
+    anchors: FastMap<NodeId, anchor_pos::Anchored>,
+    /// The nodes with an `anchor-name`.
+    anchor_named: FastSet<NodeId>,
+    /// A scroll offset moved the anchor of a node that tries other places
+    /// or hides when it does not fit: the next update places it again.
+    anchor_again: bool,
     /// Per stacking context: its lifted nodes, in paint order (by z-index,
     /// then tree order). Made in `update` when `lifted` is not empty.
     layers: FastMap<NodeId, Vec<Lifted>>,
@@ -1499,6 +1517,7 @@ fn same_layout(old: &ComputedStyle, new: &ComputedStyle, whole_text: bool) -> bo
         // (the indent and the decoration's thickness; its color comes along)
         && a.rare == b.rare
         && new.vertical_align == old.vertical_align
+        && new.anchor == old.anchor
         && (!whole_text || a == b)
 }
 
@@ -4294,6 +4313,8 @@ impl FrameState {
         self.fixed.clear();
         self.declared_fixed.clear();
         self.sticky.clear();
+        self.anchors.clear();
+        self.anchor_named.clear();
         self.layers.clear();
         self.modal_set.clear();
         self.modals.clear();
@@ -4403,6 +4424,10 @@ impl FrameState {
                 }
                 if !self.declared_fixed.is_empty() {
                     self.declared_fixed.remove(&n);
+                }
+                if !self.anchors.is_empty() || !self.anchor_named.is_empty() {
+                    self.anchors.remove(&n);
+                    self.anchor_named.remove(&n);
                 }
             }
             if let Some(node) = ctx.node(n) {
@@ -5706,8 +5731,13 @@ impl FrameState {
         }
         let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
         let has_transform = holds_fixed(&cs);
-        // (a sticky node is drawn above what scrolls under it: it is lifted too)
-        let sticky = cs.sticky && id != pass.root;
+        // (a sticky node is drawn above what scrolls under it: it is lifted
+        // too; so is a node that an anchor places, which moves with it)
+        let anchored = id != pass.root && cs.layout.position.out_of_flow() && cs.anchor.as_ref().is_some_and(|a| a.places());
+        if anchored || !self.anchors.is_empty() || cs.anchor.is_some() || !self.anchor_named.is_empty() {
+            self.note_anchor(id, &cs, anchored);
+        }
+        let sticky = (cs.sticky || anchored) && id != pass.root;
         let lifted = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
         for (set, on) in [(&mut self.lifted, lifted), (&mut self.fixed, fixed), (&mut self.sticky, sticky), (&mut self.declared_fixed, declared_fixed)] {
             if on {
@@ -6001,7 +6031,7 @@ impl FrameState {
         let key = (ctx.layout_version(), width.to_bits(), height.to_bits());
         let same_tree = key == self.layout_key && !self.force;
         let paint_same = ctx.paint_version() == self.styled_paint;
-        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() {
+        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() && !self.anchor_again {
             // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
             (self.stats.styled, self.stats.matched, self.stats.laid_out, self.stats.shaped) = (0, 0, 0, 0);
@@ -6314,7 +6344,12 @@ impl FrameState {
         }
         let t_style = t0.elapsed().as_micros();
         if relaid.is_empty() && same_size {
-            // only paint changed: every box stays where it is
+            // only paint changed: every box stays where it is (but for
+            // anchored nodes whose anchors scrolled)
+            if self.anchor_again {
+                self.place_anchored(ctx, fonts, font_set, inputs, types, root);
+                self.take_clips(ctx);
+            }
             if !self.lifted.is_empty() || !self.layers.is_empty() {
                 self.build_layers(ctx, root);
             }
@@ -6474,53 +6509,13 @@ impl FrameState {
             }
         }
         let env = PlaceEnv { ctx, fonts, font_set, inputs, types, svg_type: ctx.registry().find(atoms::SVG) };
-        // (node, the point its local box is measured from)
-        let mut stack: Vec<(NodeId, f32, f32)> = Vec::new();
-        for &id in &todo {
-            let origin = match ctx.node(id).and_then(|n| n.parent) {
-                None if id == root => Some((0.0, 0.0)),
-                None => None,
-                // a text node places what is inside it
-                Some(p) if is_text(p) => None,
-                // a fixed node: its box is measured from the window's corner
-                // (when its parent has a place: else it has none either)
-                Some(p) if !self.fixed.is_empty() && self.fixed.contains(&id) => self.layout(p).filter(|l| !l.is_span).map(|_| (0.0, 0.0)),
-                // what is inside a node whose content is skipped has no place
-                Some(p) if self.skips.skipped(p) => {
-                    self.unplace(ctx, id);
-                    None
-                }
-                // (a span has no box: nothing in it has a place)
-                Some(p) => self.layout(p).filter(|l| !l.is_span).map(|l| (l.rect.x, l.rect.y)),
-            };
-            if let Some((x, y)) = origin {
-                stack.push((id, x, y));
-            }
-            while let Some((id, x, y)) = stack.pop() {
-                self.place(&env, id, x, y, &mut rebuild, &mut stack);
-            }
+        self.place_nodes(&env, root, &todo, &mut rebuild);
+        // anchored nodes: placed next to their anchors, now that every
+        // other box has its place (anchor_pos.rs)
+        if !self.anchors.is_empty() {
+            self.place_anchored(ctx, fonts, font_set, inputs, types, root);
         }
-        // the clips of children placed by native widgets in this layout
-        for (id, clip, placing) in std::mem::take(&mut self.local.get_mut().clips) {
-            if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()).filter(|l| l.as_ref().is_some_and(|l| l.id == id)) {
-                self.kept.touch(id);
-                l.edit_rare(clip.is_none(), |r| r.clip = clip);
-                // (most children: no placing before, none now)
-                if l.placing() != placing.as_ref() {
-                    l.set_placing(placing);
-                    self.kept.touch(id);
-                    // the pictures of the layers above hold the old place
-                    self.touch(ctx, id, false);
-                }
-            }
-        }
-        for (id, space) in std::mem::take(&mut self.local.get_mut().spaces) {
-            if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()).filter(|l| l.as_ref().is_some_and(|l| l.id == id)) {
-                l.set_child_space(space);
-                self.kept.touch(id);
-                self.touch(ctx, id, true);
-            }
-        }
+        self.take_clips(ctx);
         // a changed node that has no place (it is inside a span, say) gives
         // none to its children: one may have come here from a place it had
         for &id in &todo {
@@ -6544,6 +6539,64 @@ impl FrameState {
         let shaped = (self.text_cache.borrow().stats.shaped - shaped_before) as usize;
         self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, shaped, ..Default::default() };
         self.stats
+    }
+
+    /// Give each node of `todo` its place in the window (and what moves
+    /// with it: its children). `rebuild`: the nodes to build again.
+    fn place_nodes(&mut self, env: &PlaceEnv, root: NodeId, todo: &[NodeId], rebuild: &mut FastSet<NodeId>) {
+        let ctx = env.ctx;
+        // (node, the point its local box is measured from)
+        let mut stack: Vec<(NodeId, f32, f32)> = Vec::new();
+        for &id in todo {
+            let origin = match ctx.node(id).and_then(|n| n.parent) {
+                None if id == root => Some((0.0, 0.0)),
+                None => None,
+                // a text node places what is inside it
+                Some(p) if is_kind(ctx, p, env.types.text) => None,
+                // a fixed node: its box is measured from the window's corner
+                // (when its parent has a place: else it has none either)
+                Some(p) if !self.fixed.is_empty() && self.fixed.contains(&id) => self.layout(p).filter(|l| !l.is_span).map(|_| (0.0, 0.0)),
+                // what is inside a node whose content is skipped has no place
+                Some(p) if self.skips.skipped(p) => {
+                    self.unplace(ctx, id);
+                    None
+                }
+                // (a span has no box: nothing in it has a place)
+                Some(p) => self.layout(p).filter(|l| !l.is_span).map(|l| (l.rect.x, l.rect.y)),
+            };
+            if let Some((x, y)) = origin {
+                stack.push((id, x, y));
+            }
+            while let Some((id, x, y)) = stack.pop() {
+                self.place(env, id, x, y, rebuild, &mut stack);
+            }
+        }
+    }
+
+    /// The clips and spaces native widgets gave the children they placed
+    /// in this layout.
+    fn take_clips(&mut self, ctx: &Context) {
+        // the clips of children placed by native widgets in this layout
+        for (id, clip, placing) in std::mem::take(&mut self.local.get_mut().clips) {
+            if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()).filter(|l| l.as_ref().is_some_and(|l| l.id == id)) {
+                self.kept.touch(id);
+                l.edit_rare(clip.is_none(), |r| r.clip = clip);
+                // (most children: no placing before, none now)
+                if l.placing() != placing.as_ref() {
+                    l.set_placing(placing);
+                    self.kept.touch(id);
+                    // the pictures of the layers above hold the old place
+                    self.touch(ctx, id, false);
+                }
+            }
+        }
+        for (id, space) in std::mem::take(&mut self.local.get_mut().spaces) {
+            if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()).filter(|l| l.as_ref().is_some_and(|l| l.id == id)) {
+                l.set_child_space(space);
+                self.kept.touch(id);
+                self.touch(ctx, id, true);
+            }
+        }
     }
 
     /// Move the layout glides on to `now` (paint only: nothing is laid out).
@@ -6678,6 +6731,12 @@ impl FrameState {
     /// scroll container's view while that scrolls, but never leaves its
     /// parent's content box.
     fn sticky_off(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> (f32, f32) {
+        // (an anchored node moves with its anchor: anchor_pos.rs)
+        if !self.anchors.is_empty()
+            && let Some(a) = self.anchors.get(&id)
+        {
+            return self.anchor_off(ctx, scroll, id, a, off);
+        }
         let Some(parent) = ctx.node(id).and_then(|n| n.parent) else { return off };
         let Some(pl) = self.layout(parent) else { return off };
         // the nearest node above that clips: the scroll container
@@ -8086,6 +8145,10 @@ impl FrameState {
                 if op <= 0.0 {
                     continue;
                 }
+                // (`position-visibility`: an anchored node that is hidden now)
+                if !pass && !self.anchors.is_empty() && self.anchor_hidden(ctx, scroll, id) {
+                    continue;
+                }
                 // a hidden node with nothing inside draws nothing, not even
                 // a clip (whatever its opacity: a moving node that sleeps
                 // out of sight keeps an old one)
@@ -8818,6 +8881,10 @@ impl FrameState {
         // the 3D space this node gives its children
         let mut inner = None;
         if !self.sticky.is_empty() && self.sticky.contains(&id) {
+            // (`position-visibility`: an anchored node that is hidden now)
+            if !self.anchors.is_empty() && self.anchor_hidden(ctx, scroll, id) {
+                return None;
+            }
             off = self.sticky_off(ctx, scroll, id, l, off);
         }
         match self.placement(ctx, scroll, id, l, off) {

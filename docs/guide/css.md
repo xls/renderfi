@@ -259,7 +259,7 @@ Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the m
 
 ```text
 1:3: the pseudo-element '::first-line' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; there is no printing: leave it out
+3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try; there is no printing: leave it out
 ```
 
 ## Properties
@@ -274,7 +274,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `flow-root`, `list-item`, `contents`, and the two-word forms like `block flow-root` (see [Display and lists](#display-and-lists)) | `flex` |
 | `list-style-type`, `list-style-position`, `list-style-image`, `list-style` | the marker of a list item (see [Display and lists](#display-and-lists)); inherited | `disc`, `outside`, `none` |
 | `position` | `relative`, `absolute`, `fixed`, `sticky`, `static` (see [Position and stacking](#position-and-stacking)) | `relative` |
-| `left`, `top`, `right`, `bottom` | length | `auto` |
+| `left`, `top`, `right`, `bottom` | length, also with `anchor()` and `anchor-size()` (see [Anchor positioning](#anchor-positioning)) | `auto` |
 | `container-type` | `normal`, `inline-size`, `size`: a container for [`@container`](#container) rules | `normal` |
 | `container-name` | names for `@container name (...)`, space separated | empty |
 | `contain` | `none`, or some of `size`, `inline-size`, `layout`, `paint`, `style`, or `strict`, `content` (see [Containment](#containment)) | `none` |
@@ -289,7 +289,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `flex-wrap` | `nowrap`, `wrap`, `wrap-reverse` | `nowrap` |
 | `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `flex-start` |
 | `align-items` | `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `stretch` |
-| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `auto` |
+| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `baseline`, `anchor-center` (see [Anchor positioning](#anchor-positioning)) | `auto` |
 | `order` | whole number | `0` |
 | `align-content` | `stretch`, `flex-start`, `flex-end`, `center`, `space-between`, `space-around` | `stretch` |
 | `flex-grow`, `flex-shrink` | number | `0`, `1` |
@@ -302,7 +302,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `grid-column`, `grid-row` | placement text | `auto` |
 | `grid-row-start`, `grid-row-end`, `grid-column-start`, `grid-column-end` | one line: `2`, `-1`, `span 2`, `auto` | not set |
 | `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
-| `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
+| `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `anchor-center` | `auto` |
 | `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `scroll`, `auto`, `clip` | `visible` |
 | `overflow-clip-margin` | a length, after `padding-box`, `border-box` or `content-box`: how far `clip` still draws outside the box (see [Position and stacking](#position-and-stacking)) | `0px` |
 | `box-decoration-break` | `slice`, `clone`: the box of a span broken across lines (see [Inline boxes](#inline-boxes)) | `slice` |
@@ -1146,6 +1146,92 @@ A scroll container scrolls to all of its content, also to what sticks out of a c
 .placeholder { visibility: hidden }
 .panel { overflow: auto; max-height: 50vh }
 ```
+
+### Anchor positioning
+
+CSS anchor positioning puts an absolutely or fixed positioned node next to another node, its anchor, as on the web. Use it for a menu under its button, a tooltip above a word, or a popover next to its invoker:
+
+```css
+.trigger { anchor-name: --menu }
+.menu {
+  position: absolute;
+  position-anchor: --menu;
+  top: anchor(bottom);
+  left: anchor(left);
+  min-width: anchor-size(width);
+  margin-top: 4px;
+  position-try-fallbacks: flip-block, --side;
+  position-visibility: anchors-visible;
+}
+@position-try --side { top: anchor(top); left: anchor(right); margin: 0 0 0 4px }
+.tip { position: fixed; position-anchor: --menu; position-area: top; margin-bottom: 6px }
+.badge { position: absolute; position-anchor: --menu; justify-self: anchor-center; bottom: calc(anchor(top) + 2px) }
+```
+
+The properties:
+
+| property | what it does | default |
+|---|---|---|
+| `anchor-name` | Names that make the node an anchor: `--a`, or a comma list. | `none` |
+| `anchor-scope` | Keeps anchor names inside this subtree: `all`, or a list of names. | `none` |
+| `position-anchor` | The default anchor: a name. `auto` is the implicit anchor (see below). `none` is no default anchor. | `auto` |
+| `position-area` | A cell of a 3 by 3 grid around the default anchor (see below). | `none` |
+| `position-try-fallbacks` | Other places to try, comma separated (see below). | `none` |
+| `position-try-order` | `normal`, `most-width`, `most-height`, `most-inline-size`, `most-block-size`. | `normal` |
+| `position-try` | The shorthand of `position-try-order` and `position-try-fallbacks`. | |
+| `position-visibility` | `always`, `anchors-visible`, `no-overflow`, or both of the last two. | `always` |
+
+Which anchor a name gives: the last node in tree order with that name that the positioned node can use. That node must be inside the containing block of the positioned node. For a fixed node, any node counts. It must not be inside the positioned node. When it is positioned in the same containing block, or when an anchor places it too, it must come first in tree order. `anchor-scope` hides a name from positioned nodes outside the scope.
+
+The implicit anchor is the node whose `id` the `anchor` attribute gives, as the invoker of a popover is on the web: `<box top-layer="true" anchor="button-id">`.
+
+`anchor()` gives the place of a side of the anchor:
+
+- It works in `top`, `right`, `bottom`, `left`, `inset`, `inset-inline-start` and `inset-inline-end`. It also works inside `calc()`, `min()`, `max()` and `clamp()`.
+- The value is a distance from the side of the containing block that the inset measures from.
+- The physical sides are `top`, `right`, `bottom` and `left`.
+- The logical sides are `start`, `end`, `self-start` and `self-end`.
+- The other sides are `center`, `inside`, `outside` and a percentage.
+- A name can come first: `anchor(--b bottom)`. A fallback can come after a comma: `anchor(top, 8px)`.
+- Without the anchor, or with a side of the other axis, the fallback is used. Without a fallback, the inset is `auto`.
+
+`anchor-size()` gives a size of the anchor. Write `width`, `height`, `block`, `inline`, `self-block` or `self-inline`. Write nothing for the axis of the property. It works in the sizes, in their `min-` and `max-` forms, in the insets and in the margins.
+
+`position-area` puts the node in one cell of a grid. The lines of the grid are the edges of the containing block and the edges of the default anchor:
+
+- Write one or two keywords: `top`, `center`, `bottom`, `left`, `right`, `span-top`, `span-left` and the other `span-` forms, `span-all`.
+- The logical keywords work too: `start`, `end`, `self-start`, `self-end`, `block-start`, `inline-end`, `x-start`, `y-end` and the like.
+- One keyword of one axis spans all of the other axis.
+- The cell is the containing block. An `auto` inset is 0.
+- With `normal` alignment the box touches the anchor. When the cell spans all three tracks of an axis, the box is centered on the anchor.
+
+`justify-self: anchor-center` and `align-self: anchor-center` center the box on its default anchor.
+
+`position-try-fallbacks` gives other places for a box that does not fit in its containing block (less the insets):
+
+- `flip-block`, `flip-inline` and `flip-start` swap the sides. You can write more than one of them in one entry.
+- The name of an `@position-try` rule uses the values of that rule.
+- A `position-area` value tries that cell.
+- The first place where the box fits wins. When no place fits, the first place is used.
+- `position-try-order: most-width` (and the other values) tries the place with the most room first.
+
+`@position-try --name { ... }` holds the values of one place. It takes the insets, the margins, the sizes, `align-self`, `justify-self`, `position-anchor` and `position-area`. Other properties are an error, and so is `!important`.
+
+`position-visibility: anchors-visible` hides the node while its anchor is scrolled or clipped out of view. When no place fits, `no-overflow` hides the node. A hidden node is not drawn and gets no pointer input.
+
+A node in the top layer (`top-layer: true`, like the popups of rf-widgets) is placed against the window, like a fixed node. You can anchor it in the same way. The anchored node follows its anchor:
+
+- When the anchor moves in a layout, the node gets its new place in the same update.
+- When a scroll container scrolls the anchor, the node is drawn moved as far. Nothing is laid out, as a browser does.
+- When a scroll offset moves the anchor of a node with fallbacks or `no-overflow`, the node is placed again. So it can flip.
+
+What is not as on the web:
+
+- An `@position-try` rule does not read `var()`.
+- For the scroll size of its containing block, an anchored node counts at the place the layout gives it without its anchor.
+- A span or a box inside a text node cannot be an anchor. The text node itself can.
+- A box inside a text node, or a child of a native widget that places its children, is not placed by an anchor. The text or the widget places it.
+- The widgets of rf-widgets place their popups in code (see [Widgets](widgets.md)).
 
 ### Box shadow
 
@@ -2149,6 +2235,6 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 
 ```text
 1:6: the pseudo-element '::first-letter' is not supported; supported: ::before, ::after, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; renderfi has no XML namespaces: leave it out
+2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try; renderfi has no XML namespaces: leave it out
 3:8: unsupported media feature '(dynamic-range)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
 ```
