@@ -858,7 +858,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // root placed it again; its content size goes on top afterwards)
         self.contents.push((node, content_size(out.content), self.out.len()));
         let sticks_out = |o: &Output| o.content.width > o.size.width || o.content.height > o.size.height;
-        if out.content == old.content || self.tree.style(node).overflow != Overflow::Visible || !(sticks_out(&out) || sticks_out(&old)) {
+        let style = self.tree.style(node);
+        if out.content == old.content || style.overflow != Overflow::Visible || style.contain & Style::CONTAIN_LAYOUT != 0 || !(sticks_out(&out) || sticks_out(&old)) {
             return None;
         }
         // (a box with `display: contents` keeps no layout: its parent lays
@@ -911,7 +912,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let style = self.tree.style(node);
         let children = self.tree.child_count(node);
         let leaf = children == 0 && style.display != Display::Grid;
-        let shape = cache::shape(leaf, leaf && self.tree.has_content(node));
+        // (a container whose children are left out counts as the container it is)
+        let simple = leaf && !self.tree.left_out(node);
+        let shape = cache::shape(simple, simple && self.tree.has_content(node));
         // What the nodes above read of this one is its style and the sizes
         // it gives, with these exceptions: a box with columns breaks the
         // text of its children itself; the children of a box with
@@ -976,7 +979,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // the trailing padding in it; a padding in percent counts as 0 here.)
         if out.content.width > out.size.width || out.content.height > out.size.height {
             let cs = self.tree.style(node);
-            if cs.overflow == Overflow::Visible {
+            // (with layout containment it is ink, not content to scroll to)
+            if cs.overflow == Overflow::Visible && cs.contain & Style::CONTAIN_LAYOUT == 0 {
                 let b = box_edges(cs, None);
                 let inside = Size { width: out.content.width - b.pad.right, height: out.content.height - b.pad.bottom };
                 ext.add(x + b.bor.left, y + b.bor.top, inside, 0.0, 0.0);
@@ -1116,20 +1120,23 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             inp = self.intrinsic_sizes(node, style, inp);
         }
         // size containment: where the content would give a size, the size
-        // of the empty box is the known size
-        if style.contain != 0 {
+        // of the box with content of `contain_size` (empty by default) is
+        // the known size
+        if style.contain & (Style::CONTAIN_WIDTH | Style::CONTAIN_HEIGHT) != 0 {
             let f = self.frame(node, style, &inp);
-            if style.contain & 1 != 0 && f.s.size.width.is_none() {
-                let w = clamp(f.bx.pb.width, f.s.min.width, f.s.max.width);
+            let content = Size { width: san(style.contain_size.width).max(0.0), height: san(style.contain_size.height).max(0.0) };
+            if style.contain & Style::CONTAIN_WIDTH != 0 && f.s.size.width.is_none() {
+                let w = clamp(f.bx.pb.width + content.width, f.s.min.width, f.s.max.width);
                 inp.known.width = Some(w);
                 inp.avail.width = Definite(w);
             }
-            if style.contain & 2 != 0 && f.s.size.height.is_none() {
-                let h = clamp(f.bx.pb.height, f.s.min.height, f.s.max.height);
+            if style.contain & Style::CONTAIN_HEIGHT != 0 && f.s.size.height.is_none() {
+                let h = clamp(f.bx.pb.height + content.height, f.s.min.height, f.s.max.height);
                 inp.known.height = Some(h);
                 inp.avail.height = Definite(h);
             }
         }
+        let contained = style.contain & Style::CONTAIN_LAYOUT != 0;
         // A node only uses its containing block for its own percentages; drop
         // the axes it does not use so the cache hits across passes.
         let (uses_w, uses_h) = percent_bases(style);
@@ -1137,11 +1144,16 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         inp.parent.height = inp.parent.height.and_then(finite).filter(|_| uses_h);
         // A grid with explicit tracks has a size even without children.
         let leaf = self.tree.child_count(node) == 0 && style.display != Display::Grid;
+        // A container whose children are left out for now is laid out as a
+        // leaf, but asked as a container: its constraints are not made
+        // simpler, so they are the ones it gets with its children back.
+        let simple = leaf && !self.tree.left_out(node);
         // Margins can only collapse through a block container that does not
         // start a new block formatting context.
         // (a box with columns starts a context of its own)
-        inp.collapse &= !leaf && style.display == Display::Block && style.overflow == Overflow::Visible && !style.columns.any();
-        if leaf {
+        // (so does a box with layout containment)
+        inp.collapse &= !simple && style.display == Display::Block && style.overflow == Overflow::Visible && !style.columns.any() && !contained;
+        if simple {
             // (no children that a definite size is given to; with an auto
             // size of its own there is nothing to ignore: more cache hits)
             inp.indefinite = 0;
@@ -1157,7 +1169,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         let idx = self.tree.index(node);
         let key = cache::key(&inp);
-        let shape = cache::shape(leaf, content);
+        let shape = cache::shape(simple, content);
         let hit = match inp.mode {
             Mode::Measure => self.cache.measured(idx, &key),
             // same constraints and nothing changed below: the subtree keeps its layout
@@ -1194,12 +1206,16 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
         };
         self.out_from = from;
-        if inp.baseline && !leaf && style.display == Display::Grid {
-            out.baseline = out.size.height; // a grid has no baseline of its own
+        if inp.baseline && ((!leaf && style.display == Display::Grid) || contained) {
+            // a grid has no baseline of its own, nor has a box with layout containment
+            out.baseline = out.size.height;
         }
+        // (its margins do not collapse through it either)
+        out.through &= !contained;
         // A baseline comes from the content, and so does a size the content
         // gave: a change below must reach the nodes above, whatever the sizes.
-        let from_content = inp.baseline || intrinsic || has_content_limits(style);
+        // (Not the baseline of a box with layout containment: the bottom of its box.)
+        let from_content = (inp.baseline && !contained) || intrinsic || has_content_limits(style);
         match inp.mode {
             // Content size is only reported in layout mode.
             Mode::Measure => {

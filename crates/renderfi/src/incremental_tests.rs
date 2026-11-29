@@ -446,7 +446,7 @@ fn picture(ui: &mut Ui) -> rf_render::DisplayList {
 }
 
 #[track_caller]
-fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
+pub(crate) fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
     for n in a.context().tree().iter().map(|n| n.id).collect::<Vec<_>>() {
         let (la, lb) = (a.layout(n), b.layout(n));
         // the node's type and the types above it, for the message

@@ -387,11 +387,14 @@ pub struct Style {
     /// broken across two columns (only text leaves break; see
     /// [`LayoutTree::line_bottoms`]).
     pub break_avoid: bool,
-    /// Size containment (CSS `container-type`): bit 1, the width never
-    /// comes from the content; bit 2, nor does the height. Where the
-    /// content would give the size, the box is sized as if it were empty.
-    /// The size of such a box does not depend on anything inside it.
+    /// Containment (CSS `contain`, `container-type`), as bits:
+    /// [`Style::CONTAIN_WIDTH`], [`Style::CONTAIN_HEIGHT`] and
+    /// [`Style::CONTAIN_LAYOUT`]. The other bits are the caller's.
     pub contain: u8,
+    /// The size the content of a box with size containment counts as (CSS
+    /// `contain-intrinsic-size`), for the axes that are contained. Default: 0, 0
+    /// (the box is sized as if it were empty).
+    pub contain_size: Size<f32>,
 
     // --- Grid ----------------------------------------------------------------
     /// The grid container's properties (used when `display` is `Grid`).
@@ -450,6 +453,20 @@ impl Default for GridTemplate {
 }
 
 impl Style {
+    /// Size containment of the width: the width never comes from the
+    /// content. Where the content would give it, the box is as wide as if
+    /// its content were [`Style::contain_size`] wide (empty by default).
+    /// Two bits, so that two CSS properties can each set one; either counts.
+    pub const CONTAIN_WIDTH: u8 = 0x11;
+    /// Size containment of the height, like [`Style::CONTAIN_WIDTH`]. With
+    /// both, the size of the box does not depend on anything inside it.
+    pub const CONTAIN_HEIGHT: u8 = 0x22;
+    /// Layout containment: the box is a formatting context of its own (no
+    /// margin of a child collapses through its edges), it has no baseline
+    /// (the bottom of its box is used), and what sticks out of it is not
+    /// part of the content size of the boxes above it.
+    pub const CONTAIN_LAYOUT: u8 = 0x04;
+
     /// The grid container's properties (the defaults when none is set).
     pub fn grid(&self) -> &GridTemplate {
         static DEFAULT: GridTemplate = GridTemplate::DEFAULT;
@@ -525,6 +542,7 @@ impl Default for Style {
             column_span: false,
             break_avoid: false,
             contain: 0,
+            contain_size: Size { width: 0.0, height: 0.0 },
             grid: None,
             grid_column: GridPlacement::AUTO,
             grid_row: GridPlacement::AUTO,
@@ -598,6 +616,19 @@ pub trait LayoutTree {
     fn has_content(&self, node: Self::NodeId) -> bool {
         let _ = node;
         true
+    }
+
+    /// True when `node` is a container whose children are left out of the
+    /// layout for now: `child_count` gives 0 for it, and `measure` gives
+    /// the size its content counts as (CSS `content-visibility`). It is
+    /// laid out as a leaf, but asked with the constraints a container
+    /// gets, not with the simpler ones of a leaf. Its sizes can then be
+    /// compared when its children are back or left out again
+    /// ([`LayoutCache::mark_content`]): a node that keeps its size ends
+    /// the change. Default: false.
+    fn left_out(&self, node: Self::NodeId) -> bool {
+        let _ = node;
+        false
     }
 
     /// True when [`LayoutTree::measure`] of this leaf, asked with a known

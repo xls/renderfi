@@ -238,6 +238,9 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `left`, `top`, `right`, `bottom` | length | `auto` |
 | `container-type` | `normal`, `inline-size`, `size`: a container for [`@container`](#container) rules | `normal` |
 | `container-name` | names for `@container name (...)`, space separated | empty |
+| `contain` | `none`, or some of `size`, `inline-size`, `layout`, `paint`, `style`, or `strict`, `content` (see [Containment](#containment)) | `none` |
+| `content-visibility` | `visible`, `auto`, `hidden`: what is inside a node out of view is not laid out or drawn (see [Containment](#containment)) | `visible` |
+| `contain-intrinsic-size` | `none`, one length or a width and a height, with `auto` before them to keep the last size | `none` |
 | `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length, or `min-content`, `max-content`, `fit-content` (see [Sizes](#sizes)) | `auto` |
 | `box-sizing` | `border-box`, `content-box` | `border-box` |
 | `aspect-ratio` | `auto`, a number, `16 / 9` | `auto` |
@@ -662,6 +665,36 @@ Not supported: `@container` inside `@container`, `not`, `or`, style queries, and
   .card .body { flex-direction: row }
 }
 ```
+
+### Containment
+
+`contain` says what of a node does not depend on the rest of the page. The values are those of CSS, with spaces between them:
+
+| value | what it does |
+|---|---|
+| `size` | The size of the box never comes from its content. Where it would, the box is sized as if it were empty, or as `contain-intrinsic-size` says. |
+| `inline-size` | The same for the width only. |
+| `layout` | Nothing inside changes the layout outside, but through the size of the box. The margins of the children stay inside. The box has no baseline: a row lines it up by the bottom of its box. What sticks out of it is not scrolled to. A `position: fixed` node inside is placed against the box. |
+| `paint` | Nothing inside is drawn or hit outside the padding box. A `z-index` inside counts inside only. A `position: fixed` node inside is placed against the box. |
+| `style` | Read. It has no effect (there are no counters). |
+| `strict` | `size layout paint` |
+| `content` | `layout paint` |
+
+`contain-intrinsic-size: 300px 200px` gives the size the content counts as while the size of the box does not come from it. One length is for both directions.
+
+`content-visibility: auto` skips what is inside a node while the node is out of view. The nodes inside keep their styles. They are not laid out, not drawn and not hit, and they are no Tab stops. The node then has the size `contain-intrinsic-size` gives. It shows again when it comes within 200 pixels of the view, or when a node inside it gets the focus. What is inside is laid out in that same update. `auto` before the size (`contain-intrinsic-size: auto 24px`) keeps the size the content had when it last showed. A list then keeps its length when its rows go out of view. `content-visibility: hidden` skips always. Both also give the node `contain: layout paint`.
+
+```css
+.row { content-visibility: auto; contain-intrinsic-size: auto 24px }
+.panel { contain: strict; width: 300px; height: 200px }
+```
+
+When to use it:
+
+- You rarely need `contain` for speed. The layout stops by itself at the first box that keeps its size when something inside it changes: a label with a new text of the same height, a row of a list. See [What the layout costs](troubleshooting.md#what-the-layout-costs). `contain: strict` on a box with a set size saves the check of that size.
+- Use `content-visibility: auto` for a long list or a long page whose rows are real nodes. Rows out of view then cost one box each. A list from data is cheaper still with `repeat` and `row-height`, which makes nodes only for the rows in view.
+
+What differs from a browser: a node inside skipped content is found by `ui.find` but has no box, so `ui.layout(node)` gives none. A text selection inside does not keep the content shown. `contain-intrinsic-width`, `contain-intrinsic-height` and the event `contentvisibilityautostatechange` are not there. On a `text`, `image` or `svg` node and on a native widget `content-visibility` has no effect.
 
 ### @property
 
@@ -1598,7 +1631,7 @@ Each row says what you write, what happens, and what to use.
 | `subgrid`, `span name`, `masonry` | warning (the track list is not used) / `span 1` | give the tracks again or `span` with a number |
 | `break-before`, `break-after` or a box with children that flows across columns | unknown property or only `text` nodes break across columns | one node per paragraph (see [columns](#columns)) |
 | `writing-mode` | unknown property | `direction` or the logical properties (`margin-inline`, `padding-inline`, `inset-inline`) follow it |
-| `position: fixed` under a `filter` or `contain: paint` | placed against the window (a `transform` does hold it) | see [position and stacking](#position-and-stacking) |
+| `position: fixed` under a `filter` | placed against the window (a `transform`, `contain: layout` and `contain: paint` do hold it) | see [position and stacking](#position-and-stacking) |
 | `z-index` on a positioned node with `auto` | stays in tree order | `z-index: 0` lifts it |
 
 **Selectors and at-rules**

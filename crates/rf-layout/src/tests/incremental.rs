@@ -25,6 +25,8 @@ struct Node {
     layout: Option<Layout>,
     /// Pieces after the first, when a multi-column box broke it.
     frags: Vec<Fragment>,
+    /// Its children are left out of the layout (`LayoutTree::left_out`).
+    left_out: bool,
 }
 
 #[derive(Clone, Default)]
@@ -38,7 +40,10 @@ struct Tree {
 impl LayoutTree for Tree {
     type NodeId = usize;
     fn child_count(&self, node: usize) -> usize {
-        self.nodes[node].children.len()
+        if self.nodes[node].left_out { 0 } else { self.nodes[node].children.len() }
+    }
+    fn left_out(&self, node: usize) -> bool {
+        self.nodes[node].left_out
     }
     fn child(&self, node: usize, index: usize) -> usize {
         self.nodes[node].children[index]
@@ -55,6 +60,10 @@ impl LayoutTree for Tree {
     fn measure(&self, node: usize, known: Size<Option<f32>>, avail: Size<AvailableSpace>) -> Option<Size<f32>> {
         self.measured.set(self.measured.get() + 1);
         let chars = self.nodes[node].chars;
+        // a node whose children are left out: the size they count as
+        if self.nodes[node].left_out && chars == 0 {
+            return Some(Size { width: known.width.unwrap_or(41.5), height: known.height.unwrap_or(18.25) });
+        }
         if chars == 0 {
             return None;
         }
@@ -190,8 +199,12 @@ fn style(r: &mut Rng) -> Style {
     }
     s.column_span = r.one_in(8);
     s.break_avoid = r.one_in(6);
-    if r.one_in(10) {
-        s.contain = *r.pick(&[1, 3]);
+    if r.one_in(6) {
+        // size containment of one axis or both, layout containment, and both
+        s.contain = *r.pick(&[1, 3, 0x20, 0x30, Style::CONTAIN_LAYOUT, Style::CONTAIN_LAYOUT | 3, Style::CONTAIN_LAYOUT | 0x10]);
+        if r.one_in(3) {
+            s.contain_size = Size { width: r.below(90) as f32, height: r.below(60) as f32 };
+        }
     }
     if s.position.out_of_flow() {
         s.inset = Edges { top: dim(r), right: dim(r), bottom: dim(r), left: dim(r) };
@@ -216,7 +229,7 @@ fn style(r: &mut Rng) -> Style {
 impl Tree {
     /// A new last child of `parent`.
     fn push(&mut self, style: Style, parent: Option<usize>, chars: usize) -> usize {
-        self.nodes.push(Node { style, parent, children: Vec::new(), chars, layout: None, frags: Vec::new() });
+        self.nodes.push(Node { style, parent, children: Vec::new(), chars, layout: None, frags: Vec::new(), left_out: false });
         let id = self.nodes.len() - 1;
         if let Some(p) = parent {
             self.nodes[p].children.push(id);
@@ -227,7 +240,7 @@ impl Tree {
     fn add(&mut self, r: &mut Rng, parent: Option<usize>) -> usize {
         let id = self.nodes.len();
         let chars = if r.one_in(2) { 1 + r.below(40) } else { 0 };
-        self.nodes.push(Node { style: style(r), parent, children: Vec::new(), chars, layout: None, frags: Vec::new() });
+        self.nodes.push(Node { style: style(r), parent, children: Vec::new(), chars, layout: None, frags: Vec::new(), left_out: false });
         if let Some(p) = parent {
             let at = r.below(self.nodes[p].children.len() + 1);
             self.nodes[p].children.insert(at, id);
@@ -239,7 +252,10 @@ impl Tree {
         let mut out = vec![root];
         let mut i = 0;
         while i < out.len() {
-            out.extend(self.nodes[out[i]].children.iter().copied());
+            // (what is inside a node whose children are left out is not in the layout)
+            if !self.nodes[out[i]].left_out {
+                out.extend(self.nodes[out[i]].children.iter().copied());
+            }
             i += 1;
         }
         out
@@ -263,6 +279,11 @@ impl Tree {
     fn edit(&mut self, r: &mut Rng, root: usize) -> Vec<(usize, bool)> {
         let live = self.reachable(root);
         let n = *r.pick(&live);
+        // the children of a node are left out, or come back
+        if r.one_in(8) && n != root && self.nodes[n].style.display != Display::Contents {
+            self.nodes[n].left_out = !self.nodes[n].left_out;
+            return vec![(n, false)];
+        }
         match r.below(10) {
             // a whole new style
             0 | 1 => {
@@ -704,4 +725,59 @@ fn unsafe_cases_get_no_boundary() {
     compute_layout_cached(&mut t, root, space, &mut cache);
     assert_same_as_full(&t, root, space, "a node with many measured sizes");
     assert_eq!(cache.counters().checked, before.checked, "no check: its old sizes are not all at hand");
+}
+
+/// Layout containment (`Style::CONTAIN_LAYOUT`): the margins of the
+/// children stay inside the box, the box has no baseline of its own, and
+/// what sticks out of it is not content of the boxes above. With size
+/// containment too, the box is a relayout boundary whatever is in it.
+#[test]
+fn layout_containment_keeps_changes_inside() {
+    let add = Tree::push;
+    let space = Size { width: Definite(400.0), height: Definite(300.0) };
+    let block = || Style { display: Display::Block, ..Style::default() };
+    let build = |contain: u8| {
+        let mut t = Tree::default();
+        let root = add(&mut t, Style { overflow: Overflow::Scroll, size: Size { width: Px(400.0), height: Px(300.0) }, ..block() }, None, 0);
+        let outer = add(&mut t, Style { contain, ..block() }, Some(root), 0);
+        // a child with a top margin, and one that sticks out at the right
+        let first = add(&mut t, Style { margin: Edges { top: Px(20.0), ..Edges::all(Px(0.0)) }, size: Size { width: Px(100.0), height: Px(30.0) }, ..block() }, Some(outer), 0);
+        add(&mut t, Style { size: Size { width: Px(900.0), height: Px(10.0) }, ..block() }, Some(outer), 0);
+        compute_layout(&mut t, root, space);
+        (t.nodes[outer].layout.unwrap(), t.nodes[first].layout.unwrap(), t.nodes[root].layout.unwrap())
+    };
+    let (outer, first, root) = build(0);
+    assert_eq!((outer.rect.y, first.rect.y, outer.rect.height), (20.0, 0.0, 40.0), "the margin of the child collapses through the box");
+    assert_eq!(root.content_size.width, 900.0, "the root scrolls to what sticks out");
+    let (outer, first, root) = build(Style::CONTAIN_LAYOUT);
+    assert_eq!((outer.rect.y, first.rect.y, outer.rect.height), (0.0, 20.0, 60.0), "the margin stays inside");
+    assert_eq!(root.content_size.width, 400.0, "what sticks out of the box is not content of the root");
+    assert_eq!(outer.content_size.width, 900.0, "it is content of the box itself");
+
+    // size containment: the size of an empty box, or of `contain_size`
+    let mut t = Tree::default();
+    let root = add(&mut t, Style { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, ..Style::default() }, None, 0);
+    let empty = add(&mut t, Style { contain: Style::CONTAIN_WIDTH | Style::CONTAIN_HEIGHT, padding: Edges::all(Px(3.0)), ..Style::default() }, Some(root), 0);
+    add(&mut t, Style::default(), Some(empty), 9);
+    let sized = add(&mut t, Style { contain: Style::CONTAIN_WIDTH | Style::CONTAIN_HEIGHT | Style::CONTAIN_LAYOUT, contain_size: Size { width: 120.0, height: 40.0 }, padding: Edges::all(Px(3.0)), ..Style::default() }, Some(root), 0);
+    let text = add(&mut t, Style::default(), Some(sized), 9);
+    let wide = add(&mut t, Style { contain: 0x10, contain_size: Size { width: 70.0, height: 500.0 }, ..Style::default() }, Some(root), 0);
+    add(&mut t, Style::default(), Some(wide), 4);
+    let mut cache = LayoutCache::new();
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    let size = |t: &Tree, n: usize| (t.nodes[n].layout.unwrap().rect.width, t.nodes[n].layout.unwrap().rect.height);
+    assert_eq!(size(&t, empty), (6.0, 6.0), "as if it were empty");
+    assert_eq!(size(&t, sized), (126.0, 46.0), "as if its content had the set size");
+    assert_eq!(size(&t, wide), (70.0, 15.5), "only the width is contained: the height is the text's");
+
+    // a change inside ends at the box, with no check of its size
+    let (set, before) = (t.set, cache.counters());
+    t.nodes[text].chars = 300;
+    cache.mark_content(text, text);
+    cache.propagate(&t, text);
+    compute_layout_cached(&mut t, root, space, &mut cache);
+    assert_same_as_full(&t, root, space, "text in a box with size containment");
+    let now = cache.counters();
+    assert!(now.laid_out - before.laid_out <= 2 && t.set - set <= 3, "{} nodes laid out, {} layouts written", now.laid_out - before.laid_out, t.set - set);
+    assert_eq!(size(&t, sized), (126.0, 46.0));
 }

@@ -191,6 +191,8 @@ pub const VARS: &[Var] = &[
     var(Tests, "RF_KNOWN", Flag, "0", "none", "The random UI test of renderfi also uses the values of bugs it found before."),
     var(Tests, "RF_LATENCY_MS", Number, "3000", "none", "The latency benchmark of rf-app: how long it runs."),
     var(Tests, "RF_LATENCY_SCENE", Text, "anim", "none", "The latency benchmark of rf-app: the scene."),
+    var(Tests, "RF_LIST_FRAMES", Number, "400", "none", "The list benchmark of renderfi (list_bench): how many frames each case runs."),
+    var(Tests, "RF_LIST_ROWS", Number, "1000", "none", "The list benchmark of renderfi (list_bench): how many rows the list has."),
     var(Tests, "RF_LOAD_NODES", Number, "2000", "none", "The load benchmark of renderfi: how many nodes."),
     var(Tests, "RF_LOAD_REPS", Number, "9", "none", "The load benchmark of renderfi: how many runs."),
     var(Tests, "RF_LOAD_TRACE", Flag, "0", "none", "The load benchmark of renderfi and the thumbnails example record a trace."),

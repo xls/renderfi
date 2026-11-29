@@ -18,7 +18,11 @@
 //! - `same`: the labels of the rows on the screen change between two texts
 //!   (text that was shown before);
 //! - `auto`: like `one`, in a list whose rows have no set height (the
-//!   row's height comes from its label).
+//!   row's height comes from its label);
+//! - `skip`: a list of ten times as many rows, plain and with
+//!   `content-visibility: auto` on the rows: the first update, a frame
+//!   that scrolls by 40 pixels, and a label that changes in a row out of
+//!   view.
 //!
 //! For each case it prints the median time of the update (styles, layout,
 //! text) and of the display list, the heap allocations per frame, and how
@@ -61,16 +65,17 @@ const STYLE: &str = r#"
 .list { flex-grow: 1; min-height: 0; flex-direction: column; overflow: scroll }
 .row { flex-direction: row; align-items: center; gap: 8; height: 24; padding: 0 8; flex-shrink: 0 }
 .auto .row { height: auto; padding: 4 8 }
+.skip .row { content-visibility: auto; contain-intrinsic-size: auto 24px }
 .icon { width: 14; height: 14; border-radius: 3; background-color: #6a9; flex-shrink: 0 }
 .name { flex-grow: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .num { width: 70; flex-shrink: 0; color: #aaa; white-space: nowrap; overflow: hidden }
 "#;
 
-fn markup(rows: usize, auto: bool) -> String {
+fn markup(rows: usize, class: &str) -> String {
     let mut s = String::from(
         r#"<box class="shell"><box class="bar"><text class="title">renderfi Showcase</text><text class="tagline">CSS animations, effects, every widget and skinning. Edit the CSS below: it applies as you type.</text><box class="grow"/><text id="perf" class="perf">-</text></box>"#,
     );
-    s.push_str(if auto { r#"<box id="list" class="list auto">"# } else { r#"<box id="list" class="list">"# });
+    s.push_str(&format!(r#"<box id="list" class="list {class}">"#));
     for i in 0..rows {
         s.push_str(&format!(r#"<box class="row"><box class="icon"/><text class="name">Row {i} of the list</text><text class="num">{i}</text></box>"#));
     }
@@ -82,16 +87,20 @@ struct Bench {
     ui: Ui,
     size: (f32, f32),
     perf: NodeId,
+    list: NodeId,
     names: Vec<NodeId>,
     nums: Vec<NodeId>,
+    /// The time of the first update and of the first display list (ms).
+    first: (f64, f64),
 }
 
 impl Bench {
-    fn new(rows: usize, size: (f32, f32), auto: bool) -> Bench {
+    /// `class`: a class of the list ("", `auto` or `skip`, see the styles).
+    fn new(rows: usize, size: (f32, f32), class: &str) -> Bench {
         let mut ui = Ui::with_threads(1);
         ui.set_time(0.0);
         ui.set_stylesheet("app", STYLE).unwrap();
-        let root = ui.load_markup(&markup(rows, auto)).unwrap_or_else(|e| panic!("{e:#?}"));
+        let root = ui.load_markup(&markup(rows, class)).unwrap_or_else(|e| panic!("{e:#?}"));
         ui.set_root(root).unwrap();
         let perf = ui.find("perf").unwrap();
         let list = ui.find("list").unwrap();
@@ -102,7 +111,12 @@ impl Bench {
             names.push(k[1]);
             nums.push(k[2]);
         }
-        let mut b = Bench { ui, size, perf, names, nums };
+        let t = Instant::now();
+        ui.update(size.0, size.1);
+        let update = t.elapsed().as_secs_f64() * 1e3;
+        let t = Instant::now();
+        ui.prepare_frame(size.0, size.1);
+        let mut b = Bench { ui, size, perf, list, names, nums, first: (update, t.elapsed().as_secs_f64() * 1e3) };
         for _ in 0..4 {
             b.ui.update(size.0, size.1);
             b.ui.prepare_frame(size.0, size.1);
@@ -162,8 +176,8 @@ fn worst(v: &[f64]) -> f64 {
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).collect();
     let wanted = |name: &str| only.is_empty() || only.iter().any(|o| o == name);
-    let rows: usize = std::env::var("RF_LIST_ROWS").ok().and_then(|v| v.parse().ok()).unwrap_or(1000);
-    let frames: usize = std::env::var("RF_LIST_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
+    let rows: usize = rf_util::env::number("RF_LIST_ROWS").unwrap_or(1000);
+    let frames: usize = rf_util::env::number("RF_LIST_FRAMES").unwrap_or(400);
     let head = || {
         println!("  {:<7} {:>9} {:>9} | {:>7} {:>7} {:>7} | {:>8} | {:>7}", "", "update us", "worst", "style", "layout", "text", "list us", "allocs");
     };
@@ -171,7 +185,7 @@ fn main() {
 
     if wanted("header") {
         // the showcase in a small window: the tagline is cut
-        let mut b = Bench::new(rows, (700.0, 500.0), false);
+        let mut b = Bench::new(rows, (700.0, 500.0), "");
         println!("\nheader in a small window (700 x 500), {} nodes", b.ui.context().tree().iter().count());
         head();
         b.run("header", frames, |b, k| {
@@ -179,7 +193,7 @@ fn main() {
             set(b, perf, format!("{:>3} fps {:>5.1} ms  1 copy  {:>5} nodes", 200 + k % 40, 1.0 + (k % 17) as f32 * 0.1, 500 + k % 3));
         });
     }
-    let mut b = Bench::new(rows, (1200.0, 800.0), false);
+    let mut b = Bench::new(rows, (1200.0, 800.0), "");
     println!("\nlist of {rows} rows, {} nodes, window 1200 x 800", b.ui.context().tree().iter().count());
     head();
     if wanted("one") {
@@ -219,12 +233,33 @@ fn main() {
         });
     }
     if wanted("auto") {
-        let mut b = Bench::new(rows, (1200.0, 800.0), true);
+        let mut b = Bench::new(rows, (1200.0, 800.0), "auto");
         println!("\nlist of {rows} rows with no set height");
         head();
         b.run("auto", frames, |b, k| {
             let n = b.names[5];
             set(b, n, format!("Row 5 of the list, frame {k}"));
         });
+    }
+    if wanted("skip") {
+        let many = rows * 10;
+        for class in ["", "skip"] {
+            let mut b = Bench::new(many, (1200.0, 800.0), class);
+            println!("\nlist of {many} rows, {} nodes, {}: the first update {:.1} ms, the first display list {:.2} ms", b.ui.context().tree().iter().count(), if class.is_empty() { "plain rows" } else { "rows with content-visibility: auto" }, b.first.0, b.first.1);
+            head();
+            b.run("scroll", frames, |b, k| {
+                // down and up again, 40 pixels a frame
+                let step = (k % 400) as f32;
+                let y = if step < 200.0 { step * 40.0 } else { (400.0 - step) * 40.0 };
+                let list = b.list;
+                b.ui.set_scroll_offset(list, 0.0, y);
+            });
+            b.ui.set_scroll_offset(b.list, 0.0, 0.0);
+            b.run("far", frames, |b, k| {
+                // a row far out of view
+                let n = b.names[many / 2];
+                set(b, n, format!("Row in the middle of the list, frame {k}"));
+            });
+        }
     }
 }

@@ -62,6 +62,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_GPU_RETAIN` | `1` or `0` | 1 | `rf_render::gpu::Builder::set_keep` | The GPU renderers keep the instances of the parts of a frame that did not change, and draw again only the pixels that changed. `0` builds and draws every frame in full: the picture is the same. |
 | `RF_INSPECT` | a list of `0`, `1`, `tcp`, `open`, `window`, `panel`, `no-panel` | on in debug and editor mode | `rf_app::tools::Tools`, `rf_inspector::Options` | The inspector and the inspection protocol. `0`: both off. `1`: both on, also in a release build that allows it. `tcp`: the protocol listens on TCP, not on a Unix socket. `open`: the panel is open at the start. `window` or `panel`: open, in its own window or in a panel of the app. `no-panel`: the protocol without the panel. |
 | `RF_INSPECT_DIR` | a path | `$XDG_RUNTIME_DIR/renderfi-inspect` | `rf_inspect::ServerOptions::dir` | The folder where apps that can be inspected write their endpoint files. |
+| `RF_LAYOUT_CHECKS` | `1` or `0` | 1 | `rf_util::env::set` | The layout ends a change at the first node that keeps its size. `0` lays out every node above a change up to a box of a fixed size: the layout is the same. |
 | `RF_MEMORY_LOG` | a number | off | `Ui::set_memory_log` | Print the memory use every so many seconds (`1` means every 5 seconds). |
 | `RF_PAINT_FLAT` | `1` or `0` | 0 | `rf_util::env::set` | Build every display list in one piece, with no kept pieces. It tells whether a wrong picture comes from a kept piece. |
 | `RF_PLATFORM_LOG` | `1` or `0` | 0 | `rf_util::env::set` | rf-platform prints what the window system says. |
@@ -115,6 +116,8 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_KNOWN` | `1` or `0` | 0 | none | The random UI test of renderfi also uses the values of bugs it found before. |
 | `RF_LATENCY_MS` | a number | 3000 | none | The latency benchmark of rf-app: how long it runs. |
 | `RF_LATENCY_SCENE` | text | anim | none | The latency benchmark of rf-app: the scene. |
+| `RF_LIST_FRAMES` | a number | 400 | none | The list benchmark of renderfi (list_bench): how many frames each case runs. |
+| `RF_LIST_ROWS` | a number | 1000 | none | The list benchmark of renderfi (list_bench): how many rows the list has. |
 | `RF_LOAD_NODES` | a number | 2000 | none | The load benchmark of renderfi: how many nodes. |
 | `RF_LOAD_REPS` | a number | 9 | none | The load benchmark of renderfi: how many runs. |
 | `RF_LOAD_TRACE` | `1` or `0` | 0 | none | The load benchmark of renderfi and the thumbnails example record a trace. |

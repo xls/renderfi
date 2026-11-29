@@ -39,6 +39,7 @@ mod richtext;
 mod sandbox;
 pub mod script;
 mod select;
+mod skip;
 mod sheet_cache;
 mod frame;
 mod kept;
@@ -1081,6 +1082,14 @@ impl Ui {
         if !self.frame.missing.is_empty() && self.assets_after_update() {
             return self.update(width, height);
         }
+        // `content-visibility`: what came into view is laid out now, what
+        // went far out of view is skipped (skip.rs)
+        if !self.frame.skips.is_empty() {
+            let view = self.view_key() ^ self.input.focused.and_then(|n| n.index()).map_or(0, |i| (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            if self.frame.skip_pass(&self.ctx, &self.input.scroll, self.input.focused, view, stats.relayout) {
+                return self.update(width, height);
+            }
+        }
         // what moved on screen: for the passes that follow what can be seen
         let (view_changed, native_view_changed) = self.view_changed(&stats);
         // pictures from asset files: sizes, decode order, memory (image_cache.rs)
@@ -1474,6 +1483,8 @@ mod incremental_tests;
 mod bughunt_tests;
 #[cfg(test)]
 mod cache_tests;
+#[cfg(test)]
+mod skip_tests;
 #[cfg(test)]
 mod columns_tests;
 #[cfg(test)]

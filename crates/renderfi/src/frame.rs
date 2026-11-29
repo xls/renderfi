@@ -801,6 +801,8 @@ pub(crate) struct FrameState {
     filter: AncestorFilter,
     /// The nodes with a `container-type`.
     pub(crate) containers: Containers,
+    /// The nodes with `content-visibility: auto` or `hidden` (skip.rs).
+    pub(crate) skips: crate::skip::Skips,
     /// Nodes with an `inherit` that reads a declared value of a node
     /// above: they are styled again whenever their parent is.
     inheriting: FastSet<NodeId>,
@@ -1237,6 +1239,18 @@ fn by_depth(ctx: &Context, nodes: impl Iterator<Item = NodeId>) -> Vec<NodeId> {
     let mut list: Vec<(usize, NodeId)> = nodes.map(|n| (depth(n), n)).collect();
     list.sort_unstable();
     list.into_iter().map(|e| e.1).collect()
+}
+
+/// The `contain` bits that make a node hold what is inside it: a
+/// `position: fixed` node inside is placed against it, and a `z-index`
+/// inside counts inside only (CSS: `contain: layout` and `paint`).
+const CONTAINS_ORDER: u8 = L::Style::CONTAIN_LAYOUT | style::CONTAIN_PAINT;
+
+/// A node with this style holds the fixed nodes inside it: they are placed
+/// against it, not against the window (CSS: a transform, `contain: layout`
+/// or `paint`).
+fn holds_fixed(cs: &ComputedStyle) -> bool {
+    cs.paint.transform.is_some() || cs.layout.contain & CONTAINS_ORDER != 0
 }
 
 /// True if a layout made for style `old` is still right for `new`.
@@ -2779,6 +2793,9 @@ struct Adapter<'a> {
     /// The window's size: what fixed nodes are placed against, also
     /// inside a widget that places its children.
     window: L::Size<f32>,
+    /// The nodes whose content is skipped (`content-visibility`): the
+    /// layout sees each as a leaf of a given content size.
+    skips: &'a crate::skip::Skips,
 }
 
 impl<'a> Adapter<'a> {
@@ -2799,6 +2816,7 @@ impl<'a> Adapter<'a> {
         out: &'a RefCell<Local>,
         scratch: &'a RefCell<Vec<L::LayoutCache<NodeId>>>,
         window: (f32, f32),
+        skips: &'a crate::skip::Skips,
     ) -> Adapter<'a> {
         Adapter {
             ctx,
@@ -2820,6 +2838,7 @@ impl<'a> Adapter<'a> {
             text_cache,
             native: inputs.native.map(|store| crate::native::LayoutHook::new(store, vars, sheets, scale, inputs.now, inputs.focused)),
             window: L::Size { width: window.0, height: window.1 },
+            skips,
         }
     }
 
@@ -3196,7 +3215,8 @@ impl L::LayoutTree for &Adapter<'_> {
 
     fn child_count(&self, node: NodeId) -> usize {
         // text nodes are leaves: their span children are part of the text
-        if is_kind(self.ctx, node, self.types.text) {
+        // (and a node whose content is skipped has nothing inside)
+        if is_kind(self.ctx, node, self.types.text) || self.skips.skipped(node) {
             return 0;
         }
         // so is a native widget that places its children itself
@@ -3226,6 +3246,11 @@ impl L::LayoutTree for &Adapter<'_> {
             || is_kind(self.ctx, node, self.svg_type)
             || self.native.as_ref().is_some_and(|n| n.store.borrow().has(node))
             || is_kind(self.ctx, node, self.image_type)
+            || self.skips.skipped(node)
+    }
+
+    fn left_out(&self, node: NodeId) -> bool {
+        self.skips.skipped(node)
     }
 
     /// Start-aligned plain text with nothing rare in it: wrapped at the
@@ -3242,6 +3267,10 @@ impl L::LayoutTree for &Adapter<'_> {
     }
 
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
+        // a node whose content is skipped: the size that content counts as
+        if let Some((w, h)) = self.skips.content_size(node, self.style(node)) {
+            return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
+        }
         if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
@@ -3683,6 +3712,7 @@ impl FrameState {
         self.modals.clear();
         self.top.clear();
         self.containers.clear();
+        self.skips.clear();
         self.inheriting.clear();
         self.child_vars.clear();
         self.sheets.clear();
@@ -3761,6 +3791,7 @@ impl FrameState {
                 if !self.containers.is_empty() {
                     self.containers.remove(&n);
                 }
+                self.skips.forget(n);
                 if !self.inheriting.is_empty() {
                     self.inheriting.remove(&n);
                 }
@@ -4745,13 +4776,23 @@ impl FrameState {
                 _ => !self.code_moves.is_empty() && self.code_moves.is_moving(id, now),
             };
         }
+        // `content-visibility` on a box (nearly no node has it): what is
+        // inside may be skipped. Text, pictures and native widgets have
+        // nothing inside that the layout sees.
+        if cs.content_visibility != style::ContentVisibility::Visible || !self.skips.is_empty() {
+            let leaf = is_kind(ctx, id, pass.types.text) || is_kind(ctx, id, pass.types.svg) || is_kind(ctx, id, ctx.registry().find(atoms::IMAGE)) || pass.inputs.native.is_some_and(|n| n.borrow().has(id));
+            let kind = if leaf { style::ContentVisibility::Visible } else { cs.content_visibility };
+            if self.skips.set(ctx, id, kind) {
+                self.layout_dirty.push(id);
+            }
+        }
         // a container for `@container` rules (nearly no node is one)
-        if cs.layout.contain != 0 {
+        if cs.layout.contain & style::CONTAIN_QUERY != 0 {
             let names = match explicit(atoms::CONTAINER_NAME) {
                 Some(Value::String(s)) => s,
                 _ => Arc::from(""),
             };
-            let inline_only = cs.layout.contain & 2 == 0;
+            let inline_only = cs.layout.contain & 0x02 == 0;
             match self.containers.get_mut(&id) {
                 Some(c) if c.names == names && c.inline_only == inline_only => {}
                 // (the next look at the sizes styles the nodes inside again)
@@ -4831,7 +4872,7 @@ impl FrameState {
             Arc::make_mut(&mut cs).layout.position = L::Position::Absolute;
         }
         let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
-        let has_transform = cs.paint.transform.is_some();
+        let has_transform = holds_fixed(&cs);
         // (a sticky node is drawn above what scrolls under it: it is lifted too)
         let sticky = cs.sticky && id != pass.root;
         let lifted = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
@@ -4893,7 +4934,7 @@ impl FrameState {
                 }
             };
         }
-        let had_transform = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| l.style.paint.transform.is_some());
+        let had_transform = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| holds_fixed(&l.style));
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
                 // The picture of the node changes only with what the display
@@ -5275,7 +5316,7 @@ impl FrameState {
                 }
             }
             let side = RefCell::new(Local::default());
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch, (width, height));
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch, (width, height), &self.skips);
             adapter.side(|cache| L::compute_layout_cached(&mut &adapter, root, viewport, cache));
             for t in by_depth(ctx, self.boxed.iter().copied()) {
                 adapter.final_text(t);
@@ -5303,22 +5344,18 @@ impl FrameState {
         // layout can see.
         let mut relaid: Vec<NodeId> = std::mem::take(&mut self.layout_dirty);
         relaid.retain(|&id| self.layout(id).is_some());
-        // The nodes from here on in `relaid` have another layout style or
-        // are new. The ones before, and the ones in `inside`, changed only
-        // in what is in them (a text, a picture, the list of children):
-        // the layout checks whether they kept their sizes (rf-layout).
-        let restyled_from = relaid.len();
-        let mut inside: Vec<NodeId> = Vec::new();
+        // `new_style[k]`: the node `relaid[k]` has another layout style or
+        // is new. The others changed only in what is in them (a text, a
+        // picture, the list of children): the layout checks whether they
+        // kept their sizes (rf-layout).
+        let mut new_style: Vec<bool> = vec![false; relaid.len()];
         for &(id, same) in &restyled {
             let Some(n) = ctx.node(id) else { continue };
-            if same != Some(true) {
+            if !(same == Some(true) && n.dirty & rf_core::tree::dirty::LAYOUT == 0) {
                 relaid.push(id);
-            } else if n.dirty & rf_core::tree::dirty::LAYOUT != 0 {
-                inside.push(id);
+                new_style.push(same != Some(true));
             }
         }
-        let content_marks = restyled_from + inside.len();
-        relaid.splice(restyled_from..restyled_from, inside);
         let styled = restyled.len();
         if self.keep_styled {
             self.styled_nodes.extend(restyled.iter().map(|r| r.0));
@@ -5353,12 +5390,12 @@ impl FrameState {
         let laid_out;
         let shaped_before = self.text_cache.borrow().stats.shaped;
         {
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height));
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (width, height), &self.skips);
             // (a node listed in both ways has another style: marked last)
-            for &n in &relaid[..content_marks] {
+            for (&n, _) in relaid.iter().zip(&new_style).filter(|e| !*e.1) {
                 self.cache.mark_content(n.index().unwrap(), n);
             }
-            for &n in &relaid[content_marks..] {
+            for (&n, _) in relaid.iter().zip(&new_style).filter(|e| *e.1) {
                 self.cache.mark(n.index().unwrap());
             }
             // Some nodes lay out what is inside them on the side, not through
@@ -5389,6 +5426,22 @@ impl FrameState {
                                 self.cache.mark(p.index().unwrap());
                                 local.dirty.insert(p);
                             });
+                        }
+                        path.push(a);
+                    }
+                }
+            }
+            // A changed node inside a node whose content is skipped: nothing
+            // is laid out there, so the results of it and of the nodes up
+            // to the skipped one are dropped (they are made when it shows).
+            if !self.skips.is_empty() {
+                let mut path = Vec::new();
+                for &n in &relaid {
+                    path.clear();
+                    for a in std::iter::successors(Some(n), |&n| parent(n)) {
+                        if a != n && self.skips.skipped(a) {
+                            path.drain(..).for_each(|p: NodeId| self.cache.mark(p.index().unwrap()));
+                            break;
                         }
                         path.push(a);
                     }
@@ -5440,6 +5493,17 @@ impl FrameState {
         rf_trace::zone!(_phase => "ui.text");
         let changed = std::mem::take(&mut self.local.get_mut().changed);
         self.last_changed = changed.len();
+        // (the groups of `content-visibility` nodes follow the boxes and the child lists)
+        if !self.skips.is_empty() {
+            for &n in &relaid {
+                self.skips.moved(n);
+            }
+            for &(n, _) in &changed {
+                if let Some(p) = ctx.node(n).and_then(|n| n.parent) {
+                    self.skips.moved(p);
+                }
+            }
+        }
         // incremental layout: how many boxes this update changed
         rf_trace::counter!("new boxes", changed.len());
         // nodes to build again (the others only move)
@@ -5474,6 +5538,11 @@ impl FrameState {
                 // a fixed node: its box is measured from the window's corner
                 // (when its parent has a place: else it has none either)
                 Some(p) if !self.fixed.is_empty() && self.fixed.contains(&id) => self.layout(p).filter(|l| !l.is_span).map(|_| (0.0, 0.0)),
+                // what is inside a node whose content is skipped has no place
+                Some(p) if self.skips.skipped(p) => {
+                    self.unplace(ctx, id);
+                    None
+                }
                 // (a span has no box: nothing in it has a place)
                 Some(p) => self.layout(p).filter(|l| !l.is_span).map(|l| (l.rect.x, l.rect.y)),
             };
@@ -5595,7 +5664,7 @@ impl FrameState {
                         opacity *= pl.paint.opacity;
                     }
                     shown &= pl.layout.display != L::Display::None;
-                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) {
+                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) || pl.layout.contain & CONTAINS_ORDER != 0 {
                     context = p;
                     break;
                 }
@@ -5650,9 +5719,10 @@ impl FrameState {
         !self.contained.is_empty() && std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).any(|p| self.contained.contains_key(&p))
     }
 
-    /// Is there a node with a transform above `id`?
+    /// Is there a node above `id` that holds the fixed nodes inside it (a
+    /// transform, `contain: layout` or `paint`)?
     fn under_transform(&self, ctx: &Context, id: NodeId) -> bool {
-        std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).any(|p| self.layout_style(p).is_some_and(|s| s.paint.transform.is_some()))
+        std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).any(|p| self.layout_style(p).is_some_and(holds_fixed))
     }
 
     /// The offset `off` of a sticky node's box (see `display_list`) after
@@ -5891,6 +5961,11 @@ impl FrameState {
                         self.unplace(ctx, c);
                     }
                 }
+            }
+        } else if self.skips.skipped(id) {
+            // its content is skipped: what is inside has no place
+            for k in 0..ctx.node(id).map_or(0, |n| n.children.len()) {
+                self.unplace(ctx, ctx.node(id).unwrap().children[k]);
             }
         } else if let Some(n) = ctx.node(id) {
             // The children follow a move. After a rebuild they are looked at
@@ -6255,24 +6330,32 @@ impl FrameState {
         if l.style.text.hidden && ctx.node(id).is_none_or(|n| n.children.is_empty()) {
             return true;
         }
-        // where the display list does not cull (see `display_list`)
-        let moves = |n: NodeId, l: &NodeLayout| {
-            let ps = &l.style.paint;
-            ps.transform.is_some() || l.transform_animating || l.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&n) || self.glides.offset(n).is_some()
-        };
         // (the node itself is culled by its ink, which is `ALL` when it is drawn
         // somewhere else than its box: `own_ink`)
         if self.spaces || self.lift_path.contains(&id) {
             return false;
         }
+        let Some((clip, off)) = self.clip_of(scroll, &path) else { return false };
+        outside(self.ink_of(ctx, ink, id), off, clip)
+    }
+
+    /// What the nodes of `path` (a node and the nodes above it, up to the
+    /// root) leave to see of what is inside the first: the window cut by
+    /// every node of the path that clips, and the scroll offsets of those
+    /// nodes. A box inside shows where it is inside `clip` once it is
+    /// moved back by `off`. `None`: not known, because the display list
+    /// does not cull there (see `unseen`) or a node has no box.
+    fn clip_of(&self, scroll: &HashMap<NodeId, (f32, f32)>, path: &[NodeId]) -> Option<(Bounds, (f32, f32))> {
         let mut clip: Bounds = [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)];
         let mut off = (0.0f32, 0.0f32);
         for &p in path.iter().rev() {
-            let Some(pl) = self.layout(p) else { return false };
-            if moves(p, pl) {
-                return false;
+            let pl = self.layout(p)?;
+            let ps = &pl.style.paint;
+            // where the display list does not cull (see `display_list`)
+            if ps.transform.is_some() || pl.transform_animating || pl.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || pl.placing().is_some() || pl.child_space().is_some() || self.lifted.contains(&p) || self.glides.offset(p).is_some() {
+                return None;
             }
-            if pl.style.paint.clip {
+            if ps.clip {
                 let r = pl.rect;
                 clip = intersection(clip, [r.x - off.0, r.y - off.1, r.x + r.width - off.0, r.y + r.height - off.1]);
                 if let Some(s) = scroll.get(&p) {
@@ -6280,7 +6363,47 @@ impl FrameState {
                 }
             }
         }
-        outside(self.ink_of(ctx, ink, id), off, clip)
+        Some((clip, off))
+    }
+
+    /// `content-visibility` (skip.rs): show the nodes that came near the
+    /// view or hold the focus, skip the ones that went far out of view.
+    /// `view` changes with the window, the scroll offsets and the focus.
+    /// True: a node changed its state, update again now.
+    pub(crate) fn skip_pass(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, focused: Option<NodeId>, view: u64, relayout: bool) -> bool {
+        let mut skips = std::mem::take(&mut self.skips);
+        let flipped = {
+            let local = self.local.borrow();
+            // what can be seen of the inside of a parent
+            let mut inside = |p: NodeId| {
+                use crate::skip::Inside;
+                let path: Vec<NodeId> = std::iter::successors(Some(p), |&n| ctx.node(n).and_then(|n| n.parent)).collect();
+                if self.root.is_none() || path.last().copied() != self.root {
+                    return Inside::Nothing; // not in the tree that shows
+                }
+                if path.iter().any(|&n| self.layout_style(n).is_none_or(|s| s.layout.display == L::Display::None)) {
+                    return Inside::Nothing;
+                }
+                // (inside a node whose content is skipped: no boxes there)
+                let Some(l) = self.layout(p) else { return Inside::Nothing };
+                if self.spaces || self.lift_path.contains(&p) {
+                    return Inside::All;
+                }
+                match self.clip_of(scroll, &path) {
+                    Some((clip, off)) => Inside::Clip { clip, off, origin: (l.rect.x, l.rect.y) },
+                    None => Inside::All,
+                }
+            };
+            let rect = |n: NodeId| local.rects.get(n.index()?)?.map(|l| [l.rect.x, l.rect.y, l.rect.x + l.rect.width, l.rect.y + l.rect.height]);
+            let content = |n: NodeId| self.layout(n).map(|l| (l.content.width, l.content.height));
+            skips.pass(ctx, focused, view, relayout, &mut inside, &rect, &content)
+        };
+        self.skips = skips;
+        for &n in &flipped {
+            self.layout_dirty.push(n);
+            self.kept.touch(n);
+        }
+        !flipped.is_empty()
     }
 
     /// Put the moving nodes to sleep that cannot be seen, and wake those

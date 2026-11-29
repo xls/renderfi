@@ -881,6 +881,68 @@ pub struct ComputedStyle {
     pub inline: bool,
     /// The line between the columns of a box with columns (`column-rule`).
     pub column_rule: Option<Box<ColumnRule>>,
+    /// `content-visibility`.
+    pub content_visibility: ContentVisibility,
+}
+
+/// `content-visibility`: whether what is inside the node is laid out and
+/// drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ContentVisibility {
+    #[default]
+    Visible,
+    /// Not while the node is out of view.
+    Auto,
+    /// Never.
+    Hidden,
+}
+
+/// Bits of `rf_layout::Style::contain` that the layout does not read.
+/// The node is a container for `@container` rules (`container-type`).
+pub const CONTAIN_QUERY: u8 = 0x08;
+/// `contain: paint`: nothing inside is drawn outside the padding box.
+pub const CONTAIN_PAINT: u8 = 0x40;
+/// `contain-intrinsic-size: auto ...`: the size the content had when it
+/// was last laid out is used in place of the set one.
+pub const CONTAIN_REMEMBER: u8 = 0x80;
+
+/// The bits of a `contain` value (`size`, `inline-size`, `layout`,
+/// `paint`, `style`, `strict`, `content`, `none`). Words that are not
+/// known count for nothing.
+pub fn contain_bits(value: &str) -> u8 {
+    // (the size bits of `contain`: the higher bit of each pair, see
+    // `rf_layout::Style::CONTAIN_WIDTH`; `container-type` sets the lower)
+    let (width, height) = (0x10, 0x20);
+    value.split_ascii_whitespace().fold(0, |bits, word| {
+        bits | match word {
+            "size" => width | height,
+            "inline-size" => width,
+            "layout" => L::Style::CONTAIN_LAYOUT,
+            "paint" => CONTAIN_PAINT,
+            "strict" => width | height | L::Style::CONTAIN_LAYOUT | CONTAIN_PAINT,
+            "content" => L::Style::CONTAIN_LAYOUT | CONTAIN_PAINT,
+            _ => 0,
+        }
+    })
+}
+
+/// A `contain-intrinsic-size` value: the size, and whether `auto` is in it.
+/// `none` and what cannot be read is no size (0). One length is for both
+/// directions.
+pub fn contain_intrinsic_size(value: &str, env: &LenEnv) -> (L::Size<f32>, bool) {
+    let mut auto = false;
+    let mut sizes = [None::<f32>; 2];
+    for word in value.split_ascii_whitespace() {
+        if word == "auto" {
+            auto = true;
+        } else if let Some(px) = (word != "none").then(|| crate::value::Length::parse(word)).flatten().and_then(|l| l.resolve_px(env))
+            && let Some(slot) = sizes.iter_mut().find(|s| s.is_none())
+        {
+            *slot = Some(px.max(0.0));
+        }
+    }
+    let width = sizes[0].unwrap_or(0.0);
+    (L::Size { width, height: sizes[1].unwrap_or(width) }, auto)
 }
 
 /// `column-rule`: the line drawn in the middle of the gap between two columns.
@@ -1628,7 +1690,7 @@ impl Logical {
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
     let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None };
-    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, column_rule: None }
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, column_rule: None, content_visibility: ContentVisibility::Visible }
 }
 
 /// Apply one declared value (already of the property's kind) to a style.
@@ -1717,11 +1779,27 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::COLUMN_FILL => s.columns.fill_auto = atom(v()) == a::AUTO,
         a::COLUMN_SPAN => s.column_span = atom(v()) == a::ALL,
         a::BREAK_INSIDE => s.break_avoid = atom(v()) != a::AUTO,
+        // (`container-type` and `contain` each have their own bits of
+        // `contain`, so one does not undo the other)
         a::CONTAINER_TYPE => {
-            s.contain = match atom(v()) {
-                a::INLINE_SIZE => 1,
-                a::SIZE => 3,
-                _ => 0,
+            s.contain = s.contain & !(0x03 | CONTAIN_QUERY)
+                | match atom(v()) {
+                    a::INLINE_SIZE => 0x01 | CONTAIN_QUERY,
+                    a::SIZE => 0x03 | CONTAIN_QUERY,
+                    _ => 0,
+                }
+        }
+        a::CONTAIN => s.contain = s.contain & !(0x30 | L::Style::CONTAIN_LAYOUT | CONTAIN_PAINT) | contain_bits(text()),
+        a::CONTAIN_INTRINSIC_SIZE => {
+            let (size, auto) = contain_intrinsic_size(text(), env);
+            s.contain_size = size;
+            s.contain = s.contain & !CONTAIN_REMEMBER | if auto { CONTAIN_REMEMBER } else { 0 };
+        }
+        a::CONTENT_VISIBILITY => {
+            cs.content_visibility = match atom(v()) {
+                a::AUTO => ContentVisibility::Auto,
+                a::HIDDEN => ContentVisibility::Hidden,
+                _ => ContentVisibility::Visible,
             }
         }
         a::COLUMN_RULE_WIDTH => late.rule.0 = num(value, env),
@@ -2216,7 +2294,12 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
         let (x, y) = (x.unwrap_or(s.overflow), y.unwrap_or(s.overflow));
         s.overflow = if rank(x) >= rank(y) { x } else { y };
     }
-    cs.paint.clip = s.overflow != L::Overflow::Visible;
+    // `content-visibility: auto` and `hidden` contain the layout and the paint
+    let skips = cs.content_visibility != ContentVisibility::Visible;
+    if skips {
+        s.contain |= L::Style::CONTAIN_LAYOUT;
+    }
+    cs.paint.clip = s.overflow != L::Overflow::Visible || s.contain & CONTAIN_PAINT != 0 || skips;
     // columns are for block boxes
     if s.display != L::Display::Block {
         s.columns = L::Columns::default();
