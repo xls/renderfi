@@ -1,6 +1,5 @@
-//! The layout editor over the modeler: Edit Layout at run time, a pick
-//! and the handles in the app (which keeps its other input), the panel's
-//! editor parts, a save into a copy of
+//! The layout editor over the modeler: Edit Layout at run time, the
+//! pointer in the app, the panel's editor parts, a save into a copy of
 //! the modeler's files, and goldens of the pictures (dark theme).
 
 mod harness;
@@ -57,12 +56,10 @@ fn edit_layout_selects_resizes_and_shows_the_changes() {
     // (the button's own room, beside the text inside it)
     let (x, y) = (app.ui.box_model(button).unwrap().border.x + 3.0, middle(&app.ui, button).1);
 
-    // a pick selects the element in the editor; the app does not get that click
-    app.send(key('C'));
+    // a click in the app selects the element; the app does not get the click
     app.click(x, y);
     assert_eq!(selection(&mut app), [button.0]);
-    assert!(!app.inspector.is_picking(), "one pick ends it");
-    assert!(app.actions.is_empty(), "the pick's click went to the app: {:?}", app.actions.iter().map(|a| a.name.to_string()).collect::<Vec<_>>());
+    assert!(app.actions.is_empty(), "the click went to the app: {:?}", app.actions.iter().map(|a| a.name.to_string()).collect::<Vec<_>>());
     assert_eq!(app.inspector.selected(), Some(button));
     // its handles are drawn in the app's own picture
     let handles = call(&mut app, "Editor.getHandles", &[]);
@@ -92,8 +89,7 @@ fn edit_layout_selects_resizes_and_shows_the_changes() {
     drag(&mut app, from, (from.0 + 40.0, from.1));
     assert_eq!(app.ui.box_model(button).unwrap().border.width, before.width + 40.0);
     assert!(markup(&mut app, button).contains(&format!("flex-basis: {}", before.width + 40.0)), "{}", markup(&mut app, button));
-    // Ctrl+Z in the panel (it has the keyboard after a click) takes the whole drag back
-    app.click_part("ins-tab", Some("Props"));
+    // Ctrl+Z in the app takes the whole drag back
     app.send(Input::Key { key: Key::Char('z'), pressed: true, mods: Modifiers { ctrl: true, ..Modifiers::default() } });
     assert_eq!(app.ui.box_model(button).unwrap().border.width, before.width);
     assert!(!markup(&mut app, button).contains("flex-basis"));
@@ -108,11 +104,6 @@ fn edit_layout_selects_resizes_and_shows_the_changes() {
     app.click_part("ins-btn", Some("Revert"));
     assert!(!app.ui.has_class(button, "wide"));
     assert!(call(&mut app, "Editor.diff", &[]).get("files").items().is_empty());
-
-    // the app keeps its clicks while the editor is on
-    app.click(x, y);
-    assert!(app.actions.iter().any(|a| &*a.name == "tool.move"), "the click is the app's while editing");
-    app.actions.clear();
 
     // Ctrl+Shift+E again: the app is used as before
     app.send(key('E'));

@@ -2,7 +2,9 @@
 //! over the window, as a browser's developer tools do: the 3D views, the
 //! gizmo, the number fields and the timeline keep working. Only a pick
 //! (the arrow, Ctrl+Shift+C) takes one click in the app. The layout
-//! editor (Edit) takes no input of the app either, and its button works.
+//! editor (Edit) is opt-in and works like a design tool: while it is on,
+//! a click in the app selects an element and does not reach the app.
+//! Its button works both ways, and while it is off the app has it all.
 //!
 //! The tools are add-ins of the UI here, as in main(): `Ui::input` gives
 //! them each event first.
@@ -97,6 +99,23 @@ impl I {
         .unwrap()
     }
 
+    /// Turn the editor on (Ctrl+Shift+E) when it is off: then a click in a
+    /// view selects for the editor and does not reach the view.
+    fn edit_clicks_select(&mut self) {
+        if !self.state().1 {
+            self.t.ui.input(Input::Key { key: Key::Char('E'), pressed: true, mods: CTRL_SHIFT });
+            self.turn();
+        }
+        assert_eq!(self.state(), (false, true));
+        let floor = self.t.part("view-persp", 0.08, 0.9);
+        let cube = self.t.at("view-persp", self.t.cube_position());
+        let before = self.t.doc().scene().selected().to_vec();
+        self.t.click(floor, NONE);
+        self.t.click(cube, NONE);
+        assert_eq!(self.t.doc().scene().selected().to_vec(), before, "while editing, the view gets no click");
+        assert!(with_inspector(&mut self.t.ui, |i, _| i.tool.tool.selected()).flatten().is_some());
+    }
+
     /// The modeler works as without the inspector: a click in a view
     /// picks, the gizmo drags, a number field takes typed keys, the
     /// timeline's Play button plays (what is under the panel over the
@@ -178,14 +197,13 @@ fn passive(docked: bool) {
     assert_eq!(i.state(), (false, false), "Escape ends the pick");
     i.app_works();
 
-    // Edit on: the app still has all its input
-    i.t.ui.input(Input::Key { key: Key::Char('E'), pressed: true, mods: CTRL_SHIFT });
-    i.turn();
-    assert_eq!(i.state(), (false, true));
-    i.app_works();
+    // Edit on: a click in the view selects an element for the editor, the view does not get it
+    i.edit_clicks_select();
+    // Edit off: the app has all its input again
     i.t.ui.input(Input::Key { key: Key::Char('E'), pressed: true, mods: CTRL_SHIFT });
     i.turn();
     assert_eq!(i.state(), (false, false));
+    i.app_works();
 }
 
 #[test]
@@ -213,7 +231,13 @@ fn the_docked_panels_edit_and_pick_buttons_work_both_ways() {
     assert_eq!(i.state(), (false, true), "Pick again ends it");
     i.click_panel("ins-edit");
     assert_eq!(i.state(), (false, false), "Edit again ends it");
-    i.click_panel("ins-edit");
     i.show_properties();
+    i.app_works();
+    // the user's way out: Edit on, then Escape with nothing selected
+    i.edit_clicks_select();
+    for _ in 0..2 {
+        i.t.input(Input::Key { key: Key::Escape, pressed: true, mods: NONE });
+    }
+    assert_eq!(i.state(), (false, false), "Escape selects nothing, then ends the editor");
     i.app_works();
 }

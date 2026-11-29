@@ -99,9 +99,12 @@ pub struct Claims {
     /// All keys, typed text and input method text: a text field of the
     /// add-in has the keyboard.
     pub keyboard: bool,
-    /// All pointer input: the add-in has the pointer (it picks an element,
-    /// or a drag started over it).
+    /// All pointer input but the wheel: the add-in has the pointer (it
+    /// picks an element, or a drag started over it).
     pub pointer: bool,
+    /// The wheel too, wherever the pointer is (a drag started over the
+    /// add-in). A pick leaves the wheel to the app.
+    pub wheel: bool,
     /// Pointer input over these parts of the app's window (logical
     /// pixels): the add-in's picture over the app. Once one event of a
     /// turn went to the add-in this way, the pointer's later events of
@@ -111,7 +114,7 @@ pub struct Claims {
 
 impl Claims {
     fn is_empty(&self) -> bool {
-        self.keys.is_empty() && !self.keyboard && !self.pointer && self.areas.is_empty()
+        self.keys.is_empty() && !self.keyboard && !self.pointer && !self.wheel && self.areas.is_empty()
     }
 
     fn over(&self, (x, y): (f32, f32)) -> bool {
@@ -122,6 +125,7 @@ impl Claims {
         self.keys.extend(other.keys);
         self.keyboard |= other.keyboard;
         self.pointer |= other.pointer;
+        self.wheel |= other.wheel;
         self.areas.extend(other.areas);
     }
 }
@@ -480,7 +484,8 @@ impl Entry {
                 self.pointer = Some((x, y));
                 pointer || c.over((x, y))
             }
-            pf::Event::Wheel { .. } | pf::Event::ScrollPhase { .. } | pf::Event::Pinch { .. } => pointer || self.pointer.is_some_and(|p| c.over(p)),
+            // (moves taken while the add-in holds the pointer do not take the wheel)
+            pf::Event::Wheel { .. } | pf::Event::ScrollPhase { .. } | pf::Event::Pinch { .. } => c.wheel || (self.taken && !c.pointer) || self.pointer.is_some_and(|p| c.over(p)),
             pf::Event::PointerLeft { .. } => {
                 self.pointer = None;
                 pointer

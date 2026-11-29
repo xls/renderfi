@@ -78,26 +78,27 @@ impl Agent {
     }
 
     /// Give the app's input to the editor first, while it edits. True
-    /// when the event was the editor's: the app must not see it. The app
-    /// keeps its input: the editor takes only what its marks need (a
-    /// handle of the selected element, the click that places a palette
-    /// entry, a drag it started; see `Canvas::wants`).
+    /// when the event was the editor's: the app must not see it. As in a
+    /// design tool, a click selects an element, a drag moves it, and the
+    /// editor's keys edit; the wheel still scrolls the app.
     pub fn edit_event(&mut self, ui: &mut Ui, input: &Input) -> bool {
         if !self.edit.on {
             return false;
         }
         let Some(editor) = self.edit.editor.as_deref_mut() else { return false };
-        if !self.edit.canvas.wants(editor, ui, input) {
-            return false;
-        }
         let used = self.edit.canvas.event(editor, ui, input);
         self.edit_frame(ui);
         used
     }
 
+    /// True while the editor is on with nothing selected, nothing dragged
+    /// and no palette entry to place: Escape then ends editing.
+    pub fn edit_idle(&self) -> bool {
+        self.edit.on && !self.edit.canvas.dragging() && self.edit.canvas.armed().is_none() && self.edit.editor.as_ref().is_none_or(|e| e.selection().is_empty())
+    }
+
     /// A pick while the editor is on selects in the editor too: the
-    /// element from markup at or above the picked node. This is how an
-    /// element is selected in the app while the app keeps its clicks.
+    /// element from markup at or above the picked node.
     pub(crate) fn edit_picked(&mut self, ui: &mut Ui, node: Option<NodeId>) {
         if !self.edit.on {
             return;

@@ -122,7 +122,7 @@ Edits are **live edits**: the stylesheets keep what was loaded, and the edits li
 
 The inspector has three places, like the profiler. **Detach** puts it into its own window, **Attach** brings it back; **Dock** asks the app for a panel (the modeler docks it beside the properties). Its own work is recorded on the profiler lane "inspector", so the profiler's numbers for your app stay your app's.
 
-In each place the app keeps its input, as with a browser's developer tools. The inspector takes only the input for its own panel: a click, a drag or the wheel over the panel, and the keys while the panel has the keyboard (it was clicked last, or one of its fields is edited). A click in the app gives the keys back. Only a pick takes a click in the app, and the layout editor takes only a press on a handle of the selected element. A pick, the layout editor and what the panel shows stay as they are when you dock, detach or attach it.
+In each place the app keeps its input, as with a browser's developer tools. The inspector takes only the input for its own panel: a click, a drag or the wheel over the panel, and the keys while the panel has the keyboard (it was clicked last, or one of its fields is edited). A click in the app gives the keys back. Only a pick takes a click in the app (one click; Escape ends a pick that waits). The [layout editor](editing-layouts.md) is the one mode that takes the app's pointer and keys, as a design tool does; its Edit button shows that it is on. A pick, the layout editor and what the panel shows stay as they are when you dock, detach or attach it.
 
 ### The Animations tab
 
@@ -474,7 +474,7 @@ The layout editor ([editing-layouts.md](editing-layouts.md)). These methods need
 
 | Method | Parameters | What it does |
 |---|---|---|
-| `Editor.enable` | | Start the editor: the app goes into editor mode, and the selected element gets handles that resize it. The app keeps its other input; a pick selects an element. Returns the state. |
+| `Editor.enable` | | Start the editor: the app goes into editor mode, and the pointer in its window selects, resizes and moves elements. Returns the state. |
 | `Editor.disable` | | End editing with the pointer. The app has the mode it had before. Changes and undo steps stay. |
 | `Editor.getState` | | `enabled`, `mode`, `selection`, `undo` and `redo` (the names of the next steps), `dirty`, `notes`, `inserting`. |
 | `Editor.select` | nodeIds | Select these nodes. |

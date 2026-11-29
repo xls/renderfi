@@ -180,14 +180,9 @@ fn the_pointer_edits_through_the_agent() {
     call(a, &mut ui, "Editor.enable", &[]);
     let bar = node(a, &mut ui, "#bar");
     let b = ui.box_model(renderfi::NodeId(bar.as_u64().unwrap())).unwrap().border;
-    // a click in the app is still the app's: the editor takes only what its marks need
+    // a click on the bar's free room selects it; its handles are marks of the app's frame
     let (x, y) = (b.x + b.width - 30.0, b.y + b.height / 2.0);
-    assert!(!a.edit_event(&mut ui, &press(x, y)) && !a.edit_event(&mut ui, &release(x, y)));
-    assert!(call(a, &mut ui, "Editor.getState", &[]).get("selection").items().is_empty());
-    // a pick on the bar's free room selects it in the editor; its handles are marks of the app's frame
-    a.set_pick_mode(&mut ui, true);
-    assert!(a.pick_event(&mut ui, &press(x, y)) && a.pick_event(&mut ui, &release(x, y)));
-    assert!(!a.pick_mode(), "one pick ends it");
+    assert!(a.edit_event(&mut ui, &press(x, y)) && a.edit_event(&mut ui, &release(x, y)));
     assert_eq!(call(a, &mut ui, "Editor.getState", &[]).get("selection").items(), std::slice::from_ref(&bar));
     let handles = call(a, &mut ui, "Editor.getHandles", &[]);
     let height = handles.get("handles").items().iter().find(|h| h.get("kind").as_str() == Some("height")).expect("the height handle").clone();

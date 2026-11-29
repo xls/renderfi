@@ -2,8 +2,10 @@
 //! tools do. Docked into a panel of the app or over the app: clicks,
 //! drags, the wheel, keys and text go to the app as usual. Only a pick
 //! (the arrow button or Ctrl+Shift+C) takes the next click in the app,
-//! and one pick ends it; Escape ends it too. The layout editor (Edit)
-//! does not take the app's input either, and its button always works.
+//! and one pick ends it; Escape ends it too. The layout editor (Edit) is
+//! opt-in and works like a design tool: a click in the app selects an
+//! element. Its button shows that it is on and always works, and Escape
+//! with nothing selected ends it.
 //!
 //! A small app on the headless backend, with the loop of a real app: a
 //! frame clock, `map_event` and `Ui::input`. The tools are add-ins.
@@ -169,6 +171,24 @@ impl App {
         .unwrap()
     }
 
+    /// Is the panel's button with this class shown as on?
+    fn button_on(&mut self, class: &str) -> bool {
+        with_inspector(&mut self.ui, |i, app| {
+            let ui = i.tool.tool.ui().unwrap_or(app);
+            ui.has_class(ui.find_by_class(class)[0], "on")
+        })
+        .unwrap()
+    }
+
+    /// The layout editor's selection.
+    fn edit_selection(&mut self) -> Vec<u64> {
+        with_inspector(&mut self.ui, |i, ui| {
+            let state = i.tool.tool.agent.call(ui, "Editor.getState", &rf_app::rf_inspect::Json::Null).unwrap();
+            state.get("selection").items().iter().filter_map(|j| j.as_u64()).collect()
+        })
+        .unwrap()
+    }
+
     fn picking(&mut self) -> bool {
         with_inspector(&mut self.ui, |i, _| i.tool.tool.is_picking()).unwrap()
     }
@@ -248,30 +268,42 @@ fn passive(docked: bool) {
     assert!(app.picking());
     let scroll = app.scroll();
     app.move_to(app.at("list"));
-    if docked {
-        app.wheel(40.0);
-        app.turns(30);
-        assert!(app.scroll() != scroll, "the wheel is the app's while a pick waits");
-    }
+    app.wheel(40.0);
+    app.turns(30);
+    assert!(app.scroll() != scroll, "the wheel is the app's while a pick waits");
+    assert!(app.picking(), "the wheel does not end the pick");
     app.key(pf::Key::Escape, pf::Modifiers::default());
     assert!(!app.picking(), "Escape ends the pick");
     app.app_works("c");
 
-    // Edit: the button shows and works both ways; the app keeps its input
+    // Edit (opt-in, a design tool): its button shows that it is on, and
+    // a click in the app selects the element instead of pressing it
     assert!(app.shows("ins-edit") && app.shows("ins-pick"), "the Edit and the Pick buttons show");
     app.click_part("ins-edit");
-    assert!(app.editing(), "Edit starts the layout editor");
-    app.app_works("d");
-    // a pick in the editor selects the element there; the app's click is not taken
-    app.click_part("ins-pick");
-    assert!(app.picking() && app.editing());
+    assert!(app.editing() && app.button_on("ins-edit"), "Edit starts the layout editor, and its button is on");
+    let go = app.ui.find("go").unwrap();
     app.actions.clear();
     app.click(app.at("go"));
-    assert!(app.actions.is_empty() && !app.picking());
-    app.app_works("e");
+    assert!(app.actions.is_empty(), "the click selected, it did not press: {:?}", app.actions);
+    assert_eq!(app.edit_selection(), [go.0]);
+    // a pick in the editor selects the element there too, and ends
+    app.click_part("ins-pick");
+    assert!(app.picking() && app.editing());
+    app.click(app.at("name"));
+    assert!(!app.picking());
+    assert_eq!(app.edit_selection(), [app.ui.find("name").unwrap().0]);
+    // Escape selects nothing, then a second Escape ends the editor
+    app.key(pf::Key::Escape, pf::Modifiers::default());
+    assert!(app.editing() && app.edit_selection().is_empty());
+    app.key(pf::Key::Escape, pf::Modifiers::default());
+    assert!(!app.editing() && !app.button_on("ins-edit"), "Escape with nothing selected ends the editor");
+    app.app_works("d");
+    // the Edit button works both ways
+    app.click_part("ins-edit");
+    assert!(app.editing());
     app.click_part("ins-edit");
     assert!(!app.editing(), "Edit ends the layout editor");
-    app.app_works("f");
+    app.app_works("e");
 }
 
 #[test]
@@ -332,9 +364,11 @@ fn docking_keeps_the_pick_and_the_editor() {
     assert!(app.editing() && app.picking(), "over the app again");
     app.key(pf::Key::Escape, pf::Modifiers::default());
     assert!(!app.picking() && app.editing());
-    app.app_works("h");
     // docked again: still the same
     app.dock();
-    assert!(app.editing() && !app.picking());
-    app.app_works("i");
+    assert!(app.editing() && !app.picking() && app.button_on("ins-edit"));
+    // Escape with nothing selected ends the editor: the app has its input again
+    app.key(pf::Key::Escape, pf::Modifiers::default());
+    assert!(!app.editing());
+    app.app_works("h");
 }

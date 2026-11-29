@@ -18,30 +18,29 @@ The modes are release, debug and editor (see [modes](markup.md#modes-debug-only-
 
 Edit Layout switches the running app to editor mode, and back to the mode it had. While it is on:
 
-- the app keeps its input, as with a browser's developer tools: clicks, drags, the wheel and the keys in the app's window are the app's. The editor takes only what its own marks need: a press on a handle of the selected element, and the click that places a palette entry;
-- you select an element with a pick (the arrow in the panel, or Ctrl+Shift+C, then a click in the app) or in the element tree;
+- the pointer and the keys in the app's window are the editor's, as in a design tool: a click selects an element and does not press it. The **Edit** button of the inspector shows that the editor is on;
+- the wheel still scrolls the app;
+- a pick (Ctrl+Shift+C) selects the element under the next click too;
 - the app keeps running: its nodes stay the same nodes, with their ids and their state. The editor changes them in place and never builds the tree again.
 
-Elements made from markup can be edited. A node that code made (the rows of a list widget, the parts inside a button) has no markup: a pick on it selects the element around it.
+Elements made from markup can be edited. A node that code made (the rows of a list widget, the parts inside a button) has no markup: a click on it selects the element around it.
 
 ## With the pointer, in the app
 
 | Do this | It does |
 |---|---|
-| Pick (the arrow, or Ctrl+Shift+C), then click | select the element under the pointer. The click does not reach the app, and the pick ends |
+| click | select the element under the pointer |
+| Shift+click | add it to the selection, or take it out |
+| drag the selection | move it: a line shows the place between two elements, a frame shows the container it goes into |
+| Ctrl+drag | put a copy there |
 | drag a white handle | resize: the right edge, the bottom edge or the corner |
 | drag a green handle | change the padding of that side |
 | drag an orange handle | change the margin of that side |
 | drag a purple handle | change the gap of a flex or grid container |
-| Escape | end a drag, a pick, or the placing of a palette entry |
-
-To move or copy an element, drag its row in the element tree (Ctrl+drag copies). The keys below work while the inspector's panel has the keyboard (click the panel first) and none of its text fields is edited. In the app's window the keys are the app's.
-
-| Key | It does |
-|---|---|
 | Delete | delete the selection |
 | Ctrl+D | a copy right after each selected element |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | undo, redo |
+| Escape | end a drag; else select nothing; with nothing selected, end the layout editor |
 
 What a resize writes depends on the parent's layout:
 

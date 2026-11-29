@@ -55,9 +55,8 @@
 //! of the active object.
 //! File > Open… reads `.rfscene`, `.obj`, `.gltf` and `.glb`; Save writes a
 //! scene; Export writes an OBJ (system file dialogs, rf-services).
-//! View > Edit Layout (Ctrl+Shift+E) starts the layout editor: pick an
-//! element (Ctrl+Shift+C, then a click), drag its handles, drag its row
-//! in the element tree to another place; the modeler keeps its input; the
+//! View > Edit Layout (Ctrl+Shift+E) starts the layout editor: click an
+//! element to select it, drag its handles, drag it to another place; the
 //! inspector's panel has the palette, the properties and the diff with
 //! Save (it writes examples/modeler when `RF_ASSETS_DIR` points there).
 //! `MODELER_LAYOUT=<text>` starts with a saved panel layout; the layout is

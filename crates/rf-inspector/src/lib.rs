@@ -54,9 +54,9 @@
 //! # The layout editor
 //!
 //! **Edit** (Ctrl+Shift+E, or the toolbar button) puts the app into
-//! editor mode: the selected element gets handles to resize it and to
-//! change its padding, margin and gap (rf-editor), and the panel gets
-//! what an editor needs: a **Palette** to insert elements from (click an
+//! editor mode, as in a design tool: the pointer in the app selects
+//! elements, drags their handles and moves them (rf-editor), and the
+//! panel gets what an editor needs: a **Palette** to insert elements from (click an
 //! entry, then click in the app, or drag it there), typed fields for
 //! attributes, classes, wrap and delete in **Props**, drag and drop in
 //! the element tree, and in **Changes** the diff of the files with Save,
@@ -69,12 +69,12 @@
 //! app, docked in a panel of the app or in its own window, it takes only
 //! the input meant for its own panel. Everything else goes to the app as
 //! usual: clicks, drags, the wheel, keys, focus and hover. A pick takes
-//! one click in the app. The layout editor takes only what its marks
-//! need: a press on a handle of the selected element, and the click that
-//! places a palette entry. Elements are selected with a pick or in the
-//! tree. The keys go to the panel only while it has the keyboard (it was
-//! clicked last, or one of its text fields is edited); a click in the app
-//! gives them back.
+//! one click in the app, and Escape ends a pick that waits. The layout
+//! editor is the one mode that takes the app's pointer and keys (the
+//! wheel stays the app's); its Edit button shows that it is on, and
+//! Escape with nothing selected ends it. The keys go to the panel only
+//! while it has the keyboard (it was clicked last, or one of its text
+//! fields is edited); a click in the app gives them back.
 //!
 //! # One access path
 //!
@@ -303,8 +303,7 @@ impl Inspector {
         self.agent.pick_mode()
     }
 
-    /// True while the layout editor is on (the handles of the selected
-    /// element edit; the app keeps its other input).
+    /// True while the layout editor is on: the pointer in the app edits.
     pub fn is_editing(&self) -> bool {
         self.agent.editing()
     }
@@ -482,6 +481,7 @@ impl Inspector {
                 // (the pointer is over the panel: nothing is under it in the app)
                 if matches!(input, Input::PointerMove { .. }) {
                     self.agent.pick_event(app, &Input::PointerLeave);
+                    self.agent.edit_event(app, &Input::PointerLeave);
                 }
                 if matches!(input, Input::Key { key: Key::Escape, pressed: true, .. }) && own.editing().is_none() {
                     // Escape ends a pick first; then it closes the panel
@@ -519,9 +519,12 @@ impl Inspector {
         if picking {
             return false;
         }
-        // the layout editor: only what its marks need (a handle of the
-        // selected element, the click that places a palette entry); the
-        // rest is the app's
+        // the layout editor (opt-in, like a design tool): a click selects,
+        // a drag moves, its keys edit; Escape with nothing selected ends it
+        if matches!(input, Input::Key { key: Key::Escape, pressed: true, .. }) && self.agent.edit_idle() {
+            self.set_editing(app, false);
+            return true;
+        }
         let used = self.agent.edit_event(app, input);
         self.place.app_redraw |= used;
         used
@@ -543,12 +546,18 @@ impl Inspector {
                 if over {
                     // (nothing of the app is under the pointer)
                     self.agent.pick_event(app, &Input::PointerLeave);
+                    self.agent.edit_event(app, &Input::PointerLeave);
                 }
                 over
             }
             Input::PointerDown { x, y, .. } => {
                 self.pointer = Some((x, y));
                 self.panel_press = inside(app, app.node_at(x, y));
+                // a press in the app gives the keys back to the app (also
+                // when a pick or the editor takes the press)
+                if !self.panel_press && inside(app, app.focused()) {
+                    app.focus(None);
+                }
                 self.panel_press
             }
             Input::PointerUp { .. } | Input::PointerCancel => std::mem::take(&mut self.panel_press),
@@ -857,5 +866,10 @@ impl rf_tool::Tool for Inspector {
         // (a pick over a panel of the app goes through the app's UI)
         let over = self.place.open && self.place.mode() == Mode::Overlay;
         self.options.enabled && ((self.agent.pick_mode() && !self.is_docked()) || (over && self.router.holds()))
+    }
+    fn holds_wheel(&self) -> bool {
+        // (a waiting pick leaves the wheel to the app; a drag over the panel keeps it)
+        let over = self.place.open && self.place.mode() == Mode::Overlay;
+        self.options.enabled && over && self.router.holds()
     }
 }

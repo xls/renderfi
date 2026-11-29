@@ -153,9 +153,8 @@ pub fn set_app_name(ui: &mut Ui, name: &str) {
 }
 
 /// Start or end the layout editor (an app's "Edit Layout" menu item;
-/// Ctrl+Shift+E does the same). The app goes into editor mode: the
-/// selected element gets handles to resize it (the app keeps its other
-/// input; a pick selects an element), and the inspector's
+/// Ctrl+Shift+E does the same). The app goes into editor mode: the pointer
+/// in its window selects, resizes and moves elements, and the inspector's
 /// panel has the palette, the properties and the diff with Save. Ending it
 /// puts the app back into the mode it had.
 pub fn set_editing(ui: &mut Ui, on: bool) {
@@ -316,7 +315,7 @@ impl<T: Tool + 'static> AddIn for ToolAddIn<T> {
     }
 
     fn claims(&self) -> Claims {
-        Claims { keys: self.tool.hotkeys().into_iter().map(|h| (h.key, h.mods)).collect(), keyboard: self.tool.takes_keys(), pointer: self.tool.holds_pointer(), areas: self.area.clone() }
+        Claims { keys: self.tool.hotkeys().into_iter().map(|h| (h.key, h.mods)).collect(), keyboard: self.tool.takes_keys(), pointer: self.tool.holds_pointer(), wheel: self.tool.holds_wheel(), areas: self.area.clone() }
     }
 
     fn windows(&self, out: &mut Vec<pf::WindowId>) {
