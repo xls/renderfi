@@ -389,7 +389,7 @@ struct M_RfValue {
     double number[4]{};
     std::string string;
 };
-inline void toC(const M_RfValue& m, RfValue& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfValue& m, RfValue& c, Scratch& s) {
     (void)s;
     c.type = m.type;
     c.unit = m.unit;
@@ -398,7 +398,7 @@ inline void toC(const M_RfValue& m, RfValue& c, Scratch& s) {
     c.string = m.string.data();
     c.stringLength = m.string.size();
 }
-inline void fromC(const RfValue& c, M_RfValue& m) {
+[[maybe_unused]] inline void fromC(const RfValue& c, M_RfValue& m) {
     m.type = c.type;
     m.unit = c.unit;
     m.integer = (int64_t)(c.integer);
@@ -412,13 +412,13 @@ struct M_RfDrawCommand {
     uint32_t color{};
     float v[6]{};
 };
-inline void toC(const M_RfDrawCommand& m, RfDrawCommand& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfDrawCommand& m, RfDrawCommand& c, Scratch& s) {
     (void)s;
     c.verb = m.verb;
     c.color = (uint32_t)(m.color);
     for (int i = 0; i < 6; i++) c.v[i] = (float)(m.v[i]);
 }
-inline void fromC(const RfDrawCommand& c, M_RfDrawCommand& m) {
+[[maybe_unused]] inline void fromC(const RfDrawCommand& c, M_RfDrawCommand& m) {
     m.verb = c.verb;
     m.color = (uint32_t)(c.color);
     for (int i = 0; i < 6; i++) m.v[i] = (float)(c.v[i]);
@@ -429,12 +429,12 @@ struct M_RfChildPlacement {
     float transform[16]{};
     float opacity{};
 };
-inline void toC(const M_RfChildPlacement& m, RfChildPlacement& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfChildPlacement& m, RfChildPlacement& c, Scratch& s) {
     (void)s;
     for (int i = 0; i < 16; i++) c.transform[i] = (float)(m.transform[i]);
     c.opacity = (float)(m.opacity);
 }
-inline void fromC(const RfChildPlacement& c, M_RfChildPlacement& m) {
+[[maybe_unused]] inline void fromC(const RfChildPlacement& c, M_RfChildPlacement& m) {
     for (int i = 0; i < 16; i++) m.transform[i] = (float)(c.transform[i]);
     m.opacity = (float)(c.opacity);
 }
@@ -446,14 +446,14 @@ struct M_RfChildSpace {
     float originY{};
     RfChildSpaceFlags flags{};
 };
-inline void toC(const M_RfChildSpace& m, RfChildSpace& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfChildSpace& m, RfChildSpace& c, Scratch& s) {
     (void)s;
     c.perspective = (float)(m.perspective);
     c.originX = (float)(m.originX);
     c.originY = (float)(m.originY);
     c.flags = m.flags;
 }
-inline void fromC(const RfChildSpace& c, M_RfChildSpace& m) {
+[[maybe_unused]] inline void fromC(const RfChildSpace& c, M_RfChildSpace& m) {
     m.perspective = (float)(c.perspective);
     m.originX = (float)(c.originX);
     m.originY = (float)(c.originY);
@@ -467,14 +467,14 @@ struct M_RfRect {
     float width{};
     float height{};
 };
-inline void toC(const M_RfRect& m, RfRect& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfRect& m, RfRect& c, Scratch& s) {
     (void)s;
     c.x = (float)(m.x);
     c.y = (float)(m.y);
     c.width = (float)(m.width);
     c.height = (float)(m.height);
 }
-inline void fromC(const RfRect& c, M_RfRect& m) {
+[[maybe_unused]] inline void fromC(const RfRect& c, M_RfRect& m) {
     m.x = (float)(c.x);
     m.y = (float)(c.y);
     m.width = (float)(c.width);
@@ -486,12 +486,12 @@ struct M_RfSize {
     float width{};
     float height{};
 };
-inline void toC(const M_RfSize& m, RfSize& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfSize& m, RfSize& c, Scratch& s) {
     (void)s;
     c.width = (float)(m.width);
     c.height = (float)(m.height);
 }
-inline void fromC(const RfSize& c, M_RfSize& m) {
+[[maybe_unused]] inline void fromC(const RfSize& c, M_RfSize& m) {
     m.width = (float)(c.width);
     m.height = (float)(c.height);
 }
@@ -516,7 +516,7 @@ struct M_RfInputEvent {
     std::string text;
     // data: not in scripts (a void pointer is for native code)
 };
-inline void toC(const M_RfInputEvent& m, RfInputEvent& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfInputEvent& m, RfInputEvent& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
     c.pNext = nullptr;
@@ -538,7 +538,7 @@ inline void toC(const M_RfInputEvent& m, RfInputEvent& c, Scratch& s) {
     c.text = m.text.data();
     c.textLength = m.text.size();
 }
-inline void fromC(const RfInputEvent& c, M_RfInputEvent& m) {
+[[maybe_unused]] inline void fromC(const RfInputEvent& c, M_RfInputEvent& m) {
     m.type = c.type;
     m.x = (float)(c.x);
     m.y = (float)(c.y);
@@ -565,7 +565,7 @@ struct M_RfScrollToInfo {
     bool setY{};
     RfScrollBehavior behavior{};
 };
-inline void toC(const M_RfScrollToInfo& m, RfScrollToInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfScrollToInfo& m, RfScrollToInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO;
     c.pNext = nullptr;
@@ -575,7 +575,7 @@ inline void toC(const M_RfScrollToInfo& m, RfScrollToInfo& c, Scratch& s) {
     c.setY = (RfBool32)((m.setY) ? 1 : 0);
     c.behavior = m.behavior;
 }
-inline void fromC(const RfScrollToInfo& c, M_RfScrollToInfo& m) {
+[[maybe_unused]] inline void fromC(const RfScrollToInfo& c, M_RfScrollToInfo& m) {
     m.x = (float)(c.x);
     m.y = (float)(c.y);
     m.setX = (c.setX) != 0;
@@ -600,7 +600,7 @@ struct M_RfAction {
     M_RfValue payload;
     std::string eventName;
 };
-inline void toC(const M_RfAction& m, RfAction& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfAction& m, RfAction& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_ACTION;
     c.pNext = nullptr;
     c.event = m.event;
@@ -620,7 +620,7 @@ inline void toC(const M_RfAction& m, RfAction& c, Scratch& s) {
     c.eventName = m.eventName.data();
     c.eventNameLength = m.eventName.size();
 }
-inline void fromC(const RfAction& c, M_RfAction& m) {
+[[maybe_unused]] inline void fromC(const RfAction& c, M_RfAction& m) {
     m.event = c.event;
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     m.node = c.node;
@@ -642,12 +642,12 @@ struct M_RfField {
     std::string name;
     M_RfValue value;
 };
-inline void toC(const M_RfField& m, RfField& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfField& m, RfField& c, Scratch& s) {
     c.name = m.name.data();
     c.nameLength = m.name.size();
     toC(m.value, c.value, s);
 }
-inline void fromC(const RfField& c, M_RfField& m) {
+[[maybe_unused]] inline void fromC(const RfField& c, M_RfField& m) {
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     fromC(c.value, m.value);
 }
@@ -662,7 +662,7 @@ struct M_RfPropertyDesc {
     std::string doc;
     std::string category;
 };
-inline void toC(const M_RfPropertyDesc& m, RfPropertyDesc& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfPropertyDesc& m, RfPropertyDesc& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_PROPERTY_DESC;
     c.pNext = nullptr;
     c.name = m.name.data();
@@ -677,7 +677,7 @@ inline void toC(const M_RfPropertyDesc& m, RfPropertyDesc& c, Scratch& s) {
     c.category = m.category.empty() ? nullptr : m.category.data();
     c.categoryLength = m.category.size();
 }
-inline void fromC(const RfPropertyDesc& c, M_RfPropertyDesc& m) {
+[[maybe_unused]] inline void fromC(const RfPropertyDesc& c, M_RfPropertyDesc& m) {
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     m.valueType = c.valueType;
     m.flags = c.flags;
@@ -694,7 +694,7 @@ struct M_RfEventDesc {
     RfValueType payloadType{};
     std::string doc;
 };
-inline void toC(const M_RfEventDesc& m, RfEventDesc& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfEventDesc& m, RfEventDesc& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_EVENT_DESC;
     c.pNext = nullptr;
@@ -706,7 +706,7 @@ inline void toC(const M_RfEventDesc& m, RfEventDesc& c, Scratch& s) {
     c.doc = m.doc.data();
     c.docLength = m.doc.size();
 }
-inline void fromC(const RfEventDesc& c, M_RfEventDesc& m) {
+[[maybe_unused]] inline void fromC(const RfEventDesc& c, M_RfEventDesc& m) {
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     m.handler.assign(c.handler ? c.handler : "", c.handler ? c.handlerLength : 0);
     m.payloadType = c.payloadType;
@@ -722,7 +722,7 @@ struct M_RfTypeCreateInfo {
     ArrRef pDefaults;
     ArrRef pEvents;
 };
-inline void toC(const M_RfTypeCreateInfo& m, RfTypeCreateInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfTypeCreateInfo& m, RfTypeCreateInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
     c.pNext = nullptr;
     c.name = m.name.data();
@@ -753,7 +753,7 @@ inline void toC(const M_RfTypeCreateInfo& m, RfTypeCreateInfo& c, Scratch& s) {
         c.eventCount = (uint32_t)n;
     }
 }
-inline void fromC(const RfTypeCreateInfo& c, M_RfTypeCreateInfo& m) {
+[[maybe_unused]] inline void fromC(const RfTypeCreateInfo& c, M_RfTypeCreateInfo& m) {
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     m.base.assign(c.base ? c.base : "", c.base ? c.baseLength : 0);
     m.doc.assign(c.doc ? c.doc : "", c.doc ? c.docLength : 0);
@@ -775,7 +775,7 @@ struct M_RfWidgetEvent {
     double time{};
     uint64_t accessId{};
 };
-inline void toC(const M_RfWidgetEvent& m, RfWidgetEvent& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfWidgetEvent& m, RfWidgetEvent& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_WIDGET_EVENT;
     c.pNext = nullptr;
@@ -794,7 +794,7 @@ inline void toC(const M_RfWidgetEvent& m, RfWidgetEvent& c, Scratch& s) {
     c.time = (double)(m.time);
     c.accessId = (uint64_t)(m.accessId);
 }
-inline void fromC(const RfWidgetEvent& c, M_RfWidgetEvent& m) {
+[[maybe_unused]] inline void fromC(const RfWidgetEvent& c, M_RfWidgetEvent& m) {
     m.type = c.type;
     m.x = (float)(c.x);
     m.y = (float)(c.y);
@@ -824,7 +824,7 @@ struct M_RfWidgetState {
     bool bold{};
     bool monospace{};
 };
-inline void toC(const M_RfWidgetState& m, RfWidgetState& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfWidgetState& m, RfWidgetState& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_WIDGET_STATE;
     c.pNext = nullptr;
@@ -840,7 +840,7 @@ inline void toC(const M_RfWidgetState& m, RfWidgetState& c, Scratch& s) {
     c.bold = (RfBool32)((m.bold) ? 1 : 0);
     c.monospace = (RfBool32)((m.monospace) ? 1 : 0);
 }
-inline void fromC(const RfWidgetState& c, M_RfWidgetState& m) {
+[[maybe_unused]] inline void fromC(const RfWidgetState& c, M_RfWidgetState& m) {
     m.context = c.context;
     m.node = c.node;
     m.width = (float)(c.width);
@@ -861,7 +861,7 @@ struct M_RfTextStyle {
     bool bold{};
     bool monospace{};
 };
-inline void toC(const M_RfTextStyle& m, RfTextStyle& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfTextStyle& m, RfTextStyle& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_TEXT_STYLE;
     c.pNext = nullptr;
@@ -870,7 +870,7 @@ inline void toC(const M_RfTextStyle& m, RfTextStyle& c, Scratch& s) {
     c.bold = (RfBool32)((m.bold) ? 1 : 0);
     c.monospace = (RfBool32)((m.monospace) ? 1 : 0);
 }
-inline void fromC(const RfTextStyle& c, M_RfTextStyle& m) {
+[[maybe_unused]] inline void fromC(const RfTextStyle& c, M_RfTextStyle& m) {
     m.color = (uint32_t)(c.color);
     m.fontSize = (float)(c.fontSize);
     m.bold = (c.bold) != 0;
@@ -884,7 +884,7 @@ struct M_RfTextMetrics {
     uint32_t lineCount{};
     uint64_t textLength{};
 };
-inline void toC(const M_RfTextMetrics& m, RfTextMetrics& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfTextMetrics& m, RfTextMetrics& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_TEXT_METRICS;
     c.pNext = nullptr;
@@ -893,7 +893,7 @@ inline void toC(const M_RfTextMetrics& m, RfTextMetrics& c, Scratch& s) {
     c.lineCount = (uint32_t)(m.lineCount);
     c.textLength = (size_t)(m.textLength);
 }
-inline void fromC(const RfTextMetrics& c, M_RfTextMetrics& m) {
+[[maybe_unused]] inline void fromC(const RfTextMetrics& c, M_RfTextMetrics& m) {
     m.width = (float)(c.width);
     m.height = (float)(c.height);
     m.lineCount = (uint32_t)(c.lineCount);
@@ -909,7 +909,7 @@ struct M_RfTextLine {
     float baseline{};
     float width{};
 };
-inline void toC(const M_RfTextLine& m, RfTextLine& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfTextLine& m, RfTextLine& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_TEXT_LINE;
     c.pNext = nullptr;
@@ -920,7 +920,7 @@ inline void toC(const M_RfTextLine& m, RfTextLine& c, Scratch& s) {
     c.baseline = (float)(m.baseline);
     c.width = (float)(m.width);
 }
-inline void fromC(const RfTextLine& c, M_RfTextLine& m) {
+[[maybe_unused]] inline void fromC(const RfTextLine& c, M_RfTextLine& m) {
     m.start = (uint64_t)(c.start);
     m.end = (uint64_t)(c.end);
     m.top = (float)(c.top);
@@ -934,7 +934,7 @@ struct M_RfRow {
     std::string key;
     ArrRef pFields;
 };
-inline void toC(const M_RfRow& m, RfRow& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfRow& m, RfRow& c, Scratch& s) {
     c.key = m.key.data();
     c.keyLength = m.key.size();
     if (m.pFields.p && m.pFields.p->GetSize()) {
@@ -945,7 +945,7 @@ inline void toC(const M_RfRow& m, RfRow& c, Scratch& s) {
         c.fieldCount = (uint32_t)n;
     }
 }
-inline void fromC(const RfRow& c, M_RfRow& m) {
+[[maybe_unused]] inline void fromC(const RfRow& c, M_RfRow& m) {
     m.key.assign(c.key ? c.key : "", c.key ? c.keyLength : 0);
 }
 
@@ -970,7 +970,7 @@ struct M_RfPropertyField {
     std::string doc;
     std::string editor;
 };
-inline void toC(const M_RfPropertyField& m, RfPropertyField& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfPropertyField& m, RfPropertyField& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_PROPERTY_FIELD;
     c.pNext = nullptr;
     c.id = m.id.data();
@@ -1002,7 +1002,7 @@ inline void toC(const M_RfPropertyField& m, RfPropertyField& c, Scratch& s) {
     c.editor = m.editor.empty() ? nullptr : m.editor.data();
     c.editorLength = m.editor.size();
 }
-inline void fromC(const RfPropertyField& c, M_RfPropertyField& m) {
+[[maybe_unused]] inline void fromC(const RfPropertyField& c, M_RfPropertyField& m) {
     m.id.assign(c.id ? c.id : "", c.id ? c.idLength : 0);
     m.label.assign(c.label ? c.label : "", c.label ? c.labelLength : 0);
     m.labelKey.assign(c.labelKey ? c.labelKey : "", c.labelKey ? c.labelKeyLength : 0);
@@ -1029,7 +1029,7 @@ struct M_RfContextCreateInfo {
     uint32_t workerThreads{};
     bool loadDefaultFonts{};
 };
-inline void toC(const M_RfContextCreateInfo& m, RfContextCreateInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfContextCreateInfo& m, RfContextCreateInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO;
     c.pNext = nullptr;
@@ -1037,7 +1037,7 @@ inline void toC(const M_RfContextCreateInfo& m, RfContextCreateInfo& c, Scratch&
     c.workerThreads = (uint32_t)(m.workerThreads);
     c.loadDefaultFonts = (RfBool32)((m.loadDefaultFonts) ? 1 : 0);
 }
-inline void fromC(const RfContextCreateInfo& c, M_RfContextCreateInfo& m) {
+[[maybe_unused]] inline void fromC(const RfContextCreateInfo& c, M_RfContextCreateInfo& m) {
     m.apiVersion = (uint32_t)(c.apiVersion);
     m.workerThreads = (uint32_t)(c.workerThreads);
     m.loadDefaultFonts = (c.loadDefaultFonts) != 0;
@@ -1051,7 +1051,7 @@ struct M_RfTypeInfo {
     std::string doc;
     uint32_t eventCount{};
 };
-inline void toC(const M_RfTypeInfo& m, RfTypeInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfTypeInfo& m, RfTypeInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_TYPE_INFO;
     c.pNext = nullptr;
@@ -1061,7 +1061,7 @@ inline void toC(const M_RfTypeInfo& m, RfTypeInfo& c, Scratch& s) {
     c.doc = m.doc.c_str();
     c.eventCount = (uint32_t)(m.eventCount);
 }
-inline void fromC(const RfTypeInfo& c, M_RfTypeInfo& m) {
+[[maybe_unused]] inline void fromC(const RfTypeInfo& c, M_RfTypeInfo& m) {
     m.name = c.name;
     m.base = c.base;
     m.propertyCount = (uint32_t)(c.propertyCount);
@@ -1080,7 +1080,7 @@ struct M_RfPropertyInfo {
     std::string doc;
     RfAtom category{};
 };
-inline void toC(const M_RfPropertyInfo& m, RfPropertyInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfPropertyInfo& m, RfPropertyInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO;
     c.pNext = nullptr;
     c.name = m.name;
@@ -1091,7 +1091,7 @@ inline void toC(const M_RfPropertyInfo& m, RfPropertyInfo& c, Scratch& s) {
     c.doc = m.doc.c_str();
     c.category = m.category;
 }
-inline void fromC(const RfPropertyInfo& c, M_RfPropertyInfo& m) {
+[[maybe_unused]] inline void fromC(const RfPropertyInfo& c, M_RfPropertyInfo& m) {
     m.name = c.name;
     m.valueType = c.valueType;
     m.flags = c.flags;
@@ -1113,7 +1113,7 @@ struct M_RfRenderToImageInfo {
     bool useBackground{};
     uint32_t background{};
 };
-inline void toC(const M_RfRenderToImageInfo& m, RfRenderToImageInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfRenderToImageInfo& m, RfRenderToImageInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO;
     c.pNext = nullptr;
@@ -1128,7 +1128,7 @@ inline void toC(const M_RfRenderToImageInfo& m, RfRenderToImageInfo& c, Scratch&
     c.useBackground = (RfBool32)((m.useBackground) ? 1 : 0);
     c.background = (uint32_t)(m.background);
 }
-inline void fromC(const RfRenderToImageInfo& c, M_RfRenderToImageInfo& m) {
+[[maybe_unused]] inline void fromC(const RfRenderToImageInfo& c, M_RfRenderToImageInfo& m) {
     m.format = c.format;
     m.quality = (uint32_t)(c.quality);
     m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
@@ -1146,7 +1146,7 @@ struct M_RfPropertyValue {
     std::string name;
     M_RfValue value;
 };
-inline void toC(const M_RfPropertyValue& m, RfPropertyValue& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfPropertyValue& m, RfPropertyValue& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_PROPERTY_VALUE;
     c.pNext = nullptr;
     c.property = m.property;
@@ -1154,7 +1154,7 @@ inline void toC(const M_RfPropertyValue& m, RfPropertyValue& c, Scratch& s) {
     c.nameLength = m.name.size();
     toC(m.value, c.value, s);
 }
-inline void fromC(const RfPropertyValue& c, M_RfPropertyValue& m) {
+[[maybe_unused]] inline void fromC(const RfPropertyValue& c, M_RfPropertyValue& m) {
     m.property = c.property;
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     fromC(c.value, m.value);
@@ -1174,7 +1174,7 @@ struct M_RfNodeCreateInfo {
     uint32_t propertyCount{};
     // userData: not in scripts (a void pointer is for native code)
 };
-inline void toC(const M_RfNodeCreateInfo& m, RfNodeCreateInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfNodeCreateInfo& m, RfNodeCreateInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO;
     c.pNext = nullptr;
@@ -1193,7 +1193,7 @@ inline void toC(const M_RfNodeCreateInfo& m, RfNodeCreateInfo& c, Scratch& s) {
     c.textLength = m.text.size();
     c.propertyCount = (uint32_t)(m.propertyCount);
 }
-inline void fromC(const RfNodeCreateInfo& c, M_RfNodeCreateInfo& m) {
+[[maybe_unused]] inline void fromC(const RfNodeCreateInfo& c, M_RfNodeCreateInfo& m) {
     m.typeName.assign(c.typeName ? c.typeName : "", c.typeName ? c.typeNameLength : 0);
     m.parent = c.parent;
     m.hasInsertIndex = (c.hasInsertIndex) != 0;
@@ -1228,7 +1228,7 @@ struct M_RfDocumentPolicy {
     uint32_t maxSelectorParts{};
     uint32_t reserved{};
 };
-inline void toC(const M_RfDocumentPolicy& m, RfDocumentPolicy& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfDocumentPolicy& m, RfDocumentPolicy& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_DOCUMENT_POLICY;
     c.pNext = nullptr;
@@ -1260,7 +1260,7 @@ inline void toC(const M_RfDocumentPolicy& m, RfDocumentPolicy& c, Scratch& s) {
     c.maxSelectorParts = (uint32_t)(m.maxSelectorParts);
     c.reserved = (uint32_t)(m.reserved);
 }
-inline void fromC(const RfDocumentPolicy& c, M_RfDocumentPolicy& m) {
+[[maybe_unused]] inline void fromC(const RfDocumentPolicy& c, M_RfDocumentPolicy& m) {
     m.flags = c.flags;
     m.elements.assign(c.elements ? c.elements : "", c.elements ? c.elementsLength : 0);
     m.actions.assign(c.actions ? c.actions : "", c.actions ? c.actionsLength : 0);
@@ -1289,7 +1289,7 @@ struct M_RfDocumentInfo {
     std::string base;
     // pPolicy: not in scripts (a pointer to RfDocumentPolicy without len=)
 };
-inline void toC(const M_RfDocumentInfo& m, RfDocumentInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfDocumentInfo& m, RfDocumentInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_DOCUMENT_INFO;
     c.pNext = nullptr;
     c.sourceType = m.sourceType;
@@ -1303,7 +1303,7 @@ inline void toC(const M_RfDocumentInfo& m, RfDocumentInfo& c, Scratch& s) {
     c.base = m.base.data();
     c.baseLength = m.base.size();
 }
-inline void fromC(const RfDocumentInfo& c, M_RfDocumentInfo& m) {
+[[maybe_unused]] inline void fromC(const RfDocumentInfo& c, M_RfDocumentInfo& m) {
     m.sourceType = c.sourceType;
     m.base.assign(c.base ? c.base : "", c.base ? c.baseLength : 0);
 }
@@ -1316,7 +1316,7 @@ struct M_RfNodeBox {
     M_RfRect screenBox;
     float toScreen[6]{};
 };
-inline void toC(const M_RfNodeBox& m, RfNodeBox& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfNodeBox& m, RfNodeBox& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_NODE_BOX;
     c.pNext = nullptr;
     toC(m.borderBox, c.borderBox, s);
@@ -1325,7 +1325,7 @@ inline void toC(const M_RfNodeBox& m, RfNodeBox& c, Scratch& s) {
     toC(m.screenBox, c.screenBox, s);
     for (int i = 0; i < 6; i++) c.toScreen[i] = (float)(m.toScreen[i]);
 }
-inline void fromC(const RfNodeBox& c, M_RfNodeBox& m) {
+[[maybe_unused]] inline void fromC(const RfNodeBox& c, M_RfNodeBox& m) {
     fromC(c.borderBox, m.borderBox);
     fromC(c.contentBox, m.contentBox);
     fromC(c.scrollSize, m.scrollSize);
@@ -1341,7 +1341,7 @@ struct M_RfEventInfo {
     RfValueType payloadType{};
     std::string doc;
 };
-inline void toC(const M_RfEventInfo& m, RfEventInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfEventInfo& m, RfEventInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_EVENT_INFO;
     c.pNext = nullptr;
@@ -1351,7 +1351,7 @@ inline void toC(const M_RfEventInfo& m, RfEventInfo& c, Scratch& s) {
     c.payloadType = m.payloadType;
     c.doc = m.doc.c_str();
 }
-inline void fromC(const RfEventInfo& c, M_RfEventInfo& m) {
+[[maybe_unused]] inline void fromC(const RfEventInfo& c, M_RfEventInfo& m) {
     m.name = c.name;
     m.event = c.event;
     m.handler = c.handler;
@@ -1364,11 +1364,11 @@ struct M_RfDestroyedNode {
     RfNode node{};
     // userData: not in scripts (a void pointer is for native code)
 };
-inline void toC(const M_RfDestroyedNode& m, RfDestroyedNode& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfDestroyedNode& m, RfDestroyedNode& c, Scratch& s) {
     (void)s;
     c.node = m.node;
 }
-inline void fromC(const RfDestroyedNode& c, M_RfDestroyedNode& m) {
+[[maybe_unused]] inline void fromC(const RfDestroyedNode& c, M_RfDestroyedNode& m) {
     m.node = c.node;
 }
 
@@ -1383,7 +1383,7 @@ struct M_RfCommand {
     uint32_t index{};
     M_RfValue value;
 };
-inline void toC(const M_RfCommand& m, RfCommand& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfCommand& m, RfCommand& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_COMMAND;
     c.pNext = nullptr;
     c.type = m.type;
@@ -1395,7 +1395,7 @@ inline void toC(const M_RfCommand& m, RfCommand& c, Scratch& s) {
     c.index = (uint32_t)(m.index);
     toC(m.value, c.value, s);
 }
-inline void fromC(const RfCommand& c, M_RfCommand& m) {
+[[maybe_unused]] inline void fromC(const RfCommand& c, M_RfCommand& m) {
     m.type = c.type;
     m.name = c.name;
     m.node = c.node;
@@ -1411,7 +1411,7 @@ struct M_RfExtensionProperties {
     std::string name;
     uint32_t specVersion{};
 };
-inline void toC(const M_RfExtensionProperties& m, RfExtensionProperties& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfExtensionProperties& m, RfExtensionProperties& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES;
     c.pNext = nullptr;
@@ -1419,7 +1419,7 @@ inline void toC(const M_RfExtensionProperties& m, RfExtensionProperties& c, Scra
     c.nameLength = m.name.size();
     c.specVersion = (uint32_t)(m.specVersion);
 }
-inline void fromC(const RfExtensionProperties& c, M_RfExtensionProperties& m) {
+[[maybe_unused]] inline void fromC(const RfExtensionProperties& c, M_RfExtensionProperties& m) {
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     m.specVersion = (uint32_t)(c.specVersion);
 }
@@ -1433,7 +1433,7 @@ struct M_RfAppCreateInfo {
     RfRendererPreference renderer{};
     RfAppFlags flags{};
 };
-inline void toC(const M_RfAppCreateInfo& m, RfAppCreateInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfAppCreateInfo& m, RfAppCreateInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_APP_CREATE_INFO;
     c.pNext = nullptr;
@@ -1446,7 +1446,7 @@ inline void toC(const M_RfAppCreateInfo& m, RfAppCreateInfo& c, Scratch& s) {
     c.renderer = m.renderer;
     c.flags = m.flags;
 }
-inline void fromC(const RfAppCreateInfo& c, M_RfAppCreateInfo& m) {
+[[maybe_unused]] inline void fromC(const RfAppCreateInfo& c, M_RfAppCreateInfo& m) {
     m.apiVersion = (uint32_t)(c.apiVersion);
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     m.id.assign(c.id ? c.id : "", c.id ? c.idLength : 0);
@@ -1473,7 +1473,7 @@ struct M_RfWindowCreateInfo {
     M_RfRect anchor;
     bool grab{};
 };
-inline void toC(const M_RfWindowCreateInfo& m, RfWindowCreateInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfWindowCreateInfo& m, RfWindowCreateInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO;
     c.pNext = nullptr;
     c.context = m.context;
@@ -1493,7 +1493,7 @@ inline void toC(const M_RfWindowCreateInfo& m, RfWindowCreateInfo& c, Scratch& s
     toC(m.anchor, c.anchor, s);
     c.grab = (RfBool32)((m.grab) ? 1 : 0);
 }
-inline void fromC(const RfWindowCreateInfo& c, M_RfWindowCreateInfo& m) {
+[[maybe_unused]] inline void fromC(const RfWindowCreateInfo& c, M_RfWindowCreateInfo& m) {
     m.context = c.context;
     m.title.assign(c.title ? c.title : "", c.title ? c.titleLength : 0);
     m.width = (uint32_t)(c.width);
@@ -1526,7 +1526,7 @@ struct M_RfWindowState {
     bool transparent{};
     RfWindowMaterial material{};
 };
-inline void toC(const M_RfWindowState& m, RfWindowState& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfWindowState& m, RfWindowState& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_WINDOW_STATE;
     c.pNext = nullptr;
@@ -1543,7 +1543,7 @@ inline void toC(const M_RfWindowState& m, RfWindowState& c, Scratch& s) {
     c.transparent = (RfBool32)((m.transparent) ? 1 : 0);
     c.material = m.material;
 }
-inline void fromC(const RfWindowState& c, M_RfWindowState& m) {
+[[maybe_unused]] inline void fromC(const RfWindowState& c, M_RfWindowState& m) {
     m.width = (uint32_t)(c.width);
     m.height = (uint32_t)(c.height);
     m.scale = (float)(c.scale);
@@ -1575,7 +1575,7 @@ struct M_RfAppEvent {
     uint64_t request{};
     std::string text;
 };
-inline void toC(const M_RfAppEvent& m, RfAppEvent& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfAppEvent& m, RfAppEvent& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_APP_EVENT;
     c.pNext = nullptr;
@@ -1595,7 +1595,7 @@ inline void toC(const M_RfAppEvent& m, RfAppEvent& c, Scratch& s) {
     c.text = m.text.data();
     c.textLength = m.text.size();
 }
-inline void fromC(const RfAppEvent& c, M_RfAppEvent& m) {
+[[maybe_unused]] inline void fromC(const RfAppEvent& c, M_RfAppEvent& m) {
     m.type = c.type;
     m.window = c.window;
     m.width = (uint32_t)(c.width);
@@ -1622,7 +1622,7 @@ struct M_RfFileDialogInfo {
     std::string name;
     std::string acceptLabel;
 };
-inline void toC(const M_RfFileDialogInfo& m, RfFileDialogInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfFileDialogInfo& m, RfFileDialogInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO;
     c.pNext = nullptr;
@@ -1639,7 +1639,7 @@ inline void toC(const M_RfFileDialogInfo& m, RfFileDialogInfo& c, Scratch& s) {
     c.acceptLabel = m.acceptLabel.data();
     c.acceptLabelLength = m.acceptLabel.size();
 }
-inline void fromC(const RfFileDialogInfo& c, M_RfFileDialogInfo& m) {
+[[maybe_unused]] inline void fromC(const RfFileDialogInfo& c, M_RfFileDialogInfo& m) {
     m.type = c.type;
     m.parent = c.parent;
     m.title.assign(c.title ? c.title : "", c.title ? c.titleLength : 0);
@@ -1657,7 +1657,7 @@ struct M_RfNodeGraphViewInfo {
     float zoom{};
     float padding{};
 };
-inline void toC(const M_RfNodeGraphViewInfo& m, RfNodeGraphViewInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfNodeGraphViewInfo& m, RfNodeGraphViewInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO;
     c.pNext = nullptr;
@@ -1667,7 +1667,7 @@ inline void toC(const M_RfNodeGraphViewInfo& m, RfNodeGraphViewInfo& c, Scratch&
     c.zoom = (float)(m.zoom);
     c.padding = (float)(m.padding);
 }
-inline void fromC(const RfNodeGraphViewInfo& c, M_RfNodeGraphViewInfo& m) {
+[[maybe_unused]] inline void fromC(const RfNodeGraphViewInfo& c, M_RfNodeGraphViewInfo& m) {
     m.mode = c.mode;
     m.panX = (float)(c.panX);
     m.panY = (float)(c.panY);
@@ -1681,7 +1681,7 @@ struct M_RfNodeGraphView {
     float panY{};
     float zoom{};
 };
-inline void toC(const M_RfNodeGraphView& m, RfNodeGraphView& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfNodeGraphView& m, RfNodeGraphView& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW;
     c.pNext = nullptr;
@@ -1689,7 +1689,7 @@ inline void toC(const M_RfNodeGraphView& m, RfNodeGraphView& c, Scratch& s) {
     c.panY = (float)(m.panY);
     c.zoom = (float)(m.zoom);
 }
-inline void fromC(const RfNodeGraphView& c, M_RfNodeGraphView& m) {
+[[maybe_unused]] inline void fromC(const RfNodeGraphView& c, M_RfNodeGraphView& m) {
     m.panX = (float)(c.panX);
     m.panY = (float)(c.panY);
     m.zoom = (float)(c.zoom);
@@ -1701,7 +1701,7 @@ struct M_RfNodeGraphPointInfo {
     float x{};
     float y{};
 };
-inline void toC(const M_RfNodeGraphPointInfo& m, RfNodeGraphPointInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfNodeGraphPointInfo& m, RfNodeGraphPointInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO;
     c.pNext = nullptr;
@@ -1709,7 +1709,7 @@ inline void toC(const M_RfNodeGraphPointInfo& m, RfNodeGraphPointInfo& c, Scratc
     c.x = (float)(m.x);
     c.y = (float)(m.y);
 }
-inline void fromC(const RfNodeGraphPointInfo& c, M_RfNodeGraphPointInfo& m) {
+[[maybe_unused]] inline void fromC(const RfNodeGraphPointInfo& c, M_RfNodeGraphPointInfo& m) {
     m.space = c.space;
     m.x = (float)(c.x);
     m.y = (float)(c.y);
@@ -1724,7 +1724,7 @@ struct M_RfTreeEvent {
     uint32_t index{};
     bool on{};
 };
-inline void toC(const M_RfTreeEvent& m, RfTreeEvent& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfTreeEvent& m, RfTreeEvent& c, Scratch& s) {
     (void)s;
     c.type = m.type;
     c.item = (uint32_t)(m.item);
@@ -1733,7 +1733,7 @@ inline void toC(const M_RfTreeEvent& m, RfTreeEvent& c, Scratch& s) {
     c.index = (uint32_t)(m.index);
     c.on = (RfBool32)((m.on) ? 1 : 0);
 }
-inline void fromC(const RfTreeEvent& c, M_RfTreeEvent& m) {
+[[maybe_unused]] inline void fromC(const RfTreeEvent& c, M_RfTreeEvent& m) {
     m.type = c.type;
     m.item = (uint32_t)(c.item);
     m.target = (uint32_t)(c.target);
@@ -1752,7 +1752,7 @@ struct M_RfPropertyEvent {
     M_RfValue oldValue;
     std::string text;
 };
-inline void toC(const M_RfPropertyEvent& m, RfPropertyEvent& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfPropertyEvent& m, RfPropertyEvent& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT;
     c.pNext = nullptr;
     c.type = m.type;
@@ -1765,7 +1765,7 @@ inline void toC(const M_RfPropertyEvent& m, RfPropertyEvent& c, Scratch& s) {
     c.text = m.text.data();
     c.textLength = m.text.size();
 }
-inline void fromC(const RfPropertyEvent& c, M_RfPropertyEvent& m) {
+[[maybe_unused]] inline void fromC(const RfPropertyEvent& c, M_RfPropertyEvent& m) {
     m.type = c.type;
     m.field.assign(c.field ? c.field : "", c.field ? c.fieldLength : 0);
     m.component = (int32_t)(c.component);
@@ -1781,7 +1781,7 @@ struct M_RfToolsInfo {
     RfInspectProtocol protocol{};
     std::string appName;
 };
-inline void toC(const M_RfToolsInfo& m, RfToolsInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfToolsInfo& m, RfToolsInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_TOOLS_INFO;
     c.pNext = nullptr;
@@ -1790,7 +1790,7 @@ inline void toC(const M_RfToolsInfo& m, RfToolsInfo& c, Scratch& s) {
     c.appName = m.appName.data();
     c.appNameLength = m.appName.size();
 }
-inline void fromC(const RfToolsInfo& c, M_RfToolsInfo& m) {
+[[maybe_unused]] inline void fromC(const RfToolsInfo& c, M_RfToolsInfo& m) {
     m.flags = c.flags;
     m.protocol = c.protocol;
     m.appName.assign(c.appName ? c.appName : "", c.appName ? c.appNameLength : 0);
@@ -1801,12 +1801,12 @@ struct M_RfCodePosition {
     uint32_t line{};
     uint32_t column{};
 };
-inline void toC(const M_RfCodePosition& m, RfCodePosition& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfCodePosition& m, RfCodePosition& c, Scratch& s) {
     (void)s;
     c.line = (uint32_t)(m.line);
     c.column = (uint32_t)(m.column);
 }
-inline void fromC(const RfCodePosition& c, M_RfCodePosition& m) {
+[[maybe_unused]] inline void fromC(const RfCodePosition& c, M_RfCodePosition& m) {
     m.line = (uint32_t)(c.line);
     m.column = (uint32_t)(c.column);
 }
@@ -1819,7 +1819,7 @@ struct M_RfCodeDiagnostic {
     std::string message;
     std::string source;
 };
-inline void toC(const M_RfCodeDiagnostic& m, RfCodeDiagnostic& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfCodeDiagnostic& m, RfCodeDiagnostic& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC;
     c.pNext = nullptr;
     toC(m.start, c.start, s);
@@ -1830,7 +1830,7 @@ inline void toC(const M_RfCodeDiagnostic& m, RfCodeDiagnostic& c, Scratch& s) {
     c.source = m.source.empty() ? nullptr : m.source.data();
     c.sourceLength = m.source.size();
 }
-inline void fromC(const RfCodeDiagnostic& c, M_RfCodeDiagnostic& m) {
+[[maybe_unused]] inline void fromC(const RfCodeDiagnostic& c, M_RfCodeDiagnostic& m) {
     fromC(c.start, m.start);
     fromC(c.end, m.end);
     m.severity = c.severity;
@@ -1843,14 +1843,14 @@ struct M_RfCodeMarker {
     uint32_t line{};
     RfCodeMarkerKind kind{};
 };
-inline void toC(const M_RfCodeMarker& m, RfCodeMarker& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfCodeMarker& m, RfCodeMarker& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_CODE_MARKER;
     c.pNext = nullptr;
     c.line = (uint32_t)(m.line);
     c.kind = m.kind;
 }
-inline void fromC(const RfCodeMarker& c, M_RfCodeMarker& m) {
+[[maybe_unused]] inline void fromC(const RfCodeMarker& c, M_RfCodeMarker& m) {
     m.line = (uint32_t)(c.line);
     m.kind = c.kind;
 }
@@ -1860,12 +1860,12 @@ struct M_RfCodeFoldRange {
     uint32_t firstLine{};
     uint32_t lastLine{};
 };
-inline void toC(const M_RfCodeFoldRange& m, RfCodeFoldRange& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfCodeFoldRange& m, RfCodeFoldRange& c, Scratch& s) {
     (void)s;
     c.firstLine = (uint32_t)(m.firstLine);
     c.lastLine = (uint32_t)(m.lastLine);
 }
-inline void fromC(const RfCodeFoldRange& c, M_RfCodeFoldRange& m) {
+[[maybe_unused]] inline void fromC(const RfCodeFoldRange& c, M_RfCodeFoldRange& m) {
     m.firstLine = (uint32_t)(c.firstLine);
     m.lastLine = (uint32_t)(c.lastLine);
 }
@@ -1876,14 +1876,14 @@ struct M_RfCodeTextEdit {
     uint64_t end{};
     std::string text;
 };
-inline void toC(const M_RfCodeTextEdit& m, RfCodeTextEdit& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfCodeTextEdit& m, RfCodeTextEdit& c, Scratch& s) {
     (void)s;
     c.start = (uint64_t)(m.start);
     c.end = (uint64_t)(m.end);
     c.text = m.text.data();
     c.textLength = m.text.size();
 }
-inline void fromC(const RfCodeTextEdit& c, M_RfCodeTextEdit& m) {
+[[maybe_unused]] inline void fromC(const RfCodeTextEdit& c, M_RfCodeTextEdit& m) {
     m.start = (uint64_t)(c.start);
     m.end = (uint64_t)(c.end);
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
@@ -1902,7 +1902,7 @@ struct M_RfCodeEvent {
     uint32_t trigger{};
     std::string text;
 };
-inline void toC(const M_RfCodeEvent& m, RfCodeEvent& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfCodeEvent& m, RfCodeEvent& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_CODE_EVENT;
     c.pNext = nullptr;
     c.type = m.type;
@@ -1917,7 +1917,7 @@ inline void toC(const M_RfCodeEvent& m, RfCodeEvent& c, Scratch& s) {
     c.text = m.text.data();
     c.textLength = m.text.size();
 }
-inline void fromC(const RfCodeEvent& c, M_RfCodeEvent& m) {
+[[maybe_unused]] inline void fromC(const RfCodeEvent& c, M_RfCodeEvent& m) {
     m.type = c.type;
     m.offset = (uint64_t)(c.offset);
     m.removed = (uint64_t)(c.removed);
@@ -1942,7 +1942,7 @@ struct M_RfGridColumn {
     std::string prefix;
     std::string suffix;
 };
-inline void toC(const M_RfGridColumn& m, RfGridColumn& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfGridColumn& m, RfGridColumn& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_GRID_COLUMN;
     c.pNext = nullptr;
@@ -1961,7 +1961,7 @@ inline void toC(const M_RfGridColumn& m, RfGridColumn& c, Scratch& s) {
     c.suffix = m.suffix.empty() ? nullptr : m.suffix.data();
     c.suffixLength = m.suffix.size();
 }
-inline void fromC(const RfGridColumn& c, M_RfGridColumn& m) {
+[[maybe_unused]] inline void fromC(const RfGridColumn& c, M_RfGridColumn& m) {
     m.key.assign(c.key ? c.key : "", c.key ? c.keyLength : 0);
     m.title.assign(c.title ? c.title : "", c.title ? c.titleLength : 0);
     m.kind = c.kind;
@@ -1986,7 +1986,7 @@ struct M_RfGridEvent {
     M_RfValue oldValue;
     std::string name;
 };
-inline void toC(const M_RfGridEvent& m, RfGridEvent& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfGridEvent& m, RfGridEvent& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_GRID_EVENT;
     c.pNext = nullptr;
     c.type = m.type;
@@ -2001,7 +2001,7 @@ inline void toC(const M_RfGridEvent& m, RfGridEvent& c, Scratch& s) {
     c.name = m.name.data();
     c.nameLength = m.name.size();
 }
-inline void fromC(const RfGridEvent& c, M_RfGridEvent& m) {
+[[maybe_unused]] inline void fromC(const RfGridEvent& c, M_RfGridEvent& m) {
     m.type = c.type;
     m.row = (uint32_t)(c.row);
     m.dataRow = (uint32_t)(c.dataRow);
@@ -2021,14 +2021,14 @@ struct M_RfGridRange {
     uint32_t column0{};
     uint32_t column1{};
 };
-inline void toC(const M_RfGridRange& m, RfGridRange& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfGridRange& m, RfGridRange& c, Scratch& s) {
     (void)s;
     c.row0 = (uint32_t)(m.row0);
     c.row1 = (uint32_t)(m.row1);
     c.column0 = (uint32_t)(m.column0);
     c.column1 = (uint32_t)(m.column1);
 }
-inline void fromC(const RfGridRange& c, M_RfGridRange& m) {
+[[maybe_unused]] inline void fromC(const RfGridRange& c, M_RfGridRange& m) {
     m.row0 = (uint32_t)(c.row0);
     m.row1 = (uint32_t)(c.row1);
     m.column0 = (uint32_t)(c.column0);
@@ -2045,7 +2045,7 @@ struct M_RfUndoState {
     uint32_t undoCount{};
     uint32_t redoCount{};
 };
-inline void toC(const M_RfUndoState& m, RfUndoState& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfUndoState& m, RfUndoState& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_UNDO_STATE;
     c.pNext = nullptr;
@@ -2059,7 +2059,7 @@ inline void toC(const M_RfUndoState& m, RfUndoState& c, Scratch& s) {
     c.undoCount = (uint32_t)(m.undoCount);
     c.redoCount = (uint32_t)(m.redoCount);
 }
-inline void fromC(const RfUndoState& c, M_RfUndoState& m) {
+[[maybe_unused]] inline void fromC(const RfUndoState& c, M_RfUndoState& m) {
     m.canUndo = (c.canUndo) != 0;
     m.canRedo = (c.canRedo) != 0;
     m.clean = (c.clean) != 0;
@@ -2077,7 +2077,7 @@ struct M_RfDiagnostic {
     RfTypeId type{};
     std::string message;
 };
-inline void toC(const M_RfDiagnostic& m, RfDiagnostic& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfDiagnostic& m, RfDiagnostic& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC;
     c.pNext = nullptr;
@@ -2088,7 +2088,7 @@ inline void toC(const M_RfDiagnostic& m, RfDiagnostic& c, Scratch& s) {
     c.message = m.message.data();
     c.messageLength = m.message.size();
 }
-inline void fromC(const RfDiagnostic& c, M_RfDiagnostic& m) {
+[[maybe_unused]] inline void fromC(const RfDiagnostic& c, M_RfDiagnostic& m) {
     m.severity = c.severity;
     m.owner = c.owner;
     m.node = c.node;
@@ -2111,7 +2111,7 @@ struct M_RfScriptInfo {
     bool external{};
     bool running{};
 };
-inline void toC(const M_RfScriptInfo& m, RfScriptInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfScriptInfo& m, RfScriptInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO;
     c.pNext = nullptr;
@@ -2131,7 +2131,7 @@ inline void toC(const M_RfScriptInfo& m, RfScriptInfo& c, Scratch& s) {
     c.external = (RfBool32)((m.external) ? 1 : 0);
     c.running = (RfBool32)((m.running) ? 1 : 0);
 }
-inline void fromC(const RfScriptInfo& c, M_RfScriptInfo& m) {
+[[maybe_unused]] inline void fromC(const RfScriptInfo& c, M_RfScriptInfo& m) {
     m.script = c.script;
     m.type.assign(c.type ? c.type : "", c.type ? c.typeLength : 0);
     m.source.assign(c.source ? c.source : "", c.source ? c.sourceLength : 0);
@@ -2154,7 +2154,7 @@ struct M_RfScriptDiagnostic {
     RfNode node{};
     std::string message;
 };
-inline void toC(const M_RfScriptDiagnostic& m, RfScriptDiagnostic& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfScriptDiagnostic& m, RfScriptDiagnostic& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC;
     c.pNext = nullptr;
@@ -2165,7 +2165,7 @@ inline void toC(const M_RfScriptDiagnostic& m, RfScriptDiagnostic& c, Scratch& s
     c.message = m.message.data();
     c.messageLength = m.message.size();
 }
-inline void fromC(const RfScriptDiagnostic& c, M_RfScriptDiagnostic& m) {
+[[maybe_unused]] inline void fromC(const RfScriptDiagnostic& c, M_RfScriptDiagnostic& m) {
     m.severity = c.severity;
     m.line = (uint32_t)(c.line);
     m.column = (uint32_t)(c.column);
@@ -2272,14 +2272,14 @@ struct M_RfMeshVertex {
     float uv[2]{};
     uint32_t color{};
 };
-inline void toC(const M_RfMeshVertex& m, RfMeshVertex& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfMeshVertex& m, RfMeshVertex& c, Scratch& s) {
     (void)s;
     for (int i = 0; i < 3; i++) c.position[i] = (float)(m.position[i]);
     for (int i = 0; i < 3; i++) c.normal[i] = (float)(m.normal[i]);
     for (int i = 0; i < 2; i++) c.uv[i] = (float)(m.uv[i]);
     c.color = (uint32_t)(m.color);
 }
-inline void fromC(const RfMeshVertex& c, M_RfMeshVertex& m) {
+[[maybe_unused]] inline void fromC(const RfMeshVertex& c, M_RfMeshVertex& m) {
     for (int i = 0; i < 3; i++) m.position[i] = (float)(c.position[i]);
     for (int i = 0; i < 3; i++) m.normal[i] = (float)(c.normal[i]);
     for (int i = 0; i < 2; i++) m.uv[i] = (float)(c.uv[i]);
@@ -2301,7 +2301,7 @@ struct M_RfDraw3d {
     float inflate{};
     float specular{};
 };
-inline void toC(const M_RfDraw3d& m, RfDraw3d& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfDraw3d& m, RfDraw3d& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_DRAW_3D;
     c.pNext = nullptr;
@@ -2319,7 +2319,7 @@ inline void toC(const M_RfDraw3d& m, RfDraw3d& c, Scratch& s) {
     c.inflate = (float)(m.inflate);
     c.specular = (float)(m.specular);
 }
-inline void fromC(const RfDraw3d& c, M_RfDraw3d& m) {
+[[maybe_unused]] inline void fromC(const RfDraw3d& c, M_RfDraw3d& m) {
     m.mesh.assign(c.mesh ? c.mesh : "", c.mesh ? c.meshLength : 0);
     for (int i = 0; i < 16; i++) m.model[i] = (float)(c.model[i]);
     m.color = (uint32_t)(c.color);
@@ -2344,7 +2344,7 @@ struct M_RfScene3d {
     uint32_t ambient{};
     uint32_t samples{};
 };
-inline void toC(const M_RfScene3d& m, RfScene3d& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfScene3d& m, RfScene3d& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_SCENE_3D;
     c.pNext = nullptr;
@@ -2356,7 +2356,7 @@ inline void toC(const M_RfScene3d& m, RfScene3d& c, Scratch& s) {
     c.ambient = (uint32_t)(m.ambient);
     c.samples = (uint32_t)(m.samples);
 }
-inline void fromC(const RfScene3d& c, M_RfScene3d& m) {
+[[maybe_unused]] inline void fromC(const RfScene3d& c, M_RfScene3d& m) {
     m.clearColor = (uint32_t)(c.clearColor);
     for (int i = 0; i < 16; i++) m.view[i] = (float)(c.view[i]);
     for (int i = 0; i < 16; i++) m.projection[i] = (float)(c.projection[i]);
@@ -2383,7 +2383,7 @@ struct M_RfTargetPass {
     uint32_t frameIndex{};
     uint32_t framesInFlight{};
 };
-inline void toC(const M_RfTargetPass& m, RfTargetPass& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfTargetPass& m, RfTargetPass& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_TARGET_PASS;
     c.pNext = nullptr;
@@ -2397,7 +2397,7 @@ inline void toC(const M_RfTargetPass& m, RfTargetPass& c, Scratch& s) {
     c.frameIndex = (uint32_t)(m.frameIndex);
     c.framesInFlight = (uint32_t)(m.framesInFlight);
 }
-inline void fromC(const RfTargetPass& c, M_RfTargetPass& m) {
+[[maybe_unused]] inline void fromC(const RfTargetPass& c, M_RfTargetPass& m) {
     m.api = c.api;
     m.queueFamily = (uint32_t)(c.queueFamily);
     m.image = (uint64_t)(c.image);
@@ -2414,14 +2414,14 @@ struct M_RfHttpHeader {
     std::string name;
     std::string value;
 };
-inline void toC(const M_RfHttpHeader& m, RfHttpHeader& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfHttpHeader& m, RfHttpHeader& c, Scratch& s) {
     (void)s;
     c.name = m.name.data();
     c.nameLength = m.name.size();
     c.value = m.value.data();
     c.valueLength = m.value.size();
 }
-inline void fromC(const RfHttpHeader& c, M_RfHttpHeader& m) {
+[[maybe_unused]] inline void fromC(const RfHttpHeader& c, M_RfHttpHeader& m) {
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     m.value.assign(c.value ? c.value : "", c.value ? c.valueLength : 0);
 }
@@ -2433,7 +2433,7 @@ struct M_RfFormField {
     std::string fileName;
     std::string contentType;
 };
-inline void toC(const M_RfFormField& m, RfFormField& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfFormField& m, RfFormField& c, Scratch& s) {
     (void)s;
     c.name = m.name.data();
     c.nameLength = m.name.size();
@@ -2444,7 +2444,7 @@ inline void toC(const M_RfFormField& m, RfFormField& c, Scratch& s) {
     c.contentType = m.contentType.empty() ? nullptr : m.contentType.data();
     c.contentTypeLength = m.contentType.size();
 }
-inline void fromC(const RfFormField& c, M_RfFormField& m) {
+[[maybe_unused]] inline void fromC(const RfFormField& c, M_RfFormField& m) {
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     m.value.assign(c.value ? c.value : "", c.value ? c.valueLength : 0);
     m.fileName.assign(c.fileName ? c.fileName : "", c.fileName ? c.fileNameLength : 0);
@@ -2471,7 +2471,7 @@ struct M_RfFetchInfo {
     RfNode node{};
     std::string actionName;
 };
-inline void toC(const M_RfFetchInfo& m, RfFetchInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfFetchInfo& m, RfFetchInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_FETCH_INFO;
     c.pNext = nullptr;
     c.url = m.url.data();
@@ -2517,7 +2517,7 @@ inline void toC(const M_RfFetchInfo& m, RfFetchInfo& c, Scratch& s) {
     c.actionName = m.actionName.empty() ? nullptr : m.actionName.data();
     c.actionNameLength = m.actionName.size();
 }
-inline void fromC(const RfFetchInfo& c, M_RfFetchInfo& m) {
+[[maybe_unused]] inline void fromC(const RfFetchInfo& c, M_RfFetchInfo& m) {
     m.url.assign(c.url ? c.url : "", c.url ? c.urlLength : 0);
     m.method = c.method;
     m.customMethod.assign(c.customMethod ? c.customMethod : "", c.customMethod ? c.customMethodLength : 0);
@@ -2545,7 +2545,7 @@ struct M_RfFetchEvent {
     uint64_t bytesReceived{};
     uint64_t bytesToReceive{};
 };
-inline void toC(const M_RfFetchEvent& m, RfFetchEvent& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfFetchEvent& m, RfFetchEvent& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_FETCH_EVENT;
     c.pNext = nullptr;
@@ -2559,7 +2559,7 @@ inline void toC(const M_RfFetchEvent& m, RfFetchEvent& c, Scratch& s) {
     c.bytesReceived = (uint64_t)(m.bytesReceived);
     c.bytesToReceive = (uint64_t)(m.bytesToReceive);
 }
-inline void fromC(const RfFetchEvent& c, M_RfFetchEvent& m) {
+[[maybe_unused]] inline void fromC(const RfFetchEvent& c, M_RfFetchEvent& m) {
     m.type = c.type;
     m.status = (uint32_t)(c.status);
     m.error = c.error;
@@ -2582,7 +2582,7 @@ struct M_RfSocketInfo {
     RfNode node{};
     std::string actionName;
 };
-inline void toC(const M_RfSocketInfo& m, RfSocketInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfSocketInfo& m, RfSocketInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_SOCKET_INFO;
     c.pNext = nullptr;
     c.url = m.url.data();
@@ -2605,7 +2605,7 @@ inline void toC(const M_RfSocketInfo& m, RfSocketInfo& c, Scratch& s) {
     c.actionName = m.actionName.empty() ? nullptr : m.actionName.data();
     c.actionNameLength = m.actionName.size();
 }
-inline void fromC(const RfSocketInfo& c, M_RfSocketInfo& m) {
+[[maybe_unused]] inline void fromC(const RfSocketInfo& c, M_RfSocketInfo& m) {
     m.url.assign(c.url ? c.url : "", c.url ? c.urlLength : 0);
     m.kind = c.kind;
     m.protocols.assign(c.protocols ? c.protocols : "", c.protocols ? c.protocolsLength : 0);
@@ -2626,7 +2626,7 @@ struct M_RfSocketEvent {
     bool clean{};
     RfNetError error{};
 };
-inline void toC(const M_RfSocketEvent& m, RfSocketEvent& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfSocketEvent& m, RfSocketEvent& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT;
     c.pNext = nullptr;
@@ -2641,7 +2641,7 @@ inline void toC(const M_RfSocketEvent& m, RfSocketEvent& c, Scratch& s) {
     c.clean = (RfBool32)((m.clean) ? 1 : 0);
     c.error = m.error;
 }
-inline void fromC(const RfSocketEvent& c, M_RfSocketEvent& m) {
+[[maybe_unused]] inline void fromC(const RfSocketEvent& c, M_RfSocketEvent& m) {
     m.type = c.type;
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
@@ -2656,7 +2656,7 @@ struct M_RfStoreInfo {
     RfStoreBackend backend{};
     std::string path;
 };
-inline void toC(const M_RfStoreInfo& m, RfStoreInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreInfo& m, RfStoreInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_STORE_INFO;
     c.pNext = nullptr;
@@ -2664,7 +2664,7 @@ inline void toC(const M_RfStoreInfo& m, RfStoreInfo& c, Scratch& s) {
     c.path = m.path.data();
     c.pathLength = m.path.size();
 }
-inline void fromC(const RfStoreInfo& c, M_RfStoreInfo& m) {
+[[maybe_unused]] inline void fromC(const RfStoreInfo& c, M_RfStoreInfo& m) {
     m.backend = c.backend;
     m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);
 }
@@ -2674,13 +2674,13 @@ struct M_RfStoreField {
     std::string name;
     RfStoreFieldKind kind{};
 };
-inline void toC(const M_RfStoreField& m, RfStoreField& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreField& m, RfStoreField& c, Scratch& s) {
     (void)s;
     c.name = m.name.data();
     c.nameLength = m.name.size();
     c.kind = m.kind;
 }
-inline void fromC(const RfStoreField& c, M_RfStoreField& m) {
+[[maybe_unused]] inline void fromC(const RfStoreField& c, M_RfStoreField& m) {
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
     m.kind = c.kind;
 }
@@ -2690,13 +2690,13 @@ struct M_RfStoreIndex {
     std::string fields;
     bool unique{};
 };
-inline void toC(const M_RfStoreIndex& m, RfStoreIndex& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreIndex& m, RfStoreIndex& c, Scratch& s) {
     (void)s;
     c.fields = m.fields.data();
     c.fieldsLength = m.fields.size();
     c.unique = (RfBool32)((m.unique) ? 1 : 0);
 }
-inline void fromC(const RfStoreIndex& c, M_RfStoreIndex& m) {
+[[maybe_unused]] inline void fromC(const RfStoreIndex& c, M_RfStoreIndex& m) {
     m.fields.assign(c.fields ? c.fields : "", c.fields ? c.fieldsLength : 0);
     m.unique = (c.unique) != 0;
 }
@@ -2707,7 +2707,7 @@ struct M_RfStoreCollectionInfo {
     ArrRef pFields;
     ArrRef pIndexes;
 };
-inline void toC(const M_RfStoreCollectionInfo& m, RfStoreCollectionInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreCollectionInfo& m, RfStoreCollectionInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO;
     c.pNext = nullptr;
     c.name = m.name.data();
@@ -2727,7 +2727,7 @@ inline void toC(const M_RfStoreCollectionInfo& m, RfStoreCollectionInfo& c, Scra
         c.indexCount = (uint32_t)n;
     }
 }
-inline void fromC(const RfStoreCollectionInfo& c, M_RfStoreCollectionInfo& m) {
+[[maybe_unused]] inline void fromC(const RfStoreCollectionInfo& c, M_RfStoreCollectionInfo& m) {
     m.name.assign(c.name ? c.name : "", c.name ? c.nameLength : 0);
 }
 
@@ -2738,7 +2738,7 @@ struct M_RfStoreWrite {
     M_RfValue key;
     ArrRef pFields;
 };
-inline void toC(const M_RfStoreWrite& m, RfStoreWrite& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreWrite& m, RfStoreWrite& c, Scratch& s) {
     c.kind = m.kind;
     c.collection = m.collection.data();
     c.collectionLength = m.collection.size();
@@ -2751,7 +2751,7 @@ inline void toC(const M_RfStoreWrite& m, RfStoreWrite& c, Scratch& s) {
         c.fieldCount = (uint32_t)n;
     }
 }
-inline void fromC(const RfStoreWrite& c, M_RfStoreWrite& m) {
+[[maybe_unused]] inline void fromC(const RfStoreWrite& c, M_RfStoreWrite& m) {
     m.kind = c.kind;
     m.collection.assign(c.collection ? c.collection : "", c.collection ? c.collectionLength : 0);
     fromC(c.key, m.key);
@@ -2762,7 +2762,7 @@ struct M_RfStoreWriteInfo {
     ArrRef pWrites;
     uint32_t origin{};
 };
-inline void toC(const M_RfStoreWriteInfo& m, RfStoreWriteInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreWriteInfo& m, RfStoreWriteInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO;
     c.pNext = nullptr;
     if (m.pWrites.p && m.pWrites.p->GetSize()) {
@@ -2774,7 +2774,7 @@ inline void toC(const M_RfStoreWriteInfo& m, RfStoreWriteInfo& c, Scratch& s) {
     }
     c.origin = (uint32_t)(m.origin);
 }
-inline void fromC(const RfStoreWriteInfo& c, M_RfStoreWriteInfo& m) {
+[[maybe_unused]] inline void fromC(const RfStoreWriteInfo& c, M_RfStoreWriteInfo& m) {
     m.origin = (uint32_t)(c.origin);
 }
 
@@ -2784,13 +2784,13 @@ struct M_RfStoreApplyResult {
     uint32_t changes{};
     uint32_t errors{};
 };
-inline void toC(const M_RfStoreApplyResult& m, RfStoreApplyResult& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreApplyResult& m, RfStoreApplyResult& c, Scratch& s) {
     (void)s;
     c.committed = (uint32_t)(m.committed);
     c.changes = (uint32_t)(m.changes);
     c.errors = (uint32_t)(m.errors);
 }
-inline void fromC(const RfStoreApplyResult& c, M_RfStoreApplyResult& m) {
+[[maybe_unused]] inline void fromC(const RfStoreApplyResult& c, M_RfStoreApplyResult& m) {
     m.committed = (uint32_t)(c.committed);
     m.changes = (uint32_t)(c.changes);
     m.errors = (uint32_t)(c.errors);
@@ -2802,13 +2802,13 @@ struct M_RfStoreCondition {
     RfStoreCompare compare{};
     M_RfValue value;
 };
-inline void toC(const M_RfStoreCondition& m, RfStoreCondition& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreCondition& m, RfStoreCondition& c, Scratch& s) {
     c.field = m.field.data();
     c.fieldLength = m.field.size();
     c.compare = m.compare;
     toC(m.value, c.value, s);
 }
-inline void fromC(const RfStoreCondition& c, M_RfStoreCondition& m) {
+[[maybe_unused]] inline void fromC(const RfStoreCondition& c, M_RfStoreCondition& m) {
     m.field.assign(c.field ? c.field : "", c.field ? c.fieldLength : 0);
     m.compare = c.compare;
     fromC(c.value, m.value);
@@ -2819,13 +2819,13 @@ struct M_RfStoreSortKey {
     std::string field;
     bool descending{};
 };
-inline void toC(const M_RfStoreSortKey& m, RfStoreSortKey& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreSortKey& m, RfStoreSortKey& c, Scratch& s) {
     (void)s;
     c.field = m.field.data();
     c.fieldLength = m.field.size();
     c.descending = (RfBool32)((m.descending) ? 1 : 0);
 }
-inline void fromC(const RfStoreSortKey& c, M_RfStoreSortKey& m) {
+[[maybe_unused]] inline void fromC(const RfStoreSortKey& c, M_RfStoreSortKey& m) {
     m.field.assign(c.field ? c.field : "", c.field ? c.fieldLength : 0);
     m.descending = (c.descending) != 0;
 }
@@ -2840,7 +2840,7 @@ struct M_RfStoreQueryInfo {
     uint32_t offset{};
     uint32_t limit{};
 };
-inline void toC(const M_RfStoreQueryInfo& m, RfStoreQueryInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreQueryInfo& m, RfStoreQueryInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_STORE_QUERY_INFO;
     c.pNext = nullptr;
     c.collection = m.collection.data();
@@ -2866,7 +2866,7 @@ inline void toC(const M_RfStoreQueryInfo& m, RfStoreQueryInfo& c, Scratch& s) {
     c.offset = (uint32_t)(m.offset);
     c.limit = (uint32_t)(m.limit);
 }
-inline void fromC(const RfStoreQueryInfo& c, M_RfStoreQueryInfo& m) {
+[[maybe_unused]] inline void fromC(const RfStoreQueryInfo& c, M_RfStoreQueryInfo& m) {
     m.collection.assign(c.collection ? c.collection : "", c.collection ? c.collectionLength : 0);
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
     m.textFields.assign(c.textFields ? c.textFields : "", c.textFields ? c.textFieldsLength : 0);
@@ -2881,14 +2881,14 @@ struct M_RfStoreQueryState {
     uint32_t pendingChanges{};
     uint64_t version{};
 };
-inline void toC(const M_RfStoreQueryState& m, RfStoreQueryState& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreQueryState& m, RfStoreQueryState& c, Scratch& s) {
     (void)s;
     c.rowCount = (uint32_t)(m.rowCount);
     c.total = (uint32_t)(m.total);
     c.pendingChanges = (uint32_t)(m.pendingChanges);
     c.version = (uint64_t)(m.version);
 }
-inline void fromC(const RfStoreQueryState& c, M_RfStoreQueryState& m) {
+[[maybe_unused]] inline void fromC(const RfStoreQueryState& c, M_RfStoreQueryState& m) {
     m.rowCount = (uint32_t)(c.rowCount);
     m.total = (uint32_t)(c.total);
     m.pendingChanges = (uint32_t)(c.pendingChanges);
@@ -2902,13 +2902,13 @@ struct M_RfStoreChange {
     uint32_t toIndex{};
     M_RfValue key;
 };
-inline void toC(const M_RfStoreChange& m, RfStoreChange& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreChange& m, RfStoreChange& c, Scratch& s) {
     c.kind = m.kind;
     c.index = (uint32_t)(m.index);
     c.toIndex = (uint32_t)(m.toIndex);
     toC(m.key, c.key, s);
 }
-inline void fromC(const RfStoreChange& c, M_RfStoreChange& m) {
+[[maybe_unused]] inline void fromC(const RfStoreChange& c, M_RfStoreChange& m) {
     m.kind = c.kind;
     m.index = (uint32_t)(c.index);
     m.toIndex = (uint32_t)(c.toIndex);
@@ -2922,7 +2922,7 @@ struct M_RfStoreViewInfo {
     std::string path;
     std::string fields;
 };
-inline void toC(const M_RfStoreViewInfo& m, RfStoreViewInfo& c, Scratch& s) {
+[[maybe_unused]] inline void toC(const M_RfStoreViewInfo& m, RfStoreViewInfo& c, Scratch& s) {
     (void)s;
     c.sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO;
     c.pNext = nullptr;
@@ -2933,7 +2933,7 @@ inline void toC(const M_RfStoreViewInfo& m, RfStoreViewInfo& c, Scratch& s) {
     c.fields = m.fields.data();
     c.fieldsLength = m.fields.size();
 }
-inline void fromC(const RfStoreViewInfo& c, M_RfStoreViewInfo& m) {
+[[maybe_unused]] inline void fromC(const RfStoreViewInfo& c, M_RfStoreViewInfo& m) {
     m.kind = c.kind;
     m.node = c.node;
     m.path.assign(c.path ? c.path : "", c.path ? c.pathLength : 0);

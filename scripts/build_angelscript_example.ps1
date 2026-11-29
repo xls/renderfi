@@ -123,7 +123,9 @@ try {
         $files = @(Get-ChildItem -Path "$as\angelscript\source" -Filter *.cpp | Sort-Object Name | ForEach-Object { "$as\angelscript\source\$($_.Name)" })
         foreach ($f in $addons) { $files += "$as\add_on\$f" }
         # each file to its own object, $jobs at a time (/MP; clang-cl takes one at a time)
-        Invoke-Tool $cxx ($common + @("/MP$jobs", "/c", "/Fo$asobj\") + $files)
+        $parallel = @()
+        if ((Split-Path -Leaf $cxx) -ieq "cl.exe") { $parallel = @("/MP$jobs") }
+        Invoke-Tool $cxx ($common + $parallel + @("/c", "/Fo$asobj\") + $files)
         $objects = @(Get-ChildItem -Path $asobj -Filter *.obj | Sort-Object Name | ForEach-Object { "$asobj\$($_.Name)" })
         # lib.exe comes with cl; llvm-lib.exe is next to a clang-cl
         $ar = Find-Program "lib.exe"
@@ -151,7 +153,7 @@ try {
         Invoke-Tool $cxx ($flags + @("/c", "bindings\angelscript\renderfi_as.cpp", "/Fo$object"))
     }
     Invoke-Tool $cxx ($flags + @("/c", "examples\angelscript\host.cpp", "/Fo$out\host.obj"))
-    Invoke-Tool $cxx (@("/nologo", "/MD", "$out\host.obj", $object, "/Fe$out\rf_as_host.exe", "/link", $aslib, $lib) + $native)
+    Invoke-Tool $cxx (@("/nologo", "/MD", "$out\host.obj", $object, "/Fe$out\rf_as_host.exe", "/link", $aslib, $lib) + $native + $RuntimeLibs)
     Write-Output "built $out\rf_as_host.exe"
 
     # the example plugin in C as a DLL, for the test of native plugins

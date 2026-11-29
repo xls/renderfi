@@ -98,12 +98,41 @@ function Import-VisualStudioEnv([string]$VisualStudio) {
         $at = $line.IndexOf("=")
         if ($at -le 0) { continue }
         $name = $line.Substring(0, $at)
-        if (@("PATH", "INCLUDE", "LIB", "LIBPATH") -contains $name.ToUpperInvariant()) {
+        if (@("PATH", "INCLUDE", "LIB", "LIBPATH", "VSCMD_ARG_TGT_ARCH", "VSCMD_ARG_HOST_ARCH") -contains $name.ToUpperInvariant()) {
             [Environment]::SetEnvironmentVariable($name, $line.Substring($at + 1))
         }
     }
     return $true
 }
+
+# The machine the Rust library is built for, as Visual Studio names its
+# library folders: x64, or arm64 on an ARM64 Windows.
+function Get-TargetArch {
+    if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { return "arm64" }
+    return "x64"
+}
+
+# True when the folders in LIB hold the C and C++ runtime libraries that
+# /MD needs (ucrt.lib, vcruntime.lib, msvcprt.lib) for the target machine.
+# A "Developer Command Prompt" is x86 by default: its LIB has the 32-bit
+# libraries, the linker skips them for x64 objects (warning LNK4272), and the
+# link then misses strlen, memcpy and operator delete.
+function Test-RuntimeLibs {
+    $arch = Get-TargetArch
+    if ($env:VSCMD_ARG_TGT_ARCH -and $env:VSCMD_ARG_TGT_ARCH -ine $arch) { return $false }
+    $dirs = @(([string]$env:LIB) -split ";" | Where-Object { $_ -match "[\\/]$arch([\\/]|$)" })
+    foreach ($lib in "ucrt.lib", "vcruntime.lib", "msvcprt.lib") {
+        $found = $false
+        foreach ($d in $dirs) { if (Test-Path (Join-Path $d $lib)) { $found = $true; break } }
+        if (-not $found) { return $false }
+    }
+    return $true
+}
+
+# The libraries of the C and C++ runtime that /MD code links against. Named
+# on the link line as well, so a missing one is a clear "cannot open" error
+# instead of hundreds of unresolved symbols.
+$RuntimeLibs = @("msvcrt.lib", "vcruntime.lib", "ucrt.lib", "msvcprt.lib")
 
 # The compiler for the C and C++ examples, as a full path, or $null when
 # there is none. It is one that takes the options of cl: $FromEnv (the value
@@ -115,8 +144,14 @@ function Import-VisualStudioEnv([string]$VisualStudio) {
 # linker. Those variables stay in a PowerShell session that runs the script.
 function Get-Compiler([string]$FromEnv) {
     $studio = Get-VisualStudio
-    if ($studio -and -not (Find-Program "cl.exe")) {
+    # load Visual Studio's PATH, INCLUDE and LIB when cl is not found, or
+    # when LIB does not reach the C runtime (a shell set up only half way:
+    # the link then misses strlen, memcpy and operator delete)
+    if ($studio -and (-not (Find-Program "cl.exe") -or -not (Test-RuntimeLibs))) {
         [void](Import-VisualStudioEnv $studio)
+    }
+    if (-not (Test-RuntimeLibs)) {
+        Write-Err "the $(Get-TargetArch) C runtime libraries are not in LIB (an x86 Developer Command Prompt?): run from a plain prompt, an x64 Native Tools prompt, or set LIB for $(Get-TargetArch)"
     }
     if ($FromEnv) { return (Find-Program $FromEnv) }
     $cpu = "x64"
@@ -189,7 +224,7 @@ function Build-Example {
     $list = @("/nologo", "/std:$Std", "/W4", "/O2", "/MD", "/utf-8", "/D_CRT_SECURE_NO_WARNINGS", "/Iinclude", "/Iscripts\windows")
     if ($Std -like "c++*") { $list += @("/EHsc", "/permissive-") }
     $list += $Sources
-    $list += @("/Foout\obj\", "/Fe$Exe", "/link", $Library)
+    $list += @("/Foout\obj\", "/Fe$Exe", "/link", $Library) + $RuntimeLibs
     $list += $NativeLibs
     Invoke-Tool $Compiler $list
 }
