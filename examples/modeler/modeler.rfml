@@ -252,7 +252,8 @@
           <!-- The timeline (apps/modeler/crates/timeline): the app fills it with TimelineView::new. -->
           <timeline id="timeline"/>
         </dock-panel>
-        <!-- The materials of the scene (apps/modeler/src/materials.rs). -->
+        <!-- The materials of the scene (apps/modeler/src/materials.rs). The app gives the
+             map thumbnails their pictures. -->
         <dock-panel id="materials" class="materials" title="Materials" title-key="panel.materials">
           <box class="mat-side">
             <box class="mat-tools">
@@ -269,7 +270,7 @@
             <property-grid id="mat-props" class="mat-props" on-change="mat.props" label-key="panel.materials"/>
             <box class="mat-maps">
               <box class="mat-map" on-drop="mat.drop.base" drop-accept="files" label="Drop an image file here" label-key="tip.map-drop">
-                <image class="mat-thumb" src="mat-map-base"/>
+                <image id="map-thumb-base" class="mat-thumb"/>
                 <box class="mat-map-side">
                   <text class="mat-map-name" text-key="map.base">Base Color</text>
                   <text class="mat-map-file" id="map-file-base">—</text>
@@ -280,7 +281,7 @@
                 </box>
               </box>
               <box class="mat-map" on-drop="mat.drop.metal-rough" drop-accept="files" label="Drop an image file here" label-key="tip.map-drop">
-                <image class="mat-thumb" src="mat-map-metal-rough"/>
+                <image id="map-thumb-metal-rough" class="mat-thumb"/>
                 <box class="mat-map-side">
                   <text class="mat-map-name" text-key="map.metal-rough">Metallic-Roughness</text>
                   <text class="mat-map-file" id="map-file-metal-rough">—</text>
@@ -291,7 +292,7 @@
                 </box>
               </box>
               <box class="mat-map" on-drop="mat.drop.normal" drop-accept="files" label="Drop an image file here" label-key="tip.map-drop">
-                <image class="mat-thumb" src="mat-map-normal"/>
+                <image id="map-thumb-normal" class="mat-thumb"/>
                 <box class="mat-map-side">
                   <text class="mat-map-name" text-key="map.normal">Normal</text>
                   <text class="mat-map-file" id="map-file-normal">—</text>
@@ -302,7 +303,7 @@
                 </box>
               </box>
               <box class="mat-map" on-drop="mat.drop.occlusion" drop-accept="files" label="Drop an image file here" label-key="tip.map-drop">
-                <image class="mat-thumb" src="mat-map-occlusion"/>
+                <image id="map-thumb-occlusion" class="mat-thumb"/>
                 <box class="mat-map-side">
                   <text class="mat-map-name" text-key="map.occlusion">Occlusion</text>
                   <text class="mat-map-file" id="map-file-occlusion">—</text>
@@ -313,7 +314,7 @@
                 </box>
               </box>
               <box class="mat-map" on-drop="mat.drop.emissive" drop-accept="files" label="Drop an image file here" label-key="tip.map-drop">
-                <image class="mat-thumb" src="mat-map-emissive"/>
+                <image id="map-thumb-emissive" class="mat-thumb"/>
                 <box class="mat-map-side">
                   <text class="mat-map-name" text-key="map.emissive">Emissive</text>
                   <text class="mat-map-file" id="map-file-emissive">—</text>

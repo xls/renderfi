@@ -118,8 +118,13 @@ impl Materials {
         if let Some(grid) = ui.find("mat-props") {
             widgets.set_property_schema(ui, grid, schema()).expect("material schema");
         }
+        // the thumbnails: pictures of the app, named here
         for slot in MapSlot::ALL {
-            ui.set_image(&format!("mat-map-{}", slot.name()), 1, 1, vec![0]);
+            let name = format!("mat-map-{}", slot.name());
+            ui.set_image(&name, 1, 1, vec![0]);
+            if let Some(n) = ui.find(&format!("map-thumb-{}", slot.name())) {
+                let _ = ui.set(n, "src", name);
+            }
         }
         Materials { seen: 0, current: None, followed: None, rows: Vec::new(), shown_current: None, row_nodes: Vec::new(), thumbs: [None; 5] }
     }
@@ -148,11 +153,18 @@ impl Materials {
 
     fn sync_list(&mut self, ui: &mut Ui, doc: &Doc) {
         let scene = doc.scene();
+        // how many objects use each material: one pass over the objects
+        let mut users = vec![0; scene.materials.len()];
+        for m in scene.iter().filter_map(|(_, o)| o.material) {
+            if let Some(n) = users.get_mut(m) {
+                *n += 1;
+            }
+        }
         let rows: Vec<Row> = scene
             .materials
             .iter()
-            .enumerate()
-            .map(|(i, m)| Row { name: m.name.clone(), color: srgb_color(m.base_color) | 0xFF00_0000, users: scene.iter().filter(|(_, o)| o.material == Some(i)).count() })
+            .zip(users)
+            .map(|(m, users)| Row { name: m.name.clone(), color: srgb_color(m.base_color) | 0xFF00_0000, users })
             .collect();
         if rows == self.rows && self.current == self.shown_current {
             return;
