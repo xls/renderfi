@@ -131,6 +131,7 @@ mod atlas;
 mod backend;
 mod boxes;
 mod device;
+mod keep;
 mod layers;
 mod renderer;
 mod space3d;
@@ -154,6 +155,7 @@ pub use layers::{
 };
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixels, TargetRenderer};
 pub use device::{CopySource, Device, PassTarget, PresentHook};
+pub use keep::Changed;
 pub use renderer::GpuRenderer;
 
 use crate::cpu::clamp_radius;
@@ -279,6 +281,8 @@ pub struct Clip {
 
 /// A clip rectangle that cuts nothing.
 pub const EVERYTHING: [f32; 4] = [-1.0e9, -1.0e9, 1.0e9, 1.0e9];
+/// The bounds of a batch without instances: a box that holds nothing.
+pub const NOTHING: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
 
 impl Clip {
     /// Local to device pixels.
@@ -315,7 +319,7 @@ impl Space {
 }
 
 /// A range of instances drawn with one pair of atlas pages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Batch {
     pub first: u32,
     pub count: u32,
@@ -335,6 +339,11 @@ pub struct Batch {
     /// The batch is one effect instance (`KIND_LAYER`, `KIND_BLUR`): it
     /// needs the fragment shader built with `EFFECTS`.
     pub effect: Effect,
+    /// A box around the device pixels its instances cover, inside their
+    /// clips (x0, y0, x1, y1). A shape can touch pixels a little outside
+    /// it (soft edges): see [`Batch::touches`]. [`EVERYTHING`] for a
+    /// batch that is not measured (effect instances).
+    pub bounds: [f32; 4],
 }
 
 /// What a batch with an effect instance needs (see `layers.rs`).
@@ -352,7 +361,17 @@ pub enum Effect {
 impl Batch {
     /// An empty batch of plain instances that starts at instance `first`.
     fn empty(first: u32, lcd: bool) -> Batch {
-        Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd, effect: Effect::None }
+        Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd, effect: Effect::None, bounds: NOTHING }
+    }
+
+    /// True when an instance of the batch can touch a pixel of the box
+    /// `rect` (x0, y0, x1, y1 in device pixels). A renderer that draws
+    /// only a part of the target leaves out the other batches.
+    pub fn touches(&self, rect: [f32; 4]) -> bool {
+        // soft edges, and the room the vertex shader adds inside a transform
+        let m = if self.transformed { keep::LOCAL_MARGIN } else { keep::MARGIN };
+        let b = &self.bounds;
+        b[0] - m < rect[2] && rect[0] < b[2] + m && b[1] - m < rect[3] && rect[1] < b[3] + m
     }
 }
 
@@ -400,11 +419,18 @@ pub struct BuilderOptions {
     /// default, for offscreen renders and tests). A window host sets it
     /// and draws another frame while pictures wait (rf-app does).
     pub upload_budget: Option<std::time::Duration>,
+    /// The bytes of GPU memory that kept layer pictures may take, all
+    /// together (`Layer::cache`: the textures a layer keeps from frame to
+    /// frame, four bytes a pixel). A new picture that does not fit takes
+    /// the place of the ones shown least recently; one that is larger than
+    /// the budget is not kept (its layer is drawn again in every frame).
+    /// The pictures are the same with any budget.
+    pub layer_budget: usize,
 }
 
 impl Default for BuilderOptions {
     fn default() -> Self {
-        BuilderOptions { page_size: 2048, atlas_budget: 64 << 20, upload_budget: None }
+        BuilderOptions { page_size: 2048, atlas_budget: 64 << 20, upload_budget: None, layer_budget: 256 << 20 }
     }
 }
 
@@ -439,6 +465,13 @@ pub struct BuildStats {
     /// New pictures left out of the frame: over
     /// [`BuilderOptions::upload_budget`]. Draw another frame for them.
     pub images_waiting: usize,
+    /// Bytes of the layer pictures kept for later frames
+    /// ([`BuilderOptions::layer_budget`]), and how many layers keep one.
+    pub layer_bytes: usize,
+    pub layers_kept: usize,
+    /// Instances that were not made again: they came from parts of the
+    /// display list that the frame before had too (see `keep.rs`).
+    pub kept_instances: usize,
     pub micros: u128,
 }
 
@@ -479,6 +512,8 @@ pub struct Builder {
     overlay: Option<usize>,
     /// Effect layers: the passes, the steps and the texture pool.
     fx: layers::Effects,
+    /// What is kept from frame to frame (see `keep.rs`).
+    keep: keep::Keep,
     stats: BuildStats,
     /// This builder's share of the memory counters, made once someone
     /// looks at memory (`rf_util::mem::watched`).
@@ -519,6 +554,7 @@ impl Builder {
             planes: Vec::new(),
             overlay: None,
             fx: layers::Effects::default(),
+            keep: keep::Keep::new(),
             stats: BuildStats::default(),
             mem: None,
         }
@@ -550,6 +586,7 @@ impl Builder {
 
     /// The GPU textures are gone or new: upload all pages again next frame.
     pub fn textures_lost(&mut self) {
+        self.keep.forget();
         self.fx.textures_lost();
         self.sprites.atlas_mut().mark_all_dirty();
     }
@@ -557,6 +594,7 @@ impl Builder {
     /// Drop sprites made from fonts (call after fonts were unloaded).
     pub fn clear_fonts(&mut self) {
         self.sprites.clear_fonts();
+        self.keep.forget();
     }
 
     /// Allow LCD text (`KIND_LCD`) in the next frames. A backend turns it on
@@ -602,6 +640,7 @@ impl Builder {
             self.report_memory();
         }
         self.sprites.begin_frame();
+        self.keep_begin(width, height, scale);
         self.instances.clear();
         self.batches.clear();
         self.clips.clear();
@@ -646,6 +685,7 @@ impl Builder {
             self.walk(&overlay.list.cmds, fonts, scale);
         }
         self.finish_passes();
+        self.keep_end();
         let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
         self.stats = BuildStats {
             glyphs_drawn,
@@ -658,6 +698,9 @@ impl Builder {
             sprites_drawn: self.sprites.take_drawn(),
             atlas_resets: self.stats.atlas_resets,
             images_waiting: self.sprites.take_waiting(),
+            layer_bytes: self.fx.kept_bytes(),
+            layers_kept: self.fx.kept_layers(),
+            kept_instances: self.keep.kept_instances(),
             micros: t0.elapsed().as_micros(),
         };
         rf_trace::counter!("sprites drawn", self.stats.sprites_drawn);
@@ -859,14 +902,14 @@ impl Builder {
 
     /// A nested list. Kept out of `walk`, so that loop stays small.
     #[inline(never)]
-    fn walk_nested(&mut self, list: &DisplayList, offset: (f32, f32), fonts: &FontCollection, scale: f32) {
+    fn walk_nested(&mut self, list: &std::sync::Arc<DisplayList>, offset: (f32, f32), fonts: &FontCollection, scale: f32) {
         if self.transform_depth == 0 {
             let outer = std::mem::replace(&mut self.offset, offset);
-            self.walk(&list.cmds, fonts, scale);
+            self.walk_kept(list, fonts, scale);
             self.offset = outer;
         } else if offset == (0.0, 0.0) {
             // not moved: the same as its commands written here
-            self.walk(&list.cmds, fonts, scale);
+            self.walk_kept(list, fonts, scale);
         } else {
             self.push_transform(&[1.0, 0.0, 0.0, 1.0, offset.0, offset.1], false, scale);
             self.walk(&list.cmds, fonts, scale);
@@ -1066,7 +1109,9 @@ impl Builder {
             moved = device_box(&instance.rect, &self.clips[clip]);
             &moved
         };
-        if !(r[0].max(b[0]) < r[2].min(b[2]) && r[1].max(b[1]) < r[3].min(b[3])) {
+        // the part the clip leaves
+        let seen = [r[0].max(b[0]), r[1].max(b[1]), r[2].min(b[2]), r[3].min(b[3])];
+        if !(seen[0] < seen[2] && seen[1] < seen[3]) {
             return false;
         }
         instance.clip = clip as u32;
@@ -1099,6 +1144,7 @@ impl Builder {
         }
         batch.count += 1;
         batch.transformed |= transformed;
+        batch.bounds = grown(&batch.bounds, &seen);
         self.instances.push(instance);
         true
     }
@@ -1140,6 +1186,12 @@ fn device_rect(r: &Rect, off: (f32, f32), scale: f32) -> [f32; 4] {
 fn intersect(a: &[f32; 4], b: &[f32; 4]) -> [f32; 4] {
     let (x0, y0) = (a[0].max(b[0]), a[1].max(b[1]));
     [x0, y0, a[2].min(b[2]).max(x0), a[3].min(b[3]).max(y0)]
+}
+
+/// The box around `a` and `b` (`a` may be [`NOTHING`]).
+#[inline(always)]
+fn grown(a: &[f32; 4], b: &[f32; 4]) -> [f32; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
 /// The smallest upright rectangle around `r` after `t`.
@@ -1201,6 +1253,8 @@ pub trait Renderer {
 
 #[cfg(test)]
 mod box_tests;
+#[cfg(test)]
+mod keep_tests;
 #[cfg(test)]
 mod layer_tests;
 #[cfg(test)]

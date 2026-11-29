@@ -172,16 +172,25 @@ fn run(dir: Option<PathBuf>, src: Arc<dyn super::AssetSource>, paths: Arc<Mutex<
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(500));
         let list = paths.lock().map(|p| p.clone()).unwrap_or_default();
-        let mut changed = false;
-        for p in list {
-            let t = src.modified(&p);
-            changed |= seen.insert(p, t).is_some_and(|old| old != t);
-        }
-        if changed {
+        if poll_once(&mut seen, list, &*src) {
             dirty.store(true, Ordering::Relaxed);
             wake(&notify);
         }
     }
+}
+
+/// One look at the modification times: true when a file changed. A path
+/// seen for the first time counts as changed too: it may have changed
+/// between `watch_file` (which keeps the time it had then) and this look,
+/// and `check_assets` then compares with that time (an edit right after a
+/// load was lost on Windows and macOS, which poll).
+fn poll_once(seen: &mut HashMap<String, Option<SystemTime>>, list: Vec<String>, src: &dyn super::AssetSource) -> bool {
+    let mut changed = false;
+    for p in list {
+        let t = src.modified(&p);
+        changed |= seen.insert(p, t).is_none_or(|old| old != t);
+    }
+    changed
 }
 
 /// Linux: the kernel tells about changes in the folder tree (inotify),
@@ -263,5 +272,24 @@ mod inotify {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+
+    #[test]
+    fn a_path_seen_for_the_first_time_is_looked_at() {
+        let dir = std::env::temp_dir().join(format!("rf-poll-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.rfml"), "<box/>").unwrap();
+        let src = super::super::DirAssets::new(dir.clone());
+        let mut seen = HashMap::new();
+        // the first look at a path: it may have changed since it was loaded
+        assert!(poll_once(&mut seen, vec!["a.rfml".into()], &src));
+        // nothing changed since the last look
+        assert!(!poll_once(&mut seen, vec!["a.rfml".into()], &src));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

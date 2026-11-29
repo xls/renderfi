@@ -529,3 +529,15 @@ fn inspecting_nodes_by_reflection() {
     assert!(t.app.paste_property(&mut t.ui, grid, "flex-direction", "column"));
     assert_eq!(t.ui.get(b, "flex-direction").unwrap(), renderfi::Value::Atom(t.ui.context().intern("column")));
 }
+
+/// A grid whose node was destroyed since the last frame is dropped by the
+/// next frame. It once synced the dead node (a debug assert hit it when a
+/// page with a grid was replaced).
+#[test]
+fn a_destroyed_grid_is_dropped_at_the_next_frame() {
+    let (mut t, grid) = open();
+    assert!(t.app.property_grid(grid).is_some());
+    t.ui.destroy(grid).unwrap();
+    t.app.frame(&mut t.ui);
+    assert!(t.app.property_grid(grid).is_none());
+}

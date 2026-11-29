@@ -161,6 +161,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56,
     RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57,
     RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58,
+    RF_STRUCTURE_TYPE_MOTION_INFO = 59,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -186,6 +187,9 @@ typedef enum RfInputType {
     RF_INPUT_SCROLL_END = 17, /* the fingers left: the view flings on (or springs back from a rubber band, or snaps) */
     RF_INPUT_MOMENTUM_BEGIN = 18, /* the system scrolls on by itself after the fingers left (macOS): no fling of our own */
     RF_INPUT_MOMENTUM_END = 19, /* the system's momentum scroll ended */
+    RF_INPUT_PINCH_BEGIN = 20, /* x, y: two fingers on a touchpad or a touch screen started a pinch or a turn there */
+    RF_INPUT_PINCH = 21, /* x, y; dx = the change of the scale (multiply the scale by it: 1.05 is 5 % bigger); dy = the change of the angle, degrees clockwise */
+    RF_INPUT_PINCH_END = 22, /* the fingers left; a pinch or turn ended */
     RF_INPUT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfInputType;
 
@@ -262,8 +266,42 @@ typedef enum RfActionEvent {
     RF_ACTION_ERROR = 19, /* on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it) */
     RF_ACTION_TIMER = 20, /* A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it) */
     RF_ACTION_NET = 21, /* A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it) */
+    RF_ACTION_PAN_START = 22, /* on-pan: a press moved past gesture-threshold along gesture-axis; dx, dy from the press */
+    RF_ACTION_PAN = 23, /* on-pan: the pointer moved; dx, dy from the press, vx, vy the speed */
+    RF_ACTION_PAN_END = 24, /* on-pan: the pointer went up; vx, vy is the speed then */
+    RF_ACTION_PAN_CANCEL = 25, /* on-pan: Escape, or the system took the pointer */
+    RF_ACTION_SWIPE = 26, /* on-swipe: a fast pan was let go; payload left, right, up or down */
+    RF_ACTION_TAP = 27, /* on-tap: a press was let go without moving */
+    RF_ACTION_DOUBLE_TAP = 28, /* on-double-tap: a second tap within 0.4 s */
+    RF_ACTION_LONG_PRESS = 29, /* on-long-press: a press was held for 0.5 s without moving (rfUpdate queues it) */
+    RF_ACTION_PINCH_START = 30, /* on-pinch: a pinch started; payload the scale (1) */
+    RF_ACTION_PINCH = 31, /* on-pinch: payload the scale since the start */
+    RF_ACTION_PINCH_END = 32, /* on-pinch: the pinch ended; payload the last scale */
+    RF_ACTION_ROTATE_START = 33, /* on-rotate: a two finger turn started; payload the angle (0) */
+    RF_ACTION_ROTATE = 34, /* on-rotate: payload the angle since the start, in degrees */
+    RF_ACTION_ROTATE_END = 35, /* on-rotate: the turn ended; payload the last angle */
+    RF_ACTION_MOTION_END = 36, /* A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it) */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
+
+/* How rfSetMotion moves a value. */
+typedef enum RfMotionKind {
+    RF_MOTION_KIND_SET = 0, /* Jump to `to` now (a finger that drags). A running motion stops. */
+    RF_MOTION_KIND_SPRING = 1, /* A spring to `to`, from the value now (or `from`), with the start speed `velocity`. stiffness and damping shape it. */
+    RF_MOTION_KIND_DECAY = 2, /* Slow down from the speed `velocity` and rest where it stops (a fling). `to` is not used. */
+    RF_MOTION_KIND_SNAP = 3, /* A fling with `velocity` that comes to rest on the point of pPoints nearest to where a plain decay would rest, by a spring (a carousel, a sheet with stops). */
+    RF_MOTION_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfMotionKind;
+
+/* What value of a node rfSetMotion drives. Each is drawn on top of the node's CSS transform and opacity; no style and no layout work is done. */
+typedef enum RfMotionChannel {
+    RF_MOTION_CHANNEL_TRANSLATE_X = 0, /* Move right by this many logical pixels. */
+    RF_MOTION_CHANNEL_TRANSLATE_Y = 1, /* Move down. */
+    RF_MOTION_CHANNEL_SCALE = 2, /* Scale around the middle of the box (1: no change). */
+    RF_MOTION_CHANNEL_ROTATE = 3, /* Turn around the middle of the box, degrees clockwise. */
+    RF_MOTION_CHANNEL_OPACITY = 4, /* Multiply the opacity (1: no change). */
+    RF_MOTION_CHANNEL_MAX_ENUM = 0x7FFFFFFF
+} RfMotionChannel;
 
 /* Kind of an RfValue. */
 typedef enum RfValueType {
@@ -481,7 +519,28 @@ typedef struct RfAction {
     RfValue payload; /* RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name. */
     const char* eventName; /* The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime. */
     size_t eventNameLength;
+    float vx; /* Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0. */
+    float vy;
 } RfAction;
+
+/* A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26). */
+typedef struct RfMotionInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfNode node; /* The node that moves. */
+    RfMotionChannel channel;
+    RfMotionKind kind;
+    float to; /* SET and SPRING: the value to go to. */
+    float velocity; /* The start speed, units per second (px/s, degrees/s, or per second for scale and opacity). */
+    float stiffness; /* SPRING and SNAP: how hard the spring pulls. 0: 170. */
+    float damping; /* SPRING and SNAP: how much it slows down; damping below 2 * sqrt(stiffness) swings past the goal. 0: 26. */
+    RfBool32 hasFrom; /* Start from `from` instead of the value now. */
+    float from;
+    const float* pPoints; /* SNAP: the values it may rest at. */
+    uint32_t pointCount;
+    const char* actionName; /* When the motion comes to rest: an action with this name and the event RF_ACTION_MOTION_END. NULL or empty: none. [nullable] */
+    size_t actionNameLength;
+} RfMotionInfo;
 
 /* One named value of a data list row. */
 typedef struct RfField {
@@ -2242,6 +2301,9 @@ typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* p
 typedef RfResult (RF_CALL *PFN_rfScrollTo)(RfContext context, RfNode node, const RfScrollToInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfScrollIntoView)(RfContext context, RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior);
 typedef RfResult (RF_CALL *PFN_rfFinishTransitions)(RfContext context, RfNode node);
+typedef RfResult (RF_CALL *PFN_rfSetMotion)(RfContext context, const RfMotionInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfGetMotionValue)(RfContext context, RfNode node, RfMotionChannel channel, float* pValue, RfBool32* pMoving);
+typedef RfResult (RF_CALL *PFN_rfSetPointerCapture)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfAcceptDrop)(RfContext context, const char** pMime, size_t* pMimeLength);
 typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
@@ -2984,6 +3046,20 @@ RF_API RfResult RF_CALL rfScrollIntoView(RfContext context, RfNode node, RfScrol
 
 /* End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust. [thread: owner] */
 RF_API RfResult RF_CALL rfFinishTransitions(RfContext context, RfNode node);
+
+/* Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust. [thread: owner] */
+RF_API RfResult RF_CALL rfSetMotion(RfContext context, const RfMotionInfo* pInfo);
+
+/* The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1. [thread: owner, read]
+ * pValue (out)
+ * pMoving (out, optional)
+ */
+RF_API RfResult RF_CALL rfGetMotionValue(RfContext context, RfNode node, RfMotionChannel channel, float* pValue, RfBool32* pMoving);
+
+/* Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer. [thread: owner]
+ * node (in): The node, or 0 to end the capture.
+ */
+RF_API RfResult RF_CALL rfSetPointerCapture(RfContext context, RfNode node);
 
 /* After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. [thread: owner] [may return RF_EMPTY]
  * pMime (out, len=pMimeLength, nullable, life=next)

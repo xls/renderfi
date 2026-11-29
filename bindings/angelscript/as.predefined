@@ -84,6 +84,7 @@ enum StructureType {
     RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56,
     RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57,
     RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58,
+    RF_STRUCTURE_TYPE_MOTION_INFO = 59,
 }
 
 // Kind of an RfInputEvent.
@@ -108,6 +109,9 @@ enum InputType {
     RF_INPUT_SCROLL_END = 17,
     RF_INPUT_MOMENTUM_BEGIN = 18,
     RF_INPUT_MOMENTUM_END = 19,
+    RF_INPUT_PINCH_BEGIN = 20,
+    RF_INPUT_PINCH = 21,
+    RF_INPUT_PINCH_END = 22,
 }
 
 // How rfScrollTo and rfScrollIntoView move the view.
@@ -170,6 +174,38 @@ enum ActionEvent {
     RF_ACTION_ERROR = 19,
     RF_ACTION_TIMER = 20,
     RF_ACTION_NET = 21,
+    RF_ACTION_PAN_START = 22,
+    RF_ACTION_PAN = 23,
+    RF_ACTION_PAN_END = 24,
+    RF_ACTION_PAN_CANCEL = 25,
+    RF_ACTION_SWIPE = 26,
+    RF_ACTION_TAP = 27,
+    RF_ACTION_DOUBLE_TAP = 28,
+    RF_ACTION_LONG_PRESS = 29,
+    RF_ACTION_PINCH_START = 30,
+    RF_ACTION_PINCH = 31,
+    RF_ACTION_PINCH_END = 32,
+    RF_ACTION_ROTATE_START = 33,
+    RF_ACTION_ROTATE = 34,
+    RF_ACTION_ROTATE_END = 35,
+    RF_ACTION_MOTION_END = 36,
+}
+
+// How rfSetMotion moves a value.
+enum MotionKind {
+    RF_MOTION_KIND_SET = 0,
+    RF_MOTION_KIND_SPRING = 1,
+    RF_MOTION_KIND_DECAY = 2,
+    RF_MOTION_KIND_SNAP = 3,
+}
+
+// What value of a node rfSetMotion drives. Each is drawn on top of the node's CSS transform and opacity; no style and no layout work is done.
+enum MotionChannel {
+    RF_MOTION_CHANNEL_TRANSLATE_X = 0,
+    RF_MOTION_CHANNEL_TRANSLATE_Y = 1,
+    RF_MOTION_CHANNEL_SCALE = 2,
+    RF_MOTION_CHANNEL_ROTATE = 3,
+    RF_MOTION_CHANNEL_OPACITY = 4,
 }
 
 // Kind of an RfValue.
@@ -895,6 +931,12 @@ class Context {
     void scrollIntoView(Node node, ScrollAlign block, ScrollAlign inlineAlign, ScrollBehavior behavior);
     // End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
     void finishTransitions(Node node);
+    // Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust.
+    void setMotion(const MotionInfo &in info);
+    // The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1.
+    void getMotionValue(Node node, MotionChannel channel, float &out value, bool &out moving);
+    // Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer.
+    void setPointerCapture(Node node);
     // After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call.
     string acceptDrop();
     // The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.
@@ -1578,9 +1620,38 @@ class Action {
     Value payload;
     // The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime.
     string eventName;
+    // Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0.
+    float vx;
+    float vy;
     Action();
     Action(const Action &in other);
     Action &opAssign(const Action &in other);
+}
+
+// A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26).
+class MotionInfo {
+    // The node that moves.
+    Node node;
+    MotionChannel channel;
+    MotionKind kind;
+    // SET and SPRING: the value to go to.
+    float to;
+    // The start speed, units per second (px/s, degrees/s, or per second for scale and opacity).
+    float velocity;
+    // SPRING and SNAP: how hard the spring pulls. 0: 170.
+    float stiffness;
+    // SPRING and SNAP: how much it slows down; damping below 2 * sqrt(stiffness) swings past the goal. 0: 26.
+    float damping;
+    // Start from `from` instead of the value now.
+    bool hasFrom;
+    float from_;
+    // SNAP: the values it may rest at.
+    array<float>@ points;
+    // When the motion comes to rest: an action with this name and the event RF_ACTION_MOTION_END. NULL or empty: none.
+    string actionName;
+    MotionInfo();
+    MotionInfo(const MotionInfo &in other);
+    MotionInfo &opAssign(const MotionInfo &in other);
 }
 
 // One named value of a data list row.

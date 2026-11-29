@@ -1,0 +1,11 @@
+/* A column is a sortable: a drop target while a card of its group is
+   over it (:drop-target). The lifted card keeps its place, faded. */
+.w-kanban .board { flex-direction: row; gap: 14; align-items: flex-start }
+.w-kanban .column { width: 190; height: 260; padding: 8; gap: 8; flex-direction: column; overflow: scroll;
+                    border-radius: 10; background-color: var(--panel); border-width: 2; border-color: transparent }
+.w-kanban .column:drop-target { border-color: var(--accent) }
+.w-kanban .card { flex-shrink: 0; padding: 10 12; border-radius: 8; background-color: var(--bg); border-width: 1; border-color: var(--line);
+                  cursor: grab }
+.w-kanban .card:dragging { opacity: 0.4 }
+.w-kanban .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1 }
+.w-kanban .said { font-family: mono; font-size: 12; color: var(--muted) }

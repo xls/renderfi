@@ -416,7 +416,7 @@ A panel that slides in from an edge (also called a sheet): navigation, filters, 
 | `on-close` | | action sent with the event `"close"` when it closes; its `payload` says why: `"escape"`, `"backdrop"`, `"swipe"` or `"app"` (the app cleared `open`) |
 
 - Escape closes it while the focus is inside. A modal drawer gives the focus to its first control when it opens; with none, keys go to the drawer itself, so Escape still closes it.
-- A swipe: the drawer follows the pointer (or a finger) towards its edge only. It closes when it moved more than half its size, or when the last move was a fling faster than `--drawer-fling-speed` (500 px/s by default); else it slides back.
+- A swipe: the drawer follows the pointer (or a finger) towards its edge only. It closes when it moved more than half its size, or when the last move was a fling faster than `--drawer-fling-speed` (500 px/s by default); else it springs back. The swipe is a pan recognizer of the core (`on-pan` with `gesture-axis` along its side), so a list inside a left drawer still scrolls up and down; the drawer moves by [motion values](markup.md#motion-values), with no style or layout work per move.
 - Size it with CSS: `width` (left and right) or `height` (top and bottom), `max-width`, `@media` and `@container` rules. The widget sets its `position` and edges while it is open; keep a gap with a margin.
 - The default look slides it with CSS animations: `drawer.open` slides in, `drawer.closing` slides out (from where a swipe left it), a `push` drawer grows and shrinks. `--drawer-time` is the length of the slide and `--drawer-close-time` the time the widget waits before it hides the drawer; with reduced motion both are 0. While a swipe runs, the drawer has the class `dragging`.
 - Roles: `dialog` when modal, `complementary` when not.
@@ -428,6 +428,32 @@ A panel that slides in from an edge (also called a sheet): navigation, filters, 
 | `open_drawers() -> Vec<NodeId>` | the open drawers, oldest first |
 
 `drawer::is_open(&ui, node)` and `drawer::side(&ui, node)` read its state; `drawer::CLOSE_TIME` and `drawer::FLING_SPEED` are the defaults. From C: `rfSetDrawerOpen(context, node, open)`.
+
+## sortable
+
+A list or grid whose items the user reorders by drag and drop or with the keys, and moves to the other sortables of its group (the columns of a kanban board). It is made of the building blocks of the core only: [drag and drop inside the app](markup.md#drag-and-drop-inside-the-app) and [motion values](markup.md#motion-values). The showcase demo `widgets/kanban` is a board.
+
+```html
+<box style="flex-direction: row; gap: 12">
+  <sortable id="todo" group="cards" on-reorder="board.move" style="width: 180; flex-direction: column; gap: 6">
+    <box style="height: 32; background-color: #383b42"><text>Write the docs</text></box>
+    <box style="height: 32; background-color: #383b42"><text>Fix the bug</text></box>
+  </sortable>
+  <sortable id="done" group="cards" on-reorder="board.move" style="width: 180; flex-direction: column; gap: 6"/>
+</box>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `group` | | sortables with the same group take each other's items. Empty: only its own |
+| `axis` | `y` | how the items are laid out: `y` (a column), `x` (a row) or `grid` (rows of items, in reading order) |
+| `on-reorder` | | the action sent after a move (event `reorder`): `target` is the moved item, the payload is `"from to"` (two indexes), or `"from to source-id"` when it came from another sortable (`source-id` is that sortable's `id`, or its node handle as a number) |
+
+- Every child is an item: the sortable makes it a drag source of its group (`draggable`, `drag-data`, `on-drag`) and focusable, and itself the drop target (`on-drop`, `drop-accept`). The core draws the dragged item under the pointer, scrolls a list near its edge and cancels the drag with Escape. An item with an `on-drag` of its own keeps it and is not sorted.
+- While an item moves, the other items glide aside with spring motion values (no style and no layout work), so the gap shows where it would go. Over another sortable, its old list closes the gap and the new one opens one.
+- On the drop the sortable moves the node and sends `on-reorder`. An app that keeps a model moves its item the same way.
+- **Keys.** On a focused item: Space or Enter lifts it (it matches `:dragging`), the arrows along the list move it one place, the other arrows move it to the sortable before or after this one in the group, Space or Enter drops it and Escape puts it back.
+- Style the dragged item with `:dragging` (it keeps its place, as the item's slot) and the list under the drag with `:drop-target`.
 
 ## Toasts
 
@@ -1408,7 +1434,7 @@ Cells can be widgets and components: a `grid-template` child (or `Column::templa
 
 A code editor for IDEs and shader editors: syntax colors, folding, many carets, a find and replace bar with regexes, go to line, word wrap, a minimap, diagnostics, and editor services for language servers. A million lines stay fast. It has its own page: [code-editor.md](code-editor.md).
 
-The widgets make two kinds of nodes for it. The find bar (Ctrl+F) is a child of the editor: `code-find-bar` with the rows `code-find-row`, `code-replace-row` and `code-goto-row`, the fields `code-find-input`, `code-replace-input` and `code-goto-input`, the buttons `code-find-button`, `code-find-toggle` and `code-find-expand`, and the count `code-find-count` ([Find and replace](code-editor.md#find-and-replace)). The popups are in the top layer: `native-popup` with `native-popup-body`, `native-popup-row`, `native-popup-icon`, `native-popup-swatch`, `native-popup-label`, `native-popup-detail`, `native-popup-line`, `native-popup-text`, `native-popup-doc` and `native-popup-picture` ([Popups](code-editor.md#popups)). Any native widget can have such popups (`rf_widgets::overlay`).
+The widgets make two kinds of nodes for it. The find bar (Ctrl+F) is a child of the editor: `code-find-bar` with the rows `code-find-row`, `code-replace-row` and `code-goto-row`, the fields `code-find-input`, `code-replace-input` and `code-goto-input`, the buttons `code-find-button`, `code-find-toggle` and `code-find-expand`, and the count `code-find-count` ([Find and replace](code-editor.md#find-and-replace)). The popups are in the top layer: `native-popup` with `native-popup-list`, `native-popup-row`, `native-popup-icon`, `native-popup-swatch`, `native-popup-label`, `native-popup-detail`, `native-popup-line`, `native-popup-text`, `native-popup-doc`, `native-popup-para`, `native-popup-code` and `native-popup-picture`, and the doc window beside a list, `native-popup-details` ([Popups](code-editor.md#popups)). Any native widget can have such popups (`rf_widgets::overlay`).
 
 ```html
 <box style="flex-direction: column; height: 200">
@@ -1444,7 +1470,7 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 - Every child is a slide: a normal node with its own style and input. The carousel gives it the size of its content box.
 - **Effects come from CSS.** Set `--carousel-effect` on the carousel or above it: a skin or a media query can change it. `slide` moves the slides. `fade` lets the next slide come in over the current one. `coverflow` shows narrower slides, with the neighbours turned at the sides. `cube` turns the slides like the sides of a cube.
 - The 3D effects take the eye distance from CSS `perspective` on the carousel. Without it the distance is three slide widths.
-- **Swipe.** A drag moves the slides with the pointer. On release they fling on with the speed of the drag and rest on a slide. This is the scroll physics of the engine ([scrolling.md](scrolling.md)). A sideways wheel or a two finger swipe works the same way. A vertical wheel scrolls the page.
+- **Swipe.** A drag moves the slides with the pointer. On release they fling on with the speed of the drag and rest on a slide. This is the scroll physics of the engine ([scrolling.md](scrolling.md)). A sideways wheel or a two finger swipe works the same way. A vertical wheel scrolls the page. The swipe is the core's pan recognizer locked to x (`renderfi::gesture::Pan`), and the carousel has `touch-action: pan-y`: a drag up or down goes to the scroll container around it ([Gestures](markup.md#gestures)).
 - **Keys.** Left and Right (also Page Up and Page Down) go one slide. Home and End go to the first and the last slide. Space pauses and resumes autoplay.
 - **The glide comes from CSS.** When the arrows, the dots, the keys, autoplay or `index` from code move to another slide, the glide takes its time and its curve from the `transition` of the carousel (the entry for `transform`). The built-in sheet has `carousel { transition: transform 300ms cubic-bezier(0.215, 0.61, 0.355, 1) }`. A skin changes it with `transition-duration` and `transition-timing-function`. A swipe does not use it: the slides follow the finger, then fling and spring to rest. `autoplay` is only the time between two slides.
 - **Autoplay waits** while the pointer is over the carousel (not with `pause-on-hover="false"`), while the keyboard focus is in it, and after Space paused it. It never runs when the user asked for less motion (`ui.set_reduced_motion`). Then glides also jump. The app can sleep between slides: `ui.next_frame_in()` gives the time of the next one.

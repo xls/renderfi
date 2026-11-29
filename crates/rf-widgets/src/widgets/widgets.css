@@ -2,6 +2,15 @@
    fallback, so an app theme that sets --accent, --field, ... restyles it.
    Only positions and opacity animate, so a theme switch shows at once. */
 
+/* The light side of the main theme variables, for a page without a skin.
+   The fallbacks below are the dark side. The class `light` is on the root
+   of a page of the HTML preset, which is light like a browser's page, and
+   `skin::set_scheme` sets it. `:where` gives it no weight, so a skin (which
+   has these values too, in skins/default.css) always wins. */
+:where(.light) {
+  --bg: #e9ebef; --panel: #f6f7f9; --header: #dfe2e8; --line: #c4c8d0; --fg: #20242b; --muted: #5d6470; --accent: #2f6fe0; --accent-fg: #ffffff; --button: #e3e6eb; --button-hover: #d4d8e0; --field: #ffffff; --popup: #ffffff; --selection: #2f6fe040; --selection-fg: #10306a; --ok: #2da44e; --warn: #b08800; --danger: #d73a49;
+}
+
 /* Icon slots. Every icon of a widget is a square box of --icon-size (by
    default 1em: the font size where the icon is). The picture is fitted
    inside it, so a large SVG never makes a control larger and is never cut.
@@ -37,11 +46,12 @@ popup-separator { height: 1; margin: 4 2; background-color: var(--line, #3a3d44)
 /* the popups of native widgets (a code editor's completion list, signature
    help and tooltip): nodes in the top layer, styled here or through the
    owner's parts (code-editor::part(completion), part(popup-row)...) */
-native-popup { padding: 2; gap: 2; border-radius: var(--code-popup-radius, 4); border-width: 1;
+native-popup, native-popup-details { padding: 2; gap: 2; border-radius: var(--code-popup-radius, 4); border-width: 1;
                border-color: var(--code-popup-border, var(--line, #3a3d44)); background-color: var(--code-popup, var(--popup, #252526));
                color: var(--code-popup-fg, var(--fg, #d8dbe0)); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); font-size: 12 }
-native-popup.code { font-family: mono; font-size: 13 }
-native-popup.completion native-popup-body { width: 320 }
+native-popup.code, native-popup-details.code { font-family: mono; font-size: 13 }
+/* the list: twelve rows of 20 px, then it scrolls */
+native-popup-list { max-height: 240 }
 native-popup-row { height: 20; padding: 0 6 0 4; gap: 6; border-radius: 3 }
 native-popup-row:hover { background-color: var(--code-popup-hover, #ffffff12) }
 native-popup-row.selected { background-color: var(--code-popup-selected, #04395e) }
@@ -51,8 +61,14 @@ native-popup-label { flex-grow: 1; flex-shrink: 1; min-width: 0; overflow: hidde
 native-popup-detail { flex-shrink: 0; color: var(--code-line-number, var(--muted, #9aa0aa)) }
 native-popup-line { padding: 2 6 }
 native-popup-text.active { color: var(--code-function, #dcdcaa) }
-native-popup-doc { max-width: 420; padding: 4 8; color: var(--code-popup-fg, var(--fg, #d8dbe0)) }
-native-popup-doc.side { width: 300 }
+native-popup-doc { max-width: 480; padding: 2 6; gap: 6 }
+/* the doc beside a list: its own size limits, it scrolls */
+native-popup-details { max-width: 400; max-height: 300; padding: 6 10; gap: 6 }
+native-popup-para { white-space: normal; font-family: sans; font-size: 12; line-height: 1.4 }
+native-popup-para.heading { font-weight: bold }
+native-popup-code { font-size: 12; padding: 4 6; border-radius: 3; background-color: var(--code-bg, #1e1e1e) }
+native-popup-para code { color: var(--code-string, #ce9178) }
+native-popup-para .link { color: var(--code-link, #3794ff) }
 native-popup-picture { margin: 4 8 0 8; background-color: #ffffff }
 
 /* menus */

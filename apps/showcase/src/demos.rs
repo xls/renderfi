@@ -127,6 +127,8 @@ pub const DEMOS: &[Demo] = &[
     live("pictures/svg", "SVG", "inline SVG, currentColor and var(), moved by CSS"),
     still("pictures/icons", "Icons from files", "svg src=\"icons/star.svg\" and the icon property"),
     still("input/drop", "Drops from other apps", "on-drop, drop-accept and :drop-target: drag files or text in"),
+    still("input/swipe", "Swipe gestures", "a card to throw away and rows that show buttons: on-pan and motion values in a few lines"),
+
     still("input/selection", "Selecting text", "user-select: text, Ctrl+C and the edit menu"),
     still_waits("input/forms", "Forms", "required, pattern, min and max; :user-invalid and field-error (rf-app-kit)", "rf-app-kit (the web build leaves it out)"),
     still("input/keyboard", "Keyboard", "the focus order, :focus-visible, shortcuts and menus by keys"),
@@ -149,6 +151,7 @@ pub const DEMOS: &[Demo] = &[
     still("widgets/toast", "Toasts", "short messages at the corner: info, success, warning, error"),
     still("widgets/dialog", "Dialogs", "dialog, dialog-message, dialog-buttons and dialog-button"),
     still("widgets/drawer", "Drawers", "drawer: a panel from an edge, modal or not, over the page or pushing it"),
+    still("widgets/kanban", "Kanban board", "sortable: drag and drop inside the app, cards between columns, reorder by keys"),
     still("widgets/tree-view", "Tree view", "tree-view with columns; the Layout motion group has the big demo"),
     still("widgets/data-grid", "Data grid", "data-grid: a table for a lot of data, filled from code"),
     still("widgets/property-grid", "Property grid", "property-grid: an inspector made from a schema"),

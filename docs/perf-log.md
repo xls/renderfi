@@ -23,6 +23,7 @@ twice.
 
 | Switch | What it does |
 |---|---|
+| `RF_GPU_RETAIN=0` | The GPU renderers keep nothing from frame to frame: every frame is built, written and drawn in full (the way before section 6). Also tells whether a wrong picture comes from something kept. |
 | `RF_PAINT_FLAT=1` | Builds every display list in one piece, with no kept pieces (the way before kept pieces). Also tells whether a wrong picture comes from a kept piece. |
 | `RF_STARTUP_TRACE=1` | Prints where the time from the start of `main` to the first frame went (`rf_trace::startup`). |
 | `RF_VULKAN_ALL_DRIVERS=1` | Loads every installed Vulkan driver, also the ones for GPUs that are not in the machine. |
@@ -228,6 +229,155 @@ only the rows in view, and a change of a row out of view is no paint at
 all. Without live queries, the app would run the 12 ms query in every
 frame that has a change.
 
+### 6. GPU frames follow the change (2026-11-29)
+
+Commits: "GPU work follows the change" and the three after it.
+
+Before, every GPU frame was made in full. The builder walked the whole
+display list, at about 50 ns per instance. All instances and clip entries
+were written to the GPU's buffers. Every batch was a draw call. Every
+pixel of the window was shaded again. So a hover in a full window cost
+what the whole window costs. DESIGN 4.4 has what is done now:
+
+- The builder keeps the instances of the kept pieces of the display list.
+  It copies them, or leaves them where they are.
+- A frame writes only the changed bytes to the buffers of its slot.
+- The Vulkan backend keeps the picture of each window image. It draws
+  only the damage and tells the window system the damage.
+- A node with many children keeps the ink bounds of its children in
+  groups. A long list is culled and hit-tested one group at a time.
+- A child that is out of view is not put on the display list's stack.
+
+The bench is `paint_bench`:
+`cargo run --release -p rf-vulkan --example paint_bench`.
+The window is 1600 x 1000 pixels. It has a list of 10,000 rows in a
+scroll container. It has a panel of 2,400 cells with text, gradients and
+shadows. It has a spinner. That is 34,809 nodes. Drawn in full, it is
+3,786 instances and 1,393 draw calls. The frames are drawn offscreen with
+Vulkan, as a window frame is drawn. The bench waits for the GPU after
+each frame.
+
+Times are in microseconds, medians of 400 frames. "Before" is the build
+before these commits. `RF_GPU_RETAIN=0` gives the same numbers for the
+builder, the record and the GPU columns.
+
+| Case | | input and update | display list | GPU builder | record | wait for the GPU | whole frame |
+|---|---|---|---|---|---|---|---|
+| hover from row to row | before | 32 | 73 | 185 | 283 | 712 | 1,300 |
+| | after | 5 | 9 | 26 | 2 | 34 to 70 | 85 to 128 |
+| a color transition on one button | before | 3 | 3 | 183 | 282 | 710 | 1,192 |
+| | after | 3 | 3 | 4 | 4 | 21 | 44 |
+| the long list scrolls | before | 56 | 72 | 183 | 279 | 714 | 1,321 |
+| | after | 5 | 9 | 80 | 7 | 80 | 200 |
+| a spinner turns next to the heavy panel | before | 2 | 3 | 186 | 292 | 733 | 1,228 |
+| | after | 2 | 2 | 4 | 4 | 22 | 42 |
+| a frame with no change, drawn again | before | 0 | 0 | 203 | 300 | 721 | 1,240 |
+| | after | 0 | 0 | 4 | 0 | 18 | 31 |
+
+What a frame gives the GPU:
+
+| Case | Bytes written to buffers | Draw calls | Pixels drawn again |
+|---|---|---|---|
+| any frame, before | 271,200 | 1,393 | 100% |
+| hover | 1,200 | 4 | 1.0% |
+| color transition | 48 | 1 | 0.1% |
+| scroll | 270,896 | 30 | 19.4% (the list's box) |
+| spinner | 128 | 1 | 0.2% |
+
+The scroll writes nearly all bytes. A row that comes into view adds
+instances, and every instance after it gets another index.
+
+The column "wait for the GPU" is the time from the submit until the GPU
+is done. It includes the wake-up of the waiting thread. For a small frame
+it has two usual values, about 20 and about 70 microseconds. A window
+frame does not wait.
+
+`interact_bench` is a form in an app shell: 1,206 nodes and about 600
+instances. These are the times of the GPU builder alone, with no GPU.
+
+| Interaction | GPU builder before | after |
+|---|---|---|
+| one typed character | 21.9 µs | 8.7 µs |
+| slider drag | 22.8 µs | 5.6 µs |
+| one element turns | 25.4 µs | 8.8 µs |
+| hover from row to row | 18.9 µs | 20.5 µs |
+| a frame with no change (the list is one piece) | 18.7 µs | 22.0 µs |
+
+In the last two rows nothing can be kept. The rows under the pointer are
+small, so they are not pieces of their own. A piece is a subtree of 12
+commands or more (section 1). A list that never changed is one piece. So
+these rows show the cost of the comparison with the frame before. It is
+about 3 ns per instance. It was 15 ns before instances at their old place
+were compared as bytes. The upload and the pixels of such a frame still
+follow the change.
+
+Frames of the modeler's size gain less CPU time than the bench. Their
+builder time was small already: about 50 µs for 1,446 instances. They
+gain the upload and the pixels.
+
+Two budget tests keep this:
+
+- `renderfi/tests/hover_budget.rs`: the limits of a hover frame are 4
+  nodes styled, 700 instances made again, 6 KB changed, 3% of the window
+  drawn again and 400 µs. It measures 2 nodes, 474 instances, 2.7 KB,
+  1.4% and 34 µs.
+- `a_hover_frame_draws_and_writes_little` in
+  `rf-render/tests/gpu/retain.rs`, on the GPU: the limits are 6% of the
+  picture drawn again, 8 KB written and 12 draw calls. It measures 3.9%,
+  3.7 KB and 5 draw calls.
+
+Correctness: see DESIGN 4.4, "Exact by test". The window path was checked
+on Wayland with RADV by `retain_window`. It read 150 window images back.
+All were equal to the frames drawn in full. The validation layer gave no
+message.
+
+Memory: the builder fills two lists in turns, so it holds the instances
+and clip entries of the last two frames. It also holds the bytes of the
+pieces, 48 MB at most. Past that all are dropped. For the bench these are
+0.6 MB and 1.2 MB. Kept layer pictures have a budget of their own:
+`BuilderOptions::layer_budget`, 256 MB by default. A new picture takes
+the room of the ones shown least recently. The kept bytes never go over
+the budget. The test is
+`kept_layers_stay_inside_the_budget_and_the_least_recently_shown_go_first`.
+
+Not done, and why:
+
+- Direct3D 12, Metal and WebGPU keep the instances, because that is the
+  shared builder. They still write and draw every frame in full. The
+  three device calls are written for Vulkan only. The next step there is
+  DXGI `Present1` with dirty rectangles, and a Metal layer that keeps its
+  drawables. Both need a machine to test on.
+- A frame with an effect layer, a backdrop or a 3D transform is drawn in
+  full. The damage is not followed through pool textures.
+- No region has a texture of its own. See "Tried" below and DESIGN 4.4.
+- The paint-only path of the update was there already (2.5.1). A step of
+  a transition or an animation matches no selector and lays out nothing.
+  A hover matches only the nodes that a `:hover` rule can reach. That
+  takes 2 to 3 µs in the table above, so nothing was added to it.
+### 7. Gestures, motion values and drag and drop (2026-11-29)
+
+`cargo run --release -p renderfi --example gesture_bench`: a list of rows
+in a scroll container; every row has `on-pan` (axis x) and is a drag
+source, the list is a drop target. The median time of one frame (input,
+update, display list), 200 frames each:
+
+| Rows | Idle | Pointer moves | Pan (motion value) | The same with `transform` as text | Spring | Drag with its picture |
+|---|---|---|---|---|---|---|
+| 1 000 | 0.1 µs | 3.7 µs | 9.8 µs | 10.6 µs | 10.1 µs | 11.3 µs |
+| 10 000 | 0.1 µs | 33.6 µs | 79.8 µs | 82.6 µs | 80.6 µs | 104.2 µs |
+
+- With no gesture and no motion, the recognizers cost nothing per frame
+  (a press walks up the tree once to make its arena).
+- A pan does no hit test per move (it keeps the pointer like a capture):
+  the first version did, and a pan of a list of 10 000 rows cost 109 µs.
+- A motion value costs no style and no layout. Its frame costs about the
+  same as a frame that sets `transform` from code, which restyles one
+  node; the rest of both is the display list. That part grows with the
+  number of children of the moved node's parent: the kept piece of the
+  list is put together again, and it looks at each child (to cull it).
+  Pointer moves without a button grow the same way (the hit test looks
+  at the rows of the list). Both were there before this work.
+
 ## Tried, and what came of it
 
 | What | Result |
@@ -235,6 +385,8 @@ frame that has a change.
 | Kept pieces made at once for every big subtree | +10 to 26% in the display list part of frames where all changes; replaced by "a piece from the second record on" (section 1, versions 1 to 5) |
 | Recording a piece straight into a list of its last size, to save the copy | about 5%; removed |
 | Building the list in one piece when half of the nodes changed | no gain for scrolling, and the timeline's zoom lost its gain; reverted (it is done when more than twice as many marks as nodes came in) |
+| A texture for each region (dock area, panel, scroll container), put over the window when the region scrolls or moves | not built: it is not the same picture in every case (blending in other steps, no LCD text in a picture that is not opaque, other edge pixels at another place on the pixel grid), and the damage already leaves the regions that did not change alone, with no memory. See DESIGN 4.4 |
+| Matching the instances between two changes one by one for a list that scrolls | every search fails there and cost 50 µs a frame; the search stops after 16 instances in a row without a match (section 6) |
 | Looking for hello's memory in renderfi | of 39 MB resident, 26 MB are the Vulkan driver and libLLVM; the trace rings (3 MB of address space) were never resident |
 
 ## What costs the most now (measured shares)

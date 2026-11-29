@@ -99,6 +99,7 @@ pub const VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO: VkStructureType = 42;
 pub const VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER: VkStructureType = 45;
 pub const VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR: VkStructureType = 1000001000;
 pub const VK_STRUCTURE_TYPE_PRESENT_INFO_KHR: VkStructureType = 1000001001;
+pub const VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR: VkStructureType = 1000084000;
 pub const VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR: VkStructureType = 1000004000;
 pub const VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR: VkStructureType = 1000006000;
 pub const VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR: VkStructureType = 1000009000;
@@ -264,6 +265,7 @@ pub const VK_KHR_WIN32_SURFACE_EXTENSION_NAME: &CStr = c"VK_KHR_win32_surface";
 pub const VK_KHR_SWAPCHAIN_EXTENSION_NAME: &CStr = c"VK_KHR_swapchain";
 pub const VK_EXT_DEBUG_UTILS_EXTENSION_NAME: &CStr = c"VK_EXT_debug_utils";
 pub const VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME: &CStr = c"VK_EXT_calibrated_timestamps";
+pub const VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME: &CStr = c"VK_KHR_incremental_present";
 
 // ---- timestamp queries (timing.rs) ------------------------------------------
 
@@ -1034,6 +1036,18 @@ vk_struct!(VkSwapchainPresentScalingCreateInfoEXT = VK_STRUCTURE_TYPE_SWAPCHAIN_
     presentGravityY: VkFlags,
 });
 
+// VK_KHR_incremental_present: the parts of an image that changed
+vk_struct!(VkRectLayerKHR { offset: VkOffset2D, extent: VkExtent2D, layer: u32, });
+vk_struct!(VkPresentRegionKHR { rectangleCount: u32, pRectangles: *const VkRectLayerKHR, });
+vk_struct!(VkPresentRegionsKHR = VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR {
+    sType: VkStructureType,
+    pNext: *const c_void,
+    swapchainCount: u32,
+    pRegions: *const VkPresentRegionKHR,
+});
+vk_struct!(VkClearAttachment { aspectMask: VkFlags, colorAttachment: u32, clearValue: VkClearValue, });
+vk_struct!(VkClearRect { rect: VkRect2D, baseArrayLayer: u32, layerCount: u32, });
+
 vk_struct!(VkPresentInfoKHR = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR {
     sType: VkStructureType,
     pNext: *const c_void,
@@ -1236,6 +1250,7 @@ vk_functions!(
         vkCmdBindPipeline(commandBuffer: VkCommandBuffer, pipelineBindPoint: i32, pipeline: VkPipeline);
         vkCmdSetViewport(commandBuffer: VkCommandBuffer, firstViewport: u32, viewportCount: u32, pViewports: *const VkViewport);
         vkCmdSetScissor(commandBuffer: VkCommandBuffer, firstScissor: u32, scissorCount: u32, pScissors: *const VkRect2D);
+        vkCmdClearAttachments(commandBuffer: VkCommandBuffer, attachmentCount: u32, pAttachments: *const VkClearAttachment, rectCount: u32, pRects: *const VkClearRect);
         vkCmdBindDescriptorSets(commandBuffer: VkCommandBuffer, pipelineBindPoint: i32, layout: VkPipelineLayout, firstSet: u32, descriptorSetCount: u32, pDescriptorSets: *const VkDescriptorSet, dynamicOffsetCount: u32, pDynamicOffsets: *const u32);
         vkCmdBindVertexBuffers(commandBuffer: VkCommandBuffer, firstBinding: u32, bindingCount: u32, pBuffers: *const VkBuffer, pOffsets: *const VkDeviceSize);
         vkCmdPushConstants(commandBuffer: VkCommandBuffer, layout: VkPipelineLayout, stageFlags: VkFlags, offset: u32, size: u32, pValues: *const c_void);

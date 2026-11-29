@@ -23,10 +23,19 @@ use std::sync::Arc;
 pub struct FrameStats {
     /// The CPU work of `rf-render::gpu` (batching, new sprites).
     pub build: BuildStats,
-    /// Draw calls.
+    /// Draw calls of the frame when all of it is drawn.
     pub draws: usize,
-    /// Bytes of instance and clip data uploaded (every frame).
+    /// Bytes of instance and clip data of the frame.
     pub buffer_bytes: usize,
+    /// Draw calls recorded: fewer than `draws` when only a part of the
+    /// picture was drawn again.
+    pub draws_recorded: usize,
+    /// Bytes of instance and clip data written to the GPU's buffers: fewer
+    /// than `buffer_bytes` when the buffers still held a part of them.
+    pub bytes_written: usize,
+    /// Pixels of the frame's target that were drawn again (all of them
+    /// unless the renderer kept the picture of the frame before).
+    pub drawn_pixels: u64,
     /// Bytes of atlas texels uploaded (0 in a steady frame).
     pub atlas_bytes: usize,
     /// Render targets filled by a scene or a custom renderer in this frame
@@ -1305,7 +1314,7 @@ mod tests {
     use super::*;
 
     fn batch(first: u32, count: u32, mask_page: u32, color_page: u32, transformed: bool, lcd: bool) -> Batch {
-        Batch { first, count, mask_page, color_page, transformed, lcd, effect: crate::gpu::Effect::None }
+        Batch { first, count, mask_page, color_page, transformed, lcd, effect: crate::gpu::Effect::None, bounds: crate::gpu::NOTHING }
     }
 
     #[test]

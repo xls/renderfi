@@ -72,6 +72,7 @@ mod field;
 mod lang;
 mod list;
 mod overlay;
+mod rich_doc;
 mod pack;
 mod parts;
 mod shared;
@@ -523,6 +524,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
         let template = type_id(ui, "tree-template")?;
         ui.add_template_type(template);
     }
+    crate::sortable::register(ui.context_mut())?;
     crate::carousel::register(ui).map(drop)
 }
 
@@ -794,6 +796,9 @@ pub struct Widgets {
     pub(crate) pack: pack::State,
     /// The edit menu of text fields and code editors (edit_menu.rs).
     pub(crate) edit_menu: edit_menu::EditMenu,
+    /// The item a sortable lifts, and the items that glide aside.
+    pub(crate) sorting: crate::sortable::Sorting,
+    sortable_ty: Option<TypeId>,
     /// The find bars of code editors (made at the first Ctrl+F).
     #[cfg(feature = "code-editor")]
     pub(crate) code_bars: Vec<code_find::FindBar>,
@@ -808,11 +813,12 @@ pub struct Widgets {
     round: u32,
 }
 
-/// The widgets in the tree (and data-grids and carousels), by slot.
+/// The widgets in the tree (and data-grids, carousels and sortables), by slot.
 #[derive(Default)]
 struct Known {
     widgets: Vec<(NodeId, WidgetKind)>,
     data_grids: Vec<NodeId>,
+    /// Carousels and sortables: their own `sync` makes their parts.
     carousels: Vec<NodeId>,
     /// Native widgets with popups in the top layer (overlay.rs).
     overlays: Vec<NodeId>,
@@ -820,7 +826,8 @@ struct Known {
 
 impl Known {
     /// Note `id` (of type `ty`, widget `kind`) if it is one of them.
-    fn add(&mut self, id: NodeId, ty: TypeId, kind: Option<WidgetKind>, data_grid: Option<TypeId>, carousel: Option<TypeId>, overlay: bool) {
+    /// `carousel` is the types whose own `sync` runs (carousel, sortable).
+    fn add(&mut self, id: NodeId, ty: TypeId, kind: Option<WidgetKind>, data_grid: Option<TypeId>, carousel: [Option<TypeId>; 2], overlay: bool) {
         fn put<T>(list: &mut Vec<T>, id: NodeId, key: impl Fn(&T) -> NodeId, item: T) {
             // (by slot: a new node mostly goes at the end)
             match list.binary_search_by_key(&id.index(), |x| key(x).index()) {
@@ -834,7 +841,7 @@ impl Known {
         if Some(ty) == data_grid {
             put(&mut self.data_grids, id, |&n| n, id);
         }
-        if Some(ty) == carousel {
+        if carousel.contains(&Some(ty)) {
             put(&mut self.carousels, id, |&n| n, id);
         }
         if overlay {
@@ -909,6 +916,8 @@ impl Widgets {
             carousel_ty: crate::tree::type_id(ui, "carousel").ok(),
             pack: pack::State::default(),
             edit_menu: edit_menu::EditMenu::default(),
+            sorting: Default::default(),
+            sortable_ty: crate::tree::type_id(ui, "sortable").ok(),
             #[cfg(feature = "code-editor")]
             code_bars: Vec::new(),
             overlays: overlay::Overlays::default(),
@@ -1073,6 +1082,11 @@ impl Widgets {
             _ => (false, None),
         };
         let actions = ui.input(event);
+        if let Some(owner) = self.overlays.refocus.take()
+            && ui.context().node(owner).is_some()
+        {
+            ui.focus(Some(owner));
+        }
         self.pack_seen(ui, &actions);
         let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle_inside(ui, a)).collect();
         if let Some(before) = tab_from {
@@ -1241,7 +1255,8 @@ impl Widgets {
             (action::TREE_GRIP, "drag-start" | "drag") => self.tree_column_resize(ui, a),
             (action::DIALOG_BUTTON | action::DIALOG_CLOSE, "click") | (action::DIALOG_SUBMIT, "submit") => self.dialog_action(ui, a),
             (action::DIALOG_DRAG, "drag-start" | "drag" | "drag-end") => self.dialog_action(ui, a),
-            (action::DRAWER_DRAG, "drag-start" | "drag" | "drag-end" | "drag-cancel") => self.drawer_drag(ui, a),
+            (action::DRAWER_DRAG, "pan-start" | "pan" | "pan-end" | "pan-cancel") => self.drawer_drag(ui, a),
+            (crate::sortable::action::ITEM | crate::sortable::action::LIST | crate::sortable::action::KEY, _) => self.sort_action(ui, a),
             (action::TOAST | action::TOAST_ACTION | action::TOAST_CLOSE, _) => {
                 self.toast_input(ui, a);
                 Ok(())
@@ -1510,7 +1525,7 @@ impl Widgets {
         // from now on the frames follow the changed nodes only
         ui.context_mut().track_changes(true);
         let _ = ui.context_mut().take_changes(self.reader);
-        let (data_grid_ty, carousel_ty) = (self.data_grid_ty, self.carousel_ty);
+        let (data_grid_ty, carousel_ty) = (self.data_grid_ty, [self.carousel_ty, self.sortable_ty]);
         let mut known = Known::default();
         for n in ui.context().tree().iter() {
             known.add(n.id, n.ty, self.kind(n.ty), data_grid_ty, carousel_ty, self.overlays.source(n.ty).is_some());
@@ -1535,7 +1550,7 @@ impl Widgets {
         }
         rf_trace::zone!("widgets.sync_changed");
         self.known.retain(|n| ctx.node(n).is_some());
-        let (data_grid_ty, carousel_ty) = (self.data_grid_ty, self.carousel_ty);
+        let (data_grid_ty, carousel_ty) = (self.data_grid_ty, [self.carousel_ty, self.sortable_ty]);
         // the changed nodes and the nodes above them: the widgets among them
         // (a node is looked at once: `seen` holds this round's number)
         self.round = self.round.wrapping_add(1);
@@ -1568,7 +1583,7 @@ impl Widgets {
                 if let Some(kind) = kind {
                     widgets.push((id, kind));
                 }
-                if Some(n.ty) == carousel_ty {
+                if carousel_ty.contains(&Some(n.ty)) {
                     carousels.push(id);
                 }
                 at = n.parent;
@@ -1608,10 +1623,14 @@ impl Widgets {
     fn sync_these(&mut self, ui: &mut Ui, widgets: &[(NodeId, WidgetKind)], carousels: &[NodeId]) {
         self.find_data_grids(self.known.data_grids.clone());
         let all = &self.known.widgets;
-        // a carousel's arrows and dots, and the dot of its current slide
+        // a carousel's arrows and dots, and the dot of its current slide;
+        // a sortable's items as drag sources
         for &node in carousels {
-            let r = crate::carousel::sync(ui, node);
-            debug_assert!(r.is_ok(), "sync carousel: {r:?}");
+            let r = match crate::tree::type_of(ui, node) {
+                Some(t) if Some(t) == self.sortable_ty => crate::sortable::sync(ui, node),
+                _ => crate::carousel::sync(ui, node),
+            };
+            debug_assert!(r.is_ok(), "sync carousel or sortable: {r:?}");
         }
         self.custom.set_nodes(all);
         self.rulers = all.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
@@ -1689,8 +1708,9 @@ impl Widgets {
             let ctx = ui.context();
             let Some(x) = ctx.node(n) else { return false };
             let kind = self.kind(x.ty);
-            // (a native widget places its children itself: a code editor, a data grid)
-            let holds_own = matches!(kind, Some(k) if !matches!(k, WidgetKind::Dialog | WidgetKind::Drawer)) || Some(x.ty) == self.data_grid_ty || Some(x.ty) == self.carousel_ty || ui.is_native(n);
+            // (a native widget places its children itself: a code editor, a
+            // data grid; a sortable's children are its items)
+            let holds_own = matches!(kind, Some(k) if !matches!(k, WidgetKind::Dialog | WidgetKind::Drawer)) || Some(x.ty) == self.data_grid_ty || Some(x.ty) == self.carousel_ty || Some(x.ty) == self.sortable_ty || ui.is_native(n);
             let part = !x.host.is_null() && x.get_set(atoms::PART).is_some();
             let shown = ui.layout(n).is_some() && ui.get(n, atoms::DISPLAY) != Ok(Value::Atom(atoms::NONE));
             n == root || (shown && !holds_own && !part && crate::tree::is_a(ui, n, "box") && !crate::tree::is_a(ui, n, "repeat") && !crate::tree::is_a(ui, n, "include"))
