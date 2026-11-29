@@ -352,12 +352,10 @@ fn known_bugs() -> bool {
 }
 
 /// - `column-rule`: one line per column up to a child far away (no end).
-/// - `letter-spacing: -99999999` on text: the layout takes more than 19 GB
-///   (found 2026-11-30, seed 0xB060001 case 111).
 /// - a blur of 1e30 px (filter, box-shadow, text-shadow): overflow in the
 ///   CPU effect code.
 fn is_known_bad(name: &str, value: &str) -> bool {
-    (name == "letter-spacing" && value == "-99999999") || name.starts_with("column-rule") || ((value.contains("blur(") || name.contains("shadow") || value.contains("shadow")) && value.contains("1e30"))
+    name.starts_with("column-rule") || ((value.contains("blur(") || name.contains("shadow") || value.contains("shadow")) && value.contains("1e30"))
 }
 
 fn value(r: &mut Rng, own: &[&'static str]) -> String {

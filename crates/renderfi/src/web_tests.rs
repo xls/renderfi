@@ -958,6 +958,16 @@ fn wavy_dotted_and_dashed_decorations() {
     assert!(std::sync::Arc::ptr_eq(&deco(&ui, t[0]).wave.unwrap(), &wave));
 }
 
+/// A wavy line on a text with a huge letter spacing is as long as the
+/// text, but its shape has a limited number of points (it took 4 GB).
+#[test]
+fn a_huge_wavy_line_has_a_limited_shape() {
+    let (ui, t) = texts(".w { text-decoration: underline wavy; letter-spacing: -99999999 }", 400.0, &[("\u{5d0}\u{5d1} abc", "class: w")]);
+    let decorations = ui.layout(t[0]).unwrap().decorations.clone().unwrap_or_default();
+    let longest = decorations.iter().filter_map(|d| d.wave.as_ref()).map(|w| w.verbs.len()).max().unwrap_or(0);
+    assert!(longest > 0 && longest < 600_000, "{longest} verbs");
+}
+
 /// The window point at `frac` of the width of a text node's first line.
 fn text_at(ui: &Ui, n: NodeId, frac: f32) -> (f32, f32) {
     let c = ui.layout(n).unwrap().content;

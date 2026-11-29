@@ -226,6 +226,10 @@ impl PartialEq for Decoration {
 /// The text-decoration-style number of `wavy`.
 pub(crate) const DECORATION_WAVY: u8 = 4;
 
+/// The most points on the middle line of a wavy line ([`wave_path`]): 16
+/// per wave length up to lines of about 100 000 pixels.
+const WAVE_POINTS: i64 = 1 << 18;
+
 /// The shape of a wavy line drawn in `r` (from the top left of the text):
 /// a wave of the line's thickness around the middle of `r`, as a band to
 /// fill. Its wave length and height grow with the thickness. The phase
@@ -239,8 +243,13 @@ fn wave_path(r: Rect) -> rf_render::Path {
     let mid = r.y + r.height * 0.5;
     let (x0, x1) = (r.x, r.x + r.width);
     let k = std::f32::consts::TAU / len;
-    // points on the middle line, 16 per wave length, and the end
-    let step = len / 16.0;
+    // points on the middle line, 16 per wave length, and the end; a line
+    // longer than a screen can show (a huge `letter-spacing`) gets fewer
+    // per wave, so its cost has a limit
+    let step = (len / 16.0).max((x1 - x0) / WAVE_POINTS as f32);
+    if !(step.is_finite() && x0.is_finite() && x1.is_finite()) {
+        return rf_render::Path::new(Vec::new());
+    }
     let first = (x0 / step).floor() as i64;
     let last = (x1 / step).ceil() as i64;
     let mut top = Vec::with_capacity((last - first + 1).max(0) as usize);
