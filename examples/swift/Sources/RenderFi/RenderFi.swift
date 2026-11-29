@@ -1400,6 +1400,8 @@ public enum StoreViewKind: Int32 {
     case dataGrid = 1
     /// A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets.
     case treeView = 2
+    /// The record signal path: the fields of the first row of the query are the signals '<path>.<field>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value.
+    case record = 3
     /// The C value, for the C functions.
     public var c: RfStoreViewKind { RfStoreViewKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.

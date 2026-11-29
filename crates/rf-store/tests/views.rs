@@ -3,7 +3,7 @@
 #![cfg(feature = "widgets")]
 
 use renderfi::{NodeId, Ui};
-use rf_store::view::{GridView, ListView, TreeView};
+use rf_store::view::{GridView, ListView, RecordView, TreeView};
 use rf_store::{FieldKind, Filter, Key, Query, Schema, Store};
 use rf_testkit::TestApp;
 use rf_widgets::datagrid::{self, CellValue, Column};
@@ -216,4 +216,58 @@ fn a_chart_series_follows_the_query() {
     let x = rf_charts::with(&mut t.ui, chart, |c, _| c.data().series[0].x().to_vec()).unwrap();
     assert_eq!((x[0], x[100]), (1.0, 500.0));
     t.frame();
+}
+
+/// A list view writes a list signal, and a record view writes a record
+/// signal: expressions over them follow with no code, and a change costs
+/// its readers.
+#[test]
+fn a_list_and_a_record_are_signals_that_expressions_read() {
+    let mut t = TestApp::markup(
+        r#"<box>
+             <text id="sum">{count(tasks, "done")} of {len(tasks)} done</text>
+             <text id="first">{first.title} ({first.rank})</text>
+             <show when={len(tasks) == 0}><text id="none">Nothing to do</text></show>
+             <repeat id="list" each={tasks}><text class={item.done ? "done" : "open"}>{item.title}</text></repeat>
+           </box>"#,
+        (400.0, 600.0),
+    );
+    let mut s = store(4);
+    let all = s.live(&Query::new("tasks").sort("rank")).unwrap();
+    let top = s.live(&Query::new("tasks").filter(Filter::eq("done", false)).sort("rank")).unwrap();
+    let mut list = ListView::new(&mut t.ui, &all, "tasks");
+    let mut first = RecordView::new(&mut t.ui, &top, "first");
+    t.frame();
+    let text = |t: &TestApp, id: &str| t.ui.get(t.ui.find(id).unwrap(), "text").unwrap().as_str().unwrap_or("").to_string();
+    assert_eq!(text(&t, "sum"), "1 of 4 done");
+    assert_eq!(text(&t, "first"), "task 1 (1)");
+    assert!(t.ui.find("none").is_none());
+    // one field of one record: the row's class, the sum and the record follow
+    s.write(|tx| {
+        tx.patch("tasks", 1, [("done", true.into())]);
+    })
+    .unwrap();
+    let before = t.ui.signal_stats();
+    assert!(list.sync(&mut t.ui));
+    assert!(first.sync(&mut t.ui));
+    t.frame();
+    assert_eq!(text(&t, "sum"), "2 of 4 done");
+    assert_eq!(text(&t, "first"), "task 2 (2)", "the first open task is another record now");
+    let after = t.ui.signal_stats();
+    // the class of the row, the sum, the show's condition and the record's text: nothing else ran
+    assert_eq!(after.evaluations - before.evaluations, 4);
+    // no row: the signals of the record have no value, and the list is empty
+    s.write(|tx| {
+        for i in 0..4 {
+            tx.delete("tasks", i);
+        }
+    })
+    .unwrap();
+    list.sync(&mut t.ui);
+    first.sync(&mut t.ui);
+    t.frame();
+    assert_eq!(text(&t, "sum"), "0 of 0 done");
+    assert_eq!(t.ui.data("first.title"), None);
+    assert!(t.ui.find("none").is_some());
+    assert_eq!(t.ui.take_warnings(), Vec::<String>::new());
 }

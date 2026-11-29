@@ -3892,6 +3892,7 @@ enum RfStoreViewKind int32_t "What rfBindStoreQuery shows a query in."
   RF_STORE_VIEW_LIST 0 "The list signal path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. An insert is a splice of one row, an update writes the fields that changed."
   RF_STORE_VIEW_DATA_GRID 1 "A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query."
   RF_STORE_VIEW_TREE_VIEW 2 "A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets."
+  RF_STORE_VIEW_RECORD 3 "The record signal path: the fields of the first row of the query are the signals '<path>.<field>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value."
 end
 
 struct RfStoreInfo stype=RF_STRUCTURE_TYPE_STORE_INFO feature=store "How rfCreateStore makes a store."

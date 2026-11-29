@@ -2042,6 +2042,7 @@ RfStoreViewKind = ctypes.c_int32
 RF_STORE_VIEW_LIST = 0
 RF_STORE_VIEW_DATA_GRID = 1
 RF_STORE_VIEW_TREE_VIEW = 2
+RF_STORE_VIEW_RECORD = 3
 
 
 class RfStoreInfo(_Struct):

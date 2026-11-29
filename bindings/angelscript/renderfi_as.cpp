@@ -7067,6 +7067,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StoreViewKind", "RF_STORE_VIEW_LIST", 0},
         {"StoreViewKind", "RF_STORE_VIEW_DATA_GRID", 1},
         {"StoreViewKind", "RF_STORE_VIEW_TREE_VIEW", 2},
+        {"StoreViewKind", "RF_STORE_VIEW_RECORD", 3},
     };
     for (const EnumValue& v : kEnumValues)
         if ((r = e->RegisterEnumValue(v.type, v.name, v.value)) < 0) return bad(r, v.name);

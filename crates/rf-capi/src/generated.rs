@@ -2816,6 +2816,8 @@ pub const RF_STORE_VIEW_LIST: RfStoreViewKind = 0;
 pub const RF_STORE_VIEW_DATA_GRID: RfStoreViewKind = 1;
 /// A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets.
 pub const RF_STORE_VIEW_TREE_VIEW: RfStoreViewKind = 2;
+/// The record signal path: the fields of the first row of the query are the signals '<path>.<field>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value.
+pub const RF_STORE_VIEW_RECORD: RfStoreViewKind = 3;
 
 /// How rfCreateStore makes a store.
 #[repr(C)]

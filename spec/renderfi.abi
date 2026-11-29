@@ -1727,6 +1727,7 @@ enum RfStoreViewKind
   RF_STORE_VIEW_LIST 0
   RF_STORE_VIEW_DATA_GRID 1
   RF_STORE_VIEW_TREE_VIEW 2
+  RF_STORE_VIEW_RECORD 3
 struct RfStoreInfo size=40 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
