@@ -675,5 +675,5 @@ fn select_chars(ui: &mut Ui, node: NodeId, a: usize, b: usize) -> bool {
 
 /// An action made for a screen reader's request.
 fn action(name: Arc<str>, event: &'static str, node: NodeId, payload: Value) -> Action {
-    Action { name, event, node, target: node, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: renderfi::PointerButton::Primary, key: None, mods: Modifiers::default(), payload }
+    Action { name, event, node, target: node, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: renderfi::PointerButton::Primary, key: None, mods: Modifiers::default(), payload, ..Default::default() }
 }

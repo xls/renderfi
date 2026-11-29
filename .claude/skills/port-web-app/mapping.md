@@ -36,6 +36,9 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | the clipboard | text fields do it; other formats through the window | [app-loop.md](../../../docs/guide/app-loop.md#clipboard) |
 | a file input, a file dialog | `rf-services`, or `HtmlFiles` of rf-app for `<input type="file">` | [app-loop.md](../../../docs/guide/app-loop.md#desktop-services) |
 | drag and drop of files | `on-drop` with `drop-accept` | [app-loop.md](../../../docs/guide/app-loop.md#drag-and-drop) |
+| HTML5 drag and drop, dnd-kit, react-beautiful-dnd | `draggable` with `drag-data` and the same `on-drop` targets; lists that reorder: `sortable` of rf-widgets | [markup.md](../../../docs/guide/markup.md#drag-and-drop-inside-the-app), [widgets.md](../../../docs/guide/widgets.md#sortable) |
+| use-gesture, pointer events, `setPointerCapture`, `touch-action` | `on-pan` (with the speed), `on-swipe`, `on-tap`, `on-long-press`, `on-pinch`, `gesture-axis`; `ui.set_pointer_capture`; CSS `touch-action` | [markup.md](../../../docs/guide/markup.md#gestures) |
+| framer-motion and react-spring values (`useSpring`, `animate` with inertia) | `ui.set_motion` with a spring, a decay or a snap of a node's offset, scale, turn or opacity | [markup.md](../../../docs/guide/markup.md#motion-values) |
 | `requestAnimationFrame` | CSS transitions and keyframes first; else the frame clock | [app-loop.md](../../../docs/guide/app-loop.md#the-frame-clock) |
 | `getBoundingClientRect` | `ui.layout(node)` | [scrolling.md](../../../docs/guide/scrolling.md#scrolling-from-code) |
 | `scrollIntoView`, `scrollTo` | `ui.scroll_into_view`, `ui.scroll_to` | [scrolling.md](../../../docs/guide/scrolling.md#scrolling-from-code) |

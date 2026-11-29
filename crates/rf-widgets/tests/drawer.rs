@@ -131,7 +131,9 @@ fn a_swipe_towards_the_edge_closes_and_a_short_slow_one_slides_back() {
         t.input(Input::PointerMove { x: mid.0, y: mid.1 + dy });
     }
     assert!(t.ui.has_class(sheet, "dragging"));
-    assert!(t.ui.get(sheet, "transform").is_ok_and(|v| v.as_str().is_some_and(|s| s.contains("30"))), "{:?}", t.ui.get(sheet, "transform"));
+    // it follows the pointer (a motion value: no style or layout work)
+    t.update();
+    assert_eq!(t.ui.screen_rect(sheet).unwrap().y, r.y + 30.0, "drawn 30 px down");
     t.ui.set_time(t.ui.now() + 0.2);
     let a = t.input(Input::PointerUp { x: mid.0, y: mid.1 + 30.0, button: PointerButton::Primary });
     assert!(events(&a, "sheet").is_empty(), "still open");

@@ -110,6 +110,7 @@ public enum StructureType: Int32 {
     case nodeGraphViewInfo = 56
     case nodeGraphView = 57
     case nodeGraphPointInfo = 58
+    case motionInfo = 59
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -157,6 +158,12 @@ public enum InputType: Int32 {
     case momentumBegin = 18
     /// the system's momentum scroll ended
     case momentumEnd = 19
+    /// x, y: two fingers on a touchpad or a touch screen started a pinch or a turn there
+    case pinchBegin = 20
+    /// x, y; dx = the change of the scale (multiply the scale by it: 1.05 is 5 % bigger); dy = the change of the angle, degrees clockwise
+    case pinch = 21
+    /// the fingers left; a pinch or turn ended
+    case pinchEnd = 22
     /// The C value, for the C functions.
     public var c: RfInputType { RfInputType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -276,10 +283,74 @@ public enum ActionEvent: Int32 {
     case timer = 20
     /// A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it)
     case net = 21
+    /// on-pan: a press moved past gesture-threshold along gesture-axis; dx, dy from the press
+    case panStart = 22
+    /// on-pan: the pointer moved; dx, dy from the press, vx, vy the speed
+    case pan = 23
+    /// on-pan: the pointer went up; vx, vy is the speed then
+    case panEnd = 24
+    /// on-pan: Escape, or the system took the pointer
+    case panCancel = 25
+    /// on-swipe: a fast pan was let go; payload left, right, up or down
+    case swipe = 26
+    /// on-tap: a press was let go without moving
+    case tap = 27
+    /// on-double-tap: a second tap within 0.4 s
+    case doubleTap = 28
+    /// on-long-press: a press was held for 0.5 s without moving (rfUpdate queues it)
+    case longPress = 29
+    /// on-pinch: a pinch started; payload the scale (1)
+    case pinchStart = 30
+    /// on-pinch: payload the scale since the start
+    case pinch = 31
+    /// on-pinch: the pinch ended; payload the last scale
+    case pinchEnd = 32
+    /// on-rotate: a two finger turn started; payload the angle (0)
+    case rotateStart = 33
+    /// on-rotate: payload the angle since the start, in degrees
+    case rotate = 34
+    /// on-rotate: the turn ended; payload the last angle
+    case rotateEnd = 35
+    /// A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)
+    case motionEnd = 36
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfActionEvent) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How rfSetMotion moves a value.
+public enum MotionKind: Int32 {
+    /// Jump to `to` now (a finger that drags). A running motion stops.
+    case set = 0
+    /// A spring to `to`, from the value now (or `from`), with the start speed `velocity`. stiffness and damping shape it.
+    case spring = 1
+    /// Slow down from the speed `velocity` and rest where it stops (a fling). `to` is not used.
+    case decay = 2
+    /// A fling with `velocity` that comes to rest on the point of pPoints nearest to where a plain decay would rest, by a spring (a carousel, a sheet with stops).
+    case snap = 3
+    /// The C value, for the C functions.
+    public var c: RfMotionKind { RfMotionKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfMotionKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What value of a node rfSetMotion drives. Each is drawn on top of the node's CSS transform and opacity; no style and no layout work is done.
+public enum MotionChannel: Int32 {
+    /// Move right by this many logical pixels.
+    case translateX = 0
+    /// Move down.
+    case translateY = 1
+    /// Scale around the middle of the box (1: no change).
+    case scale = 2
+    /// Turn around the middle of the box, degrees clockwise.
+    case rotate = 3
+    /// Multiply the opacity (1: no change).
+    case opacity = 4
+    /// The C value, for the C functions.
+    public var c: RfMotionChannel { RfMotionChannel(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfMotionChannel) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// Kind of an RfValue.
@@ -2355,6 +2426,21 @@ public final class Context {
     /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
     @discardableResult public func finishTransitions(_ node: Node) throws -> Int32 {
         let res__ = try check(rfFinishTransitions(handle, node.handle), "rfFinishTransitions")
+        return res__
+    }
+
+    /// Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust.
+    @discardableResult public func setMotion(_ pInfo: RfMotionInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_MOTION_INFO
+        let res__ = try check(rfSetMotion(handle, &pInfo_), "rfSetMotion")
+        return res__
+    }
+
+    // rfGetMotionValue: not wrapped by the rules, call the C function.
+    /// Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer.
+    @discardableResult public func setPointerCapture(_ node: Node) throws -> Int32 {
+        let res__ = try check(rfSetPointerCapture(handle, node.handle), "rfSetPointerCapture")
         return res__
     }
 

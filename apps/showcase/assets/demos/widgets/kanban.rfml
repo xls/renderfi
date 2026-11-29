@@ -1,0 +1,20 @@
+<box class="demo w-kanban">
+  <text class="hint">Drag a card within a column or to another column: the other cards glide aside, a picture of the card follows the pointer, a column scrolls when the pointer comes near its edge, and Escape puts the card back. With the keys: Tab to a card, Space lifts it, the arrows move it (Left and Right to another column), Space drops it and Escape cancels. The columns are sortable nodes of one group; the app only hears on-reorder.</text>
+  <box class="board">
+    <sortable id="todo" class="column" group="cards" label="To do" on-reorder="kanban">
+      <box class="card" label="Write the guide page"><text>Write the guide page</text></box>
+      <box class="card" label="Fix the scroll bug"><text>Fix the scroll bug</text></box>
+      <box class="card" label="Review the gestures"><text>Review the gestures</text></box>
+      <box class="card" label="Plan the release"><text>Plan the release</text></box>
+      <box class="card" label="Answer the issues"><text>Answer the issues</text></box>
+    </sortable>
+    <sortable id="doing" class="column" group="cards" label="Doing" on-reorder="kanban">
+      <box class="card" label="Port the dashboard"><text>Port the dashboard</text></box>
+      <box class="card" label="Measure the frame time"><text>Measure the frame time</text></box>
+    </sortable>
+    <sortable id="done" class="column" group="cards" label="Done" on-reorder="kanban">
+      <box class="card" label="Ship the carousel"><text>Ship the carousel</text></box>
+    </sortable>
+  </box>
+  <text class="said">Nothing moved yet.</text>
+</box>

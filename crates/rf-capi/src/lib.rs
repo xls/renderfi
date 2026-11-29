@@ -54,6 +54,7 @@ mod panic_tests;
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
 use renderfi::{ScrollAlign, ScrollBehavior, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
+use renderfi::{MotionChannel, MotionInfo, MotionKind, PinchPhase};
 use std::collections::VecDeque;
 use renderfi::LengthUnit;
 use std::cell::{Cell, RefCell, UnsafeCell};
@@ -1034,6 +1035,21 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
         "drop" => RF_ACTION_DROP,
         "timer" => RF_ACTION_TIMER,
         "net" => RF_ACTION_NET,
+        "pan-start" => RF_ACTION_PAN_START,
+        "pan" => RF_ACTION_PAN,
+        "pan-end" => RF_ACTION_PAN_END,
+        "pan-cancel" => RF_ACTION_PAN_CANCEL,
+        "swipe" => RF_ACTION_SWIPE,
+        "tap" => RF_ACTION_TAP,
+        "double-tap" => RF_ACTION_DOUBLE_TAP,
+        "long-press" => RF_ACTION_LONG_PRESS,
+        "pinch-start" => RF_ACTION_PINCH_START,
+        "pinch" => RF_ACTION_PINCH,
+        "pinch-end" => RF_ACTION_PINCH_END,
+        "rotate-start" => RF_ACTION_ROTATE_START,
+        "rotate" => RF_ACTION_ROTATE,
+        "rotate-end" => RF_ACTION_ROTATE_END,
+        "motion-end" => RF_ACTION_MOTION_END,
         _ => RF_ACTION_EMIT,
     }
 }
@@ -2028,6 +2044,9 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
         RF_INPUT_SCROLL_END => Input::ScrollPhase(ScrollPhase::Ended),
         RF_INPUT_MOMENTUM_BEGIN => Input::ScrollPhase(ScrollPhase::MomentumBegan),
         RF_INPUT_MOMENTUM_END => Input::ScrollPhase(ScrollPhase::MomentumEnded),
+        RF_INPUT_PINCH_BEGIN => Input::Pinch { x: e.x, y: e.y, scale: 1.0, rotation: 0.0, phase: PinchPhase::Begin },
+        RF_INPUT_PINCH => Input::Pinch { x: e.x, y: e.y, scale: if e.dx > 0.0 { e.dx } else { 1.0 }, rotation: e.dy, phase: PinchPhase::Change },
+        RF_INPUT_PINCH_END => Input::Pinch { x: e.x, y: e.y, scale: 1.0, rotation: 0.0, phase: PinchPhase::End },
         _ => return None,
     })
 }
@@ -2046,6 +2065,115 @@ pub unsafe extern "C" fn rfInput(context: RfContext, pEvent: *const RfInputEvent
         let Some(input) = input_from_c(e) else { return RF_ERROR_INVALID_ARGUMENT };
         let actions = ui_input(c, ui, input);
         unsafe { (*c.actions.get()).0.extend(actions) };
+        RF_SUCCESS
+    })
+}
+
+fn motion_channel(c: RfMotionChannel) -> Option<MotionChannel> {
+    Some(match c {
+        RF_MOTION_CHANNEL_TRANSLATE_X => MotionChannel::TranslateX,
+        RF_MOTION_CHANNEL_TRANSLATE_Y => MotionChannel::TranslateY,
+        RF_MOTION_CHANNEL_SCALE => MotionChannel::Scale,
+        RF_MOTION_CHANNEL_ROTATE => MotionChannel::Rotate,
+        RF_MOTION_CHANNEL_OPACITY => MotionChannel::Opacity,
+        _ => return None,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetMotion(context: RfContext, pInfo: *const RfMotionInfo) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return crate::null_arg("pInfo") };
+        if info.sType != RF_STRUCTURE_TYPE_MOTION_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetMotion: RfMotionInfo.sType must be RF_STRUCTURE_TYPE_MOTION_INFO");
+        }
+        let Some(channel) = motion_channel(info.channel) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfSetMotion: channel {} is not an RfMotionChannel (0 to 4)", info.channel));
+        };
+        let kind = match info.kind {
+            RF_MOTION_KIND_SET => MotionKind::Set,
+            RF_MOTION_KIND_SPRING => MotionKind::Spring,
+            RF_MOTION_KIND_DECAY => MotionKind::Decay,
+            RF_MOTION_KIND_SNAP => MotionKind::Snap,
+            k => return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfSetMotion: kind {k} is not an RfMotionKind (0 to 3)")),
+        };
+        let points = match (info.pPoints.is_null(), info.pointCount) {
+            (_, 0) => &[][..],
+            (true, _) => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetMotion: pPoints is NULL but pointCount is not 0"),
+            (false, n) => unsafe { std::slice::from_raw_parts(info.pPoints, n as usize) },
+        };
+        if kind == MotionKind::Snap && points.is_empty() {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetMotion: RF_MOTION_KIND_SNAP needs points (pPoints and pointCount)");
+        }
+        let action = if info.actionName.is_null() || info.actionNameLength == 0 {
+            ""
+        } else {
+            match unsafe { str_arg(info.actionName, info.actionNameLength) } {
+                Some(s) => s,
+                None => return crate::bad_text("actionName"),
+            }
+        };
+        let m = MotionInfo {
+            node: NodeId(info.node),
+            channel,
+            kind,
+            to: info.to,
+            velocity: info.velocity,
+            stiffness: info.stiffness,
+            damping: info.damping,
+            from: (info.hasFrom != 0).then_some(info.from),
+            points,
+            action,
+        };
+        match ui.set_motion(&m) {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(err(&e), e.to_string()),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetMotionValue(context: RfContext, node: RfNode, channel: RfMotionChannel, pValue: *mut f32, pMoving: *mut RfBool32) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pValue.is_null() {
+            return crate::null_arg("pValue");
+        }
+        let Some(channel) = motion_channel(channel) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfGetMotionValue: channel {channel} is not an RfMotionChannel (0 to 4)"));
+        };
+        if ui.context().node(NodeId(node)).is_none() {
+            return RF_ERROR_INVALID_HANDLE;
+        }
+        let (value, moving) = ui.motion_value(NodeId(node), channel);
+        unsafe {
+            *pValue = value;
+            if !pMoving.is_null() {
+                *pMoving = moving as RfBool32;
+            }
+        }
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetPointerCapture(context: RfContext, node: RfNode) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if node != 0 && ui.context().node(NodeId(node)).is_none() {
+            return RF_ERROR_INVALID_HANDLE;
+        }
+        ui.set_pointer_capture((node != 0).then_some(NodeId(node)));
         RF_SUCCESS
     })
 }
@@ -2415,6 +2543,8 @@ fn action_to_c(a: &Action) -> RfAction {
         payload: value_to_c(&a.payload),
         eventName: a.event.as_ptr() as *const c_char,
         eventNameLength: a.event.len(),
+        vx: a.vx,
+        vy: a.vy,
     }
 }
 

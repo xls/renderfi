@@ -784,6 +784,11 @@ pub(crate) struct FrameState {
     code_moves: crate::animate::CodeMoves,
     /// Nodes that glide to a new place (`transition: layout ...`).
     glides: crate::animate::Glides,
+    /// The poses of nodes that motion values move (motion.rs): drawn on
+    /// top of their transform and opacity. Empty in most UIs.
+    pub(crate) poses: FastMap<NodeId, crate::motion::Pose>,
+    /// The picture of a node dragged inside the app (dnd.rs).
+    pub(crate) ghost: Option<crate::dnd::Ghost>,
     /// A transition is running: the next update must restyle.
     animating: bool,
     /// Every style may have changed (stylesheets): restyle all nodes.
@@ -3373,6 +3378,20 @@ impl FrameState {
         self.animating
     }
 
+    /// The pose of `node` from motion values (motion.rs), `None` for none:
+    /// a new display list, in which only the node's picture moves.
+    pub(crate) fn set_pose(&mut self, node: NodeId, pose: Option<crate::motion::Pose>) {
+        let old = match pose {
+            Some(p) => self.poses.insert(node, p),
+            None => self.poses.remove(&node),
+        };
+        if old != pose {
+            self.visual_version += 1;
+            self.kept.touch(node);
+            self.layers_stale();
+        }
+    }
+
     /// The animation clock was moved (a tool): the next update styles the
     /// animated nodes again, also when nothing else changed.
     /// End the layout glide of `node`; its next place starts none.
@@ -3488,6 +3507,7 @@ impl FrameState {
         self.root = None;
         self.count = 0;
         self.glides.clear();
+        self.poses.clear();
         self.kept.drop_all();
     }
 
@@ -3533,6 +3553,9 @@ impl FrameState {
                 }
                 self.kept.forget(n);
                 self.glides.forget(n);
+                if !self.poses.is_empty() {
+                    self.poses.remove(&n);
+                }
                 self.count -= 1;
                 self.vars[i] = None;
                 self.sheets[i] = None;
@@ -6062,7 +6085,7 @@ impl FrameState {
         // where the display list does not cull (see `display_list`)
         let moves = |n: NodeId, l: &NodeLayout| {
             let ps = &l.style.paint;
-            ps.transform.is_some() || l.transform_animating || l.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&n) || self.glides.offset(n).is_some()
+            ps.transform.is_some() || l.transform_animating || l.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&n) || self.glides.offset(n).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&n))
         };
         // (the node itself is culled by its ink, which is `ALL` when it is drawn
         // somewhere else than its box: `own_ink`)
@@ -6381,6 +6404,7 @@ impl FrameState {
             || l.layout_animating
             || l.transform_animating
             || self.glides.offset(id).is_some()
+            || (!self.poses.is_empty() && self.poses.contains_key(&id))
             || (!self.sticky.is_empty() && self.sticky.contains(&id))
             || (canvas.is_some() && is_kind(ctx, id, canvas))
         {
@@ -6581,13 +6605,21 @@ impl FrameState {
                 // the node's opacity, and whether its transform changes from
                 // frame to frame: from CSS, or from the widget that placed
                 // it (placing.rs)
-                let (own_opacity, animating, moving) = match l.placing() {
+                let (mut own_opacity, mut animating, mut moving) = match l.placing() {
                     None => (ps.opacity, l.transform_animating, false),
                     Some(p) => {
                         let moving = self.placed_animating(ctx, id);
                         (ps.opacity * p.opacity, l.transform_animating || moving, moving)
                     }
                 };
+                // a pose of motion values (motion.rs): moved like a placed child
+                if !self.poses.is_empty()
+                    && let Some(p) = self.poses.get(&id)
+                {
+                    own_opacity *= p.opacity();
+                    animating |= p.moving;
+                    moving |= p.moving;
+                }
                 // (a node with a layer is drawn as it is; the layer fades)
                 let mut op = parent_opacity * own_opacity;
                 if op <= 0.0 {
@@ -6862,6 +6894,9 @@ impl FrameState {
             }
         }
         self.ink.get_mut().at = ink;
+        if self.ghost.is_some() {
+            self.draw_ghost(&mut dl);
+        }
         for overlay in [&self.debug, &self.highlight] {
             if let Some((node, look, font_set, fonts)) = overlay.as_ref().and_then(|d| Some((d.node?, d.look, d.font_set?, d.fonts.clone()?))) {
                 let label = overlay.as_ref().and_then(|d| d.label.as_deref());

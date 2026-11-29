@@ -120,11 +120,12 @@ impl Ui {
     }
 
     /// A press on `node` starts a drag: it or a node above it has `on-drag`
-    /// or `draggable` (HTML). Such a press does not select text.
+    /// `on-pan`, `on-swipe` or `draggable` (HTML). Such a press does not
+    /// select text.
     fn press_drags(&self, node: NodeId) -> bool {
         let mut cur = Some(node);
         while let Some(n) = cur {
-            if self.handler_of(n, atoms::ON_DRAG).is_some() || self.ctx.get_set(n, atoms::DRAGGABLE) == Some(&Value::Bool(true)) {
+            if self.handler_of(n, atoms::ON_DRAG).is_some() || self.handler_of(n, atoms::ON_PAN).is_some() || self.handler_of(n, atoms::ON_SWIPE).is_some() || self.ctx.get_set(n, atoms::DRAGGABLE) == Some(&Value::Bool(true)) {
                 return true;
             }
             cur = self.ctx.node(n).and_then(|x| x.parent);

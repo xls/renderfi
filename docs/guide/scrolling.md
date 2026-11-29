@@ -171,6 +171,8 @@ What each platform tells:
 
 Without phases there is no fling and no rubber band, and a snapping container snaps 150 ms after the last scroll. Native widgets get each scroll as it comes, as `Event::Wheel`.
 
+A finger scroll (`ScrollSource::Touch`) moves only along the axes that the CSS `touch-action` of the nodes under the finger allows (`pan-x`, `pan-y`, `none`). The same rule limits the mouse drags of `scroll-drag: mouse` containers, together with the gesture recognizers inside them: see [Gestures](markup.md#gestures). A pinch of a touchpad (`Event::Pinch`, macOS) becomes `Input::Pinch` for `on-pinch`.
+
 Tests send the same events with a set clock, so they never sleep:
 
 ```rust

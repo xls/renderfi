@@ -460,7 +460,7 @@ The crate `rf-app` is the glue every window app needs, so apps do not copy it. T
 | `AppWindow::open(&mut platform, &desc, ui, share)`, `event`, `draw` | a window with its own `Ui` and renderer, for apps with [several windows](#several-windows-and-popups) |
 | `ClipboardHost`, `has_primary_selection`, `is_edit_key` | copy, cut and paste of the UI through the window's [clipboard](#clipboard). `AppWindow` has one |
 | `accessibility`, `update_access`, `clipboard_actions`, `AppWindow::update_access` | the [screen reader](#screen-readers) bridge of the app, the window's place on the screen, copy and paste a screen reader asks for, and one frame per window |
-| `answer_drag`, `start_drag_out`, `outside`, `encode_image` | [drag and drop](#drag-and-drop) and [clipboard formats](#other-formats-and-the-primary-selection) |
+| `answer_drag`, `start_drag_out`, `drag_out_of_window`, `outside`, `encode_image` | [drag and drop](#drag-and-drop) and [clipboard formats](#other-formats-and-the-primary-selection) |
 
 Add `rf-app = { path = "path/to/renderfi/crates/rf-app" }` to your dependencies.
 
@@ -741,6 +741,8 @@ pub fn drop_files() -> Vec<String> {
     opened
 }
 ```
+
+**Inside the app.** A `draggable` node with `drag-data` is a drag source, and the same `on-drop` targets take its data: see [Drag and drop inside the app](markup.md#drag-and-drop-inside-the-app). When such a drag leaves the window, `AppWindow::event` hands it to the system by itself (`rf_app::drag_out_of_window`, for your own loop): the app's other windows, and other apps, then take it as a drop from outside, in its MIME type (and as plain text). The UI's drag ends with `drag-cancel`; `Event::DragEnded` says what the target did (after `Move`, delete the item). `crates/rf-app/tests/drag_windows.rs` drags a card from one window to another this way.
 
 **Out of the window.** A drag that leaves the window can become a drag to other apps (or to another window of yours): when the pointer of a UI drag (`ui.dragging()`) is outside the window (`rf_app::outside`), call `rf_app::start_drag_out(&mut ui, &mut window, data, &[DragAction::Copy], icon)`. It starts the system drag with the `MimeData` and an optional `DragIcon`, and tells the UI that the system has the pointer now (`Input::PointerCancel`, which ends the UI drag with `drag-cancel`). `Event::DragEnded { action }` says what the target did: after `Move`, delete the data; `None` means cancelled. `apps/multiwindow` drags color swatches this way, and the modeler drags outliner rows out as text.
 

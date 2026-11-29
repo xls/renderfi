@@ -1,0 +1,33 @@
+<box class="demo i-swipe">
+  <text class="hint">Throw a card to the left or the right: it follows the pointer (on-pan with gesture-axis="x") and flies away when it is let go fast or far (a snap motion value). Pull a row of the list to the left to show its buttons; the list still scrolls up and down. Nothing here lays out while it moves: the motion values move the pictures.</text>
+  <box class="row">
+    <box class="deck">
+      <box class="card" on-pan="card" gesture-axis="x"><text class="big">Third card</text><text class="label">Throw it away</text></box>
+      <box class="card" on-pan="card" gesture-axis="x"><text class="big">Second card</text><text class="label">Throw it away</text></box>
+      <box class="card" on-pan="card" gesture-axis="x"><text class="big">First card</text><text class="label">Throw it away</text></box>
+    </box>
+    <box class="list">
+      <box class="item">
+        <box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button><button class="act danger" label="Delete" on-click="row.action"><text>Delete</text></button></box>
+        <box class="front" on-pan="row" gesture-axis="x"><text>Lunch with Ana</text></box>
+      </box>
+      <box class="item">
+        <box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button><button class="act danger" label="Delete" on-click="row.action"><text>Delete</text></button></box>
+        <box class="front" on-pan="row" gesture-axis="x"><text>Invoice 2041</text></box>
+      </box>
+      <box class="item">
+        <box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button><button class="act danger" label="Delete" on-click="row.action"><text>Delete</text></button></box>
+        <box class="front" on-pan="row" gesture-axis="x"><text>Build is green</text></box>
+      </box>
+      <box class="item">
+        <box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button><button class="act danger" label="Delete" on-click="row.action"><text>Delete</text></button></box>
+        <box class="front" on-pan="row" gesture-axis="x"><text>New comment</text></box>
+      </box>
+      <box class="item">
+        <box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button><button class="act danger" label="Delete" on-click="row.action"><text>Delete</text></button></box>
+        <box class="front" on-pan="row" gesture-axis="x"><text>Flight on Friday</text></box>
+      </box>
+    </box>
+  </box>
+  <text class="said">Nothing pressed yet.</text>
+</box>
