@@ -318,6 +318,8 @@ struct Corners {
     radius: [f32; 4],
     widths: [f32; 4],
     colors: [u32; 4],
+    /// The least blue inside the inner edge (where only the background shows).
+    inside: u32,
 }
 
 /// The fill of the corner cases: only blue. The borders have no blue and
@@ -328,7 +330,7 @@ const CORNER_FILL: u32 = 0xFF00_00FF;
 /// red, green and yellow, all opaque.
 fn corner_cases() -> Vec<Corners> {
     let (red, green, yellow) = (0xFFFF_0000, 0xFF00_FF00, 0xFFFF_FF00);
-    let case = |x: f32, y: f32, w: f32, h: f32, radius: [f32; 4], widths: [f32; 4], colors: [u32; 4]| Corners { rect: Rect::new(x, y, w, h), radius, widths, colors };
+    let case = |x: f32, y: f32, w: f32, h: f32, radius: [f32; 4], widths: [f32; 4], colors: [u32; 4]| Corners { rect: Rect::new(x, y, w, h), radius, widths, colors, inside: 252 };
     vec![
         // one width, one color, thin and wide (the sandbox frame of the showcase)
         case(8.0, 8.0, 70.0, 50.0, [6.0; 4], [1.0; 4], [red; 4]),
@@ -414,10 +416,10 @@ fn corner_cover(c: &Corners, scale: f32, px: u32, py: u32, grow: f32) -> (f32, f
 /// works out fill and border in one pixel: none. fatmap draws one shape
 /// after the other and stops the fill in the middle of the border: on a
 /// curve with a border one pixel wide a little of it shows.
-fn check_corners(name: &str, s: &Surface, scale: f32, fringe: u32) -> Vec<String> {
+fn check_corners(name: &str, cases: &[Corners], s: &Surface, scale: f32, fringe: u32) -> Vec<String> {
     let ch = |p: u32, shift: u32| (p >> shift) & 0xFF;
     let mut found = Vec::new();
-    for (n, c) in corner_cases().iter().enumerate() {
+    for (n, c) in cases.iter().enumerate() {
         let r = c.rect;
         let (x0, y0) = (((r.x - 2.0) * scale).floor() as u32, ((r.y - 2.0) * scale).floor() as u32);
         let (x1, y1) = (((r.x + r.width + 2.0) * scale).ceil() as u32, ((r.y + r.height + 2.0) * scale).ceil() as u32);
@@ -434,7 +436,7 @@ fn check_corners(name: &str, s: &Surface, scale: f32, fringe: u32) -> Vec<String
                     assert!(red + green + blue <= 2, "{at}: drawn outside the outer edge");
                     counts[0] += 1;
                 } else if i == 1.0 {
-                    assert!(red <= 3 && green <= 3 && blue >= 252, "{at}: not the fill inside the inner edge");
+                    assert!(red <= 3 && green <= 3 && blue >= c.inside, "{at}: not the background inside the inner edge");
                     counts[1] += 1;
                 } else if o == 1.0 && i == 0.0 {
                     assert!(blue <= 3 && red + green >= 250, "{at}: a gap or the fill on the border");
@@ -443,9 +445,10 @@ fn check_corners(name: &str, s: &Surface, scale: f32, fringe: u32) -> Vec<String
                     // the outer edge: the border's colors over the ground, no fill
                     assert!(blue <= fringe, "{at}: the fill shows at the outer edge (a fringe)");
                     counts[3] += 1;
-                } else if o == 1.0 {
-                    // the inner edge: border and fill, no ground
-                    assert!(red + green + blue >= 230, "{at}: the ground shows between border and fill (a seam)");
+                } else if o == 1.0 && c.inside > 0 {
+                    // the inner edge: border and background, no ground
+                    // (a background that does not reach the border: none)
+                    assert!(red + green + blue >= (c.inside * 9 / 10).min(230), "{at}: the ground shows between border and background (a seam)");
                     counts[4] += 1;
                 }
             }
@@ -480,18 +483,97 @@ fn border_corners_follow_the_css_rules() {
     let mut gpu = renderer();
     let fonts = FontCollection::new();
     let dl = corner_list();
+    let cases = corner_cases();
     for scale in [1.0, 1.25, 1.5] {
-        let (w, h) = ((250.0 * scale) as u32, (180.0 * scale) as u32);
-        let mut cpu = Surface::new(w, h);
-        rf_render::FatmapRenderer::new(0).render(&dl, &fonts, &mut cpu, scale, 0xFF00_0000);
-        for line in check_corners(&format!("fatmap {scale}x"), &cpu, scale, 24) {
-            eprintln!("fatmap {scale}x: {line}");
-        }
-        if let Some(gpu) = gpu.as_mut() {
-            let (_, got) = common::compare_on(gpu, &format!("border-corners-{scale}"), &dl, &fonts, w, h, scale, 0xFF00_0000, CORNERS);
-            for line in check_corners(&format!("gpu {scale}x"), &got, scale, 3) {
-                eprintln!("gpu {scale}x: {line}");
-            }
+        check_both(&mut gpu, "border-corners", &cases, &dl, &fonts, scale, 3);
+    }
+    // the same rules for boxes whose background is drawn on its own (the
+    // border then is a second command): background layers, an inset shadow,
+    // background-clip padding-box and content-box
+    let cases = layered_cases();
+    let mut ui = layered_ui(&cases);
+    let (dl, fonts) = ui.prepare_frame(250.0, 180.0);
+    for scale in [1.0, 1.25, 1.5] {
+        // (two commands: the GPU blends one over the other, as fatmap)
+        check_both(&mut gpu, "border-layers", &cases, dl, fonts, scale, 24);
+    }
+}
+
+/// Draw `dl` with fatmap and the GPU at `scale`, check both against the
+/// rules of `check_corners` (`gpu_fringe`: the GPU's limit) and the GPU
+/// against fatmap.
+fn check_both(gpu: &mut Option<crate::backend::Gpu>, name: &str, cases: &[Corners], dl: &DisplayList, fonts: &FontCollection, scale: f32, gpu_fringe: u32) {
+    let (w, h) = ((250.0 * scale) as u32, (180.0 * scale) as u32);
+    let mut cpu = Surface::new(w, h);
+    rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, scale, 0xFF00_0000);
+    for line in check_corners(&format!("{name} fatmap {scale}x"), cases, &cpu, scale, 24) {
+        eprintln!("{name} fatmap {scale}x: {line}");
+    }
+    if let Some(gpu) = gpu.as_mut() {
+        let (_, got) = common::compare_on(gpu, &format!("{name}-{scale}"), dl, fonts, w, h, scale, 0xFF00_0000, CORNERS);
+        for line in check_corners(&format!("{name} gpu {scale}x"), cases, &got, scale, gpu_fringe) {
+            eprintln!("{name} gpu {scale}x: {line}");
         }
     }
+}
+
+/// Boxes with CSS backgrounds that are not one fill: their shapes for the
+/// checks, and the CSS of each (the border comes from the shape).
+fn layered_cases() -> Vec<Corners> {
+    let (red, green, yellow) = (0xFFFF_0000, 0xFF00_FF00, 0xFFFF_FF00);
+    let case = |x: f32, y: f32, radius: [f32; 4], widths: [f32; 4], colors: [u32; 4], inside: u32| Corners { rect: Rect::new(x, y, 72.0, 48.0), radius, widths, colors, inside };
+    vec![
+        // a gradient layer over a color
+        case(8.0, 8.0, [12.0; 4], [3.0; 4], [red; 4], 0xE0),
+        // a picture, tiled, over a color
+        case(92.0, 8.0, [14.0, 10.0, 16.0, 8.0], [2.0, 6.0, 4.0, 1.0], [yellow; 4], 0xE0),
+        // an inset shadow over the color
+        case(176.0, 8.0, [12.0; 4], [4.0; 4], [green; 4], 0xC0),
+        // background-clip: padding-box, a color and a gradient
+        case(8.0, 68.0, [14.0; 4], [5.0; 4], [red; 4], 0xE0),
+        // background-clip: content-box with padding: black between
+        case(92.0, 68.0, [10.0; 4], [3.0; 4], [red, green, yellow, green], 0),
+        // background-clip: content-box with no padding: the padding box
+        case(176.0, 68.0, [8.0; 4], [2.0; 4], [yellow; 4], 0xF0),
+        // a gradient layer with a color per side
+        case(8.0, 128.0, [16.0, 4.0, 16.0, 4.0], [4.0, 8.0, 4.0, 2.0], [red, green, yellow, green], 0xE0),
+    ]
+}
+
+/// The CSS backgrounds of `layered_cases`, in the same order.
+const LAYERED_CSS: [&str; 7] = [
+    "background: linear-gradient(#0000ff, #0000e0), #0000f0",
+    "background-color: #0000e0; background-image: url(blue-tile); background-size: 6 6",
+    "background-color: #0000ff; box-shadow: inset 0 0 8px #0000c0",
+    "background: linear-gradient(#0000ff, #0000e0) padding-box, #0000f0; background-clip: padding-box",
+    "background-color: #0000ff; background-clip: content-box; padding: 6",
+    "background-color: #0000ff; background-clip: content-box",
+    "background-image: linear-gradient(90deg, #0000ff, #0000e0); background-color: #0000f0",
+];
+
+/// A UI with the boxes of `layered_cases` on black.
+fn layered_ui(cases: &[Corners]) -> renderfi::Ui {
+    let hex = |c: u32| format!("#{:06x}", c & 0xFF_FFFF);
+    let mut markup = String::from(r#"<box style="width: 250; height: 180; background-color: #000000">"#);
+    for (c, css) in cases.iter().zip(LAYERED_CSS) {
+        let r = c.rect;
+        let [t, rt, b, l] = c.widths;
+        let [a, bb, cc, d] = c.radius;
+        markup += &format!(
+            r#"<box style="position: absolute; left: {}; top: {}; width: {}; height: {}; border-radius: {a} {bb} {cc} {d}; border-width: {t} {rt} {b} {l}; border-color: {}; {css}"/>"#,
+            r.x,
+            r.y,
+            r.width,
+            r.height,
+            c.colors.map(hex).join(" ")
+        );
+    }
+    markup += "</box>";
+    let mut ui = renderfi::Ui::with_threads(1);
+    // one blue (fatmap and the GPU filter a scaled picture in two ways: a
+    // picture of one color looks the same on both)
+    ui.set_image("blue-tile", 6, 6, vec![0xFF00_00F0; 36]);
+    let root = ui.load_markup(&markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui
 }

@@ -156,6 +156,8 @@ pub(crate) fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::Enabled => state::DISABLED,
         PseudoClass::ReadWrite | PseudoClass::ReadOnly => state::READ_WRITE,
         PseudoClass::Target => state::TARGET,
+        PseudoClass::Exiting => state::EXITING,
+        PseudoClass::Starting => state::STARTING,
         // the states the selectors inside read on this same element
         PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => same_element_bits(list.iter()),
         PseudoClass::Nth(n) => same_element_bits(n.of.iter().flatten()),
@@ -732,6 +734,11 @@ fn find_close(v: &str, from: usize) -> Option<(usize, Option<usize>)> {
         i += 1;
     }
     None
+}
+
+/// [`substitute`] with the variables of a node.
+pub(crate) fn substitute_with(v: &str, vars: &Vars) -> Option<String> {
+    substitute(v, &mut |n| vars.get(n).cloned(), 0)
 }
 
 /// Replace every `var(--name[, fallback])` in `v`. Returns `None` when a

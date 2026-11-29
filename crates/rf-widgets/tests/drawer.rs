@@ -181,3 +181,144 @@ fn reduced_motion_closes_at_once() {
     assert!(t.app.open_drawers().is_empty());
     assert_eq!(tree::parent(&t.ui, t.by_id("nav")), Some(t.by_id("root")), "no closing animation to wait for");
 }
+
+/// A push drawer with text that wraps and many controls, at the start
+/// (`first`) or the end of a row or column (`flow`).
+fn push_page(side: &str, first: bool, flow: &str) -> String {
+    let size = if matches!(side, "top" | "bottom") { "height: 160" } else { "width: 200" };
+    let drawer = format!(
+        r#"<drawer id="push" mode="push" side="{side}" style="{size}">
+      <text id="words">A long line of words that wraps in the drawer, so a drawer that gets narrower moves its words. More words, so that it wraps in a wide drawer at the top or the bottom too.</text>
+      {}
+    </drawer>"#,
+        (0..30).map(|i| format!(r#"<button id="b{i}" style="height: 2"/>"#)).collect::<String>()
+    );
+    let content = r#"<box id="page" style="flex-grow: 1; min-width: 0; min-height: 0"><text id="body">The page next to the drawer.</text></box>"#;
+    let (a, b) = if first { (drawer.as_str(), content) } else { (content, drawer.as_str()) };
+    format!(r#"<box id="root" style="width: 100%; height: 100%; flex-direction: column"><box id="row" style="{flow}; flex-grow: 1; overflow: hidden">{a}{b}</box></box>"#)
+}
+
+/// Lay out and let the widgets look (as `Test::frame` does), and count
+/// the nodes laid out.
+fn frame_counted(t: &mut Test) -> usize {
+    let mut laid_out = 0;
+    for _ in 0..8 {
+        laid_out += t.ui.update(common::W, common::H).laid_out;
+        if !t.app.frame(&mut t.ui) {
+            break;
+        }
+    }
+    laid_out + t.ui.update(common::W, common::H).laid_out
+}
+
+/// Open and close a push drawer frame by frame. Its words keep their
+/// layout (the same lines and glyphs, the same place in the drawer) in
+/// every frame, the drawer keeps its size, the page next to it moves
+/// aside, and no frame lays out the drawer's subtree again.
+fn slide(side: &str, first: bool, flow: &str) {
+    let mut t = Test::open(&push_page(side, first, flow));
+    let (push, words, page, row) = (t.by_id("push"), t.by_id("words"), t.by_id("page"), t.by_id("row"));
+    let horizontal = matches!(side, "left" | "right");
+    let along = |r: renderfi::Rect| if horizontal { r.width } else { r.height };
+    let full = along(t.rect_of(row));
+    // the layout at rest, open
+    t.app.set_drawer_open(&mut t.ui, push, true).unwrap();
+    t.update();
+    t.ui.set_time(t.ui.now() + 1.0);
+    t.update();
+    let size = along(t.rect_of(push));
+    assert!(size > 100.0, "{side}: {size}");
+    let rest = t.ui.layout(words).unwrap().text.clone().unwrap();
+    assert!(rest.lines.len() > 1, "the words wrap");
+    let offset = |t: &Test| {
+        let (d, w) = (t.rect_of(push), t.rect_of(words));
+        // (to a hundredth: the drawer's place is a float far from 0)
+        let r = |v: f32| (v * 100.0).round() / 100.0;
+        (r(w.x - d.x), r(w.y - d.y), w.width, w.height)
+    };
+    let at_rest = offset(&t);
+    assert_eq!(along(t.rect_of(page)), full - size, "{side}: the page made room");
+    t.ui.set(push, "open", false).unwrap();
+    t.update();
+    t.ui.set_time(t.ui.now() + 1.0);
+    t.update();
+    assert_eq!(along(t.rect_of(page)), full, "{side}: closed");
+
+    for open in [true, false] {
+        if open {
+            t.app.set_drawer_open(&mut t.ui, push, true).unwrap();
+        } else {
+            t.ui.set(push, "open", false).unwrap();
+        }
+        let mut room = Vec::new();
+        for k in 0..12 {
+            let laid_out = frame_counted(&mut t);
+            if k > 0 {
+                assert!(laid_out < 12, "{side} open={open} frame {k}: {laid_out} nodes laid out (the drawer has 32 children)");
+            }
+            if !open && !t.ui.has_class(push, "closing") {
+                break; // (closed)
+            }
+            assert_eq!(along(t.rect_of(push)), size, "{side} open={open} frame {k}: the drawer keeps its size");
+            assert_eq!(offset(&t), at_rest, "{side} open={open} frame {k}: the words stay where they are in the drawer");
+            assert_eq!(**t.ui.layout(words).unwrap().text.as_ref().unwrap(), *rest, "{side} open={open} frame {k}: the same lines and glyphs");
+            room.push(along(t.rect_of(page)));
+            t.ui.set_time(t.ui.now() + 0.02);
+        }
+        assert!(room.len() >= 8, "{side}: the slide takes frames: {room:?}");
+        let (start, end) = (room[0], *room.last().unwrap());
+        if open {
+            assert!(start > full - size * 0.2 && end < full - size * 0.8, "{side}: the page moves aside: {room:?}");
+            assert!(room.windows(2).all(|w| w[1] <= w[0]), "{side}: {room:?}");
+        } else {
+            assert!(start < full - size * 0.8 && end > full - size * 0.2, "{side}: the page gets its room back: {room:?}");
+            assert!(room.windows(2).all(|w| w[1] >= w[0]), "{side}: {room:?}");
+        }
+        t.ui.set_time(t.ui.now() + 1.0);
+        t.update();
+        let want = if open { full - size } else { full };
+        assert_eq!(along(t.rect_of(page)), want, "{side} open={open}: where the page ends");
+    }
+}
+
+#[test]
+fn a_push_drawer_keeps_its_layout_while_it_slides() {
+    slide("left", true, "flex-direction: row");
+    slide("right", false, "flex-direction: row");
+    slide("top", true, "flex-direction: column");
+    slide("bottom", false, "flex-direction: column");
+}
+
+#[test]
+fn a_push_drawer_in_a_right_to_left_row_slides_from_the_edge_it_lies_at() {
+    // the first child of a right-to-left row lies at the right
+    slide("left", true, "flex-direction: row; direction: rtl");
+    let mut t = Test::open(&push_page("left", true, "flex-direction: row; direction: rtl"));
+    let push = t.by_id("push");
+    open(&mut t, "push");
+    assert!(t.ui.has_class(push, "edge-right"));
+    settle(&mut t);
+    assert_eq!(t.rect_of(push).x + t.rect_of(push).width, common::W);
+}
+
+#[test]
+fn reduced_motion_opens_a_push_drawer_at_once() {
+    let mut t = Test::open(&push_page("left", true, "flex-direction: row"));
+    t.ui.set_reduced_motion(true);
+    let (push, page) = (t.by_id("push"), t.by_id("page"));
+    open(&mut t, "push");
+    assert_eq!(t.rect_of(push).x, 0.0);
+    assert_eq!(t.rect_of(page).width, common::W - 200.0);
+}
+
+#[test]
+fn an_overlay_drawer_still_slides_with_a_transform() {
+    let mut t = Test::open(PAGE);
+    let sheet = t.by_id("sheet");
+    open(&mut t, "sheet");
+    let r = t.rect_of(sheet);
+    assert_eq!((r.y + r.height, r.height), (common::H, 150.0), "its layout is at rest at once");
+    let y = t.ui.screen_rect(sheet).unwrap().y;
+    assert!(y > r.y, "drawn lower: it slides up ({y} > {})", r.y);
+    assert!(!t.ui.has_class(sheet, "edge-bottom"), "only a push drawer is measured");
+}

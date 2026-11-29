@@ -2458,6 +2458,24 @@ public final class Context {
         return res__
     }
 
+    /// Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust.
+    @discardableResult public func removeNode(_ node: Node) throws -> Int32 {
+        let res__ = try check(rfRemoveNode(handle, node.handle), "rfRemoveNode")
+        return res__
+    }
+
+    /// Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust.
+    @discardableResult public func startViewTransition() throws -> Int32 {
+        let res__ = try check(rfStartViewTransition(handle), "rfStartViewTransition")
+        return res__
+    }
+
+    /// End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust.
+    @discardableResult public func skipViewTransition() throws -> Int32 {
+        let res__ = try check(rfSkipViewTransition(handle), "rfSkipViewTransition")
+        return res__
+    }
+
     /// Move `child` to the end of `parent`'s children.
     @discardableResult public func appendChild(_ parent: Node, _ child: Node) throws -> Int32 {
         let res__ = try check(rfAppendChild(handle, parent.handle, child.handle), "rfAppendChild")

@@ -4694,6 +4694,26 @@ void g_rfDestroyNode(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfDestroyNode", r); return; }
 }
 
+void g_rfRemoveNode(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfResult r = rfRemoveNode(self, v0);
+    if (r < 0) { fail("rfRemoveNode", r); return; }
+}
+
+void g_rfStartViewTransition(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfResult r = rfStartViewTransition(self);
+    if (r < 0) { fail("rfStartViewTransition", r); return; }
+}
+
+void g_rfSkipViewTransition(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfResult r = rfSkipViewTransition(self);
+    if (r < 0) { fail("rfSkipViewTransition", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfAppendChild(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
@@ -9360,6 +9380,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void commitTransaction()", g_rfCommitTransaction, 0},
         {"Context", "Node createNode(const NodeCreateInfo &in createInfo)", g_rfCreateNode, 0},
         {"Context", "void destroyNode(Node node)", g_rfDestroyNode, 0},
+        {"Context", "void removeNode(Node node)", g_rfRemoveNode, 0},
+        {"Context", "void startViewTransition()", g_rfStartViewTransition, 0},
+        {"Context", "bool skipViewTransition()", g_rfSkipViewTransition, 0},
         {"Context", "void appendChild(Node parent, Node child)", g_rfAppendChild, 0},
         {"Context", "void insertChild(Node parent, uint index, Node child)", g_rfInsertChild, 0},
         {"Context", "void detachNode(Node node)", g_rfDetachNode, 0},
@@ -10606,6 +10629,7 @@ const DocEntry kDocs[] = {
     {"Context::registerWidget", "Register a script class of the calling module as the node type info.name (a native widget). Its methods are the callbacks (see NativeWidget); an optional `void create(Widget@)` runs for each new node. Registering the same name again (a hot reload) moves the existing nodes to the new class and keeps their fields."},
     {"Context::reloadPlugin", "Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name."},
     {"Context::reloadScript", "Give a script section a new text and reload it now (the host's reload callback, or load when it never built): what a code editor calls when the user stops typing. The markup file is not changed. RF_ERROR_PARSE when the host refuses the text: the old code keeps running and rfGetScriptDiagnostics says why."},
+    {"Context::removeNode", "Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust."},
     {"Context::renderNodeToTarget", "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate."},
     {"Context::renderToImage", "Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why."},
     {"Context::reportDiagnostic", "Add a diagnostic to the context's list (a script host reports a script error with file and line). Allowed inside callbacks. The list keeps the last 256; older ones are dropped."},
@@ -10650,6 +10674,7 @@ const DocEntry kDocs[] = {
     {"Context::setTimer", "Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced."},
     {"Context::showToast", "Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName."},
     {"Context::signal", "The value of a signal (also a computed one). A signal with no value gives a Value of type VALUE_TYPE_NULL."},
+    {"Context::skipViewTransition", "End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust."},
     {"Context::socketClose", "Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once."},
     {"Context::socketGetData", "The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event."},
     {"Context::socketGetState", "Where a socket is."},
@@ -10658,6 +10683,7 @@ const DocEntry kDocs[] = {
     {"Context::socketPing", "Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows."},
     {"Context::socketRelease", "Forget a socket: it is closed (code 1001, going away) when it is open, and freeData is called. The handle becomes invalid."},
     {"Context::socketSend", "Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed."},
+    {"Context::startViewTransition", "Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust."},
     {"Context::storageClear", "Remove every key."},
     {"Context::storageGetCount", "How many keys the store has."},
     {"Context::storageGetItem", "The value of a key. RF_EMPTY when the key is not there. Valid until the next call of this function. RF_ERROR_INVALID_ARGUMENT before rfStorageOpen."},

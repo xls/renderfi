@@ -985,6 +985,37 @@ fn keyframe_animations() {
     assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
 }
 
+/// `var()` in a keyframe reads the node's custom properties (set in CSS
+/// or from code); a missing one without a fallback leaves the keyframe out.
+#[test]
+fn keyframes_read_custom_properties() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "@keyframes in { from { margin-left: var(--from, 0) } }
+         @keyframes bare { from { margin-left: var(--none) } }
+         .a { --from: -100px; width: 50; height: 10; animation: in 1s linear }
+         .b { width: 50; height: 10; animation: bare 1s linear }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let a = ui.add(Some(root), "box", "").unwrap();
+    ui.set(a, "class", "a").unwrap();
+    let c = ui.add(Some(root), "box", "").unwrap();
+    ui.set(c, "class", "a").unwrap();
+    ui.set_css_var(c, "--from", Some("-40px")).unwrap();
+    let b = ui.add(Some(root), "box", "").unwrap();
+    ui.set(b, "class", "b").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(10.0);
+    ui.update(400.0, 200.0);
+    ui.set_time(10.5);
+    ui.update(400.0, 200.0);
+    assert_eq!(ui.layout(a).unwrap().rect.x, -50.0, "half way from -100px");
+    assert_eq!(ui.layout(c).unwrap().rect.x, -20.0, "the node's own value");
+    assert_eq!(ui.layout(b).unwrap().rect.x, 0.0, "no value: no change");
+}
+
 /// What tools see of animations (the inspector's Animations tab), and the
 /// clock they can slow down, pause, move and replay.
 #[test]

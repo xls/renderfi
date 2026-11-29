@@ -800,6 +800,9 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCommitTransaction = rfCommitTransaction;
         const _: $crate::generated::PFN_rfCreateNode = rfCreateNode;
         const _: $crate::generated::PFN_rfDestroyNode = rfDestroyNode;
+        const _: $crate::generated::PFN_rfRemoveNode = rfRemoveNode;
+        const _: $crate::generated::PFN_rfStartViewTransition = rfStartViewTransition;
+        const _: $crate::generated::PFN_rfSkipViewTransition = rfSkipViewTransition;
         const _: $crate::generated::PFN_rfAppendChild = rfAppendChild;
         const _: $crate::generated::PFN_rfInsertChild = rfInsertChild;
         const _: $crate::generated::PFN_rfDetachNode = rfDetachNode;
@@ -1295,6 +1298,7 @@ macro_rules! rf_proc_table {
             ("rfRegisterType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterType, unsafe extern "C" fn()>(rfRegisterType) })),
             ("rfReloadPlugin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReloadPlugin, unsafe extern "C" fn()>(rfReloadPlugin) })),
             ("rfReloadScript", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReloadScript, unsafe extern "C" fn()>(rfReloadScript) })),
+            ("rfRemoveNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRemoveNode, unsafe extern "C" fn()>(rfRemoveNode) })),
             ("rfRenderNodeToTarget", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderNodeToTarget, unsafe extern "C" fn()>(rfRenderNodeToTarget) })),
             ("rfRenderToImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderToImage, unsafe extern "C" fn()>(rfRenderToImage) })),
             ("rfRenderWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRenderWindow, unsafe extern "C" fn()>(rfRenderWindow) })),
@@ -1351,6 +1355,7 @@ macro_rules! rf_proc_table {
             ("rfSetWindowVisible", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowVisible, unsafe extern "C" fn()>(rfSetWindowVisible) })),
             ("rfShowFileDialog", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowFileDialog, unsafe extern "C" fn()>(rfShowFileDialog) })),
             ("rfShowToast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowToast, unsafe extern "C" fn()>(rfShowToast) })),
+            ("rfSkipViewTransition", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSkipViewTransition, unsafe extern "C" fn()>(rfSkipViewTransition) })),
             ("rfSocketClose", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketClose, unsafe extern "C" fn()>(rfSocketClose) })),
             ("rfSocketGetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketGetData, unsafe extern "C" fn()>(rfSocketGetData) })),
             ("rfSocketGetState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketGetState, unsafe extern "C" fn()>(rfSocketGetState) })),
@@ -1359,6 +1364,7 @@ macro_rules! rf_proc_table {
             ("rfSocketPing", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketPing, unsafe extern "C" fn()>(rfSocketPing) })),
             ("rfSocketRelease", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketRelease, unsafe extern "C" fn()>(rfSocketRelease) })),
             ("rfSocketSend", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSocketSend, unsafe extern "C" fn()>(rfSocketSend) })),
+            ("rfStartViewTransition", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStartViewTransition, unsafe extern "C" fn()>(rfStartViewTransition) })),
             ("rfStorageClear", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageClear, unsafe extern "C" fn()>(rfStorageClear) })),
             ("rfStorageGetCount", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageGetCount, unsafe extern "C" fn()>(rfStorageGetCount) })),
             ("rfStorageGetItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageGetItem, unsafe extern "C" fn()>(rfStorageGetItem) })),
@@ -1506,6 +1512,9 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCommitTransaction", "any"),
     ("rfCreateNode", "any"),
     ("rfDestroyNode", "any"),
+    ("rfRemoveNode", "owner"),
+    ("rfStartViewTransition", "owner"),
+    ("rfSkipViewTransition", "owner"),
     ("rfAppendChild", "any"),
     ("rfInsertChild", "any"),
     ("rfDetachNode", "any"),

@@ -1225,13 +1225,22 @@ impl Ui {
         }
         // 3. expressions, each once; then plain properties
         for b in binds {
-            if self.signals.bindings.get(b as usize).is_some_and(|x| x.as_ref().is_some_and(|x| x.dirty)) {
+            // (a node that leaves with its exit motion keeps what it shows:
+            // the row it shows may be gone, exit.rs)
+            let leaving = |ui: &Ui, b: u32| match ui.signals.bindings.get(b as usize).and_then(|x| x.as_ref()).map(|x| &x.target) {
+                Some(Target::Prop(n, _) | Target::Style(n) | Target::Var(n, _)) => ui.leaving(*n),
+                _ => false,
+            };
+            if self.signals.bindings.get(b as usize).is_some_and(|x| x.as_ref().is_some_and(|x| x.dirty)) && !(self.exits_pending() && leaving(self, b)) {
                 self.run_binding(b);
             }
         }
         for (node, prop, s) in props {
             if self.ctx.node(node).is_none() {
                 self.note_dead(s);
+                continue;
+            }
+            if self.exits_pending() && self.leaving(node) {
                 continue;
             }
             let v = self.signals.value(s).clone();
