@@ -8,7 +8,7 @@
 //! the node's markup; changes of CSS rules are undo steps.
 
 use crate::agent::{Agent, Error, Outcome, Params, node_id, style_id, style_target};
-use renderfi::{Input, Mode, NodeId, StyleTarget, Ui};
+use renderfi::{Input, Key, Mode, NodeId, StyleTarget, Ui};
 use rf_editor::{Editor, HandleKind};
 use rf_util::Json;
 
@@ -78,9 +78,47 @@ impl Agent {
     }
 
     /// Give the app's input to the editor first, while it edits. True
-    /// when the event was the editor's: the app must not see it.
+    /// when the event was the editor's: the app must not see it. The app
+    /// keeps its input: the editor takes only what its marks need (a
+    /// handle of the selected element, the click that places a palette
+    /// entry, a drag it started; see `Canvas::wants`).
     pub fn edit_event(&mut self, ui: &mut Ui, input: &Input) -> bool {
         if !self.edit.on {
+            return false;
+        }
+        let Some(editor) = self.edit.editor.as_deref_mut() else { return false };
+        if !self.edit.canvas.wants(editor, ui, input) {
+            return false;
+        }
+        let used = self.edit.canvas.event(editor, ui, input);
+        self.edit_frame(ui);
+        used
+    }
+
+    /// A pick while the editor is on selects in the editor too: the
+    /// element from markup at or above the picked node. This is how an
+    /// element is selected in the app while the app keeps its clicks.
+    pub(crate) fn edit_picked(&mut self, ui: &mut Ui, node: Option<NodeId>) {
+        if !self.edit.on {
+            return;
+        }
+        let Some(editor) = self.edit.editor.as_deref_mut() else { return };
+        let chosen = node.and_then(|n| editor.editable_at(ui, n));
+        editor.select(ui, chosen.as_slice());
+        self.edit_frame(ui);
+    }
+
+    /// A key for the editor's own shortcuts (Delete, Backspace, Ctrl+Z,
+    /// Ctrl+Shift+Z, Ctrl+Y, Ctrl+D), typed while the inspector's panel
+    /// has the keyboard and none of its text fields is edited. True when
+    /// the editor used it. Other keys are not the editor's.
+    pub fn edit_key(&mut self, ui: &mut Ui, input: &Input) -> bool {
+        let shortcut = match input {
+            Input::Key { key: Key::Delete | Key::Backspace, pressed: true, mods } => !mods.ctrl && !mods.alt,
+            Input::Key { key: Key::Char(c), pressed: true, mods } => mods.ctrl && !mods.alt && matches!(c.to_ascii_lowercase(), 'z' | 'y' | 'd'),
+            _ => false,
+        };
+        if !self.edit.on || !shortcut {
             return false;
         }
         let Some(editor) = self.edit.editor.as_deref_mut() else { return false };

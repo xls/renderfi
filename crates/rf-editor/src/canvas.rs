@@ -258,9 +258,27 @@ impl Canvas {
         Some(Start { x, y, size: (b.border.width, b.border.height), padding: b.padding_widths, margin: b.margin_widths, gap: number(ui, node, "gap"), grow: number(ui, node, "flex-grow") })
     }
 
+    /// Does the editor need `input` while the app keeps running (the
+    /// inspector's edit mode)? Only what the editor's own marks need: a
+    /// press on a handle of the selected element, the click that places
+    /// an armed palette entry, the rest of a drag the editor started, and
+    /// Escape while it drags or places. All other input is the app's:
+    /// give only these events to [`Canvas::event`]. Elements are selected
+    /// in the inspector then (its pick, its tree), not by a click here.
+    pub fn wants(&self, ed: &Editor, ui: &Ui, input: &Input) -> bool {
+        let busy = !matches!(self.drag, Drag::None) || self.armed.is_some();
+        match *input {
+            Input::PointerMove { .. } | Input::PointerUp { button: PointerButton::Primary, .. } | Input::PointerCancel => busy,
+            Input::PointerDown { x, y, button: PointerButton::Primary, .. } => self.armed.is_some() || matches!(*ed.selection(), [one] if handle_at(&handles(ui, one), x, y).is_some()),
+            Input::Key { key: Key::Escape, pressed: true, .. } => busy,
+            _ => false,
+        }
+    }
+
     /// An input event of the app's window in editor mode. True when the
     /// editor used it: the app must not see it. The pointer and the keys
-    /// are the editor's; the wheel still scrolls the app.
+    /// are the editor's; the wheel still scrolls the app. While the app
+    /// keeps running, ask [`Canvas::wants`] first.
     pub fn event(&mut self, ed: &mut Editor, ui: &mut Ui, input: &Input) -> bool {
         match *input {
             Input::PointerMove { x, y } => {

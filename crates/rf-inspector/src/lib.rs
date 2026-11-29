@@ -22,8 +22,9 @@
 //!
 //! - **Pick** (Ctrl+Shift+C, or the toolbar button): the node under the
 //!   pointer is marked in the app with its margin, border, padding and
-//!   content areas and a label (type, classes, size). A click selects it;
-//!   the click does not reach the app.
+//!   content areas and a label (type, classes, size). A click selects it
+//!   and ends the pick (one pick, as in a browser); the click does not
+//!   reach the app. Escape ends a pick that waits.
 //! - **The element tree**, with expand and collapse. A row marks its node
 //!   in the app while the pointer is over it.
 //! - **Styles**: the node's own values and the rules that match it, the
@@ -53,14 +54,27 @@
 //! # The layout editor
 //!
 //! **Edit** (Ctrl+Shift+E, or the toolbar button) puts the app into
-//! editor mode: the pointer in the app selects elements, drags their
-//! handles and moves them (rf-editor), and the panel gets what an editor
-//! needs: a **Palette** to insert elements from (click an entry, then
-//! click in the app, or drag it there), typed fields for attributes,
-//! classes, wrap and delete in **Props**, drag and drop in the element
-//! tree, and in **Changes** the diff of the files with Save, Revert, Undo
-//! and Redo. Changes go to the markup and CSS files the elements came
-//! from.
+//! editor mode: the selected element gets handles to resize it and to
+//! change its padding, margin and gap (rf-editor), and the panel gets
+//! what an editor needs: a **Palette** to insert elements from (click an
+//! entry, then click in the app, or drag it there), typed fields for
+//! attributes, classes, wrap and delete in **Props**, drag and drop in
+//! the element tree, and in **Changes** the diff of the files with Save,
+//! Revert, Undo and Redo. Changes go to the markup and CSS files the
+//! elements came from.
+//!
+//! # The app keeps its input
+//!
+//! Like a browser's developer tools, the inspector is passive. Over the
+//! app, docked in a panel of the app or in its own window, it takes only
+//! the input meant for its own panel. Everything else goes to the app as
+//! usual: clicks, drags, the wheel, keys, focus and hover. A pick takes
+//! one click in the app. The layout editor takes only what its marks
+//! need: a press on a handle of the selected element, and the click that
+//! places a palette entry. Elements are selected with a pick or in the
+//! tree. The keys go to the panel only while it has the keyboard (it was
+//! clicked last, or one of its text fields is edited); a click in the app
+//! gives them back.
 //!
 //! # One access path
 //!
@@ -212,6 +226,12 @@ pub struct Inspector {
     lane: Option<Arc<Mutex<Lane>>>,
     /// `Ui::now` of the last refresh.
     refreshed: f64,
+    /// Docked: where the app's pointer was last (the wheel goes to the
+    /// panel when it is over it).
+    pointer: Option<(f32, f32)>,
+    /// Docked: the pointer was pressed over the panel and is not
+    /// released yet.
+    panel_press: bool,
 }
 
 impl Inspector {
@@ -223,7 +243,7 @@ impl Inspector {
 
     pub fn with_options(options: Options) -> Inspector {
         let app = std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "app".into());
-        Inspector { agent: Agent::new(&app), own: None, view: View::default(), place: Placement::new(options.mode), options, router: Router::default(), theme: Theme::default(), lane: None, refreshed: f64::MIN }
+        Inspector { agent: Agent::new(&app), own: None, view: View::default(), place: Placement::new(options.mode), options, router: Router::default(), theme: Theme::default(), lane: None, refreshed: f64::MIN, pointer: None, panel_press: false }
     }
 
     pub fn options(&self) -> &Options {
@@ -283,7 +303,8 @@ impl Inspector {
         self.agent.pick_mode()
     }
 
-    /// True while the layout editor is on: the pointer in the app edits.
+    /// True while the layout editor is on (the handles of the selected
+    /// element edit; the app keeps its other input).
     pub fn is_editing(&self) -> bool {
         self.agent.editing()
     }
@@ -460,10 +481,21 @@ impl Inspector {
             if self.router.wants(false, own, app, input) {
                 // (the pointer is over the panel: nothing is under it in the app)
                 if matches!(input, Input::PointerMove { .. }) {
-                    self.agent.edit_event(app, &Input::PointerLeave);
+                    self.agent.pick_event(app, &Input::PointerLeave);
                 }
-                if matches!(input, Input::Key { key: Key::Escape, pressed: true, .. }) && own.editing().is_none() && !self.agent.editing() {
-                    self.close(app);
+                if matches!(input, Input::Key { key: Key::Escape, pressed: true, .. }) && own.editing().is_none() {
+                    // Escape ends a pick first; then it closes the panel
+                    // (not while the layout editor is on)
+                    if self.agent.pick_mode() {
+                        self.set_picking(app, false);
+                    } else if !self.agent.editing() {
+                        self.close(app);
+                    }
+                    return true;
+                }
+                // the editor's shortcuts (Delete, Ctrl+Z) while the panel has the keyboard
+                if own.editing().is_none() && self.agent.edit_key(app, input) {
+                    (self.place.app_redraw, self.view.dirty) = (true, true);
                     return true;
                 }
                 own.set_modifiers(app.modifiers());
@@ -473,20 +505,69 @@ impl Inspector {
                 return true;
             }
         }
-        // docked: the pointer over the panel is not a pick
-        if let (Some(outer), Input::PointerMove { x, y } | Input::PointerDown { x, y, .. }) = (self.outer().filter(|_| self.is_docked()), input)
-            && app.node_at(*x, *y).is_some_and(|n| app.context().tree().is_ancestor(outer, n))
-        {
-            return false;
-        }
-        // the layout editor: the pointer and the keys edit the app
-        if self.agent.editing() {
-            let used = self.agent.edit_event(app, input);
-            self.place.app_redraw |= used;
+        // docked: input for the panel goes to the app's UI, where the panel is
+        if let Some(used) = self.for_panel(app, input) {
             return used;
         }
-        // (a pick of the app's own nodes: what is marked and what is selected)
-        self.agent.pick_event(app, input)
+        // a pick of the app's own nodes: the pointer marks and picks, Escape
+        // ends it (also the release of the click that picked)
+        let picking = self.agent.pick_mode();
+        if self.agent.pick_event(app, input) {
+            self.view.dirty |= picking != self.agent.pick_mode();
+            return true;
+        }
+        if picking {
+            return false;
+        }
+        // the layout editor: only what its marks need (a handle of the
+        // selected element, the click that places a palette entry); the
+        // rest is the app's
+        let used = self.agent.edit_event(app, input);
+        self.place.app_redraw |= used;
+        used
+    }
+
+    /// Docked: is `input` for the inspector's panel in the app's UI?
+    /// `None`: no, it is for the app. `Some(used)`: yes, and `used` says
+    /// whether the inspector took it (an editor shortcut); else the app's
+    /// UI gives it to the panel. A press over the panel keeps the pointer
+    /// there until its release, the wheel goes where the pointer is, and
+    /// keys go there while the app's focus is in the panel.
+    fn for_panel(&mut self, app: &mut Ui, input: &Input) -> Option<bool> {
+        let outer = self.outer().filter(|_| self.is_docked() && self.place.open)?;
+        let inside = |app: &Ui, n: Option<NodeId>| n.is_some_and(|n| app.context().tree().is_ancestor(outer, n));
+        let mine = match *input {
+            Input::PointerMove { x, y } => {
+                self.pointer = Some((x, y));
+                let over = self.panel_press || inside(app, app.node_at(x, y));
+                if over {
+                    // (nothing of the app is under the pointer)
+                    self.agent.pick_event(app, &Input::PointerLeave);
+                }
+                over
+            }
+            Input::PointerDown { x, y, .. } => {
+                self.pointer = Some((x, y));
+                self.panel_press = inside(app, app.node_at(x, y));
+                self.panel_press
+            }
+            Input::PointerUp { .. } | Input::PointerCancel => std::mem::take(&mut self.panel_press),
+            Input::Wheel { .. } | Input::Scroll { .. } | Input::ScrollPhase(_) => self.pointer.is_some_and(|(x, y)| inside(app, app.node_at(x, y))),
+            Input::Key { .. } | Input::Text(_) | Input::ImePreedit(_) if inside(app, app.focused()) => {
+                // Escape in a field ends the field's edit; elsewhere it ends a pick
+                if matches!(input, Input::Key { key: Key::Escape, pressed: true, .. }) && app.editing().is_none() && self.agent.pick_mode() {
+                    return None;
+                }
+                if app.editing().is_none() && self.agent.edit_key(app, input) {
+                    self.place.app_redraw = true;
+                    self.view.dirty = true;
+                    return Some(true);
+                }
+                true
+            }
+            _ => false,
+        };
+        mine.then_some(false)
     }
 
     /// After input went to the UI the panel is in: do what its actions ask

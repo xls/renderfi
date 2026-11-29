@@ -19,7 +19,8 @@
 //! The crate has no UI. The inspection protocol (rf-inspect) has a method
 //! for every operation, the inspector (rf-inspector) shows the panels,
 //! and [`Canvas`] is editing with the pointer in the app's own picture:
-//! selection, handles, drag and drop.
+//! selection, handles, drag and drop (`Canvas::wants` keeps it to the
+//! handles and the drops while the app keeps its input).
 //!
 //! ```
 //! use renderfi::{Mode, Ui};

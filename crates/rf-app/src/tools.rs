@@ -153,8 +153,9 @@ pub fn set_app_name(ui: &mut Ui, name: &str) {
 }
 
 /// Start or end the layout editor (an app's "Edit Layout" menu item;
-/// Ctrl+Shift+E does the same). The app goes into editor mode: the pointer
-/// in its window selects, resizes and moves elements, and the inspector's
+/// Ctrl+Shift+E does the same). The app goes into editor mode: the
+/// selected element gets handles to resize it (the app keeps its other
+/// input; a pick selects an element), and the inspector's
 /// panel has the palette, the properties and the diff with Save. Ending it
 /// puts the app back into the mode it had.
 pub fn set_editing(ui: &mut Ui, on: bool) {

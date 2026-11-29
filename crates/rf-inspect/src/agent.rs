@@ -78,7 +78,7 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Renderfi.getParts", "nodeId or partId", "The parts inside a native widget or a part host (the timeline): kind, id, label, bounds, states, properties (name, value, type, editable, choices), vars (CSS variables with value and styleId) and children. A part's id is the node id and its path: 4294967338/row:12/cell:3. pending true: a part host has not given its parts yet."),
     ("Renderfi.setPartProperty", "partId, name, value", "Change an editable property of a part through its widget (a keyframe's time, a cell's value). The value is brought to the property's type. queued true: a part host makes the change at its next frame. Undo goes through the app as for a change by the user."),
     ("Renderfi.waitFor", "<locator>, state?, timeout?", "Wait until an element is visible (default), hidden, attached or detached. timeout in milliseconds (default 5000). The app keeps running while it waits."),
-    ("Editor.enable", "", "Start the layout editor: the app goes into editor mode, and the pointer in its window selects, resizes and moves elements instead of using them. Returns the state."),
+    ("Editor.enable", "", "Start the layout editor: the app goes into editor mode, and the selected element gets handles that resize it. The app keeps its other input; a pick selects an element (Overlay.setInspectMode). Returns the state."),
     ("Editor.disable", "", "End editing with the pointer: the app is used as before, in the mode it had. Changes and undo steps stay."),
     ("Editor.getState", "", "enabled, mode, selection (node ids), undo and redo (the labels of the next steps), dirty (there are unsaved changes), notes, inserting."),
     ("Editor.select", "nodeIds", "Select these nodes (an empty list: nothing)."),
@@ -596,10 +596,14 @@ impl Agent {
 
     /// Give the app's input to inspect mode first. True when the event was
     /// the inspector's: a move highlights the node under the pointer, a
-    /// click picks it, Escape ends the mode. The app must not see it.
+    /// click picks it and ends the mode (one pick, as in a browser),
+    /// Escape ends the mode. The app must not see it. The wheel and the
+    /// other keys stay the app's. Out of inspect mode nothing is taken
+    /// but the release of the click that picked.
     pub fn pick_event(&mut self, ui: &mut Ui, input: &Input) -> bool {
         if !self.pick {
-            return std::mem::take(&mut self.swallow_release) && matches!(input, Input::PointerUp { .. });
+            // (moves between the press and the release keep the release the pick's)
+            return matches!(input, Input::PointerUp { .. } | Input::PointerCancel) && std::mem::take(&mut self.swallow_release);
         }
         match *input {
             Input::PointerMove { x, y } => {
@@ -620,6 +624,7 @@ impl Agent {
                 self.pick_seq += 1;
                 self.swallow_release = true;
                 self.mark_at(ui, node, part.as_deref());
+                self.edit_picked(ui, node);
                 true
             }
             Input::Key { key: Key::Escape, pressed: true, .. } => {
@@ -631,7 +636,8 @@ impl Agent {
                 ui.set_highlight(None);
                 false
             }
-            Input::PointerDown { .. } | Input::PointerUp { .. } | Input::Wheel { .. } | Input::Scroll { .. } => true,
+            // (other buttons are the pick's too; the wheel still scrolls the app)
+            Input::PointerDown { .. } | Input::PointerUp { .. } => true,
             _ => false,
         }
     }
