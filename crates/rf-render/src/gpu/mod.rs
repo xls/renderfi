@@ -145,7 +145,7 @@ pub use backend::{
 };
 pub use backend::{
     ArcCache, CachedMesh, FrameStats, LayerTextures, MaterialCache, MeshCache, PipelineKind, ReadSource, TargetFill, TargetRead, TargetReads, TargetState, TargetTable, TargetWork, TextureCache,
-    premultiplied_rgba, straight_pixels, straight_rgba,
+    SAMPLER_KINDS, premultiplied_rgba, sampler_kind, sampler_of_kind, straight_pixels, straight_rgba, white_texture,
 };
 pub use boxes::{BOX_BORDER, BOX_FILL_MASK, BOX_PATTERN, BOX_REPEAT, BOX_SIDE_COLORS, KIND_BOX, KIND_BOX_SHADOW, SHADOW_INSIDE, SHADOW_OUTSIDE};
 pub use crate::mesh3d::{MESH_VERTEX_SIZE, MaterialUniforms, MeshPush, MeshState};

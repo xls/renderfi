@@ -57,9 +57,9 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | 3D draw styles in `Scene3d` (shades, lines, points, cull, depth, bias, outline) on the CPU, Vulkan, D3D12 and Metal | done (D3D12 and Metal type-checked) |
 | `Camera::project`, `unproject`, `ray`, `world_per_pixel`; `Anchor3d` (a UI node at a 3D point) | done |
 | One-sample scenes (`Scene3d::samples`) and reading target pixels back without waiting (`request_target_pixels`, `take_target_pixels`) | done on Vulkan |
-| Base color textures in `Scene3d` (`draw_textured`), with wrap modes and nearest reading (`Texture3d::wrap`, `nearest`) | done on the CPU and Vulkan |
-| glTF metallic-roughness materials lit per pixel (`Material3d`, `draw_material`): base, metallic-roughness, normal, occlusion and emissive maps, alpha mask and blend, double sided | done on the CPU and Vulkan; D3D12 and Metal draw the base color factor |
-| Textures, materials and target pixel readback on D3D12 and Metal | planned (open gap: nobody could run the code) |
+| Base color textures in `Scene3d` (`draw_textured`), with wrap modes and nearest reading (`Texture3d::wrap`, `nearest`) | done on the CPU and Vulkan; D3D12 and Metal written and type-checked, not run yet |
+| glTF metallic-roughness materials lit per pixel (`Material3d`, `draw_material`): base, metallic-roughness, normal, occlusion and emissive maps, alpha mask and blend, double sided | done on the CPU and Vulkan; D3D12 and Metal written and type-checked (the pixel shader comes from rf-shadergen; its HLSL passes the Vulkan tests), not run yet; WebGPU has the WGSL shader but no 3D pipeline |
+| Target pixel readback on D3D12 and Metal | planned (open gap: nobody could run the code) |
 
 ## 3. Widgets and app framework
 

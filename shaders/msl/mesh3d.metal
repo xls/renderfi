@@ -6,11 +6,12 @@
 //
 //   mesh3d.vert:  unpack_color, push_w, normal_rows, shade_vertex,
 //                 expand_line, expand_point, inflate_vertex,
-//                 main (here: mesh3d_vertex)
+//                 main (here: vertex_stage, which mesh3d_vertex runs, and
+//                 mesh3d_vertex_material for the MATERIAL variant: draws
+//                 with a material, whose pixel shader is
+//                 mesh3d_material_fragment in mesh3d.material.metal)
 //   mesh3d.frag:  main (here: mesh3d_fragment, and mesh3d_fragment_textured
-//                 for the TEXTURED variant: draws with a base color texture.
-//                 rf-metal does not use it yet: it draws such a mesh
-//                 without its texture.)
+//                 for the TEXTURED variant: draws with a base color texture)
 //
 // What differs from the GLSL:
 // - No vertex attributes: the vertex shader reads the vertex buffer itself.
@@ -189,13 +190,12 @@ static float4 inflate_vertex(constant Push& push, float4 here, float3 mesh_norma
     return here;
 }
 
-vertex MeshVaryings mesh3d_vertex(uint vertex_id [[vertex_id]],
-                                  const device MeshVertex* vertices [[buffer(0)]],
-                                  constant Push& push [[buffer(1)]]) {
-    float3 in_position = float3(vertices[vertex_id].position);
-    float3 in_normal = float3(vertices[vertex_id].normal);
-    float2 in_uv = float2(vertices[vertex_id].uv);
-    float4 in_color = unpack_color(vertices[vertex_id].color);
+// main of mesh3d.vert: one vertex of any draw style.
+static MeshVaryings vertex_stage(constant Push& push, MeshVertex v) {
+    float3 in_position = float3(v.position);
+    float3 in_normal = float3(v.normal);
+    float2 in_uv = float2(v.uv);
+    float4 in_color = unpack_color(v.color);
     float4 base = unpack_color(push.color) * in_color;
     float4 position = push.mvp * float4(in_position, 1.0f);
     float3 rgb = base.rgb;
@@ -214,6 +214,38 @@ vertex MeshVaryings mesh3d_vertex(uint vertex_id [[vertex_id]],
     out.color = float4(rgb, base.a);
     out.uv = in_uv;
     out.position = position;
+    return out;
+}
+
+vertex MeshVaryings mesh3d_vertex(uint vertex_id [[vertex_id]],
+                                  const device MeshVertex* vertices [[buffer(0)]],
+                                  constant Push& push [[buffer(1)]]) {
+    return vertex_stage(push, vertices[vertex_id]);
+}
+
+// What mesh3d_vertex_material gives the pixel shader of materials. The
+// members have the names of `Varyings` in mesh3d.material.metal (made by
+// rf-shadergen): Metal links the two stages by name.
+struct MaterialVaryings {
+    float4 position [[position]];
+    float4 v_color;         // straight alpha (not used)
+    float2 v_uv;
+    float3 v_mesh_position; // the mesh's position (model space)
+    float3 v_mesh_normal;   // the mesh's normal (model space)
+};
+
+// mesh3d.vert with MATERIAL: also the mesh's position and normal, as they are.
+vertex MaterialVaryings mesh3d_vertex_material(uint vertex_id [[vertex_id]],
+                                               const device MeshVertex* vertices [[buffer(0)]],
+                                               constant Push& push [[buffer(1)]]) {
+    MeshVertex v = vertices[vertex_id];
+    MeshVaryings m = vertex_stage(push, v);
+    MaterialVaryings out;
+    out.position = m.position;
+    out.v_color = m.color;
+    out.v_uv = m.uv;
+    out.v_mesh_position = float3(v.position);
+    out.v_mesh_normal = float3(v.normal);
     return out;
 }
 
