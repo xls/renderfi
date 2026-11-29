@@ -395,3 +395,61 @@ fn random_expressions_match_a_tree_evaluator() {
         }
     }
 }
+
+#[test]
+fn numbers_as_text_like_javascript() {
+    for (n, want) in [
+        (0.0, "0"),
+        (-0.0, "0"),
+        (3.0, "3"),
+        (-3.0, "-3"),
+        (0.5, "0.5"),
+        (-0.25, "-0.25"),
+        (0.1 + 0.2, "0.30000000000000004"),
+        (123456.789, "123456.789"),
+        (1e21, "1e+21"),
+        (1.5e21, "1.5e+21"),
+        (1e20, "100000000000000000000"),
+        (1e15, "1000000000000000"),
+        (0.000001, "0.000001"),
+        (1e-7, "1e-7"),
+        (1.5e-7, "1.5e-7"),
+        (-1e-7, "-1e-7"),
+        (f64::NAN, "NaN"),
+        (f64::INFINITY, "Infinity"),
+        (f64::NEG_INFINITY, "-Infinity"),
+    ] {
+        assert_eq!(number_text(n), want, "{n:?}");
+        assert_eq!(text(&Value::Float(n)), want);
+    }
+}
+
+#[test]
+fn string_and_joined_text_follow_javascript() {
+    // (in the test world, done is true and open is false)
+    assert_eq!(eval("String(done)"), Value::from("true"));
+    assert_eq!(eval("String(open)"), Value::from("false"));
+    assert_eq!(eval("String(missing)"), Value::from("null"));
+    assert_eq!(eval("String(2.50)"), Value::from("2.5"));
+    assert_eq!(eval("String(user.name)"), Value::from("Ada"));
+    // + with a text is a join, as in a template string
+    assert_eq!(eval("'a:' + done + ',' + open + ',' + missing"), Value::from("a:true,false,null"));
+    assert_eq!(eval("'n=' + 1 / 10000000"), Value::from("n=1e-7"));
+    // a class list drops true, false, null, '' and 0 (as clsx does)
+    assert_eq!(eval("['a', true, false, 0, 1, 'b']"), Value::from("a 1 b"));
+}
+
+#[test]
+fn text_with_bindings_follows_jsx() {
+    let t = |src: &str| {
+        let parts = split(src).unwrap();
+        let e = Expr::template(src, &parts).unwrap();
+        let w = world();
+        e.eval(&mut At { world: &w, names: &e.names }).0
+    };
+    // JSX: true, false and null are nothing; a number or a text is itself
+    assert_eq!(t("[{open}][{done}][{missing}]"), Value::from("[][][]"));
+    assert_eq!(t("[{String(open)}][{String(done)}][{String(missing)}]"), Value::from("[false][true][null]"));
+    assert_eq!(t("{done ? 'yes' : 'no'}"), Value::from("yes"));
+    assert_eq!(t("{0}|{1 / 10000000}"), Value::from("0|1e-7"));
+}

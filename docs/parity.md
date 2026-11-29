@@ -35,7 +35,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 |---|---|---|---|---|
 | 1. CSS | 55 | 17 | 27 | 3 |
 | 2. DOM and platform APIs | 30 | 19 | 5 | 1 |
-| 3. Library patterns | 25 | 6 | 1 | 0 |
+| 3. Library patterns | 26 | 6 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
@@ -264,6 +264,7 @@ The largest missing parts for a port of a React app:
 | React `useMemo`, `useCallback`, dependency arrays | none needed: an expression in markup or a computed signal finds what it reads, is kept, and runs only when it is read and stale: [Derived values](guide/state.md#derived-values-and-computed-signals) | done | `crates/renderfi/src/signal_tests.rs` (`a_computed_signal_runs_only_when_it_is_read_and_stale`) | |
 | React `useEffect` | state from other state: a derived value. Work outside the UI (save, fetch): a watch, once per frame: [Watches](guide/state.md#watches-work-outside-the-ui) | done | `crates/renderfi/src/signal_tests.rs` (`watches_run_once_per_frame_after_the_ui`) | |
 | JSX expressions (`{a ? b : c}`, `{cond && <X/>}`, `{list.length}`, `clsx(...)`) | expressions in braces (a strict subset of JavaScript), `<show when>`, `len(list)`, `class={["a", cond && "b"]}`: [Expressions](guide/state.md#expressions) | done | `crates/renderfi/src/expr_tests.rs`, `crates/renderfi/src/signal_tests.rs` (`expressions_in_attributes_and_text`) | `app/state` |
+| `{flag}` in JSX text (nothing for booleans and null), template strings and `String(x)` (`"true"`, `"null"`, `1e-7`, `1e+21`) | text content follows JSX; `+` with a text, `String(x)` and string attributes follow JavaScript: [How a value becomes text](guide/state.md#how-a-value-becomes-text) | done | `crates/renderfi/src/expr_tests.rs` (`text_with_bindings_follows_jsx`), `crates/renderfi/src/signal_tests.rs` (`bools_and_null_in_text_attributes_style_and_classes`) | |
 | controlled inputs (`value` and `onChange`) | `text={bind path}`, `checked={bind path}`, `value={bind path}`: [Two-way binding](guide/state.md#two-way-binding) | done | `crates/renderfi/src/signal_tests.rs` (`two_way_binding_of_an_input`) | `app/state` |
 | React context, SwiftUI `@Environment` | a shared signal path or a prop of kind `bind`; the system as `env.dark`, `env.width`, `env.locale`, `env.language`; themes as CSS variables: [The environment](guide/state.md#the-environment) | done | `crates/renderfi/src/signal_tests.rs` (`env_signals_follow_the_ui`) | |
 | inline custom properties (`style={{'--x': v}}`, `el.style.setProperty`) | `--x={expression}`, `style="--x: 3px"`, `ui.set_css_var`; the subtree inherits them: [Custom properties from signals](guide/state.md#custom-properties-from-signals) | done | `crates/renderfi/src/signal_tests.rs` (`custom_properties_on_a_node_and_bound_to_signals`) | |
