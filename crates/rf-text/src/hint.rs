@@ -70,7 +70,7 @@ const CUBIC: u8 = 3;
 const CLOSE: u8 = 4;
 
 /// A recorded outline: the verbs, and all their points in order.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Outline {
     verbs: Vec<u8>,
     points: Vec<[f32; 2]>,
@@ -199,6 +199,54 @@ impl Outline {
             }
         }
         (lo, hi)
+    }
+
+    /// The area of the ink, in font units squared (holes count out).
+    fn area(&self) -> f64 {
+        /// Adds up the area under each piece of the outline.
+        #[derive(Default)]
+        struct Sum {
+            twice: f64,
+            start: [f64; 2],
+            at: [f64; 2],
+        }
+        impl Sum {
+            fn chord(&mut self, x: f64, y: f64) {
+                self.twice += self.at[0] * y - x * self.at[1];
+                self.at = [x, y];
+            }
+        }
+        impl OutlineSink for Sum {
+            fn move_to(&mut self, x: f32, y: f32) {
+                self.start = [x as f64, y as f64];
+                self.at = self.start;
+            }
+            fn line_to(&mut self, x: f32, y: f32) {
+                self.chord(x as f64, y as f64);
+            }
+            fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+                // the chord, and two thirds of the triangle of the control point
+                let (a, c, p) = (self.at, [cx as f64, cy as f64], [x as f64, y as f64]);
+                self.twice += 2.0 / 3.0 * ((c[0] - a[0]) * (p[1] - a[1]) - (p[0] - a[0]) * (c[1] - a[1]));
+                self.chord(p[0], p[1]);
+            }
+            fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+                let (a, b, c, p) = (self.at, [c1x as f64, c1y as f64], [c2x as f64, c2y as f64], [x as f64, y as f64]);
+                for i in 1..=16 {
+                    let t = i as f64 / 16.0;
+                    let u = 1.0 - t;
+                    let at = |k: usize| u * u * u * a[k] + 3.0 * u * u * t * b[k] + 3.0 * u * t * t * c[k] + t * t * t * p[k];
+                    self.chord(at(0), at(1));
+                }
+            }
+            fn close(&mut self) {
+                let [x, y] = self.start;
+                self.chord(x, y);
+            }
+        }
+        let mut sum = Sum::default();
+        self.emit(&mut sum);
+        (sum.twice / 2.0).abs()
     }
 
     /// True when outer contours run clockwise (TrueType); CFF runs the other way.
@@ -551,6 +599,117 @@ pub(crate) fn outline_fitted(font: &Font, glyph: GlyphId, fit_to: &Fit, sink: &m
     outline_styled(font, glyph, fit_to, 0.0, 0.0, sink)
 }
 
+/// The outline of a glyph with its heights on the pixel rows, when
+/// `fit_to` asks for that. `None`: the glyph has no outline.
+fn hinted(font: &Font, glyph: GlyphId, fit_to: &Fit) -> Option<Outline> {
+    let upem = font.metrics().units_per_em.max(1) as f32;
+    let k = fit_to.ppem / upem;
+    let mut o = Outline::of(font, glyph)?;
+    if k > 0.0 && k.is_finite() && fit_to.hint {
+        let anchors = fit(&edges(&o, upem), font.zones(), upem, k);
+        if !anchors.is_empty() {
+            for p in &mut o.points {
+                p[1] = warp(&anchors, p[1] * k) / k;
+            }
+        }
+    }
+    Some(o)
+}
+
+/// Two contours that start further apart than this (in em) are not the
+/// same contour of two weights of one design.
+const SAME_START: f32 = 0.3;
+
+/// The lowest and the highest x of the points of an outline.
+fn x_range(o: &Outline) -> (f32, f32) {
+    o.points.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p[0]), hi.max(p[0])))
+}
+
+/// The outline of `glyph` at a weight between two faces of one family:
+/// `t` of the way (0 to 1) from this font's glyph to `theirs` of `other`.
+/// The result is in this font's units.
+///
+/// When both faces draw the glyph the same way (the same contours, points
+/// and kinds of curves, as the faces of one design mostly do), every
+/// point moves on a straight line from its place in one face to its place
+/// in the other, as in a variable font. Each face is fitted to the pixel
+/// rows first, so at 0 and at 1 this is that face as it is drawn alone,
+/// and the shape changes evenly in between.
+///
+/// When they do not, the glyph is made from this face: its strokes get
+/// wider or thinner until it has as much ink as the glyph has at this
+/// weight (between the ink of the two faces), and it is stretched to the
+/// place and the width the glyph has between the two faces. So it sits in
+/// its advance like the blended glyphs next to it, and where the nearest
+/// face changes the two versions have the same ink and the same width.
+///
+/// False (and nothing is sent to `sink`) when one of the glyphs has no
+/// outline.
+pub(crate) fn outline_between(font: &Font, glyph: GlyphId, other: &Font, theirs: GlyphId, t: f32, fit_to: &Fit, sink: &mut dyn OutlineSink) -> bool {
+    let (Some(mut o), Some(b)) = (hinted(font, glyph, fit_to), hinted(other, theirs, fit_to)) else { return false };
+    let upem = font.metrics().units_per_em.max(1) as f32;
+    // (the other face in this font's units)
+    let s = upem / other.metrics().units_per_em.max(1) as f32;
+    let k = fit_to.ppem / upem;
+    let wider = if k > 0.0 && k.is_finite() { fit_to.embolden / k } else { 0.0 };
+    let near = |i: usize| (o.points[i][0] - b.points[i][0] * s).abs() < SAME_START * upem && (o.points[i][1] - b.points[i][1] * s).abs() < SAME_START * upem;
+    if o.verbs == b.verbs && o.points.len() == b.points.len() && o.contours.iter().all(|&i| near(i)) {
+        for (p, q) in o.points.iter_mut().zip(&b.points) {
+            p[0] += (q[0] * s - p[0]) * t;
+            p[1] += (q[1] * s - p[1]) * t;
+        }
+        if wider != 0.0 {
+            embolden(&mut o, wider, 0.0);
+        }
+        o.emit(sink);
+        return true;
+    }
+    // not drawn the same way: this face's glyph with the ink and the
+    // width of that weight
+    let (own, their) = (font.zones().stem, other.zones().stem * s);
+    let (ink, their_ink) = (o.area(), b.area() * (s * s) as f64);
+    let want = ink + (their_ink - ink) * t as f64;
+    let ((l0, r0), (lb, rb)) = (x_range(&o), x_range(&b));
+    let (left, right) = (l0 + (lb * s - l0) * t, r0 + (rb * s - r0) * t);
+    // this face's glyph with strokes `stroke` wider, in the box of that weight
+    let shaped = |stroke: f32| {
+        let mut g = o.clone();
+        if stroke != 0.0 {
+            embolden(&mut g, stroke, stroke * crate::SYNTH_Y_RATIO);
+        }
+        let (l1, r1) = x_range(&g);
+        if r1 - l1 > 1.0 && right > left {
+            let scale = (right - left) / (r1 - l1);
+            for p in &mut g.points {
+                p[0] = left + (p[0] - l1) * scale;
+            }
+        }
+        g
+    };
+    // A first stroke from the stems of the two fonts (those of horizontal
+    // bars; upright strokes change more), or a usual one when they are
+    // not known. Then the stroke that gives the ink of that weight: the
+    // ink grows nearly evenly with the stroke.
+    let guess = if own > 0.0 && their > 0.0 { t * (their - own) / crate::SYNTH_Y_RATIO } else { t * crate::SYNTH_BOLD_EM * upem * if their_ink >= ink { 1.0 } else { -1.0 } };
+    let mut g = shaped(guess);
+    let got = g.area();
+    if guess.abs() > 0.01 && (got - ink).abs() > ink * 1e-4 {
+        let mut stroke = guess * ((want - ink) / (got - ink)) as f32;
+        // (never the other way, never far from the first one, and never
+        // so thin that a stroke breaks)
+        stroke = if guess > 0.0 { stroke.clamp(0.0, 3.0 * guess) } else { stroke.clamp(3.0 * guess, 0.0) };
+        if own > 0.0 {
+            stroke = stroke.max(-crate::SYNTH_THIN_MAX * own / crate::SYNTH_Y_RATIO);
+        }
+        g = shaped(stroke);
+    }
+    if wider != 0.0 {
+        embolden(&mut g, wider, 0.0);
+    }
+    g.emit(sink);
+    true
+}
+
 /// Like `outline_fitted`, and made bolder all around by `bold` em (a bold
 /// face made from a regular one; below 0: thinner), then moved right by
 /// `shift` em.
@@ -561,15 +720,7 @@ pub(crate) fn outline_styled(font: &Font, glyph: GlyphId, fit_to: &Fit, bold: f3
     if !fitted && bold == 0.0 && shift == 0.0 {
         return font.outline(glyph, sink);
     }
-    let Some(mut o) = Outline::of(font, glyph) else { return false };
-    if fitted && fit_to.hint {
-        let anchors = fit(&edges(&o, upem), font.zones(), upem, k);
-        if !anchors.is_empty() {
-            for p in &mut o.points {
-                p[1] = warp(&anchors, p[1] * k) / k;
-            }
-        }
-    }
+    let Some(mut o) = hinted(font, glyph, fit_to) else { return false };
     let wider = if fitted { fit_to.embolden / k } else { 0.0 };
     if wider != 0.0 || bold != 0.0 {
         embolden(&mut o, wider + bold * upem, bold * crate::SYNTH_Y_RATIO * upem);
