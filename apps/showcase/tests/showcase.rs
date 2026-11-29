@@ -920,3 +920,62 @@ fn the_cube_and_the_flip_card_are_the_same_on_every_renderer() {
         eprintln!("{id}: {} frames, {} with parts, Vulkan far from the CPU in at most {:.4} of a frame", r.frames, r.in_parts, r.worst);
     }
 }
+
+/// (left edge, width) of a node on the screen.
+fn span_of(t: &TestApp<App>, node: NodeId) -> (f32, f32) {
+    let r = t.ui.layout(node).expect("laid out").rect;
+    (r.x, r.width)
+}
+
+/// A demo that opens shows the thumb of a segmented control and the
+/// indicator of tabs on the chosen item in its first frame: they do not
+/// start at the left edge and slide there.
+#[test]
+fn a_demo_opens_with_its_indicators_in_place() {
+    use rf_widgets::tree::children;
+    let mut t = open_app();
+    // "Theme variables": a segmented control with its second segment chosen
+    open_demo(&mut t, "skinning/variables");
+    let seg = t.ui.select(".copy segmented").unwrap()[0];
+    let thumb = children(&t.ui, seg)[0];
+    let chosen = t.ui.select(".copy segment").unwrap().into_iter().find(|&s| t.ui.get(s, "checked") == Ok(renderfi::Value::Bool(true))).expect("a chosen segment");
+    assert_ne!(Some(&chosen), t.ui.select(".copy segment").unwrap().first(), "the demo chooses a segment that is not the first");
+    assert_eq!(span_of(&t, thumb), span_of(&t, chosen), "the thumb is on the chosen segment in the first frame");
+    // a later choice glides
+    let first = t.ui.select(".copy segment").unwrap()[0];
+    t.click(rf_testkit::node(first));
+    t.advance(0.06);
+    let x = span_of(&t, thumb).0;
+    assert!(x > span_of(&t, first).0 && x < span_of(&t, chosen).0, "on its way: {x}");
+    t.advance(0.5);
+    assert_eq!(span_of(&t, thumb), span_of(&t, first));
+    // open it again (the stage is built again): in place at once
+    open_demo(&mut t, "widgets/radio");
+    open_demo(&mut t, "skinning/variables");
+    let seg = t.ui.select(".copy segmented").unwrap()[0];
+    let chosen = t.ui.select(".copy segment").unwrap().into_iter().find(|&s| t.ui.get(s, "checked") == Ok(renderfi::Value::Bool(true))).unwrap();
+    assert_eq!(span_of(&t, children(&t.ui, seg)[0]), span_of(&t, chosen), "opened again");
+    // every segmented control and every tab strip of the widget demos
+    for id in ["widgets/radio", "widgets/tabs", "skinning/custom", "effects/morph"] {
+        open_demo(&mut t, id);
+        for seg in t.ui.select(".copy segmented").unwrap() {
+            let chosen = children(&t.ui, seg).iter().copied().find(|&s| t.ui.get(s, "checked") == Ok(renderfi::Value::Bool(true)));
+            if let (Some(chosen), true) = (chosen, t.ui.layout(seg).is_some()) {
+                assert_eq!(span_of(&t, children(&t.ui, seg)[0]), span_of(&t, chosen), "{id}: a thumb");
+            }
+        }
+        for tabs in t.ui.select(".copy tabs").unwrap() {
+            if t.ui.layout(tabs).is_none() {
+                continue;
+            }
+            let strip = children(&t.ui, tabs)[0];
+            let list = children(&t.ui, strip)[1];
+            let kids = children(&t.ui, list).to_vec();
+            let (ind, buttons) = kids.split_last().unwrap();
+            let active = rf_widgets::tabs::active(&t.ui, tabs).min(buttons.len().saturating_sub(1));
+            if let Some(&button) = buttons.get(active) {
+                assert_eq!(span_of(&t, *ind), span_of(&t, button), "{id}: a tab indicator");
+            }
+        }
+    }
+}

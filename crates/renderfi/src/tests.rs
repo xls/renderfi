@@ -3955,3 +3955,39 @@ fn a_frame_is_one_update() {
     ui.prepare_frame(400.0, 100.0);
     assert_eq!(ui.layout(b).unwrap().rect.width, 300.0);
 }
+
+#[test]
+fn finish_transitions_shows_the_new_values_at_once() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "width: 400; height: 100").unwrap();
+    let n = ui.add(Some(root), "box", "position: absolute; left: 0; width: 20; height: 10; transition: left 100ms linear, layout 100ms linear").unwrap();
+    ui.set_root(root).unwrap();
+    let x = |ui: &Ui| ui.layout(n).unwrap().rect.x;
+    let at = |ui: &mut Ui, t: f64| {
+        ui.set_time(t);
+        ui.update(400.0, 300.0);
+    };
+    at(&mut ui, 0.0);
+    // a change glides
+    ui.set(n, "left", 100.0).unwrap();
+    at(&mut ui, 0.0);
+    at(&mut ui, 0.05);
+    assert_eq!(x(&ui), 50.0);
+    // finish: the running transition is at its end with no other change
+    ui.finish_transitions(n);
+    at(&mut ui, 0.05);
+    assert_eq!(x(&ui), 100.0);
+    assert!(!ui.is_animating());
+    // a change after finish jumps
+    ui.finish_transitions(n);
+    ui.set(n, "left", 300.0).unwrap();
+    at(&mut ui, 0.06);
+    assert_eq!(x(&ui), 300.0);
+    assert!(!ui.is_animating());
+    // the one after that glides again
+    ui.set(n, "left", 100.0).unwrap();
+    at(&mut ui, 0.06);
+    at(&mut ui, 0.11);
+    assert_eq!(x(&ui), 200.0);
+    assert!(ui.is_animating());
+}

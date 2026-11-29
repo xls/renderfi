@@ -741,6 +741,7 @@ fn rfBind(RfContext, RfNode, RfAtom, const char*, size_t) -> RfResult
 fn rfInput(RfContext, const RfInputEvent*) -> RfResult
 fn rfScrollTo(RfContext, RfNode, const RfScrollToInfo*) -> RfResult
 fn rfScrollIntoView(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult
+fn rfFinishTransitions(RfContext, RfNode) -> RfResult
 fn rfAcceptDrop(RfContext, const char**, size_t*) -> RfResult
 fn rfGetImeArea(RfContext, RfRect*) -> RfResult
 fn rfDumpTree(RfContext, const char**, size_t*) -> RfResult

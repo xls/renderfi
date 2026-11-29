@@ -1139,6 +1139,14 @@ impl Ui {
         self.frame.layout(node)
     }
 
+    /// True if `node` has a place on the page: it is laid out, and neither
+    /// it nor a node above it is `display: none`. (The nodes inside a
+    /// `display: none` node keep the layout they had: [`Ui::layout`] still
+    /// gives it.)
+    pub fn is_displayed(&self, node: NodeId) -> bool {
+        self.frame.is_displayed(&self.ctx, node)
+    }
+
     /// The transform from the layout coordinates of `node` (the ones of
     /// `layout(node).rect`) to the window: where a point of the node is
     /// drawn. It holds the scroll offsets of the scroll containers above

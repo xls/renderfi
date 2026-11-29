@@ -1483,6 +1483,8 @@ A transition starts at the first `update` that sees the change. The core runs it
 
 #### Layout glides
 
+Some values are a place, not a move: code that reads a layout and then puts an indicator over the chosen tab sets `left` and `width` for the first time, and the indicator must not slide there from the corner. `ui.finish_transitions(node)` ends the transitions of the node (like `finish()` of Web Animations), and the changes made before the node is styled again start none: the node shows its new values at once. The next change after that glides as usual. The thumb of `segmented` and the indicator of `tabs` use it for their first place and after they were hidden. In code: `ui.finish_transitions(indicator)`, then `ui.set(indicator, "left", 120.0)` puts the indicator there at once; a later `ui.set(indicator, "left", 240.0)` slides with the node's transition. From C: `rfFinishTransitions(context, node)`.
+
 `layout` is not a real property. Put it in the transition list to make a node glide when the layout moves it:
 
 ```css

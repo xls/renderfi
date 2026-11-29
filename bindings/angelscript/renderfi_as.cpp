@@ -3929,6 +3929,13 @@ void g_rfScrollIntoView(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfScrollIntoView", r); return; }
 }
 
+void g_rfFinishTransitions(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfNode v0 = *static_cast<RfNode*>(gen->GetArgObject(0));
+    RfResult r = rfFinishTransitions(self, v0);
+    if (r < 0) { fail("rfFinishTransitions", r); return; }
+}
+
 void g_rfAcceptDrop(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     const char* o1 = nullptr;
@@ -7043,6 +7050,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void input(const InputEvent &in event)", g_rfInput, 0},
         {"Context", "void scrollTo(Node node, const ScrollToInfo &in info)", g_rfScrollTo, 0},
         {"Context", "void scrollIntoView(Node node, ScrollAlign block, ScrollAlign inlineAlign, ScrollBehavior behavior)", g_rfScrollIntoView, 0},
+        {"Context", "void finishTransitions(Node node)", g_rfFinishTransitions, 0},
         {"Context", "string acceptDrop()", g_rfAcceptDrop, 0},
         {"Context", "bool getImeArea(Rect &out rect)", g_rfGetImeArea, 0},
         {"Context", "string dumpTree()", g_rfDumpTree, 0},

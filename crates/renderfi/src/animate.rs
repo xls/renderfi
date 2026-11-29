@@ -1477,6 +1477,16 @@ impl Animator {
                 node,
                 kind: AnimationKind::Transition,
                 name: name.to_string(),
+    /// End the transitions of a node now, and forget the values it had:
+    /// its next style starts no transition. See [`crate::Ui::finish_transitions`].
+    /// Returns true if a transition ran.
+    pub fn finish(&mut self, node: NodeId) -> bool {
+        let ran = self.tracks.contains_key(&node) || self.var_tracks.contains_key(&node);
+        self.clear(node);
+        self.clear_vars(node);
+        ran
+    }
+
                 properties: vec![name.to_string()],
                 from,
                 to,
@@ -1745,6 +1755,31 @@ fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup:
         let value = lerp(&points[i - 1].1, &points[i].1, easing.apply(t));
         let unknown = value.is_unknown();
         (FIELDS[f].set)(cs, value);
+    /// End the transitions of `node` now (like `finish()` of Web
+    /// Animations), and let the changes made before its next styling start
+    /// none: the node shows its new values at once. A layout glide of the
+    /// node ends too. Later changes use the transitions again. Keyframe
+    /// animations are not touched.
+    ///
+    /// For values that code sets from a layout, where the first value is
+    /// a place and not a move: an indicator that goes over the chosen tab
+    /// when the tabs show for the first time.
+    ///
+    /// ```
+    /// # let mut ui = renderfi::Ui::new();
+    /// # let node = ui.add(None, "box", "transition: left 200ms").unwrap();
+    /// ui.finish_transitions(node);
+    /// ui.set(node, "left", 120.0).unwrap(); // no slide to 120
+    /// ```
+    pub fn finish_transitions(&mut self, node: NodeId) {
+        let ran = self.frame.animator.finish(node);
+        self.frame.finish_glide(node);
+        if ran {
+            // (with no other change the node still has to show its end values)
+            self.frame.invalidate_style_of(&[node]);
+        }
+    }
+
         running.layout |= is_layout(f);
         running.transform |= is_transform(f);
         running.origin |= is_origin(f) && !unknown;

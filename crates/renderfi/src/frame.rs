@@ -3139,6 +3139,14 @@ impl FrameState {
         self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node && l.placed)
     }
 
+    /// End the layout glide of `node`; its next place starts none.
+    pub(crate) fn finish_glide(&mut self, node: NodeId) {
+        if !self.glides.is_empty() && self.glides.offset(node).is_some() {
+            self.kept.touch(node);
+        }
+        self.glides.unplaced(node);
+    }
+
     /// The CSS custom property `name` (with its `--`) in effect at `node`
     /// after the last update.
     pub fn css_var(&self, node: NodeId, name: &str) -> Option<&str> {
@@ -3182,6 +3190,20 @@ impl FrameState {
         self.child_vars.clear();
         self.sheets.clear();
         self.sheet_cache.clear();
+    /// `node` is laid out, and neither it nor a node above it is
+    /// `display: none`.
+    pub fn is_displayed(&self, ctx: &Context, node: NodeId) -> bool {
+        let mut at = Some(node);
+        while let Some(n) = at {
+            match self.layout(n) {
+                Some(l) if l.style.layout.display != L::Display::None => {}
+                _ => return false,
+            }
+            at = ctx.node(n).and_then(|n| n.parent);
+        }
+        true
+    }
+
         self.sheet_cache_len = 0;
         self.memo.clear();
         self.computed.clear();

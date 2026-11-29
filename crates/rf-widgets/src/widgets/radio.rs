@@ -25,7 +25,7 @@
 //! `width`; the default look does).
 
 use super::pack::action;
-use super::shared::{Step, arrow_step, cover, rove, rove_to, show_if, step_to, tab_stop};
+use super::shared::{Placed, Step, arrow_step, cover, rove, rove_to, show_if, step_to, tab_stop};
 use super::{Names, Widgets, action as core_action, parts};
 use crate::tree::{add_type, children, flag, is, prop, string};
 use renderfi::{Context, Error, Key, Kind, NodeId, TypeId, Ui, atoms};
@@ -136,7 +136,9 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, radio: NodeId) -> Result<(), Error> {
 
 /// A group: check the item with the value, make it the Tab stop.
 pub(crate) fn sync_group(ui: &mut Ui, n: &Names, group: NodeId) -> Result<(), Error> {
-    if is(ui, group, n.pack.segmented) && !parts::built(ui, group, n.pack.segmented_thumb) {
+    // the first sync of a segmented control builds its thumb
+    let first = is(ui, group, n.pack.segmented) && !parts::built(ui, group, n.pack.segmented_thumb);
+    if first {
         parts::add(ui, group, 0, "segmented-thumb", "")?;
     }
     let value = string(ui, group, n.value);
@@ -149,6 +151,11 @@ pub(crate) fn sync_group(ui: &mut Ui, n: &Names, group: NodeId) -> Result<(), Er
         }
         if flag(ui, i, atoms::CHECKED) != on {
             ui.set(i, atoms::CHECKED, on)?;
+            // the choice the control starts with is no change: its
+            // segment has the chosen look at once (no fade of its colour)
+            if first {
+                ui.finish_transitions(i);
+            }
         }
     }
     // the chosen item is the Tab stop; with none, the one used last
@@ -157,17 +164,14 @@ pub(crate) fn sync_group(ui: &mut Ui, n: &Names, group: NodeId) -> Result<(), Er
 }
 
 /// After a layout: the thumb of a segmented control covers the chosen segment.
-pub(crate) fn thumb_frame(ui: &mut Ui, n: &Names, group: NodeId) -> Result<bool, Error> {
+pub(crate) fn thumb_frame(ui: &mut Ui, n: &Names, placed: &mut Placed, group: NodeId) -> Result<bool, Error> {
     if !is(ui, group, n.pack.segmented) || !parts::built(ui, group, n.pack.segmented_thumb) {
         return Ok(false);
     }
     let thumb = parts::part(ui, group, 0)?;
     let chosen = items_of(ui, n, group).into_iter().find(|&i| flag(ui, i, atoms::CHECKED));
     show_if(ui, thumb, chosen.is_some())?;
-    match chosen {
-        Some(c) => cover(ui, thumb, group, c, false),
-        None => Ok(false),
-    }
+    cover(ui, placed, group, thumb, group, chosen, false)
 }
 
 impl Widgets {
