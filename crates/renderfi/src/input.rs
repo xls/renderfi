@@ -1094,13 +1094,15 @@ impl Ui {
     }
 
     /// Nodes with an `on-dismiss` handler, in tree order (later = opened
-    /// later). Not inert ones, and only inside the active focus scope.
+    /// later). Not inert ones, not hidden ones (`display: none` at them
+    /// or above: a closed popup is not dismissed and does not take
+    /// Escape), and only inside the active focus scope.
     fn dismissable(&self) -> Vec<(NodeId, Arc<str>)> {
         let mut out = Vec::new();
         let mut stack: Vec<NodeId> = self.input.scope.or(self.ctx.root()).into_iter().collect();
         while let Some(n) = stack.pop() {
             let Some(node) = self.ctx.node(n) else { continue };
-            if self.is_inert(n) {
+            if self.is_inert(n) || self.frame.layout(n).is_some_and(|l| l.style.layout.display == rf_layout::Display::None) {
                 continue;
             }
             if let Some(name) = self.handler_of(n, atoms::ON_DISMISS) {

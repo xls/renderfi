@@ -467,6 +467,16 @@ impl Style {
     /// part of the content size of the boxes above it.
     pub const CONTAIN_LAYOUT: u8 = 0x04;
 
+    /// The axes (x, y) on which a fixed node has no inset (`left` and
+    /// `right`, or `top` and `bottom`, are both `auto`). On such an axis
+    /// it sits at its static position, as in CSS: where it would be in
+    /// its parent. Its place on that axis is then measured from the
+    /// parent's corner, on the other axes from the window's corner.
+    pub fn fixed_static(&self) -> (bool, bool) {
+        let auto = |d: Dimension| matches!(d, Dimension::Auto);
+        (auto(self.inset.left) && auto(self.inset.right), auto(self.inset.top) && auto(self.inset.bottom))
+    }
+
     /// The grid container's properties (the defaults when none is set).
     pub fn grid(&self) -> &GridTemplate {
         static DEFAULT: GridTemplate = GridTemplate::DEFAULT;

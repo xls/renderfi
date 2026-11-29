@@ -6364,8 +6364,10 @@ impl FrameState {
                 // a text node places what is inside it
                 Some(p) if is_text(p) => None,
                 // a fixed node: its box is measured from the window's corner
-                // (when its parent has a place: else it has none either)
-                Some(p) if !self.fixed.is_empty() && self.fixed.contains(&id) => self.layout(p).filter(|l| !l.is_span).map(|_| (0.0, 0.0)),
+                // (when its parent has a place: else it has none either), on
+                // an axis without insets from the parent's (its static
+                // position, rf_layout::Style::fixed_static)
+                Some(p) if !self.fixed.is_empty() && self.fixed.contains(&id) => self.layout(p).filter(|l| !l.is_span).map(|l| self.fixed_origin(id, (l.rect.x, l.rect.y))),
                 // what is inside a node whose content is skipped has no place
                 Some(p) if self.skips.skipped(p) => {
                     self.unplace(ctx, id);
@@ -6617,8 +6619,7 @@ impl FrameState {
         let Some(slot) = self.layouts.get_mut(i) else { return };
         // taken out while it is built: the text of a node reads the styles of others
         let Some(mut nl) = slot.take_if(|n| n.id == id) else { return };
-        let rect = Rect::new(px + l.rect.x, py + l.rect.y, l.rect.width, l.rect.height);
-        // (a node that was a span in a text has nothing of a box yet)
+        let rect = Rect::new(px + l.rect.x, py + l.rect.y, l.rect.width, l.rect.height);        // (a node that was a span in a text has nothing of a box yet)
         let full = rebuild.remove(&id) || !nl.placed || nl.is_span;
         let moved = !nl.placed || (rect.x, rect.y) != (nl.rect.x, nl.rect.y);
         // the clip a widget gave the node goes when the node has left that
@@ -6800,7 +6801,8 @@ impl FrameState {
             // too: one may be new here with the box it had elsewhere.
             for &c in n.children.iter().rev() {
                 if !self.fixed.is_empty() && self.fixed.contains(&c) {
-                    stack.push((c, 0.0, 0.0));
+                    let (x, y) = self.fixed_origin(c, (rect.x, rect.y));
+                    stack.push((c, x, y));
                 } else {
                     stack.push((c, rect.x, rect.y));
                 }
@@ -6825,6 +6827,14 @@ impl FrameState {
             return None;
         }
         Some(frags.iter().map(|f| rf_text::TextPiece { line: f.line as usize, dx: f.dx, dy: f.dy }).collect())
+    }
+
+    /// The point a fixed node's box is measured from: the window's corner,
+    /// or on an axis without insets its parent's corner (`parent`: the
+    /// parent's place), where its static position is.
+    fn fixed_origin(&self, node: NodeId, parent: (f32, f32)) -> (f32, f32) {
+        let (sx, sy) = self.layout_style(node).map_or((false, false), |s| s.layout.fixed_static());
+        (if sx { parent.0 } else { 0.0 }, if sy { parent.1 } else { 0.0 })
     }
 
     /// `node` and its subtree have no place in the layout any more.
