@@ -19,12 +19,12 @@
 //!   have `display: contents`, so the cells are the grid's items. The
 //!   preset gives every cell its place (`grid-row`, `grid-column`) from
 //!   `colspan` and `rowspan`, by HTML's rules for the slots of a table.
-//! - A `li` gets a marker child (`li-marker`), kept up to date after each
-//!   update where the tree or a style changed. Its number is the
-//!   `list-item` counter (counters.rs): `ol` and `ul` start it (`start`,
-//!   `reversed`), each `li` adds one to it (`value` sets it).
+//! - A `li` has `display: list-item`, so it gets a marker (markers.rs).
+//!   Its number is the `list-item` counter (counters.rs): `ol` and `ul`
+//!   start it (`start`, `reversed`), each list item adds one to it (the
+//!   `value` of a `li` sets it).
 
-use crate::{Diagnostic, Error, FrameStats, Kind, NodeId, PropDesc, TypeId, Ui, Value, atoms};
+use crate::{Diagnostic, Kind, NodeId, PropDesc, TypeId, Ui, Value, atoms};
 use rf_core::Atom;
 use rf_markup::{Document, NodeKind};
 use rf_util::FastSet;
@@ -53,8 +53,11 @@ const STYLES: &str = "
   h5 { font-size: 0.83em; margin: 1.67em 0 }
   h6 { font-size: 0.67em; margin: 2.33em 0 }
   ul, ol { padding-left: 40px }
-  li { position: relative }
-  li-marker { position: absolute; top: 0; left: -40px; width: 34px; text-align: right; white-space: nowrap }
+  ol { list-style-type: decimal }
+  ul { list-style-type: disc }
+  :is(ul, ol) ul { list-style-type: circle }
+  :is(ul, ol) :is(ul, ol) ul { list-style-type: square }
+  li { display: list-item }
   dd { margin-left: 40px }
   hr { height: 1px; margin: 0.5em 0; background-color: currentColor; opacity: 0.4 }
   pre { font-family: mono; white-space: pre }
@@ -71,7 +74,7 @@ const STYLES: &str = "
   mark { color: black; background-color: yellow }
   button { display: inline-flex; align-items: center; justify-content: center; padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; text-align: center; cursor: default; user-select: none }
   table { display: grid; grid-auto-columns: minmax(0, 1fr) }
-  thead, tbody, tfoot, tr { display: contents }
+  thead, tbody, tfoot, tr { display: contents-box }
   td, th { padding: 1px }
   th, caption { text-align: center }
   [hidden] { display: none }
@@ -105,7 +108,7 @@ const BLOCKS: &[&str] = &[
     "tr", "td", "th", "hr", "meta",
 ];
 /// Text nodes: they hold text, spans and inline boxes.
-const TEXTS: &[&str] = &["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "caption", "figcaption", "title", "a", "label", "li-marker"];
+const TEXTS: &[&str] = &["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "caption", "figcaption", "title", "a", "label"];
 /// The nodes that sit in a line of text when they are inside text.
 const INLINE_TEXTS: &[&str] = &["a", "label", "button"];
 /// Rich text spans (`span`, `b`, `i` and `code` are built in).
@@ -123,12 +126,8 @@ pub(crate) struct Html {
     li: TypeId,
     /// The types of `ol` and `ul`: they start the `list-item` counter.
     lists_types: [TypeId; 2],
-    marker: TypeId,
-    list_style: Atom,
-    /// `Context::structure_version` when `items` was made.
+    /// `Context::structure_version` when `labels` was made.
     structure: u64,
-    /// Every `li` node.
-    items: Vec<NodeId>,
     /// The table types: table, caption, thead, tbody, tfoot, tr, td, th.
     table: [TypeId; 8],
     /// `Context::structure_version` when the cells were last placed.
@@ -199,7 +198,7 @@ impl Ui {
                 "td" | "th" => vec![text("colspan").with_doc("How many columns the cell takes."), text("rowspan").with_doc("How many rows the cell takes (0: to the end of its row group)."), text("scope")],
                 "ul" | "ol" | "li" => {
                     let paint = rf_core::flags::PAINT;
-                    let mut props = vec![text("list-style-type").with_doc("The marker of list items: disc, circle, square, decimal, decimal-leading-zero, lower-alpha, upper-alpha, lower-roman, upper-roman, lower-greek, none, or any text in quotes. Empty: from the list (ul: disc, ol: decimal).")];
+                    let mut props = Vec::new();
                     match name {
                         "ol" => props.extend([text("start").with_flags(paint).with_doc("The number of the first item."), PropDesc::new("reversed", Kind::Bool, false).with_flags(paint).with_doc("True: the items count down.")]),
                         "li" => props.push(text("value").with_flags(paint).with_doc("The number of this item; the items after it go on from it.")),
@@ -245,7 +244,8 @@ impl Ui {
 
         let find = |ui: &Ui, name: &str| ui.ctx.registry().find(ui.ctx.intern(name));
         let set = |ui: &Ui, names: &[&str]| names.iter().filter_map(|n| find(ui, n)).collect::<FastSet<TypeId>>();
-        let (Some(li), Some(marker), Some(ol), Some(ul)) = (find(self, "li"), find(self, "li-marker"), find(self, "ol"), find(self, "ul")) else { return };
+        self.marker_type();
+        let (Some(li), Some(ol), Some(ul)) = (find(self, "li"), find(self, "ol"), find(self, "ul")) else { return };
         let Ok(table) = ["table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th"].map(|n| find(self, n).ok_or(())).into_iter().collect::<Result<Vec<_>, ()>>() else { return };
         let mut inline = set(self, INLINE_TEXTS);
         inline.extend(set(self, &["img", "image", "svg", "input", "select", "output", "file-input", "progress", "meter"]));
@@ -264,10 +264,7 @@ impl Ui {
             inline,
             li,
             lists_types: [ol, ul],
-            marker,
-            list_style: self.ctx.intern("list-style-type"),
             structure: u64::MAX,
-            items: Vec::new(),
             table: [table[0], table[1], table[2], table[3], table[4], table[5], table[6], table[7]],
             placed: u64::MAX,
             colspan: self.ctx.intern("colspan"),
@@ -400,22 +397,6 @@ impl Ui {
         self.text_child(ty, text, doc, i, errors, created)
     }
 
-    /// The marker of list item `li`: its `list-style-type` (set on the
-    /// item, from the sheets, or the list's) as the text to show, with the
-    /// value of the `list-item` counter at the item (counters.rs).
-    fn marker_text(&self, h: &Html, li: NodeId) -> Option<String> {
-        let node = self.ctx.node(li)?;
-        let declared = |n: NodeId| {
-            let own = self.frame.declared(&self.ctx, n, h.list_style);
-            own.as_ref().and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
-        };
-        let parent = node.parent?;
-        let ordered = self.ctx.node(parent).is_some_and(|p| p.ty == h.lists_types[0]);
-        let kind = declared(li).or_else(|| declared(parent)).unwrap_or_else(|| if ordered { "decimal" } else { "disc" }.to_string());
-        let n = self.counters.at(li).and_then(|s| s.iter().find(|(name, _)| &**name == "list-item")).and_then(|(_, v)| v.last().copied()).unwrap_or(1);
-        rf_markup::marker_text(n, &kind)
-    }
-
     /// What the HTML preset does to counters at `node`: `ol` and `ul`
     /// start the `list-item` counter (from `start`, counting down with
     /// `reversed`) unless their `counter-reset` names it; a `li` adds one
@@ -442,52 +423,27 @@ impl Ui {
                 (None, _) => None,
             };
             ops.reset.push(rf_markup::CounterOp { name: "list-item".into(), value, reversed });
-        } else if ty == h.li {
-            ops.list_item = true;
-            if let Some(v) = number("value")
-                && !ops.set.iter().any(|o| o.name == "list-item")
-            {
-                ops.set.push(rf_markup::CounterOp { name: "list-item".into(), value: Some(v), reversed: false });
-            }
+        } else if ty == h.li
+            && let Some(v) = number("value")
+            && !ops.set.iter().any(|o| o.name == "list-item")
+        {
+            ops.set.push(rf_markup::CounterOp { name: "list-item".into(), value: Some(v), reversed: false });
         }
     }
 
-    /// Keep the markers of the list items right. Called after an update;
-    /// true when a marker was made, changed or removed (the caller updates
-    /// again). The list of items is found again only when the tree's
-    /// structure changed; the markers are checked only when a node was
-    /// styled.
-    pub(crate) fn html_sync(&mut self, stats: &FrameStats) -> bool {
+    /// After an update: the page's scheme, the labels and the forms follow
+    /// the tree. True when something changed (the caller updates again).
+    /// The labels are found again only when the tree's structure changed.
+    pub(crate) fn html_sync(&mut self) -> bool {
         let Some(mut h) = self.html.take() else { return false };
         let version = self.ctx.structure_version();
         let scanned = version != h.structure;
         if scanned {
-            h.items = self.ctx.tree().iter().filter(|n| n.ty == h.li).map(|n| n.id).collect();
             h.labels = self.html_labels(h.label);
             h.structure = version;
         }
         let mut changed = false;
         changed |= self.light_page(&mut h);
-        if scanned {
-            // the lists and items take part in the counters (counters.rs)
-            for &li in &h.items {
-                self.counters.set_user(li, crate::counters::user::LIST_ITEM, true);
-            }
-        }
-        if scanned || stats.styled > 0 || !self.counters.changed.is_empty() {
-            for k in 0..h.items.len() {
-                let li = h.items[k];
-                let Some(node) = self.ctx.node(li) else { continue };
-                // (the first child, or the second after a ::before node, which stays first)
-                let marker = node.children.iter().take(2).copied().find(|&c| self.ctx.node(c).is_some_and(|n| n.ty == h.marker));
-                let want = if node.parent.is_some() { self.marker_text(&h, li) } else { None };
-                changed |= matches!(self.set_marker(li, marker, want), Ok(true));
-            }
-        }
-        if changed {
-            // (the markers are no list items: the list is still right)
-            h.structure = self.ctx.structure_version();
-        }
         let focus = h.autofocus.take();
         self.html = Some(h);
         if scanned {
@@ -599,21 +555,4 @@ impl Ui {
         }
     }
 
-    fn set_marker(&mut self, li: NodeId, marker: Option<NodeId>, want: Option<String>) -> Result<bool, Error> {
-        match (marker, want) {
-            (None, None) => Ok(false),
-            (Some(m), None) => self.ctx.destroy(m).map(|_| true),
-            (Some(m), Some(text)) => {
-                if self.ctx.get_set(m, atoms::TEXT).and_then(Value::as_str) == Some(text.as_str()) {
-                    return Ok(false);
-                }
-                self.ctx.set(m, atoms::TEXT, text).map(|_| true)
-            }
-            (None, Some(text)) => {
-                let m = self.ctx.create("li-marker")?;
-                self.ctx.set(m, atoms::TEXT, text)?;
-                self.ctx.insert_child(li, 0, m).map(|_| true)
-            }
-        }
-    }
 }

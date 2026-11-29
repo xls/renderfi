@@ -106,8 +106,11 @@ pub enum Display {
     /// Its children take part in its parent's layout as if they were the
     /// parent's children (CSS `display: contents`). It gets the rect around
     /// its in-flow children (empty at its parent's corner when it has
-    /// none), and their rects count from its corner as usual. A leaf with
-    /// it is laid out as a block.
+    /// none), and their rects count from its corner as usual; its own
+    /// size, padding, border and margin do nothing then. A leaf with it takes
+    /// no space when it has no content of its own
+    /// ([`LayoutTree::has_content`]); one with content (a text) is laid
+    /// out as a block.
     Contents,
 }
 
@@ -387,6 +390,11 @@ pub struct Style {
     /// broken across two columns (only text leaves break; see
     /// [`LayoutTree::line_bottoms`]).
     pub break_avoid: bool,
+    /// CSS `display: flow-root` (with `display` [`Display::Block`]): the
+    /// box is a block formatting context of its own. No margin of a child
+    /// collapses through its top or bottom edge, and its own margins do
+    /// not collapse through it when it is empty.
+    pub flow_root: bool,
     /// Containment (CSS `contain`, `container-type`), as bits:
     /// [`Style::CONTAIN_WIDTH`], [`Style::CONTAIN_HEIGHT`] and
     /// [`Style::CONTAIN_LAYOUT`]. The other bits are the caller's.
@@ -541,6 +549,7 @@ impl Default for Style {
             columns: Columns::default(),
             column_span: false,
             break_avoid: false,
+            flow_root: false,
             contain: 0,
             contain_size: Size { width: 0.0, height: 0.0 },
             grid: None,

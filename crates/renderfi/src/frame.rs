@@ -751,6 +751,8 @@ pub(crate) struct FrameState {
     /// Keep the nodes each update styles in `styled_nodes` (generated.rs).
     pub(crate) keep_styled: bool,
     pub(crate) styled_nodes: Vec<NodeId>,
+    /// The styled nodes whose style has `display: list-item` (markers.rs).
+    pub(crate) list_items_seen: Vec<NodeId>,
     /// The name lists of the last use, see [`Names`].
     name_tables: RefCell<Option<Arc<Names>>>,
     /// Per node type: the type's defaults of [`OWN_PROPS`].
@@ -5789,6 +5791,9 @@ impl FrameState {
             let below: Vec<NodeId> = self.declared_fixed.iter().copied().filter(|&f| f != id && is_under(ctx, f, id)).collect();
             self.style_dirty.extend(below);
         }
+        if self.layouts[i].as_ref().is_some_and(|l| l.style.list_item) {
+            self.list_items_seen.push(id);
+        }
         pass.restyled.push((id, old));
         self.vars[i] = Some(vars.clone());
         self.styled_at[i] = self.epoch;
@@ -8820,8 +8825,10 @@ impl FrameState {
         if let Some(h) = layer.and_then(|layer| layer.iter().rev().filter(|e| e.z < 0).find_map(lifted)) {
             return Some(h);
         }
-        // (a hidden node, `visibility`, has a box but nothing to hit)
-        if !inside || l.style.text.hidden {
+        // (a hidden node, `visibility`, has a box but nothing to hit; a
+        // node with `display: contents` has no box: only its children are
+        // hit; a text with it shows its text, which is hit)
+        if !inside || l.style.text.hidden || (l.style.layout.display == L::Display::Contents && !l.style.contents_box && l.text.is_none()) {
             return None;
         }
         // a piece of the text that takes the pointer (a link)

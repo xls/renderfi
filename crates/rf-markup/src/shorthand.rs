@@ -467,7 +467,7 @@ fn longhands(name: &str) -> Option<Vec<String>> {
         "background" => list(&["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-gradient-to", "background-origin", "background-clip"]),
         "font" => list(&["font-style", "font-weight", "font-size", "line-height", "font-family", "font-variant-caps", "font-stretch"]),
         "font-variant" => list(&["font-variant-ligatures", "font-variant-caps", "font-variant-numeric"]),
-        "list-style" => list(&["list-style-type"]),
+        "list-style" => list(&["list-style-type", "list-style-position", "list-style-image"]),
         "mask" => list(&["mask-image", "mask-position", "mask-size", "mask-repeat"]),
         "columns" => list(&["column-width", "column-count"]),
         "container" => list(&["container-name", "container-type"]),
@@ -554,6 +554,15 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
     // `-webkit-box-orient: vertical` is a block that `line-clamp` cuts
     if name == "-webkit-box-orient" {
         return Expanded::Yes;
+    }
+    if name == "display" && value.contains(char::is_whitespace) {
+        return match display_pair(value) {
+            Some(v) => {
+                out(name, v.to_string());
+                Expanded::Yes
+            }
+            None => Expanded::No,
+        };
     }
     if name == "display" && (value.eq_ignore_ascii_case("-webkit-box") || value.eq_ignore_ascii_case("-webkit-inline-box")) {
         out(name, if value.eq_ignore_ascii_case("-webkit-box") { "block" } else { "inline-block" }.to_string());
@@ -932,14 +941,71 @@ fn split(name: &str, value: &str, names: &[String], out: &mut dyn FnMut(&str, St
             set(2, color.unwrap_or("currentcolor"));
             set(3, thick.unwrap_or("auto"));
         }
-        // the marker type; the position and an image are not supported
+        // the marker type, its position and its picture, in any order
         "list-style" => {
-            let kind = t.iter().find(|x| !matches!(**x, "inside" | "outside") && !x.starts_with("url("));
-            set(0, kind.copied().unwrap_or("disc"));
+            let (mut kind, mut position, mut image) = (None, None, None);
+            let mut nones = 0;
+            for tok in &t {
+                match *tok {
+                    "inside" | "outside" if position.is_none() => position = Some(*tok),
+                    u if u.starts_with("url(") && image.is_none() => image = Some(*tok),
+                    "none" => nones += 1,
+                    k if kind.is_none() => kind = Some(k),
+                    _ => return None,
+                }
+            }
+            // (`none` is the type, the picture or both: whichever is not given)
+            match nones {
+                0 => {}
+                1 if kind.is_none() => kind = Some("none"),
+                1 if image.is_none() => image = Some("none"),
+                2 if kind.is_none() && image.is_none() => (kind, image) = (Some("none"), Some("none")),
+                _ => return None,
+            }
+            set(0, kind.unwrap_or("disc"));
+            set(1, position.unwrap_or("outside"));
+            set(2, image.unwrap_or("none"));
         }
         _ => return None,
     }
     Some(())
+}
+
+/// The one-word form of a two-word (or three-word) `display` value:
+/// `block flow` is `block`, `inline flex` is `inline-flex`, `block
+/// flow-root` is `flow-root`, `block list-item` is `list-item`.
+fn display_pair(value: &str) -> Option<&'static str> {
+    let (mut outer, mut inner, mut item) = (None, None, false);
+    for w in value.split_ascii_whitespace() {
+        match w.to_ascii_lowercase().as_str() {
+            "block" if outer.is_none() => outer = Some(false),
+            "inline" if outer.is_none() => outer = Some(true),
+            "list-item" if !item => item = true,
+            i @ ("flow" | "flow-root" | "flex" | "grid") if inner.is_none() => {
+                inner = Some(match i {
+                    "flow" => 0,
+                    "flow-root" => 1,
+                    "flex" => 2,
+                    _ => 3,
+                })
+            }
+            _ => return None,
+        }
+    }
+    let inline = outer.unwrap_or(false);
+    Some(match (inline, inner.unwrap_or(0), item) {
+        // (a list item is a block box here; `inline list-item` too)
+        (_, 0 | 1, true) => "list-item",
+        (_, _, true) => return None,
+        (false, 0, _) => "block",
+        (true, 0, _) => "inline",
+        (false, 1, _) => "flow-root",
+        (true, 1, _) => "inline-block",
+        (false, 2, _) => "flex",
+        (true, 2, _) => "inline-flex",
+        (false, _, _) => "grid",
+        (true, _, _) => "inline-grid",
+    })
 }
 
 /// Like [`expand`] for a parsed declaration: the longhands (with the
@@ -1083,8 +1149,9 @@ mod tests {
         assert_eq!(ex("font-weight", "350.4"), "font-weight: 350");
         assert_eq!(ex("font-weight", "bolder"), "font-weight: bold");
         assert_eq!(ex("font-weight", "bold"), "no");
-        assert_eq!(ex("list-style", "square inside"), "list-style-type: square");
-        assert_eq!(ex("list-style", "none"), "list-style-type: none");
+        assert_eq!(ex("list-style", "square inside"), "list-style-type: square; list-style-position: inside; list-style-image: none");
+        assert_eq!(ex("list-style", "none"), "list-style-type: none; list-style-position: outside; list-style-image: none");
+        assert_eq!(ex("list-style", "url(dot.png) none"), "list-style-type: none; list-style-position: outside; list-style-image: url(dot.png)");
         assert_eq!(
             ex("text-decoration", "underline"),
             "text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: currentcolor; text-decoration-thickness: auto"
@@ -1162,6 +1229,12 @@ mod tests {
         assert_eq!(ex("-webkit-background-clip", "text"), "background-clip: text");
         assert_eq!(ex("-webkit-user-select", "none"), "user-select: none");
         assert_eq!(ex("display", "-webkit-box"), "display: block");
+        assert_eq!(ex("display", "block flow-root"), "display: flow-root");
+        assert_eq!(ex("display", "inline flex"), "display: inline-flex");
+        assert_eq!(ex("display", "block  grid"), "display: grid");
+        assert_eq!(ex("display", "inline flow"), "display: inline");
+        assert_eq!(ex("display", "list-item block"), "display: list-item");
+        assert_eq!(ex("display", "inline flow-root"), "display: inline-block");
         assert_eq!(ex("-webkit-box-orient", "vertical"), "");
         assert_eq!(ex("margin", "inherit"), "margin-top: inherit; margin-right: inherit; margin-bottom: inherit; margin-left: inherit");
     }

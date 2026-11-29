@@ -1,3 +1,4 @@
+`break-before` and `break-after` are not supported.
 # CSS
 
 renderfi follows current CSS and supports a documented subset. If you know CSS, write what you know and check this page for what is missing.
@@ -271,7 +272,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 
 | property | values | default |
 |---|---|---|
-| `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `contents` (see [Grid](#grid)) | `flex` |
+| `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `flow-root`, `list-item`, `contents`, and the two-word forms like `block flow-root` (see [Display and lists](#display-and-lists)) | `flex` |
+| `list-style-type`, `list-style-position`, `list-style-image`, `list-style` | the marker of a list item (see [Display and lists](#display-and-lists)); inherited | `disc`, `outside`, `none` |
 | `position` | `relative`, `absolute`, `fixed`, `sticky`, `static` (see [Position and stacking](#position-and-stacking)) | `relative` |
 | `left`, `top`, `right`, `bottom` | length | `auto` |
 | `container-type` | `normal`, `inline-size`, `size`: a container for [`@container`](#container) rules | `normal` |
@@ -931,6 +933,39 @@ A property with a type moves in a transition (`transition: --angle 1s`, or `all`
 .glow { animation: hue 2s infinite alternate; background-color: var(--tint) }
 ```
 
+### Display and lists
+
+`display` takes the web's values. `inline`, `inline-block`, `inline-flex` and `inline-grid` lay out like `block`, `flex` and `grid`: inline flow exists inside a `text` node only (see [Text extras](#text-extras)). The two-word forms are read too: `block flow` is `block`, `inline flex` is `inline-flex`, `block flow-root` is `flow-root`, `list-item block` is `list-item`.
+
+**`display: contents`** gives the node no box, as on the web. Its children are laid out as children of its parent (flex items, grid items, blocks), and the node draws nothing of its own: no background, border, shadow, outline, and its `opacity`, `transform`, filters and `overflow` do nothing. Its padding, border, margin and size do nothing either. The node is never hit itself: the pointer hits its children, and their events go up through it, so an `on-click` on it works for clicks on its children. It is `:hover` while a child is. Inherited properties (the color, the font) reach the children through it. A node with `display: contents` and nothing in it takes no space; a `text` with it still shows its text. `ui.layout(node)` gives the box around its children (the web gives no box).
+
+**`display: contents-box`** is renderfi's: like `contents`, but the node keeps the box around its children. Its background is drawn there, and it takes hover and clicks there. The [HTML preset](porting-from-the-web.md#tables) gives it to `tr`, `thead`, `tbody` and `tfoot`, so a table row with a background or a `:hover` works as in a browser.
+
+**`display: flow-root`** is a block that is a formatting context of its own: the margins of its children stay inside it (they do not collapse through its top or bottom edge). Use it where the web uses it, for example to hold the margin of a first child.
+
+**`display: list-item`** is a block with a marker, on any node (the `li` of the HTML preset has it). The marker is a node of the type `li-marker` that renderfi makes and keeps: `::marker` rules style it (`color`, `font-*`, `content` is not read). Its text comes from these inherited properties:
+
+| property | values | default |
+|---|---|---|
+| `list-style-type` | `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `lower-alpha`, `upper-alpha`, `lower-latin`, `upper-latin`, `lower-roman`, `upper-roman`, `lower-greek`, `disclosure-open`, `disclosure-closed`, `none`, or a string | `disc` |
+| `list-style-position` | `outside`: the marker ends at the start of the item's padding box, out of the flow. `inside`: the marker is the first word of the item's first text (or a line of its own when the item starts with a box) | `outside` |
+| `list-style-image` | `url(...)`: a picture is the marker; `none` | `none` |
+| `list-style` | the shorthand: the three in any order | |
+
+A `text` node with `display: list-item` shows its marker as its first word, also `outside`: a text holds no boxes outside its lines.
+
+The number is the `list-item` counter (see [Counters](#counters)): every list item adds one to it, and `counter-reset: list-item 4` or `counter-set` changes it. A marker made from a counter style ends with a space, as in browsers (`1. `, `• `); a string is shown as it is.
+
+```css
+.steps { display: block; padding-left: 2em; list-style-type: decimal }
+.steps > .step { display: list-item }
+.steps > .step::marker { color: #3d6fd9; font-weight: bold }
+.todo { list-style: square inside }
+.row-group { display: contents }
+.card-body { display: flow-root }
+.toolbar { display: inline flex }
+```
+
 ### Grid
 
 `display: grid` with `fr`, `px`, `%`, `auto`, `min-content`, `max-content`, `minmax()`, `fit-content()` and `repeat()`. Items are placed with `grid-column` and `grid-row` (`1 / 3`, `span 2`, `2`, `-1`, line names) or auto-placed (dense too).
@@ -941,8 +976,7 @@ A property with a type moves in a transition (`transition: --angle 1s`, or `all`
 - `grid-template-areas` names areas, one quoted row each; a dot is a cell of no area. An item takes an area with `grid-area: name`. An area's edges are the lines `name-start` and `name-end`. The `grid-template` shorthand takes the areas with the row sizes after each row and the columns after a `/`.
 - Not supported: `subgrid` (a warning; give the tracks again) and `span name` (counts as `span 1`). Names inside a `repeat()` are left out.
 
-`display: contents` on a child lends its children to its parent: in a grid they are grid items, so the rows of a table can be one grid with cells that span rows (the [HTML preset](porting-from-the-web.md#tables) does this for `tr`). It works in flex and block layout too.
-Unlike the web, the node keeps a box: the box around its children. Its background is drawn there and it takes hover and clicks there (a table row with a background works). Its own padding, border, margin and size do nothing.
+`display: contents` on a child lends its children to its parent: in a grid they are grid items, so the rows of a table can be one grid with cells that span rows (the [HTML preset](porting-from-the-web.md#tables) does this for `tr`, with `contents-box`). It works in flex and block layout too. See [Display and lists](#display-and-lists).
 
 ```css
 .grid { display: grid; grid-template-columns: 120px 1fr minmax(80px, 200px); grid-auto-rows: auto; gap: 8 }
@@ -1029,7 +1063,6 @@ Other boxes (a `box` with children, an image, a widget) always stay whole: only 
 
 A broken text node has one box, its first piece: `ui.layout(node).rect` is the part in the first column. Its other pieces are in its text layout (`text.pieces`: the lines from that line on, moved to their column). Painting, hit tests, carets, selection and text decorations follow the pieces. Its background and border are drawn around the first piece only; a piece after the first has no top padding, the last one keeps the bottom padding.
 
-`break-before` and `break-after` are not supported.
 
 Inside a column the margins between two children collapse. The margin above the first child of a column and below the last one is left out, so the column tops line up.
 A change in one child balances the columns of the whole box again; the cost is a few passes over its children (a search for the height, about 15 tries for a box of some thousand pixels).
@@ -2017,7 +2050,6 @@ Each row says what you write, what happens, and what to use.
 |---|---|---|
 | `float`, `clear` | unknown property | flex or grid or an inline box in a `text` node for a picture in text |
 | `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid` or the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid or the data-grid widget for big tables |
-| `display: flow-root`, `list-item`, `-webkit-box` | error | `display: block` with `overflow: hidden` or the `li` of the HTML preset or `line-clamp` needs no `-webkit-box` |
 | `subgrid`, `span name`, `masonry` | warning (the track list is not used) / `span 1` | give the tracks again or `span` with a number |
 | `break-before`, `break-after` or a box with children that flows across columns | unknown property or only `text` nodes break across columns | one node per paragraph (see [columns](#columns)) |
 | `writing-mode` | unknown property | `direction` or the logical properties (`margin-inline`, `padding-inline`, `inset-inline`) follow it |

@@ -144,6 +144,13 @@ impl Output {
 const EPS: f32 = 1e-3;
 
 #[inline]
+/// A node with `display: contents` that has no box in the layout: it
+/// lends its children to its parent, or it is a leaf with nothing of its
+/// own to show (a container whose children are left out keeps its box).
+pub(crate) fn lends<T: LayoutTree>(tree: &T, node: T::NodeId) -> bool {
+    tree.style(node).display == Display::Contents && (tree.child_count(node) > 0 || !(tree.has_content(node) || tree.left_out(node)))
+}
+
 fn finite(v: f32) -> Option<f32> {
     v.is_finite().then_some(v)
 }
@@ -902,8 +909,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let Some(old) = self.cache.take_check(idx) else { return };
         // the root is laid out from its space in any case
         let Some(mut parent) = self.tree.parent(node) else { return };
-        while self.tree.style(parent).display == Display::Contents
-            && self.tree.child_count(parent) > 0
+        while lends(self.tree, parent)
             && let Some(up) = self.tree.parent(parent)
         {
             parent = up;
@@ -924,7 +930,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let ps = self.tree.style(parent);
         let plain = old.shape == shape
             && style.display != Display::None
-            && !(style.display == Display::Contents && children > 0)
+            && !lends(self.tree, node)
             && !(style.size.width.is_intrinsic() || style.size.height.is_intrinsic() || has_content_limits(style))
             && !(ps.display == Display::Block && ps.columns.any());
         let same = |a: &Output, b: &Output| {
@@ -1023,7 +1029,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let cs = tree.style(c);
             if cs.display == Display::None {
                 hidden.push(c);
-            } else if cs.display == Display::Contents && tree.child_count(c) > 0 {
+            } else if cs.display == Display::Contents && lends(tree, c) {
                 hidden.push(c);
                 self.split_into(c, f, abs, hidden);
             } else if cs.position.out_of_flow() {
@@ -1152,7 +1158,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // start a new block formatting context.
         // (a box with columns starts a context of its own)
         // (so does a box with layout containment)
-        inp.collapse &= !simple && style.display == Display::Block && style.overflow == Overflow::Visible && !style.columns.any() && !contained;
+        inp.collapse &= !simple && style.display == Display::Block && style.overflow == Overflow::Visible && !style.columns.any() && !contained && !style.flow_root;
         if simple {
             // (no children that a definite size is given to; with an auto
             // size of its own there is nothing to ignore: more cache hits)
@@ -1210,8 +1216,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             // a grid has no baseline of its own, nor has a box with layout containment
             out.baseline = out.size.height;
         }
-        // (its margins do not collapse through it either)
-        out.through &= !contained;
+        // (its margins do not collapse through it either, nor through a flow root)
+        out.through &= !contained && !style.flow_root;
         // A baseline comes from the content, and so does a size the content
         // gave: a change below must reach the nodes above, whatever the sizes.
         // (Not the baseline of a box with layout containment: the bottom of its box.)
@@ -1362,7 +1368,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             size: Size { width: w, height: h },
             content: Size { width: (w - hsum(&bor)).max(0.0), height: (h - vsum(&bor)).max(0.0) },
             // An empty block box lets its own margins collapse together.
-            through: style.display == Display::Block && h <= 0.0 && style.overflow == Overflow::Visible,
+            through: style.display == Display::Block && h <= 0.0 && style.overflow == Overflow::Visible && !style.flow_root,
             ..Output::ZERO
         }
     }

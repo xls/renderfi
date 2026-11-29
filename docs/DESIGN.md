@@ -1771,16 +1771,22 @@ renderfi.
     elements written straight in a block become one `text` node; a block
     between them splits it. Nested spans are made flat.
   - `table` elements are on Grid: the table is one grid, row groups and
-    rows are `display: contents`, and before each update the preset gives
+    rows are `display: contents-box`, and before each update the preset gives
     every cell its `grid-row` and `grid-column` by HTML's slot rules
     (`colspan`, `rowspan`). It looks at all tables only when the tree's
     structure changed, else at the tables of changed cells.
   - `display: contents` is rf-layout's: its children are visited in its
-    place, and it gets the box around them (not CSS, which gives none) so
-    a row's background and hover work.
+    place, and it gets the box around them. The style pass takes its own
+    box away (no padding, border, margin, size, background, opacity,
+    transform or effects; `style.rs` `no_box`) and hit tests pass through
+    it, as CSS says. `contents-box` keeps the drawing of the box around
+    the children, so a row's background and hover work.
   - With rf-widgets, `input` of type checkbox, radio and range and
     `select` are made as the widgets; without, they are errors.
-  - List markers are real children (`li-marker`).
+  - List markers are real children (`li-marker`), made for any node with
+    `display: list-item` (markers.rs): the styling pass lists the styled
+    list items, and the markers are synced after the counters, for the
+    list items only.
   - The sheet sets a browser's look (16 px, black on white); the app's
     rules win over it.
 

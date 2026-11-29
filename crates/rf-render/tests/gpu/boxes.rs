@@ -626,3 +626,62 @@ fn underline_offset_and_thickness_on_the_cpu_and_the_gpu() {
         }
     }
 }
+
+/// `display: contents` draws nothing of its own box (its background,
+/// border and shadow), `contents-box` draws the box around its children,
+/// and list items draw their markers before their start: on the CPU the
+/// colors are where the layout puts them; the GPU draws what the CPU draws.
+#[test]
+fn contents_boxes_and_list_markers_on_the_cpu_and_the_gpu() {
+    let mut gpu = renderer();
+    let markup = r#"<box style="width: 300; height: 160; background-color: #ffffff; flex-direction: column; padding: 4; gap: 8; color: #000000; font-size: 16">
+      <box style="flex-direction: row; gap: 10; height: 30">
+        <box style="display: contents; background-color: #ff00ff; border: 4 solid #ff00ff; box-shadow: 0 0 6px #ff00ff; padding: 10">
+          <box style="width: 40; height: 30; background-color: #00c000"/><box style="width: 40; height: 30; background-color: #00c000"/>
+        </box>
+      </box>
+      <box style="flex-direction: row; gap: 10; height: 30">
+        <box style="display: contents-box; background-color: #0000ff">
+          <box style="width: 40; height: 30; background-color: #00c000"/><box style="width: 40; height: 30; background-color: #00c000"/>
+        </box>
+      </box>
+      <box style="display: block; padding-left: 40; list-style-type: square">
+        <box style="display: list-item"><text>one</text></box>
+        <box style="display: list-item"><text>two</text></box>
+      </box>
+    </box>"#;
+    let mut ui = renderfi::Ui::with_threads(1);
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 160.0);
+    let (dl, fonts) = ui.prepare_frame(300.0, 160.0);
+    for scale in [1.0, 1.5] {
+        let (w, h) = ((300.0 * scale) as u32, (160.0 * scale) as u32);
+        let mut cpu = Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, scale, 0xFF00_0000);
+        let at = |x: f32, y: f32| cpu.pixel((x * scale) as u32, (y * scale) as u32) & 0xFF_FFFF;
+        let count = |x0: f32, y0: f32, x1: f32, y1: f32, f: &dyn Fn(u32) -> bool| {
+            let mut n = 0;
+            for y in (y0 * scale) as u32..(y1 * scale) as u32 {
+                for x in (x0 * scale) as u32..(x1 * scale) as u32 {
+                    n += f(cpu.pixel(x, y) & 0xFF_FFFF) as usize;
+                }
+            }
+            n
+        };
+        // no magenta anywhere: the contents node draws nothing
+        assert_eq!(count(0.0, 0.0, 300.0, 160.0, &|p| p == 0xFF_00FF), 0, "scale {scale}");
+        // its children are drawn, with the row's gap between them
+        assert_eq!((at(20.0, 20.0), at(49.0, 20.0), at(60.0, 20.0)), (0x00_C000, 0xFF_FFFF, 0x00_C000), "scale {scale}");
+        // the box around the children of contents-box is blue in the gap
+        assert_eq!(at(49.0, 58.0), 0x00_00FF, "scale {scale}");
+        // markers: dark pixels left of each item (x < 44), none right of
+        // them in the padding
+        let dark = |p: u32| (p & 0xFF) < 100 && ((p >> 8) & 0xFF) < 100;
+        assert!(count(10.0, 80.0, 44.0, 100.0, &dark) > 4, "scale {scale}: the first marker");
+        assert!(count(10.0, 100.0, 44.0, 122.0, &dark) > 4, "scale {scale}: the second marker");
+        if let Some(gpu) = gpu.as_mut() {
+            compare(gpu, &format!("contents-and-markers-{scale}"), dl, fonts, w, h, scale, SHAPES);
+        }
+    }
+}

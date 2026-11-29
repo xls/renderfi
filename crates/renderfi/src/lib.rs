@@ -56,6 +56,7 @@ mod kept;
 mod match_memo;
 mod generated;
 mod counters;
+mod markers;
 mod html;
 mod hook;
 mod html_elements;
@@ -338,6 +339,8 @@ pub struct Ui {
     generated: generated::GeneratedNodes,
     /// CSS counters (counters.rs).
     counters: counters::Counters,
+    /// List items and their markers (markers.rs).
+    markers: markers::Markers,
     /// Why some element types are not there, by tag (markup.rs).
     missing_elements: HashMap<Box<str>, Box<str>>,
     /// Code that runs for new nodes of some types (`set_type_hook`).
@@ -419,6 +422,7 @@ impl Ui {
             rich: Default::default(),
             generated: Default::default(),
             counters: Default::default(),
+            markers: Default::default(),
             missing_elements: HashMap::new(),
             type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
@@ -1389,10 +1393,14 @@ impl Ui {
         }
         self.signal_reruns = 0;
         self.observers_frame_done(); // the loop rule starts again next frame
-        // CSS counters follow the tree (counters.rs)
+        // list items (markers.rs) and CSS counters follow the tree (counters.rs)
+        self.markers_items();
         self.counters_pass();
+        if self.markers_sync(stats.styled > 0) {
+            return self.update(width, height);
+        }
         // the HTML preset: list items have their markers (html.rs)
-        if self.html_preset() && self.html_sync(&stats) {
+        if self.html_preset() && self.html_sync() {
             return self.update(width, height);
         }
         // ::before and ::after: the styled nodes have their generated children (generated.rs)
@@ -1805,6 +1813,8 @@ mod skip_tests;
 mod observe_tests;
 #[cfg(test)]
 mod columns_tests;
+#[cfg(test)]
+mod display_tests;
 #[cfg(test)]
 mod deco_tests;
 #[cfg(test)]

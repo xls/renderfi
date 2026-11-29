@@ -33,7 +33,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 79 | 20 | 32 | 3 |
+| 1. CSS | 82 | 18 | 31 | 3 |
 | 2. DOM and platform APIs | 33 | 21 | 5 | 1 |
 | 3. Library patterns | 25 | 6 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
@@ -56,8 +56,8 @@ The largest missing parts for a port of a React app:
 | web feature | renderfi | status | proof | demo |
 |---|---|---|---|---|
 | `display: block`, `display: flex`, `display: grid`, `display: inline`, `display: inline-block`, `display: inline-flex`, `display: inline-grid`, `display: none` | the same; the default of `box` is `flex`, the HTML preset gives `div` the web's `block`: [Layout](guide/css.md#layout) | done | `crates/rf-layout/src/tests/block.rs`, `crates/renderfi/tests/css_parity.rs` | |
-| `display: contents` | works; the box around the children is kept for hover and background: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/rf-layout/src/tests/web.rs` | |
-| `display: flow-root`, `display: list-item` | `display: block` with `overflow: hidden`; the `li` of the HTML preset | missing | | |
+| `display: contents` | the same: no box of its own (no padding, border, background, opacity, transform), the children are laid out, drawn and hit as children of the parent, events and `:hover` go through it. renderfi's `contents-box` keeps the box around the children (table rows of the HTML preset): [Display and lists](guide/css.md#display-and-lists) | done | `crates/renderfi/src/display_tests.rs`, `crates/rf-layout/src/tests/grid.rs` | |
+| `display: flow-root`, `display: list-item`, `display: block flow-root`, `display: inline flex` | the same; a list item gets a marker node that `::marker` styles: [Display and lists](guide/css.md#display-and-lists) | done | `crates/renderfi/src/display_tests.rs`, `crates/rf-layout/src/tests/block.rs`, `crates/rf-markup/src/shorthand.rs` | |
 | `display: -webkit-box`, `-webkit-box-orient: vertical`, `-webkit-line-clamp: 2` | read as `display: block` and `line-clamp`: [-webkit- names](guide/css.md#-webkit--names) | done | `crates/renderfi/src/web_tests.rs` (`webkit_names_are_read_as_the_standard_properties`), `crates/rf-markup/src/shorthand.rs` | |
 | `inline-size: 10px`, `block-size: 10px`, `min-inline-size: 10px`, `max-inline-size: 10px`, `min-block-size: 10px`, `max-block-size: 10px` | `width` and `height` (the block direction is always top to bottom) | missing | | |
 | `field-sizing: content` | a text field has the size its CSS gives; a `textarea` grows with `rows` | missing | | |
@@ -136,7 +136,7 @@ The largest missing parts for a port of a React app:
 | `font-kerning: none` | the same (GPOS `kern` and the `kern` table): [Text extras](guide/css.md#text-extras) | done | `crates/rf-text/tests/caps.rs`, `crates/renderfi/src/fontvariant_tests.rs` | `text/caps` |
 | `font-stretch: condensed`, `font-width: 75%` | the face of the family with the nearest width (CSS font matching; `@font-face` `font-stretch` and installed faces), or the `wdth` axis of a variable font. A width the family lacks is not made by drawing: [Font widths](guide/css.md#font-widths) | done | `crates/rf-text/tests/caps.rs`, `crates/renderfi/src/fontvariant_tests.rs` | `text/caps` |
 | `text-emphasis: dot` | none | missing | | |
-| `list-style-type: decimal`, `list-style: none` | `list-style-type` on the `ul`, `ol` and `li` of the HTML preset: `disc`, `circle`, `square`, `decimal`, `none` or a string. Not on other nodes; `list-style-position` and `list-style-image` are missing: [porting](guide/porting-from-the-web.md#what-is-different-from-a-browser) | partial | `crates/renderfi/src/html_tests.rs` | |
+| `list-style-type: decimal`, `list-style: none`, `list-style-position: inside`, `list-style-image: url(dot.png)`, `list-style: square inside` | the same, on any node with `display: list-item` (inherited, with the counter styles of [Counters](guide/css.md#counters)). A `text` node that is a list item shows its marker as its first word: [Display and lists](guide/css.md#display-and-lists) | done | `crates/renderfi/src/display_tests.rs`, `crates/renderfi/src/html_tests.rs`, `crates/renderfi/src/counters_tests.rs` | |
 | `text-decoration-skip-ink: none` | the underline is drawn through the descenders (as `none`); `text-underline-position: under` puts it below them | missing | | |
 | `font-synthesis: none`, `font-optical-sizing: auto`, `font-palette: dark` | a bold or italic that the font lacks is made from the regular face | missing | | |
 | `white-space-collapse: preserve`, `text-wrap-mode: nowrap` | the shorthands `white-space` and `text-wrap` | missing | | |
@@ -206,7 +206,7 @@ The largest missing parts for a port of a React app:
 | `width: attr(data-w px)`, `width: if(style(--x: 1): 10px; else: 20px)`, `width: calc(sibling-index() * 10px)`, `opacity: progress(50px, 0px, 100px)`, `color: contrast-color(red)` | `attr()` in `content`; classes and variables; `:nth-child()` | missing | | |
 | `color: inherit`, `color: initial`, `color: unset`, `color: revert`, `width: revert-layer`, `.a { color: red !important }` | the same, in the order of CSS Cascade 5 (an `!important` rule wins over the `style` attribute; running transitions win over animations; `!important` in `@keyframes` is dropped), also on custom properties and in `var()` fallbacks. `inherit` of a property that is not text reads the parent's declared value with `em` made px; container units and a value the parent's own animation moves are not the parent's computed value: [inherit, initial, unset, revert](guide/css.md#inherit-initial-unset-revert) | partial | `crates/rf-markup/tests/cascade.rs`, `crates/renderfi/src/cascade_tests.rs` | |
 | `all: unset`, `all: initial` | the same, also `inherit`, `revert` and `revert-layer`: every CSS property but `direction`, `unicode-bidi` and the custom properties: [inherit, initial, unset, revert](guide/css.md#inherit-initial-unset-revert) | done | `crates/rf-markup/tests/cascade.rs`, `crates/renderfi/src/cascade_tests.rs` | |
-| counters: `counter-reset: n`, `counter-increment: n`, `counter-set: n 3` | the same, also `counter-set`, `reversed()`, `counter()` and `counters()` with counter styles; the `ol` and `li` of the HTML preset use `list-item` (`start`, `reversed`, `value`). `@counter-style` and `::marker { content }` are missing: [Counters](guide/css.md#counters) | done | `crates/renderfi/src/counters_tests.rs`, `crates/rf-markup/src/counters.rs` | `modern/counters` |
+| counters: `counter-reset: n`, `counter-increment: n`, `counter-set: n 3` | the same, also `counter-set`, `reversed()`, `counter()` and `counters()` with counter styles; every `display: list-item` node adds one to `list-item`, and the `ol` and `li` of the HTML preset set it (`start`, `reversed`, `value`). `@counter-style` and `::marker { content }` are missing: [Counters](guide/css.md#counters) | done | `crates/renderfi/src/counters_tests.rs`, `crates/rf-markup/src/counters.rs` | `modern/counters` |
 
 ### Animations
 

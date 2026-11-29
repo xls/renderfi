@@ -109,7 +109,7 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 | `br` | a line break in the text |
 | `a` | a text node with `display: inline`: in text it flows like a span and breaks across lines; it is one link on every line (hover, click, focus). A click (or Enter) sends the action `link` (or the one in `on-click`) with the `href` as its payload; the action's node has `target` and `rel` |
 | `img` | an `image`, with `src`, `alt`, `width`, `height` |
-| `ul`, `ol`, `li` | blocks; each `li` gets a marker child of type `li-marker` (`list-style-type`: `disc`, `circle`, `square`, `decimal`, `none`, or a text in quotes) |
+| `ul`, `ol`, `li` | blocks; `li` has `display: list-item`, so it gets a marker child of type `li-marker` (`list-style-type`, `list-style-position`, `list-style-image`: see [Display and lists](css.md#display-and-lists)) |
 | `dl`, `dt`, `dd`, `hr` | blocks |
 | `button` | a box (`display: inline-flex`, the content centered) that holds text, icons and other elements; with rf-widgets the `button` widget, built the same way. Enter or Space on a focused one clicks it. In a form it submits (see [Forms](#forms)) |
 | `input` | the text field; `type` can be `text`, `password`, `email`, `search`, `tel`, `url`, `number`; `value` is its text |
@@ -150,7 +150,7 @@ Nodes made from code are not rearranged: add a `text` node for text.
 
 ### Tables
 
-There is no table layout. The preset maps the table elements onto CSS Grid: the `table` is one grid, and its row groups (`thead`, `tbody`, `tfoot`) and rows (`tr`) have `display: contents`, so every cell is an item of the table's grid.
+There is no table layout. The preset maps the table elements onto CSS Grid: the `table` is one grid, and its row groups (`thead`, `tbody`, `tfoot`) and rows (`tr`) have `display: contents-box`, so every cell is an item of the table's grid, and a row keeps the box around its cells for its background and `:hover`.
 The preset gives each cell its place (`grid-row` and `grid-column` on the cell) by HTML's rules: row by row, a cell takes the first free column, `colspan` columns wide and `rowspan` rows tall (`rowspan="0"`: to the end of its row group). A `caption` takes the first row, as wide as the table. The places are made again when rows or cells come or go, or a `colspan` or `rowspan` changes.
 All columns are equally wide (`grid-auto-columns: minmax(0, 1fr)`). For other widths give the table a template: `table { grid-template-columns: 2fr 1fr 1fr }`.
 A row has the box around its cells, so `tr:hover` and a row background work. Rows are in the order of the markup (a `tfoot` written first is shown first).
@@ -169,8 +169,8 @@ For big or editable tables use the data-grid widget ([data-grid.md](data-grid.md
 
 ### Lists
 
-Each `li` gets a first child of type `li-marker` that shows the bullet or the number. It is made and kept right after an update in which the tree or a style changed.
-Style it with `li::marker` (as on the web) or the selector `li-marker`. `list-style: none` on the list or the item removes it.
+Each `li` has `display: list-item` (any node can have it), so it gets a first child of type `li-marker` that shows the bullet or the number. It is made and kept right after an update in which a list item was styled or the counters changed. Nested `ul` lists get `circle`, then `square`, as in browsers.
+Style it with `li::marker` (as on the web) or the selector `li-marker`. `list-style: none` on the list or the item removes it; `list-style-position: inside` puts it in the item's first text. See [Display and lists](css.md#display-and-lists).
 Because the marker is a child, `li > :first-child` is the marker.
 
 ## The look of a browser
@@ -270,7 +270,6 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 - **Text is in text nodes** (see above). Inline elements nest and links break across lines, but the border, padding and margin of an inline element are not drawn (its color, font, decoration and background are). Give it `display: inline-block` for a box. A focused link shows `:focus-visible` styles of its text (color, decoration); `outline` is not drawn around its pieces.
 - **No floats and no table layout.** Use Flex and Grid.
 - **`z-index`** works on every node; a positioned node without one is not lifted above later nodes. Write `z-index: 0` for that.
-- **`display: contents`** keeps the box around the children, so its background and hover show (the web draws nothing for it).
 - **`inherit`** takes the parent's computed value for the text properties; for others it uses what the parent declares.
 - **Multi-column** breaks between children and between the lines of a text node; a box with children stays whole in one column.
 - **Text selects as in a browser with the HTML preset**: the preset sets `user-select: text` on `:root`, so the user can select text with the mouse and copy it (`user-select: none` turns it off; widget chrome such as buttons and menus is `none` by default). Without the preset, selection is opt-in: set `user-select: text` where text may be selected. A `readonly` field can be selected and copied, a `disabled` one cannot; `cursor: auto` is the text cursor over text that can be selected; `::selection` and `caret-color` work. A selection covers whole text nodes between its ends, and the keyboard does not select plain text. `contenteditable` is not supported (a warning says so): use `textarea`. See [CSS](css.md#text-extras).

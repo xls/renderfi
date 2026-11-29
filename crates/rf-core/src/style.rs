@@ -1164,6 +1164,13 @@ pub struct ComputedStyle {
     /// `display: inline` (in `layout` it is a block). A text node inside
     /// a text node with it flows in that text like a span.
     pub inline: bool,
+    /// `display: list-item` (in `layout` it is a block): the node shows a
+    /// marker and counts in the `list-item` counter.
+    pub list_item: bool,
+    /// `display: contents-box` (in `layout` it is `Contents`): the node
+    /// keeps the box around its children, with its background and hover.
+    /// Plain `contents` has no box at all.
+    pub contents_box: bool,
     /// The line between the columns of a box with columns (`column-rule`).
     pub column_rule: Option<Box<ColumnRule>>,
     /// `content-visibility`.
@@ -2333,7 +2340,7 @@ impl Logical {
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
     let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None, object: None };
-    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, column_rule: None, content_visibility: ContentVisibility::Visible }
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, list_item: false, contents_box: false, column_rule: None, content_visibility: ContentVisibility::Visible }
 }
 
 /// Apply one declared value (already of the property's kind) to a style.
@@ -2364,13 +2371,16 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::DISPLAY => {
             let x = atom(v());
             cs.inline = x == a::INLINE;
+            cs.list_item = x == a::LIST_ITEM;
+            cs.contents_box = x == a::CONTENTS_BOX;
             let s = &mut cs.layout;
+            s.flow_root = x == a::FLOW_ROOT;
             s.display = match x {
                 x if x == a::NONE => L::Display::None,
                 // inline flow is the text node's job; inside, these are blocks
-                x if x == a::BLOCK || x == a::INLINE || x == a::INLINE_BLOCK => L::Display::Block,
+                x if x == a::BLOCK || x == a::INLINE || x == a::INLINE_BLOCK || x == a::FLOW_ROOT || x == a::LIST_ITEM => L::Display::Block,
                 x if x == a::GRID || x == a::INLINE_GRID => L::Display::Grid,
-                x if x == a::CONTENTS => L::Display::Contents,
+                x if x == a::CONTENTS || x == a::CONTENTS_BOX => L::Display::Contents,
                 _ => L::Display::Flex,
             }
         }
@@ -3179,6 +3189,39 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
             Err(w) => warnings.push(w),
         }
     }
+    // `display: contents`: the node has no box (`contents-box` keeps the
+    // one around its children)
+    if cs.layout.display == L::Display::Contents {
+        no_box(cs);
+    }
+}
+
+/// What `display: contents` leaves of a style: no padding, border,
+/// margin, size, position or overflow (the layout gives the node the box
+/// around its children), and, unless it is `contents-box`, nothing of a
+/// box is drawn: no background, border, shadow, outline, opacity,
+/// transform, effects or stacking.
+#[cold]
+fn no_box(cs: &mut ComputedStyle) {
+    let s = &mut cs.layout;
+    let zero = L::Edges::all(L::Dimension::Px(0.0));
+    (s.margin, s.padding, s.border) = (zero, zero, L::Edges::all(0.0));
+    s.size = L::Size { width: L::Dimension::Auto, height: L::Dimension::Auto };
+    (s.min_size, s.max_size) = (s.size, s.size);
+    (s.position, s.inset) = (L::Position::Relative, L::Edges::all(L::Dimension::Auto));
+    (s.aspect_ratio, s.content_box, s.flow_root) = (None, false, false);
+    s.overflow = L::Overflow::Visible;
+    s.contain &= !L::Style::CONTAIN_LAYOUT;
+    s.contain &= !(L::Style::CONTAIN_WIDTH | L::Style::CONTAIN_HEIGHT | CONTAIN_PAINT);
+    cs.content_visibility = ContentVisibility::Visible;
+    (cs.sticky, cs.paint.clip) = (false, false);
+    if cs.contents_box {
+        return;
+    }
+    let p = &mut cs.paint;
+    (p.background, p.gradient_to, p.border_width, p.border_color, p.border_radius) = (0, 0, 0.0, 0, 0.0);
+    (p.opacity, p.deco, p.transform, p.effects) = (1.0, None, None, None);
+    cs.z_index = None;
 }
 
 /// CSS `font-weight` from its enum value: `normal`, `bold` or 100 to 900.

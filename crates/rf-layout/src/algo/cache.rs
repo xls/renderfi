@@ -422,7 +422,7 @@ impl<N: Copy> LayoutCache<N> {
             }
             // a box with `display: contents` keeps no results (its parent
             // lays out its children), but may be hidden with its subtree
-            if tree.style(parent).display == Display::Contents && tree.child_count(parent) > 0 {
+            if crate::algo::lends(tree, parent) {
                 self.show(tree.index(parent));
                 self.empty(tree.index(parent));
                 child = parent;
@@ -435,7 +435,7 @@ impl<N: Copy> LayoutCache<N> {
             let out_of_flow = self.slot(tree.index(child)).flags & ABS != 0
                 && cs.position.out_of_flow()
                 && cs.display != Display::None
-                && !(cs.display == Display::Contents && tree.child_count(child) > 0)
+                && !crate::algo::lends(tree, child)
                 && tree.child_count(parent) > 0;
             let pi = tree.index(parent);
             let p = self.slot(pi);
