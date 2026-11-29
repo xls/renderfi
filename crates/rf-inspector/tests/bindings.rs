@@ -111,7 +111,7 @@ impl Harness {
     /// With `RF_INSPECTOR_SHOTS=<folder>`: the panel and the app as PNG
     /// pictures to look at (they are not goldens, and not kept in git).
     fn shot(&mut self, name: &str) {
-        let Ok(dir) = std::env::var("RF_INSPECTOR_SHOTS") else { return };
+        let Some(dir) = rf_util::env::text("RF_INSPECTOR_SHOTS") else { return };
         let (w, h) = (SIZE.0 as u32, SIZE.1 as u32);
         let png = |s: renderfi::Surface| s.encode(renderfi::rf_image::ImageFormat::Png).expect("a PNG");
         std::fs::write(format!("{dir}/{name}-app.png"), png(self.app.ui.render(w, h, 1.0))).expect("written");
