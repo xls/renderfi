@@ -79,6 +79,8 @@ pub fn turn(app: &mut impl App, platform: &mut pf::Platform, wait: Option<Durati
         if crate::add_in::claim(None, &event) {
             continue;
         }
+        // (a zone per event: the profiler counts it as input time)
+        rf_trace::zone!("loop.event");
         if app.event(platform, event) == Flow::Exit {
             return Flow::Exit;
         }

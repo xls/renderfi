@@ -32,6 +32,7 @@ use clipboard::Want;
 pub(crate) mod clipboard;
 pub(crate) mod frame_clock;
 mod ime;
+pub(crate) mod loop_log;
 mod pacer;
 mod pointer_lock;
 mod popup;
