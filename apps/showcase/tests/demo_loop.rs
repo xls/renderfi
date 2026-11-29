@@ -182,3 +182,46 @@ fn the_scroll_to_target_row_is_highlighted_in_every_skin() {
         }
     }
 }
+
+/// The counters demo, as a browser draws the same tree: a vertical outline
+/// 1, 2, 2.1, 2.2, 3, 3.1, 3.2 with the number before the text, and steps
+/// with a round marker that holds its numeral.
+#[test]
+fn the_counters_demo_is_an_outline() {
+    let mut t = T::open("modern/counters");
+    t.save("counters");
+    let entries = t.ui().select("#stage .entry").unwrap();
+    let mut shown = Vec::new();
+    let mut last_y = f32::MIN;
+    for e in entries {
+        let r = t.ui().screen_rect(e).unwrap();
+        if r.height == 0.0 {
+            continue; // display: none
+        }
+        let node = t.ui().context().node(e).unwrap().children.clone();
+        let marker = node.iter().copied().find(|&c| t.ui().is_generated(c)).expect("a ::before");
+        let text = t.ui().get(e, "text").unwrap().as_str().unwrap().to_string();
+        let number = t.ui().get(marker, "text").unwrap().as_str().unwrap().trim().to_string();
+        // one entry per line, below the one before, on one line
+        assert!(r.y >= last_y + 10.0, "{text} is below the entry before it");
+        assert!(r.height < 24.0, "{text} is on one line: {r:?}");
+        let m = t.ui().screen_rect(marker).unwrap();
+        assert!(m.x <= r.x + 0.5 && m.x + m.width < r.x + r.width, "the number of {text} stands before it");
+        last_y = r.y;
+        shown.push(format!("{number} {text}"));
+    }
+    assert_eq!(shown, ["1 Getting started", "2 Markup", "2.1 Elements", "2.2 Attributes", "3 CSS", "3.1 Selectors", "3.2 The cascade"]);
+    // the steps: I, II, III in a circle of 28 pixels, on the line of their text
+    let steps = t.ui().select("#stage .step").unwrap();
+    let mut numerals = Vec::new();
+    for s in steps {
+        let r = t.ui().screen_rect(s).unwrap();
+        let marker = t.ui().context().node(s).unwrap().children[0];
+        let m = t.ui().screen_rect(marker).unwrap();
+        assert!((m.width, m.height) == (28.0, 28.0), "{m:?}");
+        assert!(r.height <= 30.0 && m.y >= r.y - 0.5 && m.y + m.height <= r.y + r.height + 0.5, "the marker sits in its line: {m:?} in {r:?}");
+        numerals.push(t.ui().get(marker, "text").unwrap().as_str().unwrap().to_string());
+    }
+    assert_eq!(numerals, ["I", "II", "III"]);
+    assert!(t.ui().take_warnings().is_empty());
+}
