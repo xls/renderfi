@@ -144,18 +144,20 @@ pub(super) struct GridItem<N> {
     size: [f32; 2],
     /// Size of the grid area per axis.
     area: [f32; 2],
-    /// The item is a subgrid in these axes (bit 1: columns, bit 2: rows).
+    /// The item is a subgrid in these axes (bit 1: columns, bit 2: rows),
+    /// or a stand-in with no content: only its margins count (`HOLLOW`, see
+    /// `hand_over`).
     sub: u8,
-    /// A stand-in with no content: only its margins count (see `hand_over`).
-    hollow: bool,
 }
+
+/// `GridItem::sub` of a stand-in item.
+const HOLLOW: u8 = 4;
 
 impl<N> GridItem<N> {
     fn new(node: N, cs: &Style, grid: &Style, base_w: Option<f32>, explicit: [usize; 2], names: &[Vec<(u32, usize)>; 2]) -> GridItem<N> {
         let m = margins(cs, base_w);
         GridItem {
             sub: subgrid_bits(cs),
-            hollow: false,
             node,
             lines: [resolve_lines(cs.grid_column, explicit[0], &names[0]), resolve_lines(cs.grid_row, explicit[1], &names[1])],
             span: [(0, 1); 2],
@@ -182,8 +184,7 @@ impl<N> GridItem<N> {
             align: [AlignItems::Stretch; 2],
             size: [0.0; 2],
             area: [0.0; 2],
-            sub: 0,
-            hollow: true,
+            sub: HOLLOW,
         }
     }
     fn auto_margins(&self, a: usize) -> (bool, bool) {
@@ -1165,7 +1166,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// Outer (margin-box) size contribution of an item along axis `a`
     /// (CSS Grid 11.5, "min-content / max-content / minimum contribution").
     fn contribution(&mut self, it: &GridItem<T::NodeId>, a: usize, kind: Kind, tracks: &[Track]) -> f32 {
-        if it.hollow {
+        if it.sub == HOLLOW {
             return it.msum[a];
         }
         let outer = |v: f32| v.max(ax(it.pb, a)) + it.msum[a];
