@@ -110,6 +110,10 @@ pub fn add_images(ui: &mut Ui) {
         }
     }
     ui.set_image("showcase-photo", w, h, pixels);
+    // an 8 x 8 face for image-rendering: pixelated
+    const FACE: [&str; 8] = ["..####..", ".######.", "##.##.##", "########", "########", "#.####.#", "##....##", ".######."];
+    let face: Vec<u32> = FACE.iter().flat_map(|row| row.bytes().map(|c| if c == b'#' { 0xFFF0_C030 } else { 0 })).collect();
+    ui.set_image("showcase-pixels", 8, 8, face);
     ui.set_image("drop-empty", 1, 1, vec![0]);
 }
 

@@ -1,0 +1,34 @@
+/* The colors of CSS Color 4 and 5: lab(), lch(), color() in wide spaces
+   (mapped into sRGB), relative colors and color-mix(). The toggle turns
+   the demo's color-scheme to dark: every light-dark() takes its other
+   color. accent-color colors the filled parts of the controls, and
+   appearance: none leaves a checkbox to its own CSS. */
+.m-colors { --brand: oklch(0.62 0.19 255); flex-direction: column; gap: 14; padding: 16; border-radius: 10;
+            color-scheme: light; color: light-dark(#1d2330, #e8ebf2); background-color: light-dark(#f4f6fa, #161a21);
+            accent-color: light-dark(#d6336c, #f783ac) }
+.m-colors:has(.scheme:checked) { color-scheme: dark }
+.m-colors .bar { flex-direction: row; gap: 12; align-items: center }
+.m-colors .note { color: light-dark(#5d6470, #9aa3b2); font-size: 12 }
+.m-colors .cards { flex-direction: row; flex-wrap: wrap; gap: 10 }
+.m-colors .card { flex-direction: column; gap: 6; width: 110; padding: 10; border-radius: 8; border-width: 1;
+                  border-color: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 12%)); background-color: light-dark(white, #1f242d) }
+.m-colors .name { font-size: 12; font-weight: bold }
+.m-colors .sw { height: 18; border-radius: 4 }
+.m-colors .lab1 { background-color: lab(55 75 60) }
+.m-colors .lab2 { background-color: lab(70 -45 40) }
+.m-colors .lab3 { background-color: lab(45 20 -70) }
+.m-colors .lch1 { background-color: lch(60 80 30) }
+.m-colors .lch2 { background-color: lch(60 80 150) }
+.m-colors .lch3 { background-color: lch(60 80 270) }
+.m-colors .p3 { background-color: color(display-p3 1 0.2 0.1) }
+.m-colors .rec { background-color: color(rec2020 0.2 0.8 0.3) }
+.m-colors .xyz { background-color: color(xyz-d65 0.3 0.2 0.7) }
+.m-colors .rel1 { background-color: var(--brand) }
+.m-colors .rel2 { background-color: oklch(from var(--brand) calc(l + 0.15) c h) }
+.m-colors .rel3 { background-color: hsl(from var(--brand) calc(h + 180) s l) }
+.m-colors .mix1 { background-color: color-mix(in lab, var(--brand), white) }
+.m-colors .mix2 { background-color: color-mix(in lch longer hue, var(--brand), orange) }
+.m-colors .mix3 { background-color: color-mix(in display-p3, currentColor 30%, var(--brand)) }
+.m-colors .controls { flex-direction: row; flex-wrap: wrap; gap: 14; align-items: center }
+.m-colors checkbox.pill { appearance: none; padding: 2 8; border-radius: 10; border-width: 1; border-color: light-dark(#8a93a3, #5d6470) }
+.m-colors checkbox.pill:checked { background-color: rgb(from light-dark(#d6336c, #f783ac) r g b / 25%) }

@@ -224,7 +224,8 @@ impl Ui {
         for &name in SPANS {
             add(self, name, "span", "HTML preset: rich text.", &[], Vec::new());
         }
-        add(self, "img", "image", "HTML preset: an image.", &[], vec![text("alt").with_doc("Text for when the image cannot be seen.")]);
+        // (as on the web: `object-fit: fill` is the initial value)
+        add(self, "img", "image", "HTML preset: an image. Its picture fills the box (object-fit: fill), as on the web.", &[("fit", Value::from("fill"))], vec![text("alt").with_doc("Text for when the image cannot be seen.")]);
         // forms, media, details, dialog (html_elements.rs)
         let had_dialog = self.ctx.registry().find(self.ctx.intern("dialog")).is_some();
         self.html_more_types();

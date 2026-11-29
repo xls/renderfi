@@ -1,5 +1,5 @@
 //! The CSS effects of a node: `filter`, `backdrop-filter`, `mix-blend-mode`,
-//! `mask-image`, `clip-path` and `will-change`. Typed values with their
+//! `mask-image`, `clip-path`, `will-change` and `isolation`. Typed values with their
 //! parsers and the rules to blend two values in a transition.
 //!
 //! Nearly no node has one of them: the computed style keeps them in one box
@@ -692,6 +692,9 @@ pub struct NodeEffects {
     /// `will-change: transform`, `opacity` or `filter`: keep the node's
     /// picture as a layer, so these can change without drawing it again.
     pub will_change: bool,
+    /// `isolation: isolate`: the node is a stacking context and a group
+    /// for the `mix-blend-mode` of what is inside.
+    pub isolate: bool,
 }
 
 /// Where the mask image is: `mask-size` (`auto`: a gradient fills the

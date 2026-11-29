@@ -1141,7 +1141,7 @@ impl FatmapRenderer {
                     Cmd::Image { image, .. } if image.pixels.is_empty() => pass.skip_item(),
                     // an image with a side that no surface can have is not drawn
                     Cmd::Image { image, .. } if image.width > Surface::MAX_SIDE || image.height > Surface::MAX_SIDE => pass.skip_item(),
-                    Cmd::Image { rect, image, opacity } => {
+                    Cmd::Image { rect, image, opacity, sampling } => {
                         let rect = &at(rect);
                         // pixel for pixel on whole pixels: a copy, exact under a clip
                         let copied = whole_pixels(rect, scale) && scale * (rect.width / image.width as f32) == 1.0 && scale * (rect.height / image.height as f32) == 1.0;
@@ -1167,7 +1167,14 @@ impl FatmapRenderer {
                             fm::fm2d_paint_set_transform(entry.pattern, &place);
                             fm::fm2d_set_fill_paint(ctx, entry.pattern);
                             fm::fm2d_set_global_alpha(ctx, *opacity);
+                            let nearest = *sampling == crate::Sampling::Nearest;
+                            if nearest {
+                                fm::fm2d_set_image_smoothing(ctx, 0);
+                            }
                             fill_round(ctx, &clip, radius);
+                            if nearest {
+                                fm::fm2d_set_image_smoothing(ctx, 1);
+                            }
                             fm::fm2d_set_global_alpha(ctx, 1.0);
                             continue;
                         }
@@ -1175,7 +1182,14 @@ impl FatmapRenderer {
                         let (sx, sy) = pass.transforms.last().map_or((scale, scale), |t| (t[0].hypot(t[1]), t[2].hypot(t[3])));
                         let surface = entry.shown_at(image, rect.width * sx, rect.height * sy);
                         fm::fm2d_set_global_alpha(ctx, *opacity);
+                        let nearest = *sampling == crate::Sampling::Nearest;
+                        if nearest {
+                            fm::fm2d_set_image_smoothing(ctx, 0);
+                        }
                         fm::fm2d_draw_image_scaled(ctx, surface, rect.x, rect.y, rect.width, rect.height);
+                        if nearest {
+                            fm::fm2d_set_image_smoothing(ctx, 1);
+                        }
                         fm::fm2d_set_global_alpha(ctx, 1.0);
                     }
                     Cmd::StyledBox(b) => {

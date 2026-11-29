@@ -1,0 +1,15 @@
+# rf-widgets: the words of the widgets in Portuguese (Portugal) (pt-PT).
+#
+# Only the keys that differ from pt.lang are here; the others come
+# from pt.lang, then from English (en.lang).
+
+rf.data-grid = Grelha de dados
+rf.password.show = Mostrar palavra-passe
+rf.password.hide = Ocultar palavra-passe
+rf.property.reset = Repor a predefinição
+rf.edit.undo = Anular
+rf.edit.cut = Cortar
+rf.code.find-next = Localizar seguinte
+rf.code.add-next-match = Adicionar a ocorrência seguinte
+rf.code.delete-lines = Eliminar linhas
+rf.code.save = Guardar

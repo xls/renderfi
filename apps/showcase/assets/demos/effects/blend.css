@@ -10,3 +10,6 @@
 .e-blend .screen .disc { mix-blend-mode: screen }
 .e-blend .overlay .disc { mix-blend-mode: overlay }
 .e-blend .difference .disc { mix-blend-mode: difference }
+/* isolation: isolate makes a group: the disc mixes only with the group,
+   which is empty, so it shows its own color */
+.e-blend .group { width: 100%; height: 100%; isolation: isolate }

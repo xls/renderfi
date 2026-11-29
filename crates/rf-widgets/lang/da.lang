@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Danish (da).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows da (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = Annuller
+rf.close = Luk
+rf.today = I dag
+rf.week.short = Uge
+rf.calendar = Kalender
+rf.more = Mere
+rf.clear = Ryd
+rf.busy = Optaget
+rf.browse = Gennemse
+rf.carousel = Karrusel
+rf.data-grid = Datagitter
+rf.code-editor = Kodeeditor
+rf.password.show = Vis adgangskode
+rf.password.hide = Skjul adgangskode
+rf.dock.maximize = Maksimer
+rf.property.search = Søg…
+rf.property.copy = Kopiér værdi
+rf.property.paste = Indsæt værdi
+rf.property.reset = Nulstil til standard
+rf.edit.undo = Fortryd
+rf.edit.redo = Gentag
+rf.edit.cut = Klip
+rf.edit.copy = Kopiér
+rf.edit.paste = Indsæt
+rf.edit.select-all = Markér alt
+rf.code.find = Søg
+rf.code.replace = Erstat
+rf.code.go-to-line = Gå til linje
+rf.code.find-next = Find næste
+rf.code.find-previous = Find forrige
+rf.code.add-next-match = Tilføj næste match
+rf.code.select-all-matches = Markér alle match
+rf.code.toggle-comment = Slå linjekommentar til/fra
+rf.code.indent = Indryk linjer
+rf.code.outdent = Fjern indrykning
+rf.code.move-lines-up = Flyt linjer op
+rf.code.move-lines-down = Flyt linjer ned
+rf.code.copy-lines-up = Kopiér linjer op
+rf.code.copy-lines-down = Kopiér linjer ned
+rf.code.delete-lines = Slet linjer
+rf.code.insert-line-below = Indsæt linje nedenfor
+rf.code.add-caret-above = Tilføj markør ovenfor
+rf.code.add-caret-below = Tilføj markør nedenfor
+rf.code.fold = Fold sammen
+rf.code.unfold = Fold ud
+rf.code.go-to-bracket = Gå til parentes
+rf.code.word-wrap = Ombrydning
+rf.code.complete = Vis forslag
+rf.code.go-to-definition = Gå til definition
+rf.code.save = Gem
+rf.code.no-results = Ingen resultater
+rf.code.match-of = {i} af {n}
+rf.code.match-case = Forskel på store og små bogstaver (Alt+C)
+rf.code.whole-word = Kun hele ord (Alt+W)
+rf.code.regex = Brug regulært udtryk (Alt+R)
+rf.code.all = Alle

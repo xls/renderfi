@@ -81,6 +81,7 @@ struct Varyings {
 
 constant uint KIND_RECT = 0u;
 constant uint KIND_LAYER = 6u; // an effect instance (and KIND_BLUR = 7): see ui.frag
+constant uint KIND_LINE = 10u; // a piece of a stroke: see rf-render/src/lines.rs
 constant uint KIND_LOCAL = 0x100u; // the instance is in local pixels
 constant uint KIND_TRANSFORMED = 0x200u; // the group has a transform (set here for the fragment shader)
 constant uint CLIP_SHIFT = 16u; // with a transform, the clip index sits above the kind
@@ -110,6 +111,23 @@ static float4 perspective_corner(constant Push& push, float2 local, float2 out_d
     return float4(h / push.viewport * 2.0 - w, 0.0, w);
 }
 
+// An offset to a neighbor of a line piece, sent as a color (see
+// rf-render/src/lines.rs, `encode_offset`): x in G and B, y in A and R, in
+// 1/32 pixel, two's complement.
+static float2 line_offset(float4 c) {
+    float4 b = floor(c * 255.0 + 0.5);
+    float x = b.g * 256.0 + b.b;
+    float y = b.a * 256.0 + b.r;
+    x = x >= 32768.0 ? x - 65536.0 : x;
+    y = y >= 32768.0 ? y - 65536.0 : y;
+    return float2(x, y) / 32.0;
+}
+
+// How far a line piece can draw from its center line (lines.rs, `reach`).
+static float line_reach(float half_width, float limit, uint flags) {
+    return ((flags >> 4u) & 3u) == 1u ? half_width * max(limit, 1.0) : half_width;
+}
+
 vertex Varyings ui_vertex(
         uint vertex_id [[vertex_id]]
         , uint instance_id [[instance_id]]
@@ -136,6 +154,28 @@ vertex Varyings ui_vertex(
     out.v_texel = (kind & 0xFFu) >= KIND_LAYER ? int2(uint2(ushort2(in.uv))) : int2(uint2(ushort2(in.uv))) - int2(float4(in.rect).xy);
 
     float2 corner = float2(int2(int(vertex_id) & 1, int(vertex_id) >> 1));
+    if (kind == KIND_LINE) {
+        // A piece of a line: `in_rect` is the box of its center line, and
+        // flags 1 and 2 say which corners are its ends. The quad lies along
+        // the piece, as far out as it can draw, plus two pixels (the soft edge,
+        // and the corners of a bevel or miter seen from outside).
+        uint flags = uint2(ushort2(in.uv)).y;
+        bool ax = (flags & 1u) != 0u;
+        bool ay = (flags & 2u) != 0u;
+        float2 a = float2(ax ? float4(in.rect).z : float4(in.rect).x, ay ? float4(in.rect).w : float4(in.rect).y);
+        float2 b = float2(ax ? float4(in.rect).x : float4(in.rect).z, ay ? float4(in.rect).y : float4(in.rect).w);
+        // the neighbors: the point before `a` and the point after `b`
+        out.v_color1 = float4(a + line_offset(unpack_unorm4x8_to_float(in.color1).zyxw), b + line_offset(unpack_unorm4x8_to_float(in.border_color).zyxw));
+        float e = line_reach(in.radius, in.border_width, flags) + 2.0;
+        float2 ab = b - a;
+        float len = length(ab);
+        float2 d = len > 0.0 ? ab / len : float2(1.0, 0.0);
+        float2 n = float2(-d.y, d.x);
+        float2 at = a + d * mix(-e, len + e, corner.x) + n * mix(-e, e, corner.y);
+        out.position = float4(at / push.viewport * 2.0 - 1.0, 0.0, 1.0);
+        out.position.y = -out.position.y; // Metal's y points up
+        return out;
+    }
     float2 pos;
     if ((kind & KIND_LOCAL) == 0u) {
         // A rectangle can cover part of a pixel whose center is outside it, so
@@ -906,11 +946,208 @@ static float4 box_shadow(Varyings in, const device Clip* clips, thread float4& i
     return in.v_color0 * (alpha * box_clip(in, clips, inverse, p, q));
 }
 
+// Distance from `p` to the segment `a b`.
+static float segment_distance(float2 p, float2 a, float2 b) {
+    float2 ab = b - a;
+    float2 ap = p - a;
+    float l2 = dot(ab, ab);
+    float t = l2 > 0.0 ? clamp(dot(ap, ab) / l2, 0.0, 1.0) : 0.0;
+    return length(ap - ab * t);
+}
+
+// Signed distance to the strip of half width `hw` along a piece of length
+// `l`, at `along` and `across`. `lo` and `hi`: how far the strip reaches
+// before the start and after the end, or negative where it does not end
+// (a join).
+static float strip_distance(float along, float across, float l, float hw, float lo, float hi) {
+    float before = lo >= 0.0 ? -along - lo : -1e9;
+    float after = hi >= 0.0 ? along - l - hi : -1e9;
+    float2 e = float2(max(before, after), across - hw);
+    return length(max(e, float2(0.0))) + min(max(e.x, e.y), 0.0);
+}
+
+static float2 line_dir(float2 a, float2 b) {
+    float2 ab = b - a;
+    float l = length(ab);
+    return l > 0.0 ? ab / l : float2(1.0, 0.0);
+}
+
+// The normal of the line that splits two pieces at a join (directions `u`
+// in and `v` out). Its positive side is the side of the piece after it.
+static float2 split_normal(float2 u, float2 v) {
+    float2 m = u + v;
+    float l = length(m);
+    return l < 1e-6 ? float2(-u.y, u.x) : m / l;
+}
+
+// The corner of a miter or bevel join at `j` from `u` (in) to `v` (out),
+// cut from `d`: the line across the tip of the miter, or across the bevel
+// (also for a miter longer than the limit). `at_end`: the join is at the
+// end of the piece (else at its start).
+static float join_cut(float d, float2 p, float2 j, float2 u, float2 v, float hw, uint join, float limit, bool at_end) {
+    float2 q = p - j;
+    float c = u.x * v.y - u.y * v.x;
+    float cut;
+    if (abs(c) < 1e-6) {
+        if (dot(u, v) > 0.0) {
+            return d;
+        }
+        // turned back: the strip ends at the join
+        cut = at_end ? dot(q, u) : -dot(q, v);
+    } else {
+        float s = c > 0.0 ? 1.0 : -1.0;
+        float2 nu = float2(u.y * s, -u.x * s);
+        float2 nv = float2(v.y * s, -v.x * s);
+        float2 m = line_dir(float2(0.0), nu + nv);
+        float cos_half = dot(m, nu);
+        cut = dot(q, m) - hw * cos_half;
+        if (join == 1u && cos_half * limit >= 1.0) {
+            cut = dot(q, m) - hw / cos_half;
+        }
+    }
+    // outside both: the distance to their corner
+    return length(max(float2(d, cut), float2(0.0))) + min(max(d, cut), 0.0);
+}
+
+// How a strip goes past the line that splits a join (see lines.rs, `past`):
+// `split` is how far the pixel is past it, `other` its distance to the strip
+// on the other side. Up to a pixel past, inside that strip too: no seam.
+static float past_split(float split, float other) {
+    return split <= 0.0 ? split - 1.0 : max(split - 1.0, other);
+}
+
+// Signed distance to one piece `a b` with miter or bevel joins: the strip,
+// reaching `lo` before `a` (negative: a join there, coming in along `u`)
+// and `hi` after `b` (negative: a join there, going on along `v`). At a
+// join the strip goes on to the line that splits the join and a pixel
+// further (so the two sides overlap and no seam shows), and the corner is cut.
+static float piece_distance(float2 p, float2 a, float2 b, float hw, float lo, float hi, float2 u, float2 v, uint join, float limit) {
+    float2 dir = line_dir(a, b);
+    float2 q = p - a;
+    float d = strip_distance(dot(q, dir), abs(dir.x * q.y - dir.y * q.x), length(b - a), hw, lo, hi);
+    if (lo < 0.0) {
+        d = max(d, past_split(-dot(q, split_normal(u, dir)), abs(u.x * q.y - u.y * q.x) - hw));
+        d = join_cut(d, p, a, u, dir, hw, join, limit, false);
+    }
+    if (hi < 0.0) {
+        float2 r = p - b;
+        d = max(d, past_split(dot(r, split_normal(dir, v)), abs(v.x * r.y - v.y * r.x) - hw));
+        d = join_cut(d, p, b, dir, v, hw, join, limit, true);
+    }
+    return d;
+}
+
+// The part of the pixel at `p` the piece draws: 0 where a neighbor draws
+// it. The nearest center line draws the pixel (on a tie the later piece).
+// Round joins: the shape is the distance to that center line. Miter and
+// bevel: the nearest of the piece and its two neighbors, each a strip up
+// to the line that halves the angle of its join, cut across the corner.
+// Add to `c` (the coverage from the nearest edge) what the edge of the
+// neighbor `a b` covers, at distance `d` from its center line, where the
+// pixel is beside the neighbor and the join turns enough that the two edges
+// are apart: an inner corner (lines.rs, `inner_corner`).
+static float inner_corner(float c, float2 p, float2 a, float2 b, float2 dir, float hw, float d) {
+    float2 ab = b - a;
+    float l2 = dot(ab, ab);
+    float t = l2 > 0.0 ? dot(p - a, ab) / l2 : 0.0;
+    float2 n = line_dir(a, b);
+    float turn = abs(n.x * dir.y - n.y * dir.x);
+    float w = clamp((turn - 0.3) / 0.4, 0.0, 1.0);
+    if (t > 0.0 && t < 1.0 && w > 0.0) {
+        return c + w * clamp(0.5 - (d - hw), 0.0, 1.0) * (1.0 - c);
+    }
+    return c;
+}
+
+static float line_coverage(Varyings in, float2 p, uint f) {
+    bool ax = (f & 1u) != 0u;
+    bool ay = (f & 2u) != 0u;
+    float2 a = float2(ax ? in.v_rect.z : in.v_rect.x, ay ? in.v_rect.w : in.v_rect.y);
+    float2 b = float2(ax ? in.v_rect.x : in.v_rect.z, ay ? in.v_rect.y : in.v_rect.w);
+    bool has_prev = (f & 4u) != 0u;
+    bool has_next = (f & 8u) != 0u;
+    float2 pr = in.v_color1.xy;
+    float2 nx = in.v_color1.zw;
+    float hw = in.v_shape.x;
+    float limit = in.v_shape.y;
+    uint join = (f >> 4u) & 3u;
+    uint start = (f >> 6u) & 3u;
+    uint end = (f >> 8u) & 3u;
+    float own = segment_distance(p, a, b);
+    float before = 1e9;
+    if (has_prev) {
+        before = segment_distance(p, pr, a);
+    }
+    float after = 1e9;
+    if (has_next) {
+        after = segment_distance(p, b, nx);
+    }
+    if (before < own || after <= own) {
+        return 0.0;
+    }
+    float2 dir = line_dir(a, b);
+    // the ends of the line: butt (0), square (a half width more) or round (a disc)
+    float cap0 = start == 2u ? hw : 0.0;
+    float cap1 = end == 2u ? hw : 0.0;
+    float d;
+    if (join == 0u) {
+        // pieces with round ends, except at a butt or square cap
+        float2 q = p - a;
+        float l = length(b - a);
+        float along = dot(q, dir);
+        bool round0 = has_prev || start == 1u;
+        bool round1 = has_next || end == 1u;
+        if (round0 && along < 0.0) {
+            d = length(q) - hw;
+        } else if (round1 && along > l) {
+            d = length(p - b) - hw;
+        } else {
+            d = strip_distance(along, abs(dir.x * q.y - dir.y * q.x), l, hw, round0 ? -1.0 : cap0, round1 ? -1.0 : cap1);
+        }
+    } else {
+        float2 u = dir;
+        if (has_prev) {
+            u = line_dir(pr, a);
+        }
+        float2 v = dir;
+        if (has_next) {
+            v = line_dir(b, nx);
+        }
+        d = piece_distance(p, a, b, hw, has_prev ? -1.0 : cap0, has_next ? -1.0 : cap1, u, v, join, limit);
+        if (!has_prev && start == 1u) {
+            d = min(d, length(p - a) - hw);
+        }
+        if (!has_next && end == 1u) {
+            d = min(d, length(p - b) - hw);
+        }
+        // the neighbors (their far ends as butt ends)
+        if (has_prev) {
+            d = min(d, piece_distance(p, pr, a, hw, 0.0, -1.0, u, dir, join, limit));
+        }
+        if (has_next) {
+            d = min(d, piece_distance(p, b, nx, hw, -1.0, 0.0, dir, v, join, limit));
+        }
+    }
+    float c = clamp(0.5 - d, 0.0, 1.0);
+    // in the inner corner of a join two edges can cross one pixel
+    if (has_prev) {
+        c = inner_corner(c, p, pr, a, dir, hw, before);
+    }
+    if (has_next) {
+        c = inner_corner(c, p, b, nx, dir, hw, after);
+    }
+    return c;
+}
+
 // An effect instance: v_texel.x is the index of its parameters in the clip
 // table, v_texel.y its flags.
 static float4 effect(Varyings in, texture2d<float> u_mask, texture2d<float> u_color, const device Clip* clips, thread float4& inverse, float2 p) {
     uint flags = uint(in.v_texel.y);
     uint what = in.v_kind & 0xFFu;
+    if (what == KIND_LINE) {
+        // (lines are only drawn without a transform)
+        return in.v_color0 * (line_coverage(in, p, flags) * min(box_coverage(p, in.v_clip_bounds), round_coverage(p, in.v_clip_round, in.v_clip_radius)));
+    }
     if (what == KIND_BLUR) {
         return blur_pass(in, u_color, int2(p), flags);
     }

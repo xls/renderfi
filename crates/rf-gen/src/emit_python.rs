@@ -172,6 +172,10 @@ pub fn binding(spec: &Spec) -> String {
     if spec.funcs().any(|f| f.name == "rfWriteSignals") && spec.funcs().any(|f| f.name == "rfCreateWatch") && spec.structs().any(|s| s.name == "RfNativeWidgetInfo") {
         o.push_str(include_str!("signals.py"));
     }
+    // Intl: format_number(...), keyword options (plain Python)
+    if spec.funcs().any(|f| f.name == "rfFormat") && spec.funcs().any(|f| f.name == "rfSetLocale") {
+        o.push_str(include_str!("intl.py"));
+    }
     o
 }
 

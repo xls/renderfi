@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Swedish (sv).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows sv (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = Avbryt
+rf.close = Stäng
+rf.today = I dag
+rf.week.short = V.
+rf.calendar = Kalender
+rf.more = Mer
+rf.clear = Rensa
+rf.busy = Upptagen
+rf.browse = Bläddra
+rf.carousel = Karusell
+rf.data-grid = Datarutnät
+rf.code-editor = Kodredigerare
+rf.password.show = Visa lösenord
+rf.password.hide = Dölj lösenord
+rf.dock.maximize = Maximera
+rf.property.search = Sök…
+rf.property.copy = Kopiera värde
+rf.property.paste = Klistra in värde
+rf.property.reset = Återställ till standard
+rf.edit.undo = Ångra
+rf.edit.redo = Gör om
+rf.edit.cut = Klipp ut
+rf.edit.copy = Kopiera
+rf.edit.paste = Klistra in
+rf.edit.select-all = Markera allt
+rf.code.find = Sök
+rf.code.replace = Ersätt
+rf.code.go-to-line = Gå till rad
+rf.code.find-next = Sök nästa
+rf.code.find-previous = Sök föregående
+rf.code.add-next-match = Lägg till nästa träff
+rf.code.select-all-matches = Markera alla träffar
+rf.code.toggle-comment = Växla radkommentar
+rf.code.indent = Öka indrag
+rf.code.outdent = Minska indrag
+rf.code.move-lines-up = Flytta rader uppåt
+rf.code.move-lines-down = Flytta rader nedåt
+rf.code.copy-lines-up = Kopiera rader uppåt
+rf.code.copy-lines-down = Kopiera rader nedåt
+rf.code.delete-lines = Ta bort rader
+rf.code.insert-line-below = Infoga rad nedanför
+rf.code.add-caret-above = Lägg till markör ovanför
+rf.code.add-caret-below = Lägg till markör nedanför
+rf.code.fold = Fäll ihop
+rf.code.unfold = Fäll ut
+rf.code.go-to-bracket = Gå till parentes
+rf.code.word-wrap = Radbrytning
+rf.code.complete = Visa förslag
+rf.code.go-to-definition = Gå till definition
+rf.code.save = Spara
+rf.code.no-results = Inga resultat
+rf.code.match-of = {i} av {n}
+rf.code.match-case = Matcha skiftläge (Alt+C)
+rf.code.whole-word = Matcha hela ord (Alt+W)
+rf.code.regex = Använd reguljärt uttryck (Alt+R)
+rf.code.all = Alla

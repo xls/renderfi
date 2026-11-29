@@ -119,7 +119,8 @@ The expression language is a **strict subset of JavaScript**: an expression that
 | `min(a, b, ...)`, `max(a, b, ...)`, `abs(x)`, `round(x)`, `floor(x)`, `ceil(x)`, `clamp(x, low, high)` | numbers |
 | `fixed(x, digits)` | a number as text with that many decimals |
 | `upper(text)`, `lower(text)`, `trim(text)`, `contains(text, part)` | text |
-| `plural(n, "item", "items")` | the first text when n is 1 |
+| `plural(n)`, `plural(n, {one: "# item", other: "# items"})`, `plural(n, "item", "items")` | the plural form of n in the locale, the text of that form, or the first text when n is 1 |
+| `formatNumber(x, {...})`, `formatDate(d, {...})`, `formatDateRange(a, b, {...})`, `relativeTime(v, "day", {...})`, `formatList(list, "field", {...})` | Intl's formats in `env.locale`, with Intl's options: [Locale formatting](locale-formatting.md) |
 
 ```html
 <box style="flex-direction: column; gap: 4">
@@ -252,7 +253,7 @@ A list signal holds rows. A row has a **key**, unique in the list, and fields. `
 
 - The fields of a row are signals of their own: `todos.<key>.<field>`. A change of one field runs the readers of that field, and the list functions over the list.
 - A key follows the path rules (letters, digits, `_`, `-`). Use ids, not names.
-- `on-click={item.remove}` binds the name of an action to a field (`"todo.remove:" + key`). The app gets that action. See [markup.md](markup.md#lists-with-repeat) for virtual lists (`row-height`).
+- `on-click={item.remove}` binds the name of an action to a field (`"todo.remove:" + key`). The app gets that action. A list of any length can be virtual: only the rows in view have nodes ([virtual-lists.md](virtual-lists.md)).
 - Sorting and filtering are not markup: set the list in the order to show, or use an [rf-store](data-store.md) query, whose views write list signals.
 
 ## Handlers that write a signal
@@ -348,13 +349,14 @@ pub fn component_state() {
 
 ## The environment
 
-The core writes five read-only signals. Use them in expressions; CSS media queries stay the way for styles.
+The core writes six signals. Use them in expressions; CSS media queries stay the way for styles. Only `env.language` and `env.locale` can be written (a handler, `set_data`): that is the app's choice of [the locale](locale-formatting.md#the-locale-of-the-ui), and `"system"` goes back to the system's.
 
 | signal | value |
 |---|---|
 | `env.dark` | true when the color scheme is dark |
 | `env.reduced_motion` | true when the user asked for less motion |
-| `env.locale` | the code of the language of the UI, like `"de"` |
+| `env.locale` | the locale of numbers and dates, like `"de-AT"` (the system's regional format, or the app's choice) |
+| `env.language` | the code of the language table the UI shows, like `"de"`; `""` for none |
 | `env.width`, `env.height` | the size of the UI in pixels |
 
 ```html
@@ -515,6 +517,8 @@ user.nmae (no value)
     assert_eq!(ui.take_warnings(), ["a binding reads the signal 'user.nmae', which has no value; did you mean 'user.name'?"]);
 }
 ```
+
+The inspector shows more ([inspecting.md](inspecting.md#data-bindings)): at the selected node each binding with its expression, its value, the signals it reads and its error; in the Signals tab the values to edit live, the nodes that read a signal marked in the app, how often a computed signal ran, and a change log of every write with its old and new value and its source (a handler with its line, Rust code, the C API, a two-way binding).
 
 How to read it:
 

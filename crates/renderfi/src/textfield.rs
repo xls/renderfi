@@ -369,6 +369,14 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
             if let Some(lines) = &l.decorations {
                 paint_decorations(frame, dl, l, lines, (cx, cy), op);
             }
+            // the caret of editable content (rich/)
+            if let Some((_, at, upstream)) = frame.rich_caret.filter(|c| c.0 == l.id) {
+                let caret = rare.caret(l.style.text.color);
+                if caret >> 24 != 0 {
+                    let (x, ct, h) = TextBlock::single(t.clone()).caret_at(at, upstream);
+                    dl.rect(Rect::new((cx + x).round() - 0.5, cy + ct, 1.5, h), 0.0, Fill::Solid(with_opacity(caret, op)));
+                }
+            }
         }
         return;
     };

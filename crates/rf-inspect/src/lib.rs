@@ -80,6 +80,8 @@ mod memory;
 mod parts;
 #[cfg(feature = "agent")]
 mod server;
+#[cfg(feature = "agent")]
+mod signals;
 
 pub use client::Client;
 pub use endpoint::{Address, Endpoint, Stream, dir, list};

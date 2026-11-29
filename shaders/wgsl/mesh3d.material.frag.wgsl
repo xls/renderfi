@@ -9,7 +9,7 @@
 //
 // Group 0: the material (binding 0), the maps (bindings 1 to 5) and their
 // samplers (bindings 6 to 10). Group 1: the push constants (binding 0).
-// rf-webgpu has no 3D pipeline yet: nothing loads this file so far.
+// The vertex shader is shaders/wgsl/mesh3d.vert.wgsl with MATERIAL.
 //
 // The built-in 3D pipeline: the pixel shader of draws with a material
 // (rf_render::scene3d::Material3d), a glTF metallic-roughness material lit

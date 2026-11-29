@@ -279,7 +279,7 @@ impl Ui {
 
     /// Lay out what changed before a move that needs the lines (the text
     /// may have changed since the last frame).
-    fn fresh_layout(&mut self) {
+    pub(crate) fn fresh_layout(&mut self) {
         let (w, h) = self.viewport;
         if w > 0.0 && h > 0.0 {
             self.update(w, h);
@@ -296,6 +296,12 @@ impl Ui {
     /// Pointer went down on `hit`: start editing a field, or stop editing.
     /// A second click selects a word, a third the line.
     pub(crate) fn edit_pointer_down(&mut self, hit: Option<NodeId>, x: f32, y: f32, mods: Modifiers) {
+        // editable content (rich/) keeps its own caret and selection
+        if self.rich_pointer_down(hit, x, y, mods) {
+            self.stop_edit();
+            self.clear_text_selection();
+            return;
+        }
         let Some(n) = hit.filter(|&n| self.is_input(n)) else {
             self.stop_edit();
             self.text_select_down(hit, x, y, mods);
@@ -333,6 +339,7 @@ impl Ui {
     }
 
     pub(crate) fn edit_drag(&mut self, x: f32, y: f32) {
+        self.rich_drag(x, y);
         self.text_select_drag(x, y);
         let Some(e) = self.input.edit.filter(|e| e.dragging) else { return };
         let (at, mut upstream) = self.offset_at(e.node, x, y);
@@ -353,6 +360,7 @@ impl Ui {
     }
 
     pub(crate) fn edit_pointer_up(&mut self) {
+        self.rich_pointer_up();
         if let Some(e) = self.input.edit.as_mut() {
             e.dragging = false;
         }
@@ -398,6 +406,10 @@ impl Ui {
     /// Show an IME composition at the caret (empty clears it). Needs a relayout:
     /// the field's text changes size.
     pub(crate) fn set_preedit(&mut self, text: String) {
+        if self.input.edit.is_none() && self.rich_focused().is_some() {
+            self.rich_preedit(text);
+            return;
+        }
         let Some(e) = self.input.edit else { return };
         if text == self.input.preedit {
             return;
@@ -416,7 +428,7 @@ impl Ui {
     /// edited, the area set with [`Ui::set_ime_area`]; else None. Scrolled
     /// and transformed containers around the field are taken into account.
     pub fn ime_area(&self) -> Option<crate::Rect> {
-        let Some(e) = self.input.edit else { return self.native_ime_area().or(self.input.ime_area) };
+        let Some(e) = self.input.edit else { return self.rich_ime_area().or_else(|| self.native_ime_area()).or(self.input.ime_area) };
         let l = self.frame.layout(e.node)?;
         let b = l.field.as_ref()?;
         let (x, top, h) = if l.placeholder { (0.0, 0.0, b.height) } else { self.caret_in(b, &e) };
@@ -508,6 +520,11 @@ impl Ui {
     /// widget (the code editor), else of plain text (see
     /// [`Ui::text_selection`]; the text nodes are joined by line breaks).
     pub fn selected_text(&self) -> Option<String> {
+        if self.input.edit.is_none()
+            && let Some(t) = self.rich_selected_text()
+        {
+            return Some(t);
+        }
         let Some((n, a, b)) = self.selection() else { return self.unedited_clip().map(|c| c.text) };
         // a password is never copied
         (a < b && !self.is_password(n)).then(|| self.doc_view(n).slice(a, b))
@@ -546,6 +563,12 @@ impl Ui {
 
     fn insert_text_now(&mut self, s: &str) -> Vec<Action> {
         self.input.serial += 1; // pasted text is input too (see `input_serial`)
+        // editable content (rich/)
+        if self.input.edit.is_none()
+            && let Some(out) = self.rich_text(s)
+        {
+            return out;
+        }
         // (a focused native widget, such as a code editor, gets it as text)
         let Some(e) = self.edit_state() else { return self.native_text(s) };
         let clean: String = if self.is_textarea(e.node) {
@@ -801,6 +824,7 @@ impl Ui {
     /// After a move or an edit, scroll the field so the caret is in view
     /// (after layout). Other scrolling (the wheel) leaves the caret alone.
     pub(crate) fn edit_scroll_into_view(&mut self) {
+        self.rich_reveal(); // the caret of an editable node (rich/)
         let Some(e) = self.input.edit else { return };
         let Some(l) = self.frame.layout(e.node) else {
             self.stop_edit(); // the node is gone

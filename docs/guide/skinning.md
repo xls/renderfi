@@ -83,6 +83,10 @@ pub fn built_in_skins(h: &mut Harness) {
 
 **Dark and light.** A skin sets its variables for the dark side on `:root, .dark` and for the light side on `.light`. The class also works on any other node: the nodes below it get that side, so one window can show both.
 
+The CSS property `color-scheme` does not choose the side of a skin: it picks the side of `light-dark()` (see [light-dark() and color-scheme](css.md#light-dark-and-color-scheme)). To keep the skin and your own colors in step, set the class with `skin::set_scheme` and write your colors with `light-dark()` under a `color-scheme` that follows the app (the default).
+
+**The accent color.** The filled parts of the checkbox, toggle, radio, slider and progress use `-rf-accent(var(--accent))`: the node's `accent-color` (inherited), or the skin's `--accent` while it is `auto`. In a skin of your own, write the filled parts the same way, so `accent-color` works with it (see [accent-color and appearance](css.md#accent-color-and-appearance)).
+
 **Fonts.** `Harbor`, `Mono` and `Slate` name font families with fallbacks (`"SF Pro Text", "Helvetica Neue", "Inter", sans`). The names apply when the app calls `ui.enable_system_fonts()` and the system has one of them. Without that, the built-in fonts are used and the app looks the same on every machine.
 
 ## What a skin can change

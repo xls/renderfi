@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Polish (pl).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows pl (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = Anuluj
+rf.close = Zamknij
+rf.today = Dzisiaj
+rf.week.short = Tydz.
+rf.calendar = Kalendarz
+rf.more = Więcej
+rf.clear = Wyczyść
+rf.busy = Zajęty
+rf.browse = Przeglądaj
+rf.carousel = Karuzela
+rf.data-grid = Siatka danych
+rf.code-editor = Edytor kodu
+rf.password.show = Pokaż hasło
+rf.password.hide = Ukryj hasło
+rf.dock.maximize = Maksymalizuj
+rf.property.search = Szukaj…
+rf.property.copy = Kopiuj wartość
+rf.property.paste = Wklej wartość
+rf.property.reset = Przywróć domyślne
+rf.edit.undo = Cofnij
+rf.edit.redo = Ponów
+rf.edit.cut = Wytnij
+rf.edit.copy = Kopiuj
+rf.edit.paste = Wklej
+rf.edit.select-all = Zaznacz wszystko
+rf.code.find = Znajdź
+rf.code.replace = Zamień
+rf.code.go-to-line = Przejdź do wiersza
+rf.code.find-next = Znajdź następny
+rf.code.find-previous = Znajdź poprzedni
+rf.code.add-next-match = Dodaj następne dopasowanie
+rf.code.select-all-matches = Zaznacz wszystkie dopasowania
+rf.code.toggle-comment = Przełącz komentarz wiersza
+rf.code.indent = Zwiększ wcięcie
+rf.code.outdent = Zmniejsz wcięcie
+rf.code.move-lines-up = Przenieś wiersze w górę
+rf.code.move-lines-down = Przenieś wiersze w dół
+rf.code.copy-lines-up = Kopiuj wiersze w górę
+rf.code.copy-lines-down = Kopiuj wiersze w dół
+rf.code.delete-lines = Usuń wiersze
+rf.code.insert-line-below = Wstaw wiersz poniżej
+rf.code.add-caret-above = Dodaj kursor powyżej
+rf.code.add-caret-below = Dodaj kursor poniżej
+rf.code.fold = Zwiń
+rf.code.unfold = Rozwiń
+rf.code.go-to-bracket = Przejdź do nawiasu
+rf.code.word-wrap = Zawijanie wierszy
+rf.code.complete = Pokaż podpowiedzi
+rf.code.go-to-definition = Przejdź do definicji
+rf.code.save = Zapisz
+rf.code.no-results = Brak wyników
+rf.code.match-of = {i} z {n}
+rf.code.match-case = Uwzględniaj wielkość liter (Alt+C)
+rf.code.whole-word = Całe wyrazy (Alt+W)
+rf.code.regex = Użyj wyrażenia regularnego (Alt+R)
+rf.code.all = Wszystko

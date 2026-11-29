@@ -136,6 +136,14 @@ public enum StructureType: Int32 {
     case routeInfo = 82
     case observerInfo = 83
     case observerEntry = 84
+    case formatInfo = 85
+    case localeInfo = 86
+    case scrollToIndexInfo = 87
+    case virtualRange = 88
+    case textEditInfo = 89
+    case textFormat = 90
+    case textSelection = 91
+    case beforeInput = 92
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -344,6 +352,18 @@ public enum ActionEvent: Int32 {
     case resize = 38
     /// on-intersect: the node came into view, left it, or crossed a value of intersect-threshold; payload is true while it is in view, dx the part of it that shows, 0 to 1 (rfUpdate queues it)
     case intersect = 39
+    /// on-end-reached of a virtual repeat: the view came near the last row; payload the number of rows (rfUpdate queues it)
+    case endReached = 40
+    /// on-start-reached of a virtual repeat: the view came near the first row; payload the number of rows (rfUpdate queues it)
+    case startReached = 41
+    /// on-range of a virtual repeat: the rows in view changed; payload 'first last', the indexes of the first and the last row in view (rfUpdate queues it)
+    case range = 42
+    /// on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can
+    case beforeInput = 43
+    /// on-input: editable content changed; payload is the inputType
+    case input = 44
+    /// on-selectionchange: the selection or the caret of editable content moved
+    case selectionChange = 45
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -836,6 +856,8 @@ public struct FeatureFlags: OptionSet {
     public static let net = FeatureFlags(rawValue: 67108864)
     public static let nodeGraph = FeatureFlags(rawValue: 268435456)
     public static let router = FeatureFlags(rawValue: 536870912)
+    public static let intl = FeatureFlags(rawValue: 1073741824)
+    public static let contenteditable = FeatureFlags(rawValue: 2147483648)
 }
 
 /// Which renderer the windows of an app use.
@@ -1609,6 +1631,26 @@ public enum NavigateKind: Int32 {
     public init?(_ c: RfNavigateKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// What rfFormat makes.
+public enum FormatKind: Int32 {
+    /// value as Intl.NumberFormat writes it.
+    case number = 0
+    /// value (milliseconds since 1970-01-01 UTC, like a JavaScript Date) as Intl.DateTimeFormat writes it.
+    case date = 1
+    /// value to value2 as one range (formatRange of Intl.DateTimeFormat).
+    case dateRange = 2
+    /// value of unit from now, as Intl.RelativeTimeFormat writes it: 'in 3 days', '2 hours ago'.
+    case relativeTime = 3
+    /// The plural form of value (Intl.PluralRules select): 'zero', 'one', 'two', 'few', 'many' or 'other'.
+    case plural = 4
+    /// The texts of pItems as one list (Intl.ListFormat): 'a, b, and c'.
+    case list = 5
+    /// The C value, for the C functions.
+    public var c: RfFormatKind { RfFormatKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfFormatKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// Where a store is saved.
 public enum StoreBackend: Int32 {
     /// Not saved.
@@ -1703,6 +1745,188 @@ public enum StoreViewKind: Int32 {
     public var c: RfStoreViewKind { RfStoreViewKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfStoreViewKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What rfTextEdit does to editable content (a node with contenteditable): the commands of a toolbar, of the keys and of scripts. Each one is one undo step and sends beforeinput and input like the user's own edits.
+public enum TextCommand: Int32 {
+    /// Put pText in place of the selection, in the style typing gives.
+    case insertText = 0
+    /// Split the block at the caret (Enter).
+    case insertParagraph = 1
+    /// A line break inside the block (Shift+Enter, a br).
+    case insertLineBreak = 2
+    /// Backspace.
+    case deleteBackward = 3
+    /// Delete.
+    case deleteForward = 4
+    /// Bold on for the selection, or off when all of it is bold. With only a caret: for the next typed text.
+    case bold = 5
+    /// Italic on or off, as RF_TEXT_COMMAND_BOLD.
+    case italic = 6
+    /// Underline on or off.
+    case underline = 7
+    /// A line through the text on or off.
+    case strikethrough = 8
+    /// Inline code on or off.
+    case code = 9
+    /// Make the selection a link to pText. An empty pText takes the links away.
+    case link = 10
+    /// Take every inline style (and link) off the selection.
+    case removeFormat = 11
+    /// Make the selected blocks plain paragraphs.
+    case paragraph = 12
+    /// Make the selected blocks headings of level (1 to 6).
+    case heading = 13
+    /// Make the selected blocks quotes, or paragraphs again when all are quotes.
+    case blockquote = 14
+    /// Make the selected blocks items of a bullet list (ul), or paragraphs again when all are.
+    case bulletList = 15
+    /// Make the selected blocks items of a numbered list (ol), or paragraphs again when all are.
+    case numberedList = 16
+    /// One level in: a list item goes into a list inside the list, another block moves in by 40 px.
+    case indent = 17
+    /// One level out. A list item at the first level becomes a paragraph.
+    case outdent = 18
+    /// text-align: start for the selected blocks.
+    case alignStart = 19
+    /// text-align: center.
+    case alignCenter = 20
+    /// text-align: end.
+    case alignEnd = 21
+    /// text-align: justify.
+    case alignJustify = 22
+    /// Take back the last edit.
+    case undo = 23
+    /// Do the edit taken back last again.
+    case redo = 24
+    /// Select all the content.
+    case selectAll = 25
+    /// Copy the selection (markup and plain text) to the clipboard.
+    case copy = 26
+    /// Copy, then delete the selection.
+    case cut = 27
+    /// Ask the host for the clipboard, with its styles.
+    case paste = 28
+    /// Ask the host for the clipboard as plain text (Ctrl+Shift+V).
+    case pastePlain = 29
+    /// Replace all the content with the markup in pText, as one undo step.
+    case setMarkup = 30
+    /// The C value, for the C functions.
+    public var c: RfTextCommand { RfTextCommand(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfTextCommand) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// The inline styles of text in editable content.
+public struct TextMarkFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let bold = TextMarkFlags(rawValue: 1)
+    public static let italic = TextMarkFlags(rawValue: 2)
+    public static let underline = TextMarkFlags(rawValue: 4)
+    public static let strikethrough = TextMarkFlags(rawValue: 8)
+    public static let code = TextMarkFlags(rawValue: 16)
+    public static let link = TextMarkFlags(rawValue: 32)
+}
+
+/// What a block of editable content is.
+public enum TextBlockKind: Int32 {
+    /// p.
+    case paragraph = 0
+    /// h1 to h6 (RfTextFormat.level).
+    case heading = 1
+    /// blockquote.
+    case quote = 2
+    /// li in a ul.
+    case bulletItem = 3
+    /// li in an ol.
+    case numberedItem = 4
+    /// The C value, for the C functions.
+    public var c: RfTextBlockKind { RfTextBlockKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfTextBlockKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// text-align of a block of editable content.
+public enum TextAlign: Int32 {
+    case start = 0
+    case center = 1
+    case end = 2
+    case justify = 3
+    /// The C value, for the C functions.
+    public var c: RfTextAlign { RfTextAlign(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfTextAlign) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// The inputType of a beforeinput or input event, as in the Input Events spec of the web (rfGetEditInputTypeName gives the web name, such as insertText).
+public enum EditInputType: Int32 {
+    /// insertText
+    case insertText = 0
+    /// insertReplacementText
+    case insertReplacementText = 1
+    /// insertLineBreak
+    case insertLineBreak = 2
+    /// insertParagraph
+    case insertParagraph = 3
+    /// insertOrderedList
+    case insertOrderedList = 4
+    /// insertUnorderedList
+    case insertUnorderedList = 5
+    /// insertFromPaste
+    case insertFromPaste = 6
+    /// insertFromDrop
+    case insertFromDrop = 7
+    /// insertCompositionText: the input method committed its text.
+    case insertCompositionText = 8
+    /// insertLink
+    case insertLink = 9
+    /// deleteContentBackward
+    case deleteContentBackward = 10
+    /// deleteContentForward
+    case deleteContentForward = 11
+    /// deleteWordBackward
+    case deleteWordBackward = 12
+    /// deleteWordForward
+    case deleteWordForward = 13
+    /// deleteByCut
+    case deleteByCut = 14
+    /// deleteByDrag
+    case deleteByDrag = 15
+    /// historyUndo
+    case historyUndo = 16
+    /// historyRedo
+    case historyRedo = 17
+    /// formatBold
+    case formatBold = 18
+    /// formatItalic
+    case formatItalic = 19
+    /// formatUnderline
+    case formatUnderline = 20
+    /// formatStrikeThrough
+    case formatStrikeThrough = 21
+    /// formatCode (not in the web's list; editors use it for inline code)
+    case formatCode = 22
+    /// formatRemove
+    case formatRemove = 23
+    /// formatBlock (not in the web's list; a heading, a quote or a paragraph)
+    case formatBlock = 24
+    /// formatIndent
+    case formatIndent = 25
+    /// formatOutdent
+    case formatOutdent = 26
+    /// formatJustifyLeft
+    case formatJustifyLeft = 27
+    /// formatJustifyCenter
+    case formatJustifyCenter = 28
+    /// formatJustifyRight
+    case formatJustifyRight = 29
+    /// formatJustifyFull
+    case formatJustifyFull = 30
+    /// The C value, for the C functions.
+    public var c: RfEditInputType { RfEditInputType(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfEditInputType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// A failed call: the RfResult code and the message of rfGetLastError.
@@ -1936,6 +2160,23 @@ public struct ScrollToInfo {
         self.setX = setX
         self.setY = setY
         self.behavior = behavior
+    }
+}
+
+/// How rfScrollToIndex shows a row of a virtual repeat. (the Swift form of RfScrollToIndexInfo: sType is set by the functions that take it)
+public struct ScrollToIndexInfo {
+    public var pNext: UnsafeRawPointer?
+    /// Where the row goes in the view. NEAREST: move as little as possible.
+    public var align: ScrollAlign
+    public var behavior: ScrollBehavior
+    /// 1: give the focus to the first node of the row that can take it, once the row is built.
+    public var focus: Bool
+
+    public init(pNext: UnsafeRawPointer? = nil, align: ScrollAlign = .nearest, behavior: ScrollBehavior = .auto, focus: Bool = false) {
+        self.pNext = pNext
+        self.align = align
+        self.behavior = behavior
+        self.focus = focus
     }
 }
 
@@ -2274,6 +2515,21 @@ public struct NavigateInfo {
     }
 }
 
+/// What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting. (the Swift form of RfLocaleInfo: sType is set by the functions that take it)
+public struct LocaleInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep.
+    public var language: String?
+    /// The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep.
+    public var format: String?
+
+    public init(pNext: UnsafeRawPointer? = nil, language: String? = nil, format: String? = nil) {
+        self.pNext = pNext
+        self.language = language
+        self.format = format
+    }
+}
+
 /// How rfCreateStore makes a store. (the Swift form of RfStoreInfo: sType is set by the functions that take it)
 public struct StoreInfo {
     public var pNext: UnsafeRawPointer?
@@ -2308,6 +2564,48 @@ public struct StoreViewInfo {
     }
 }
 
+/// What rfTextEdit does, and where. (the Swift form of RfTextEditInfo: sType is set by the functions that take it)
+public struct TextEditInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus.
+    public var node: Node
+    public var command: TextCommand
+    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL.
+    public var pText: String?
+    /// RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0.
+    public var level: UInt32
+
+    public init(pNext: UnsafeRawPointer? = nil, node: Node = Node.null, command: TextCommand = .insertText, pText: String? = nil, level: UInt32 = 0) {
+        self.pNext = pNext
+        self.node = node
+        self.command = command
+        self.pText = pText
+        self.level = level
+    }
+}
+
+/// A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret. (the Swift form of RfTextSelection: sType is set by the functions that take it)
+public struct TextSelection {
+    public var pNext: UnsafeRawPointer?
+    /// The editable node (contenteditable).
+    public var editable: Node
+    public var anchorNode: Node
+    /// Bytes in the text of anchorNode.
+    public var anchorOffset: UInt32
+    public var focusNode: Node
+    /// Bytes in the text of focusNode.
+    public var focusOffset: UInt32
+
+    public init(pNext: UnsafeRawPointer? = nil, editable: Node = Node.null, anchorNode: Node = Node.null, anchorOffset: UInt32 = 0, focusNode: Node = Node.null, focusOffset: UInt32 = 0) {
+        self.pNext = pNext
+        self.editable = editable
+        self.anchorNode = anchorNode
+        self.anchorOffset = anchorOffset
+        self.focusNode = focusNode
+        self.focusOffset = focusOffset
+    }
+}
+
 /// A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited]
 public typealias WatchHandler = (UnsafePointer<RfSignalChange>?) -> Void
 
@@ -2331,6 +2629,9 @@ public typealias FetchHandler = (RfFetch, UnsafePointer<RfFetchEvent>?) -> Void
 
 /// An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited]
 public typealias SocketHandler = (RfSocket, UnsafePointer<RfSocketEvent>?) -> Void
+
+/// Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library. [thread: owner, reenter: none]
+public typealias BeforeInputHandler = (UnsafePointer<RfBeforeInput>?) -> RfBool32
 
 /// One UI runtime (an RfContext). Made on the thread that owns it.
 public final class Context {
@@ -2854,6 +3155,27 @@ public final class Context {
         pInfo_.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO
         let res__ = try check(rfScrollTo(handle, node.handle, &pInfo_), "rfScrollTo")
         return res__
+    }
+
+    /// Scroll the view of a virtual repeat (item-size, virtual or estimate-size) so that the row at index shows, also a row that has no nodes yet; with pInfo->focus the row gets the focus once it is built (keyboard focus into rows not made yet). Rows that are measured on the way move the target, and the scroll follows them until it rests. The same as Ui::scroll_to_index in Rust. RF_ERROR_INVALID_ARGUMENT when the node is not a virtual repeat or index is past the last row.
+    @discardableResult public func scrollToIndex(_ node: Node, _ index: UInt32, _ pInfo: ScrollToIndexInfo) throws -> Int32 {
+        var pInfo_ = RfScrollToIndexInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.align = pInfo.align.c
+        pInfo_.behavior = pInfo.behavior.c
+        pInfo_.focus = pInfo.focus ? 1 : 0
+        pInfo_.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO
+        let res__ = try check(rfScrollToIndex(handle, node.handle, index, &pInfo_), "rfScrollToIndex")
+        return res__
+    }
+
+    /// The rows a virtual repeat shows and has built after the last rfUpdate. The same as Ui::virtual_range in Rust. RF_EMPTY when the node is not a virtual repeat or has no layout yet.
+    public func getVirtualRange(_ node: Node) throws -> RfVirtualRange? {
+        var pRange_ = RfVirtualRange()
+        pRange_.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE
+        let res__ = try check(rfGetVirtualRange(handle, node.handle, &pRange_), "rfGetVirtualRange")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pRange_
     }
 
     /// Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.
@@ -4203,6 +4525,34 @@ public final class Context {
         return pInfo_
     }
 
+    /// Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust.
+    @discardableResult public func setLocale(_ pInfo: LocaleInfo) throws -> Int32 {
+        var pInfo_ = RfLocaleInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_language_ = pInfo.language.map { copyString($0) }
+        defer { pInfo_language_?.0.deallocate() }
+        pInfo_.language = pInfo_language_.map { UnsafePointer($0.0) }
+        pInfo_.languageLength = pInfo_language_?.1 ?? 0
+        let pInfo_format_ = pInfo.format.map { copyString($0) }
+        defer { pInfo_format_?.0.deallocate() }
+        pInfo_.format = pInfo_format_.map { UnsafePointer($0.0) }
+        pInfo_.formatLength = pInfo_format_?.1 ?? 0
+        pInfo_.sType = RF_STRUCTURE_TYPE_LOCALE_INFO
+        let res__ = try check(rfSetLocale(handle, &pInfo_), "rfSetLocale")
+        return res__
+    }
+
+    /// Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat.
+    public func format(_ pInfo: RfFormatInfo) throws -> String {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_FORMAT_INFO
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try check(rfFormat(handle, &pInfo_, &pText_, &pText_n), "rfFormat")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
+    }
+
     /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     @discardableResult public func bindStoreQuery(_ query: OpaquePointer?, _ pInfo: StoreViewInfo) throws -> Int32 {
         var pInfo_ = RfStoreViewInfo()
@@ -4219,6 +4569,63 @@ public final class Context {
         pInfo_.fieldsLength = pInfo_fields_.1
         pInfo_.sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO
         let res__ = try check(rfBindStoreQuery(handle, query, &pInfo_), "rfBindStoreQuery")
+        return res__
+    }
+
+    /// Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus.
+    @discardableResult public func textEdit(_ pInfo: TextEditInfo) throws -> Int32 {
+        var pInfo_ = RfTextEditInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.node = pInfo.node.handle
+        pInfo_.command = pInfo.command.c
+        let pInfo_pText_ = pInfo.pText.map { copyString($0) }
+        defer { pInfo_pText_?.0.deallocate() }
+        pInfo_.pText = pInfo_pText_.map { UnsafePointer($0.0) }
+        pInfo_.pTextLength = pInfo_pText_?.1 ?? 0
+        pInfo_.level = pInfo.level
+        pInfo_.sType = RF_STRUCTURE_TYPE_TEXT_EDIT_INFO
+        let res__ = try check(rfTextEdit(handle, &pInfo_), "rfTextEdit")
+        return res__
+    }
+
+    /// The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable.
+    public func getTextFormat(_ node: Node) throws -> RfTextFormat {
+        var pFormat_ = RfTextFormat()
+        pFormat_.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT
+        let res__ = try check(rfGetTextFormat(handle, node.handle, &pFormat_), "rfGetTextFormat")
+        _ = res__
+        return pFormat_
+    }
+
+    /// The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection.
+    public func getTextSelection(_ node: Node) throws -> RfTextSelection? {
+        var pSelection_ = RfTextSelection()
+        pSelection_.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION
+        let res__ = try check(rfGetTextSelection(handle, node.handle, &pSelection_), "rfGetTextSelection")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pSelection_
+    }
+
+    /// Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus.
+    @discardableResult public func setTextSelection(_ pSelection: TextSelection) throws -> Int32 {
+        var pSelection_ = RfTextSelection()
+        pSelection_.pNext = pSelection.pNext
+        pSelection_.editable = pSelection.editable.handle
+        pSelection_.anchorNode = pSelection.anchorNode.handle
+        pSelection_.anchorOffset = pSelection.anchorOffset
+        pSelection_.focusNode = pSelection.focusNode.handle
+        pSelection_.focusOffset = pSelection.focusOffset
+        pSelection_.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION
+        let res__ = try check(rfSetTextSelection(handle, &pSelection_), "rfSetTextSelection")
+        return res__
+    }
+
+    /// Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it.
+    @discardableResult public func setBeforeInputCallback(_ node: Node, _ callback: BeforeInputHandler?) throws -> Int32 {
+        let callback_box = callback.map { CallbackBox($0) }
+        let callback_c: RfBeforeInputFn = { u, a0 in Unmanaged<CallbackBox<BeforeInputHandler>>.fromOpaque(u!).takeUnretainedValue().fn(a0) }
+        let res__ = try check(rfSetBeforeInputCallback(handle, node.handle, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfSetBeforeInputCallback")
+        callbacks["rfSetBeforeInputCallback"] = callback_box
         return res__
     }
 
@@ -4918,6 +5325,74 @@ public struct Signal<Value: SignalValue>: SignalStart {
 
     func start(_ context: Context) {
         if (try? context.getSignal(path)) == nil { try? context.setSignal(path, initial) }
+    }
+}
+
+// ---- locale formatting: Intl of JavaScript (written by hand, on rfFormat) ----
+
+extension Context {
+    /// One rfFormat call; the texts live while it runs. `options` is Intl's
+    /// options as a JavaScript object or JSON: `"{style: 'percent'}"`.
+    private func intl(_ kind: RfFormatKind, _ value: Double, _ value2: Double = 0, unit: String? = nil, items: [String] = [], options: String, locale: String?) throws -> String {
+        var info = RfFormatInfo()
+        info.kind = kind
+        info.value = value
+        info.value2 = value2
+        let o = copyString(options)
+        defer { o.0.deallocate() }
+        info.options = UnsafePointer(o.0)
+        info.optionsLength = o.1
+        let u = unit.map { copyString($0) }
+        defer { u?.0.deallocate() }
+        info.unit = u.map { UnsafePointer($0.0) }
+        info.unitLength = u?.1 ?? 0
+        let l = locale.map { copyString($0) }
+        defer { l?.0.deallocate() }
+        info.locale = l.map { UnsafePointer($0.0) }
+        info.localeLength = l?.1 ?? 0
+        let texts = items.map { copyString($0) }
+        defer { texts.forEach { $0.0.deallocate() } }
+        var array = texts.map { t -> RfFormatItem in
+            var item = RfFormatItem()
+            item.text = UnsafePointer(t.0)
+            item.textLength = t.1
+            return item
+        }
+        return try array.withUnsafeMutableBufferPointer { buf in
+            info.pItems = UnsafePointer(buf.baseAddress)
+            info.itemCount = UInt32(buf.count)
+            return try format(info)
+        }
+    }
+
+    /// `try ui.formatNumber(1234.5, options: "{style: 'currency', currency: 'EUR'}")`, as Intl.NumberFormat.
+    public func formatNumber(_ x: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_NUMBER, x, options: options, locale: locale)
+    }
+
+    /// A time (seconds since 1970, like Date.timeIntervalSince1970) as Intl.DateTimeFormat writes it.
+    public func formatDate(_ secondsSince1970: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_DATE, secondsSince1970 * 1000, options: options, locale: locale)
+    }
+
+    /// Two times (seconds since 1970) as one range.
+    public func formatDateRange(_ start: Double, _ end: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_DATE_RANGE, start * 1000, end * 1000, options: options, locale: locale)
+    }
+
+    /// `try ui.relativeTime(-1, "day", options: "{numeric: 'auto'}")` -> "yesterday".
+    public func relativeTime(_ value: Double, _ unit: String, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_RELATIVE_TIME, value, unit: unit, options: options, locale: locale)
+    }
+
+    /// The plural form of n: "one", "few", "other"... (`"{type: 'ordinal'}"` for 1st, 2nd).
+    public func plural(_ n: Double, options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_PLURAL, n, options: options, locale: locale)
+    }
+
+    /// `try ui.formatList(["a", "b", "c"])` -> "a, b, and c".
+    public func formatList(_ items: [String], options: String = "", locale: String? = nil) throws -> String {
+        try intl(RF_FORMAT_LIST, 0, items: items, options: options, locale: locale)
     }
 }
 

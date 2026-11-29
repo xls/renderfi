@@ -519,6 +519,8 @@ mod tests {
             selected: false,
             multiline: false,
             level: 0,
+            set_size: 0,
+            pos_in_set: 0,
             actions: Vec::new(),
             relations: Vec::new(),
             caret: None,

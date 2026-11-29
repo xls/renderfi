@@ -1,0 +1,66 @@
+# rf-widgets: the words of the widgets in Dutch (nl).
+#
+# rf-widgets puts this table under the app's tables (Ui::add_language_layer).
+# When the app shows nl (or a region of it), these words show, and a key
+# in the app's own table wins. A key that is not here comes from the
+# table of the parent tag, then from English (en.lang).
+# Month and day names, AM and PM are not here: they come from CLDR (rf-intl).
+# Every rf.* key of en.lang must be here (the test language_tables_are_complete).
+
+rf.ok = OK
+rf.cancel = Annuleren
+rf.close = Sluiten
+rf.today = Vandaag
+rf.week.short = Wk
+rf.calendar = Kalender
+rf.more = Meer
+rf.clear = Wissen
+rf.busy = Bezig
+rf.browse = Bladeren
+rf.carousel = Carrousel
+rf.data-grid = Gegevensraster
+rf.code-editor = Code-editor
+rf.password.show = Wachtwoord tonen
+rf.password.hide = Wachtwoord verbergen
+rf.dock.maximize = Maximaliseren
+rf.property.search = Zoeken…
+rf.property.copy = Waarde kopiëren
+rf.property.paste = Waarde plakken
+rf.property.reset = Standaardwaarde herstellen
+rf.edit.undo = Ongedaan maken
+rf.edit.redo = Opnieuw
+rf.edit.cut = Knippen
+rf.edit.copy = Kopiëren
+rf.edit.paste = Plakken
+rf.edit.select-all = Alles selecteren
+rf.code.find = Zoeken
+rf.code.replace = Vervangen
+rf.code.go-to-line = Ga naar regel
+rf.code.find-next = Volgende zoeken
+rf.code.find-previous = Vorige zoeken
+rf.code.add-next-match = Volgende overeenkomst toevoegen
+rf.code.select-all-matches = Alle overeenkomsten selecteren
+rf.code.toggle-comment = Regelcommentaar aan/uit
+rf.code.indent = Regels inspringen
+rf.code.outdent = Inspringing verkleinen
+rf.code.move-lines-up = Regels omhoog verplaatsen
+rf.code.move-lines-down = Regels omlaag verplaatsen
+rf.code.copy-lines-up = Regels omhoog kopiëren
+rf.code.copy-lines-down = Regels omlaag kopiëren
+rf.code.delete-lines = Regels verwijderen
+rf.code.insert-line-below = Regel eronder invoegen
+rf.code.add-caret-above = Cursor erboven toevoegen
+rf.code.add-caret-below = Cursor eronder toevoegen
+rf.code.fold = Samenvouwen
+rf.code.unfold = Uitvouwen
+rf.code.go-to-bracket = Ga naar haakje
+rf.code.word-wrap = Regelterugloop
+rf.code.complete = Suggesties tonen
+rf.code.go-to-definition = Ga naar definitie
+rf.code.save = Opslaan
+rf.code.no-results = Geen resultaten
+rf.code.match-of = {i} van {n}
+rf.code.match-case = Hoofdlettergevoelig (Alt+C)
+rf.code.whole-word = Heel woord (Alt+W)
+rf.code.regex = Reguliere expressie gebruiken (Alt+R)
+rf.code.all = Alle

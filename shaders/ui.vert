@@ -50,6 +50,7 @@ layout(location = 9) flat out ivec2 v_texel; // add the pixel position to get th
 
 const uint KIND_RECT = 0u;
 const uint KIND_LAYER = 6u;           // an effect instance (and KIND_BLUR = 7): see ui.frag
+const uint KIND_LINE = 10u;           // a piece of a stroke: see rf-render/src/lines.rs
 const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
 const uint KIND_TRANSFORMED = 0x200u; // the group has a transform (set here for the fragment shader)
 const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
@@ -79,6 +80,23 @@ vec4 perspective_corner(vec2 local, vec2 out_dir, Clip clip) {
     return vec4(h / push.viewport * 2.0 - w, 0.0, w);
 }
 
+// An offset to a neighbor of a line piece, sent as a color (see
+// rf-render/src/lines.rs, `encode_offset`): x in G and B, y in A and R, in
+// 1/32 pixel, two's complement.
+vec2 line_offset(vec4 c) {
+    vec4 b = floor(c * 255.0 + 0.5);
+    float x = b.g * 256.0 + b.b;
+    float y = b.a * 256.0 + b.r;
+    x = x >= 32768.0 ? x - 65536.0 : x;
+    y = y >= 32768.0 ? y - 65536.0 : y;
+    return vec2(x, y) / 32.0;
+}
+
+// How far a line piece can draw from its center line (lines.rs, `reach`).
+float line_reach(float half_width, float limit, uint flags) {
+    return ((flags >> 4u) & 3u) == 1u ? half_width * max(limit, 1.0) : half_width;
+}
+
 void main() {
     Clip clip = clips[in_clip_kind.x];
     v_rect = in_rect;
@@ -97,6 +115,27 @@ void main() {
     v_texel = (kind & 0xFFu) >= KIND_LAYER ? ivec2(in_uv) : ivec2(in_uv) - ivec2(in_rect.xy);
 
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
+    if (kind == KIND_LINE) {
+        // A piece of a line: `in_rect` is the box of its center line, and
+        // flags 1 and 2 say which corners are its ends. The quad lies along
+        // the piece, as far out as it can draw, plus two pixels (the soft edge,
+        // and the corners of a bevel or miter seen from outside).
+        uint flags = in_uv.y;
+        bool ax = (flags & 1u) != 0u;
+        bool ay = (flags & 2u) != 0u;
+        vec2 a = vec2(ax ? in_rect.z : in_rect.x, ay ? in_rect.w : in_rect.y);
+        vec2 b = vec2(ax ? in_rect.x : in_rect.z, ay ? in_rect.y : in_rect.w);
+        // the neighbors: the point before `a` and the point after `b`
+        v_color1 = vec4(a + line_offset(in_color1), b + line_offset(in_border));
+        float e = line_reach(in_shape.x, in_shape.y, flags) + 2.0;
+        vec2 ab = b - a;
+        float len = length(ab);
+        vec2 d = len > 0.0 ? ab / len : vec2(1.0, 0.0);
+        vec2 n = vec2(-d.y, d.x);
+        vec2 at = a + d * mix(-e, len + e, corner.x) + n * mix(-e, e, corner.y);
+        gl_Position = vec4(at / push.viewport * 2.0 - 1.0, 0.0, 1.0);
+        return;
+    }
     vec2 pos;
     if ((kind & KIND_LOCAL) == 0u) {
         // A rectangle can cover part of a pixel whose center is outside it, so

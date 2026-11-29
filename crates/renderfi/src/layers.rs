@@ -10,6 +10,8 @@
 //! - a `mix-blend-mode` other than normal;
 //! - a mask: `mask-image`, or a `clip-path` that is an ellipse or a polygon;
 //! - `will-change: transform | opacity | filter`.
+//! - `isolation: isolate`: the layer is the group the `mix-blend-mode`
+//!   of the nodes inside blends with, so they do not reach what is behind.
 //!
 //! `clip-path: inset()` and `circle()` are plain rounded clips, and
 //! `backdrop-filter` is one `Cmd::Backdrop`: they need no layer.
@@ -74,7 +76,7 @@ pub(crate) fn effect_layer(e: &NodeEffects, shape: Option<&ClipShape>) -> bool {
         (None, Some(c)) => !matches!(c, rf_core::effects::ClipPath::Inset { .. } | rf_core::effects::ClipPath::Circle { .. }),
         (None, None) => false,
     };
-    !e.filter.is_none() || e.blend != Blend::Normal || e.mask.is_some() || e.will_change || masked
+    !e.filter.is_none() || e.blend != Blend::Normal || e.mask.is_some() || e.will_change || e.isolate || masked
 }
 
 /// A CSS filter list as the renderer's filter (neighbour colour functions
