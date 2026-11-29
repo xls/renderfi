@@ -190,6 +190,10 @@ fn flip_side(side: AnchorSide, flips: u8, was_y: bool) -> AnchorSide {
     s
 }
 
+/// A place to try: its number in the list, its default anchor and that
+/// anchor's box, its axes.
+type Tried = (u32, Option<NodeId>, Option<Bx>, [Axis; 2]);
+
 /// What kind of property a value is in: `anchor()` is valid in insets only.
 #[derive(Clone, Copy, PartialEq)]
 enum Prop {
@@ -728,7 +732,7 @@ impl FrameState {
             places.push((k as u32 + 1, p));
         }
         // each place with its default anchor and its axes
-        let mut tried: Vec<(u32, Option<NodeId>, Option<Bx>, [Axis; 2])> = places
+        let mut tried: Vec<Tried> = places
             .iter()
             .map(|(k, p)| {
                 let anchor = self.default_anchor(&sc, p.anchor);
