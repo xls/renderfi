@@ -50,7 +50,7 @@ impl Ui {
         props.extend(index.generated_attrs().iter().filter_map(|name| self.ctx.lookup_atom(name)));
         self.frame.keep_styled = true;
         if self.frame.generated == 0 {
-            let content = || vec![PropDesc::new("content", Kind::String, "").with_doc("What the generated node shows: strings and attr(name), or none.")];
+            let content = || vec![PropDesc::new("content", Kind::String, "").with_doc("What the generated node shows: strings, attr(name), counter(name) and counters(name, sep), or none.")];
             let before = self.ctx.add_type(Generated::Before.tag(), "text", "The node a ::before rule makes: the first child of the node the rule fits.", &[], content());
             let after = self.ctx.add_type(Generated::After.tag(), "text", "The node an ::after rule makes: the last child of the node the rule fits.", &[], content());
             // (the two types are known by one number: they must follow each other)
@@ -171,7 +171,7 @@ impl Ui {
         for (n, user) in users {
             self.counters.set_user(n, crate::counters::user::CONTENT, user);
         }
-        changed |= styled.iter().any(|&h| self.counters.wants(h)) || self.generated.of.values().flatten().flatten().any(|&g| self.counters.wants(g));
+        changed |= self.counters.on && (styled.iter().any(|&h| self.counters.wants(h)) || self.generated.of.values().flatten().flatten().any(|&g| self.counters.wants(g)));
         if !self.style_index.as_ref().is_some_and(|i| i.has_generated()) {
             self.frame.keep_styled = !self.generated.of.is_empty() || self.counters.on;
         }
