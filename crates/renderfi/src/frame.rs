@@ -4247,6 +4247,7 @@ impl FrameState {
                 }
                 self.kept.forget(n);
                 self.glides.forget(n);
+                self.animator.forget(n);
                 if !self.poses.is_empty() {
                     self.poses.remove(&n);
                 }
@@ -6158,6 +6159,7 @@ impl FrameState {
                 if let Some(i) = id.index()
                     && let Some(end) = self.animator.end_style(id)
                     && let Some(Some(nl)) = self.layouts.get_mut(i)
+                    && nl.id == id
                 {
                     now_styles.push((i, std::mem::replace(&mut nl.style, Arc::new(end.clone()))));
                 }
@@ -6179,7 +6181,9 @@ impl FrameState {
             self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
             for id in pass {
                 let i = id.index().unwrap();
-                if let (Some(Some(l)), Some(Some(nl))) = (side.rects.get(i), self.layouts.get_mut(i)) {
+                if let (Some(Some(l)), Some(Some(nl))) = (side.rects.get(i), self.layouts.get_mut(i))
+                    && nl.id == id
+                {
                     self.kept.touch(id);
                     self.animator.resolve(id, (l.rect.width, l.rect.height), Arc::make_mut(&mut nl.style), inputs.now);
                 }

@@ -1138,3 +1138,26 @@ fn a_new_perspective_draws_the_children_again() {
         Step::Update,
     ]);
 }
+
+/// A node that slides to `auto` and is destroyed leaves nothing behind:
+/// the next node in its slot does not get its slide. (Random test with
+/// `RF_CASES=3000`, case 2588.)
+#[test]
+fn a_destroyed_node_gives_its_slide_to_nobody() {
+    same_after(&[
+        Step::Op(Op::Toggle(n(1), "g3")),
+        Step::Op(Op::Add { parent: n(1), at: 7, kind: "text", class: "base", word: "a", made: n(2) }),
+        Step::Op(Op::Toggle(n(2), "t-size")),
+        Step::Update,
+        Step::Time(1.4),
+        Step::Op(Op::Style(n(2), "height: auto".into())),
+        Step::Op(Op::Add { parent: n(1), at: 3, kind: "tagged", class: "clipped", word: FAMILY, made: n(3) }),
+        Step::Update,
+        Step::Op(Op::Toggle(n(1), "t-all")),
+        Step::Op(Op::Destroy(n(2))),
+        Step::Update,
+        Step::Op(Op::Style(n(3), "width: round(30%, 7px)".into())),
+        Step::Time(1.784),
+        Step::Update,
+    ]);
+}
