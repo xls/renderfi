@@ -361,31 +361,13 @@ pub(super) fn layers(font: &Font, glyph: GlyphId, ppem: f32, color: u32, max_siz
 // ---------------------------------------------------------------------------
 // SVG documents
 
-/// The deflate data inside a gzip file.
-fn gzip_body(d: &[u8]) -> Option<&[u8]> {
-    let flags = *d.get(3)?;
-    let mut at = 10;
-    if flags & 4 != 0 {
-        at += 2 + u16::from_le_bytes([*d.get(at)?, *d.get(at + 1)?]) as usize;
-    }
-    for bit in [8, 16] {
-        if flags & bit != 0 {
-            at += d.get(at..)?.iter().position(|&b| b == 0)? + 1;
-        }
-    }
-    if flags & 2 != 0 {
-        at += 2;
-    }
-    d.get(at..)
-}
-
 pub(super) fn svg_glyph(font: &Font, glyph: GlyphId, ppem: f32, color: u32, max_size: u32) -> Option<GlyphMask> {
     /// Largest SVG document after unpacking.
     const LIMIT: usize = 16 << 20;
     let doc = font.svg_glyph(glyph)?;
     let unpacked;
     let doc = if doc.starts_with(&[0x1F, 0x8B]) {
-        unpacked = rf_image::inflate::deflate(gzip_body(doc)?, doc.len() * 4, LIMIT).ok()?;
+        unpacked = rf_image::inflate::gzip(doc, doc.len() * 4, LIMIT).ok()?;
         &unpacked[..]
     } else {
         doc
