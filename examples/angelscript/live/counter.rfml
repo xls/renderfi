@@ -21,7 +21,7 @@ class Gauge : NativeWidget {
 
     void paint(Widget@ w, Painter@ p) {
         WidgetState s = w.getState();
-        int value = int(w.getProperty(ui.intern("value")).integer);
+        int value = int(w.getProperty(ui.engine.types.intern("value")).integer);
         paints++;
         lastValue = value;
         p.rect(Rect(0, 0, s.width, s.height), 4, 0xFF1B1F24);
@@ -35,7 +35,7 @@ class Gauge : NativeWidget {
     void access(Widget@ w, AccessBuilder@ b) {
         WidgetState s = w.getState();
         b.begin(1, "meter", "Count", Rect(0, 0, s.width, s.height));
-        b.setValue("" + w.getProperty(ui.intern("value")).integer);
+        b.setValue("" + w.getProperty(ui.engine.types.intern("value")).integer);
         b.end();
     }
 }
@@ -52,18 +52,18 @@ void load() {
     value.flags = RF_PROPERTY_PAINT_BIT;
     value.defaultValue = Value(int64(0));
     info.properties.insertLast(value);
-    ui.registerWidget(info, "Gauge");
+    ui.engine.types.registerWidget(info, "Gauge");
 }
 
 // on-click="inc" in the template calls this. `self` is the instance.
 void inc(Node self, const Action &in a) {
-    int count = int(ui.getProperty(self, "count").integer);
-    int step = int(ui.getProperty(self, "step").integer);
-    ui.setProperty(self, "count", Value(int64(count + step)));
+    int count = int(self.get("count").integer);
+    int step = int(self.get("step").integer);
+    self.set("count", Value(int64(count + step)));
 }
 
 void reset(Node self) {
-    ui.setProperty(self, "count", Value(int64(0)));
+    self.set("count", Value(int64(0)));
 }
   </script>
   <box style="flex-direction: row; gap: 8; align-items: center">

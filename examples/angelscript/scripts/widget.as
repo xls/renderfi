@@ -16,7 +16,7 @@ class Meter : NativeWidget {
 
     // runs once for each new node
     void create(Widget@ w) {
-        value = int(w.getProperty(ui.intern("level")).integer);
+        value = int(w.getProperty(ui.engine.types.intern("level")).integer);
     }
 
     bool measure(Widget@ w, float availableWidth, float availableHeight, float &out width, float &out height) {
@@ -33,7 +33,7 @@ class Meter : NativeWidget {
         uint color = 0xFF39C27A;
         // the app sets fail="true" to show what a script error does: the
         // widget stops drawing and a diagnostic names this line
-        bool failing = w.getProperty(ui.intern("fail")).integer != 0;
+        bool failing = w.getProperty(ui.engine.types.intern("fail")).integer != 0;
         if (failing) throw("forced failure");
         p.rect(Rect(0, 0, s.width, s.height), 6, 0xFF1B1F24);
         float step = (s.width - 8) / 10;
@@ -87,7 +87,7 @@ void load() {
     fail.flags = RF_PROPERTY_PAINT_BIT;
     fail.defaultValue = Value(false);
     info.properties.insertLast(fail);
-    ui.registerWidget(info, "Meter");
+    ui.engine.types.registerWidget(info, "Meter");
 
     if (ui.getNodeById("meters").isNull()) {
         Node box = ui.loadMarkup("""
@@ -97,14 +97,14 @@ void load() {
               <level-meter id="meter-b" level="7"/>
               <text id="meter-status"/>
             </box>""");
-        ui.appendChild(ui.getNodeById("host-main"), box);
+        ui.getNodeById("host-main").appendChild(box);
     }
 }
 
 void onAction(const Action &in a) {
     if (a.name == "meter.changed") {
         lastValue = int(a.payload.integer);
-        ui.setProperty(ui.getNodeById("meter-status"), "text", Value("Level: " + lastValue));
+        ui.getNodeById("meter-status").set("text", Value("Level: " + lastValue));
     }
 }
 

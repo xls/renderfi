@@ -26,8 +26,7 @@ int main() {
         std::printf("window open, drawn by the %s\n", window.getState().gpu ? "GPU" : "CPU");
 
         auto set_text = [&](const char* id, const std::string& text) {
-            RfValue v = rf::value(text);
-            ui.setProperty(ui.getNodeById(id), ui.atom("text"), &v);
+            ui.getNodeById(id).set("text", rf::value(text));  // a node is an object, like an element
         };
         int clicks = 0;
         app.run([&] {  // once per turn of the loop; it sleeps while nothing changes
@@ -38,7 +37,7 @@ int main() {
                 if (name == "add") {
                     set_text("count", "Clicked " + std::to_string(++clicks) + " times");
                 } else if (name == "volume") {
-                    RfValue v = ui.getProperty(a.node, ui.atom("value"));
+                    RfValue v = ui.node(a.node).get("value");
                     set_text("level", "Volume " + std::to_string(static_cast<int>(v.number[0])));
                 }
             }

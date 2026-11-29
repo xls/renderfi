@@ -327,6 +327,7 @@ public:
         RegisterExceptionRoutines(engine);
         if (rfas::registerApi(engine) < 0) return false;
         engine->RegisterGlobalProperty("Context@ ui", &ui);
+        rfas::setContext(engine, &ui); // Node methods act on `ui`
         engine->RegisterGlobalFunction("void print(const string &in)", asFUNCTION(scriptPrint), asCALL_GENERIC, this);
         hostDocs["ui"] = "The context of the host: the UI that scripts change. Its methods are the renderfi C API (rfSetProperty is ui.setProperty).";
         hostDocs["print"] = "Print a line on the host's output.";
@@ -1806,11 +1807,11 @@ static void testDocumentScript(Test& t) {
     int clicks = 0;
     Node root;
     void ready(const Action &in a) { root = a.node; show(); }
-    void show() { ui.setProperty(ui.querySelector(root, "#doc-label"), "text", Value("Clicks: " + clicks)); }
+    void show() { root.querySelector("#doc-label").set("text", Value("Clicks: " + clicks)); }
     void bump() { clicks++; show(); }
     void crash() {
         Node nothing;
-        ui.setProperty(nothing, "text", Value("never"));
+        nothing.set("text", Value("never"));
     }
   </script>
   <text id="doc-label"/>
@@ -1832,7 +1833,7 @@ static void testDocumentScript(Test& t) {
     errors(h);
     click(h, "doc-crash");
     std::string e = errors(h);
-    int line = lineOf(page, "ui.setProperty(nothing");
+    int line = lineOf(page, "nothing.set(");
     t.check(e.find("script:" + std::to_string(line) + ":") != std::string::npos && e.find("rfSetProperty failed") != std::string::npos,
             "a script error names the line of the markup (" + std::to_string(line) + "): " + e.substr(0, e.find('\n')));
     click(h, "doc-bump");
@@ -2003,7 +2004,7 @@ static void testNativePlugins(Test& t, const std::string& work) {
              "    gauge = ui.getNodeById(\"native-gauge\");\n"
              "    if (gauge.isNull()) {\n"
              "        gauge = ui.loadMarkup(\"<plugin-gauge id='native-gauge'/>\");\n"
-             "        ui.appendChild(ui.getNodeById(\"host-main\"), gauge);\n"
+             "        ui.getNodeById(\"host-main\").appendChild(gauge);\n"
              "    }\n"
              "    gaugeSetLevel(gauge, 0.25);\n"
              "}\n"
@@ -2119,18 +2120,22 @@ class Meter : NativeWidget {
 }
 
 void bump(Node self) {
-    Node label = ui.querySelector(root, "#label");
-    ui.setProperty(label, "text", Value("" + counter));
+    Node label = root.querySelector("#label");
+    label.set("text", Value("" + counter));
 }
 )";
     // the API from the engine, with the docs of the spec
     ascomplete::List l = completeAt(h, std::string(code).replace(code.find('|'), 1, "ui.|"), '.');
-    const ascomplete::Item* sp = itemOf(l, "setProperty");
-    t.check(sp && sp->kind == ascomplete::Kind::Method && sp->doc.find("Set a property") != std::string::npos, "ui. lists the methods of Context with the spec's docs (" + labels(l) + ")");
+    const ascomplete::Item* sp = itemOf(l, "loadMarkup");
+    t.check(sp && sp->kind == ascomplete::Kind::Method && sp->doc.find("Build markup") != std::string::npos, "ui. lists the methods of Context with the spec's docs (" + labels(l) + ")");
+    // the parts of the context are properties: ui.styles. lists the methods of UiStyles
+    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "ui.styles.|"), '.');
+    t.check(itemOf(l, "set") && itemOf(l, "setSkin") && !itemOf(l, "loadMarkup"), "ui.styles. lists the methods of the styles (" + labels(l) + ")");
+    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "ui.|"), '.');
     t.check(l.start == code.find('|') + 3, "the list replaces the word after the dot");
     // a chain: a call, then its result's members
-    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "ui.querySelector(root, \"#a\").|"), '.');
-    t.check(itemOf(l, "isNull") && itemOf(l, "id"), "a chain: ui.querySelector(...). lists the members of Node (" + labels(l) + ")");
+    l = completeAt(h, std::string(code).replace(code.find('|'), 1, "ui.querySelector(\"#a\").|"), '.');
+    t.check(itemOf(l, "isNull") && itemOf(l, "id") && itemOf(l, "set"), "a chain: ui.querySelector(...). lists the members of Node (" + labels(l) + ")");
     // a local variable of the method, and its value type
     l = completeAt(h, std::string(code).replace(code.find('|'), 1, "s.|"), '.');
     t.check(itemOf(l, "width") && itemOf(l, "focused"), "a local: s. lists the fields of WidgetState (" + labels(l) + ")");
@@ -2155,7 +2160,7 @@ void bump(Node self) {
 
     // hover: the API's doc, the host's doc, a widget callback with the contract
     ascomplete::Hover hv;
-    t.check(hoverAt(h, "void f() { ui.setProp|erty(n, \"a\", v); }", hv) && hv.text.find("Set a property") != std::string::npos, "hover on a method: its declaration and doc");
+    t.check(hoverAt(h, "void f() { ui.loadMark|up(\"<box/>\"); }", hv) && hv.text.find("Build markup") != std::string::npos, "hover on a method: its declaration and doc");
     t.check(hoverAt(h, "void f() { u|i.update(); }", hv) && hv.text.find("context of the host") != std::string::npos, "hover on ui: the host's doc");
     std::string widget = "class G : NativeWidget {\n    void pa|int(Widget@ w, Painter@ p) {}\n    bool event(Widget@ w, const WidgetEvent &in e) {\n        w.foc|us();\n        return false;\n    }\n}\n";
     std::string first = widget;
@@ -2168,11 +2173,11 @@ void bump(Node self) {
 
     // signature help in a call
     {
-        std::string c = "void f(Node n) { ui.setProperty(n, ";
+        std::string c = "void f(Node n) { ui.getNodeById(\"a\").appendChild(n); ui.data.setComputed(\"a\", ";
         RfScriptQuery q{};
         ascomplete::Signature sig;
         bool ok = ascomplete::signature(h.scopeOf(q), c, c.size(), sig);
-        t.check(ok && sig.label.find("setProperty(Node node") != std::string::npos && sig.active == 1 && sig.params.size() == 3,
+        t.check(ok && sig.label.find("setComputed(const string&in path") != std::string::npos && sig.active == 1 && sig.params.size() == 2,
                 "signature help: the declaration and the parameter at the place (" + sig.label + ")");
         c = "void f() { Rect r = Rect(1, ";
         ok = ascomplete::signature(h.scopeOf(q), c, c.size(), sig);
@@ -2224,7 +2229,7 @@ static void testWidgetAuthoring(Test& t) {
     t.check(ev && ev->doc.find("Tab") != std::string::npos, "its doc says what the engine does for it");
     t.check(ev && ev->caretBack > 0 && ev->caretBack < ev->insert.size(), "the caret goes into its body");
     // put all of them in: the class builds and registers
-    std::string full = insertAt(code, l, *all) + "\nvoid load() {\n    TypeCreateInfo info;\n    info.name = \"dial\";\n    info.base = \"box\";\n    ui.registerWidget(info, \"Dial\");\n}\n";
+    std::string full = insertAt(code, l, *all) + "\nvoid load() {\n    TypeCreateInfo info;\n    info.name = \"dial\";\n    info.base = \"box\";\n    ui.engine.types.registerWidget(info, \"Dial\");\n}\n";
     RfScript id = loadSection(h, full);
     std::vector<std::string> problems = sectionProblems(h, id);
     t.check(id && problems.empty(), "the class with every member put in builds: " + joined(problems));
@@ -2291,7 +2296,7 @@ void load() {
     focus.name = "focusable";
     focus.value = Value(true);
     info.defaults.insertLast(focus);
-    ui.registerWidget(info, "Knob");
+    ui.engine.types.registerWidget(info, "Knob");
 }
 )";
     RfScript id = loadSection(h, code);
@@ -2371,7 +2376,7 @@ static void testEditorAsksTheHost(Test& t, const std::string& dir, const std::st
     typeIn(h, ".");
     for (int i = 0; i < 4; i++) h.frame();
     std::string tree = dump(h);
-    t.check(tree.find("setProperty") != std::string::npos && tree.find("querySelector") != std::string::npos, "the completion list shows the methods of Context");
+    t.check(tree.find("loadMarkup") != std::string::npos && tree.find("querySelector") != std::string::npos, "the completion list shows the methods of Context");
 }
 
 // ---- the compile stage: the cache, defer, ahead of time ----

@@ -13,12 +13,15 @@
 //! - [`FieldShape`]: the same for struct fields (a string and its length,
 //!   an array and its count, a fixed array, a nested struct);
 //! - the marks: who frees a handle, how long a result lives, what can be
-//!   NULL, what may be RF_EMPTY, callback threads, async answers.
+//!   NULL, what may be RF_EMPTY, callback threads, async answers;
+//! - the groups: the objects of the bindings (`ui`, `ui.styles`, `node`,
+//!   `node.tree`, `window`), which functions are methods of each and by
+//!   what name ([`Model::members`], [`Model::method`]).
 //!
 //! An emitter maps shapes and types to its language and decides what it
 //! can wrap. To add a language, see docs/guide/scripting.md.
 
-use crate::spec::{Async, Dir, Enum, Field, Func, Handle, Item, Life, Own, Param, Spec, Struct};
+use crate::spec::{Async, Dir, Enum, Field, Func, Group, Handle, Item, Life, Own, Param, Spec, Struct};
 use std::collections::HashMap;
 
 /// A C primitive type and its name in each language.
@@ -194,7 +197,7 @@ impl<'a> Model<'a> {
                 Item::Callback(f) => {
                     types.insert(&f.name, Ty::Callback(f));
                 }
-                Item::Fn(_) | Item::Type(_) => {}
+                Item::Fn(_) | Item::Type(_) | Item::Group(_) => {}
             }
         }
         Model { spec, types }
@@ -386,6 +389,143 @@ impl<'a> Model<'a> {
             (Some(Life::Static), _) => Some("valid as long as the process".into()),
             (Some(Life::Borrowed), _) => Some("lent: someone else frees it".into()),
             (None, None) => None,
+        }
+    }
+}
+
+/// How a method of a group passes what it is called on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recv {
+    /// The root's handle is the first parameter (`ui`, `window`, `painter`).
+    Handle,
+    /// A `node` group: the context, then the node (`rfSetProperty(ctx, node, ...)`).
+    Node,
+    /// A function of a `node` group that is also a method of a context
+    /// group (`also=`): the context, then node 0.
+    NullNode,
+    /// No handle: a free function (`trace`, `library`).
+    Free,
+    /// No handle, in a group with a handle: the function that makes the
+    /// handle (`rfCreateContext`, `rfCreateApp`). Bindings write it as the
+    /// constructor of the class.
+    Create,
+}
+
+/// One method of a group.
+#[derive(Debug, Clone)]
+pub struct Member<'a> {
+    pub f: &'a Func,
+    /// The method name (`set` for rfSetStylesheet in `ui.styles`).
+    pub name: String,
+    pub recv: Recv,
+}
+
+/// `ui.engine.plugins` -> `UiEnginePlugins`: the class of a group in the
+/// bindings (a root has a class name of its own: see the emitters).
+pub fn group_class(path: &str) -> String {
+    path.split('.').map(|p| p[..1].to_ascii_uppercase() + &p[1..]).collect()
+}
+
+/// `n` without the first of `words` that stands as whole words in it
+/// (`LoadPlugins` without `Plugins` is `Load`), or `n` when none does or
+/// nothing would be left.
+fn drop_word(n: &str, words: &[String]) -> String {
+    for w in words {
+        let mut from = 0;
+        while let Some(i) = n[from..].find(w.as_str()).map(|i| i + from) {
+            let end = i + w.len();
+            let starts = i == 0 || n.as_bytes()[i].is_ascii_uppercase();
+            let ends = end == n.len() || n.as_bytes()[end].is_ascii_uppercase();
+            if starts && ends && n.len() > w.len() {
+                return format!("{}{}", &n[..i], &n[end..]);
+            }
+            from = i + 1;
+        }
+    }
+    n.to_string()
+}
+
+impl<'a> Model<'a> {
+    /// The group of a function: its `group=`, or for a function without one
+    /// (a plugin's) the root that wraps its first handle.
+    pub fn group_of(&self, f: &Func) -> Option<&'a Group> {
+        match &f.group {
+            Some(path) => self.spec.group(path),
+            None => {
+                let h = self.receiver(f)?;
+                self.spec.groups().find(|g| g.parent().is_none() && g.handle.as_deref() == Some(h.name.as_str()))
+            }
+        }
+    }
+
+    /// The root group of a path: `ui` of `ui.engine.plugins`.
+    pub fn root_of(&self, path: &str) -> Option<&'a Group> {
+        self.spec.group(path.split('.').next().unwrap_or(path))
+    }
+
+    /// The handle the root of `path` wraps (`RfNode` for `node.tree`).
+    pub fn group_handle(&self, path: &str) -> Option<&'a str> {
+        self.root_of(path).and_then(|g| g.handle.as_deref())
+    }
+
+    /// The method name of a function in its group: its `as=`, or its name
+    /// without `rf` and the group's first word that stands in it, with a
+    /// small first letter (`rfLoadPlugins` in `ui.engine.plugins` -> `load`).
+    pub fn method(&self, f: &Func) -> String {
+        if let Some(a) = &f.alias {
+            return a.clone();
+        }
+        let n = f.name.strip_prefix("rf").unwrap_or(&f.name);
+        let words = self.group_of(f).map(|g| g.words.as_slice()).unwrap_or(&[]);
+        let n = drop_word(n, words);
+        let mut c = n.chars();
+        c.next().map(|x| x.to_ascii_lowercase().to_string()).unwrap_or_default() + c.as_str()
+    }
+
+    /// The groups whose parent is `path`, in the order of the spec.
+    pub fn children(&self, path: &str) -> Vec<&'a Group> {
+        self.spec.groups().filter(|g| g.parent() == Some(path)).collect()
+    }
+
+    /// Every group below `path` (children first, then theirs), in the order of the spec.
+    pub fn descendants(&self, path: &str) -> Vec<&'a Group> {
+        let mut out = Vec::new();
+        for c in self.children(path) {
+            out.push(c);
+            out.extend(self.descendants(&c.path));
+        }
+        out
+    }
+
+    /// The methods of a group, in the order of the spec: its functions,
+    /// then the `also=` functions of node groups (with node 0).
+    pub fn members(&self, path: &str) -> Vec<Member<'a>> {
+        let handle = self.group_handle(path);
+        let mut out: Vec<Member<'a>> = Vec::new();
+        for f in self.spec.funcs() {
+            if self.group_of(f).is_some_and(|g| g.path == path) {
+                let recv = match (handle, self.receiver(f)) {
+                    (Some("RfNode"), _) => Recv::Node,
+                    (Some(_), None) => Recv::Create,
+                    (Some(_), Some(_)) => Recv::Handle,
+                    (None, _) => Recv::Free,
+                };
+                out.push(Member { f, name: self.method(f), recv });
+            }
+        }
+        for f in self.spec.funcs().filter(|f| f.also.as_deref() == Some(path)) {
+            out.push(Member { f, name: self.method(f), recv: Recv::NullNode });
+        }
+        out
+    }
+
+    /// How many parameters a member's receiver takes (they are not
+    /// parameters of the method).
+    pub fn recv_params(recv: Recv) -> usize {
+        match recv {
+            Recv::Handle => 1,
+            Recv::Node | Recv::NullNode => 2,
+            Recv::Free | Recv::Create => 0,
         }
     }
 }

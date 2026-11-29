@@ -1,6 +1,7 @@
 //! The checks of the binding marks: ownership and lifetime (`own=`,
 //! `destroy=`, `life=`), nullability (`nullable`, `nonnull`, `optional`),
-//! `empty`, the callback marks (`thread=`, `reenter=`) and `async=`.
+//! `empty`, the callback marks (`thread=`, `reenter=`), `async=`, and the
+//! groups (`group` lines, `group=`, `as=`, `also=`).
 //!
 //! Every emitter reads these marks instead of guessing from names or doc
 //! text, so a mark that is missing is an error here, and the message says
@@ -59,7 +60,128 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
             _ => {}
         }
     }
+    check_groups(spec)
+}
+
+/// The most methods a group may have. The groups are made for a person
+/// who reads a completion list: about 10 to 25 entries, never more than this.
+pub const MAX_GROUP: usize = 30;
+
+/// Words that no method name may be: keywords of C++, Python, Swift or
+/// AngelScript (a method `register` would not compile in C++).
+const KEYWORDS: &[&str] = &[
+    "alignas", "alignof", "and", "as", "asm", "assert", "async", "auto", "await", "bool", "break", "case", "cast", "catch", "char", "class", "const",
+    "constexpr", "continue", "def", "default", "deinit", "del", "delete", "do", "double", "elif", "else", "enum", "except", "explicit", "export",
+    "extension", "extern", "fallthrough", "false", "finally", "float", "for", "friend", "func", "funcdef", "function", "global", "goto", "guard",
+    "if", "import", "in", "init", "inline", "inout", "int", "interface", "is", "lambda", "let", "long", "mixin", "mutable", "namespace", "new",
+    "noexcept", "nonlocal", "not", "null", "nullptr", "operator", "or", "pass", "private", "protected", "protocol", "public", "raise", "register",
+    "repeat", "return", "self", "shared", "short", "signed", "sizeof", "static", "struct", "subscript", "super", "switch", "template", "this",
+    "throw", "true", "try", "typedef", "typeid", "typename", "union", "unsigned", "using", "var", "virtual", "void", "volatile", "where", "while",
+    "with", "xor", "yield",
+];
+
+/// The groups: each path has its parent, a root says its handle, each
+/// function fits the handle of its group, method names are unique in a
+/// group, and no group is too large.
+fn check_groups(spec: &Spec) -> Result<(), String> {
+    let m = crate::model::Model::new(spec);
+    let mut seen: Vec<&str> = Vec::new();
+    for g in spec.groups() {
+        if seen.contains(&g.path.as_str()) {
+            return Err(format!(" group {}: defined twice", g.path));
+        }
+        seen.push(&g.path);
+        if g.path.split('.').any(|p| p.is_empty() || !p.chars().all(|c| c.is_ascii_alphanumeric()) || !p.starts_with(|c: char| c.is_ascii_lowercase())) {
+            return Err(format!(" group {}: a path is words in camelCase joined by dots (ui.styles, node.dataGrid)", g.path));
+        }
+        match g.parent() {
+            Some(parent) => {
+                if spec.group(parent).is_none() {
+                    return Err(format!(" group {}: its parent group {parent} is not defined (define it before)", g.path));
+                }
+                if g.handle.is_some() {
+                    return Err(format!(" group {}: only a root group (a path without a dot) says handle=", g.path));
+                }
+            }
+            None => {
+                if let Some(h) = &g.handle
+                    && spec.handle(h).is_none()
+                {
+                    return Err(format!(" group {}: handle={h} is not a handle", g.path));
+                }
+            }
+        }
+        if let Some(w) = g.words.iter().find(|w| !w.starts_with(|c: char| c.is_ascii_uppercase())) {
+            return Err(format!(" group {}: words= are parts of function names and start with a capital letter ({w})", g.path));
+        }
+    }
+    for f in spec.funcs() {
+        let Some(path) = &f.group else { continue };
+        let Some(g) = spec.group(path) else {
+            return Err(format!(" {}: group={path} is not defined: add a line `group {path} \"what it holds\"`", f.name));
+        };
+        let root = m.root_of(&g.path).expect("checked above");
+        let first = f.params.first().filter(|p| p.ty.ptr == 0 && p.dir == Dir::In).map(|p| p.ty.base.as_str());
+        let second = f.params.get(1).filter(|p| p.ty.ptr == 0 && p.dir == Dir::In).map(|p| p.ty.base.as_str());
+        match root.handle.as_deref() {
+            Some("RfNode") => {
+                if first != Some("RfContext") || second != Some("RfNode") {
+                    return Err(format!(" {}: group={path} holds methods of a node: the function takes the context and then the node first", f.name));
+                }
+            }
+            Some(h) => {
+                let makes = f.params.iter().any(|p| p.dir == Dir::Out && p.ty.base == h && p.destroy.is_some());
+                if first != Some(h) && !(m.receiver(f).is_none() && makes) {
+                    return Err(format!(" {}: group={path} holds methods of {h}: the function takes {h} first (or makes it: an out {h}* with destroy=)", f.name));
+                }
+            }
+            None => {
+                if let Some(h) = m.receiver(f) {
+                    return Err(format!(" {}: group={path} holds functions without a handle, but it takes {} first: put it in the group of {}", f.name, h.name, h.name));
+                }
+            }
+        }
+        if let Some(also) = &f.also {
+            if root.handle.as_deref() != Some("RfNode") {
+                return Err(format!(" {}: also= is for functions of a node group (they get node 0 in the other group)", f.name));
+            }
+            if m.group_handle(also) != Some("RfContext") {
+                return Err(format!(" {}: also={also} must name a group of the context (ui...)", f.name));
+            }
+        }
+        if let Some(a) = &f.alias
+            && (!a.starts_with(|c: char| c.is_ascii_lowercase()) || !a.chars().all(|c| c.is_ascii_alphanumeric()))
+        {
+            return Err(format!(" {}: as={a}: a method name is one word in camelCase", f.name));
+        }
+    }
+    for g in spec.groups() {
+        let members = m.members(&g.path);
+        if members.len() > MAX_GROUP {
+            return Err(format!(" group {}: {} methods, more than {MAX_GROUP}: split it into parts (a group {}.<part>)", g.path, members.len(), g.path));
+        }
+        for (i, a) in members.iter().enumerate() {
+            if KEYWORDS.contains(&a.name.as_str()) || KEYWORDS.contains(&g.leaf()) {
+                return Err(format!(" group {}: the method {} of {} is a keyword of a binding language: give it as=<name>", g.path, a.name, a.f.name));
+            }
+            if let Some(b) = members[..i].iter().find(|b| b.name == a.name) {
+                return Err(format!(" group {}: {} and {} have the same method name {}: give one of them as=<name>", g.path, b.f.name, a.f.name, a.name));
+            }
+            if m.children(&g.path).iter().any(|c| c.leaf() == a.name) {
+                return Err(format!(" group {}: the method {} of {} has the name of a part of the group: give it as=<name>", g.path, a.name, a.f.name));
+            }
+        }
+    }
     Ok(())
+}
+
+/// Every function of the core spec names its group (a plugin's functions
+/// may leave it out: they go to the root of their first handle).
+pub fn require_groups(spec: &Spec) -> Result<(), String> {
+    match spec.funcs().find(|f| f.group.is_none()) {
+        Some(f) => Err(format!(" {}: say which object of the bindings it belongs to: add group=<path> (docs/guide/c-and-bindings.md#objects)", f.name)),
+        None => Ok(()),
+    }
 }
 
 fn check_handle(spec: &Spec, h: &crate::spec::Handle) -> Result<(), String> {
@@ -314,6 +436,33 @@ mod tests {
         refused(&f("async=app-event done=RF_APP_EVENT_DONE key=pRequest:window "), "window is not a field of RfAppEvent");
         let e = spec::parse(&format!("{BASE}{}", f("async=app-event "))).unwrap_err();
         assert!(e.contains("key=<param>:<event field>"), "{e}");
+    }
+
+    #[test]
+    fn groups_fit_their_functions() {
+        let base = "handle RfContext dispatchable own=caller destroy=rfFree \"\"\nhandle RfNode u64 own=weak \"\"\nfn rfFree -> void thread=owner group=ui \"\"\n  in RfContext context \"\"\nend\ngroup ui handle=RfContext \"\"\ngroup node handle=RfNode words=Node \"\"\n";
+        let f = |line: &str, params: &str| format!("{base}{line}{params}end\n");
+        let ctx = "  in RfContext context \"\"\n";
+        let node = "  in RfContext context \"\"\n  in RfNode node \"\"\n";
+        check(&f("group ui.styles words=Stylesheet \"\"\nfn rfSetStylesheet -> RfResult thread=owner group=ui.styles \"\"\n", ctx)).unwrap();
+        refused(&f("fn rfX -> RfResult thread=owner group=ui.nope \"\"\n", ctx), "group=ui.nope is not defined");
+        refused(&f("group a.b \"\"\nfn rfX -> RfResult thread=owner group=ui \"\"\n", ctx), "its parent group a is not defined");
+        refused(&f("fn rfX -> RfResult thread=owner group=node \"\"\n", ctx), "takes the context and then the node first");
+        check(&f("fn rfDestroyNode -> RfResult thread=owner group=node \"\"\n", node)).unwrap();
+        refused(&f("fn rfX -> RfResult thread=owner group=node also=node \"\"\n", node), "must name a group of the context");
+        check(&f("fn rfQuerySelector -> RfResult thread=owner group=node also=ui \"\"\n", node)).unwrap();
+        refused(&f("fn rfSetX -> RfResult thread=owner group=ui as=SetX \"\"\n", ctx), "one word in camelCase");
+        refused(&f("group trace words=Trace \"\"\nfn rfTraceEnd -> void thread=free group=trace \"\"\n", ctx), "put it in the group of RfContext");
+        // two functions with one method name
+        let two = format!("{base}group ui.a words=A,B \"\"\nfn rfGetA -> RfResult thread=owner group=ui.a \"\"\n{ctx}end\nfn rfGetB -> RfResult thread=owner group=ui.a \"\"\n{ctx}end\n");
+        refused(&two, "have the same method name get");
+        let mut big = format!("{base}group ui.big \"\"\n");
+        for i in 0..=super::MAX_GROUP {
+            big.push_str(&format!("fn rfF{i} -> RfResult thread=owner group=ui.big \"\"\n{ctx}end\n"));
+        }
+        refused(&big, "split it into parts");
+        let s = spec::parse(&format!("{BASE}{}", f("fn rfX -> RfResult thread=owner \"\"\n", ctx))).unwrap();
+        assert!(super::require_groups(&s).unwrap_err().contains("rfX: say which object"));
     }
 
     #[test]

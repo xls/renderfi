@@ -81,12 +81,10 @@ class BarChart(rf.NativeWidget):
 
 
 def main():
-    info = rf.RfContextCreateInfo(apiVersion=rf.RF_HEADER_VERSION, workerThreads=1, loadDefaultFonts=1)
-    ctx = rf.RfContext()
-    assert lib.rfCreateContext(ctypes.byref(info), ctypes.byref(ctx)) == rf.RF_SUCCESS
+    ui = rf.Context(lib, worker_threads=1)
 
     # region: py-register
-    rf.register_native_widget(lib, ctx, "bar-chart", BarChart, properties={"values": "", "labels": "", "selected": -1}, defaults={"focusable": "true"})
+    rf.register_native_widget(lib, ui.handle, "bar-chart", BarChart, properties={"values": "", "labels": "", "selected": -1}, defaults={"focusable": "true"})
 
     markup = """
     <box style="flex-direction: column; padding: 20; gap: 12; background-color: #101214; color: #d8dbe0">
@@ -95,50 +93,38 @@ def main():
       <bar-chart id="chart" values="3 7 4 9 6" labels="Mon Tue Wed Thu Fri" selected="1" style="height: 180; font-size: 12"/>
     </box>
     """
-    p, n = rf.utf8(markup)
-    root = rf.RfNode()
-    if lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root)) != rf.RF_SUCCESS:
-        sys.exit("markup error: " + rf.last_error(lib, ctx))
-    lib.rfSetRoot(ctx, root)
-    lib.rfUpdate(ctx, 480.0, 280.0)
+    ui.set_root(ui.load_markup(markup))
+    ui.update(480.0, 280.0)
     # endregion
 
     # a click on the fourth bar: the widget selects it and tells the app
     def send(kind, x, y):
         e = rf.RfInputEvent()
         e.type, e.x, e.y = kind, x, y
-        assert lib.rfInput(ctx, ctypes.byref(e)) >= 0
+        ui.input(e)
 
     for kind in (rf.RF_INPUT_POINTER_MOVE, rf.RF_INPUT_POINTER_DOWN, rf.RF_INPUT_POINTER_UP):
         send(kind, 330.0, 200.0)
     actions = []
-    action = rf.RfAction()
-    while lib.rfNextAction(ctx, ctypes.byref(action)) == rf.RF_SUCCESS:
+    while (action := ui.next_action()) is not None:
         if action.event == rf.RF_ACTION_EMIT:
             actions.append((ctypes.string_at(action.name, action.nameLength).decode(), rf.from_value(action.payload)))
-            chart = action.node
+            chart = ui.node(action.node)
     assert actions == [("chart.select", "Thu")], actions
-    selected = rf.RfValue()
-    assert lib.rfGetProperty(ctx, chart, rf.atom(lib, ctx, "selected"), ctypes.byref(selected)) == rf.RF_SUCCESS
-    assert rf.from_value(selected) == 3
+    assert rf.from_value(chart.get("selected")) == 3
 
     # the app changes a property: the widget hears about it and paints again
-    values = rf.string_value("3 7 4 9 12")
-    assert lib.rfSetProperty(ctx, chart, rf.atom(lib, ctx, "values"), ctypes.byref(values)) >= 0
-    lib.rfUpdate(ctx, 480.0, 280.0)
+    chart.set("values", "3 7 4 9 12")
+    ui.update(480.0, 280.0)
 
-    text = ctypes.POINTER(ctypes.c_char)()
-    length = ctypes.c_size_t()
-    assert lib.rfDumpAccessibility(ctx, ctypes.byref(text), ctypes.byref(length)) == rf.RF_SUCCESS
-    tree = ctypes.string_at(text, length.value).decode()
+    tree = ui.tools.dump_accessibility()
     assert 'button "Fri" value="12"' in tree, tree
 
     os.makedirs(os.path.join(root_dir, "out"), exist_ok=True)
     out = os.path.join(root_dir, "out", "widget_python.png")
-    image = rf.RfRenderToImageInfo(path=out, width=480, height=280)
-    assert lib.rfRenderToImage(ctx, ctypes.byref(image), None, None) == rf.RF_SUCCESS
+    ui.render_to_image(rf.RfRenderToImageInfo(path=out, width=480, height=280))
     print("python widget: selected", actions[0][1], "- wrote", out)
-    lib.rfDestroyContext(ctx)
+    ui.close()
 
 
 main()

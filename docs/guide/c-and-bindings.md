@@ -79,6 +79,69 @@ For hosts that run code they cannot trust to be right, such as the script plugin
 
 Everything else is generic. Any node type and property in [markup](markup.md) and [CSS](css.md) works from C.
 
+## Objects
+
+C has no objects: its functions are `rfX` and take the handle first. Every other binding sorts the functions into **objects**. A browser does the same: `document`, `Element`, `window`, `Intl`, `localStorage`. So a web developer finds the API where they look for it in a browser. A completion list shows a short list of what fits.
+
+The mark `group=<path>` in the spec gives the object of each function. rf-gen checks that every function has a group, and that no group has more than 30 methods. The method name is the C name without `rf` and without the group's words: `rfLoadPlugins` in `ui.engine.plugins` is `load`. The mark `as=` gives another name. `docs/api.json` has the `group` and the `method` of each function.
+
+| group | in the bindings | what it holds | some methods |
+|---|---|---|---|
+| `ui` | `Context` (C++, Swift, Python), `Context@` (AngelScript) | the document (like `document`): load markup, the root, make and find nodes, frames, input, actions, timers, transactions, pictures | `loadMarkup`, `setRoot`, `createNode`, `getNodeById`, `querySelector`, `querySelectorAll`, `hitTest`, `update`, `input`, `nextAction`, `setTimer`, `renderToImage`, `enableWidgets` |
+| `ui.data` | `ui.data` | signals (the data the markup shows), watches, live store queries | `write`, `get`, `createWatch`, `nextChange`, `dump`, `bindStoreQuery` |
+| `ui.undo` | `ui.undo` | the undo stack | `push`, `undo`, `redo`, `beginGroup`, `endGroup`, `getState` |
+| `ui.styles` | `ui.styles` | stylesheets, skins, the color scheme, the look of text (like `document.styleSheets`) | `set`, `setFile`, `setSkin`, `setSkinCss`, `setSkinScheme`, `setPreferredColorScheme` |
+| `ui.assets` | `ui.assets` | files, images, SVGs, drawings, markup components, the image cache | `setBundle`, `setDirectory`, `pending`, `setImage`, `loadImage`, `addSvg`, `setDrawing`, `loadComponents` |
+| `ui.targets` | `ui.targets` | render targets: images the app or a 3D scene draws into (like a canvas) | `create`, `resize`, `renderNode`, `createMesh`, `setScene`, `markDirty` |
+| `ui.locale` | `ui.locale` | languages, the locale, formatting (like `Intl`) | `setLanguageText`, `useLanguage`, `set`, `format` |
+| `ui.editing` | `ui.editing` | editable content (like `execCommand` and `Selection`) | `edit`, `getFormat`, `getSelection`, `setSelection` |
+| `ui.motion` | `ui.motion` | motion values, transitions, view transitions (like the Web Animations API) | `set`, `getValue`, `finishTransitions`, `startViewTransition` |
+| `ui.observers` | `ui.observers` | resize, intersection and mutation observers | `create`, `observe`, `unobserve`, `disconnect`, `nextEntry` |
+| `ui.router` | `ui.router` | the URL and the route (like `location` and `history`) | `navigate`, `getRoute` |
+| `ui.net` | `ui.net` | requests, sockets, cancel groups (like `fetch`, `WebSocket`, `AbortController`) | `fetch`, `fetchGetBody`, `socketOpen`, `socketSend`, `createCancelGroup`, `cancel` |
+| `ui.storage` | `ui.storage` | the key/value store of the app (like `localStorage`) | `open`, `getItem`, `setItem`, `removeItem`, `clear` |
+| `ui.documents` | `ui.documents` | documents that are not trusted, in a sandbox (like an iframe) | `load`, `unload`, `get` |
+| `ui.engine` | `ui.engine` | the engine under the document: only its parts below | |
+| `ui.engine.types` | `ui.engine.types` | node types and reflection, atoms, the schema | `registerType`, `find`, `getInfo`, `getPropertyInfo`, `intern`, `getSchemaJson` |
+| `ui.engine.plugins` | `ui.engine.plugins` | plugins, their functions, text and image providers | `install`, `load`, `unload`, `reload`, `enumerate`, `addTextProvider` |
+| `ui.engine.scripts` | `ui.engine.scripts` | script hosts and script sections | `registerHost`, `reload`, `compile`, `getDiagnostics` |
+| `ui.engine.owners` | `ui.engine.owners` | owners: what a plugin or a script registered, removed together, and hot reload | `create`, `destroy`, `setCurrent`, `beginReload`, `endReload` |
+| `ui.tools` | `ui.tools` | developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server | `install`, `dumpTree`, `dumpAccessibility`, `setDebugOverlay`, `setMode`, `nextDiagnostic` |
+| `node` | `Node` | one node (like `Element`): properties, style, layout, children, text, focus | `set`, `get`, `setStyle`, `layout`, `box`, `parent`, `children`, `appendChild`, `remove`, `querySelector`, `text`, `focus` |
+| `node.scroll` | `node.scroll` | scrolling (like `element.scrollTo`) | `to`, `toIndex`, `intoView`, `virtualRange` |
+| `node.tree` | `node.tree` | the model of a tree-view | `clear`, `addItem`, `setItem`, `getSelection` |
+| `node.dataGrid` | `node.dataGrid` | the data of a data-grid | `setData`, `setCell`, `getCell`, `nextEvent` |
+| `node.dock` | `node.dock` | the panels of a dock | `attach`, `movePanel`, `saveLayout`, `restoreLayout` |
+| `node.codeEditor` | `node.codeEditor` | the text, language and language server of a code-editor | `setText`, `getText`, `setLanguage`, `setDiagnostics` |
+| `node.propertyGrid` | `node.propertyGrid` | the values of a property-grid | `setValues`, `nextEvent`, `paste` |
+| `node.nodeGraph` | `node.nodeGraph` | the view of a node-graph | `setView`, `getView`, `convertPoint` |
+| `node.controls` | `node.controls` | context menus, toasts, drawers | `openContextMenu`, `dismissToast`, `setDrawerOpen` |
+| `app` | `App` | the running app: the loop, windows, file dialogs, URLs | `createWindow`, `run`, `pollEvents`, `nextEvent`, `quit`, `showFileDialog`, `openUrl` |
+| `window` | `Window` | a native window: size, place, title, the clipboard | `getState`, `setTitle`, `setSize`, `setFullscreen`, `setClipboardText` |
+| `widget`, `children`, `textLayout`, `painter`, `access`, `inspect` | `Widget`, `Children`, `TextLayout`, `Painter`, `AccessBuilder`, `InspectBuilder` | what a native widget gets in its callbacks | `widget.requestRepaint`, `painter.rect`, `children.place` |
+| `store`, `storeQuery` | `Store`, `StoreQuery` | a store of collections and its live queries | `write`, `apply`, `createQuery`, `getValue` |
+| `library` | `rf::library`, `Library`, `library::` | the library: version, parts, extensions | `getApiVersion`, `getFeatures`, `getProcAddress` |
+| `trace` | `rf::trace`, `Trace`, `trace::` | the profiler: zones, counters, frame marks | `begin`, `end`, `counter`, `frameMark`, `save` |
+
+The same call in each language:
+
+| C | C++ | Python | Swift | AngelScript |
+|---|---|---|---|---|
+| `rfSetStylesheet(ctx, "app", 3, css, n)` | `ui.styles.set("app", css)` | `ui.styles.set("app", css)` | `try ui.styles.set("app", css)` | `ui.styles.set("app", css)` |
+| `rfLoadPlugins(ctx, &info, ...)` | `ui.engine.plugins.load(...)` | `ui.engine.plugins.load(info)` | `try ui.engine.plugins.load(...)` | (the host loads plugins) |
+| `rfSetProperty(ctx, node, atom, &v)` | `node.set("text", rf::value("Hi"))` | `node.set("text", "Hi")` | `try node.set("text", "Hi")` | `node.set("text", Value("Hi"))` |
+| `rfGetLayout(ctx, node, &r)` | `node.layout()` | `node.layout()` | `try node.layout()` | `node.layout()` |
+| `rfTreeAddItem(ctx, tree, parent, ...)` | `node.tree().addItem(...)` | `node.tree.add_item(...)` | `try node.tree.addItem(...)` | `node.tree.addItem(...)` |
+| `rfQuerySelector(ctx, 0, sel, n, &out)` | `ui.querySelector(sel)` | `ui.query_selector(sel)` | `try ui.querySelector(sel)` | `ui.querySelector(sel)` |
+| `rfTraceBegin(id)` | `rf::trace::begin(id)` | `lib.rfTraceBegin(id)` | `Trace.begin(id)` | `trace::begin(id)` |
+
+What each binding makes of a group:
+
+- **A part of the context** (`ui.styles`) holds only the context handle. In C++ it is a member object (`UiStyles styles`). In Swift it is a computed property that gives a small struct. In Python it is an attribute made once. In AngelScript it is a property that gives the context handle as a type of its own. A call through a part costs what the C call costs.
+- **A node** is the node handle and its context (`rf::Node`, `Node`). A method that gives back a node gives a `Node`. `ui.node(handle)` makes one from the handle in an action or a struct. A part of a node is a function in C++ (`node.tree()`) and a property in the other languages (`node.tree`). In AngelScript a `Node` is the handle alone, and its methods act on the context the host gave with `rfas::setContext`.
+- **A function of a node group that is also a method of the document** has the mark `also=ui`: `ui.querySelector(sel)` searches the whole tree (node 0), `node.querySelector(sel)` below the node.
+- **A handle the caller owns** (`App`, `Window`, `Store`) is a class that frees it. **A group without a handle** (`trace`, `library`) is a namespace of free functions.
+
 ## Rules of the API
 
 Every function says which thread may call it:
@@ -755,13 +818,13 @@ try ui.setComputed("form.valid", "len(trim(form.name)) > 0 && form.agree")
 let valid: Bool = ui.signal("form.valid") ?? false
 ```
 
-In AngelScript, `IntSignal`, `FloatSignal`, `BoolSignal` and `StringSignal` are typed handles, with `ui.setSignal`, `ui.signal` and `ui.setComputed` (`examples/angelscript/scripts/signals.as`):
+In AngelScript, `IntSignal`, `FloatSignal`, `BoolSignal` and `StringSignal` are typed handles, with `ui.data.set`, `ui.data.signal` and `ui.data.setComputed` (`examples/angelscript/scripts/signals.as`):
 
 ```text
 IntSignal count(ui, "cart.count", 0);   // a signal that has a value keeps it
 count = count.get() + 1;
-ui.setComputed("cart.total", "cart.count * cart.price");
-ui.setSignal("cart.note", Value("full"));
+ui.data.setComputed("cart.total", "cart.count * cart.price");
+ui.data.set("cart.note", Value("full"));
 ```
 
 The rules are the same in every language: a value that follows from other values is a computed signal or an expression in markup, with no list of dependencies; a watch is for work outside the UI.
@@ -770,16 +833,18 @@ The rules are the same in every language: a value that follows from other values
 
 `renderfi.hpp` is generated by rules, so it is always complete:
 
-- `rf::Context` owns the `RfContext` (made in the constructor, destroyed in the destructor, movable, not copyable).
-- Every function whose first parameter is the context becomes a method: `rfSetStylesheet(ctx, ...)` is `ui.setStylesheet(...)`.
+- `rf::Context` owns the `RfContext` (made in the constructor, destroyed in the destructor, movable, not copyable). It has the methods of the group `ui`, and its parts are members: `rfSetStylesheet(ctx, ...)` is `ui.styles.set(...)`, `rfLoadPlugins` is `ui.engine.plugins.load(...)` (see [Objects](#objects)).
+- `rf::Node` is a node and its context, with the methods of the group `node`: `rfSetProperty(ctx, node, ...)` is `node.set("text", rf::value("Hi"))`, `rfGetLayout` is `node.layout()`. A part of a node is a function: `node.tree().addItem(...)`. A method that gives back a node gives an `rf::Node`; `ui.node(handle)` makes one from a handle. An `rf::Node` converts to `RfNode`.
+- An `RfAtom` parameter of a method of the context, a part or a node also takes the name: `node.get("value")`.
+- The groups without a handle are namespaces: `rf::trace::begin(id)`, `rf::library::getFeatures()`.
 - `const char* x` + `size_t xLength` become one `std::string_view`.
 - A pointer + length pair that is returned becomes a returned `std::string_view`.
 - The two-call array idiom becomes a returned `std::vector`.
 - A single out pointer becomes the return value.
 - A negative `RfResult` throws `rf::Error` (with `code` and the message of `rfGetLastError`).
-- `rf::value(...)` makes an `RfValue` from a `std::string_view`, a `double` or a `bool`. `ui.atom("name")` interns a name.
+- `rf::value(...)` makes a value (an `rf::Value`, which converts to `RfValue`) from a string, a number or a `bool`. `ui.atom("name")` interns a name.
 - A function marked `empty` in the spec (it may return `RF_EMPTY`) returns a `std::optional` when it gives back a struct: `ui.nextAction()` has no value when there are no more actions. `RF_EMPTY` is not an error, so it does not throw. The tree reads give back a node: "no such node" is node 0.
-- A handle the caller owns (`destroy=` in the spec) comes back in a class that frees it: `ui.createOwner("tools")` is an `rf::Owner` (move only; `release()` keeps the handle).
+- A handle the caller owns (`destroy=` in the spec) comes back in a class that frees it: `ui.engine.owners.create("tools")` is an `rf::Owner` (move only; `release()` keeps the handle).
 - A function whose answer comes later (`async=` in the spec) is a method of `rf::Pending` that returns a `std::future`: `std::future<rf::ActionAnswer> due = pending.setTimer(ui.handle(), "tick", 100, 0);`. Give the `Pending` every action and app event you take (`pending.feed(*action)`); the answer completes the future, and a failure event sets `rf::Error`.
 - A method's doc says how long what it gives back is valid (`life=` in the spec): a `std::string_view` result points into library memory.
 - `rf::init<T>()` makes a zeroed extensible struct with its `sType` set.
@@ -930,12 +995,12 @@ Build and run: `scripts/build_cpp_example.sh` for `examples/cpp/hello.cpp`, or `
 
 ## Python
 
-`bindings/python/renderfi.py` is a `ctypes` module. `rf.load(path)` loads `librenderfi_c.so` and gives every function its argument and result types. All structs and enums are there with their C names. Helpers: `rf.utf8(text) -> (pointer, length)`, `rf.atom(lib, ctx, name)`, `rf.string_value(text)`, `rf.last_error(lib, ctx)`.
+`bindings/python/renderfi.py` is a `ctypes` module in two layers. `rf.load(path)` loads `librenderfi_c.so` and gives every function its argument and result types.
 
+- **The objects.** `rf.Context(lib)` makes a context and frees it with `close()` or at the end of a `with` block. It has the methods of the group `ui` in snake_case, and its parts are attributes: `ui.load_markup(text)`, `ui.styles.set("app", css)`, `ui.engine.plugins.load(info)`, `ui.data.set_list(...)`, `ui.locale.format_number(...)` (see [Objects](#objects)). A node is an `rf.Node` with the methods of the group `node`: `node.set("text", "Hi")`, `node.layout()`, `node.parent()`, and its parts are properties (`node.tree.add_item(...)`). A string is a `str`; a value is a `str`, a number, a `bool` or an `RfValue`; an atom is the atom or its name. A string, bytes, a list (the two-call idiom) or one value given back is the return value, a node given back is an `rf.Node`, and `None` stands for `RF_EMPTY`. A negative result raises `rf.RenderFiError` with the text of `rfGetLastError`. `App`, `Window` and `Store` are classes too (`rf.App.create(lib, info)`, `app.create_window(info)`).
+- **The raw layer.** Every function keeps its C name and signature: `lib.rfSetProperty(ctx, node, atom, ctypes.byref(value))`. A function that takes a callback, or gives back more than one value, is only there (`lib.rfRun`, `lib.rfSetNodesDestroyedCallback`). `ui.lib` and `ui.handle` are the library and the context handle; `node.handle` is the node handle. Helpers: `rf.utf8(text) -> (pointer, length)`, `rf.atom(lib, ctx, name)`, `rf.string_value(text)`, `rf.last_error(lib, ctx)`.
 - Structs take keyword arguments; fields left out are zero, and an extensible struct gets its `sType` by itself. A `str` for a string field sets the pointer and the length, and the struct keeps the bytes: `rf.RfRenderToImageInfo(path="out.png", width=640, height=200)`. Setting the field later works the same way (`info.path = "b.png"`). Keep the struct alive while C reads it.
-- Strings given to functions are UTF-8 pointer + length (`rf.utf8`). Keep the Python `bytes` alive while the pointer is used (the code below keeps them in a list).
-- Check every result: a negative number is an error.
-- The spec's marks give a few helpers on top. A function marked `empty` (it may return `RF_EMPTY`) with one result has a snake-case helper that returns `None` for `RF_EMPTY`: `rf.next_action(lib, ctx)`, `rf.get_root(lib, ctx)`. A function that makes a handle the caller owns (`destroy=`) has one that returns an `rf.Owned`: in a `with` block it is the handle, and the block's end frees it (`close()` frees it at once). A function whose answer comes later (`async=`) is a method of `rf.Pending` that returns a future: an asyncio future inside a running loop (await it), else a `concurrent.futures.Future`. Give the `Pending` every action and app event you take (`pending.feed(e)`). They raise `rf.RenderFiError` for a negative result.
+- The spec's marks give a few helpers on top of the raw layer. A function marked `empty` with one result has a snake-case helper that returns `None` for `RF_EMPTY`: `rf.next_action(lib, ctx)`. A function that makes a handle the caller owns (`destroy=`) has one that returns an `rf.Owned` for a `with` block. A function whose answer comes later (`async=`) is a method of `rf.Pending` that returns a future: an asyncio future inside a running loop (await it), else a `concurrent.futures.Future`. Give the `Pending` every action and app event you take (`pending.feed(e)`). One whose answer comes to its own callback is a method of its part with `_async`: `ui.net.fetch_async(info)`.
 
 ```python
 # from: examples/python/guide.py#py-marks
@@ -1147,7 +1212,7 @@ Run: `cargo build --release -p rf-capi && python3 examples/python/guide.py`.
 `examples/swift` is a Swift package with three targets:
 
 - `CRenderFi`: the C header as a Swift module (a module map over `include/renderfi/renderfi.h`). Every C function, struct and enum is there with its C name.
-- `RenderFi`: a thin wrapper, **generated** by rf-gen (`crates/rf-gen/src/emit_swift.rs`) into `Sources/RenderFi/RenderFi.swift`, by rules and with no glue per function. Every spec enum is a Swift enum (`RfInputType` is `InputType`, `RF_INPUT_POINTER_MOVE` is `.pointerMove`, `.c` gives the C value) and flags are an `OptionSet`. `Node` is a struct over the `RfNode` handle (`Node.null` is "no node"). `Context` owns an `RfContext`, and every function that takes the context first is a method: `rfGetParent(ctx, node, &parent)` is `try ui.getParent(node)`. A negative `RfResult` throws `RenderFiError` with the message of `rfGetLastError`. Strings are `String`, arrays are arrays, an out value is the return value, and a callback with its `userData` is a closure that the context keeps alive. A struct with an `sType` or a string, taken by a function, is a Swift struct without the `Rf` prefix whose init takes every field as a keyword argument with a default; the function sets `sType` and copies the strings for the call: `try ui.renderToImage(RenderToImageInfo(path: "out.png", width: 560, height: 180))`. An optional byte array out is a returned `[UInt8]`. The spec's marks shape the rest: a struct result of a function that may return `RF_EMPTY` is an optional (`guard let action = try ui.nextAction() else { break }`); a handle the caller owns is a class that frees it in `deinit` (`App`, `Window`, `Owner` from `ui.createOwner("tools")`); a function whose answer comes later has an `...Async` twin (`let answer = try await app.showFileDialogAsync(info)`; `nextEvent()` and `nextAction()` give the waiting calls their answers); a closure for a callback that comes off the owner thread is `@Sendable`. A function that does not fit the rules is left out with a comment: call the C function.
+- `RenderFi`: a thin wrapper, **generated** by rf-gen (`crates/rf-gen/src/emit_swift.rs`) into `Sources/RenderFi/RenderFi.swift`, by rules and with no glue per function. Every spec enum is a Swift enum (`RfInputType` is `InputType`, `RF_INPUT_POINTER_MOVE` is `.pointerMove`, `.c` gives the C value) and flags are an `OptionSet`. `Context` owns an `RfContext` and has the methods of the group `ui`. Its parts are computed properties that give small structs: `try ui.styles.set("app", css)`. `Node` is a node handle with its context (`Node.null` is "no node"): `rfGetParent(ctx, node, &parent)` is `try node.parent()`, and a part of a node is a property (`try node.tree.addItem(...)`). `ui.node(handle)` makes a `Node` from a handle. The groups without a handle are enums: `Trace.begin(id)`. A negative `RfResult` throws `RenderFiError` with the message of `rfGetLastError`. Strings are `String`, arrays are arrays, an out value is the return value, and a callback with its `userData` is a closure that the context keeps alive. A struct with an `sType` or a string, taken by a function, is a Swift struct without the `Rf` prefix whose init takes every field as a keyword argument with a default; the function sets `sType` and copies the strings for the call: `try ui.renderToImage(RenderToImageInfo(path: "out.png", width: 560, height: 180))`. An optional byte array out is a returned `[UInt8]`. The spec's marks shape the rest: a struct result of a function that may return `RF_EMPTY` is an optional (`guard let action = try ui.nextAction() else { break }`); a handle the caller owns is a class that frees it in `deinit` (`App`, `Window`, `Owner` from `ui.engine.owners.create("tools")`); a function whose answer comes later has an `...Async` twin (`let answer = try await app.showFileDialogAsync(info)`; `nextEvent()` and `nextAction()` give the waiting calls their answers); a closure for a callback that comes off the owner thread is `@Sendable`. A function that does not fit the rules is left out with a comment: call the C function.
   `App` and `Window` own an `RfApp` and an `RfWindow`; their functions are methods without the class name (`rfSetWindowTitle` is `window.setTitle`).
 - `Demo` (`Sources/Demo/main.swift`): a real window with a button that updates a text and a slider, the tree reads, and Swift objects kept as node user data (`Unmanaged.passRetained`) and released in the destroy callback.
 
@@ -1272,7 +1337,7 @@ Build and run it: `scripts/build_c_example.sh window` (Windows: `scripts\build_c
 
 **Services.** Text fields, rich text, the code editor and the data grid copy, cut and paste by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux; see [the app loop](app-loop.md#clipboard)), the edit menu on a right click (with `rfEnableWidgets`), and on Linux the primary selection and a middle click; a screen reader's copy and paste work too. An app that handles these keys itself calls `rfSetClipboardKeys(ctx, 0)`. `rfSetClipboardText` puts the app's own text on the clipboard; `rfRequestClipboardText` asks for it, and the text comes as `RF_APP_EVENT_CLIPBOARD_TEXT`. `rfShowFileDialog` opens the system's file dialog without waiting (`RfFileDialogInfo`: `type`, `parent`, `title`, `filters` as lines like `Images|*.png;*.jpg`, `folder`, `name`, `acceptLabel`) and returns a request id; the answer is `RF_APP_EVENT_FILES_CHOSEN` with that id. `rfOpenUrl` opens a link in the user's browser.
 
-**Developer tools.** `rfInstallTools(ctx, NULL)` puts the profiler (Ctrl+Shift+P), the inspector (Ctrl+Shift+I, Ctrl+Shift+C picks), the layout editor (Ctrl+Shift+E) and the inspection protocol into a context. That is the only call: the windows that show the context give the tools their keys, turns and pictures in `rfRun` and in a loop of `rfPollEvents` and `rfRenderWindow`, and open their own windows. To choose, pass an `RfToolsInfo`: `flags` (`RF_TOOL_PROFILER_BIT`, `RF_TOOL_INSPECTOR_BIT`, `RF_TOOL_EDITOR_BIT`; 0 means all), `protocol` (`RF_INSPECT_PROTOCOL_LOCAL_ONLY`, the default, opens the socket in debug builds only; `OFF`; `LOCAL_ONLY_IN_RELEASE` for an app that asks the user first) and `appName`. With `RF_TOOLS=1` in the environment the tools come in without the call. A library built without the `tools` feature returns `RF_ERROR_FEATURE_NOT_PRESENT`. C++ and AngelScript have it as `ctx.installTools()`; Python calls `rfInstallTools` through its ctypes table. See [Inspecting a running app](inspecting.md).
+**Developer tools.** `rfInstallTools(ctx, NULL)` puts the profiler (Ctrl+Shift+P), the inspector (Ctrl+Shift+I, Ctrl+Shift+C picks), the layout editor (Ctrl+Shift+E) and the inspection protocol into a context. That is the only call: the windows that show the context give the tools their keys, turns and pictures in `rfRun` and in a loop of `rfPollEvents` and `rfRenderWindow`, and open their own windows. To choose, pass an `RfToolsInfo`: `flags` (`RF_TOOL_PROFILER_BIT`, `RF_TOOL_INSPECTOR_BIT`, `RF_TOOL_EDITOR_BIT`; 0 means all), `protocol` (`RF_INSPECT_PROTOCOL_LOCAL_ONLY`, the default, opens the socket in debug builds only; `OFF`; `LOCAL_ONLY_IN_RELEASE` for an app that asks the user first) and `appName`. With `RF_TOOLS=1` in the environment the tools come in without the call. A library built without the `tools` feature returns `RF_ERROR_FEATURE_NOT_PRESENT`. C++, Python and AngelScript have it as `ui.tools.install()`. See [Inspecting a running app](inspecting.md).
 
 **Your own loop.** A game engine or a REPL that owns the loop calls `rfPollEvents(app, timeoutNs)` (0: do not wait) and then `rfRenderWindow(window)` for each window. `rfPollEvents` never sleeps longer than the windows need, and returns `RF_EMPTY` once the app should end.
 

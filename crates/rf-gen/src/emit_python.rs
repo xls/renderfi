@@ -17,12 +17,27 @@
 //! block; the `async=` functions are methods of `Pending` that return
 //! futures (asyncio ones inside a running loop).
 //!
+//! The objects (from the spec's groups, like the other bindings):
+//! `Context(lib)` owns a context and has the methods of the group `ui`;
+//! its parts are attributes made once (`ui.styles.set("app", css)`,
+//! `ui.engine.plugins.load(info)`). `Node` is a node of a context (the
+//! context and the handle) with the methods of the group `node`
+//! (`node.set("text", rf.string_value("Hi"))`, `node.layout()`) and its
+//! parts as properties (`node.tree.add_item(...)`). The handles the caller
+//! owns (`App`, `Window`, `Store`) are classes too, freed by `close()` or a
+//! `with` block. Method names are the model's in snake_case
+//! (`querySelectorAll` -> `query_selector_all`). A string is a `str`, a
+//! struct is passed as is, a string, bytes, a list (the two-call idiom) or
+//! one value given back is returned; a node given back is a `Node`, and
+//! None stands for RF_EMPTY. A function that does not fit (a callback, more
+//! than one value given back) is no method: call `lib.rfX` (the raw layer).
+//!
 //! The native widget helper
 //! (`native_widget.py`: a base class, wrappers for the callback handles and
 //! `register_native_widget`, which keeps the ctypes callbacks alive).
 
-use crate::model::{Model, Shape, Ty};
-use crate::spec::{CType, Channel, Dir, Func, Item, Spec};
+use crate::model::{Member, Model, Recv, Shape, Ty};
+use crate::spec::{CType, Channel, Dir, Func, Item, Own, Spec};
 use std::fmt::Write;
 
 /// The ctypes expression for a C type.
@@ -143,7 +158,7 @@ pub fn binding(spec: &Spec) -> String {
                 let args: Vec<String> = f.params.iter().map(|p| ct(&p.ty, &m)).collect();
                 let _ = writeln!(o, "{} = ctypes.CFUNCTYPE({})", f.name, std::iter::once(ct(&f.ret, &m)).chain(args).collect::<Vec<_>>().join(", "));
             }
-            Item::Fn(_) | Item::Type(_) => {}
+            Item::Fn(_) | Item::Type(_) | Item::Group(_) => {}
         }
     }
 
@@ -176,8 +191,444 @@ pub fn binding(spec: &Spec) -> String {
     if spec.funcs().any(|f| f.name == "rfFormat") && spec.funcs().any(|f| f.name == "rfSetLocale") {
         o.push_str(include_str!("intl.py"));
     }
+    objects(&mut o, &m);
     o
 }
+
+/// `querySelectorAll` -> `query_selector_all`.
+fn snake_method(name: &str) -> String {
+    let mut o = String::new();
+    for c in name.chars() {
+        if c.is_ascii_uppercase() {
+            o.push('_');
+            o.push(c.to_ascii_lowercase());
+        } else {
+            o.push(c);
+        }
+    }
+    // (no method name is a Python keyword: rf-gen checks the spec)
+    o
+}
+
+/// The Python class of a root group's handle: `RfApp` -> `App`, and None
+/// for the handles that are lent to callbacks (native_widget.py wraps
+/// those by hand) and for the context (`Context`).
+fn handle_class(m: &Model, handle: &str) -> Option<String> {
+    let h = m.handle(handle)?;
+    match h.name.as_str() {
+        "RfContext" => Some("Context".into()),
+        "RfNode" => Some("Node".into()),
+        _ if h.own == Own::Caller && h.dispatchable => Some(h.name.strip_prefix("Rf").unwrap_or(&h.name).to_string()),
+        _ => None,
+    }
+}
+
+/// How a class of the object layer reaches the library and the context.
+struct PySelf {
+    /// Lines at the start of each method (`ui = self._ui`).
+    pre: &'static str,
+    /// The context for error texts and nodes (None: no context).
+    ctx: Option<&'static str>,
+    /// What a method passes for Recv::Handle.
+    handle: &'static str,
+}
+
+/// Why a function of a group is no method in Python, or None.
+pub fn py_left_out(m: &Model, member: &Member) -> Option<String> {
+    let f = member.f;
+    if member.recv == Recv::Create && f.name != "rfCreateContext" && method_body(m, member, &PySelf { pre: "", ctx: None, handle: "" }).is_none() {
+        return Some("does not fit the rules: call lib.".to_string() + &f.name);
+    }
+    if member.recv != Recv::Create && method_body(m, member, &PySelf { pre: "", ctx: Some("ui"), handle: "h" }).is_none() {
+        return Some(format!("does not fit the rules: call lib.{}", f.name));
+    }
+    None
+}
+
+/// The parameters and the body of a method (or None when `f` does not fit).
+fn method_body(m: &Model, member: &Member, me: &PySelf) -> Option<(Vec<String>, Vec<String>)> {
+    let f = member.f;
+    let args = m.args(f);
+    let skip = Model::recv_params(member.recv);
+    let (mut params, mut pre, mut pass): (Vec<String>, Vec<String>, Vec<String>) = (Vec::new(), Vec::new(), Vec::new());
+    match member.recv {
+        Recv::Handle => pass.push(me.handle.to_string()),
+        Recv::Node => pass.extend(["ui.handle".to_string(), "self.handle".to_string()]),
+        Recv::NullNode => pass.extend(["ui.handle".to_string(), "0".to_string()]),
+        Recv::Free | Recv::Create => {}
+    }
+    // what comes back: (variable, how to make the value)
+    let mut out: Option<(String, String)> = None;
+    let mut optional_tail = true;
+    let n = args.len();
+    for (i, a) in args.iter().enumerate().skip(skip) {
+        let p = a.p;
+        let name = py_name(&p.name);
+        let last_ins = args[i + 1..].iter().all(|b| b.p.dir != Dir::In || matches!(b.shape, Shape::Partner { .. }));
+        let _ = n;
+        match a.shape {
+            Shape::Partner { of } => match args[of].shape {
+                Shape::StrIn { .. } | Shape::StrOut { .. } | Shape::BytesOut { .. } | Shape::TwoCall { .. } | Shape::ArrayIn { .. } => {}
+                _ => return None,
+            },
+            Shape::StrIn { .. } => {
+                params.push(name.clone());
+                pre.push(format!("{name}_ = utf8({name})"));
+                pass.push(format!("{name}_[0], {name}_[1]"));
+            }
+            Shape::StructIn(_) if p.optional => {
+                params.push(format!("{name}=None"));
+                pass.push(format!("None if {name} is None else ctypes.byref({name})"));
+            }
+            // a value also takes a Python value: str, int, float, bool or None
+            Shape::StructIn(st) if st.name == "RfValue" => {
+                params.push(name.clone());
+                pass.push(format!("ctypes.byref(to_value({name}))"));
+            }
+            Shape::StructIn(_) => {
+                params.push(name.clone());
+                pass.push(format!("ctypes.byref({name})"));
+            }
+            // a fixed count (`len=32`): a sequence of that many values
+            Shape::ArrayIn { elem, count: crate::model::Count::Fixed(n) } => {
+                let ty = match elem {
+                    Ty::Prim(pr) => pr.ctypes.to_string(),
+                    Ty::Unknown => return None,
+                    _ => p.ty.base.clone(),
+                };
+                params.push(name.clone());
+                pre.push(format!("{name}_ = ({ty} * {n})(*{name})"));
+                pass.push(format!("{name}_"));
+            }
+            Shape::ArrayIn { elem, count: crate::model::Count::Param(c) } if c.dir == Dir::In => {
+                let ty = match elem {
+                    Ty::Prim(pr) => pr.ctypes.to_string(),
+                    Ty::Unknown => return None,
+                    _ => p.ty.base.clone(),
+                };
+                params.push(name.clone());
+                pre.push(format!("{name}_ = ({ty} * len({name}))(*{name})"));
+                // the count goes where its parameter is
+                let ci = args.iter().position(|b| b.p.name == c.name)?;
+                if ci < i {
+                    return None;
+                }
+                pass.push(format!("{name}_"));
+                pre.push(format!("{}_n = len({name})", py_name(&c.name)));
+            }
+            Shape::Value(Ty::Callback(_)) | Shape::Callback { .. } | Shape::FreeCallback => return None,
+            Shape::Value(_) | Shape::PtrIn => {
+                if p.optional && last_ins && optional_tail {
+                    params.push(format!("{name}=None"));
+                } else {
+                    optional_tail = false;
+                    params.push(name.clone());
+                }
+                let class = handle_class(m, &p.ty.base).filter(|_| p.ty.ptr == 0);
+                pass.push(match (class, p.ty.base.as_str(), me.ctx) {
+                    (Some(_), _, _) => format!("handle_of({name})"),
+                    // an atom also takes its name
+                    (None, "RfAtom", Some(c)) if p.ty.ptr == 0 => format!("_atom_of({c}, {name})"),
+                    _ => name.clone(),
+                });
+            }
+            Shape::StrOut { len } if out.is_none() => {
+                pre.push(format!("{name} = ctypes.POINTER(ctypes.c_char)()"));
+                pre.push(format!("{} = ctypes.c_size_t()", py_name(&len.name)));
+                pass.push(format!("ctypes.byref({name}), ctypes.byref({})", py_name(&len.name)));
+                out = Some((name.clone(), format!("ctypes.string_at({name}, {}.value).decode(\"utf-8\") if {name} else \"\"", py_name(&len.name))));
+            }
+            Shape::BytesOut { len } if out.is_none() => {
+                let ty = if p.ty.base == "void" { "ctypes.c_void_p()".to_string() } else { "ctypes.POINTER(ctypes.c_uint8)()".to_string() };
+                pre.push(format!("{name} = {ty}"));
+                pre.push(format!("{} = ctypes.c_size_t()", py_name(&len.name)));
+                pass.push(format!("ctypes.byref({name}), ctypes.byref({})", py_name(&len.name)));
+                out = Some((name.clone(), format!("ctypes.string_at({name}, {}.value) if {name} else b\"\"", py_name(&len.name))));
+            }
+            Shape::TwoCall { elem, count } if out.is_none() => {
+                let ty = match elem {
+                    Ty::Prim(pr) => pr.ctypes.to_string(),
+                    Ty::Unknown => return None,
+                    _ => p.ty.base.clone(),
+                };
+                let cn = py_name(&count.name);
+                pre.push(format!("{cn} = ctypes.c_uint32(0)"));
+                pre.push(format!("@FIRST@{cn}"));
+                pre.push(format!("{name} = ({ty} * {cn}.value)()"));
+                pass.push(format!("ctypes.byref({cn}), {name}"));
+                let item = py_item(m, &p.ty.base, "x", me.ctx);
+                out = Some((name.clone(), format!("[{item} for x in {name}[:{cn}.value]]")));
+            }
+            Shape::ValueOut(_) if out.is_none() && !p.optional => {
+                let ty = match m.ty(&p.ty.base) {
+                    Ty::Prim(pr) => pr.ctypes.to_string(),
+                    _ => p.ty.base.clone(),
+                };
+                pre.push(format!("{name} = {ty}()"));
+                pass.push(format!("ctypes.byref({name})"));
+                let value = match m.ty(&p.ty.base) {
+                    Ty::Struct(_) => name.clone(),
+                    Ty::Handle(h) if h.dispatchable => match handle_class(m, &h.name).filter(|c| c != "Context") {
+                        Some(c) => format!("{c}(lib, {name})"),
+                        None => name.clone(),
+                    },
+                    Ty::Handle(_) => py_item(m, &p.ty.base, &format!("{name}.value"), me.ctx),
+                    _ => format!("{name}.value"),
+                };
+                out = Some((name.clone(), value));
+            }
+            Shape::ValueOut(_) if p.optional => pass.push("None".into()),
+            _ => return None,
+        }
+    }
+    // the count partners of arrays in are passed by name
+    let mut final_pass = Vec::new();
+    for a in args.iter().skip(skip) {
+        if let Shape::Partner { of } = a.shape
+            && matches!(args[of].shape, Shape::ArrayIn { .. })
+        {
+            final_pass.push((a.index, format!("{}_n", py_name(&a.p.name))));
+        }
+    }
+    // rebuild the call arguments in parameter order
+    let mut call_args: Vec<String> = Vec::new();
+    let mut it = pass.into_iter();
+    let recv_n = match member.recv {
+        Recv::Handle => 1,
+        Recv::Node | Recv::NullNode => 2,
+        _ => 0,
+    };
+    for _ in 0..recv_n {
+        call_args.push(it.next()?);
+    }
+    for a in args.iter().skip(skip) {
+        if let Some((_, v)) = final_pass.iter().find(|(i, _)| *i == a.index) {
+            call_args.push(v.clone());
+            continue;
+        }
+        match a.shape {
+            Shape::Partner { .. } => {}
+            _ => call_args.push(it.next()?),
+        }
+    }
+    let ctx = me.ctx.map_or("None".to_string(), |c| format!("{c}.handle"));
+    let call = format!("lib.{}({})", f.name, call_args.join(", "));
+    let returns_result = f.ret.base == "RfResult" && f.ret.ptr == 0;
+    let mut body: Vec<String> = Vec::new();
+    for l in &pre {
+        if let Some(cn) = l.strip_prefix("@FIRST@") {
+            // the first call of the two-call idiom: the count
+            let first = call_args.iter().map(|x| if x.starts_with(&format!("ctypes.byref({cn}), ")) { format!("ctypes.byref({cn}), None") } else { x.clone() }).collect::<Vec<_>>().join(", ");
+            body.push(format!("_ok(lib, {ctx}, lib.{}({first}), \"{}\")", f.name, f.name));
+        } else {
+            body.push(l.clone());
+        }
+    }
+    match (&out, returns_result) {
+        (Some((_, value)), true) if f.empty => {
+            body.push(format!("if _ok(lib, {ctx}, {call}, \"{}\") == RF_EMPTY:\n            return None", f.name));
+            body.push(format!("return {value}"));
+        }
+        (Some((_, value)), true) => {
+            body.push(format!("_ok(lib, {ctx}, {call}, \"{}\")", f.name));
+            body.push(format!("return {value}"));
+        }
+        (Some(_), false) => return None,
+        (None, true) => body.push(format!("return _ok(lib, {ctx}, {call}, \"{}\")", f.name)),
+        (None, false) => {
+            let class = handle_class(m, &f.ret.base).filter(|_| f.ret.ptr == 0 && m.handle(&f.ret.base).is_some_and(|h| !h.dispatchable));
+            if class.is_some() {
+                return None;
+            }
+            body.push(format!("return {call}"));
+        }
+    }
+    Some((params, body))
+}
+
+/// The Python value of an item given back: a node of this context is a
+/// `Node`, another value stays as it is.
+fn py_item(m: &Model, base: &str, var: &str, ctx: Option<&str>) -> String {
+    match (base, ctx) {
+        ("RfNode", Some(c)) => format!("Node({c}, {var})"),
+        _ => {
+            let _ = m;
+            var.to_string()
+        }
+    }
+}
+
+/// The methods of a group into a class (with the indent of a method).
+fn py_methods(o: &mut String, m: &Model, path: &str, me: &PySelf) {
+    for member in m.members(path) {
+        if matches!(member.recv, Recv::Create) || member.f.name == "rfDestroyContext" || m.group_handle(path).is_some_and(|h| m.destroy_of(h) == Some(member.f.name.as_str())) {
+            continue;
+        }
+        // a call whose answer comes to its own callback: `name_async(...)`, a future
+        if member.recv == Recv::Handle
+            && me.ctx.is_some()
+            && member.f.asyncop.as_ref().is_some_and(|a| a.channel == Channel::Callback)
+            && m.spec.callback_event(member.f, member.f.asyncop.as_ref().unwrap()).is_some()
+        {
+            let _ = writeln!(o, "    def {}_async(self, *args):\n        \"\"\"{} A future of an Answer (see {}_async).\"\"\"\n        {}\n        return {}_async(ui.lib, ui.handle, *args)\n", snake_method(&member.name), member.f.doc.replace('"', "'"), snake(&member.f.name), me.pre, snake(&member.f.name));
+        }
+        let Some((params, body)) = method_body(m, &member, me) else { continue };
+        let doc = member.f.doc.replace('\\', "\\\\").replace('"', "'");
+        let lead: String = params.iter().map(|p| format!(", {p}")).collect();
+        let _ = writeln!(o, "    def {}(self{lead}):\n        \"\"\"{doc} ({})\"\"\"", snake_method(&member.name), member.f.name);
+        let _ = writeln!(o, "        {}\n        lib = {}", me.pre, if me.ctx.is_some() { "ui.lib" } else { "self.lib" });
+        for l in body {
+            let _ = writeln!(o, "        {l}");
+        }
+        o.push('\n');
+    }
+}
+
+/// The object layer (see the rules at the top).
+fn objects(o: &mut String, m: &Model) {
+    if m.spec.group("ui").is_none() {
+        return;
+    }
+    o.push_str(OBJECTS_HEAD);
+    // the parts of the context: views that hold the Context
+    for g in m.descendants("ui") {
+        let class = crate::model::group_class(&g.path);
+        let _ = writeln!(o, "class {class}:\n    \"\"\"{} (`ui.{}`)\"\"\"\n    __slots__ = (\"_ui\",{})\n", g.doc.replace('"', "'"), &g.path[3..], m.children(&g.path).iter().map(|c| format!(" \"{}\",", c.leaf())).collect::<String>());
+        let _ = writeln!(o, "    def __init__(self, ui):\n        self._ui = ui");
+        for c in m.children(&g.path) {
+            let _ = writeln!(o, "        self.{} = {}(ui)", c.leaf(), crate::model::group_class(&c.path));
+        }
+        o.push('\n');
+        py_methods(o, m, &g.path, &PySelf { pre: "ui = self._ui", ctx: Some("ui"), handle: "ui.handle" });
+        // the helpers of signals.py and intl.py as methods of their part
+        match g.path.as_str() {
+            "ui.data" if m.spec.funcs().any(|f| f.name == "rfWriteSignals") && m.spec.funcs().any(|f| f.name == "rfCreateWatch") && m.spec.structs().any(|s| s.name == "RfNativeWidgetInfo") => o.push_str(PY_DATA),
+            "ui.locale" if m.spec.funcs().any(|f| f.name == "rfFormat") => o.push_str(PY_LOCALE),
+            _ => {}
+        }
+    }
+    // Node and its parts
+    if m.spec.group("node").is_some() {
+        let doc = m.spec.group("node").map_or(String::new(), |g| g.doc.replace('"', "'"));
+        let _ = writeln!(o, "class Node:\n    \"\"\"{doc} A node handle with its context; Node 0 is false.\"\"\"\n    __slots__ = (\"ui\", \"handle\")\n\n    def __init__(self, ui, handle):\n        self.ui, self.handle = ui, handle_of(handle)\n\n    def __eq__(self, other):\n        return isinstance(other, Node) and other.handle == self.handle\n\n    def __hash__(self):\n        return hash(self.handle)\n\n    def __bool__(self):\n        return self.handle != 0\n\n    def __repr__(self):\n        return f\"Node({{self.handle:#x}})\"\n");
+        for c in m.children("node") {
+            let _ = writeln!(o, "    @property\n    def {}(self):\n        \"\"\"{}\"\"\"\n        return {}(self)\n", snake_method(c.leaf()), c.doc.replace('"', "'"), crate::model::group_class(&c.path));
+        }
+        py_methods(o, m, "node", &PySelf { pre: "ui = self.ui", ctx: Some("ui"), handle: "ui.handle" });
+        for g in m.descendants("node") {
+            let class = crate::model::group_class(&g.path);
+            let _ = writeln!(o, "class {class}:\n    \"\"\"{} (`node.{}`)\"\"\"\n    __slots__ = (\"ui\", \"handle\")\n\n    def __init__(self, node):\n        self.ui, self.handle = node.ui, node.handle\n", g.doc.replace('"', "'"), &g.path[5..]);
+            for c in m.children(&g.path) {
+                let _ = writeln!(o, "    @property\n    def {}(self):\n        return {}(self)\n", snake_method(c.leaf()), crate::model::group_class(&c.path));
+            }
+            py_methods(o, m, &g.path, &PySelf { pre: "ui = self.ui", ctx: Some("ui"), handle: "ui.handle" });
+        }
+    }
+    // the context
+    let doc = m.spec.group("ui").map_or(String::new(), |g| g.doc.replace('"', "'"));
+    let _ = writeln!(o, "class Context:\n    \"\"\"{doc} Free it with close() or a `with` block.\"\"\"\n");
+    o.push_str("    def __init__(self, lib, worker_threads=0, load_default_fonts=True):\n        info = RfContextCreateInfo(apiVersion=RF_HEADER_VERSION, workerThreads=worker_threads, loadDefaultFonts=1 if load_default_fonts else 0)\n        handle = RfContext()\n        _ok(lib, None, lib.rfCreateContext(ctypes.byref(info), ctypes.byref(handle)), \"rfCreateContext\")\n        self.lib, self.handle = lib, handle\n");
+    for c in m.children("ui") {
+        let _ = writeln!(o, "        self.{} = {}(self)", c.leaf(), crate::model::group_class(&c.path));
+    }
+    o.push_str("\n    def close(self):\n        \"\"\"Destroy the context (rfDestroyContext).\"\"\"\n        if self.handle:\n            self.lib.rfDestroyContext(self.handle)\n            self.handle = RfContext()\n\n    def __enter__(self):\n        return self\n\n    def __exit__(self, *exc):\n        self.close()\n        return False\n\n    def node(self, handle):\n        \"\"\"The Node of a handle (from an action or a C call).\"\"\"\n        return Node(self, handle)\n\n    def atom(self, name):\n        \"\"\"Intern a name (atoms identify types and properties).\"\"\"\n        return atom(self.lib, self.handle, name)\n\n");
+    py_methods(o, m, "ui", &PySelf { pre: "ui = self", ctx: Some("ui"), handle: "ui.handle" });
+    // the other handles the caller owns
+    for g in m.spec.groups().filter(|g| g.parent().is_none()) {
+        let Some(h) = g.handle.as_deref() else { continue };
+        if h == "RfContext" || h == "RfNode" {
+            continue;
+        }
+        let Some(class) = handle_class(m, h) else { continue };
+        let destroy = m.destroy_of(h).unwrap_or_default();
+        let _ = writeln!(o, "class {class}:\n    \"\"\"{} Free it with close() or a `with` block ({destroy}).\"\"\"\n", g.doc.replace('"', "'"));
+        let _ = writeln!(o, "    def __init__(self, lib, handle):\n        self.lib, self.handle = lib, handle\n\n    def close(self):\n        if self.handle:\n            self.lib.{destroy}(self.handle)\n            self.handle = None\n\n    def __enter__(self):\n        return self\n\n    def __exit__(self, *exc):\n        self.close()\n        return False\n");
+        // the function that makes the handle: a static create(lib, ...)
+        for member in m.members(&g.path).iter().filter(|x| x.recv == Recv::Create) {
+            let Some((params, body)) = method_body(m, member, &PySelf { pre: "", ctx: None, handle: "" }) else { continue };
+            let lead: String = params.iter().map(|p| format!(", {p}")).collect();
+            let _ = writeln!(o, "    @staticmethod\n    def create(lib{lead}):\n        \"\"\"{} ({})\"\"\"", member.f.doc.replace('"', "'"), member.f.name);
+            for l in body {
+                let _ = writeln!(o, "        {l}");
+            }
+            o.push('\n');
+        }
+        py_methods(o, m, &g.path, &PySelf { pre: "pass", ctx: None, handle: "self.handle" });
+    }
+}
+
+/// The signal helpers as methods of `ui.data`.
+const PY_DATA: &str = r#"    def set(self, path, value):
+        """Write one signal (a str, number, bool or None)."""
+        set_signal(self._ui.lib, self._ui.handle, path, value)
+
+    def signal(self, path, default=None):
+        """The value of a signal as a Python value (default when it has none)."""
+        return get_signal(self._ui.lib, self._ui.handle, path, default)
+
+    def set_computed(self, path, expression):
+        """Make path a computed signal of an expression ('cart.price * cart.qty')."""
+        set_computed(self._ui.lib, self._ui.handle, path, expression)
+
+    def set_list(self, path, rows):
+        """A list signal: rows of (key, {field: value})."""
+        set_list(self._ui.lib, self._ui.handle, path, rows)
+
+    def splice_list(self, path, index, remove=0, rows=()):
+        """Remove rows of a list signal at index and insert others."""
+        splice_list(self._ui.lib, self._ui.handle, path, index, remove, rows)
+
+    def patch_row(self, path, key, values):
+        """Change fields of the row with this key."""
+        patch_row(self._ui.lib, self._ui.handle, path, key, values)
+
+    def watch(self, text, fn, kind="path"):
+        """A Watch: fn runs when the signal text changed. close() ends it."""
+        return Watch(self._ui.lib, self._ui.handle, text, fn, kind)
+
+"#;
+
+/// The Intl helpers as methods of `ui.locale`.
+const PY_LOCALE: &str = r#"    def format_number(self, x, locale=None, **options):
+        """A number as text, as Intl.NumberFormat (options as keywords)."""
+        return format_number(self._ui.lib, self._ui.handle, x, locale, **options)
+
+    def format_date(self, t, locale=None, **options):
+        """A time as text, as Intl.DateTimeFormat."""
+        return format_date(self._ui.lib, self._ui.handle, t, locale, **options)
+
+    def format_date_range(self, start, end, locale=None, **options):
+        """A range of times as text."""
+        return format_date_range(self._ui.lib, self._ui.handle, start, end, locale, **options)
+
+    def relative_time(self, value, unit, locale=None, **options):
+        """'yesterday', 'in 3 hours', as Intl.RelativeTimeFormat."""
+        return relative_time(self._ui.lib, self._ui.handle, value, unit, locale, **options)
+
+    def plural(self, n, locale=None, **options):
+        """The plural category of a number, as Intl.PluralRules."""
+        return plural(self._ui.lib, self._ui.handle, n, locale, **options)
+
+    def format_list(self, items, locale=None, **options):
+        """'a, b, and c', as Intl.ListFormat."""
+        return format_list(self._ui.lib, self._ui.handle, items, locale, **options)
+
+"#;
+
+/// The base of the object layer.
+const OBJECTS_HEAD: &str = r#"
+# ---- the objects (from the spec's groups) ----
+
+def handle_of(v):
+    # the handle of a Node, an App, a Window... or a raw handle, as a plain value
+    v = getattr(v, "handle", v)
+    return getattr(v, "value", v) or 0
+
+def _atom_of(ui, v):
+    # an atom, or the atom of a name
+    return ui.atom(v) if isinstance(v, str) else v
+
+"#;
 
 /// `rfGetRoot` -> `get_root`.
 fn snake(name: &str) -> String {
@@ -493,4 +944,57 @@ class Pending:
 /// Parameters after `lib`: ", a, b" (nothing for none).
 fn lead(params: &[String]) -> String {
     params.iter().map(|p| format!(", {p}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The functions of the objects that are no Python method, and why.
+    /// They are called in the raw layer (`lib.rfX`).
+    const RAW: &[(&str, &str)] = &[
+        ("rfApplyCommands", "an array in and an array out"),
+        ("rfCreateWatch", "a callback (rf.Watch wraps it: ui.data.watch)"),
+        ("rfFetch", "a callback (ui.net.fetch_async wraps it)"),
+        ("rfSocketOpen", "a callback"),
+        ("rfGetImageStats", "four values given back"),
+        ("rfNodeGraphConvertPoint", "two values given back"),
+        ("rfGetNodeUserData", "a void* given back"),
+        ("rfLanguageServerSetWakeCallback", "a callback"),
+        ("rfRun", "a callback (the frame function)"),
+        ("rfSetBeforeInputCallback", "a callback"),
+        ("rfSetNodesDestroyedCallback", "a callback"),
+        ("rfSetTargetRenderer", "a callback"),
+        ("rfUndoPush", "a callback"),
+    ];
+
+    #[test]
+    fn every_function_of_an_object_is_a_method_or_raw() {
+        let root = crate::workspace_root();
+        let spec = crate::load_spec(&root).unwrap();
+        let m = Model::new(&spec);
+        let mut left = Vec::new();
+        for g in spec.groups() {
+            // the handles lent to callbacks have hand-written classes (native_widget.py)
+            let wrapped = match m.group_handle(&g.path) {
+                Some(h) => handle_class(&m, h).is_some(),
+                None => false,
+            };
+            if !wrapped {
+                continue;
+            }
+            for member in m.members(&g.path) {
+                if member.recv == Recv::NullNode || member.f.name == "rfDestroyContext" || member.f.name == "rfCreateContext" {
+                    continue;
+                }
+                if py_left_out(&m, &member).is_some() && !left.contains(&member.f.name) {
+                    left.push(member.f.name.clone());
+                }
+            }
+        }
+        let mut want: Vec<String> = RAW.iter().map(|(s, _)| s.to_string()).collect();
+        want.sort();
+        left.sort();
+        assert_eq!(left, want, "a function of an object that Python does not wrap: make it fit the rules, or add it to RAW with its reason");
+    }
 }

@@ -32,6 +32,12 @@ enum class Features {
 /// (the engine's message callback says which).
 int registerApi(asIScriptEngine* engine, Features features = Features::Present);
 
+/// Where the context is that the methods of Node act on (`node.set(...)`):
+/// the variable the host registers as `Context@ ui`, read at each call, so
+/// a host that changes the variable changes the context of Node too. Set
+/// it before scripts run; a Node method without one throws a script exception.
+void setContext(asIScriptEngine* engine, RfContext* context);
+
 /// Release what the bindings keep for an engine: the callbacks given to the
 /// library and the classes of script widgets. Call it after the contexts
 /// that scripts used are destroyed and before the engine is shut down.

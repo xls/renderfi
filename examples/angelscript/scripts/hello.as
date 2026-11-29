@@ -21,13 +21,13 @@ void load() {
               </box>
               <text id="count-label"/>
             </box>""");
-        ui.appendChild(ui.getNodeById("host-main"), panel);
+        ui.getNodeById("host-main").appendChild(panel);
     }
     show();
 }
 
 void show() {
-    ui.setProperty(ui.getNodeById("count-label"), "text", Value("Count: " + count));
+    ui.getNodeById("count-label").set("text", Value("Count: " + count));
 }
 
 // Every action of the UI comes here (the host calls onAction of each plugin).
@@ -41,6 +41,6 @@ void onAction(const Action &in a) {
     } else if (a.name == "hello.crash") {
         // a script error: the host reports it as a diagnostic and goes on
         Node nothing;
-        ui.setProperty(nothing, "text", Value("never"));
+        nothing.set("text", Value("never"));
     }
 }
