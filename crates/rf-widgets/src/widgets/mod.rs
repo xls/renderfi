@@ -501,7 +501,9 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
         add_type(ctx, "color-picker", "box", "A color swatch; a click opens a picker (saturation/value square, hue strip, hex field).",
             &both(&widget("button", "pointer"), &[("on-click", action::COLOR), ("flex-direction", "row")]),
             with(vec![prop("value", Kind::Color, Value::Color(0xFF80_8080), "The color."), change()], tip()))?;
-        add_type(ctx, "color-swatch", "box", "Shows the color of a color-picker. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1")], vec![])?;
+        // (its own width: a picker with no width set, in a row or a toolbar,
+        // keeps a swatch that shows the color, as `<input type=color>` does)
+        add_type(ctx, "color-swatch", "box", "Shows the color of a color-picker. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1"), ("min-width", "24")], vec![])?;
         add_type(ctx, "color-sv", "box", "The saturation (x) / value (y) square of the picker. Made by the widget.", &[("on-press", action::COLOR_SV), ("on-drag", action::COLOR_SV), ("flex-direction", "row"), ("overflow", "hidden"), ("cursor", "crosshair"), ("width", "160"), ("height", "120")], vec![])?;
         add_type(ctx, "color-hue", "box", "The hue strip of the picker. Made by the widget.", &[("on-press", action::COLOR_HUE), ("on-drag", action::COLOR_HUE), ("flex-direction", "column"), ("cursor", "crosshair"), ("width", "16")], vec![])?;
         add_type(ctx, "color-cursor", "box", "Marks the picked point. Made by the widget.", &[("position", "absolute"), ("pointer-events", "none")], vec![])?;
