@@ -25,6 +25,7 @@ const H: f32 = 320.0;
 const BEHAVIOUR: &[(&str, &str)] = &[
     ("cursor", "the pointer's shape is not in the picture"),
     ("focusable", "it decides where Tab stops"),
+    ("loading", "it decides when the image file is fetched (lazy), not how it looks"),
     ("pointer-events", "it decides what a click hits"),
     ("tooltip", "it shows after the pointer rests on the widget"),
     ("tooltip-key", "it shows after the pointer rests on the widget"),
