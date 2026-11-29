@@ -38,7 +38,7 @@ pub(crate) const SHEET: &str = "preset:html";
 /// app's size).
 const STYLES: &str = "
 @layer preset-html {
-  :root { font-size: 16px; color: black; background-color: white; user-select: text }
+  :root { font-size: 16px; color: black; user-select: text }
   head, title, meta { display: none }
   body { margin: 8px }
   p, ul, ol, dl, pre, figure, blockquote { margin: 1em 0 }
@@ -268,6 +268,9 @@ impl Ui {
         let (sheet, _) = rf_markup::parse_stylesheet_partial(&styles);
         self.sheets.insert(0, (SHEET.to_string(), Arc::new(sheet)));
         self.rebuild_style_index();
+        // (the page is white, or the color of body: frame.rs, `Canvas`)
+        let body = self.type_of("body");
+        self.frame.set_canvas_body(body);
     }
 
     /// True when [`Ui::use_html_preset`] was called (or markup asked for it).

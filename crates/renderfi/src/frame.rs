@@ -572,6 +572,23 @@ pub(crate) struct StyleInputs<'a> {
     pub reduced_motion: bool,
 }
 
+/// The HTML preset paints the page like a browser: the background of the
+/// root element, or of `body` when the root has none, fills the whole
+/// window. The root paints it (it fills the window), and `body` then
+/// paints no background of its own.
+#[derive(Default)]
+pub(crate) struct Canvas {
+    /// The type of `body`; None when the preset is off.
+    pub body: Option<TypeId>,
+    /// The root element has a background of its own.
+    own: bool,
+    /// The background that `body` gave to the root.
+    from_body: Option<u32>,
+}
+
+/// The color of a page whose root and body have no background.
+const CANVAS_DEFAULT: u32 = 0xFFFF_FFFF;
+
 #[derive(Default)]
 pub(crate) struct FrameState {
     /// Style and place of every node, by node index. Kept between updates:
@@ -749,6 +766,8 @@ pub(crate) struct FrameState {
     /// Nodes to restyle with their subtrees, matching every selector again
     /// (a rule a tool edited matches them).
     style_dirty: FastSet<NodeId>,
+    /// The page background of the HTML preset (`Canvas`).
+    canvas: Canvas,
     /// Nodes whose own state changed (hover, focus...), with the state bits
     /// that changed: the selectors say what they restyle.
     state_changes: FastMap<NodeId, u32>,
@@ -4253,6 +4272,35 @@ impl FrameState {
         None
     }
 
+    /// Turn the page background of the HTML preset on (see `Canvas`).
+    pub(crate) fn set_canvas_body(&mut self, body: Option<TypeId>) {
+        self.canvas.body = body;
+        self.restyle = true;
+    }
+
+    /// The page background of the HTML preset (see `Canvas`): the root
+    /// takes the background of `body` (or white) when it has none, and
+    /// `body` then has none. When the background of `body` changes, the
+    /// root is styled again.
+    fn canvas_style(&mut self, ctx: &Context, root: NodeId, id: NodeId, cs: &mut Arc<ComputedStyle>) {
+        if id == root {
+            self.canvas.own = cs.paint.background >> 24 != 0 || cs.paint.gradient_to != 0;
+            if !self.canvas.own {
+                Arc::make_mut(cs).paint.background = self.canvas.from_body.unwrap_or(CANVAS_DEFAULT);
+            }
+        } else if !self.canvas.own && is_kind(ctx, id, self.canvas.body) && ctx.node(id).is_some_and(|n| n.parent == Some(root)) {
+            // (a gradient or an image stays on the body)
+            let bg = (cs.paint.background >> 24 != 0 && cs.paint.gradient_to == 0).then_some(cs.paint.background);
+            if bg.is_some() {
+                Arc::make_mut(cs).paint.background = 0;
+            }
+            if bg != self.canvas.from_body {
+                self.canvas.from_body = bg;
+                self.style_dirty.insert(root);
+            }
+        }
+    }
+
     /// After a layout: note the new sizes of the containers. True when a
     /// size changed what a `@container` rule says; the nodes inside such a
     /// container are then marked for a new style.
@@ -4406,6 +4454,9 @@ impl FrameState {
         }
         if let Some(set) = &pass.font_set {
             remember_family(ctx, pass.fonts, set, &cs.text);
+        }
+        if self.canvas.body.is_some() {
+            self.canvas_style(ctx, pass.root, id, &mut cs);
         }
         if id == pass.root {
             // the root fills the viewport unless sized explicitly (like html, body { height: 100% })

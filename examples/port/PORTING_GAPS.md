@@ -15,25 +15,6 @@ The port was not compared with a real browser. The expected values below come fr
 | CSS: variables, flex, `rem`, `color-mix()`, `transition`, `@media` | the web's file, as it is | done |
 | CSS: rules that reach inside TaskItem | moved to the component's scoped style | done (by design) |
 
-## The background of body does not fill the window
-
-- Where: `body { background-color: var(--bg) }` in `web/app.css`
-- Parity matrix: no row
-- Status in renderfi: partial
-- What happens: the background is drawn in the box of `body` only. In the picture the window is white above and below the body (y 0 to 32 and 302 to 360). A browser paints the background of `body` over the whole page.
-- Workaround in the port: none. A port can set the color on `html` too, or give the root `min-height: 100%`.
-- What the user loses: the page color at the top and the bottom of the window
-
-Minimal example:
-
-```text
-<link rel="preset" href="html">
-<html><body style="background-color: #f6f7f9"><div style="margin: 32px; height: 100px">x</div></body></html>
-
-Expected (browser): the whole window is #f6f7f9.
-Actual (renderfi): only the body's box, from y 32 to y 132.
-```
-
 ## A checkbox of the preset has the widget's default look
 
 - Where: TaskItem, `<input type="checkbox">`
