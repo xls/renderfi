@@ -912,6 +912,8 @@ impl Conn {
         if self.dead {
             return;
         }
+        // the event handlers run here: not waiting any more
+        rf_trace::zone!("loop.dispatch");
         // SAFETY: valid display. No Rust borrow of the capture queue is
         // alive, so `dispatch` may push into it.
         let n = unsafe { (self.wl.wl_display_dispatch_pending)(self.display) };

@@ -92,7 +92,7 @@ pub use add_in::{AddIn, Claims, FrameContext, add_in, add_in_names, claim_add_in
 pub use clipboard::{ClipboardHost, clipboard_actions};
 pub use frame_clock::{FrameClock, FrameStats};
 pub use html_files::{FILE_ACTION, HtmlFiles, accept_patterns, dialog_for};
-pub use run::{App, Flow, run, run_on};
+pub use run::{App, Flow, run, run_on, turn};
 #[cfg(feature = "tools")]
 pub use rf_inspect;
 pub use rf_render::gpu::PresentMode;
@@ -444,7 +444,10 @@ impl<U: WindowUi> AppWindow<U> {
         // before asking the UI: a window moved to another screen draws again
         follow_screen(ui, &self.window);
         let mut changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
-        changed |= self.ui.after_update();
+        {
+            rf_trace::zone!("app.after_update");
+            changed |= self.ui.after_update();
+        }
         let drew = changed || self.force;
         if drew {
             self.force = false;
@@ -452,6 +455,7 @@ impl<U: WindowUi> AppWindow<U> {
             if let Err(e) = self.renderer.draw(ui, &mut self.window, pw, ph, scale) {
                 note!("render failed: {e}");
             }
+            rf_trace::zone!("app.follow");
             follow_ui(ui, &mut self.window, &mut self.last_cursor);
         }
         self.clock.end(&mut self.window, &mut self.renderer, self.ui.ui(), drew);
@@ -480,6 +484,7 @@ impl<U: WindowUi> AppWindow<U> {
     /// as actions: handle them like those of [`AppWindow::event`]. Its
     /// copy, cut and paste are done here, through the window's clipboard.
     pub fn access_actions(&mut self, access: &mut rf_access::Bridge) -> Vec<Action> {
+        rf_trace::zone!("app.access");
         let asked = access.window(self.access_key()).actions(self.ui.ui_mut());
         let actions = clipboard_actions(self.ui.ui_mut(), asked);
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
@@ -491,6 +496,7 @@ impl<U: WindowUi> AppWindow<U> {
     /// bridge, where it is one frame. Costs nothing while no screen reader
     /// runs.
     pub fn update_access(&self, access: &mut rf_access::Bridge, drew: bool) {
+        rf_trace::zone!("app.access");
         let active = access.is_active();
         let mut w = access.window(self.access_key());
         w.set_window(&self.title, self.focused);
@@ -1610,6 +1616,7 @@ pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
 }
 
 pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
+    rf_trace::zone!("app.access");
     access.set_native(native_window(window));
     if access.is_active() {
         access.set_geometry(window.screen_position(), window.scale());
