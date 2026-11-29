@@ -2713,6 +2713,26 @@ struct M_RfTargetPass {
     m.framesInFlight = (uint32_t)(c.framesInFlight);
 }
 
+// How a cancel group ends. Zero it and set sType; zero means none for the rest.
+struct M_RfCancelGroupInfo {
+    RfCancelGroup parent{};
+    RfNode node{};
+    uint32_t timeoutMs{};
+};
+[[maybe_unused]] inline void toC(const M_RfCancelGroupInfo& m, RfCancelGroupInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO;
+    c.pNext = nullptr;
+    c.parent = m.parent;
+    c.node = m.node;
+    c.timeoutMs = (uint32_t)(m.timeoutMs);
+}
+[[maybe_unused]] inline void fromC(const RfCancelGroupInfo& c, M_RfCancelGroupInfo& m) {
+    m.parent = c.parent;
+    m.node = c.node;
+    m.timeoutMs = (uint32_t)(c.timeoutMs);
+}
+
 // One HTTP header.
 struct M_RfHttpHeader {
     std::string name;
@@ -2774,6 +2794,7 @@ struct M_RfFetchInfo {
     RfFetchFlags flags{};
     RfNode node{};
     std::string actionName;
+    RfCancelGroup cancelGroup{};
 };
 [[maybe_unused]] inline void toC(const M_RfFetchInfo& m, RfFetchInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_FETCH_INFO;
@@ -2820,6 +2841,7 @@ struct M_RfFetchInfo {
     c.node = m.node;
     c.actionName = m.actionName.empty() ? nullptr : m.actionName.data();
     c.actionNameLength = m.actionName.size();
+    c.cancelGroup = m.cancelGroup;
 }
 [[maybe_unused]] inline void fromC(const RfFetchInfo& c, M_RfFetchInfo& m) {
     m.url.assign(c.url ? c.url : "", c.url ? c.urlLength : 0);
@@ -2836,6 +2858,7 @@ struct M_RfFetchInfo {
     m.flags = c.flags;
     m.node = c.node;
     m.actionName.assign(c.actionName ? c.actionName : "", c.actionName ? c.actionNameLength : 0);
+    m.cancelGroup = c.cancelGroup;
 }
 
 // What happened to a request (the callback), or where it is (rfFetchGetState).
@@ -2953,6 +2976,65 @@ struct M_RfSocketEvent {
     m.code = (uint32_t)(c.code);
     m.clean = (c.clean) != 0;
     m.error = c.error;
+}
+
+// Where rfNavigate goes. Zero it and set sType and kind.
+struct M_RfNavigateInfo {
+    RfNavigateKind kind{};
+    std::string url;
+    std::string scheme;
+    int32_t delta{};
+};
+[[maybe_unused]] inline void toC(const M_RfNavigateInfo& m, RfNavigateInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_NAVIGATE_INFO;
+    c.pNext = nullptr;
+    c.kind = m.kind;
+    c.url = m.url.empty() ? nullptr : m.url.data();
+    c.urlLength = m.url.size();
+    c.scheme = m.scheme.empty() ? nullptr : m.scheme.data();
+    c.schemeLength = m.scheme.size();
+    c.delta = (int32_t)(m.delta);
+}
+[[maybe_unused]] inline void fromC(const RfNavigateInfo& c, M_RfNavigateInfo& m) {
+    m.kind = c.kind;
+    m.url.assign(c.url ? c.url : "", c.url ? c.urlLength : 0);
+    m.scheme.assign(c.scheme ? c.scheme : "", c.scheme ? c.schemeLength : 0);
+    m.delta = (int32_t)(c.delta);
+}
+
+// Where the app is.
+struct M_RfRouteInfo {
+    std::string url;
+    std::string pattern;
+    bool found{};
+    bool canGoBack{};
+    bool canGoForward{};
+    uint32_t historyIndex{};
+    uint32_t historyLength{};
+};
+[[maybe_unused]] inline void toC(const M_RfRouteInfo& m, RfRouteInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_ROUTE_INFO;
+    c.pNext = nullptr;
+    c.url = m.url.data();
+    c.urlLength = m.url.size();
+    c.pattern = m.pattern.data();
+    c.patternLength = m.pattern.size();
+    c.found = (RfBool32)((m.found) ? 1 : 0);
+    c.canGoBack = (RfBool32)((m.canGoBack) ? 1 : 0);
+    c.canGoForward = (RfBool32)((m.canGoForward) ? 1 : 0);
+    c.historyIndex = (uint32_t)(m.historyIndex);
+    c.historyLength = (uint32_t)(m.historyLength);
+}
+[[maybe_unused]] inline void fromC(const RfRouteInfo& c, M_RfRouteInfo& m) {
+    m.url.assign(c.url ? c.url : "", c.url ? c.urlLength : 0);
+    m.pattern.assign(c.pattern ? c.pattern : "", c.pattern ? c.patternLength : 0);
+    m.found = (c.found) != 0;
+    m.canGoBack = (c.canGoBack) != 0;
+    m.canGoForward = (c.canGoForward) != 0;
+    m.historyIndex = (uint32_t)(c.historyIndex);
+    m.historyLength = (uint32_t)(c.historyLength);
 }
 
 // How rfCreateStore makes a store.
@@ -6341,6 +6423,40 @@ void g_rfMarkTargetDirty(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfMarkTargetDirty", r); return; }
 }
 
+void g_rfCreateCancelGroup(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfCancelGroupInfo c0{};
+    toC(*static_cast<const M_RfCancelGroupInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfCancelGroup o2{};
+    RfResult r = rfCreateCancelGroup(self, &c0, &o2);
+    if (r < 0) { fail("rfCreateCancelGroup", r); return; }
+    gen->SetReturnObject((void*)&(o2));
+}
+
+void g_rfCancel(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfCancelGroup v0 = *static_cast<RfCancelGroup*>(gen->GetArgObject(0));
+    RfResult r = rfCancel(self, v0);
+    if (r < 0) { fail("rfCancel", r); return; }
+}
+
+void g_rfGetCancelReason(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfCancelGroup v0 = *static_cast<RfCancelGroup*>(gen->GetArgObject(0));
+    RfCancelReason o2{};
+    RfResult r = rfGetCancelReason(self, v0, &o2);
+    if (r < 0) { fail("rfGetCancelReason", r); return; }
+    gen->SetReturnDWord((asDWORD)(o2));
+}
+
+void g_rfDestroyCancelGroup(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfCancelGroup v0 = *static_cast<RfCancelGroup*>(gen->GetArgObject(0));
+    RfResult r = rfDestroyCancelGroup(self, v0);
+    if (r < 0) { fail("rfDestroyCancelGroup", r); return; }
+}
+
 void g_rfFetch(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     Scratch s;
@@ -6561,6 +6677,26 @@ void g_rfStorageGetCount(asIScriptGeneric* gen) {
     RfResult r = rfStorageGetCount(self, &o1);
     if (r < 0) { fail("rfStorageGetCount", r); return; }
     gen->SetReturnDWord((asDWORD)(o1));
+}
+
+void g_rfNavigate(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    Scratch s;
+    RfNavigateInfo c0{};
+    toC(*static_cast<const M_RfNavigateInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfNavigate(self, &c0);
+    if (r < 0) { fail("rfNavigate", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfGetRoute(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfRouteInfo o1{};
+    o1.sType = RF_STRUCTURE_TYPE_ROUTE_INFO;
+    RfResult r = rfGetRoute(self, &o1);
+    if (r < 0) { fail("rfGetRoute", r); return; }
+    fromC(o1, *static_cast<M_RfRouteInfo*>(gen->GetArgAddress(0)));
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
 void g_rfDefineStoreCollection(asIScriptGeneric* gen) {
@@ -6921,6 +7057,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "Primitive",
         "Cull",
         "GpuApi",
+        "CancelReason",
         "HttpMethod",
         "FetchBodyKind",
         "NetError",
@@ -6928,6 +7065,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "SocketKind",
         "SocketState",
         "SocketEventType",
+        "NavigateKind",
         "StoreBackend",
         "StoreFieldKind",
         "StoreWriteKind",
@@ -7033,6 +7171,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO", 74},
         {"StructureType", "RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO", 75},
         {"StructureType", "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", 76},
+        {"StructureType", "RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO", 77},
+        {"StructureType", "RF_STRUCTURE_TYPE_NAVIGATE_INFO", 78},
+        {"StructureType", "RF_STRUCTURE_TYPE_ROUTE_INFO", 79},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -7117,6 +7258,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ActionEvent", "RF_ACTION_ROTATE", 34},
         {"ActionEvent", "RF_ACTION_ROTATE_END", 35},
         {"ActionEvent", "RF_ACTION_MOTION_END", 36},
+        {"ActionEvent", "RF_ACTION_NAVIGATE", 37},
         {"MotionKind", "RF_MOTION_KIND_SET", 0},
         {"MotionKind", "RF_MOTION_KIND_SPRING", 1},
         {"MotionKind", "RF_MOTION_KIND_DECAY", 2},
@@ -7395,6 +7537,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"GpuApi", "RF_GPU_API_D3D12", 2},
         {"GpuApi", "RF_GPU_API_METAL", 3},
         {"GpuApi", "RF_GPU_API_WEBGPU", 4},
+        {"CancelReason", "RF_CANCEL_REASON_NONE", 0},
+        {"CancelReason", "RF_CANCEL_REASON_CANCELLED", 1},
+        {"CancelReason", "RF_CANCEL_REASON_TIMEOUT", 2},
+        {"CancelReason", "RF_CANCEL_REASON_GONE", 3},
         {"HttpMethod", "RF_HTTP_METHOD_GET", 0},
         {"HttpMethod", "RF_HTTP_METHOD_HEAD", 1},
         {"HttpMethod", "RF_HTTP_METHOD_POST", 2},
@@ -7439,6 +7585,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SocketEventType", "RF_SOCKET_EVENT_MESSAGE", 4},
         {"SocketEventType", "RF_SOCKET_EVENT_ERROR", 5},
         {"SocketEventType", "RF_SOCKET_EVENT_CLOSE", 6},
+        {"NavigateKind", "RF_NAVIGATE_START", 0},
+        {"NavigateKind", "RF_NAVIGATE_PUSH", 1},
+        {"NavigateKind", "RF_NAVIGATE_REPLACE", 2},
+        {"NavigateKind", "RF_NAVIGATE_GO", 3},
         {"StoreBackend", "RF_STORE_BACKEND_MEMORY", 0},
         {"StoreBackend", "RF_STORE_BACKEND_LOG", 1},
         {"StoreBackend", "RF_STORE_BACKEND_SQLITE", 2},
@@ -7490,7 +7640,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
     };
     for (const Pair& t : kTypedefs)
         if ((r = e->RegisterTypedef(t.a, t.b)) < 0) return bad(r, t.a);
-    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, };
+    static const asQWORD kConstValues[] = {1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u, 16u, 1u, 2u, 4u, 8u, 16u, 32u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u, 262144u, 524288u, 1048576u, 2097152u, 4194304u, 8388608u, 16777216u, 134217728u, 33554432u, 67108864u, 268435456u, 536870912u, 4u, 1u, 2u, 4u, 1u, 2u, 4u, 1u, 1u, 1u, 2u, 4u, 8u, };
     static const char* const kConsts[] = {
         "const ModifierFlags RF_MODIFIER_SHIFT_BIT",
         "const ModifierFlags RF_MODIFIER_CTRL_BIT",
@@ -7549,6 +7699,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "const FeatureFlags RF_FEATURE_CPU_RENDERER_BIT",
         "const FeatureFlags RF_FEATURE_NET_BIT",
         "const FeatureFlags RF_FEATURE_NODE_GRAPH_BIT",
+        "const FeatureFlags RF_FEATURE_ROUTER_BIT",
         "const AppFlags RF_APP_HEADLESS_BIT",
         "const ToolFlags RF_TOOL_PROFILER_BIT",
         "const ToolFlags RF_TOOL_INSPECTOR_BIT",
@@ -7588,6 +7739,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Node", (int)sizeof(RfNode), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Owner", (int)sizeof(RfOwner), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Script", (int)sizeof(RfScript), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
+        {"CancelGroup", (int)sizeof(RfCancelGroup), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Fetch", (int)sizeof(RfFetch), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Socket", (int)sizeof(RfSocket), asOBJ_VALUE | asOBJ_POD | asOBJ_APP_PRIMITIVE},
         {"Value", (int)sizeof(M_RfValue), asOBJ_VALUE | asGetTypeTraits<M_RfValue>()},
@@ -7664,12 +7816,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Draw3d", (int)sizeof(M_RfDraw3d), asOBJ_VALUE | asGetTypeTraits<M_RfDraw3d>()},
         {"Scene3d", (int)sizeof(M_RfScene3d), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScene3d>()},
         {"TargetPass", (int)sizeof(M_RfTargetPass), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTargetPass>()},
+        {"CancelGroupInfo", (int)sizeof(M_RfCancelGroupInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCancelGroupInfo>()},
         {"HttpHeader", (int)sizeof(M_RfHttpHeader), asOBJ_VALUE | asGetTypeTraits<M_RfHttpHeader>()},
         {"FormField", (int)sizeof(M_RfFormField), asOBJ_VALUE | asGetTypeTraits<M_RfFormField>()},
         {"FetchInfo", (int)sizeof(M_RfFetchInfo), asOBJ_VALUE | asGetTypeTraits<M_RfFetchInfo>()},
         {"FetchEvent", (int)sizeof(M_RfFetchEvent), asOBJ_VALUE | asGetTypeTraits<M_RfFetchEvent>()},
         {"SocketInfo", (int)sizeof(M_RfSocketInfo), asOBJ_VALUE | asGetTypeTraits<M_RfSocketInfo>()},
         {"SocketEvent", (int)sizeof(M_RfSocketEvent), asOBJ_VALUE | asGetTypeTraits<M_RfSocketEvent>()},
+        {"NavigateInfo", (int)sizeof(M_RfNavigateInfo), asOBJ_VALUE | asGetTypeTraits<M_RfNavigateInfo>()},
+        {"RouteInfo", (int)sizeof(M_RfRouteInfo), asOBJ_VALUE | asGetTypeTraits<M_RfRouteInfo>()},
         {"StoreInfo", (int)sizeof(M_RfStoreInfo), asOBJ_VALUE | asGetTypeTraits<M_RfStoreInfo>()},
         {"StoreField", (int)sizeof(M_RfStoreField), asOBJ_VALUE | asGetTypeTraits<M_RfStoreField>()},
         {"StoreIndex", (int)sizeof(M_RfStoreIndex), asOBJ_VALUE | asGetTypeTraits<M_RfStoreIndex>()},
@@ -7703,6 +7858,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Owner", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfOwner>},
         {"Script", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfScript>},
         {"Script", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfScript>},
+        {"CancelGroup", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfCancelGroup>},
+        {"CancelGroup", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfCancelGroup>},
         {"Fetch", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfFetch>},
         {"Fetch", asBEHAVE_CONSTRUCT, "void f(uint64 id) explicit", u64CtorValue<RfFetch>},
         {"Socket", asBEHAVE_CONSTRUCT, "void f()", u64Ctor<RfSocket>},
@@ -7883,6 +8040,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Draw3d", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfDraw3d>},
         {"Scene3d", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScene3d>},
         {"TargetPass", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfTargetPass>},
+        {"CancelGroupInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCancelGroupInfo>},
         {"HttpHeader", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfHttpHeader>},
         {"HttpHeader", asBEHAVE_CONSTRUCT, "void f(const HttpHeader &in other)", valueCopy<M_RfHttpHeader>},
         {"HttpHeader", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfHttpHeader>},
@@ -7901,6 +8059,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SocketEvent", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfSocketEvent>},
         {"SocketEvent", asBEHAVE_CONSTRUCT, "void f(const SocketEvent &in other)", valueCopy<M_RfSocketEvent>},
         {"SocketEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfSocketEvent>},
+        {"NavigateInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfNavigateInfo>},
+        {"NavigateInfo", asBEHAVE_CONSTRUCT, "void f(const NavigateInfo &in other)", valueCopy<M_RfNavigateInfo>},
+        {"NavigateInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfNavigateInfo>},
+        {"RouteInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfRouteInfo>},
+        {"RouteInfo", asBEHAVE_CONSTRUCT, "void f(const RouteInfo &in other)", valueCopy<M_RfRouteInfo>},
+        {"RouteInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfRouteInfo>},
         {"StoreInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfStoreInfo>},
         {"StoreInfo", asBEHAVE_CONSTRUCT, "void f(const StoreInfo &in other)", valueCopy<M_RfStoreInfo>},
         {"StoreInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfStoreInfo>},
@@ -7946,6 +8110,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Node", "uint64 id", 0},
         {"Owner", "uint64 id", 0},
         {"Script", "uint64 id", 0},
+        {"CancelGroup", "uint64 id", 0},
         {"Fetch", "uint64 id", 0},
         {"Socket", "uint64 id", 0},
         {"Value", "ValueType type", asOFFSET(M_RfValue, type)},
@@ -8404,6 +8569,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TargetPass", "uint height", asOFFSET(M_RfTargetPass, height)},
         {"TargetPass", "uint frameIndex", asOFFSET(M_RfTargetPass, frameIndex)},
         {"TargetPass", "uint framesInFlight", asOFFSET(M_RfTargetPass, framesInFlight)},
+        {"CancelGroupInfo", "CancelGroup parent", asOFFSET(M_RfCancelGroupInfo, parent)},
+        {"CancelGroupInfo", "Node node", asOFFSET(M_RfCancelGroupInfo, node)},
+        {"CancelGroupInfo", "uint timeoutMs", asOFFSET(M_RfCancelGroupInfo, timeoutMs)},
         {"HttpHeader", "string name", asOFFSET(M_RfHttpHeader, name)},
         {"HttpHeader", "string value", asOFFSET(M_RfHttpHeader, value)},
         {"FormField", "string name", asOFFSET(M_RfFormField, name)},
@@ -8427,6 +8595,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"FetchInfo", "FetchFlags flags", asOFFSET(M_RfFetchInfo, flags)},
         {"FetchInfo", "Node node", asOFFSET(M_RfFetchInfo, node)},
         {"FetchInfo", "string actionName", asOFFSET(M_RfFetchInfo, actionName)},
+        {"FetchInfo", "CancelGroup cancelGroup", asOFFSET(M_RfFetchInfo, cancelGroup)},
         {"FetchEvent", "FetchEventType type", asOFFSET(M_RfFetchEvent, type)},
         {"FetchEvent", "uint status", asOFFSET(M_RfFetchEvent, status)},
         {"FetchEvent", "NetError error", asOFFSET(M_RfFetchEvent, error)},
@@ -8451,6 +8620,17 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"SocketEvent", "uint code", asOFFSET(M_RfSocketEvent, code)},
         {"SocketEvent", "bool clean", asOFFSET(M_RfSocketEvent, clean)},
         {"SocketEvent", "NetError error", asOFFSET(M_RfSocketEvent, error)},
+        {"NavigateInfo", "NavigateKind kind", asOFFSET(M_RfNavigateInfo, kind)},
+        {"NavigateInfo", "string url", asOFFSET(M_RfNavigateInfo, url)},
+        {"NavigateInfo", "string scheme", asOFFSET(M_RfNavigateInfo, scheme)},
+        {"NavigateInfo", "int delta", asOFFSET(M_RfNavigateInfo, delta)},
+        {"RouteInfo", "string url", asOFFSET(M_RfRouteInfo, url)},
+        {"RouteInfo", "string pattern", asOFFSET(M_RfRouteInfo, pattern)},
+        {"RouteInfo", "bool found", asOFFSET(M_RfRouteInfo, found)},
+        {"RouteInfo", "bool canGoBack", asOFFSET(M_RfRouteInfo, canGoBack)},
+        {"RouteInfo", "bool canGoForward", asOFFSET(M_RfRouteInfo, canGoForward)},
+        {"RouteInfo", "uint historyIndex", asOFFSET(M_RfRouteInfo, historyIndex)},
+        {"RouteInfo", "uint historyLength", asOFFSET(M_RfRouteInfo, historyLength)},
         {"StoreInfo", "StoreBackend backend", asOFFSET(M_RfStoreInfo, backend)},
         {"StoreInfo", "string path", asOFFSET(M_RfStoreInfo, path)},
         {"StoreField", "string name", asOFFSET(M_RfStoreField, name)},
@@ -8504,6 +8684,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Owner", "bool isNull() const", u64IsNull<RfOwner>, 0},
         {"Script", "bool opEquals(const Script &in other) const", u64Equals<RfScript>, 0},
         {"Script", "bool isNull() const", u64IsNull<RfScript>, 0},
+        {"CancelGroup", "bool opEquals(const CancelGroup &in other) const", u64Equals<RfCancelGroup>, 0},
+        {"CancelGroup", "bool isNull() const", u64IsNull<RfCancelGroup>, 0},
         {"Fetch", "bool opEquals(const Fetch &in other) const", u64Equals<RfFetch>, 0},
         {"Fetch", "bool isNull() const", u64IsNull<RfFetch>, 0},
         {"Socket", "bool opEquals(const Socket &in other) const", u64Equals<RfSocket>, 0},
@@ -8584,6 +8766,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"FetchEvent", "FetchEvent &opAssign(const FetchEvent &in other)", valueAssign<M_RfFetchEvent>, 0},
         {"SocketInfo", "SocketInfo &opAssign(const SocketInfo &in other)", valueAssign<M_RfSocketInfo>, 0},
         {"SocketEvent", "SocketEvent &opAssign(const SocketEvent &in other)", valueAssign<M_RfSocketEvent>, 0},
+        {"NavigateInfo", "NavigateInfo &opAssign(const NavigateInfo &in other)", valueAssign<M_RfNavigateInfo>, 0},
+        {"RouteInfo", "RouteInfo &opAssign(const RouteInfo &in other)", valueAssign<M_RfRouteInfo>, 0},
         {"StoreInfo", "StoreInfo &opAssign(const StoreInfo &in other)", valueAssign<M_RfStoreInfo>, 0},
         {"StoreField", "StoreField &opAssign(const StoreField &in other)", valueAssign<M_RfStoreField>, 0},
         {"StoreIndex", "StoreIndex &opAssign(const StoreIndex &in other)", valueAssign<M_RfStoreIndex>, 0},
@@ -8877,6 +9061,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "bool destroyMesh(const string &in name)", g_rfDestroyMesh, 0},
         {"Context", "void setTargetScene(const string &in name, const Scene3d &in scene, const array<Draw3d>@+ draws)", g_rfSetTargetScene, 0},
         {"Context", "void markTargetDirty(const string &in name)", g_rfMarkTargetDirty, 0},
+        {"Context", "CancelGroup createCancelGroup(const CancelGroupInfo &in info)", g_rfCreateCancelGroup, 0},
+        {"Context", "void cancel(CancelGroup group)", g_rfCancel, 0},
+        {"Context", "CancelReason getCancelReason(CancelGroup group)", g_rfGetCancelReason, 0},
+        {"Context", "void destroyCancelGroup(CancelGroup group)", g_rfDestroyCancelGroup, 0},
         {"Context", "Fetch fetch(const FetchInfo &in info, FetchFn@+ callback)", g_rfFetch, RF_FEATURE_NET_BIT},
         {"Context", "FetchEvent fetchGetState(Fetch fetch)", g_rfFetchGetState, RF_FEATURE_NET_BIT},
         {"Context", "string fetchGetHeader(Fetch fetch, const string &in name)", g_rfFetchGetHeader, RF_FEATURE_NET_BIT},
@@ -8899,6 +9087,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", "void storageClear()", g_rfStorageClear, RF_FEATURE_NET_BIT},
         {"Context", "string storageGetKey(uint index)", g_rfStorageGetKey, RF_FEATURE_NET_BIT},
         {"Context", "uint storageGetCount()", g_rfStorageGetCount, RF_FEATURE_NET_BIT},
+        {"Context", "bool navigate(const NavigateInfo &in info)", g_rfNavigate, RF_FEATURE_ROUTER_BIT},
+        {"Context", "bool getRoute(RouteInfo &out info)", g_rfGetRoute, RF_FEATURE_ROUTER_BIT},
         {"Store", "void defineCollection(const StoreCollectionInfo &in info)", g_rfDefineStoreCollection, RF_FEATURE_STORE_BIT},
         {"Store", "void write(const StoreWriteInfo &in info)", g_rfWriteStore, RF_FEATURE_STORE_BIT},
         {"Store", "StoreApplyResult apply()", g_rfApplyStore, RF_FEATURE_STORE_BIT},
@@ -9441,6 +9631,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfTargetPass & value, Ho
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfCancelGroupInfo & value, Holder& holder) {
+    M_RfCancelGroupInfo* m = new M_RfCancelGroupInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfCancelGroupInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 int setArg(asIScriptContext* context, asUINT arg, const RfHttpHeader & value, Holder& holder) {
     M_RfHttpHeader* m = new M_RfHttpHeader();
     fromC(value, *m);
@@ -9480,6 +9677,20 @@ int setArg(asIScriptContext* context, asUINT arg, const RfSocketEvent & value, H
     M_RfSocketEvent* m = new M_RfSocketEvent();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfSocketEvent*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfNavigateInfo & value, Holder& holder) {
+    M_RfNavigateInfo* m = new M_RfNavigateInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfNavigateInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfRouteInfo & value, Holder& holder) {
+    M_RfRouteInfo* m = new M_RfRouteInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfRouteInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -9616,6 +9827,13 @@ const DocEntry kDocs[] = {
     {"AppEvent::request", "The id rfShowFileDialog or rfOpenUrl gave."},
     {"AppEvent::text", "UTF-8, valid until the next rfNextAppEvent."},
     {"AppEventType", "What an RfAppEvent says."},
+    {"CancelGroup", "A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed. [own: caller, destroy: rfDestroyCancelGroup]"},
+    {"CancelGroup::isNull", "True for the null handle (0)."},
+    {"CancelGroupInfo", "How a cancel group ends. Zero it and set sType; zero means none for the rest."},
+    {"CancelGroupInfo::node", "The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none."},
+    {"CancelGroupInfo::parent", "The group ends when this group ends, with its reason (a group inside a group). 0: none."},
+    {"CancelGroupInfo::timeoutMs", "The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never."},
+    {"CancelReason", "Why a cancel group ended."},
     {"ChildPlacement", "How a native widget draws a child it placed (rfChildrenPlaceWith, rfWidgetMoveChild)."},
     {"ChildPlacement::get_transform", "A 4 x 4 matrix in the order of CSS matrix3d(). It works around the middle of the child's rectangle, like a CSS transform with the default transform-origin, and comes on top of the child's own CSS transform. A matrix that stays in the plane takes the 2D path. (16 values)"},
     {"ChildPlacement::opacity", "0 to 1. It multiplies the child's own opacity. A child with opacity 0 is not drawn and does not get the pointer."},
@@ -9674,6 +9892,7 @@ const DocEntry kDocs[] = {
     {"Context::beginTransaction", "Group this thread's following changes; they apply together at rfCommitTransaction."},
     {"Context::bind", "Bind a node property to a data path."},
     {"Context::bindStoreQuery", "Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed."},
+    {"Context::cancel", "End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason."},
     {"Context::cancelTimer", "Stop the timer with this name. RF_EMPTY when there is none."},
     {"Context::codeEditorApplyEdits", "Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step."},
     {"Context::codeEditorAttachScript", "Let the script host of the code a code editor shows answer the editor's requests: the completion list, the doc beside it and on hover, and signature help come from its complete, hover and signature callbacks. rfCodeEditorNextEvent answers the requests before it gives the events to the app. A script of 0 and an empty file detach the editor. RF_EMPTY when no host takes the code."},
@@ -9692,6 +9911,7 @@ const DocEntry kDocs[] = {
     {"Context::codeEditorStopLanguageServer", "The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it."},
     {"Context::commitTransaction", "Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction."},
     {"Context::compileScripts", "Build the script sections of every markup file of the assets (rfSetAssetDirectory) ahead of time, with the registered hosts whose compile stage gives bytes, and write the artifacts to a folder: what `rf-bundle pack --compile-scripts` runs for a release build. An app that loads the bundle starts them from there and compiles nothing. pCount gets the number of files written. RF_ERROR_PARSE when a section does not build (rfNextDiagnostic says where); the others are written."},
+    {"Context::createCancelGroup", "Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel."},
     {"Context::createMesh", "Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied."},
     {"Context::createNode", "Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame."},
     {"Context::createOwner", "Make an owner (a plugin, a script file). It is not current yet: see rfSetCurrentOwner."},
@@ -9704,6 +9924,7 @@ const DocEntry kDocs[] = {
     {"Context::dataGridSetCell", "Set a cell from code, as the user would: an RF_GRID_EVENT_CHANGE follows (with the on-change action), so undo and redo can use it. RF_ERROR_INVALID_ARGUMENT when the cell does not exist or the value does not fit."},
     {"Context::dataGridSetColumnTemplate", "Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read."},
     {"Context::dataGridSetData", "Show columns and rows in a data-grid, kept in memory by the grid (it sorts and edits them itself). Each RfRow has one field per column, found by the column's key; a missing field is an empty cell. Values: STRING is text (CHOICE too), FLOAT or INT a number, BOOL a check box, COLOR a color, NULL empty. Calling it again replaces everything. Needs rfEnableWidgets."},
+    {"Context::destroyCancelGroup", "Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid."},
     {"Context::destroyMesh", "Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name."},
     {"Context::destroyNode", "Destroy a node and its subtree."},
     {"Context::destroyOwner", "Remove everything the owner registered: its nodes are destroyed (with their children); the nodes of its types and components are destroyed, and the types stay known but draw nothing and get no callbacks until they are registered again; its stylesheets, property schemas, images, drawings, render targets, meshes and timers are removed. If it was current, the app (0) is current again. The handle becomes invalid."},
@@ -9737,6 +9958,7 @@ const DocEntry kDocs[] = {
     {"Context::finishTransitions", "End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust."},
     {"Context::focus", "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus."},
     {"Context::getAtomName", "The string of an atom; the pointer is valid for the context's lifetime."},
+    {"Context::getCancelReason", "Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs."},
     {"Context::getChildCount", "How many children a node has."},
     {"Context::getChildren", "The children of a node in order. Two-call idiom: pass NULL to get the count, then an array."},
     {"Context::getComputedValue", "The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call."},
@@ -9759,6 +9981,7 @@ const DocEntry kDocs[] = {
     {"Context::getProperty", "Read a property (the default when unset). String data is valid until the node changes."},
     {"Context::getPropertyInfo", "Property `index` (0..propertyCount) of a type, base type properties first."},
     {"Context::getRoot", "The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none."},
+    {"Context::getRoute", "Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START."},
     {"Context::getSchemaJson", "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime."},
     {"Context::getScriptDiagnostics", "The problems of a section since its last load or reload, with places in the section's text (what an editor that shows the text marks in its gutter). Two-call idiom: pass NULL to get the count, then an array."},
     {"Context::getScriptInfo", "A script section: its type, text, place in its file, component or document, owner. RF_ERROR_INVALID_HANDLE when it is gone."},
@@ -9779,6 +10002,7 @@ const DocEntry kDocs[] = {
     {"Context::loadMarkupFile", "Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing."},
     {"Context::loadPlugins", "Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web)."},
     {"Context::markTargetDirty", "The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window."},
+    {"Context::navigate", "Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move."},
     {"Context::nextAction", "Take the next queued action, or RF_EMPTY."},
     {"Context::nextDiagnostic", "Take the oldest diagnostic, or RF_EMPTY when there is none."},
     {"Context::nodeGraphConvertPoint", "Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph."},
@@ -9951,6 +10175,7 @@ const DocEntry kDocs[] = {
     {"FetchInfo::actionName", "Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none."},
     {"FetchInfo::bearerToken", "Authorization: Bearer with this token, or NULL. It is never logged."},
     {"FetchInfo::body", "BYTES, TEXT, JSON."},
+    {"FetchInfo::cancelGroup", "The request stops when this group ends (fetch's signal): RF_NET_ERROR_CANCELLED, or RF_NET_ERROR_TIMEOUT for a group that timed out. 0: none."},
     {"FetchInfo::contentType", "The Content-Type of the body, or NULL for the kind's own."},
     {"FetchInfo::customMethod", "RF_HTTP_METHOD_CUSTOM: the method, like 'PURGE'. Else NULL."},
     {"FetchInfo::fields", "FORM, MULTIPART."},
@@ -10051,6 +10276,11 @@ const DocEntry kDocs[] = {
     {"NativeWidget::paint", "Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled)."},
     {"NativeWidget::propsChanged", "Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this."},
     {"NativeWidget::setRegion", "A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. NULL: no property can be changed (except values of accessibility nodes)."},
+    {"NavigateInfo", "Where rfNavigate goes. Zero it and set sType and kind."},
+    {"NavigateInfo::delta", "GO: how many entries to move."},
+    {"NavigateInfo::scheme", "The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path."},
+    {"NavigateInfo::url", "START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set)."},
+    {"NavigateKind", "What rfNavigate does."},
     {"NetError", "Why a request or a socket failed."},
     {"Node", "Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever. [own: weak]"},
     {"Node::isNull", "True for the null handle (0)."},
@@ -10167,6 +10397,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_LOAD", "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"},
     {"RF_ACTION_LONG_PRESS", "on-long-press: a press was held for 0.5 s without moving (rfUpdate queues it)"},
     {"RF_ACTION_MOTION_END", "A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)"},
+    {"RF_ACTION_NAVIGATE", "The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)"},
     {"RF_ACTION_NET", "A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it)"},
     {"RF_ACTION_PAN", "on-pan: the pointer moved; dx, dy from the press, vx, vy the speed"},
     {"RF_ACTION_PAN_CANCEL", "on-pan: Escape, or the system took the pointer"},
@@ -10196,6 +10427,10 @@ const DocEntry kDocs[] = {
     {"RF_APP_EVENT_RESIZED", "window, width, height, scale: the window got a new size."},
     {"RF_APP_EVENT_SCALE_CHANGED", "window, scale: the window moved to a screen with another scale (RESIZED comes too)."},
     {"RF_APP_HEADLESS_BIT", "Invisible windows that only get the events you inject (tests, CI): the headless backend and the CPU renderer. RF_PLATFORM=headless does the same."},
+    {"RF_CANCEL_REASON_CANCELLED", "rfCancel (an AbortError on the web)."},
+    {"RF_CANCEL_REASON_GONE", "Its node was destroyed (the screen or the route went away)."},
+    {"RF_CANCEL_REASON_NONE", "It has not ended."},
+    {"RF_CANCEL_REASON_TIMEOUT", "Its timeoutMs passed (a TimeoutError on the web). Its requests end with RF_NET_ERROR_TIMEOUT."},
     {"RF_CHILD_SPACE_ANIMATING_BIT", "The transforms change from frame to frame: the engine keeps the picture of each placed child and only moves it (text in it is gray while it moves). Clear it when the motion ends."},
     {"RF_CHILD_SPACE_BACKFACE_HIDDEN_BIT", "A child that shows its back is not drawn and not hit."},
     {"RF_CHILD_SPACE_ORIGIN_BIT", "originX and originY are set. Without it the eye looks at the middle of the content box."},
@@ -10291,6 +10526,7 @@ const DocEntry kDocs[] = {
     {"RF_FEATURE_NODE_GRAPH_BIT", "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."},
     {"RF_FEATURE_PSD_BIT", "PSD images."},
     {"RF_FEATURE_QOI_BIT", "QOI images."},
+    {"RF_FEATURE_ROUTER_BIT", "The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types."},
     {"RF_FEATURE_SANDBOX_BIT", "Documents that are not trusted: rfLoadDocument (feature sandbox)."},
     {"RF_FEATURE_STORE_BIT", "The local database rf-store (feature store): rfCreateStore and the other store functions."},
     {"RF_FEATURE_SYSTEM_FONTS_BIT", "The fonts installed on the system (feature system-fonts)."},
@@ -10401,8 +10637,12 @@ const DocEntry kDocs[] = {
     {"RF_MOTION_KIND_SET", "Jump to `to` now (a finger that drags). A running motion stops."},
     {"RF_MOTION_KIND_SNAP", "A fling with `velocity` that comes to rest on the point of pPoints nearest to where a plain decay would rest, by a spring (a carousel, a sheet with stops)."},
     {"RF_MOTION_KIND_SPRING", "A spring to `to`, from the value now (or `from`), with the start speed `velocity`. stiffness and damping shape it."},
+    {"RF_NAVIGATE_GO", "Move delta entries in the history: -1 is back, 1 is forward."},
+    {"RF_NAVIGATE_PUSH", "Go to url (resolved like a link from the current page): a new entry."},
+    {"RF_NAVIGATE_REPLACE", "Go to url in place of the current entry."},
+    {"RF_NAVIGATE_START", "Read the route table of the markup (<routes>) and show url: the first entry. Call it once, after the markup is loaded."},
     {"RF_NET_ERROR_BLOCKED", "The policy of the node's sandboxed document refused a URL or an address."},
-    {"RF_NET_ERROR_CANCELLED", "rfFetchCancel."},
+    {"RF_NET_ERROR_CANCELLED", "rfFetchCancel, rfFetchRelease, or its cancel group ended."},
     {"RF_NET_ERROR_CLOSED", "The socket is closed."},
     {"RF_NET_ERROR_INVALID_REQUEST", "A header with a line break, a bad method or a bad close code."},
     {"RF_NET_ERROR_INVALID_URL", "The URL does not parse, or its scheme is not http(s) or ws(s)."},
@@ -10599,6 +10839,11 @@ const DocEntry kDocs[] = {
     {"RenderToImageInfo::width", "Logical width the root is laid out in; also the width of the picture without a node."},
     {"RendererPreference", "Which renderer the windows of an app use."},
     {"Result", "Result codes. Negative values are errors."},
+    {"RouteInfo", "Where the app is."},
+    {"RouteInfo::found", "False when no route matched (and there is no '*' route)."},
+    {"RouteInfo::historyIndex", "The place of the current entry in the history."},
+    {"RouteInfo::pattern", "The full pattern of the route ('/users/:id'); empty when no route matched."},
+    {"RouteInfo::url", "The current URL: path, query and hash."},
     {"Row", "One row of a data list: a key unique in the list, and its fields."},
     {"Scene3d", "The camera and the light of a scene (rfSetTargetScene)."},
     {"Scene3d::ambient", "Ambient color, 0xAARRGGBB."},

@@ -541,6 +541,12 @@ pub unsafe extern "C" fn rfFetch(context: RfContext, pInfo: *const RfFetchInfo, 
             Ok(r) => r,
             Err(r) => return r,
         };
+        if info.cancelGroup != 0 {
+            match crate::cancel::token(context, info.cancelGroup) {
+                Some(t) => req = req.signal(&t),
+                None => return fail(RF_ERROR_INVALID_HANDLE, format!("rfFetch: the cancel group {} does not exist", info.cancelGroup)),
+            }
+        }
         let action = match action_of(info.actionName, info.actionNameLength) {
             Ok(a) => a,
             Err(r) => return r,

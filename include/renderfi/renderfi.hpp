@@ -98,10 +98,13 @@ template <> inline RfImageProviderInfo init<RfImageProviderInfo>() { RfImageProv
 template <> inline RfDraw3d init<RfDraw3d>() { RfDraw3d v{}; v.sType = RF_STRUCTURE_TYPE_DRAW_3D; return v; }
 template <> inline RfScene3d init<RfScene3d>() { RfScene3d v{}; v.sType = RF_STRUCTURE_TYPE_SCENE_3D; return v; }
 template <> inline RfTargetPass init<RfTargetPass>() { RfTargetPass v{}; v.sType = RF_STRUCTURE_TYPE_TARGET_PASS; return v; }
+template <> inline RfCancelGroupInfo init<RfCancelGroupInfo>() { RfCancelGroupInfo v{}; v.sType = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO; return v; }
 template <> inline RfFetchInfo init<RfFetchInfo>() { RfFetchInfo v{}; v.sType = RF_STRUCTURE_TYPE_FETCH_INFO; return v; }
 template <> inline RfFetchEvent init<RfFetchEvent>() { RfFetchEvent v{}; v.sType = RF_STRUCTURE_TYPE_FETCH_EVENT; return v; }
 template <> inline RfSocketInfo init<RfSocketInfo>() { RfSocketInfo v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_INFO; return v; }
 template <> inline RfSocketEvent init<RfSocketEvent>() { RfSocketEvent v{}; v.sType = RF_STRUCTURE_TYPE_SOCKET_EVENT; return v; }
+template <> inline RfNavigateInfo init<RfNavigateInfo>() { RfNavigateInfo v{}; v.sType = RF_STRUCTURE_TYPE_NAVIGATE_INFO; return v; }
+template <> inline RfRouteInfo init<RfRouteInfo>() { RfRouteInfo v{}; v.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; return v; }
 template <> inline RfStoreInfo init<RfStoreInfo>() { RfStoreInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_INFO; return v; }
 template <> inline RfStoreCollectionInfo init<RfStoreCollectionInfo>() { RfStoreCollectionInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO; return v; }
 template <> inline RfStoreWriteInfo init<RfStoreWriteInfo>() { RfStoreWriteInfo v{}; v.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO; return v; }
@@ -2597,6 +2600,30 @@ struct TargetPass {
     operator RfTargetPass() const { return c(); }
 };
 
+/// How a cancel group ends. Zero it and set sType; zero means none for the rest.
+/// The C++ form of RfCancelGroupInfo: `c()` gives the C struct.
+struct CancelGroupInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO;
+    const void* pNext = nullptr;
+    /// The group ends when this group ends, with its reason (a group inside a group). 0: none.
+    RfCancelGroup parent{};
+    /// The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none.
+    RfNode node{};
+    /// The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never.
+    uint32_t timeoutMs{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfCancelGroupInfo c() const {
+        RfCancelGroupInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.parent = parent;
+        v.node = node;
+        v.timeoutMs = timeoutMs;
+        return v;
+    }
+    operator RfCancelGroupInfo() const { return c(); }
+};
+
 /// One HTTP header.
 /// The C++ form of RfHttpHeader: `c()` gives the C struct.
 struct HttpHeader {
@@ -2672,6 +2699,8 @@ struct FetchInfo {
     RfNode node{};
     /// Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none.
     std::string_view actionName{};
+    /// The request stops when this group ends (fetch's signal): RF_NET_ERROR_CANCELLED, or RF_NET_ERROR_TIMEOUT for a group that timed out. 0: none.
+    RfCancelGroup cancelGroup{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfFetchInfo c() const {
         RfFetchInfo v{};
@@ -2697,6 +2726,7 @@ struct FetchInfo {
         v.flags = flags;
         v.node = node;
         v.actionName = actionName.data(); v.actionNameLength = actionName.size();
+        v.cancelGroup = cancelGroup;
         return v;
     }
     operator RfFetchInfo() const { return c(); }
@@ -2813,6 +2843,65 @@ struct SocketEvent {
         return v;
     }
     operator RfSocketEvent() const { return c(); }
+};
+
+/// Where rfNavigate goes. Zero it and set sType and kind.
+/// The C++ form of RfNavigateInfo: `c()` gives the C struct.
+struct NavigateInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_NAVIGATE_INFO;
+    const void* pNext = nullptr;
+    RfNavigateKind kind{};
+    /// START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set).
+    std::string_view url{};
+    /// The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path.
+    std::string_view scheme{};
+    /// GO: how many entries to move.
+    int32_t delta{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfNavigateInfo c() const {
+        RfNavigateInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.kind = kind;
+        v.url = url.data(); v.urlLength = url.size();
+        v.scheme = scheme.data(); v.schemeLength = scheme.size();
+        v.delta = delta;
+        return v;
+    }
+    operator RfNavigateInfo() const { return c(); }
+};
+
+/// Where the app is.
+/// The C++ form of RfRouteInfo: `c()` gives the C struct.
+struct RouteInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_ROUTE_INFO;
+    const void* pNext = nullptr;
+    /// The current URL: path, query and hash.
+    std::string_view url{};
+    /// The full pattern of the route ('/users/:id'); empty when no route matched.
+    std::string_view pattern{};
+    /// False when no route matched (and there is no '*' route).
+    RfBool32 found{};
+    RfBool32 canGoBack{};
+    RfBool32 canGoForward{};
+    /// The place of the current entry in the history.
+    uint32_t historyIndex{};
+    uint32_t historyLength{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfRouteInfo c() const {
+        RfRouteInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.url = url.data(); v.urlLength = url.size();
+        v.pattern = pattern.data(); v.patternLength = pattern.size();
+        v.found = found;
+        v.canGoBack = canGoBack;
+        v.canGoForward = canGoForward;
+        v.historyIndex = historyIndex;
+        v.historyLength = historyLength;
+        return v;
+    }
+    operator RfRouteInfo() const { return c(); }
 };
 
 /// How rfCreateStore makes a store.
@@ -3053,6 +3142,26 @@ public:
 private:
     RfContext parent_;
     RfOwner h_;
+};
+
+/// A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed.
+/// Owns the handle: rfDestroyCancelGroup frees it when this goes (`release()` keeps it).
+class CancelGroup {
+public:
+    CancelGroup(RfContext parent, RfCancelGroup h) : parent_(parent), h_(h) {}
+    ~CancelGroup() { if (h_) rfDestroyCancelGroup(parent_, h_); }
+    CancelGroup(const CancelGroup&) = delete;
+    CancelGroup& operator=(const CancelGroup&) = delete;
+    CancelGroup(CancelGroup&& o) noexcept : parent_(o.parent_), h_(std::exchange(o.h_, 0)) {}
+    CancelGroup& operator=(CancelGroup&& o) noexcept { std::swap(parent_, o.parent_); std::swap(h_, o.h_); return *this; }
+    RfCancelGroup handle() const { return h_; }
+    operator RfCancelGroup() const { return h_; }
+    /// Give up ownership: the handle is not freed by this object.
+    RfCancelGroup release() { return std::exchange(h_, 0); }
+
+private:
+    RfContext parent_;
+    RfCancelGroup h_;
 };
 
 /// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed.
@@ -3542,6 +3651,15 @@ public:
     RfResult setTargetRenderer(std::string_view name, RfTargetRenderFn renderer, void* userData = nullptr) { return check(ctx_, rfSetTargetRenderer(ctx_, name.data(), name.size(), renderer, userData), "rfSetTargetRenderer"); }
     /// The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window.
     RfResult markTargetDirty(std::string_view name) { return check(ctx_, rfMarkTargetDirty(ctx_, name.data(), name.size()), "rfMarkTargetDirty"); }
+    /// Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel. [The result is owned by the caller: free it with rfDestroyCancelGroup.]
+    CancelGroup createCancelGroup(const RfCancelGroupInfo* pInfo) { RfCancelGroup pGroup{}; check(ctx_, rfCreateCancelGroup(ctx_, pInfo, &pGroup), "rfCreateCancelGroup"); return CancelGroup(ctx_, pGroup); }
+    CancelGroup createCancelGroup(const rf::CancelGroupInfo& pInfo) { RfCancelGroupInfo pInfo_ = pInfo.c(); return createCancelGroup(&pInfo_); }
+    /// End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason.
+    RfResult cancel(RfCancelGroup group) { return check(ctx_, rfCancel(ctx_, group), "rfCancel"); }
+    /// Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs.
+    RfCancelReason getCancelReason(RfCancelGroup group) { RfCancelReason pReason{}; check(ctx_, rfGetCancelReason(ctx_, group, &pReason), "rfGetCancelReason"); return pReason; }
+    /// Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.
+    RfResult destroyCancelGroup(RfCancelGroup group) { return check(ctx_, rfDestroyCancelGroup(ctx_, group), "rfDestroyCancelGroup"); }
     /// Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. [The result is owned by the caller: free it with rfFetchRelease.]
     Fetch fetch(const RfFetchInfo* pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) { RfFetch pFetch{}; check(ctx_, rfFetch(ctx_, pInfo, callback, userData, freeData, &pFetch), "rfFetch"); return Fetch(ctx_, pFetch); }
     Fetch fetch(const rf::FetchInfo& pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData) { RfFetchInfo pInfo_ = pInfo.c(); return fetch(&pInfo_, callback, userData, freeData); }
@@ -3588,6 +3706,11 @@ public:
     std::string_view storageGetKey(uint32_t index) { const char* pKey = nullptr; size_t pKeyLength = 0; check(ctx_, rfStorageGetKey(ctx_, index, &pKey, &pKeyLength), "rfStorageGetKey"); return std::string_view(pKey, pKeyLength); }
     /// How many keys the store has.
     uint32_t storageGetCount() { uint32_t pCount{}; check(ctx_, rfStorageGetCount(ctx_, &pCount), "rfStorageGetCount"); return pCount; }
+    /// Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move.
+    RfResult navigate(const RfNavigateInfo* pInfo) { return check(ctx_, rfNavigate(ctx_, pInfo), "rfNavigate"); }
+    RfResult navigate(const rf::NavigateInfo& pInfo) { RfNavigateInfo pInfo_ = pInfo.c(); return navigate(&pInfo_); }
+    /// Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START. [The result is valid until what it describes changes.]
+    std::optional<RfRouteInfo> getRoute() { RfRouteInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; if (check(ctx_, rfGetRoute(ctx_, &pInfo), "rfGetRoute") == RF_EMPTY) return std::nullopt; return pInfo; }
     /// Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed.
     RfResult bindStoreQuery(RfStoreQuery query, const RfStoreViewInfo* pInfo) { return check(ctx_, rfBindStoreQuery(ctx_, query, pInfo), "rfBindStoreQuery"); }
     RfResult bindStoreQuery(RfStoreQuery query, const rf::StoreViewInfo& pInfo) { RfStoreViewInfo pInfo_ = pInfo.c(); return bindStoreQuery(query, &pInfo_); }
@@ -4154,6 +4277,38 @@ private:
     std::vector<Wait<RfAppEvent, AppEventAnswer>> appevent_;
     std::vector<Wait<RfAction, ActionAnswer>> action_;
 };
+
+/// The answer of fetchAsync: the RfFetchEvent the request ended with and its strings copied.
+struct FetchEventAnswer {
+    RfFetch handle{};
+    RfFetchEvent event{};
+    std::string message;
+};
+
+/// Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. The future completes when the callback gets RF_FETCH_EVENT_DONE.
+inline std::future<FetchEventAnswer> fetchAsync(RfContext context, const RfFetchInfo* pInfo) {
+    struct Call { std::promise<FetchEventAnswer> promise; bool done = false; };
+    Call* call = new Call();
+    std::future<FetchEventAnswer> future = call->promise.get_future();
+    RfFetchFn done = [](void* userData, RfFetch fetch, const RfFetchEvent* pEvent) {
+        Call* c = static_cast<Call*>(userData);
+        if (c->done || pEvent->type != RF_FETCH_EVENT_DONE) return;
+        c->done = true;
+        FetchEventAnswer a;
+        a.handle = fetch;
+        a.event = *pEvent;
+        a.message = keyBytes(pEvent->message, pEvent->messageLength);
+        c->promise.set_value(std::move(a));
+    };
+    RfNetFreeFn release = [](void* user) { delete static_cast<Call*>(user); };
+    RfFetch pFetch{};
+    RfResult r = rfFetch(context, pInfo, done, call, release, &pFetch);
+    if (r < 0) {
+        delete call;
+        check(context, r, "rfFetch");
+    }
+    return future;
+}
 
 namespace get {
 

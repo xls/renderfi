@@ -179,6 +179,9 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO = 74,
     RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO = 75,
     RF_STRUCTURE_TYPE_WIDGET_PROBLEM = 76,
+    RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO = 77,
+    RF_STRUCTURE_TYPE_NAVIGATE_INFO = 78,
+    RF_STRUCTURE_TYPE_ROUTE_INFO = 79,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -298,6 +301,7 @@ typedef enum RfActionEvent {
     RF_ACTION_ROTATE = 34, /* on-rotate: payload the angle since the start, in degrees */
     RF_ACTION_ROTATE_END = 35, /* on-rotate: the turn ended; payload the last angle */
     RF_ACTION_MOTION_END = 36, /* A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it) */
+    RF_ACTION_NAVIGATE = 37, /* The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it) */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -1147,6 +1151,7 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_CPU_RENDERER_BIT = 0x02000000, /* The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail. */
     RF_FEATURE_NET_BIT = 0x04000000, /* The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions. */
     RF_FEATURE_NODE_GRAPH_BIT = 0x10000000, /* The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions. */
+    RF_FEATURE_ROUTER_BIT = 0x20000000, /* The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types. */
     RF_FEATURE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
 } RfFeatureFlagBits;
 typedef uint32_t RfFeatureFlags;
@@ -2218,6 +2223,27 @@ typedef struct RfTargetPass {
 /* Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it. [thread: worker, reenter: none] */
 typedef void (RF_CALL *RfTargetRenderFn)(void* userData, const RfTargetPass* pPass);
 
+/* A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed. [own: caller, destroy: rfDestroyCancelGroup] */
+typedef uint64_t RfCancelGroup;
+
+/* Why a cancel group ended. */
+typedef enum RfCancelReason {
+    RF_CANCEL_REASON_NONE = 0, /* It has not ended. */
+    RF_CANCEL_REASON_CANCELLED = 1, /* rfCancel (an AbortError on the web). */
+    RF_CANCEL_REASON_TIMEOUT = 2, /* Its timeoutMs passed (a TimeoutError on the web). Its requests end with RF_NET_ERROR_TIMEOUT. */
+    RF_CANCEL_REASON_GONE = 3, /* Its node was destroyed (the screen or the route went away). */
+    RF_CANCEL_REASON_MAX_ENUM = 0x7FFFFFFF
+} RfCancelReason;
+
+/* How a cancel group ends. Zero it and set sType; zero means none for the rest. */
+typedef struct RfCancelGroupInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfCancelGroup parent; /* The group ends when this group ends, with its reason (a group inside a group). 0: none. */
+    RfNode node; /* The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none. */
+    uint32_t timeoutMs; /* The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never. */
+} RfCancelGroupInfo;
+
 /* An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease] */
 typedef uint64_t RfFetch;
 
@@ -2266,7 +2292,7 @@ typedef enum RfNetError {
     RF_NET_ERROR_IO = 3, /* The connection failed: no such host, refused, reset. */
     RF_NET_ERROR_TLS = 4, /* TLS failed, for example a certificate that is not valid. */
     RF_NET_ERROR_TIMEOUT = 5, /* The time limit passed. */
-    RF_NET_ERROR_CANCELLED = 6, /* rfFetchCancel. */
+    RF_NET_ERROR_CANCELLED = 6, /* rfFetchCancel, rfFetchRelease, or its cancel group ended. */
     RF_NET_ERROR_TOO_LARGE = 7, /* The body is larger than maxBytes. */
     RF_NET_ERROR_TOO_MANY_REDIRECTS = 8, /* More redirects than maxRedirects. */
     RF_NET_ERROR_PROTOCOL = 9, /* The server broke the HTTP or WebSocket rules. */
@@ -2327,6 +2353,7 @@ typedef struct RfFetchInfo {
     RfNode node; /* A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app. */
     const char* actionName; /* Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none. [nullable] */
     size_t actionNameLength;
+    RfCancelGroup cancelGroup; /* The request stops when this group ends (fetch's signal): RF_NET_ERROR_CANCELLED, or RF_NET_ERROR_TIMEOUT for a group that timed out. 0: none. */
 } RfFetchInfo;
 
 /* What happened to a request. */
@@ -2425,6 +2452,42 @@ typedef struct RfSocketEvent {
 
 /* An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited] */
 typedef void (RF_CALL *RfSocketFn)(void* userData, RfSocket socket, const RfSocketEvent* pEvent);
+
+/* What rfNavigate does. */
+typedef enum RfNavigateKind {
+    RF_NAVIGATE_START = 0, /* Read the route table of the markup (<routes>) and show url: the first entry. Call it once, after the markup is loaded. */
+    RF_NAVIGATE_PUSH = 1, /* Go to url (resolved like a link from the current page): a new entry. */
+    RF_NAVIGATE_REPLACE = 2, /* Go to url in place of the current entry. */
+    RF_NAVIGATE_GO = 3, /* Move delta entries in the history: -1 is back, 1 is forward. */
+    RF_NAVIGATE_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfNavigateKind;
+
+/* Where rfNavigate goes. Zero it and set sType and kind. */
+typedef struct RfNavigateInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfNavigateKind kind;
+    const char* url; /* START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set). [nullable] */
+    size_t urlLength;
+    const char* scheme; /* The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path. [nullable] */
+    size_t schemeLength;
+    int32_t delta; /* GO: how many entries to move. */
+} RfNavigateInfo;
+
+/* Where the app is. */
+typedef struct RfRouteInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* url; /* The current URL: path, query and hash. */
+    size_t urlLength;
+    const char* pattern; /* The full pattern of the route ('/users/:id'); empty when no route matched. */
+    size_t patternLength;
+    RfBool32 found; /* False when no route matched (and there is no '*' route). */
+    RfBool32 canGoBack;
+    RfBool32 canGoForward;
+    uint32_t historyIndex; /* The place of the current entry in the history. */
+    uint32_t historyLength;
+} RfRouteInfo;
 
 /* A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore] */
 typedef struct RfStore_T* RfStore;
@@ -2909,6 +2972,10 @@ typedef RfResult (RF_CALL *PFN_rfDestroyMesh)(RfContext context, const char* nam
 typedef RfResult (RF_CALL *PFN_rfSetTargetScene)(RfContext context, const char* name, size_t nameLength, const RfScene3d* pScene, const RfDraw3d* pDraws, uint32_t drawCount);
 typedef RfResult (RF_CALL *PFN_rfSetTargetRenderer)(RfContext context, const char* name, size_t nameLength, RfTargetRenderFn renderer, void* userData);
 typedef RfResult (RF_CALL *PFN_rfMarkTargetDirty)(RfContext context, const char* name, size_t nameLength);
+typedef RfResult (RF_CALL *PFN_rfCreateCancelGroup)(RfContext context, const RfCancelGroupInfo* pInfo, RfCancelGroup* pGroup);
+typedef RfResult (RF_CALL *PFN_rfCancel)(RfContext context, RfCancelGroup group);
+typedef RfResult (RF_CALL *PFN_rfGetCancelReason)(RfContext context, RfCancelGroup group, RfCancelReason* pReason);
+typedef RfResult (RF_CALL *PFN_rfDestroyCancelGroup)(RfContext context, RfCancelGroup group);
 typedef RfResult (RF_CALL *PFN_rfFetch)(RfContext context, const RfFetchInfo* pInfo, RfFetchFn callback, void* userData, RfNetFreeFn freeData, RfFetch* pFetch);
 typedef RfResult (RF_CALL *PFN_rfFetchGetState)(RfContext context, RfFetch fetch, RfFetchEvent* pState);
 typedef RfResult (RF_CALL *PFN_rfFetchGetHeader)(RfContext context, RfFetch fetch, const char* name, size_t nameLength, const char** pValue, size_t* pValueLength);
@@ -2931,6 +2998,8 @@ typedef RfResult (RF_CALL *PFN_rfStorageRemoveItem)(RfContext context, const cha
 typedef RfResult (RF_CALL *PFN_rfStorageClear)(RfContext context);
 typedef RfResult (RF_CALL *PFN_rfStorageGetKey)(RfContext context, uint32_t index, const char** pKey, size_t* pKeyLength);
 typedef RfResult (RF_CALL *PFN_rfStorageGetCount)(RfContext context, uint32_t* pCount);
+typedef RfResult (RF_CALL *PFN_rfNavigate)(RfContext context, const RfNavigateInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfGetRoute)(RfContext context, RfRouteInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfCreateStore)(const RfStoreInfo* pInfo, RfStore* pStore);
 typedef RfResult (RF_CALL *PFN_rfDestroyStore)(RfStore store);
 typedef RfResult (RF_CALL *PFN_rfDefineStoreCollection)(RfStore store, const RfStoreCollectionInfo* pInfo);
@@ -4339,7 +4408,23 @@ RF_API RfResult RF_CALL rfSetTargetRenderer(RfContext context, const char* name,
  */
 RF_API RfResult RF_CALL rfMarkTargetDirty(RfContext context, const char* name, size_t nameLength);
 
-/* Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. [thread: owner] [feature: net]
+/* Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel. [thread: owner]
+ * pGroup (out, destroy=rfDestroyCancelGroup)
+ */
+RF_API RfResult RF_CALL rfCreateCancelGroup(RfContext context, const RfCancelGroupInfo* pInfo, RfCancelGroup* pGroup);
+
+/* End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason. [thread: owner] */
+RF_API RfResult RF_CALL rfCancel(RfContext context, RfCancelGroup group);
+
+/* Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs. [thread: owner, read]
+ * pReason (out)
+ */
+RF_API RfResult RF_CALL rfGetCancelReason(RfContext context, RfCancelGroup group, RfCancelReason* pReason);
+
+/* Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid. [thread: owner] */
+RF_API RfResult RF_CALL rfDestroyCancelGroup(RfContext context, RfCancelGroup group);
+
+/* Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. [thread: owner] [feature: net] [async: done when callback gets an event whose type is RF_FETCH_EVENT_DONE]
  * callback (in, optional): NULL: no callback (use actions or rfFetchGetState).
  * userData (in, optional): Given to callback and to freeData.
  * freeData (in, optional): Called once when the request is released.
@@ -4455,6 +4540,14 @@ RF_API RfResult RF_CALL rfStorageGetKey(RfContext context, uint32_t index, const
  * pCount (out)
  */
 RF_API RfResult RF_CALL rfStorageGetCount(RfContext context, uint32_t* pCount);
+
+/* Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move. [thread: owner] [feature: router] [may return RF_EMPTY] */
+RF_API RfResult RF_CALL rfNavigate(RfContext context, const RfNavigateInfo* pInfo);
+
+/* Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START. [thread: owner, read] [feature: router] [may return RF_EMPTY]
+ * pInfo (out, life=change)
+ */
+RF_API RfResult RF_CALL rfGetRoute(RfContext context, RfRouteInfo* pInfo);
 
 /* Make a store. The calling thread becomes its owner (call it on the UI thread). With a backend other than MEMORY, define the collections first: the saved records are read by the first call that uses the store after that (rfWriteStore, rfApplyStore, rfCreateStoreQuery). RF_ERROR_IO when the files cannot be used (rfGetLastError says why). See docs/guide/data-store.md. [thread: free] [feature: store]
  * pStore (out, destroy=rfDestroyStore)

@@ -625,6 +625,20 @@ pub unsafe extern "C" fn rfStorageGetCount(_: RfContext, _: *mut u32) -> RfResul
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
+/// Without the `router` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "router"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfNavigate(_: RfContext, _: *const RfNavigateInfo) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `router` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "router"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetRoute(_: RfContext, _: *mut RfRouteInfo) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
 /// Without the `store` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
 #[cfg(not(feature = "store"))]
 #[unsafe(no_mangle)]
@@ -1009,6 +1023,10 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetTargetScene = rfSetTargetScene;
         const _: $crate::generated::PFN_rfSetTargetRenderer = rfSetTargetRenderer;
         const _: $crate::generated::PFN_rfMarkTargetDirty = rfMarkTargetDirty;
+        const _: $crate::generated::PFN_rfCreateCancelGroup = rfCreateCancelGroup;
+        const _: $crate::generated::PFN_rfCancel = rfCancel;
+        const _: $crate::generated::PFN_rfGetCancelReason = rfGetCancelReason;
+        const _: $crate::generated::PFN_rfDestroyCancelGroup = rfDestroyCancelGroup;
         const _: $crate::generated::PFN_rfFetch = rfFetch;
         const _: $crate::generated::PFN_rfFetchGetState = rfFetchGetState;
         const _: $crate::generated::PFN_rfFetchGetHeader = rfFetchGetHeader;
@@ -1031,6 +1049,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfStorageClear = rfStorageClear;
         const _: $crate::generated::PFN_rfStorageGetKey = rfStorageGetKey;
         const _: $crate::generated::PFN_rfStorageGetCount = rfStorageGetCount;
+        const _: $crate::generated::PFN_rfNavigate = rfNavigate;
+        const _: $crate::generated::PFN_rfGetRoute = rfGetRoute;
         const _: $crate::generated::PFN_rfCreateStore = rfCreateStore;
         const _: $crate::generated::PFN_rfDestroyStore = rfDestroyStore;
         const _: $crate::generated::PFN_rfDefineStoreCollection = rfDefineStoreCollection;
@@ -1070,6 +1090,7 @@ macro_rules! rf_proc_table {
             ("rfBeginTransaction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBeginTransaction, unsafe extern "C" fn()>(rfBeginTransaction) })),
             ("rfBind", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBind, unsafe extern "C" fn()>(rfBind) })),
             ("rfBindStoreQuery", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBindStoreQuery, unsafe extern "C" fn()>(rfBindStoreQuery) })),
+            ("rfCancel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCancel, unsafe extern "C" fn()>(rfCancel) })),
             ("rfCancelTimer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCancelTimer, unsafe extern "C" fn()>(rfCancelTimer) })),
             ("rfCheckNativeWidgets", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCheckNativeWidgets, unsafe extern "C" fn()>(rfCheckNativeWidgets) })),
             ("rfChildrenGetCount", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenGetCount, unsafe extern "C" fn()>(rfChildrenGetCount) })),
@@ -1096,6 +1117,7 @@ macro_rules! rf_proc_table {
             ("rfCommitTransaction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCommitTransaction, unsafe extern "C" fn()>(rfCommitTransaction) })),
             ("rfCompileScripts", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCompileScripts, unsafe extern "C" fn()>(rfCompileScripts) })),
             ("rfCreateApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateApp, unsafe extern "C" fn()>(rfCreateApp) })),
+            ("rfCreateCancelGroup", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateCancelGroup, unsafe extern "C" fn()>(rfCreateCancelGroup) })),
             ("rfCreateContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateContext, unsafe extern "C" fn()>(rfCreateContext) })),
             ("rfCreateMesh", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateMesh, unsafe extern "C" fn()>(rfCreateMesh) })),
             ("rfCreateNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateNode, unsafe extern "C" fn()>(rfCreateNode) })),
@@ -1114,6 +1136,7 @@ macro_rules! rf_proc_table {
             ("rfDataGridSetData", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDataGridSetData, unsafe extern "C" fn()>(rfDataGridSetData) })),
             ("rfDefineStoreCollection", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDefineStoreCollection, unsafe extern "C" fn()>(rfDefineStoreCollection) })),
             ("rfDestroyApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyApp, unsafe extern "C" fn()>(rfDestroyApp) })),
+            ("rfDestroyCancelGroup", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyCancelGroup, unsafe extern "C" fn()>(rfDestroyCancelGroup) })),
             ("rfDestroyContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyContext, unsafe extern "C" fn()>(rfDestroyContext) })),
             ("rfDestroyMesh", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyMesh, unsafe extern "C" fn()>(rfDestroyMesh) })),
             ("rfDestroyNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDestroyNode, unsafe extern "C" fn()>(rfDestroyNode) })),
@@ -1158,6 +1181,7 @@ macro_rules! rf_proc_table {
             ("rfFocusWindow", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFocusWindow, unsafe extern "C" fn()>(rfFocusWindow) })),
             ("rfGetApiVersion", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetApiVersion, unsafe extern "C" fn()>(rfGetApiVersion) })),
             ("rfGetAtomName", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetAtomName, unsafe extern "C" fn()>(rfGetAtomName) })),
+            ("rfGetCancelReason", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetCancelReason, unsafe extern "C" fn()>(rfGetCancelReason) })),
             ("rfGetChildCount", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetChildCount, unsafe extern "C" fn()>(rfGetChildCount) })),
             ("rfGetChildren", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetChildren, unsafe extern "C" fn()>(rfGetChildren) })),
             ("rfGetComputedValue", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetComputedValue, unsafe extern "C" fn()>(rfGetComputedValue) })),
@@ -1183,6 +1207,7 @@ macro_rules! rf_proc_table {
             ("rfGetProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetProperty, unsafe extern "C" fn()>(rfGetProperty) })),
             ("rfGetPropertyInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetPropertyInfo, unsafe extern "C" fn()>(rfGetPropertyInfo) })),
             ("rfGetRoot", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetRoot, unsafe extern "C" fn()>(rfGetRoot) })),
+            ("rfGetRoute", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetRoute, unsafe extern "C" fn()>(rfGetRoute) })),
             ("rfGetSchemaJson", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetSchemaJson, unsafe extern "C" fn()>(rfGetSchemaJson) })),
             ("rfGetScriptDiagnostics", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetScriptDiagnostics, unsafe extern "C" fn()>(rfGetScriptDiagnostics) })),
             ("rfGetScriptInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetScriptInfo, unsafe extern "C" fn()>(rfGetScriptInfo) })),
@@ -1217,6 +1242,7 @@ macro_rules! rf_proc_table {
             ("rfLoadMarkupFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadMarkupFile, unsafe extern "C" fn()>(rfLoadMarkupFile) })),
             ("rfLoadPlugins", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadPlugins, unsafe extern "C" fn()>(rfLoadPlugins) })),
             ("rfMarkTargetDirty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMarkTargetDirty, unsafe extern "C" fn()>(rfMarkTargetDirty) })),
+            ("rfNavigate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNavigate, unsafe extern "C" fn()>(rfNavigate) })),
             ("rfNextAction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAction, unsafe extern "C" fn()>(rfNextAction) })),
             ("rfNextAppEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAppEvent, unsafe extern "C" fn()>(rfNextAppEvent) })),
             ("rfNextDiagnostic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextDiagnostic, unsafe extern "C" fn()>(rfNextDiagnostic) })),
@@ -1683,6 +1709,10 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetTargetScene", "owner"),
     ("rfSetTargetRenderer", "owner"),
     ("rfMarkTargetDirty", "owner"),
+    ("rfCreateCancelGroup", "owner"),
+    ("rfCancel", "owner"),
+    ("rfGetCancelReason", "owner"),
+    ("rfDestroyCancelGroup", "owner"),
     ("rfFetch", "owner"),
     ("rfFetchGetState", "owner"),
     ("rfFetchGetHeader", "owner"),
@@ -1705,6 +1735,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfStorageClear", "owner"),
     ("rfStorageGetKey", "owner"),
     ("rfStorageGetCount", "owner"),
+    ("rfNavigate", "owner"),
+    ("rfGetRoute", "owner"),
     ("rfCreateStore", "free"),
     ("rfDestroyStore", "owner"),
     ("rfDefineStoreCollection", "owner"),
@@ -2621,6 +2653,12 @@ const _: () = {
     assert!(offset_of!(RfTargetPass, height) == 100);
     assert!(offset_of!(RfTargetPass, frameIndex) == 104);
     assert!(offset_of!(RfTargetPass, framesInFlight) == 108);
+    assert!(size_of::<RfCancelGroupInfo>() == 40 && align_of::<RfCancelGroupInfo>() == 8);
+    assert!(offset_of!(RfCancelGroupInfo, sType) == 0);
+    assert!(offset_of!(RfCancelGroupInfo, pNext) == 8);
+    assert!(offset_of!(RfCancelGroupInfo, parent) == 16);
+    assert!(offset_of!(RfCancelGroupInfo, node) == 24);
+    assert!(offset_of!(RfCancelGroupInfo, timeoutMs) == 32);
     assert!(size_of::<RfHttpHeader>() == 32 && align_of::<RfHttpHeader>() == 8);
     assert!(offset_of!(RfHttpHeader, name) == 0);
     assert!(offset_of!(RfHttpHeader, nameLength) == 8);
@@ -2635,7 +2673,7 @@ const _: () = {
     assert!(offset_of!(RfFormField, fileNameLength) == 40);
     assert!(offset_of!(RfFormField, contentType) == 48);
     assert!(offset_of!(RfFormField, contentTypeLength) == 56);
-    assert!(size_of::<RfFetchInfo>() == 216 && align_of::<RfFetchInfo>() == 8);
+    assert!(size_of::<RfFetchInfo>() == 224 && align_of::<RfFetchInfo>() == 8);
     assert!(offset_of!(RfFetchInfo, sType) == 0);
     assert!(offset_of!(RfFetchInfo, pNext) == 8);
     assert!(offset_of!(RfFetchInfo, url) == 16);
@@ -2665,6 +2703,7 @@ const _: () = {
     assert!(offset_of!(RfFetchInfo, node) == 192);
     assert!(offset_of!(RfFetchInfo, actionName) == 200);
     assert!(offset_of!(RfFetchInfo, actionNameLength) == 208);
+    assert!(offset_of!(RfFetchInfo, cancelGroup) == 216);
     assert!(size_of::<RfFetchEvent>() == 80 && align_of::<RfFetchEvent>() == 8);
     assert!(offset_of!(RfFetchEvent, sType) == 0);
     assert!(offset_of!(RfFetchEvent, pNext) == 8);
@@ -2707,6 +2746,27 @@ const _: () = {
     assert!(offset_of!(RfSocketEvent, code) == 72);
     assert!(offset_of!(RfSocketEvent, clean) == 76);
     assert!(offset_of!(RfSocketEvent, error) == 80);
+    assert!(size_of::<RfNavigateInfo>() == 64 && align_of::<RfNavigateInfo>() == 8);
+    assert!(offset_of!(RfNavigateInfo, sType) == 0);
+    assert!(offset_of!(RfNavigateInfo, pNext) == 8);
+    assert!(offset_of!(RfNavigateInfo, kind) == 16);
+    assert!(offset_of!(RfNavigateInfo, url) == 24);
+    assert!(offset_of!(RfNavigateInfo, urlLength) == 32);
+    assert!(offset_of!(RfNavigateInfo, scheme) == 40);
+    assert!(offset_of!(RfNavigateInfo, schemeLength) == 48);
+    assert!(offset_of!(RfNavigateInfo, delta) == 56);
+    assert!(size_of::<RfRouteInfo>() == 72 && align_of::<RfRouteInfo>() == 8);
+    assert!(offset_of!(RfRouteInfo, sType) == 0);
+    assert!(offset_of!(RfRouteInfo, pNext) == 8);
+    assert!(offset_of!(RfRouteInfo, url) == 16);
+    assert!(offset_of!(RfRouteInfo, urlLength) == 24);
+    assert!(offset_of!(RfRouteInfo, pattern) == 32);
+    assert!(offset_of!(RfRouteInfo, patternLength) == 40);
+    assert!(offset_of!(RfRouteInfo, found) == 48);
+    assert!(offset_of!(RfRouteInfo, canGoBack) == 52);
+    assert!(offset_of!(RfRouteInfo, canGoForward) == 56);
+    assert!(offset_of!(RfRouteInfo, historyIndex) == 60);
+    assert!(offset_of!(RfRouteInfo, historyLength) == 64);
     assert!(size_of::<RfStoreInfo>() == 40 && align_of::<RfStoreInfo>() == 8);
     assert!(offset_of!(RfStoreInfo, sType) == 0);
     assert!(offset_of!(RfStoreInfo, pNext) == 8);

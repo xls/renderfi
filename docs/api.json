@@ -111,7 +111,10 @@
       {"name": "RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO", "value": 73, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO", "value": 74, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO", "value": 75, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", "value": 76, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_WIDGET_PROBLEM", "value": 76, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO", "value": 77, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_NAVIGATE_INFO", "value": 78, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_ROUTE_INFO", "value": 79, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -211,7 +214,8 @@
       {"name": "RF_ACTION_ROTATE_START", "value": 33, "doc": "on-rotate: a two finger turn started; payload the angle (0)"},
       {"name": "RF_ACTION_ROTATE", "value": 34, "doc": "on-rotate: payload the angle since the start, in degrees"},
       {"name": "RF_ACTION_ROTATE_END", "value": 35, "doc": "on-rotate: the turn ended; payload the last angle"},
-      {"name": "RF_ACTION_MOTION_END", "value": 36, "doc": "A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)"}
+      {"name": "RF_ACTION_MOTION_END", "value": 36, "doc": "A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)"},
+      {"name": "RF_ACTION_NAVIGATE", "value": 37, "doc": "The router showed another page (rfNavigate, a link, back or forward); name is the new URL, payload the RfNavigateKind as an int (rfUpdate and rfInput queue it)"}
     ]},
     {"kind": "enum", "name": "RfMotionKind", "type": "int32_t", "doc": "How rfSetMotion moves a value.", "values": [
       {"name": "RF_MOTION_KIND_SET", "value": 0, "doc": "Jump to `to` now (a finger that drags). A running motion stops."},
@@ -1808,7 +1812,8 @@
       {"name": "RF_FEATURE_STORE_BIT", "value": 134217728, "doc": "The local database rf-store (feature store): rfCreateStore and the other store functions."},
       {"name": "RF_FEATURE_CPU_RENDERER_BIT", "value": 33554432, "doc": "The CPU renderer (fatmap, feature cpu-renderer): rfRenderToImage, RF_RENDERER_PREFERENCE_CPU, the fallback of windows when no GPU works and the CPU path of rfSetTargetScene. Without it a window without a usable GPU shows nothing and its frames fail."},
       {"name": "RF_FEATURE_NET_BIT", "value": 67108864, "doc": "The network layer (rf-net, feature net): rfFetch, rfSocketOpen and the rfStorage functions."},
-      {"name": "RF_FEATURE_NODE_GRAPH_BIT", "value": 268435456, "doc": "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."}
+      {"name": "RF_FEATURE_NODE_GRAPH_BIT", "value": 268435456, "doc": "The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions."},
+      {"name": "RF_FEATURE_ROUTER_BIT", "value": 536870912, "doc": "The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types."}
     ]},
     {"kind": "function", "name": "rfGetFeatures", "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": true, "empty": false, "async": null, "feature": null, "doc": "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT.", "params": [
       {"name": "pFeatures", "type": "RfFeatureFlags*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
@@ -3368,6 +3373,38 @@
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "handle", "name": "RfCancelGroup", "dispatchable": false, "own": "caller", "destroy": "rfDestroyCancelGroup", "doc": "A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed."},
+    {"kind": "enum", "name": "RfCancelReason", "type": "int32_t", "doc": "Why a cancel group ended.", "values": [
+      {"name": "RF_CANCEL_REASON_NONE", "value": 0, "doc": "It has not ended."},
+      {"name": "RF_CANCEL_REASON_CANCELLED", "value": 1, "doc": "rfCancel (an AbortError on the web)."},
+      {"name": "RF_CANCEL_REASON_TIMEOUT", "value": 2, "doc": "Its timeoutMs passed (a TimeoutError on the web). Its requests end with RF_NET_ERROR_TIMEOUT."},
+      {"name": "RF_CANCEL_REASON_GONE", "value": 3, "doc": "Its node was destroyed (the screen or the route went away)."}
+    ]},
+    {"kind": "struct", "name": "RfCancelGroupInfo", "sType": "RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO", "doc": "How a cancel group ends. Zero it and set sType; zero means none for the rest.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "parent", "type": "RfCancelGroup", "array": null, "len": null, "nullable": false, "doc": "The group ends when this group ends, with its reason (a group inside a group). 0: none."},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none."},
+      {"name": "timeoutMs", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never."}
+    ]},
+    {"kind": "function", "name": "rfCreateCancelGroup", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfCancelGroupInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pGroup", "type": "RfCancelGroup*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": "rfDestroyCancelGroup", "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCancel", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "group", "type": "RfCancelGroup", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetCancelReason", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "group", "type": "RfCancelGroup", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pReason", "type": "RfCancelReason*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyCancelGroup", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "group", "type": "RfCancelGroup", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "handle", "name": "RfFetch", "dispatchable": false, "own": "caller", "destroy": "rfFetchRelease", "doc": "An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed."},
     {"kind": "handle", "name": "RfSocket", "dispatchable": false, "own": "caller", "destroy": "rfSocketRelease", "doc": "A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed."},
     {"kind": "enum", "name": "RfHttpMethod", "type": "int32_t", "doc": "The method of an HTTP request.", "values": [
@@ -3401,7 +3438,7 @@
       {"name": "RF_NET_ERROR_IO", "value": 3, "doc": "The connection failed: no such host, refused, reset."},
       {"name": "RF_NET_ERROR_TLS", "value": 4, "doc": "TLS failed, for example a certificate that is not valid."},
       {"name": "RF_NET_ERROR_TIMEOUT", "value": 5, "doc": "The time limit passed."},
-      {"name": "RF_NET_ERROR_CANCELLED", "value": 6, "doc": "rfFetchCancel."},
+      {"name": "RF_NET_ERROR_CANCELLED", "value": 6, "doc": "rfFetchCancel, rfFetchRelease, or its cancel group ended."},
       {"name": "RF_NET_ERROR_TOO_LARGE", "value": 7, "doc": "The body is larger than maxBytes."},
       {"name": "RF_NET_ERROR_TOO_MANY_REDIRECTS", "value": 8, "doc": "More redirects than maxRedirects."},
       {"name": "RF_NET_ERROR_PROTOCOL", "value": 9, "doc": "The server broke the HTTP or WebSocket rules."},
@@ -3454,7 +3491,8 @@
       {"name": "flags", "type": "RfFetchFlags", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app."},
       {"name": "actionName", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none."},
-      {"name": "actionNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+      {"name": "actionNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "cancelGroup", "type": "RfCancelGroup", "array": null, "len": null, "nullable": false, "doc": "The request stops when this group ends (fetch's signal): RF_NET_ERROR_CANCELLED, or RF_NET_ERROR_TIMEOUT for a group that timed out. 0: none."}
     ]},
     {"kind": "enum", "name": "RfFetchEventType", "type": "int32_t", "doc": "What happened to a request.", "values": [
       {"name": "RF_FETCH_EVENT_PROGRESS", "value": 0, "doc": "Bytes were sent or received; the counts say how many."},
@@ -3483,7 +3521,7 @@
     {"kind": "callback", "name": "RfNetFreeFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "none", "doc": "The request or socket was released (or its context destroyed): free userData. Do not call the library from it.", "params": [
       {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfFetch", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "net", "doc": "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context.", "params": [
+    {"kind": "function", "name": "rfFetch", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": {"channel": "callback", "done": "RF_FETCH_EVENT_DONE", "fail": null, "keyParam": "callback", "keyField": "type"}, "feature": "net", "doc": "Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pInfo", "type": "const RfFetchInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "callback", "type": "RfFetchFn", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "NULL: no callback (use actions or rfFetchGetState)."},
@@ -3664,6 +3702,43 @@
     {"kind": "function", "name": "rfStorageGetCount", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": "net", "doc": "How many keys the store has.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfNavigateKind", "type": "int32_t", "doc": "What rfNavigate does.", "values": [
+      {"name": "RF_NAVIGATE_START", "value": 0, "doc": "Read the route table of the markup (<routes>) and show url: the first entry. Call it once, after the markup is loaded."},
+      {"name": "RF_NAVIGATE_PUSH", "value": 1, "doc": "Go to url (resolved like a link from the current page): a new entry."},
+      {"name": "RF_NAVIGATE_REPLACE", "value": 2, "doc": "Go to url in place of the current entry."},
+      {"name": "RF_NAVIGATE_GO", "value": 3, "doc": "Move delta entries in the history: -1 is back, 1 is forward."}
+    ]},
+    {"kind": "struct", "name": "RfNavigateInfo", "sType": "RF_STRUCTURE_TYPE_NAVIGATE_INFO", "doc": "Where rfNavigate goes. Zero it and set sType and kind.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfNavigateKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "url", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set)."},
+      {"name": "urlLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "scheme", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path."},
+      {"name": "schemeLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "delta", "type": "int32_t", "array": null, "len": null, "nullable": false, "doc": "GO: how many entries to move."}
+    ]},
+    {"kind": "struct", "name": "RfRouteInfo", "sType": "RF_STRUCTURE_TYPE_ROUTE_INFO", "doc": "Where the app is.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "url", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The current URL: path, query and hash."},
+      {"name": "urlLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pattern", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The full pattern of the route ('/users/:id'); empty when no route matched."},
+      {"name": "patternLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "found", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "False when no route matched (and there is no '*' route)."},
+      {"name": "canGoBack", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "canGoForward", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "historyIndex", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The place of the current entry in the history."},
+      {"name": "historyLength", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfNavigate", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": "router", "doc": "Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfNavigateInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetRoute", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": "router", "doc": "Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "RfRouteInfo*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "change", "destroy": null, "doc": ""}
     ]},
     {"kind": "handle", "name": "RfStore", "dispatchable": true, "own": "caller", "destroy": "rfDestroyStore", "doc": "A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread."},
     {"kind": "handle", "name": "RfStoreQuery", "dispatchable": true, "own": "caller", "destroy": "rfDestroyStoreQuery", "doc": "A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread."},

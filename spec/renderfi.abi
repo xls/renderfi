@@ -111,6 +111,9 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO 74
   RF_STRUCTURE_TYPE_WIDGET_CHECK_INFO 75
   RF_STRUCTURE_TYPE_WIDGET_PROBLEM 76
+  RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO 77
+  RF_STRUCTURE_TYPE_NAVIGATE_INFO 78
+  RF_STRUCTURE_TYPE_ROUTE_INFO 79
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -205,6 +208,7 @@ enum RfActionEvent
   RF_ACTION_ROTATE 34
   RF_ACTION_ROTATE_END 35
   RF_ACTION_MOTION_END 36
+  RF_ACTION_NAVIGATE 37
 enum RfMotionKind
   RF_MOTION_KIND_SET 0
   RF_MOTION_KIND_SPRING 1
@@ -982,6 +986,7 @@ flags RfFeatureFlags
   RF_FEATURE_CPU_RENDERER_BIT 33554432
   RF_FEATURE_NET_BIT 67108864
   RF_FEATURE_NODE_GRAPH_BIT 268435456
+  RF_FEATURE_ROUTER_BIT 536870912
 fn rfGetFeatures(RfFeatureFlags*) -> RfResult
 fn rfEnumerateExtensions(uint32_t*, RfExtensionProperties*) -> RfResult
 enum RfRendererPreference
@@ -1838,6 +1843,22 @@ struct RfTargetPass size=112 align=8
 callback RfTargetRenderFn(void*, const RfTargetPass*) -> void
 fn rfSetTargetRenderer(RfContext, const char*, size_t, RfTargetRenderFn, void*) -> RfResult
 fn rfMarkTargetDirty(RfContext, const char*, size_t) -> RfResult
+handle RfCancelGroup uint64_t
+enum RfCancelReason
+  RF_CANCEL_REASON_NONE 0
+  RF_CANCEL_REASON_CANCELLED 1
+  RF_CANCEL_REASON_TIMEOUT 2
+  RF_CANCEL_REASON_GONE 3
+struct RfCancelGroupInfo size=40 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  parent offset=16 size=8
+  node offset=24 size=8
+  timeoutMs offset=32 size=4
+fn rfCreateCancelGroup(RfContext, const RfCancelGroupInfo*, RfCancelGroup*) -> RfResult
+fn rfCancel(RfContext, RfCancelGroup) -> RfResult
+fn rfGetCancelReason(RfContext, RfCancelGroup, RfCancelReason*) -> RfResult
+fn rfDestroyCancelGroup(RfContext, RfCancelGroup) -> RfResult
 handle RfFetch uint64_t
 handle RfSocket uint64_t
 enum RfHttpMethod
@@ -1889,7 +1910,7 @@ struct RfFormField size=64 align=8
   fileNameLength offset=40 size=8
   contentType offset=48 size=8
   contentTypeLength offset=56 size=8
-struct RfFetchInfo size=216 align=8
+struct RfFetchInfo size=224 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   url offset=16 size=8
@@ -1919,6 +1940,7 @@ struct RfFetchInfo size=216 align=8
   node offset=192 size=8
   actionName offset=200 size=8
   actionNameLength offset=208 size=8
+  cancelGroup offset=216 size=8
 enum RfFetchEventType
   RF_FETCH_EVENT_PROGRESS 0
   RF_FETCH_EVENT_HEAD 1
@@ -2007,6 +2029,34 @@ fn rfStorageRemoveItem(RfContext, const char*, size_t) -> RfResult
 fn rfStorageClear(RfContext) -> RfResult
 fn rfStorageGetKey(RfContext, uint32_t, const char**, size_t*) -> RfResult
 fn rfStorageGetCount(RfContext, uint32_t*) -> RfResult
+enum RfNavigateKind
+  RF_NAVIGATE_START 0
+  RF_NAVIGATE_PUSH 1
+  RF_NAVIGATE_REPLACE 2
+  RF_NAVIGATE_GO 3
+struct RfNavigateInfo size=64 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  kind offset=16 size=4
+  url offset=24 size=8
+  urlLength offset=32 size=8
+  scheme offset=40 size=8
+  schemeLength offset=48 size=8
+  delta offset=56 size=4
+struct RfRouteInfo size=72 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  url offset=16 size=8
+  urlLength offset=24 size=8
+  pattern offset=32 size=8
+  patternLength offset=40 size=8
+  found offset=48 size=4
+  canGoBack offset=52 size=4
+  canGoForward offset=56 size=4
+  historyIndex offset=60 size=4
+  historyLength offset=64 size=4
+fn rfNavigate(RfContext, const RfNavigateInfo*) -> RfResult
+fn rfGetRoute(RfContext, RfRouteInfo*) -> RfResult
 handle RfStore pointer
 handle RfStoreQuery pointer
 enum RfStoreBackend
