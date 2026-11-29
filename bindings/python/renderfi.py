@@ -2976,6 +2976,10 @@ RF_TEXT_COMMAND_CUT = 27
 RF_TEXT_COMMAND_PASTE = 28
 RF_TEXT_COMMAND_PASTE_PLAIN = 29
 RF_TEXT_COMMAND_SET_MARKUP = 30
+RF_TEXT_COMMAND_TEXT_COLOR = 31
+RF_TEXT_COMMAND_HIGHLIGHT = 32
+RF_TEXT_COMMAND_FONT_SIZE = 33
+RF_TEXT_COMMAND_FONT_FAMILY = 34
 
 RfTextMarkFlags = ctypes.c_uint32
 RF_TEXT_MARK_BOLD_BIT = 1
@@ -2984,6 +2988,10 @@ RF_TEXT_MARK_UNDERLINE_BIT = 4
 RF_TEXT_MARK_STRIKETHROUGH_BIT = 8
 RF_TEXT_MARK_CODE_BIT = 16
 RF_TEXT_MARK_LINK_BIT = 32
+RF_TEXT_MARK_COLOR_BIT = 64
+RF_TEXT_MARK_HIGHLIGHT_BIT = 128
+RF_TEXT_MARK_FONT_SIZE_BIT = 256
+RF_TEXT_MARK_FONT_FAMILY_BIT = 512
 
 RfTextBlockKind = ctypes.c_int32
 RF_TEXT_BLOCK_PARAGRAPH = 0
@@ -3030,6 +3038,10 @@ RF_EDIT_INPUT_FORMAT_JUSTIFY_LEFT = 27
 RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER = 28
 RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT = 29
 RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL = 30
+RF_EDIT_INPUT_FORMAT_FONT_COLOR = 31
+RF_EDIT_INPUT_FORMAT_BACK_COLOR = 32
+RF_EDIT_INPUT_FORMAT_FONT_NAME = 33
+RF_EDIT_INPUT_FORMAT_FONT_SIZE = 34
 
 
 class RfTextEditInfo(_Struct):
@@ -3054,6 +3066,10 @@ class RfTextFormat(_Struct):
         ("sType", RfStructureType),
         ("pNext", ctypes.c_void_p),
         ("marks", RfTextMarkFlags),
+        ("mixed", RfTextMarkFlags),
+        ("color", ctypes.c_uint32),
+        ("highlight", ctypes.c_uint32),
+        ("fontSize", ctypes.c_float),
         ("block", RfTextBlockKind),
         ("level", ctypes.c_uint32),
         ("indent", ctypes.c_uint32),

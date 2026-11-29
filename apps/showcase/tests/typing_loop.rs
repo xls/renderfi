@@ -148,3 +148,35 @@ fn typing_goes_into_a_plain_field() {
     let (x, y, _, _) = t.ime_state().cursor_area.unwrap();
     assert_eq!((x, y), (area.x, area.y));
 }
+
+#[test]
+fn the_rich_text_demo_colors_and_sizes_the_selection() {
+    let mut t = T::open("input/rich-text");
+    let ui = &t.app.window().ui.ui;
+    let (doc, picker, size, clear) = (ui.find("rich-doc").unwrap(), ui.find("rt-color").unwrap(), ui.find("rt-size").unwrap(), ui.find("rt-clear").unwrap());
+    t.click(doc);
+    // Ctrl+A selects all
+    let window = t.window();
+    let ctrl = pf::Modifiers { ctrl: true, ..NONE };
+    let key = |pressed| pf::Event::Key { window, key: pf::Key::Char('a'), pressed, repeat: false, mods: ctrl };
+    t.send([key(true), key(false)]);
+    // the picker and the select send their change, as after a pick
+    let change = |name: &str, node| renderfi::Action { name: name.into(), event: "change", node, target: node, ..Default::default() };
+    let stage = &mut t.app.window().ui;
+    rf_widgets::color::set_value(&mut stage.ui, picker, 0xFF12_3456).unwrap();
+    stage.show.take(&mut stage.ui, vec![change("rich.color", picker)]);
+    rf_widgets::select::set_value(&mut stage.ui, size, "20px").unwrap();
+    stage.show.take(&mut stage.ui, vec![change("rich.size", size)]);
+    t.turns(3);
+    let ui = &t.app.window().ui.ui;
+    let m = ui.editable_markup(doc).unwrap();
+    assert!(m.contains("<span style=\"color: #123456; font-size: 20px\">Release notes</span>"), "{m}");
+    let f = ui.text_format(Some(doc)).unwrap();
+    assert_eq!((f.marks.color, f.marks.font_size), (Some(0xFF12_3456), Some(2000)));
+    assert_eq!(ui.focused(), Some(doc), "the editor has the focus again after the size");
+    assert_eq!(rf_widgets::select::value(ui, size), "20px", "the select shows the size of the selection");
+    // Clear takes the styles away again
+    t.click(clear);
+    let m = t.app.window().ui.ui.editable_markup(doc).unwrap();
+    assert!(!m.contains("color:") && !m.contains("<strong>"), "{m}");
+}

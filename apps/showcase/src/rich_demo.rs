@@ -7,10 +7,14 @@
 //! | action | what it does |
 //! |---|---|
 //! | `rich.bold` ... `rich.redo` | one command of the toolbar |
+//! | `rich.color`, `rich.highlight` | a color picker changed: the selection gets its color |
+//! | `rich.size` | the size select changed |
+//! | `rich.clear` | all the styles of the selection go |
 //! | `rich.input` | the content changed: the status line says how |
 //! | `rich.selection` | the selection moved: the toolbar follows |
 
 use renderfi::{Action, Align, BlockKind, NodeId, TextCommand, TextEditInfo, Ui};
+use rf_widgets::{color, select};
 
 /// The demo's actions. True when it was one.
 pub fn handle(ui: &mut Ui, a: &Action) -> bool {
@@ -36,6 +40,23 @@ pub fn handle(ui: &mut Ui, a: &Action) -> bool {
         "right" => (TextCommand::AlignEnd, 0),
         "undo" => (TextCommand::Undo, 0),
         "redo" => (TextCommand::Redo, 0),
+        "clear" => (TextCommand::RemoveFormat, 0),
+        // a color picker: each move of the picker sends its color (they
+        // make one undo step). The picker keeps the focus while it is open.
+        "color" | "highlight" => {
+            let command = if name == "color" { TextCommand::TextColor } else { TextCommand::Highlight };
+            let css = css_color(color::value(ui, a.node));
+            let _ = ui.text_edit(&TextEditInfo { node: Some(doc), command, text: &css, level: 0 });
+            sync_toolbar(ui, doc);
+            return true;
+        }
+        "size" => {
+            let size = select::value(ui, a.node);
+            let _ = ui.text_edit(&TextEditInfo { node: Some(doc), command: TextCommand::FontSize, text: &size, level: 0 });
+            ui.focus(Some(doc));
+            sync_toolbar(ui, doc);
+            return true;
+        }
         "input" => {
             let words = ui.editable_text(doc).map_or(0, |t| t.split_whitespace().count());
             status(ui, &format!("input: {} ({words} words)", a.payload.as_str().unwrap_or("")));
@@ -84,11 +105,29 @@ fn sync_toolbar(ui: &mut Ui, doc: NodeId) {
             let _ = ui.set_class(n, "on", on);
         }
     }
+    // the pickers show the color of the selection; "mixed" when it differs
+    for (id, value, mixed) in [("rt-color", m.color, f.mixed.color), ("rt-highlight", m.background, f.mixed.background)] {
+        if let Some(n) = ui.find(id) {
+            if let Some(c) = value {
+                let _ = color::set_value(ui, n, c);
+            }
+            let _ = ui.set_class(n, "mixed", mixed);
+        }
+    }
+    if let Some(n) = ui.find("rt-size") {
+        let size = m.font_size.filter(|s| s.is_multiple_of(100)).map(|s| format!("{}px", s / 100)).unwrap_or_default();
+        let _ = select::set_value(ui, n, &size);
+    }
     for (id, on) in [("rt-undo", f.can_undo), ("rt-redo", f.can_redo)] {
         if let Some(n) = ui.find(id) {
             let _ = ui.set(n, "disabled", !on);
         }
     }
+}
+
+/// 0xAARRGGBB as a CSS color.
+fn css_color(c: u32) -> String {
+    format!("#{:06x}{:02x}", c & 0xff_ffff, c >> 24)
 }
 
 fn status(ui: &mut Ui, text: &str) {

@@ -62,6 +62,14 @@ impl Mark {
     }
 }
 
+/// A value style a command sets (None: takes it away).
+enum StyleValue {
+    Color(Option<u32>),
+    Background(Option<u32>),
+    Size(Option<u32>),
+    Family(Option<Arc<str>>),
+}
+
 /// `s` as typed text: `\r\n` and `\r` are line breaks, control
 /// characters other than line breaks and tabs go.
 fn clean(s: &str) -> String {
@@ -82,7 +90,6 @@ impl Ui {
         }
         let t = &e.doc.blocks[p.block].text;
         let mut a = t.attrs_at(p.offset);
-        a.color = None;
         if a.link.is_some() && (p.offset == 0 || p.offset >= t.len() || t.attrs_at(p.offset + 1).link != a.link) {
             a.link = None;
         }
@@ -125,7 +132,8 @@ impl Ui {
             TextCommand::Strikethrough => self.rich_toggle(host, Mark::Strike),
             TextCommand::Code => self.rich_toggle(host, Mark::Code),
             TextCommand::Link => self.rich_link(host, text),
-            TextCommand::RemoveFormat => self.rich_restyle(host, In::FormatRemove, None, &|a: &mut Attrs| *a = Attrs::default()),
+            TextCommand::RemoveFormat => self.rich_restyle(host, In::FormatRemove, None, StepKind::Other, &|a: &mut Attrs| *a = Attrs::default()),
+            TextCommand::TextColor | TextCommand::Highlight | TextCommand::FontSize | TextCommand::FontFamily => self.rich_value_style(host, cmd, text),
             TextCommand::Paragraph => self.rich_blocks(host, In::FormatBlock, &mut |_, b: &mut Block| b.kind = BlockKind::Paragraph),
             TextCommand::Heading => {
                 let n = level.clamp(1, 6) as u8;
@@ -364,18 +372,62 @@ impl Ui {
             return Vec::new();
         }
         let on = !mark.get(&e.doc.marks(a, b));
-        self.rich_restyle(host, mark.input(), None, &move |x: &mut Attrs| mark.set(x, on))
+        self.rich_restyle(host, mark.input(), None, StepKind::Other, &move |x: &mut Attrs| mark.set(x, on))
+    }
+
+    /// TextColor, Highlight, FontSize and FontFamily: set the value `text`
+    /// on the selection (empty: take it away); with only a caret, for the
+    /// next typed text. A value that does not parse changes nothing. A
+    /// highlight that all the selection has already goes away.
+    fn rich_value_style(&mut self, host: NodeId, cmd: TextCommand, text: &str) -> Vec<Action> {
+        let text = text.trim();
+        let color = || if text.is_empty() { Some(None) } else { rf_core::value::parse_color(text).map(Some) };
+        let (input, value) = match cmd {
+            TextCommand::TextColor => (In::FormatFontColor, color().map(StyleValue::Color)),
+            TextCommand::Highlight => (In::FormatBackColor, color().map(StyleValue::Background)),
+            TextCommand::FontSize => (In::FormatFontSize, if text.is_empty() { Some(StyleValue::Size(None)) } else { super::doc::parse_font_size(text).map(|s| StyleValue::Size(Some(s))) }),
+            _ => (In::FormatFontName, Some(StyleValue::Family(super::doc::parse_font_family(text)))),
+        };
+        let Some(mut value) = value else { return Vec::new() };
+        let e = self.rich(host);
+        let (a, b) = e.sel.ordered();
+        let typing = match &e.typing {
+            Some((p, m)) if *p == a && a == b => m.clone(),
+            _ if a == b => self.rich_typing_attrs(e, a),
+            _ => e.doc.marks(a, b),
+        };
+        if let StyleValue::Background(Some(c)) = value
+            && typing.background == Some(c)
+        {
+            value = StyleValue::Background(None);
+        }
+        let apply = move |x: &mut Attrs| match &value {
+            StyleValue::Color(c) => x.color = *c,
+            StyleValue::Background(c) => x.background = *c,
+            StyleValue::Size(s) => x.font_size = *s,
+            StyleValue::Family(f) => x.font_family = f.clone(),
+        };
+        if a == b {
+            let mut m = typing;
+            apply(&mut m);
+            if let Some(e) = self.rich.hosts.get_mut(&host) {
+                e.typing = Some((a, m));
+            }
+            return Vec::new();
+        }
+        let data = (!text.is_empty()).then_some(text);
+        self.rich_restyle(host, input, data, StepKind::Style(input), &apply)
     }
 
     /// Change the style of the selection with `f` (one undo step; the
     /// selection stays).
-    fn rich_restyle(&mut self, host: NodeId, input: In, data: Option<&str>, f: &dyn Fn(&mut Attrs)) -> Vec<Action> {
+    fn rich_restyle(&mut self, host: NodeId, input: In, data: Option<&str>, kind: StepKind, f: &dyn Fn(&mut Attrs)) -> Vec<Action> {
         let sel = self.rich(host).sel;
         let (a, b) = sel.ordered();
         if a == b {
             return Vec::new();
         }
-        self.rich_edit(host, input, data, (a, b), StepKind::Other, move |doc| Some((doc.restyle(a, b, f), sel)))
+        self.rich_edit(host, input, data, (a, b), kind, move |doc| Some((doc.restyle(a, b, f), sel)))
     }
 
     /// Make the selection a link (an empty target: no link). With only a
@@ -394,7 +446,7 @@ impl Ui {
             let frag = vec![blk.with_text(t)];
             return self.rich_insert_blocks(host, frag, In::InsertLink, Some(target));
         }
-        self.rich_restyle(host, In::InsertLink, Some(target), &move |x: &mut Attrs| x.link = link.clone())
+        self.rich_restyle(host, In::InsertLink, Some(target), StepKind::Other, &move |x: &mut Attrs| x.link = link.clone())
     }
 
     /// Change the blocks of the selection with `f`.

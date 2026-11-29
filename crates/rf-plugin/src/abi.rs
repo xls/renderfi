@@ -3999,6 +3999,14 @@ pub const RF_TEXT_COMMAND_PASTE: RfTextCommand = 28;
 pub const RF_TEXT_COMMAND_PASTE_PLAIN: RfTextCommand = 29;
 /// Replace all the content with the markup in pText, as one undo step.
 pub const RF_TEXT_COMMAND_SET_MARKUP: RfTextCommand = 30;
+/// The color of the selected text: pText is a CSS color (#e5534b, rgb(), a name). An empty pText takes the color away. With only a caret: for the next typed text.
+pub const RF_TEXT_COMMAND_TEXT_COLOR: RfTextCommand = 31;
+/// A highlight (background-color) on the selected text: pText is a CSS color. When all the selection has that highlight already, or pText is empty, the highlight goes.
+pub const RF_TEXT_COMMAND_HIGHLIGHT: RfTextCommand = 32;
+/// The font size of the selected text: pText is a CSS size (18px, 12pt, 1.5rem, large). An empty pText takes it away.
+pub const RF_TEXT_COMMAND_FONT_SIZE: RfTextCommand = 33;
+/// The font of the selected text: pText is a CSS font-family list (Georgia, serif). An empty pText takes it away.
+pub const RF_TEXT_COMMAND_FONT_FAMILY: RfTextCommand = 34;
 
 /// The inline styles of text in editable content.
 pub type RfTextMarkFlags = u32;
@@ -4014,6 +4022,14 @@ pub const RF_TEXT_MARK_STRIKETHROUGH_BIT: RfTextMarkFlags = 8;
 pub const RF_TEXT_MARK_CODE_BIT: RfTextMarkFlags = 16;
 /// a with href.
 pub const RF_TEXT_MARK_LINK_BIT: RfTextMarkFlags = 32;
+/// A text color (RfTextFormat.color).
+pub const RF_TEXT_MARK_COLOR_BIT: RfTextMarkFlags = 64;
+/// A highlight (RfTextFormat.highlight).
+pub const RF_TEXT_MARK_HIGHLIGHT_BIT: RfTextMarkFlags = 128;
+/// A font size (RfTextFormat.fontSize).
+pub const RF_TEXT_MARK_FONT_SIZE_BIT: RfTextMarkFlags = 256;
+/// A font (font-family; read it from the markup).
+pub const RF_TEXT_MARK_FONT_FAMILY_BIT: RfTextMarkFlags = 512;
 
 /// What a block of editable content is.
 pub type RfTextBlockKind = i32;
@@ -4099,6 +4115,14 @@ pub const RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER: RfEditInputType = 28;
 pub const RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT: RfEditInputType = 29;
 /// formatJustifyFull
 pub const RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL: RfEditInputType = 30;
+/// formatFontColor
+pub const RF_EDIT_INPUT_FORMAT_FONT_COLOR: RfEditInputType = 31;
+/// formatBackColor: a highlight
+pub const RF_EDIT_INPUT_FORMAT_BACK_COLOR: RfEditInputType = 32;
+/// formatFontName
+pub const RF_EDIT_INPUT_FORMAT_FONT_NAME: RfEditInputType = 33;
+/// formatFontSize (not in the web's list)
+pub const RF_EDIT_INPUT_FORMAT_FONT_SIZE: RfEditInputType = 34;
 
 /// What rfTextEdit does, and where.
 #[repr(C)]
@@ -4109,7 +4133,7 @@ pub struct RfTextEditInfo {
     /// The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus.
     pub node: RfNode,
     pub command: RfTextCommand,
-    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL.
+    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup; RF_TEXT_COMMAND_TEXT_COLOR and RF_TEXT_COMMAND_HIGHLIGHT: a CSS color; RF_TEXT_COMMAND_FONT_SIZE: a CSS size; RF_TEXT_COMMAND_FONT_FAMILY: a font-family list. Else NULL.
     pub pText: *const c_char,
     pub pTextLength: usize,
     /// RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0.
@@ -4122,8 +4146,16 @@ pub struct RfTextEditInfo {
 pub struct RfTextFormat {
     pub sType: RfStructureType,
     pub pNext: *const c_void,
-    /// The styles all of the selected text has; with only a caret, what typing there gives.
+    /// The styles all of the selected text has; with only a caret, what typing there gives. RF_TEXT_MARK_COLOR_BIT and the other value bits: all of it has the same value.
     pub marks: RfTextMarkFlags,
+    /// The value styles (RF_TEXT_MARK_COLOR_BIT, RF_TEXT_MARK_HIGHLIGHT_BIT, RF_TEXT_MARK_FONT_SIZE_BIT, RF_TEXT_MARK_FONT_FAMILY_BIT) that differ over the selection: a toolbar shows them as mixed.
+    pub mixed: RfTextMarkFlags,
+    /// The text color (0xAARRGGBB, straight alpha) when marks has RF_TEXT_MARK_COLOR_BIT, else 0.
+    pub color: u32,
+    /// The highlight color (0xAARRGGBB) when marks has RF_TEXT_MARK_HIGHLIGHT_BIT, else 0.
+    pub highlight: u32,
+    /// The font size in CSS pixels when marks has RF_TEXT_MARK_FONT_SIZE_BIT, else 0.
+    pub fontSize: f32,
     /// The kind of the block of the selection's focus.
     pub block: RfTextBlockKind,
     /// Its heading level (1 to 6), else 0.

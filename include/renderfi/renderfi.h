@@ -2915,6 +2915,10 @@ typedef enum RfTextCommand {
     RF_TEXT_COMMAND_PASTE = 28, /* Ask the host for the clipboard, with its styles. */
     RF_TEXT_COMMAND_PASTE_PLAIN = 29, /* Ask the host for the clipboard as plain text (Ctrl+Shift+V). */
     RF_TEXT_COMMAND_SET_MARKUP = 30, /* Replace all the content with the markup in pText, as one undo step. */
+    RF_TEXT_COMMAND_TEXT_COLOR = 31, /* The color of the selected text: pText is a CSS color (#e5534b, rgb(), a name). An empty pText takes the color away. With only a caret: for the next typed text. */
+    RF_TEXT_COMMAND_HIGHLIGHT = 32, /* A highlight (background-color) on the selected text: pText is a CSS color. When all the selection has that highlight already, or pText is empty, the highlight goes. */
+    RF_TEXT_COMMAND_FONT_SIZE = 33, /* The font size of the selected text: pText is a CSS size (18px, 12pt, 1.5rem, large). An empty pText takes it away. */
+    RF_TEXT_COMMAND_FONT_FAMILY = 34, /* The font of the selected text: pText is a CSS font-family list (Georgia, serif). An empty pText takes it away. */
     RF_TEXT_COMMAND_MAX_ENUM = 0x7FFFFFFF
 } RfTextCommand;
 
@@ -2926,6 +2930,10 @@ typedef enum RfTextMarkFlagBits {
     RF_TEXT_MARK_STRIKETHROUGH_BIT = 0x00000008, /* s. */
     RF_TEXT_MARK_CODE_BIT = 0x00000010, /* code. */
     RF_TEXT_MARK_LINK_BIT = 0x00000020, /* a with href. */
+    RF_TEXT_MARK_COLOR_BIT = 0x00000040, /* A text color (RfTextFormat.color). */
+    RF_TEXT_MARK_HIGHLIGHT_BIT = 0x00000080, /* A highlight (RfTextFormat.highlight). */
+    RF_TEXT_MARK_FONT_SIZE_BIT = 0x00000100, /* A font size (RfTextFormat.fontSize). */
+    RF_TEXT_MARK_FONT_FAMILY_BIT = 0x00000200, /* A font (font-family; read it from the markup). */
     RF_TEXT_MARK_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
 } RfTextMarkFlagBits;
 typedef uint32_t RfTextMarkFlags;
@@ -2982,6 +2990,10 @@ typedef enum RfEditInputType {
     RF_EDIT_INPUT_FORMAT_JUSTIFY_CENTER = 28, /* formatJustifyCenter */
     RF_EDIT_INPUT_FORMAT_JUSTIFY_RIGHT = 29, /* formatJustifyRight */
     RF_EDIT_INPUT_FORMAT_JUSTIFY_FULL = 30, /* formatJustifyFull */
+    RF_EDIT_INPUT_FORMAT_FONT_COLOR = 31, /* formatFontColor */
+    RF_EDIT_INPUT_FORMAT_BACK_COLOR = 32, /* formatBackColor: a highlight */
+    RF_EDIT_INPUT_FORMAT_FONT_NAME = 33, /* formatFontName */
+    RF_EDIT_INPUT_FORMAT_FONT_SIZE = 34, /* formatFontSize (not in the web's list) */
     RF_EDIT_INPUT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfEditInputType;
 
@@ -2991,7 +3003,7 @@ typedef struct RfTextEditInfo {
     const void* pNext;
     RfNode node; /* The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus. */
     RfTextCommand command;
-    const char* pText; /* RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL. [nullable] */
+    const char* pText; /* RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup; RF_TEXT_COMMAND_TEXT_COLOR and RF_TEXT_COMMAND_HIGHLIGHT: a CSS color; RF_TEXT_COMMAND_FONT_SIZE: a CSS size; RF_TEXT_COMMAND_FONT_FAMILY: a font-family list. Else NULL. [nullable] */
     size_t pTextLength;
     uint32_t level; /* RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0. */
 } RfTextEditInfo;
@@ -3000,7 +3012,11 @@ typedef struct RfTextEditInfo {
 typedef struct RfTextFormat {
     RfStructureType sType;
     const void* pNext;
-    RfTextMarkFlags marks; /* The styles all of the selected text has; with only a caret, what typing there gives. */
+    RfTextMarkFlags marks; /* The styles all of the selected text has; with only a caret, what typing there gives. RF_TEXT_MARK_COLOR_BIT and the other value bits: all of it has the same value. */
+    RfTextMarkFlags mixed; /* The value styles (RF_TEXT_MARK_COLOR_BIT, RF_TEXT_MARK_HIGHLIGHT_BIT, RF_TEXT_MARK_FONT_SIZE_BIT, RF_TEXT_MARK_FONT_FAMILY_BIT) that differ over the selection: a toolbar shows them as mixed. */
+    uint32_t color; /* The text color (0xAARRGGBB, straight alpha) when marks has RF_TEXT_MARK_COLOR_BIT, else 0. */
+    uint32_t highlight; /* The highlight color (0xAARRGGBB) when marks has RF_TEXT_MARK_HIGHLIGHT_BIT, else 0. */
+    float fontSize; /* The font size in CSS pixels when marks has RF_TEXT_MARK_FONT_SIZE_BIT, else 0. */
     RfTextBlockKind block; /* The kind of the block of the selection's focus. */
     uint32_t level; /* Its heading level (1 to 6), else 0. */
     uint32_t indent; /* Its indent: the depth of a list item (0 at the first level), else the steps of 40 px. */

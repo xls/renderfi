@@ -151,7 +151,7 @@ pub use rf_image::ImageFormat;
 pub use rf_render::{Cmd, DisplayList, Fill, FillRule, Image, Paint, Path, PathVerb, PixelRect, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 #[cfg(feature = "contenteditable")]
-pub use rich::{Align, BeforeInput, BeforeInputFn, Block, BlockKind, EditInputType, EditableSelection, Pos as EditPos, Sel as EditSel, TextCommand, TextEditInfo, TextFormat, TextPoint};
+pub use rich::{Align, BeforeInput, BeforeInputFn, Block, BlockKind, EditInputType, EditableSelection, MixedStyles, Pos as EditPos, Sel as EditSel, TextCommand, TextEditInfo, TextFormat, TextPoint};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
 /// Image decoders: implement [`rf_image::DecoderProvider`] to add formats.

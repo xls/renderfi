@@ -1811,6 +1811,14 @@ public enum TextCommand: Int32 {
     case pastePlain = 29
     /// Replace all the content with the markup in pText, as one undo step.
     case setMarkup = 30
+    /// The color of the selected text: pText is a CSS color (#e5534b, rgb(), a name). An empty pText takes the color away. With only a caret: for the next typed text.
+    case textColor = 31
+    /// A highlight (background-color) on the selected text: pText is a CSS color. When all the selection has that highlight already, or pText is empty, the highlight goes.
+    case highlight = 32
+    /// The font size of the selected text: pText is a CSS size (18px, 12pt, 1.5rem, large). An empty pText takes it away.
+    case fontSize = 33
+    /// The font of the selected text: pText is a CSS font-family list (Georgia, serif). An empty pText takes it away.
+    case fontFamily = 34
     /// The C value, for the C functions.
     public var c: RfTextCommand { RfTextCommand(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1827,6 +1835,10 @@ public struct TextMarkFlags: OptionSet {
     public static let strikethrough = TextMarkFlags(rawValue: 8)
     public static let code = TextMarkFlags(rawValue: 16)
     public static let link = TextMarkFlags(rawValue: 32)
+    public static let color = TextMarkFlags(rawValue: 64)
+    public static let highlight = TextMarkFlags(rawValue: 128)
+    public static let fontSize = TextMarkFlags(rawValue: 256)
+    public static let fontFamily = TextMarkFlags(rawValue: 512)
 }
 
 /// What a block of editable content is.
@@ -1923,6 +1935,14 @@ public enum EditInputType: Int32 {
     case formatJustifyRight = 29
     /// formatJustifyFull
     case formatJustifyFull = 30
+    /// formatFontColor
+    case formatFontColor = 31
+    /// formatBackColor: a highlight
+    case formatBackColor = 32
+    /// formatFontName
+    case formatFontName = 33
+    /// formatFontSize (not in the web's list)
+    case formatFontSize = 34
     /// The C value, for the C functions.
     public var c: RfEditInputType { RfEditInputType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -2570,7 +2590,7 @@ public struct TextEditInfo {
     /// The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus.
     public var node: Node
     public var command: TextCommand
-    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup. Else NULL.
+    /// RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup; RF_TEXT_COMMAND_TEXT_COLOR and RF_TEXT_COMMAND_HIGHLIGHT: a CSS color; RF_TEXT_COMMAND_FONT_SIZE: a CSS size; RF_TEXT_COMMAND_FONT_FAMILY: a font-family list. Else NULL.
     public var pText: String?
     /// RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0.
     public var level: UInt32
