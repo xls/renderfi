@@ -381,6 +381,8 @@ unsafe extern "C" fn material_fragments(io: *const fm::fm3d_fs_io) {
                     dp_dy: [ddy(position[0], i), ddy(position[1], i), ddy(position[2], i)],
                     duv_dx: [ddx(u, i), ddx(v, i)],
                     duv_dy: [ddy(u, i), ddy(v, i)],
+                    dn_dx: [ddx(normal[0], i), ddx(normal[1], i), ddx(normal[2], i)],
+                    dn_dy: [ddy(normal[0], i), ddy(normal[1], i), ddy(normal[2], i)],
                     back_facing,
                     texels: std::array::from_fn(|m| [texels[m][0][i], texels[m][1][i], texels[m][2][i], texels[m][3][i]]),
                 };

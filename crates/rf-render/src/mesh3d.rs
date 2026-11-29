@@ -514,10 +514,21 @@ pub const MAT_EMISSIVE_MAP: u32 = 16;
 pub const MAT_DOUBLE_SIDED: u32 = 32;
 pub const MAT_ALPHA_MASK: u32 = 64;
 pub const MAT_ALPHA_BLEND: u32 = 128;
-// The smallest width of the highlight (roughness squared), and how much
-// light a surface that is not metal reflects straight back.
-const MATERIAL_MIN_A: f32 = 0.05;
+// How light a surface that is not metal reflects straight back, and the
+// smallest roughness (a smaller one makes a highlight thinner than a pixel).
 const DIELECTRIC_F0: f32 = 0.04;
+const MIN_ROUGHNESS: f32 = 0.045;
+// Specular anti-aliasing: where the normal turns fast from pixel to pixel,
+// the highlight gets wider, so it does not break into hard bright spots.
+const AA_VARIANCE: f32 = 0.15;
+const AA_THRESHOLD: f32 = 0.2;
+// A soft light from above in the view, like the big soft box of a studio:
+// it only shows in reflections, so metal has something to reflect.
+const STUDIO_SKY: f32 = 0.6;
+// Khronos PBR Neutral tone mapping: colors up to TONE_START stay as they
+// are, brighter ones roll off towards white.
+const TONE_START: f32 = 0.76;
+const TONE_DESATURATION: f32 = 0.15;
 
 /// What a material gives the pixel shader: the uniform buffer of
 /// shaders/mesh3d.material.frag (std140), 64 bytes.
@@ -607,6 +618,10 @@ pub struct MaterialPixel {
     pub dp_dy: Vec3,
     pub duv_dx: [f32; 2],
     pub duv_dy: [f32; 2],
+    /// How the mesh's unit normal changes one pixel to the right and one
+    /// pixel down (for specular anti-aliasing).
+    pub dn_dx: Vec3,
+    pub dn_dy: Vec3,
     /// The pixel is on the back of its triangle.
     pub back_facing: bool,
     /// The texels of the maps (straight alpha r g b a, 0..1) in the order
@@ -624,42 +639,119 @@ fn normalize3(v: Vec3) -> Vec3 {
 }
 
 /// The unit normal `n` bent by the texel `t` of a normal map (tangent
-/// space, 0..1). The tangent frame is a cotangent frame: x follows u, y
-/// goes against v (up in the picture), from the changes `dp_*` of the
-/// position and `duv_*` of the texture coordinates between pixels.
+/// space, 0..1, glTF: x along u, y up in the picture). The tangent frame is
+/// a cotangent frame: x follows u, y goes against v (v grows down the
+/// picture), from the changes `dp_*` of the position and `duv_*` of the
+/// texture coordinates between pixels. It does not depend on which way the
+/// screen's y axis points: when `dp_dy` and `duv_dy` change sign, `side`
+/// does too. Where the texture coordinates do not span an area (a seam, a
+/// triangle whose UVs lie on a line) the frame is not known, and `n` stays
+/// as it is.
 fn bend_normal(n: Vec3, dp_dx: Vec3, dp_dy: Vec3, duv_dx: [f32; 2], duv_dy: [f32; 2], t: Vec3, scale: f32) -> Vec3 {
+    let uv_area = duv_dx[0] * duv_dy[1] - duv_dx[1] * duv_dy[0];
+    let uv_size = duv_dx[0] * duv_dx[0] + duv_dx[1] * duv_dx[1] + (duv_dy[0] * duv_dy[0] + duv_dy[1] * duv_dy[1]);
+    if uv_area.abs() <= 0.001 * uv_size || uv_size <= 0.0 {
+        return n;
+    }
     let c1 = cross3(n, dp_dx);
     let c2 = cross3(dp_dy, n);
     // its sign: whether the pixels run with or against the surface
     let det = dot(dp_dx, c2);
-    let sign = if det < 0.0 { -1.0 } else { 1.0 };
-    let tangent: Vec3 = std::array::from_fn(|i| (c2[i] * duv_dx[0] + c1[i] * duv_dy[0]) * sign);
-    let bitangent: Vec3 = std::array::from_fn(|i| -(c2[i] * duv_dx[1] + c1[i] * duv_dy[1]) * sign);
+    let side = if det < 0.0 { -1.0 } else { 1.0 };
+    let tangent: Vec3 = std::array::from_fn(|i| (c2[i] * duv_dx[0] + c1[i] * duv_dy[0]) * side);
+    let bitangent: Vec3 = std::array::from_fn(|i| -(c2[i] * duv_dx[1] + c1[i] * duv_dy[1]) * side);
     let len = dot(tangent, tangent).max(dot(bitangent, bitangent));
-    if len <= 1e-20 {
+    if len <= 1e-30 {
         return n;
     }
     let inv = 1.0 / len.sqrt();
     let (x, y, z) = ((t[0] * 2.0 - 1.0) * scale * inv, (t[1] * 2.0 - 1.0) * scale * inv, t[2] * 2.0 - 1.0);
-    normalize3(std::array::from_fn(|i| tangent[i] * x + bitangent[i] * y + n[i] * z))
+    let bent: Vec3 = std::array::from_fn(|i| tangent[i] * x + bitangent[i] * y + n[i] * z);
+    let bent_len = dot(bent, bent).sqrt();
+    if bent_len <= 1e-6 {
+        return n;
+    }
+    bent.map(|c| c / bent_len)
 }
 
-/// The light (linear) a surface with the unit view space normal `n` sends
-/// to the viewer. `ambient` is the ambient light after the occlusion.
-fn light_material(n: Vec3, base: Vec3, metallic: f32, roughness: f32, ambient: Vec3, light: Vec3) -> Vec3 {
-    let key = (-dot(n, light)).max(0.0);
-    let fill = dot(n, [FILL_X, FILL_Y, FILL_Z]).max(0.0);
-    // the direction half way between the light and the viewer (0, 0, 1)
-    let half_way = normalize3([-light[0], -light[1], 1.0 - light[2]]);
-    let a = (roughness * roughness).max(MATERIAL_MIN_A);
-    let power = (2.0 / (a * a) - 2.0).max(1.0);
-    let highlight = if key > 0.0 { (power + 2.0) / 8.0 * dot(n, half_way).max(0.0).powf(power) * STUDIO_KEY * key } else { 0.0 };
-    let lights = STUDIO_KEY * key + STUDIO_FILL * fill;
+/// The roughness made wider where the normal changes fast between pixels
+/// (`dn_dx` and `dn_dy`, the changes of the unit normal): specular
+/// anti-aliasing after Kaplanyan and Tokuyoshi, as in Filament.
+fn filter_roughness(roughness: f32, dn_dx: Vec3, dn_dy: Vec3) -> f32 {
+    let variance = AA_VARIANCE * (dot(dn_dx, dn_dx) + dot(dn_dy, dn_dy));
+    let a2 = roughness * roughness * roughness * roughness;
+    let wider = (a2 + (2.0 * variance).min(AA_THRESHOLD)).clamp(0.0, 1.0);
+    wider.sqrt().sqrt()
+}
+
+/// The light (linear) one light from the unit direction `l` (towards the
+/// light) sends to the viewer: the glTF BRDF (Lambert diffuse, GGX
+/// distribution, height-correlated Smith visibility, Schlick Fresnel), as
+/// in the Khronos glTF Sample Viewer, times `dot(n, l)` and times pi (so a
+/// light of strength 1 lights a white surface that faces it to 1).
+/// `nv` = `dot(n, v)` > 0.
+fn brdf(n: Vec3, l: Vec3, nv: f32, diffuse: Vec3, f0: Vec3, a2: f32) -> Vec3 {
+    let nl = dot(n, l);
+    if nl <= 0.0 {
+        return [0.0; 3];
+    }
+    // the viewer looks along -z: v = (0, 0, 1)
+    let h = normalize3([l[0], l[1], l[2] + 1.0]);
+    let nh = dot(n, h).max(0.0);
+    let vh = h[2].max(0.0);
+    let k = 1.0 - vh;
+    let k2 = k * k;
+    let d = nh * nh * (a2 - 1.0) + 1.0;
+    let distribution = a2 / (d * d);
+    let gv = nl * (nv * nv * (1.0 - a2) + a2).sqrt();
+    let gl = nv * (nl * nl * (1.0 - a2) + a2).sqrt();
+    let visibility = 0.5 / (gv + gl).max(1e-12);
     std::array::from_fn(|i| {
-        let diffuse = base[i] * (1.0 - metallic);
-        let f0 = DIELECTRIC_F0 + (base[i] - DIELECTRIC_F0) * metallic;
-        diffuse * (ambient[i] + lights) + f0 * (ambient[i] + STUDIO_FILL * fill + highlight)
+        let fresnel = f0[i] + (1.0 - f0[i]) * (k2 * k2 * k);
+        ((1.0 - fresnel) * diffuse[i] + fresnel * (distribution * visibility)) * nl
     })
+}
+
+/// The light (linear, before the tone mapping) a surface with the unit
+/// view space normal `n` sends to the viewer. `ambient` is the ambient
+/// light after the occlusion; it lights the surface from all around (the
+/// diffuse part, and the specular part with the split-sum approximation of
+/// Karis). The specular part also reflects the soft light from above
+/// (`STUDIO_SKY`, after the occlusion too).
+fn light_material(n: Vec3, base: Vec3, metallic: f32, roughness: f32, ambient: Vec3, occlusion: f32, light: Vec3) -> Vec3 {
+    let diffuse = base.map(|c| c * (1.0 - metallic));
+    let f0 = base.map(|c| DIELECTRIC_F0 + (c - DIELECTRIC_F0) * metallic);
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let nv = n[2].clamp(0.0001, 1.0);
+    let key = brdf(n, [-light[0], -light[1], -light[2]], nv, diffuse, f0, a2);
+    let fill = brdf(n, [FILL_X, FILL_Y, FILL_Z], nv, diffuse, f0, a2);
+    // the light from all around: how much of it the specular lobe reflects
+    let r = [-1.0 * roughness + 1.0, -0.0275 * roughness + 0.0425, -0.572 * roughness + 1.04, 0.022 * roughness - 0.04];
+    let a004 = (r[0] * r[0]).min((-9.28 * nv).exp2()) * r[0] + r[1];
+    let ab = [-1.04 * a004 + r[2], 1.04 * a004 + r[3]];
+    // the reflected direction r = reflect(-v, n) points up as far as
+    // r.y = 2 n.y n.z; a rough surface sees the mean of the sky (0.5)
+    let up = (n[1] * n[2] + 0.5).clamp(0.0, 1.0);
+    let sky = STUDIO_SKY * occlusion * (up + (0.5 - up) * roughness);
+    std::array::from_fn(|i| key[i] * STUDIO_KEY + fill[i] * STUDIO_FILL + (diffuse[i] * ambient[i] + (f0[i] * ab[0] + ab[1]) * (ambient[i] + sky)))
+}
+
+/// Linear light (any brightness) as linear light 0..1: the Khronos PBR
+/// Neutral tone mapping. Base colors stay as they are; highlights roll off
+/// to white instead of clipping.
+fn tone_map(c: Vec3) -> Vec3 {
+    let low = c[0].min(c[1].min(c[2]));
+    let offset = if low < 0.08 { low - 6.25 * low * low } else { 0.04 };
+    let x = c.map(|v| v - offset);
+    let peak = x[0].max(x[1].max(x[2]));
+    if peak < TONE_START {
+        return x;
+    }
+    let d = 1.0 - TONE_START;
+    let new_peak = 1.0 - d * d / (peak + d - TONE_START);
+    let g = 1.0 - 1.0 / (TONE_DESATURATION * (peak - new_peak) + 1.0);
+    x.map(|v| v * (new_peak / peak) + (new_peak - v * (new_peak / peak)) * g)
 }
 
 /// The sRGB curves the pixel shader of a material uses: the exact ones
@@ -714,10 +806,13 @@ pub fn shade_material_with(curves: &impl SrgbCurves, lights: &MaterialLights, m:
         roughness *= p.texels[1][1];
         metallic *= p.texels[1][2];
     }
-    let mut n = normalize3(p.normal);
+    let normal_len = dot(p.normal, p.normal).sqrt().max(1e-12);
+    let mut n = p.normal.map(|c| c / normal_len);
     if p.back_facing && has(MAT_DOUBLE_SIDED) {
         n = [-n[0], -n[1], -n[2]];
     }
+    let (dn_dx, dn_dy) = (p.dn_dx.map(|c| c / normal_len), p.dn_dy.map(|c| c / normal_len));
+    let roughness = filter_roughness(roughness.clamp(MIN_ROUGHNESS, 1.0), dn_dx, dn_dy);
     if has(MAT_NORMAL_MAP) {
         let t = p.texels[2];
         n = bend_normal(n, p.dp_dx, p.dp_dy, p.duv_dx, p.duv_dy, [t[0], t[1], t[2]], m.normal_scale);
@@ -726,15 +821,13 @@ pub fn shade_material_with(curves: &impl SrgbCurves, lights: &MaterialLights, m:
     let n = normalize3([dot(r[0], n), dot(r[1], n), dot(r[2], n)]);
     let occlusion = if has(MAT_OCCLUSION_MAP) { 1.0 + (p.texels[3][0] - 1.0) * m.occlusion_strength } else { 1.0 };
     let ambient = lights.ambient.map(|c| c * occlusion);
-    let mut rgb = light_material(n, [base[0], base[1], base[2]], metallic, roughness, ambient, lights.light);
+    let rgb = light_material(n, [base[0], base[1], base[2]], metallic.clamp(0.0, 1.0), roughness, ambient, occlusion, lights.light);
     let mut emissive = m.emissive;
     if has(MAT_EMISSIVE_MAP) {
         let t = p.texels[4];
         emissive = [emissive[0] * curves.decode(t[0]), emissive[1] * curves.decode(t[1]), emissive[2] * curves.decode(t[2])];
     }
-    for i in 0..3 {
-        rgb[i] = curves.encode(clamp01(rgb[i] + emissive[i]));
-    }
+    let rgb = tone_map(std::array::from_fn(|i| (rgb[i] + emissive[i]).max(0.0))).map(|c| curves.encode(clamp01(c)));
     Some([rgb[0], rgb[1], rgb[2], alpha])
 }
 

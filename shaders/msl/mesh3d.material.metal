@@ -83,16 +83,28 @@ constant uint MAT_EMISSIVE_MAP = 16u;
 constant uint MAT_DOUBLE_SIDED = 32u;
 constant uint MAT_ALPHA_MASK = 64u;
 constant uint MAT_ALPHA_BLEND = 128u;
-// The smallest width of the highlight (roughness squared), and how much
-// light a surface that is not metal reflects straight back.
-constant float MATERIAL_MIN_A = 0.05;
+// How light a surface that is not metal reflects straight back, and the
+// smallest roughness (a smaller one makes a highlight thinner than a pixel).
 constant float DIELECTRIC_F0 = 0.04;
-// The studio lights of mesh3d.vert.
+constant float MIN_ROUGHNESS = 0.045;
+// Specular anti-aliasing: where the normal turns fast from pixel to pixel,
+// the highlight gets wider, so it does not break into hard bright spots.
+constant float AA_VARIANCE = 0.15;
+constant float AA_THRESHOLD = 0.2;
+// The studio lights of mesh3d.vert: how strong the key and the fill light
+// are, and where the fill light is (view space, towards the light).
 constant float STUDIO_KEY = 0.75;
 constant float STUDIO_FILL = 0.25;
 constant float FILL_X = -0.48;
 constant float FILL_Y = -0.36;
 constant float FILL_Z = 0.8;
+// A soft light from above in the view, like the big soft box of a studio:
+// it only shows in reflections, so metal has something to reflect.
+constant float STUDIO_SKY = 0.6;
+// Khronos PBR Neutral tone mapping: colors up to TONE_START stay as they
+// are, brighter ones roll off towards white.
+constant float TONE_START = 0.76;
+constant float TONE_DESATURATION = 0.15;
 
 // A color packed as r g b a bytes (r lowest) as four numbers 0..1.
 static float4 unpack_color(uint c) {
@@ -115,10 +127,19 @@ static float4 straight_alpha(float4 t) {
 }
 
 // The unit normal n bent by the texel t of a normal map (tangent space,
-// 0..1). The tangent frame is a cotangent frame: x follows u, y goes
-// against v (up in the picture), from the changes dp_* of the position and
-// duv_* of the texture coordinates between pixels.
+// 0..1, glTF: x along u, y up in the picture). The tangent frame is a
+// cotangent frame: x follows u, y goes against v (v grows down the
+// picture), from the changes dp_* of the position and duv_* of the texture
+// coordinates between pixels. It does not depend on which way the screen's
+// y axis points: when dp_dy and duv_dy change sign, `side` does too. Where
+// the texture coordinates do not span an area (a seam, a triangle whose
+// UVs lie on a line) the frame is not known, and n stays as it is.
 static float3 bend_normal(float3 n, float3 dp_dx, float3 dp_dy, float2 duv_dx, float2 duv_dy, float3 t, float scale) {
+    float uv_area = duv_dx.x * duv_dy.y - duv_dx.y * duv_dy.x;
+    float uv_size = dot(duv_dx, duv_dx) + dot(duv_dy, duv_dy);
+    if (abs(uv_area) <= 0.001 * uv_size || uv_size <= 0.0) {
+        return n;
+    }
     float3 c1 = cross(n, dp_dx);
     float3 c2 = cross(dp_dy, n);
     // its sign: whether the pixels run with or against the surface
@@ -127,30 +148,96 @@ static float3 bend_normal(float3 n, float3 dp_dx, float3 dp_dy, float2 duv_dx, f
     float3 tangent = (c2 * duv_dx.x + c1 * duv_dy.x) * side;
     float3 bitangent = -(c2 * duv_dx.y + c1 * duv_dy.y) * side;
     float len = max(dot(tangent, tangent), dot(bitangent, bitangent));
-    if (len <= 1e-20) {
+    if (len <= 1e-30) {
         return n;
     }
     float inv = 1.0 / sqrt(len);
     float3 v = float3((t.xy * 2.0 - 1.0) * scale * inv, t.z * 2.0 - 1.0);
     float3 bent = tangent * v.x + bitangent * v.y + n * v.z;
-    return bent / max(length(bent), 1e-12);
+    float bent_len = length(bent);
+    if (bent_len <= 1e-6) {
+        return n;
+    }
+    return bent / bent_len;
 }
 
-// The light (linear) a surface with the unit view space normal n sends to
-// the viewer. `ambient_light` is the ambient light after the occlusion.
-static float3 light_material(float3 n, float3 base, float metallic, float roughness, float3 ambient_light, float3 light) {
-    float key = max(-dot(n, light), 0.0);
-    float fill = max(dot(n, float3(FILL_X, FILL_Y, FILL_Z)), 0.0);
-    // the direction half way between the light and the viewer (0, 0, 1)
-    float3 half_way = float3(-light.x, -light.y, 1.0 - light.z);
-    half_way /= max(length(half_way), 1e-12);
-    float a = max(roughness * roughness, MATERIAL_MIN_A);
-    float power = max(2.0 / (a * a) - 2.0, 1.0);
-    float highlight = key > 0.0 ? (power + 2.0) / 8.0 * pow(max(dot(n, half_way), 0.0), power) * STUDIO_KEY * key : 0.0;
-    float lights = STUDIO_KEY * key + STUDIO_FILL * fill;
+// The roughness made wider where the normal changes fast between pixels
+// (dn_dx and dn_dy, the changes of the unit normal): specular
+// anti-aliasing after Kaplanyan and Tokuyoshi, as in Filament.
+static float filter_roughness(float roughness, float3 dn_dx, float3 dn_dy) {
+    float variance = AA_VARIANCE * (dot(dn_dx, dn_dx) + dot(dn_dy, dn_dy));
+    float a2 = roughness * roughness * roughness * roughness;
+    float wider = clamp(a2 + min(2.0 * variance, AA_THRESHOLD), 0.0, 1.0);
+    return sqrt(sqrt(wider));
+}
+
+// The light (linear) one light from the unit direction l (towards the
+// light) sends to the viewer: the glTF BRDF (Lambert diffuse, GGX
+// distribution, height-correlated Smith visibility, Schlick Fresnel), as in
+// the Khronos glTF Sample Viewer, times dot(n, l) and times pi (so a light
+// of strength 1 lights a white surface that faces it to 1). nv = dot(n, v) > 0.
+static float3 brdf(float3 n, float3 l, float nv, float3 diffuse, float3 f0, float a2) {
+    float nl = dot(n, l);
+    if (nl <= 0.0) {
+        return float3(0.0);
+    }
+    // the viewer looks along -z: v = (0, 0, 1)
+    float3 h = l + float3(0.0, 0.0, 1.0);
+    h /= max(length(h), 1e-12);
+    float nh = max(dot(n, h), 0.0);
+    float vh = max(h.z, 0.0);
+    float k = 1.0 - vh;
+    float k2 = k * k;
+    float3 fresnel = f0 + (float3(1.0) - f0) * (k2 * k2 * k);
+    float d = nh * nh * (a2 - 1.0) + 1.0;
+    float distribution = a2 / (d * d);
+    float gv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
+    float gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
+    float visibility = 0.5 / max(gv + gl, 1e-12);
+    return ((float3(1.0) - fresnel) * diffuse + fresnel * (distribution * visibility)) * nl;
+}
+
+// The light (linear, before the tone mapping) a surface with the unit
+// view space normal n sends to the viewer. `ambient_light` is the ambient
+// light after the occlusion; it lights the surface from all around (the
+// diffuse part, and the specular part with the split-sum approximation of
+// Karis). The specular part also reflects the soft light from above
+// (STUDIO_SKY, after the occlusion too).
+static float3 light_material(float3 n, float3 base, float metallic, float roughness, float3 ambient_light, float occlusion, float3 light) {
     float3 diffuse = base * (1.0 - metallic);
     float3 f0 = mix(float3(DIELECTRIC_F0), base, metallic);
-    return diffuse * (ambient_light + lights) + f0 * (ambient_light + STUDIO_FILL * fill + highlight);
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float nv = clamp(n.z, 0.0001, 1.0);
+    float3 rgb = brdf(n, -light, nv, diffuse, f0, a2) * STUDIO_KEY;
+    rgb += brdf(n, float3(FILL_X, FILL_Y, FILL_Z), nv, diffuse, f0, a2) * STUDIO_FILL;
+    // the light from all around: how much of it the specular lobe reflects
+    float4 r = float4(-1.0, -0.0275, -0.572, 0.022) * roughness + float4(1.0, 0.0425, 1.04, -0.04);
+    float a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    float2 ab = float2(-1.04, 1.04) * a004 + r.zw;
+    // the reflected direction r = reflect(-v, n) points up as far as
+    // r.y = 2 n.y n.z; a rough surface sees the mean of the sky (0.5)
+    float up = clamp(n.y * n.z + 0.5, 0.0, 1.0);
+    float sky = STUDIO_SKY * occlusion * (up + (0.5 - up) * roughness);
+    rgb += diffuse * ambient_light + (f0 * ab.x + float3(ab.y)) * (ambient_light + float3(sky));
+    return rgb;
+}
+
+// Linear light (any brightness) as linear light 0..1: the Khronos PBR
+// Neutral tone mapping. Base colors stay as they are; highlights roll off
+// to white instead of clipping.
+static float3 tone_map(float3 c) {
+    float low = min(c.r, min(c.g, c.b));
+    float offset = low < 0.08 ? low - 6.25 * low * low : 0.04;
+    float3 x = c - float3(offset);
+    float peak = max(x.r, max(x.g, x.b));
+    if (peak < TONE_START) {
+        return x;
+    }
+    float d = 1.0 - TONE_START;
+    float new_peak = 1.0 - d * d / (peak + d - TONE_START);
+    float g = 1.0 - 1.0 / (TONE_DESATURATION * (peak - new_peak) + 1.0);
+    return mix(x * (new_peak / peak), float3(new_peak), g);
 }
 
 fragment FragmentOut mesh3d_material_fragment(
@@ -191,7 +278,8 @@ fragment FragmentOut mesh3d_material_fragment(
         roughness *= t.g;
         metallic *= t.b;
     }
-    float3 n = in.v_mesh_normal / max(length(in.v_mesh_normal), 1e-12);
+    float normal_len = length(in.v_mesh_normal);
+    float3 n = in.v_mesh_normal / max(normal_len, 1e-12);
     if (!front_facing && (flags & MAT_DOUBLE_SIDED) != 0u) {
         n = -n;
     }
@@ -201,6 +289,9 @@ fragment FragmentOut mesh3d_material_fragment(
     float3 dp_dy = dfdy(in.v_mesh_position);
     float2 duv_dx = dfdx(in.v_uv);
     float2 duv_dy = dfdy(in.v_uv);
+    float3 dn_dx = dfdx(in.v_mesh_normal) / max(normal_len, 1e-12);
+    float3 dn_dy = dfdy(in.v_mesh_normal) / max(normal_len, 1e-12);
+    roughness = filter_roughness(clamp(roughness, MIN_ROUGHNESS, 1.0), dn_dx, dn_dy);
     if ((flags & MAT_NORMAL_MAP) != 0u) {
         n = bend_normal(n, dp_dx, dp_dy, duv_dx, duv_dy, straight_alpha(normal_map.sample(normal_map_sampler, in.v_uv)).rgb, material.normal_scale);
     }
@@ -213,13 +304,13 @@ fragment FragmentOut mesh3d_material_fragment(
     float4 ambient_color = unpack_color(push.ambient);
     float3 ambient_light = float3(srgb_to_linear(ambient_color.r), srgb_to_linear(ambient_color.g), srgb_to_linear(ambient_color.b)) * occlusion;
     float3 light = float3(push.normal0.w, push.normal1.w, push.normal2.w);
-    float3 rgb = light_material(n, base.rgb, metallic, roughness, ambient_light, light);
+    float3 rgb = light_material(n, base.rgb, clamp(metallic, 0.0, 1.0), roughness, ambient_light, occlusion, light);
     float3 emissive = material.emissive;
     if ((flags & MAT_EMISSIVE_MAP) != 0u) {
         float4 t = straight_alpha(emissive_map.sample(emissive_map_sampler, in.v_uv));
         emissive *= float3(srgb_to_linear(t.r), srgb_to_linear(t.g), srgb_to_linear(t.b));
     }
-    rgb = clamp(rgb + emissive, 0.0, 1.0);
+    rgb = clamp(tone_map(max(rgb + emissive, float3(0.0))), 0.0, 1.0);
     rgb = float3(linear_to_srgb(rgb.r), linear_to_srgb(rgb.g), linear_to_srgb(rgb.b));
     out.out_color = float4(rgb * alpha, alpha);
     return out;
