@@ -37,7 +37,7 @@ enum Kind {
     #[cfg(not(any(windows, target_arch = "wasm32")))]
     Tzif(Tzif),
     #[cfg(windows)]
-    Windows(windows::Zone),
+    Windows(Box<windows::Zone>),
     #[cfg(target_arch = "wasm32")]
     Web,
 }
@@ -203,7 +203,7 @@ fn load(name: &str) -> Option<TimeZone> {
 
 #[cfg(windows)]
 fn load(name: &str) -> Option<TimeZone> {
-    windows::Zone::find(name).map(|z| TimeZone { name: name.to_string(), kind: Kind::Windows(z) })
+    windows::Zone::find(name).map(|z| TimeZone { name: name.to_string(), kind: Kind::Windows(Box::new(z)) })
 }
 
 #[cfg(target_arch = "wasm32")]
