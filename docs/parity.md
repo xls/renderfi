@@ -33,9 +33,9 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 60 | 17 | 47 | 3 |
-| 2. DOM and platform APIs | 21 | 19 | 5 | 1 |
-| 3. Library patterns | 24 | 5 | 2 | 0 |
+| 1. CSS | 60 | 18 | 47 | 3 |
+| 2. DOM and platform APIs | 30 | 19 | 5 | 1 |
+| 3. Library patterns | 25 | 6 | 1 | 0 |
 | 4. Renderfi-only features | 14 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
@@ -80,7 +80,7 @@ The largest missing parts for a port of a React app:
 | `scrollbar-gutter: stable`, `scrollbar-gutter: stable both-edges` | the same: the container keeps room for its bar as padding, so the bar never covers content. The built-in tree-view has it: [Scroll bars](guide/scrolling.md#scroll-bars) | done | `crates/renderfi/src/scroll_tests.rs` (`a_stable_gutter_keeps_room_for_the_bar_also_when_it_is_not_shown`), `crates/rf-widgets/tests/tree_view.rs` (`toggles_are_not_under_the_scroll_bar`) | |
 | `scroll-margin: 8px`, `scroll-margin-top: 8px`, `scroll-padding-top: 8px`, `scroll-padding-inline: 8px`, `scrollbar-width: thin`, `scrollbar-color: red blue` | `scroll-padding` with four values; scroll bars are styled as parts: [Scroll bars](guide/scrolling.md#scroll-bars) | missing | | |
 | `scroll-snap-stop: always`, `overscroll-behavior-x: contain`, `overscroll-behavior-y: none` | `overscroll-behavior` for both axes | missing | | |
-| `overflow-clip-margin: 4px`, `overflow-anchor: none` | none; a list that grows above the view keeps its offset from the top | missing | | |
+| `overflow-clip-margin: 4px` | none | missing | | |
 | `visibility: hidden` | the same, also `collapse`: [Paint](guide/css.md#paint) | done | `crates/renderfi/src/tests.rs`, `crates/renderfi/src/web_tests.rs` | |
 | `contain: paint`, `contain: strict`, `contain: layout`, `contain: size`, `contain: content`, `content-visibility: auto`, `contain-intrinsic-size: auto 24px` | the same: [Containment](guide/css.md#containment). The layout also stops by itself at the first box that keeps its size | done | `crates/renderfi/src/skip_tests.rs`, `crates/rf-layout/src/tests/incremental.rs` | |
 | `writing-mode: vertical-rl` | `direction` and the logical properties | missing | | |
