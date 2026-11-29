@@ -360,7 +360,7 @@ Moving and scaling through the painter cost nothing extra: rectangles and text a
 
 A widget that takes no input (`disabled`, `inert`, outside an open modal) gets none of the pointer, wheel, key, text and drop events. A release (`PointerUp`), `PointerLeave` and `FocusOut` still come, so a drag that was running ends.
 
-Turn the input method on while a native widget has the focus: `window.set_ime_allowed(ui.editing().is_some() || ui.native_focused())`.
+Turn the input method on while a native widget has the focus: `window.set_ime_allowed(ui.takes_text())` (true for an edited text field, a focused native widget and a focused `contenteditable` node).
 
 ### From the app
 

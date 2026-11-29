@@ -315,7 +315,7 @@ fn main() {
                         None => Vec::new(),
                     }
                 }
-                pf::Event::Text { text, .. } if ui.editing().is_some() => input(&mut ui, &mut widgets, Input::Text(text)),
+                pf::Event::Text { text, .. } if ui.takes_text() => input(&mut ui, &mut widgets, Input::Text(text)),
                 pf::Event::ImePreedit { text, .. } => input(&mut ui, &mut widgets, Input::ImePreedit(text)),
                 // "Paste value" of the Properties panel asked for the clipboard
                 pf::Event::Clipboard { text: Some(text), .. } if app.paste_into.is_some() => {
@@ -464,9 +464,9 @@ fn main() {
         // asked of the display
         clock.end(&mut window, &mut renderer, &ui, true);
         force |= renderer.take_skipped();
-        // the input method is on only while a text field is edited, and its
+        // the input method is on only while the focus takes text, and its
         // candidate window sits at the caret
-        window.set_ime_allowed(ui.editing().is_some());
+        window.set_ime_allowed(ui.takes_text());
         if let Some(r) = ui.ime_area() {
             window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
         }
