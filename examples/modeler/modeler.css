@@ -52,7 +52,7 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .views { gap: 2; padding: 2; background-color: var(--bg) }
 .views-row { flex-grow: 1; flex-direction: row; gap: 2; min-height: 0 }
 .view { flex-grow: 1; flex-basis: 0; overflow: hidden; border-radius: 3; border-width: 1; border-color: var(--line);
-        background-image: linear-gradient(var(--view), var(--view-bottom)) }
+        background-color: var(--view); background-gradient-to: var(--view-bottom) }
 .view.active { border-color: var(--accent) }
 .view-title { position: absolute; left: 8; top: 6; flex-direction: row; align-items: center; gap: 8 }
 .view-shading { width: 104; height: 20; font-size: 11 }

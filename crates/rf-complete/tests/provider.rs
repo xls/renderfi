@@ -154,7 +154,7 @@ fn components_and_user_widgets_appear_after_they_are_registered() {
     assert_eq!(gauge.detail, "widget");
     assert!(gauge.doc.contains("A round gauge with a needle."));
     let attrs = markup(&mut p, &ui, "<gauge |");
-    assert_eq!(attrs.item("level").unwrap().doc, "level: float = 0.5\nWhere the needle points, from 0 to 1.");
+    assert_eq!(attrs.item("level").unwrap().doc, "level: float, default `0.5`\n\nWhere the needle points, from 0 to 1.");
     assert_eq!(markup(&mut p, &ui, "<gauge shape=\"|").labels(), ["round", "half"]);
     has(&markup(&mut p, &ui, "<gauge needle-color=\"|"), &["Pick a color...", "red"]);
     // the type is a selector in CSS too
@@ -181,7 +181,7 @@ fn css_properties_and_values() {
     let ai = list.item("align-items").unwrap();
     assert_eq!((ai.kind, ai.detail.as_str(), ai.text()), (ItemKind::Property, "enum", "align-items: "));
     assert!(ai.again);
-    assert!(ai.doc.starts_with("align-items: enum: "), "{}", ai.doc);
+    assert!(ai.doc.starts_with("align-items: enum"), "{}", ai.doc);
     assert_eq!(list.item("border").unwrap().detail, "shorthand");
     // the typed part of a name
     let list = css(&mut p, &ui, ".a { color: red; back|");
@@ -326,7 +326,7 @@ fn hover_docs() {
     assert!(doc.starts_with("value: float"), "{doc}");
     let (word, doc) = hover(&mut p, "align-items").unwrap();
     assert_eq!(word, "align-items");
-    assert!(doc.starts_with("align-items: enum: "), "{doc}");
+    assert!(doc.starts_with("align-items: enum"), "{doc}");
     let (word, doc) = hover(&mut p, "center").unwrap();
     assert_eq!(word, "center");
     assert!(doc.starts_with("center: a value of align-items"), "{doc}");
@@ -341,7 +341,7 @@ fn hover_docs() {
     assert_eq!(hover(&mut p, "hover").unwrap().1, ":hover\nThe pointer is over the element.");
     let (word, doc) = hover(&mut p, "flex-direction").unwrap();
     assert_eq!(word, "flex-direction");
-    assert!(doc.starts_with("flex-direction: enum: row"), "{doc}");
+    assert!(doc.starts_with("flex-direction: enum, default `row`"), "{doc}");
     assert!(hover(&mut p, "column").unwrap().1.starts_with("column: a value of flex-direction"));
     assert!(hover(&mut p, "border").unwrap().1.starts_with("border: shorthand"));
     assert!(hover(&mut p, ".x").is_none());

@@ -122,7 +122,7 @@ fn typing_css_completes_properties_then_values() {
     t.type_text("al");
     let list = shown(&mut t, css);
     assert_eq!(&list[..3], ["align-content", "align-items", "align-self"], "the best matches first: {list:?}");
-    assert!(code::popups(&mut t.ui, css).completion_doc.starts_with("align-content: enum: "), "the doc of the selected item");
+    assert!(code::popups(&mut t.ui, css).completion_doc.starts_with("align-content: enum"), "the doc of the selected item");
     // a dash is part of the word
     t.type_text("ign-i");
     assert_eq!(shown(&mut t, css), ["align-items"]);
@@ -271,7 +271,7 @@ fn hover_docs_and_image_previews() {
     // a property: its doc from the registry
     rest_on(&mut t, css, sheet.find("flex-direction").unwrap() + 4);
     let p = code::popups(&mut t.ui, css);
-    assert!(p.hover.as_deref().is_some_and(|h| h.starts_with("flex-direction: enum: row")), "{:?}", p.hover);
+    assert!(p.hover.as_deref().is_some_and(|h| h.starts_with("flex-direction: enum, default `row`")), "{:?}", p.hover);
     assert_eq!(p.picture, None);
     // a type selector
     rest_on(&mut t, css, 2);
@@ -390,4 +390,74 @@ fn numbers() {
     // generous limits: these catch a request that reads the whole file
     assert!(values < std::time::Duration::from_millis(20), "{values:?}");
     assert!(with < without * 3 + std::time::Duration::from_millis(2), "{with:?} against {without:?}");
+}
+
+/// The text of every rich text piece under `node`, block by block.
+fn blocks_of(ui: &Ui, node: NodeId) -> Vec<String> {
+    let ctx = ui.context();
+    ctx.node(node)
+        .unwrap()
+        .children
+        .iter()
+        .map(|&b| {
+            let pieces = &ctx.node(b).unwrap().children;
+            if pieces.is_empty() {
+                ui.get(b, "text").unwrap().as_str().unwrap_or("").to_string()
+            } else {
+                pieces.iter().map(|&p| ui.get(p, "text").unwrap().as_str().unwrap_or("").to_string()).collect()
+            }
+        })
+        .collect()
+}
+
+/// The two cases of the user: `cursor` (a long enum doc beside a list of
+/// attributes) and `toast` (a short list with a short doc). The doc is its
+/// own window; the list keeps its size; the values are a compact list.
+#[test]
+fn the_doc_window_beside_the_list() {
+    let (mut t, _, rfml) = open();
+    start(&mut t, rfml, "<box>\n  <slider ");
+    t.type_text("c");
+    t.frame();
+    // the list of attributes: find `cursor` and select it
+    let list = shown(&mut t, rfml);
+    let at = list.iter().position(|l| l == "cursor").unwrap_or_else(|| panic!("cursor in {list:?}"));
+    let first = t.app.widgets.overlays_of(rfml);
+    assert_eq!(first.len(), 2, "the list and the doc window beside it");
+    let list_rect = t.ui.screen_rect(first[0]).unwrap();
+    for _ in 0..at {
+        t.key(Key::Down);
+    }
+    t.frame();
+    let pops = t.app.widgets.overlays_of(rfml);
+    let (popup, details) = (t.ui.screen_rect(pops[0]).unwrap(), t.ui.screen_rect(pops[1]).unwrap());
+    assert_eq!((popup.width, popup.height), (list_rect.width, list_rect.height), "the list keeps its size with a long doc");
+    assert!(details.x >= popup.x + popup.width - 1.0 || details.x + details.width <= popup.x + 1.0 || details.y >= popup.y + popup.height - 1.0, "beside: {details:?} {popup:?}");
+    assert!(details.height <= 320.0 && details.width <= 420.0, "its own size limits: {details:?}");
+    let blocks = blocks_of(&t.ui, pops[1]);
+    assert!(blocks[0].starts_with("cursor: enum, default "), "{blocks:?}");
+    assert!(blocks[1].starts_with("Values: auto, default,") && blocks[1].contains("more"), "a compact list: {blocks:?}");
+    assert!(!blocks.iter().any(|b| b.contains(" | ")), "no raw value line: {blocks:?}");
+    // the values are code spans
+    let ctx = t.ui.context();
+    let values = ctx.node(pops[1]).unwrap().children[1];
+    let code_ty = ctx.registry().find(ctx.intern("code")).unwrap();
+    assert!(ctx.node(values).unwrap().children.iter().any(|&p| ctx.node(p).unwrap().ty == code_ty));
+    // Ctrl+Space: the doc off and on
+    t.press("Ctrl+Space");
+    t.frame();
+    assert_eq!(t.app.widgets.overlays_of(rfml).len(), 1);
+    t.press("Ctrl+Space");
+    t.frame();
+    assert_eq!(t.app.widgets.overlays_of(rfml).len(), 2);
+    t.key(Key::Escape);
+
+    // `toast`: a short list of types, a short doc beside it
+    start(&mut t, rfml, "<box>\n  <");
+    t.type_text("toast");
+    t.frame();
+    let pops = t.app.widgets.overlays_of(rfml);
+    assert_eq!(pops.len(), 2);
+    let blocks = blocks_of(&t.ui, pops[1]);
+    assert!(blocks[0].starts_with("<toast>") && blocks.len() >= 2, "the head and the doc as paragraphs: {blocks:?}");
 }

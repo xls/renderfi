@@ -39,7 +39,8 @@
   border-radius: var(--corner);
   border-width: 1;
   border-color: var(--line);
-  background-image: linear-gradient(var(--panel), var(--panel-end));
+  background-color: var(--panel);
+  background-gradient-to: var(--panel-end);
   /* box-shadow takes pixels: rem in it is not resolved yet */
   box-shadow: 0 5px 19px #00000070;
 }
@@ -108,7 +109,8 @@
   border-radius: var(--corner);
   border-width: 1;
   border-color: var(--line);
-  background-image: linear-gradient(#0b1219a0, #060a10c8);
+  background-color: #0b1219a0;
+  background-gradient-to: #060a10c8;
 }
 /* 48 marks, one each 15 degrees from -180; the game moves the row */
 .compass-marks { position: absolute; left: calc(50% - 1rem); top: 0; height: 100%; flex-direction: row }
@@ -136,7 +138,7 @@
 
 .right-column { position: absolute; right: var(--safe); top: var(--safe); flex-direction: column; align-items: flex-end; gap: 0.9rem }
 .minimap { position: relative; padding: 0.4rem; flex-direction: column; gap: 0.4rem }
-.map { width: 11.5rem; height: 7.84rem; overflow: hidden; border-radius: 2; background-image: linear-gradient(#08141c, #050b10) }
+.map { width: 11.5rem; height: 7.84rem; overflow: hidden; border-radius: 2; background-color: #08141c; background-gradient-to: #050b10 }
 .map-line { position: absolute; background-color: #a8e6ff12 }
 .map-line.h1, .map-line.h2, .map-line.h3 { left: 0; right: 0; height: 1 }
 .map-line.v1, .map-line.v2, .map-line.v3 { top: 0; bottom: 0; width: 1 }
@@ -251,7 +253,7 @@
 /* four gradient boxes; the side ones are turned a quarter, as gradients
    only run from top to bottom. The end colour keeps an alpha of 1: a
    fully clear end colour means no gradient. */
-.edge { position: absolute; background-image: linear-gradient(#ff2b2b58, #ff2b2b01) }
+.edge { position: absolute; background-color: #ff2b2b58; background-gradient-to: #ff2b2b01 }
 .edge.top { left: 0; top: 0; width: 100vw; height: 16vh }
 .edge.bottom { left: 0; bottom: 0; width: 100vw; height: 16vh; transform: rotate(180deg) }
 .edge.left { left: calc(8vh - 50vh); top: calc(50vh - 8vh); width: 100vh; height: 16vh; transform: rotate(-90deg) }
@@ -271,15 +273,15 @@
 .fill { transition: width 180ms cubic-bezier(0.2, 0.8, 0.2, 1) }
 /* the lost part stays a moment, then shrinks after the fill */
 .chip { transition: width 450ms cubic-bezier(0.4, 0, 0.2, 1) 550ms }
-.health .fill { background-image: linear-gradient(#f2f7fa, #c9d6de) }
+.health .fill { background-color: #f2f7fa; background-gradient-to: #c9d6de }
 .health .chip { background-color: var(--warn) }
-.shield .fill { background-image: linear-gradient(#8ef0f3, #3fc6cc) }
+.shield .fill { background-color: #8ef0f3; background-gradient-to: #3fc6cc }
 .shield .chip { background-color: #ffffffd0 }
 /* 10 segments: 9 thin gaps over the bar */
 .ticks { position: absolute; left: 0; top: 0; width: 100%; height: 100%; flex-direction: row; justify-content: space-evenly }
 .tick { width: 2; height: 100%; background-color: #070b10 }
 .vitals.low .big { color: var(--warn) }
-.vitals.low .health .fill { background-image: linear-gradient(var(--warn), #c7372f); animation: low-pulse 0.9s ease-in-out infinite }
+.vitals.low .health .fill { background-color: var(--warn); background-gradient-to: #c7372f; animation: low-pulse 0.9s ease-in-out infinite }
 .vitals.low::before { background-color: var(--warn) }
 .vitals.low .health .chip { background-color: #ffd9d4 }
 @keyframes low-pulse { 0% { opacity: 1 } 50% { opacity: 0.55 } 100% { opacity: 1 } }
@@ -402,11 +404,11 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .rare { --rarity: #4c9dff }
 .epic { --rarity: #b46cff }
 .legendary { --rarity: #ffb03b }
-.slot.common { background-image: linear-gradient(#a9b4be0a, #a9b4be1e) }
-.slot.uncommon { background-image: linear-gradient(#5fd16a0a, #5fd16a26) }
-.slot.rare { background-image: linear-gradient(#4c9dff0c, #4c9dff2c) }
-.slot.epic { background-image: linear-gradient(#b46cff0c, #b46cff30) }
-.slot.legendary { background-image: linear-gradient(#ffb03b0c, #ffb03b30) }
+.slot.common { background-color: #a9b4be0a; background-gradient-to: #a9b4be1e }
+.slot.uncommon { background-color: #5fd16a0a; background-gradient-to: #5fd16a26 }
+.slot.rare { background-color: #4c9dff0c; background-gradient-to: #4c9dff2c }
+.slot.epic { background-color: #b46cff0c; background-gradient-to: #b46cff30 }
+.slot.legendary { background-color: #ffb03b0c; background-gradient-to: #ffb03b30 }
 
 /* the game places the tooltip beside the selected slot */
 .tooltip {
@@ -419,7 +421,8 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
   border-radius: var(--corner);
   border-width: 1;
   border-color: var(--line);
-  background-image: linear-gradient(#0d151e, #080d13);
+  background-color: #0d151e;
+  background-gradient-to: #080d13;
   box-shadow: 0 6px 22px #000000a0;
 }
 .tooltip::before { content: ""; position: absolute; left: -1; right: -1; top: -1; height: 2; background-color: var(--rarity) }

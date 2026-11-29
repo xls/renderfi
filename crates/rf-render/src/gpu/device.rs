@@ -117,6 +117,14 @@ pub unsafe trait Device: Sized {
     const UPLOAD_ALIGN: (usize, usize) = (1, 1);
     /// Rows in a read buffer start at multiples of this many bytes.
     const READ_ROW_ALIGN: usize = 1;
+    /// The device can draw a part of the frame's attachment and keep the
+    /// rest of the picture: [`Device::retained`] and [`Device::begin_part`]
+    /// do their work, and `begin_pass` with no clear color keeps what the
+    /// frame's attachment holds. Without it every frame is drawn in full.
+    const KEEPS_PICTURES: bool = false;
+    /// `copy_to_buffer` can read the image of a window after its frame
+    /// (for tests of the window path: `GpuRenderer::present_and_read`).
+    const READS_WINDOWS: bool = false;
 
     // ---- the device --------------------------------------------------------------
 
@@ -176,6 +184,21 @@ pub unsafe trait Device: Sized {
     /// The offscreen image of this size (made again when the size changes)
     /// as an attachment that can be copied into a read buffer after the frame.
     fn offscreen(&mut self, width: u32, height: u32) -> Result<Self::Attachment, Self::Error>;
+    /// The image behind `attachment`, when it still holds the picture that
+    /// was last drawn into it: `(surface, image)`. `surface` is a number
+    /// that changes when the images are made again (a new swapchain, an
+    /// offscreen image of another size) and that no other surface of the
+    /// device has; `image` names one image of the surface (a swapchain has
+    /// several, and each holds the picture of another frame). `None` (the
+    /// default): the picture may be gone, and the frame draws everything.
+    fn retained(&self, _attachment: &Self::Attachment) -> Option<(u64, u32)> {
+        None
+    }
+    /// The pixels of the window that differ from the frame shown before
+    /// (x0, y0, x1, y1 each; none: the same picture), told before `present`
+    /// for a frame that did not change everything. A device may pass them
+    /// on to the window system, which then composes less.
+    fn present_damage(&mut self, _window: &mut Self::Window, _rects: &[[u32; 4]]) {}
 
     // ---- textures ----------------------------------------------------------------
 
@@ -238,12 +261,27 @@ pub unsafe trait Device: Sized {
     /// Put the frame's instances and clips where the passes read them.
     /// `steps` are the frame's steps (a device can need the size of each pass).
     fn write_frame(&mut self, slot: usize, instances: &[u8], clips: &[u8], steps: &[Step]) -> Result<(), Self::Error>;
+    /// [`Device::write_frame`] for a slot whose buffers were last written
+    /// by a frame that differs from this one only in the byte ranges
+    /// `changed` (of `instances`, then of `clips`; `start..end`). A device
+    /// that kept the slot's buffers writes only those bytes; when it made
+    /// a buffer again, it writes all of it. Returns the bytes written.
+    /// The default writes everything.
+    fn write_frame_part(&mut self, slot: usize, instances: &[u8], clips: &[u8], _changed: [(usize, usize); 2], steps: &[Step]) -> Result<usize, Self::Error> {
+        self.write_frame(slot, instances, clips, steps)?;
+        Ok(instances.len() + clips.len())
+    }
     /// Begin a render pass: cleared to `clear` (premultiplied r g b a), or
     /// keeping what is there for `None`. `step` is the index of the pass's
     /// step in the frame's steps, `size` the target's size.
     /// False: there is nothing to draw into (a hidden window); the pass is
     /// left out and `end_pass` is not called.
     fn begin_pass(&mut self, slot: usize, step: usize, to: PassTarget<Self>, clear: Option<[f32; 4]>, size: [u32; 2]) -> Result<bool, Self::Error>;
+    /// Inside a pass on the frame's attachment that keeps what is there:
+    /// from now on draw only inside `rect` (x0, y0, x1, y1), and first set
+    /// its pixels to `clear` (premultiplied r g b a). Only called on a
+    /// device with [`Device::KEEPS_PICTURES`].
+    fn begin_part(&mut self, _slot: usize, _rect: [u32; 4], _clear: [f32; 4]) {}
     fn set_pipeline(&mut self, slot: usize, pipeline: Self::Pipeline);
     /// Bind `binding` to texture slot `index` (0: mask, 1: color).
     fn bind(&mut self, slot: usize, index: usize, binding: Self::Binding);

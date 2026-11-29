@@ -386,7 +386,34 @@ struct Ink {
     at: Vec<(u32, Bounds)>,
     /// Counts the calls of `ink_sync` that dropped bounds.
     round: u32,
+    /// For nodes with many children: the ink bounds of the children in
+    /// groups (see `InkGroups`).
+    groups: FastMap<NodeId, InkGroups>,
 }
+
+/// The ink bounds of a node's children, `GROUP` children at a time: the box
+/// around all a group draws. A long list (thousands of rows in a scroll
+/// container) is then culled and hit-tested a group at a time: when a
+/// group's box is outside, every child in it is outside. The groups follow
+/// the kept bounds: `ink_sync` drops the group of a child whose bounds it
+/// drops.
+struct InkGroups {
+    /// By group: the box, or `None` when it must be made again.
+    bounds: Vec<Option<Bounds>>,
+    /// The number of children the groups were made for.
+    children: usize,
+    /// Groups dropped since they were all made.
+    dropped: u32,
+}
+
+/// Children in a group of `InkGroups` (few in tests, so that the random
+/// tests use groups).
+const GROUP: usize = if cfg!(test) { 3 } else { 32 };
+/// A node gets groups from this many children on.
+const GROUPED: usize = if cfg!(test) { 7 } else { 256 };
+/// With more dropped groups than this, the groups of a node are forgotten
+/// (finding the group of a child costs a look through the children).
+const GROUPS_DROPPED: u32 = 16;
 
 /// The stamp of ink bounds that hold.
 const INK_VALID: u32 = u32::MAX;
@@ -6233,6 +6260,7 @@ impl FrameState {
         let ink = self.ink.get_mut();
         let (all, changed) = self.kept.ink_changes();
         if std::mem::take(all) || changed.len() > ctx.tree().len() {
+            ink.groups.clear();
             ink.at.clear();
             changed.clear();
             return;
@@ -6249,6 +6277,10 @@ impl FrameState {
         }
         let round = ink.round;
         for &node in changed.iter() {
+            // (the node itself changed: its children may be others)
+            if !ink.groups.is_empty() {
+                ink.groups.remove(&node);
+            }
             let mut at = Some(node);
             while let Some(n) = at {
                 let Some(i) = n.index() else { break };
@@ -6260,9 +6292,37 @@ impl FrameState {
                     None => {}
                 }
                 at = ctx.node(n).and_then(|n| n.parent);
+                // the group of `n` among its parent's children holds no more
+                if !ink.groups.is_empty()
+                    && let Some(parent) = at
+                    && let Some(groups) = ink.groups.get_mut(&parent)
+                {
+                    let place = ctx.node(parent).and_then(|p| p.children.iter().position(|&c| c == n));
+                    groups.dropped += 1;
+                    match place.and_then(|k| groups.bounds.get_mut(k / GROUP)) {
+                        Some(group) if groups.dropped <= GROUPS_DROPPED => *group = None,
+                        _ => {
+                            ink.groups.remove(&parent);
+                        }
+                    }
+                }
             }
         }
         changed.clear();
+    }
+
+    /// The groups of the children `kids` of `id` (in tree order), all made:
+    /// `groups` is what was kept of them, if anything. The caller puts the
+    /// result back into `Ink::groups`.
+    fn ink_groups(&self, ctx: &Context, at: &mut Vec<(u32, Bounds)>, groups: Option<InkGroups>, kids: &[NodeId]) -> InkGroups {
+        let mut groups = groups.filter(|g| g.children == kids.len()).unwrap_or_else(|| InkGroups { bounds: vec![None; kids.len().div_ceil(GROUP)], children: kids.len(), dropped: 0 });
+        for (group, chunk) in groups.bounds.iter_mut().zip(kids.chunks(GROUP)) {
+            if group.is_none() {
+                *group = Some(chunk.iter().fold(NO_INK, |b, &c| union(b, self.ink_of(ctx, at, c))));
+            }
+        }
+        groups.dropped = 0;
+        groups
     }
 
     /// True when the tree is the one the last update saw: the layouts and
@@ -6285,6 +6345,16 @@ impl FrameState {
             let Some(e) = n.id.index().and_then(|i| kept.get(i)).filter(|e| e.0 == INK_VALID) else { continue };
             let b = self.ink_of(ctx, &mut fresh, n.id);
             assert!(e.1 == b, "{what}: the kept ink bounds of {:?} are {:?}, made new they are {b:?}", n.id, e.1);
+        }
+        // the groups of children: each kept box is the box of its children made new
+        let groups: Vec<(NodeId, Vec<Option<Bounds>>, usize)> = self.ink.get_mut().groups.iter().map(|(n, g)| (*n, g.bounds.clone(), g.children)).collect();
+        for (node, bounds, children) in groups {
+            let kids = ctx.node(node).map_or(&[][..], |n| &n.children[..]);
+            assert!(kids.len() == children, "{what}: the groups of {node:?} are for {children} children, it has {}", kids.len());
+            for (k, (kept, chunk)) in bounds.iter().zip(kids.chunks(GROUP)).enumerate() {
+                let made = chunk.iter().fold(NO_INK, |b, &c| union(b, self.ink_of(ctx, &mut fresh, c)));
+                assert!(kept.is_none_or(|kept| kept == made), "{what}: group {k} of the children of {node:?} has the bounds {kept:?}, made new they are {made:?}");
+            }
         }
     }
 
@@ -6758,8 +6828,33 @@ impl FrameState {
                     parted.push(Parted { children: children.to_vec(), starts: Vec::with_capacity(children.len()), parts: parts.map(|(child, cut)| (child, cut.map(|c| Box::new(*c)))).collect() });
                     stack.push((id, op, child_off, CLOSE_PARTS, snapping, NodeId::NULL, quiet, ALL));
                 }
-                for &c in ordered.as_ref().map_or(&n.children, |o| &o.order).iter().rev() {
-                    stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet, clip));
+                // A child that draws only outside the clip is not put on
+                // the stack: the test of the loop's start, made here, so
+                // that a long list costs little for the rows out of view.
+                // (Not for children drawn in parts: each one notes where
+                // its commands start when it is taken from the stack.)
+                let cull = clip != ALL && !ordered.as_ref().is_some_and(|o| o.parts().is_some());
+                let kids = ordered.as_ref().map_or(&n.children[..], |o| &o.order[..]);
+                // Many children in tree order (a long list): the test is
+                // made for a group of them at a time (`InkGroups`). Not
+                // when a child must be visited whatever it draws.
+                let groups = (cull && ordered.is_none() && kids.len() >= GROUPED && !(layered && self.lift_path.contains(&id))).then(|| {
+                    let kept = self.ink.borrow_mut().groups.remove(&id);
+                    self.ink_groups(ctx, &mut ink, kept, kids)
+                });
+                for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
+                    if groups.as_ref().is_some_and(|g| outside(g.bounds[k].unwrap_or(ALL), child_off, clip)) {
+                        continue;
+                    }
+                    for &c in chunk.iter().rev() {
+                        if cull && !(layered && self.lift_path.contains(&c)) && outside(self.ink_of(ctx, &mut ink, c), child_off, clip) {
+                            continue;
+                        }
+                        stack.push((c, op, child_off, 0, snapping, NodeId::NULL, quiet, clip));
+                    }
+                }
+                if let Some(groups) = groups {
+                    self.ink.borrow_mut().groups.insert(id, groups);
                 }
                 if let Some(layer) = layer {
                     stack.extend(layer.iter().rev().filter(|e| e.z < 0).map(lifted));
@@ -7205,16 +7300,33 @@ impl FrameState {
         // not while a change waits for `ink_sync`.
         let prune = !layered && !self.spaces && self.kept.ink_clean() && self.tree_fresh(ctx) && self.hit_prunes();
         let at = (x + child_off.0, y + child_off.1);
-        for &c in children[crossing..].iter().rev() {
-            if prune && {
-                let b = self.ink_of(ctx, &mut self.ink.borrow_mut().at, c);
-                at.0 < b[0] - CULL_MARGIN || at.0 > b[2] + CULL_MARGIN || at.1 < b[1] - CULL_MARGIN || at.1 > b[3] + CULL_MARGIN
-            } {
+        let away = |b: Bounds| at.0 < b[0] - CULL_MARGIN || at.0 > b[2] + CULL_MARGIN || at.1 < b[1] - CULL_MARGIN || at.1 > b[3] + CULL_MARGIN;
+        // (many children in tree order: a group of them at a time, see `InkGroups`)
+        let groups = (prune && ordered.is_none() && children.len() >= GROUPED).then(|| {
+            let mut ink = self.ink.borrow_mut();
+            let kept = ink.groups.remove(&id);
+            self.ink_groups(ctx, &mut ink.at, kept, children)
+        });
+        let mut found = None;
+        'children: for (k, chunk) in children[crossing..].chunks(GROUP).enumerate().rev() {
+            if groups.as_ref().is_some_and(|g| away(g.bounds[k].unwrap_or(ALL))) {
                 continue;
             }
-            if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, Visit::Tree, inner.as_ref()) {
-                return Some(h);
+            for &c in chunk.iter().rev() {
+                if prune && away(self.ink_of(ctx, &mut self.ink.borrow_mut().at, c)) {
+                    continue;
+                }
+                if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, Visit::Tree, inner.as_ref()) {
+                    found = Some(h);
+                    break 'children;
+                }
             }
+        }
+        if let Some(groups) = groups {
+            self.ink.borrow_mut().groups.insert(id, groups);
+        }
+        if found.is_some() {
+            return found;
         }
         if crossing > 0 {
             // the 3D space of the children, and the pointer in it
