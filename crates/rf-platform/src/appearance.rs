@@ -26,14 +26,24 @@ pub fn parse_scheme(name: &str) -> Option<bool> {
     }
 }
 
+/// `RF_COLOR_SCHEME` as dark (`Some(true)`) or light, when it is set.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn env_scheme() -> Option<bool> {
+    forced().0
+}
+
+fn forced() -> &'static (Option<bool>, Option<bool>) {
+    static FORCED: std::sync::OnceLock<(Option<bool>, Option<bool>)> = std::sync::OnceLock::new();
+    FORCED.get_or_init(|| {
+        (rf_util::env::parsed("RF_COLOR_SCHEME", parse_scheme), rf_util::env::flag("RF_SCROLLBAR_JUMP"))
+    })
+}
+
 /// `a` with `RF_COLOR_SCHEME` (`dark` or `light`) and `RF_SCROLLBAR_JUMP`
 /// (`1` or `0`) applied, when they are set. For trying a look or a
 /// behaviour without changing the system settings.
 pub fn with_env(mut a: Appearance) -> Appearance {
-    static FORCED: std::sync::OnceLock<(Option<bool>, Option<bool>)> = std::sync::OnceLock::new();
-    let (dark, jump) = FORCED.get_or_init(|| {
-        (rf_util::env::parsed("RF_COLOR_SCHEME", parse_scheme), rf_util::env::flag("RF_SCROLLBAR_JUMP"))
-    });
+    let (dark, jump) = forced();
     if let Some(dark) = dark {
         a.dark = *dark;
     }

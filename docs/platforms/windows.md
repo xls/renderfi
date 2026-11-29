@@ -336,7 +336,7 @@ The module documentation has the details; start with
 | drag and drop | OLE: an `IDropTarget` per window, `DoDragDrop` for drags out; COM by hand (`dnd.rs`, `com.rs`) |
 | popups | owned windows that never become active; a menu gets the keys of its parent (`window.rs`) |
 | pointer lock | `Window::set_pointer_lock`: `ClipCursor` holds the cursor on one pixel (set again after a move or resize), no cursor is shown, and raw mouse input (`RegisterRawInputDevices`, `WM_INPUT`) gives the moves as `PointerDelta`; `WM_KILLFOCUS` ends it (`input.rs`) |
-| dark mode | the title bar follows the system (`DWMWA_USE_IMMERSIVE_DARK_MODE`); `Platform::appearance()` has dark or light, the accent color, less motion and high contrast (`settings.rs`) |
+| dark mode | the title bar follows the system (`DWMWA_USE_IMMERSIVE_DARK_MODE`). The open and save dialogs, menus and scroll bars of the process follow it too: at start we call `SetPreferredAppMode(AllowDark)` (ordinal 135 of `uxtheme.dll`, `AllowDarkModeForApp` on version 1809) and `FlushMenuThemes` (136). Nothing happens on a build before 17763 or when the export is missing. `RF_COLOR_SCHEME` or `Platform::set_preferred_dark` force dark or light (`darkmode.rs`); `Platform::appearance()` has dark or light, the accent color, less motion and high contrast (`settings.rs`) |
 | LCD text | `Window::subpixel()` from the ClearType settings and the monitor's rotation |
 
 Environment variables for debugging:
@@ -396,6 +396,9 @@ fails, run again with `RF_PLATFORM_LOG=1` and keep the output.
 - [ ] With Windows in dark mode ("Choose your default app mode"), the
       title bar is dark. Switch to light while the app runs: the title bar
       follows.
+- [ ] With Windows in dark mode, the open and save dialogs (`rf-services`)
+      are dark. Switch to light: the next dialog is light. With
+      `RF_COLOR_SCHEME=light` in dark Windows, the dialog is light.
 - [ ] `Platform::appearance()` gives the right `dark` and `accent`, and
       `reduced_motion` follows "Animation effects" (Accessibility, Visual
       effects), `high_contrast` follows a contrast theme. (Print it from a
