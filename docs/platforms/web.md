@@ -161,8 +161,15 @@ Three more things differ from native code:
   fonts (`COLR`, SVG) are not drawn: they need fatmap.
 - **No LCD text**: a browser does not tell the layout of the screen's
   stripes, and the blend needs an optional WebGPU feature.
-- **No 3D scenes yet** (`set_target_scene` leaves the target empty), and a
-  render target has one mip level. (3D *transforms* of the UI work.)
+- **3D scenes** (`set_target_scene`) are drawn by the built-in 3D pipeline
+  as on Vulkan: depth buffer, 4x MSAA (or one sample with `samples: 1`),
+  every draw style, base color textures and materials with their five
+  maps. The multisampled and depth textures are made for each size of
+  view (a WebGPU pass needs all its textures of one size). A texture
+  larger than 8192 texels on a side is not made: the mesh is drawn in its
+  plain color, with one warning in the console.
+- A render target has one mip level: shown smaller than it is, it is
+  filtered from its full size.
 - **Masks and other vector paths** go through the Rust rasterizer above,
   so a mask with a gradient can differ from the native picture by a step
   of 1 or 2 in a few pixels. The GPU part of effects is the same.
@@ -380,6 +387,12 @@ host of the test in the place of the page:
   (the two masks and the carousel's arrows: there less than 1% of the
   pixels may differ). Blur, backdrop, blend modes, masks, opacity, 3D and
   styled boxes come out byte for byte the same (`web/tests/effects.mjs`).
+- the 3D views (`examples/web_3d`: six scenes of the built-in 3D pipeline
+  with every draw style, textures with each wrap and filter, materials
+  with all five maps, alpha mask and blend, double sided faces, an
+  orthographic camera, 4x MSAA and one sample) are drawn by Deno's
+  WebGPU. The picture must have the same bytes as rf-vulkan's
+  (`examples/web_3d/examples/reference.rs`, `web/tests/scene3d.mjs`).
 
 - screen reader support: the showcase, built with rf-app's
   `accessibility` feature (`showcase-access`), runs with the loader's own
@@ -397,7 +410,9 @@ The WGSL shaders are made from the GLSL ones by rf-shadergen
 (`cargo run -p rf-shadergen`; `cargo test -p rf-shadergen` fails when they
 are not current). `cargo test -p rf-d3d12 --test shader_sync` checks that
 they have the functions and constants of the GLSL ones, with the same
-TRANSFORMS and EFFECTS parts. The scripts skip, with
+TRANSFORMS and EFFECTS parts. The 3D shaders (`mesh3d.vert.wgsl`,
+`mesh3d.frag.wgsl`, `mesh3d.material.frag.wgsl`) are made from the GLSL
+ones too, with their variants MATERIAL and TEXTURED. The scripts skip, with
 a note, on a machine without the target, Node or Deno.
 
 ## First run in a browser
@@ -415,3 +430,9 @@ in this order and note what fails:
    R, Escape, Tab), the pointer in the menus.
 5. Firefox and Safari; a phone (touch, the on-screen keyboard).
 6. A browser without WebGPU: the message shows.
+7. The 3D views: `scripts/build_web.sh web-3d`, serve, open: six views
+   show (styles with lines, points and an outline; textures; materials;
+   an orthographic view; the same with one sample; flat ids). They must
+   look like `cargo run --release -p web-3d` in a native window. The
+   modeler does not build for the web yet (it uses rf-testkit, which
+   needs the CPU renderer).

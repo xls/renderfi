@@ -235,11 +235,24 @@ export async function instantiate(wasm, host) {
         ],
       });
     },
+    // a pass of the 3D pipeline: color (multisampled, averaged into
+    // `resolve`; or the target itself) and depth, both cleared
+    rf_gpu_begin_3d: (color, resolve, depth, r, g, b, a) => {
+      commands ??= gpu().device.createCommandEncoder();
+      const attachment = { view: objects[color], clearValue: [r, g, b, a], loadOp: "clear", storeOp: resolve ? "discard" : "store" };
+      if (resolve) attachment.resolveTarget = objects[resolve];
+      pass = commands.beginRenderPass({
+        colorAttachments: [attachment],
+        depthStencilAttachment: { view: objects[depth], depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
+      });
+    },
     rf_gpu_set_pipeline: (pipeline) => pass.setPipeline(objects[pipeline]),
     // (u32::MAX, which arrives as -1: the group has no dynamic offset)
     rf_gpu_set_bind_group: (index, group, offset) => pass.setBindGroup(index, objects[group], offset === -1 ? [] : [offset]),
     rf_gpu_set_vertex_buffer: (slot, buffer) => pass.setVertexBuffer(slot, objects[buffer]),
     rf_gpu_draw: (vertices, instances, firstInstance) => pass.draw(vertices, instances, 0, firstInstance),
+    rf_gpu_set_index_buffer: (buffer, offset) => pass.setIndexBuffer(objects[buffer], "uint32", offset),
+    rf_gpu_draw_indexed: (count) => pass.drawIndexed(count),
     rf_gpu_end: () => {
       pass.end();
       pass = null;
