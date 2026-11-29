@@ -18,7 +18,10 @@ fn at(m: &[f32; 6], x: f32, y: f32) -> (f32, f32) {
 }
 /// What a list draws, on the screen: the boxes (top left and bottom right
 /// corner) and the first and last point of each stroked sub-path.
-fn drawn(list: &DisplayList) -> (Vec<((f32, f32), (f32, f32))>, Vec<((f32, f32), (f32, f32))>) {
+/// A box or a line: two points.
+type Two = ((f32, f32), (f32, f32));
+
+fn drawn(list: &DisplayList) -> (Vec<Two>, Vec<Two>) {
     let flat = list.flatten();
     let mut stack = vec![[1.0, 0.0, 0.0, 1.0, 0.0, 0.0f32]];
     let (mut boxes, mut lines) = (Vec::new(), Vec::new());
@@ -35,11 +38,11 @@ fn drawn(list: &DisplayList) -> (Vec<((f32, f32), (f32, f32))>, Vec<((f32, f32),
             Cmd::StyledBox(b) => boxed(&b.rect),
             Cmd::Path { path, transform: t, stroke: Some(_), .. } => {
                 let m = mul(&m, t);
-                let mut cur: Option<((f32, f32), (f32, f32))> = None;
+                let mut cur: Option<Two> = None;
                 for v in &path.verbs {
                     let p = match *v {
                         PathVerb::MoveTo(x, y) => {
-                            lines.extend(cur.take().map(|(a, b): ((f32, f32), (f32, f32))| (at(&m, a.0, a.1), at(&m, b.0, b.1))));
+                            lines.extend(cur.take().map(|(a, b): Two| (at(&m, a.0, a.1), at(&m, b.0, b.1))));
                             cur = Some(((x, y), (x, y)));
                             continue;
                         }
