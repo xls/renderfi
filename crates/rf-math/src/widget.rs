@@ -9,13 +9,10 @@
 use crate::layout::{Item, Layout, Metrics, layout};
 use crate::tree::Node;
 use crate::{mathml, speech, tex};
-use renderfi::native::{Event, Handled, NativeWidget, Painter, Size};
+use renderfi::native::{NativeWidget, Painter, Selectable, Size};
 use renderfi::flags;
-use renderfi::{Atom, Clip, Error, FontId, Key, Kind, NodeId, PointerButton, PropDesc, Rect, Ui, Value, WidgetCx};
+use renderfi::{Atom, Clip, Error, FontId, Kind, NodeId, PropDesc, Rect, Ui, Value, WidgetCx};
 use std::sync::{Arc, Mutex};
-
-/// The action a focused formula sends on Ctrl+C: the payload is its source.
-pub const COPY: &str = "math.copy";
 
 /// What the formulas of one `Ui` share.
 struct Shared {
@@ -155,10 +152,6 @@ impl NativeWidget for MathWidget {
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         let size = cx.size();
         let color = cx.text_style().color;
-        if cx.is_focused() {
-            // selected as a whole
-            p.rounded_rect(Rect::new(0.0, 0.0, size.width, size.height), 2.0, cx.color_var("--selection", 0x664A_8CFF));
-        }
         let display = self.display(cx);
         let before = self.stats.layouts;
         self.ensure(cx);
@@ -197,28 +190,20 @@ impl NativeWidget for MathWidget {
         p.glyphs(run_color, run);
     }
 
-    fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
-        match event {
-            // a press selects the formula as a whole
-            Event::PointerDown { button: PointerButton::Primary, .. } => {
-                cx.focus();
-                Handled::Yes
-            }
-            Event::Key { key: Key::Char('c' | 'C'), pressed: true, mods } if mods.ctrl || mods.logo => {
-                cx.emit(COPY, self.source.to_string());
-                Handled::Yes
-            }
-            Event::Key { key: Key::Escape, pressed: true, .. } => {
-                cx.blur();
-                Handled::Yes
-            }
-            Event::FocusIn | Event::FocusOut => {
-                cx.request_repaint();
-                Handled::No
-            }
-            _ => Handled::No,
-        }
+    // region: select
+    /// A formula is selected as a whole, like an image in text. The
+    /// engine does it: `user-select` decides whether a press selects, the
+    /// selection joins that of the text around the formula, and the
+    /// engine paints it and copies it.
+    fn selectable(&self) -> Selectable<'_> {
+        Selectable::Whole
     }
+
+    /// For the clipboard: the source as text, MathML as HTML.
+    fn copy(&self, _cx: &WidgetCx, _range: std::ops::Range<usize>) -> Option<Clip> {
+        Some(self.clip())
+    }
+    // endregion
 
     fn props_changed(&mut self, cx: &mut WidgetCx, changed: &[Atom]) {
         if changed.iter().any(|a| self.watch.contains(a)) {
@@ -271,14 +256,6 @@ pub fn register_with_font(ui: &mut Ui, font: FontId) -> Result<(), Error> {
     let shared = Arc::new(Shared { font, metrics: Mutex::new(Metrics::default()) });
     ui.register_native("math", "box", props, &defaults, move |cx| Box::new(MathWidget::new(cx, shared.clone())))?;
     Ok(())
-}
-
-/// The formula that has the focus (the user pressed on it), for the
-/// clipboard: its source as text and MathML as HTML. The app owns the
-/// clipboard: call this on Ctrl+C before `Ui::copy_selection`.
-pub fn copy_selection(ui: &mut Ui) -> Option<Clip> {
-    let node = ui.focused()?;
-    ui.with_native::<MathWidget, _>(node, |w, _| w.clip())
 }
 
 /// How often the formula of `node` was parsed and laid out.

@@ -985,6 +985,69 @@ pub struct ScrollStyle {
     pub smooth: bool,
     /// `scroll-drag: mouse`: a mouse drag scrolls the container.
     pub mouse_drag: bool,
+    /// `touch-action` of a node: the pans that a scroll container around
+    /// it may take from a drag that starts on it.
+    pub touch: TouchAction,
+}
+
+/// `touch-action`: which pans a scroll container may take from a drag that
+/// starts on the node (a mouse drag with `scroll-drag: mouse`, a finger on
+/// a touch screen). The values of the node and of the nodes between it and
+/// the container count together: a pan must be allowed by all of them.
+/// `auto` and `manipulation`: both pans. `none`: no pan. `pan-x`, `pan-y`:
+/// that pan only (`pan-x pan-y`: both). `pan-left`, `pan-right`, `pan-up`
+/// and `pan-down` count as the axis they are on. `pinch-zoom` alone allows
+/// no pan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TouchAction {
+    pub pan_x: bool,
+    pub pan_y: bool,
+}
+
+impl Default for TouchAction {
+    fn default() -> TouchAction {
+        TouchAction::AUTO
+    }
+}
+
+impl TouchAction {
+    pub const AUTO: TouchAction = TouchAction { pan_x: true, pan_y: true };
+    pub const NONE: TouchAction = TouchAction { pan_x: false, pan_y: false };
+
+    /// The value of `touch-action`. None: not valid.
+    pub fn parse(s: &str) -> Option<TouchAction> {
+        let words = split_spaces(s.trim());
+        match words[..] {
+            [] | ["auto"] | ["manipulation"] => return Some(TouchAction::AUTO),
+            ["none"] => return Some(TouchAction::NONE),
+            _ => {}
+        }
+        let mut t = TouchAction::NONE;
+        for w in words {
+            match w {
+                "pan-x" | "pan-left" | "pan-right" => t.pan_x = true,
+                "pan-y" | "pan-up" | "pan-down" => t.pan_y = true,
+                "pinch-zoom" => {}
+                _ => return None,
+            }
+        }
+        Some(t)
+    }
+
+    /// Both values must allow a pan.
+    pub fn and(self, other: TouchAction) -> TouchAction {
+        TouchAction { pan_x: self.pan_x && other.pan_x, pan_y: self.pan_y && other.pan_y }
+    }
+
+    /// The pans of either value.
+    pub fn or(self, other: TouchAction) -> TouchAction {
+        TouchAction { pan_x: self.pan_x || other.pan_x, pan_y: self.pan_y || other.pan_y }
+    }
+
+    /// True when the pan along the axis of a move by (dx, dy) is allowed.
+    pub fn allows(self, dx: f32, dy: f32) -> bool {
+        if dy.abs() > dx.abs() { self.pan_y } else { self.pan_x }
+    }
 }
 
 impl ScrollStyle {
@@ -2252,6 +2315,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::SCROLL_SNAP_ALIGN => cs.scroll.snap_align = ScrollStyle::parse_snap_align(text()).unwrap_or_default(),
         a::SCROLL_PADDING => cs.scroll.padding = edges(v()).map(|e| e.max(0.0)),
         a::SCROLL_DRAG => cs.scroll.mouse_drag = atom(v()) == a::MOUSE,
+        a::TOUCH_ACTION => cs.scroll.touch = TouchAction::parse(text()).unwrap_or_default(),
         _ => return false,
     }
     true
@@ -2326,6 +2390,7 @@ fn finish(cs: &mut ComputedStyle, mut late: Late, env: &LenEnv, warnings: &mut V
     cs.paint.effects = late.effects.and_then(|set| effects(&set, warnings));
     if let Some(set) = late.deco {
         cs.paint.deco = deco(&set, env, warnings);
+        fold_sides(&mut cs.paint);
         cs.sync_border();
     }
     // border-radius: 50%: the corners without a radius of their own
@@ -2350,6 +2415,32 @@ fn font_weight(x: Atom) -> u16 {
         // the nine numbers follow each other in the atom table
         x if (a::_100.0..=a::_100.0 + 8).contains(&x.0) => 100 * (x.0 - a::_100.0 + 1) as u16,
         _ => 400,
+    }
+}
+
+/// A border part that all four sides set to one value (the longhands that
+/// a sheet's rule index made from `border-color: red`) is the part for all
+/// sides again. Else the same style would look different (`border_color`
+/// stays 0, and the node takes the slower path of decorated boxes) only
+/// because some other rule of the sheet sets one side.
+fn fold_sides(ps: &mut PaintStyle) {
+    let Some(d) = ps.deco.as_mut() else { return };
+    let same = |v: [Option<u32>; 4]| v[0].filter(|_| v.iter().all(|x| *x == v[0]));
+    if let Some(c) = same(d.sides.map(|s| s.color)) {
+        ps.border_color = c;
+        d.sides.iter_mut().for_each(|s| s.color = None);
+    }
+    if let Some(w) = same(d.sides.map(|s| s.width.map(f32::to_bits))) {
+        ps.border_width = f32::from_bits(w);
+        d.sides.iter_mut().for_each(|s| s.width = None);
+    }
+    let line = d.sides[0].line;
+    if line.is_some() && d.sides.iter().all(|s| s.line == line) {
+        d.line = line.unwrap_or_default();
+        d.sides.iter_mut().for_each(|s| s.line = None);
+    }
+    if d.is_none() {
+        ps.deco = None;
     }
 }
 

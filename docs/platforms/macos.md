@@ -9,11 +9,10 @@ The macOS platform layer is `crates/rf-platform/src/backend/macos/`. It talks
 to AppKit through the Objective-C runtime with our own small helper crate
 (`crates/rf-objc`): no crates from crates.io, no Objective-C source files.
 
-**State: written and type-checked on Linux, not yet run on a Mac.** The code
+**State: written on Linux, run and tested on a Mac by the user.** The code
 compiles for `aarch64-apple-darwin` and `x86_64-apple-darwin` (`cargo check`
-and clippy, no warnings), but nothing has been linked or started. Expect
-first-run bugs. The test list at the end of this page is what needs a person
-at a Mac.
+and clippy, no warnings) and runs on macOS. The test list at the end of this
+page is what to repeat on a new Mac.
 
 ### Build and run
 
@@ -438,10 +437,10 @@ so rf-app, the modeler, vterm and the profiler use it without changes.
 rf-app picks it on Apple systems: `rf_app::GpuRenderer` is `MetalRenderer`
 there. `RF_RENDERER=cpu` forces the CPU renderer (fatmap).
 
-**State: written and type-checked on Linux, never run.** The code compiles
-for `aarch64-apple-darwin` and `x86_64-apple-darwin` (with the tests, clippy
-clean). The MSL shaders were never compiled: no Metal compiler exists on
-Linux. The checklist below is the first real test.
+**State: written on Linux, run and tested on a Mac by the user.** The code
+compiles for `aarch64-apple-darwin` and `x86_64-apple-darwin` (with the tests,
+clippy clean). The MSL shaders are compiled on the Mac: no Metal compiler
+exists on Linux. The checklist below is what to repeat on a new Mac.
 
 ### Only public API
 

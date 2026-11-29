@@ -47,6 +47,20 @@ impl App {
         App { ui, m, dock, inspector, actions: Vec::new() }
     }
 
+    /// The modeler with the timeline crate's demo in its timeline, with
+    /// every column (blend modes, mattes, parents): for tests of the
+    /// inspector's timeline parts. The app itself shows the scene's
+    /// animations (apps/modeler/src/anim.rs).
+    pub fn with_demo_timeline() -> App {
+        let mut app = App::new();
+        app.m.scene = timeline::demo::timeline();
+        let node = app.m.timeline.node();
+        app.ui.set_class(node, "tl-plain", false).unwrap();
+        app.m.timeline.sync(&mut app.ui, &app.m.widgets, &app.m.scene).unwrap();
+        app.turn();
+        app
+    }
+
     /// One turn of the app's loop.
     pub fn turn(&mut self) {
         for _ in 0..3 {

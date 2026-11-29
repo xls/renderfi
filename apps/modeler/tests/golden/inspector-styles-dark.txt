@@ -7,7 +7,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text [1029 10.5 22x15] text="Edit"
       text .ins-title [1067 9.5 63x17] text="Inspector"
       box .ins-crumb-box [1140 7 110x22]
-        text .ins-crumb [1140 11 199x14] text="text  34 x 15  modeler.rfml:88"
+        text .ins-crumb [1140 11 199x14] text="text  34 x 15  modeler.rfml:90"
       box .ins-btn .ins-dock [1256 7 45x22] label="Dock as a panel of the app" on-click="rf-inspector:dock" role=button
         text [1264 10.5 29x15] text="Dock"
       box .ins-btn .ins-detach [1307 7 56x22] on-click="rf-inspector:detach" role=button
@@ -188,7 +188,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box .ins-rule-head [991 585.4 398x18]
           text .ins-selector [991 587.4 185x14] text="toolbar > button, tree-row {"
           box .ins-grow [1182 594.4 135x0]
-          text .ins-place [1323 587.4 66x14] text="widgets:15"
+          text .ins-place [1323 587.4 66x14] text="widgets:24"
         box .ins-decl [991 603.4 398x20]
           box #ins-r63 .ins-check .on [995 607.9 11x11] checked=true label="use --icon-size" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 606.4 80x14] text="--icon-size:"

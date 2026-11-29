@@ -725,6 +725,40 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   accessibility nodes inside one of the widget's own (a widget in a
   table cell). The wheel over a child goes to the native widget above it
   when no scroll container is between.
+- **The rules of nodes are the engine's, also for a widget that paints
+  itself.** Each native widget once had its own code for the focus, the
+  edit keys, selection and copy, so a new rule of the engine (opt-in text
+  selection, `user-select`) did not reach it: a formula was selected on
+  any press. Now every event for a widget goes through one gate
+  (`Ui::native_event`), and the engine does the rules there:
+  a widget that is `disabled`, `inert` or outside the focus scope gets no
+  input, no edit command, no paste and no focus (`NativeStats::inputs`
+  counts what arrives, for tests); a press gives the focus to a Tab stop,
+  with any button, and the widget is painted again when the focus moves;
+  the edit keys of `EditKeys` come as `NativeWidget::command`, so no
+  widget has a key table; `WidgetCx::focus_ring` draws the skin's ring
+  only while `:focus-visible` holds; a widget whose node is a drop target
+  is told where the drag is (`Event::DropOver`).
+- **One selection model.** A widget says what it offers
+  (`NativeWidget::selectable`): nothing, itself as a whole, a text, or a
+  selection of its own. A `Whole` widget is one unit in the text selection
+  of select.rs (a text node with one character) and a `Text` widget is a
+  text node: the same `user-select` rules, the same press, drag, Select
+  All and copy, and the engine paints the highlight behind the widget's
+  cached drawing (no repaint of the widget). `copy` gives the content,
+  with HTML next to the text. An `Own` widget (an editor, a grid) is like
+  a text field: `user-select` does not apply, and its `copy` answers
+  `Ui::copy_selection`, `Ui::selected_text`, the primary selection and a
+  Copy that `command` did not use. Nothing is kept for this: the store is
+  asked only when a selection changes or is painted.
+- **A checklist, not a review.** `rf_testkit::check_native_widgets` runs
+  every native type of a `Ui` through the rules (screen reader name, Tab,
+  Tab out, focus ring, disabled, `user-select`, copy, cursor). Each crate
+  with a native widget has the test, and a type without a case is checked
+  as an empty element, so a new widget cannot skip it. It found widgets
+  that took the focus and did not show it (the chart, the carousel, an
+  empty grid) and widgets with no name (the 3D view, the profiler's
+  views).
 - **Input method.** A widget that edits text gives its caret area
   (`set_ime_area`, local). `Ui::ime_area` maps it to the window through
   scrolling and transforms, the opposite way of pointer events.
@@ -1308,8 +1342,12 @@ without old quirks such as floats or table layout.
   `width`/`height` transitions to and from `auto` (as with CSS
   `interpolate-size: allow-keywords`, always on): `auto` at the start is
   the last laid-out size, `auto` at the end is measured with one extra
-  layout when the transition starts, and the value goes back to `auto` when
-  it ends. The modeler's property sections slide open and shut this way.
+  layout when the transition starts (and again in a frame in which
+  something inside the node got a new layout, so the slide follows its
+  content), and the value goes back to `auto` when it ends. A transition
+  that turns back is shorter, by the reversing shortening factor of CSS
+  Transitions. The modeler's property sections slide open and shut this
+  way.
 - **Also now:** `transition` (§2.4.2); `@keyframes` + `animation` (count,
   `infinite`, `alternate`, `forwards`, delay, easing; run by the core, never
   by scripts); `display: block` and `display: grid`; `box-shadow`;
@@ -2097,7 +2135,9 @@ regenerates:
 | output | purpose |
 |---|---|
 | `include/renderfi/renderfi.h` | C header (also usable from Swift, Zig, …) |
-| `crates/rf-capi/src/generated.rs` | `repr(C)` types, `PFN_*` types, and the `rf_check_signatures!` compile-time check |
+| `crates/rf-plugin/src/abi.rs` | `repr(C)` types, `PFN_*` types and the table of every function, shared by rf-capi and the plugins written in Rust |
+| `crates/rf-capi/src/generated.rs` | the stubs of features that are off, and the `rf_check_signatures!` compile-time check |
+| `include/renderfi/renderfi_plugin.h` | the header of plugins written in C: one source builds static or as a shared library that calls the API through `getProcAddress` |
 | `crates/rf-core/src/builtin.rs` | built-in types, properties and stable atoms |
 | `docs/api.json` | schema for tools, AI and dynamic bindings (`rfGetSchemaJson`) |
 | `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
@@ -2167,6 +2207,38 @@ The C compiler (`crates/rf-capi/tests/abi.rs`) and the Rust compiler
 (asserts in `generated.rs`) check the header and the FFI types against it,
 and rf-gen refuses a changed manifest without a new version and a note in
 `spec/ABI-CHANGES.md`. Loaders find functions by name with `rfGetProcAddress`.
+
+### 3.1 Plugins
+
+A plugin adds widget types, providers and functions (guide:
+`docs/guide/plugins.md`). Decisions:
+
+- **One plugin, two link modes, chosen at build time.** Static: a crate
+  dependency (Rust) or a static library (C) that the app installs with
+  `rfInstallPlugin`. Dynamic: a shared library and its `.rfplugin` manifest,
+  loaded with `rfLoadPlugins`. A plugin calls the API through the table its
+  entry loads with `getProcAddress`, so the same code runs both ways and a
+  plugin library has no renderfi code of its own.
+- **The owner is the plugin.** Unload is `rfDestroyOwner`; hot reload is
+  mark and sweep of the owner. The types of an owner that goes are retired
+  (`TypeInfo::retired`): ids stay for a later reload, and tools such as
+  completion skip them.
+- **Libraries are never closed.** The render thread and the image workers
+  may still hold a provider of the old code; a reload opens a copy of the
+  file instead, so the new build runs.
+- **Providers replace core parts behind a trait.** `rf_text::TextProvider`
+  (rf-text's `Font` is the default one) is a face of a family; the font code
+  looks for a provider only where a font file has no data of its own, so a
+  collection without providers runs none of it. Image codecs are rf-image's
+  `DecoderProvider` and `EncoderProvider`. The C API has one function and
+  one info struct with callbacks for each kind (`rfAddTextProvider`,
+  `rfAddImageProvider`).
+- **Functions of plugins.** A plugin spec has the syntax and the marks of
+  the core spec. rf-gen writes the plugin's header, a call with values for
+  each function (`RfFunctionCallFn`) and its registration. Static: rf-gen
+  merges the specs into one header and binding set. Dynamic: the registry
+  (`rfRegisterFunction`, `rfEnumerateFunctions`) gives script hosts the
+  argument types, and one generic trampoline per host calls any function.
 
 ## 4. Rendering
 
@@ -2431,9 +2503,10 @@ so the UI does not care where the pixels come from.
   `Soft3d` and the same scene.
 - **Base color textures.** `Draw3d::texture` is an `Arc<Texture3d>`
   (straight 0xAARRGGBB texels). The pixel color is the shaded vertex color
-  times the texel. Texels are stored premultiplied, read with bilinear
-  smoothing and repeat outside 0..1; there are no mipmaps (the CPU and the
-  GPU would pick levels differently). Triangles only. A renderer uploads a
+  times the texel. Texels are stored premultiplied and read as the texture
+  says: `wrap` (repeat, clamp or mirror, for u and v) and `nearest` (no
+  smoothing) or bilinear. There are no mipmaps (the CPU and the GPU would
+  pick levels differently). Triangles only. A renderer uploads a
   texture once per `Arc` pointer and frees it some frames after the app
   dropped it (`ArcCache`, the same code as for meshes). The CPU uses an
   fm3d texture. Vulkan has a second fragment shader (`mesh3d.frag` with
@@ -2443,7 +2516,39 @@ so the UI does not care where the pixels come from.
   not draw textures yet**: they draw the mesh in its plain color. Their
   shaders have the textured variant (the HLSL one is tested through
   Vulkan), but the code that uploads and binds a texture is not written,
-  because nobody could run it.
+  because nobody could run it. Vulkan has one sampler for each way to
+  read a texture (18), made when first needed.
+- **Materials lit per pixel.** `Draw3d::material` is an `Arc<Material3d>`,
+  a glTF metallic-roughness material: factors, five maps (base color,
+  metallic-roughness, normal, occlusion, emissive) on the mesh's one set of
+  texture coordinates, an alpha mode and double sided faces. For triangles
+  that are not inflated it takes the place of the draw's color, texture
+  and shade. The lighting is the studio light (ambient, key, fill) in
+  linear light: a diffuse part, a Blinn-Phong highlight whose width
+  follows the roughness, the occlusion on the ambient part, then the
+  emissive light; the exact sRGB curves decode the color maps and encode
+  the result. The formula is in the doc of `Material3d`. It is a preview,
+  not a full physically based renderer: no environment light, no shadows.
+  The mesh has no tangents: the normal map uses a cotangent frame made
+  from the screen space changes of the position and the texture
+  coordinates. It is built in model space, from the mesh's position and
+  normal, and turned to view space with the normal matrix (a gradient
+  turns like a normal), so the vertex stage hands only the mesh's own
+  position and normal to the pixel stage and the 128 bytes of push
+  constants stay as they are. The CPU runs the pixel shader in Rust
+  (`mesh3d::shade_material`) as a fatmap fragment program on its batches
+  of 2 x 32 pixels: the maps are read for a whole batch with
+  `fm3d_sample`, and the changes between pixels come from the 2 x 2
+  quads like `dFdx` and `dFdy`. Vulkan has a third pipeline
+  (`mesh3d.vert` with `MATERIAL`, `mesh3d.material.frag`); set 0 holds a
+  small uniform buffer (`MaterialUniforms`, 64 bytes) and the five maps,
+  made once per material `Arc` (`MaterialCache`), with a white texel for a
+  map the material does not have. The maps are ordinary textures of the
+  texture cache, so a texture used as a base color texture and as a map
+  is uploaded once. The sync test checks that the GLSL and the Rust pixel
+  shader have the same functions and constants. **Direct3D 12 and Metal
+  do not draw materials yet**: they draw the mesh with `Shade::Studio` in
+  the base color factor (`Material3d::plain_color`).
 - **The end of a target.** `Ui::destroy_target` queues a job like a
   drawing does; `run_target_job` frees the backend's texture. The app
   calls nothing else.
@@ -3179,9 +3284,10 @@ element's content, or a TeX subset in `tex="..."`.
   register the type has no math font, and `rf-markdown` registers it with
   the first formula of a document. Another math font is chosen with
   `register_with_font`, `math-font`, `--math-font` or `font-family`.
-- **Selection and copy.** A press selects the formula as a whole (focus
-  and a highlight). `rf_math::copy_selection` returns the source as text
-  and MathML as HTML; the app owns the clipboard.
+- **Selection and copy.** A formula is selected as a whole, by the
+  engine's text selection (2.4.4): the widget says `Selectable::Whole`
+  and gives its source as text and MathML as HTML in `copy`. `user-select`
+  decides, as for text; the widget has no selection code.
 - **Accessibility.** The role `math` (AT-SPI `ROLE_MATH`) and a spoken
   form made from the tree (`speech.rs`) as the name: "fraction a over b
   end fraction".

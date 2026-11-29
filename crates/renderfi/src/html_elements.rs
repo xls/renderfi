@@ -284,6 +284,11 @@ impl Ui {
                 self.frame.warn("<select multiple> chooses one option here: the select widget of rf-widgets holds one value; use checkboxes or a list".into());
                 Some(Ok(()))
             }
+            // the HTML5 drag events: the source's go to on-drag (drag-start,
+            // drag, drag-end), the target's to on-drop (drop-enter,
+            // drop-leave, drop); there is no separate dragover
+            (_, "ondragstart" | "ondrag" | "ondragend") => set(self, "on-drag", Value::from(v)),
+            (_, "ondragenter" | "ondragover" | "ondragleave" | "ondrop") => set(self, "on-drop", Value::from(v)),
             (_, "tabindex") => {
                 let n: i64 = v.trim().parse().unwrap_or(0);
                 if n > 0 {

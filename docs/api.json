@@ -93,7 +93,17 @@
       {"name": "RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC", "value": 55, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO", "value": 56, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW", "value": 57, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", "value": 58, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO", "value": 58, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_MOTION_INFO", "value": 59, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO", "value": 60, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT", "value": 61, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PLUGIN_CONTEXT", "value": 62, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PLUGIN_INFO", "value": 63, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO", "value": 64, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PLUGIN_STATE", "value": 65, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_FUNCTION_INFO", "value": 66, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO", "value": 67, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO", "value": 68, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -115,7 +125,10 @@
       {"name": "RF_INPUT_SCROLL_BEGIN", "value": 16, "doc": "fingers touched the touchpad or the screen: a running fling stops"},
       {"name": "RF_INPUT_SCROLL_END", "value": 17, "doc": "the fingers left: the view flings on (or springs back from a rubber band, or snaps)"},
       {"name": "RF_INPUT_MOMENTUM_BEGIN", "value": 18, "doc": "the system scrolls on by itself after the fingers left (macOS): no fling of our own"},
-      {"name": "RF_INPUT_MOMENTUM_END", "value": 19, "doc": "the system's momentum scroll ended"}
+      {"name": "RF_INPUT_MOMENTUM_END", "value": 19, "doc": "the system's momentum scroll ended"},
+      {"name": "RF_INPUT_PINCH_BEGIN", "value": 20, "doc": "x, y: two fingers on a touchpad or a touch screen started a pinch or a turn there"},
+      {"name": "RF_INPUT_PINCH", "value": 21, "doc": "x, y; dx = the change of the scale (multiply the scale by it: 1.05 is 5 % bigger); dy = the change of the angle, degrees clockwise"},
+      {"name": "RF_INPUT_PINCH_END", "value": 22, "doc": "the fingers left; a pinch or turn ended"}
     ]},
     {"kind": "enum", "name": "RfScrollBehavior", "type": "int32_t", "doc": "How rfScrollTo and rfScrollIntoView move the view.", "values": [
       {"name": "RF_SCROLL_BEHAVIOR_AUTO", "value": 0, "doc": "As the scroll container's scroll-behavior says."},
@@ -175,7 +188,35 @@
       {"name": "RF_ACTION_LOAD", "value": 18, "doc": "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"},
       {"name": "RF_ACTION_ERROR", "value": 19, "doc": "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"},
       {"name": "RF_ACTION_TIMER", "value": 20, "doc": "A timer of rfSetTimer is due; name is the timer's name (rfUpdate queues it)"},
-      {"name": "RF_ACTION_NET", "value": 21, "doc": "A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it)"}
+      {"name": "RF_ACTION_NET", "value": 21, "doc": "A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it)"},
+      {"name": "RF_ACTION_PAN_START", "value": 22, "doc": "on-pan: a press moved past gesture-threshold along gesture-axis; dx, dy from the press"},
+      {"name": "RF_ACTION_PAN", "value": 23, "doc": "on-pan: the pointer moved; dx, dy from the press, vx, vy the speed"},
+      {"name": "RF_ACTION_PAN_END", "value": 24, "doc": "on-pan: the pointer went up; vx, vy is the speed then"},
+      {"name": "RF_ACTION_PAN_CANCEL", "value": 25, "doc": "on-pan: Escape, or the system took the pointer"},
+      {"name": "RF_ACTION_SWIPE", "value": 26, "doc": "on-swipe: a fast pan was let go; payload left, right, up or down"},
+      {"name": "RF_ACTION_TAP", "value": 27, "doc": "on-tap: a press was let go without moving"},
+      {"name": "RF_ACTION_DOUBLE_TAP", "value": 28, "doc": "on-double-tap: a second tap within 0.4 s"},
+      {"name": "RF_ACTION_LONG_PRESS", "value": 29, "doc": "on-long-press: a press was held for 0.5 s without moving (rfUpdate queues it)"},
+      {"name": "RF_ACTION_PINCH_START", "value": 30, "doc": "on-pinch: a pinch started; payload the scale (1)"},
+      {"name": "RF_ACTION_PINCH", "value": 31, "doc": "on-pinch: payload the scale since the start"},
+      {"name": "RF_ACTION_PINCH_END", "value": 32, "doc": "on-pinch: the pinch ended; payload the last scale"},
+      {"name": "RF_ACTION_ROTATE_START", "value": 33, "doc": "on-rotate: a two finger turn started; payload the angle (0)"},
+      {"name": "RF_ACTION_ROTATE", "value": 34, "doc": "on-rotate: payload the angle since the start, in degrees"},
+      {"name": "RF_ACTION_ROTATE_END", "value": 35, "doc": "on-rotate: the turn ended; payload the last angle"},
+      {"name": "RF_ACTION_MOTION_END", "value": 36, "doc": "A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)"}
+    ]},
+    {"kind": "enum", "name": "RfMotionKind", "type": "int32_t", "doc": "How rfSetMotion moves a value.", "values": [
+      {"name": "RF_MOTION_KIND_SET", "value": 0, "doc": "Jump to `to` now (a finger that drags). A running motion stops."},
+      {"name": "RF_MOTION_KIND_SPRING", "value": 1, "doc": "A spring to `to`, from the value now (or `from`), with the start speed `velocity`. stiffness and damping shape it."},
+      {"name": "RF_MOTION_KIND_DECAY", "value": 2, "doc": "Slow down from the speed `velocity` and rest where it stops (a fling). `to` is not used."},
+      {"name": "RF_MOTION_KIND_SNAP", "value": 3, "doc": "A fling with `velocity` that comes to rest on the point of pPoints nearest to where a plain decay would rest, by a spring (a carousel, a sheet with stops)."}
+    ]},
+    {"kind": "enum", "name": "RfMotionChannel", "type": "int32_t", "doc": "What value of a node rfSetMotion drives. Each is drawn on top of the node's CSS transform and opacity; no style and no layout work is done.", "values": [
+      {"name": "RF_MOTION_CHANNEL_TRANSLATE_X", "value": 0, "doc": "Move right by this many logical pixels."},
+      {"name": "RF_MOTION_CHANNEL_TRANSLATE_Y", "value": 1, "doc": "Move down."},
+      {"name": "RF_MOTION_CHANNEL_SCALE", "value": 2, "doc": "Scale around the middle of the box (1: no change)."},
+      {"name": "RF_MOTION_CHANNEL_ROTATE", "value": 3, "doc": "Turn around the middle of the box, degrees clockwise."},
+      {"name": "RF_MOTION_CHANNEL_OPACITY", "value": 4, "doc": "Multiply the opacity (1: no change)."}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -343,7 +384,26 @@
       {"name": "modifiers", "type": "RfModifierFlags", "array": null, "len": null, "nullable": false, "doc": "Modifier keys held (key and pointer actions)."},
       {"name": "payload", "type": "RfValue", "array": null, "len": null, "nullable": false, "doc": "RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name."},
       {"name": "eventName", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime."},
-      {"name": "eventNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+      {"name": "eventNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "vx", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0."},
+      {"name": "vy", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfMotionInfo", "sType": "RF_STRUCTURE_TYPE_MOTION_INFO", "doc": "A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26).", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "nullable": false, "doc": "The node that moves."},
+      {"name": "channel", "type": "RfMotionChannel", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfMotionKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "to", "type": "float", "array": null, "len": null, "nullable": false, "doc": "SET and SPRING: the value to go to."},
+      {"name": "velocity", "type": "float", "array": null, "len": null, "nullable": false, "doc": "The start speed, units per second (px/s, degrees/s, or per second for scale and opacity)."},
+      {"name": "stiffness", "type": "float", "array": null, "len": null, "nullable": false, "doc": "SPRING and SNAP: how hard the spring pulls. 0: 170."},
+      {"name": "damping", "type": "float", "array": null, "len": null, "nullable": false, "doc": "SPRING and SNAP: how much it slows down; damping below 2 * sqrt(stiffness) swings past the goal. 0: 26."},
+      {"name": "hasFrom", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "Start from `from` instead of the value now."},
+      {"name": "from", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pPoints", "type": "const float*", "array": null, "len": "pointCount", "nullable": false, "doc": "SNAP: the values it may rest at."},
+      {"name": "pointCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "actionName", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "When the motion comes to rest: an action with this name and the event RF_ACTION_MOTION_END. NULL or empty: none."},
+      {"name": "actionNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfField", "sType": null, "doc": "One named value of a data list row.", "fields": [
       {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -406,7 +466,19 @@
       {"name": "RF_WIDGET_EVENT_FOCUS_IN", "value": 10, "doc": ""},
       {"name": "RF_WIDGET_EVENT_FOCUS_OUT", "value": 11, "doc": ""},
       {"name": "RF_WIDGET_EVENT_FRAME", "value": 12, "doc": "time: the frame asked for with rfWidgetRequestFrame"},
-      {"name": "RF_WIDGET_EVENT_ACCESS_ACTION", "value": 13, "doc": "accessId, text + textLength (the action name): an accessibility action on a part of the widget"}
+      {"name": "RF_WIDGET_EVENT_ACCESS_ACTION", "value": 13, "doc": "accessId, text + textLength (the action name): an accessibility action on a part of the widget"},
+      {"name": "RF_WIDGET_EVENT_COMMAND", "value": 14, "doc": "command: an edit command (copy, cut, paste, select all, undo, redo). The engine maps the edit keys of the platform for every widget (Ctrl+C, Cmd+C, Ctrl+Insert ...), and the edit menu and screen readers send the same event: do not map these keys yourself. Copy and cut give the content with rfWidgetSetClipboard, paste asks with rfWidgetRequestPaste. Return true when the command was used; else a key comes as RF_WIDGET_EVENT_KEY_DOWN after it, and for copy the engine asks the copy callback of RfNativeWidgetSelectInfo."},
+      {"name": "RF_WIDGET_EVENT_DROP_OVER", "value": 15, "doc": "x, y: a drag from outside the window is over the widget and the node takes it (on-drop, drop-accept). Sent for every move, until RF_WIDGET_EVENT_DROP_LEAVE or RF_WIDGET_EVENT_DROP: show where a drop would land."},
+      {"name": "RF_WIDGET_EVENT_DROP_LEAVE", "value": 16, "doc": "The drag left, or the node no longer takes it."},
+      {"name": "RF_WIDGET_EVENT_DROP", "value": 17, "doc": "x, y, text + textLength (the MIME type), pData + dataLength: the data was dropped here. The app gets the on-drop action as for any node."}
+    ]},
+    {"kind": "enum", "name": "RfEditCommand", "type": "int32_t", "doc": "An edit command (RF_WIDGET_EVENT_COMMAND).", "values": [
+      {"name": "RF_EDIT_COMMAND_COPY", "value": 0, "doc": ""},
+      {"name": "RF_EDIT_COMMAND_CUT", "value": 1, "doc": ""},
+      {"name": "RF_EDIT_COMMAND_PASTE", "value": 2, "doc": ""},
+      {"name": "RF_EDIT_COMMAND_SELECT_ALL", "value": 3, "doc": ""},
+      {"name": "RF_EDIT_COMMAND_UNDO", "value": 4, "doc": ""},
+      {"name": "RF_EDIT_COMMAND_REDO", "value": 5, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfWidgetEvent", "sType": "RF_STRUCTURE_TYPE_WIDGET_EVENT", "doc": "One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -424,7 +496,10 @@
       {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "UTF-8, valid during the callback."},
       {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "time", "type": "double", "array": null, "len": null, "nullable": false, "doc": "Seconds on the UI clock."},
-      {"name": "accessId", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "The id given to rfAccessBegin."}
+      {"name": "accessId", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "The id given to rfAccessBegin."},
+      {"name": "command", "type": "RfEditCommand", "array": null, "len": null, "nullable": false, "doc": "RF_WIDGET_EVENT_COMMAND: the command."},
+      {"name": "pData", "type": "const uint8_t*", "array": null, "len": "dataLength", "nullable": true, "doc": "RF_WIDGET_EVENT_DROP: the dropped bytes, valid during the callback."},
+      {"name": "dataLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfWidgetState", "sType": "RF_STRUCTURE_TYPE_WIDGET_STATE", "doc": "What a native widget can ask about its node.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -439,7 +514,9 @@
       {"name": "color", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Computed CSS color (straight alpha 0xAARRGGBB)."},
       {"name": "fontSize", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Computed font-size."},
       {"name": "bold", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "Computed font-weight is bold."},
-      {"name": "monospace", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "Computed font-family is monospace."}
+      {"name": "monospace", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "Computed font-family is monospace."},
+      {"name": "focusVisible", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The focus is on the node and it shows (CSS :focus-visible): it came from the keyboard or from code, not from a press. rfWidgetPaintFocusRing draws the ring by this."},
+      {"name": "disabled", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The node is disabled or inert, or below such a node. The engine gives such a widget no input; CSS dims it (:disabled). For paint: leave out what only a live widget shows."}
     ]},
     {"kind": "struct", "name": "RfTextStyle", "sType": "RF_STRUCTURE_TYPE_TEXT_STYLE", "doc": "How to draw or measure text in a native widget. Start from the RfWidgetState values.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -549,6 +626,29 @@
       {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "inspect", "type": "RfWidgetInspectFn", "array": null, "len": null, "nullable": true, "doc": "NULL: the parts are the accessibility nodes."},
       {"name": "setRegion", "type": "RfWidgetSetRegionFn", "array": null, "len": null, "nullable": true, "doc": "NULL: no property can be changed (except values of accessibility nodes)."}
+    ]},
+    {"kind": "enum", "name": "RfWidgetSelectKind", "type": "int32_t", "doc": "What a native widget offers the user to select and copy (RfNativeWidgetSelectInfo). The engine does the rest for every widget: it reads user-select, starts the selection on a press, paints it and copies it.", "values": [
+      {"name": "RF_WIDGET_SELECT_NONE", "value": 0, "doc": "Nothing can be selected."},
+      {"name": "RF_WIDGET_SELECT_WHOLE", "value": 1, "doc": "The widget is selected as a whole, like an image in text (a formula, a chip). user-select on the node or above it decides whether the user may select it: a press or a drag over the text around it selects it, the engine paints the selection behind the widget's drawing, and Ctrl+C, the edit menu and Select All use the copy callback."},
+      {"name": "RF_WIDGET_SELECT_OWN", "value": 2, "doc": "The widget keeps a selection of its own, like a text field (an editor, a grid of cells). user-select does not apply. The copy callback gives the selected part: for Ctrl+C when the widget does not use RF_WIDGET_EVENT_COMMAND, for the edit menu and for the primary selection on Linux."}
+    ]},
+    {"kind": "struct", "name": "RfClipboardContent", "sType": "RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT", "doc": "What a native widget gives the clipboard (rfWidgetSetClipboard).", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The plain text (UTF-8)."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "html", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "A richer form as HTML (text/html next to the text), or NULL."},
+      {"name": "htmlLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfWidgetCopyFn", "returns": "RfBool32", "returnsNullable": false, "thread": "owner", "reenter": "limited", "doc": "Give the content for the clipboard with rfWidgetSetClipboard: the whole widget for RF_WIDGET_SELECT_WHOLE, the selected part for RF_WIDGET_SELECT_OWN. Return 0 when there is nothing to copy. The widget may only read here.", "params": [
+      {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfNativeWidgetSelectInfo", "sType": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO", "doc": "Chain it to RfNativeWidgetInfo.pNext to say what the widget offers for selection and copy. Without it nothing of the widget can be selected.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfWidgetSelectKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "copy", "type": "RfWidgetCopyFn", "array": null, "len": null, "nullable": true, "doc": "NULL: nothing is copied."}
     ]},
     {"kind": "flags", "name": "RfRegionStateFlags", "type": "uint32_t", "doc": "The states of a part (rfInspectSetState).", "values": [
       {"name": "RF_REGION_STATE_SELECTED_BIT", "value": 1, "doc": ""},
@@ -752,8 +852,22 @@
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pSpace", "type": "const RfChildSpace*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetFocus", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Take the keyboard focus.", "params": [
+    {"kind": "function", "name": "rfWidgetFocus", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Take the keyboard focus. Not needed for a press: the engine gives the focus to a widget that Tab stops at (focusable, or an on-click or on-key handler) before the widget gets the press. Refused for a widget that takes no input (disabled, inert, outside the open modal).", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetSetClipboard", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Give content to the clipboard. In the copy callback (RfWidgetCopyFn): this is what the widget gives. In an event (RF_WIDGET_EVENT_COMMAND with copy or cut): the host puts it on the clipboard after the event; nothing happens when the app serves the clipboard keys itself (rfSetClipboardKeys off). The texts are copied.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pContent", "type": "const RfClipboardContent*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetRequestPaste", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetPaintFocusRing", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Local coordinates."},
+      {"name": "radius", "type": "float", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pDrawn", "type": "RfBool32*", "dir": "out", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "1 when the ring was drawn."}
     ]},
     {"kind": "function", "name": "rfWidgetEmit", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -1362,6 +1476,21 @@
     {"kind": "function", "name": "rfFinishTransitions", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetMotion", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfMotionInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetMotionValue", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "channel", "type": "RfMotionChannel", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pValue", "type": "float*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pMoving", "type": "RfBool32*", "dir": "out", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetPointerCapture", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The node, or 0 to end the capture."}
     ]},
     {"kind": "function", "name": "rfAcceptDrop", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
@@ -2711,6 +2840,229 @@
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "callback", "name": "RfGetProcAddressFn", "returns": "RfVoidFunction", "returnsNullable": true, "thread": "any", "reenter": "none", "doc": "rfGetProcAddress as a value: every function of the library by its name.", "params": [
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfPluginContext", "sType": "RF_STRUCTURE_TYPE_PLUGIN_CONTEXT", "doc": "What the entry of a plugin gets. Valid until the entry returns.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "context", "type": "RfContext", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "owner", "type": "RfOwner", "array": null, "len": null, "nullable": false, "doc": "The plugin's owner. It is current during the call: what the plugin registers belongs to it."},
+      {"name": "getProcAddress", "type": "RfGetProcAddressFn", "array": null, "len": null, "nullable": false, "doc": "Every function of the library by its name. A plugin that is a shared library calls the API through it (renderfi_plugin.h and the Rust crate rf-plugin do it for you)."},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The plugin's name, from its manifest."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "folder", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The folder of the manifest, for the plugin's own files. Empty for a plugin that is linked into the app."},
+      {"name": "folderLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "reload", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "1 in a hot reload: find what the plugin made before (rfGetNodeById) and register its types, providers and functions again. What it does not register again goes away."}
+    ]},
+    {"kind": "callback", "name": "RfPluginInstallFn", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "reenter": "all", "doc": "The entry of a plugin, named rf_plugin_<name>_install: register the widget types, providers and functions of the plugin. A negative result: the plugin is not loaded, and what it registered goes away.", "params": [
+      {"name": "pContext", "type": "const RfPluginContext*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfPluginUninstallFn", "returns": "void", "returnsNullable": false, "thread": "owner", "reenter": "all", "doc": "The exit of a plugin, named rf_plugin_<name>_uninstall (optional): free what the owner does not know of. Called before the plugin's owner is destroyed, not before a hot reload.", "params": [
+      {"name": "pContext", "type": "const RfPluginContext*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfPluginInfo", "sType": "RF_STRUCTURE_TYPE_PLUGIN_INFO", "doc": "A plugin that is linked into the app (static mode). `rf-gen --static-plugins` writes a table of them from the manifests.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "As in the manifest: letters, digits and '_'."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "version", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "As in the manifest: '0.1.0'."},
+      {"name": "versionLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "widgets", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The widget types it adds, separated by commas (for tools)."},
+      {"name": "widgetsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "providers", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The providers it adds, separated by commas: 'text:Plugin Sans, image:pgm' (for tools)."},
+      {"name": "providersLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "install", "type": "RfPluginInstallFn", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "uninstall", "type": "RfPluginUninstallFn", "array": null, "len": null, "nullable": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInstallPlugin", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfPluginInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "flags", "name": "RfPluginLoadFlags", "type": "uint32_t", "doc": "Options of rfLoadPlugins.", "values": [
+      {"name": "RF_PLUGIN_LOAD_COPY_BIT", "value": 1, "doc": "Load a copy of each library file (made in the system's temp folder), so the file can be built again while the app runs. Hot reload on Windows needs it: there a loaded file cannot be written."}
+    ]},
+    {"kind": "struct", "name": "RfPluginLoadInfo", "sType": "RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO", "doc": "Where rfLoadPlugins finds plugins.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file."},
+      {"name": "pathLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "flags", "type": "RfPluginLoadFlags", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfLoadPlugins", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Load the plugins of a folder or of one manifest: read each manifest, open its library, look up rf_plugin_<name>_install and call it with a new owner current. A plugin that fails is skipped with an error diagnostic (rfNextDiagnostic) that names the manifest; the others load. A plugin whose name is loaded already is skipped. A library is never closed (see rfUnloadPlugin). RF_ERROR_IO when the path is not there; RF_ERROR_FEATURE_NOT_PRESENT on a system that cannot load libraries (the web).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfPluginLoadInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pLoaded", "type": "uint32_t*", "dir": "out", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "How many plugins were loaded."}
+    ]},
+    {"kind": "function", "name": "rfUnloadPlugin", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfReloadPlugin", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfPluginState", "sType": "RF_STRUCTURE_TYPE_PLUGIN_STATE", "doc": "A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "version", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "versionLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The manifest; empty for a plugin that is linked into the app."},
+      {"name": "pathLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "widgets", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The widget types it adds, separated by commas."},
+      {"name": "widgetsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "providers", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The providers it adds, separated by commas."},
+      {"name": "providersLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "owner", "type": "RfOwner", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "dynamic", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "1: loaded from a library file; 0: linked into the app."}
+    ]},
+    {"kind": "function", "name": "rfEnumeratePlugins", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pPlugins", "type": "RfPluginState*", "dir": "out", "len": "pCount", "optional": true, "nullable": false, "life": "next", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfFunctionCallFn", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "reenter": "all", "doc": "A function of a plugin with its arguments as values, the way a script host calls it. rf-gen writes one for each function of a plugin's spec. Return a negative code for an error (with the text in rfGetLastError).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pArgs", "type": "const RfValue*", "dir": "in", "len": "argCount", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "One per parameter, of the types in RfFunctionInfo.pParamTypes."},
+      {"name": "argCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pResult", "type": "RfValue*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "Set it to the result of the type RfFunctionInfo.resultType; leave it for RF_VALUE_TYPE_NULL. A string in it is valid until the next call of the function."}
+    ]},
+    {"kind": "struct", "name": "RfFunctionInfo", "sType": "RF_STRUCTURE_TYPE_FUNCTION_INFO", "doc": "A function that a plugin adds at run time (rfRegisterFunction): what a script host needs to bind it. rf-gen writes these from the plugin's spec.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "As in the plugin's spec: 'rfGaugeSetLevel'."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "From the spec."},
+      {"name": "docLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pParamTypes", "type": "const RfValueType*", "array": null, "len": "paramCount", "nullable": false, "doc": "The types of the arguments a script gives: RF_VALUE_TYPE_BOOL, INT, FLOAT, STRING, COLOR or NODE. The context is not one of them: the call gets it."},
+      {"name": "paramCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "resultType", "type": "RfValueType", "array": null, "len": null, "nullable": false, "doc": "What the call gives back in pResult: RF_VALUE_TYPE_NULL for nothing."},
+      {"name": "call", "type": "RfFunctionCallFn", "array": null, "len": null, "nullable": false, "doc": "The call with values."},
+      {"name": "function", "type": "RfVoidFunction", "array": null, "len": null, "nullable": true, "doc": "The typed C function, for C and C++ code that casts it to its PFN_ type. NULL when there is none."},
+      {"name": "owner", "type": "RfOwner", "array": null, "len": null, "nullable": false, "doc": "Filled by the library: the owner that registered it."}
+    ]},
+    {"kind": "function", "name": "rfRegisterFunction", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfFunctionInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfEnumerateFunctions", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pFunctions", "type": "RfFunctionInfo*", "dir": "out", "len": "pCount", "optional": true, "nullable": false, "life": "change", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFindFunction", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": null, "doc": "A function plugins added, by its name. RF_EMPTY when there is none.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "RfFunctionInfo*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "change", "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfTextGlyphFn", "returns": "uint32_t", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "The glyph of a character (a Unicode code point), or 0 when the provider has none (then the fallback fonts are asked).", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "codepoint", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfTextAdvanceFn", "returns": "float", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "How far the pen moves after a glyph, in font units.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "glyph", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfTextKerningFn", "returns": "float", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "The kerning between two glyphs, in font units: added to the advance of the left one.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "left", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "right", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfShapedGlyph", "sType": null, "doc": "One glyph of a shaped run (RfTextShapeFn).", "fields": [
+      {"name": "glyph", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "count", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "How many characters of the run it stands for: 1, more for a ligature."}
+    ]},
+    {"kind": "callback", "name": "RfTextShapeFn", "returns": "RfResult", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "Shape one run: characters of one font and one style, with no line break, space or control character inside. Change glyphs, and join glyphs into a ligature (one glyph with a count above 1). The counts must add up to the number of characters, or the run stays as it was.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pGlyphs", "type": "RfShapedGlyph*", "dir": "inout", "len": "pCount", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "In: one per character with count 1 and the glyph that RfTextGlyphFn gave. Out: the shaped run."},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "In: the number of characters. Out: the number of glyphs (not more)."}
+    ]},
+    {"kind": "callback", "name": "RfTextOutlineFn", "returns": "RfResult", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "The outline of a glyph as path commands (RF_DRAW_VERB_MOVE_TO, LINE_TO, QUAD_TO, CUBIC_TO, CLOSE) in font units, y up. Return RF_EMPTY for a glyph with no outline (a space), and RF_INCOMPLETE with *pCount set to the number needed when there is not room for all.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "glyph", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCommands", "type": "RfDrawCommand*", "dir": "out", "len": "pCount", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "In: the room in pCommands. Out: the number written (or needed)."}
+    ]},
+    {"kind": "struct", "name": "RfTextProviderInfo", "sType": "RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO", "doc": "Code that shapes text and gives glyph outlines for a font family, in place of a font file (rfAddTextProvider). Values are in font units, y up. The callbacks run on any thread, also at the same time: they must be thread safe. The built-in text code (rf-text) is the provider of every other face.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "family", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The family name that font-family picks it by. When the family has faces already, the provider wins over a face of the same weight and slant."},
+      {"name": "familyLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "weight", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "The weight of the face, 1 to 1000; 0 is 400."},
+      {"name": "italic", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "unitsPerEm", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Font units per em; 0 is 1000."},
+      {"name": "ascender", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Above the baseline (positive)."},
+      {"name": "descender", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Below the baseline (negative)."},
+      {"name": "lineGap", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "glyphCount", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Glyph ids are below this; at most 65535."},
+      {"name": "userData", "type": "void*", "array": null, "len": null, "nullable": false, "doc": "Passed to the callbacks."},
+      {"name": "glyph", "type": "RfTextGlyphFn", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "advance", "type": "RfTextAdvanceFn", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kerning", "type": "RfTextKerningFn", "array": null, "len": null, "nullable": true, "doc": "NULL: no kerning."},
+      {"name": "shape", "type": "RfTextShapeFn", "array": null, "len": null, "nullable": true, "doc": "NULL: one glyph per character."},
+      {"name": "outline", "type": "RfTextOutlineFn", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfAddTextProvider", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfTextProviderInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfImageData", "sType": null, "doc": "An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom.", "fields": [
+      {"name": "width", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "height", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pPixels", "type": "const uint32_t*", "array": null, "len": "pixelCount", "nullable": false, "doc": ""},
+      {"name": "pixelCount", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": "width * height."}
+    ]},
+    {"kind": "callback", "name": "RfImageSniffFn", "returns": "RfBool32", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "1 when a file starts with the signature of this format.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pHeader", "type": "const uint8_t*", "dir": "in", "len": "headerLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The first bytes of the file (at most 64)."},
+      {"name": "headerLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfImageDecodeFn", "returns": "RfResult", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "Decode a file. Fill pImage; its pixels stay valid until the release callback gets them (without one: until decode is called again on this thread). A negative result: the file is broken or not of this format.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pData", "type": "const uint8_t*", "dir": "in", "len": "dataLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "dataLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pImage", "type": "RfImageData*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfImageEncodeFn", "returns": "RfResult", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "Write an image in this format. The bytes stay valid until the release callback gets them (without one: until encode is called again on this thread).", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pImage", "type": "const RfImageData*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "quality", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "1 (smallest) to 100 (best); formats without a choice ignore it."},
+      {"name": "ppData", "type": "const uint8_t**", "dir": "out", "len": "pSize", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pSize", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfImageReleaseFn", "returns": "void", "returnsNullable": false, "thread": "any", "reenter": "none", "doc": "Free memory that decode (the pixels) or encode (the bytes) gave.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pMemory", "type": "const void*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "flags", "name": "RfImageProviderFlags", "type": "uint32_t", "doc": "Options of an image provider.", "values": [
+      {"name": "RF_IMAGE_PROVIDER_FIRST_BIT", "value": 1, "doc": "Ask its decoder before the built-in ones."}
+    ]},
+    {"kind": "struct", "name": "RfImageProviderInfo", "sType": "RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO", "doc": "An image codec of your own: a decoder, an encoder or both (rfAddImageProvider). The callbacks run on any thread (images decode on worker threads), also at the same time: they must be thread safe.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "id", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Lowercase, like the built-in ones ('png', 'jpeg'): 'pgm'. A built-in decoder or encoder with the same id is replaced while the provider is there."},
+      {"name": "idLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "For people: 'PGM image'."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "extensions", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Lowercase file extensions without the dot, separated by spaces: 'pgm pnm'. Encode writes the first one."},
+      {"name": "extensionsLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "flags", "type": "RfImageProviderFlags", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "userData", "type": "void*", "array": null, "len": null, "nullable": false, "doc": "Passed to the callbacks."},
+      {"name": "sniff", "type": "RfImageSniffFn", "array": null, "len": null, "nullable": true, "doc": "NULL: files are matched by their extension only."},
+      {"name": "decode", "type": "RfImageDecodeFn", "array": null, "len": null, "nullable": true, "doc": "NULL: no decoder."},
+      {"name": "encode", "type": "RfImageEncodeFn", "array": null, "len": null, "nullable": true, "doc": "NULL: no encoder."},
+      {"name": "release", "type": "RfImageReleaseFn", "array": null, "len": null, "nullable": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfAddImageProvider", "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfImageProviderInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "struct", "name": "RfMeshVertex", "sType": null, "doc": "One vertex of a mesh (rfCreateMesh).", "fields": [
       {"name": "position", "type": "float", "array": 3, "len": null, "nullable": false, "doc": ""},
       {"name": "normal", "type": "float", "array": 3, "len": null, "nullable": false, "doc": "For lighting. Not used by lines and points."},
@@ -3481,7 +3833,9 @@
       {"name": "pointer-events", "kind": "enum", "values": ["auto", "none"], "default": "auto", "flags": [], "category": "Behavior", "doc": "none: the node and its children ignore the pointer. A child with pointer-events: auto set on it (or by a rule) takes the pointer again."},
       {"name": "user-select", "kind": "enum", "values": ["auto", "text", "none", "all", "contain"], "default": "auto", "flags": ["inherited"], "category": "Behavior", "doc": "Who can select the text of text nodes with the mouse: text, all (the whole box at once) and contain (a selection that starts inside stays inside) make it selectable, none not; auto takes the value from above, and at the top means none: selection is opt-in (the HTML preset sets text on :root, as browsers do). Widget chrome (buttons, menus, tabs, rows) is none by default. Text fields always select."},
       {"name": "disabled", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "category": "Behavior", "doc": "Disabled nodes get no input and match :disabled."},
-      {"name": "draggable", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Behavior", "doc": "Like the HTML attribute: true says a press on the node starts a drag, so the press does not start a text selection. A node with on-drag is the same. The HTML drag-and-drop API is not supported."},
+      {"name": "draggable", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Behavior", "doc": "Like the HTML attribute: true says a press on the node starts a drag, so the press does not start a text selection. A node with on-drag is the same. With drag-data the drag carries that data to the on-drop targets of the app (drag and drop inside the app)."},
+      {"name": "drag-data", "kind": "string", "values": [], "default": "", "flags": [], "category": "Behavior", "doc": "What a drag of a draggable node carries: a MIME type, a space, then the data, e.g. 'application/x-card 42'. A node whose on-drop has the MIME type in drop-accept takes it: it gets drop-enter, drop-leave and drop (payload: the data), as for drags from other apps. Empty: the drag carries nothing."},
+      {"name": "drag-preview", "kind": "string", "values": [], "default": "", "flags": [], "category": "Behavior", "doc": "What shows under the pointer while the node is dragged with drag-data: empty for a picture of the node itself, the id of another node to show a picture of it, or none for nothing (the app moves something itself)."},
       {"name": "checked", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "category": "Behavior", "doc": "On/off state of checkboxes, toggles and menu items; matches :checked."},
       {"name": "debug-only", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Behavior", "doc": "In markup: the element is made only in debug and editor mode (rfGetMode). In release mode it and everything inside it are left out while loading, so they cost nothing. Setting it later changes nothing."},
       {"name": "editor-only", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Behavior", "doc": "In markup: the element is made only in editor mode (rfGetMode). In the other modes it and everything inside it are left out while loading. Setting it later changes nothing."},
@@ -3527,6 +3881,15 @@
       {"name": "on-hover", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as enter and leave when the pointer enters or leaves the node."},
       {"name": "on-dismiss", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."},
       {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."},
+      {"name": "on-pan", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "A pan recognizer: action name sent as pan-start, pan and pan-end (or pan-cancel) when the pointer is pressed on the node (or a child without its own handler) and moves past gesture-threshold along gesture-axis. RfAction.dx and dy: the distance from the press; vx and vy: the speed in px/s (pan-end: the speed when the pointer went up). A pan that started does not also click."},
+      {"name": "on-swipe", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "A swipe recognizer: action name sent as swipe when a press on the node moves past gesture-threshold along gesture-axis and is let go faster than 300 px/s. Payload: left, right, up or down. RfAction.vx and vy: the speed."},
+      {"name": "on-tap", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "A tap recognizer: action name sent as tap when a press on the node is let go without moving past gesture-threshold and without a long press."},
+      {"name": "on-double-tap", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as double-tap on a second tap on the same node within 0.4 s."},
+      {"name": "on-long-press", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as long-press when a press on the node is held for 0.5 s without moving past gesture-threshold. No tap and no click follow."},
+      {"name": "on-pinch", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as pinch-start, pinch and pinch-end when a pinch of a touchpad or touch screen starts over the node (or a child without its own handler). Payload: the scale since the start (1 is no change)."},
+      {"name": "on-rotate", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as rotate-start, rotate and rotate-end when a two finger turn starts over the node. Payload: the angle since the start, in degrees, clockwise."},
+      {"name": "gesture-axis", "kind": "enum", "values": ["both", "x", "y"], "default": "both", "flags": [], "category": "Events", "doc": "The axis on-pan and on-swipe take. x or y: a drag along the other axis is left to the scroll containers and recognizers around the node (a horizontal swipe in a vertical list). both: any drag."},
+      {"name": "gesture-threshold", "kind": "float", "values": [], "default": "4", "flags": [], "category": "Events", "doc": "How far (px) a press must move before on-pan or on-swipe takes it. Up to there a press is still a tap or a click."},
       {"name": "on-drop", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; for an image (image/*) the name of a new image (drop:1, drop:2, ...) that is decoded on a worker thread, for image src; else the text. The app may remove that image when done."},
       {"name": "drop-accept", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."},
       {"name": "validity", "kind": "enum", "values": ["none", "valid", "invalid", "user-invalid"], "default": "none", "flags": ["paint"], "category": "Events", "doc": "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."},
@@ -3536,6 +3899,7 @@
       {"name": "scroll-snap-type", "kind": "string", "values": [], "default": "", "flags": [], "category": "Scrolling", "doc": "Snapping of this scroll container: none, or x, y, both (also inline, block), then mandatory or proximity (the default), e.g. 'y mandatory'. After a fling, a burst of wheel notches or a key, the view comes to rest where an item (scroll-snap-align) lines up. mandatory: always; proximity: only when such a place is near."},
       {"name": "scroll-snap-align", "kind": "string", "values": [], "default": "", "flags": [], "category": "Scrolling", "doc": "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'."},
       {"name": "scroll-padding", "kind": "edges", "values": [], "default": "0", "flags": [], "category": "Scrolling", "doc": "Space at the edges of a scroll container's view (a header that covers the content) that snapping and Ui::scroll_into_view leave out: top right bottom left."},
+      {"name": "touch-action", "kind": "string", "values": [], "default": "auto", "flags": [], "category": "Scrolling", "doc": "Which pans a scroll container may take from a drag that starts on the node: auto (all), none, pan-x, pan-y, or pan-x pan-y. It counts for mouse drags of scroll-drag containers and for finger scrolls (RF_INPUT_SCROLL_TOUCH). The values of the node and of the nodes up to the container count together. manipulation is auto."},
       {"name": "scroll-drag", "kind": "enum", "values": ["none", "mouse"], "default": "none", "flags": [], "category": "Scrolling", "doc": "mouse: a press and drag with the mouse scrolls this scroll container, and it flings on when you let go (a carousel). A press that moves less than a few pixels is still a click. Text fields, sliders and other children that take their own drag keep it. Plain text in it cannot be selected with the mouse. none: only the wheel, touchpads and touch screens scroll it."}
     ], "events": [
       {"name": "click", "handler": "on-click", "payload": "none", "doc": "The node (or a child without its own handler) was clicked."},
@@ -3550,6 +3914,20 @@
       {"name": "drag", "handler": "on-drag", "payload": "none", "doc": "The pointer moved during a drag (RfAction.dx and dy: from the start)."},
       {"name": "drag-end", "handler": "on-drag", "payload": "none", "doc": "The button was released; RfAction.target is the drop target."},
       {"name": "drag-cancel", "handler": "on-drag", "payload": "none", "doc": "Escape was pressed during the drag."},
+      {"name": "pan-start", "handler": "on-pan", "payload": "none", "doc": "A press on the node moved past gesture-threshold along gesture-axis (RfAction.dx, dy: from the press)."},
+      {"name": "pan", "handler": "on-pan", "payload": "none", "doc": "The pointer moved during a pan (dx, dy: from the press; vx, vy: the speed)."},
+      {"name": "pan-end", "handler": "on-pan", "payload": "none", "doc": "The pointer went up (vx, vy: the speed then, for a fling)."},
+      {"name": "pan-cancel", "handler": "on-pan", "payload": "none", "doc": "Escape was pressed, or the system took the pointer."},
+      {"name": "swipe", "handler": "on-swipe", "payload": "string", "doc": "A fast pan was let go: left, right, up or down."},
+      {"name": "tap", "handler": "on-tap", "payload": "none", "doc": "A press was let go without moving."},
+      {"name": "double-tap", "handler": "on-double-tap", "payload": "none", "doc": "A second tap on the node within 0.4 s."},
+      {"name": "long-press", "handler": "on-long-press", "payload": "none", "doc": "A press was held for 0.5 s without moving."},
+      {"name": "pinch-start", "handler": "on-pinch", "payload": "float", "doc": "A pinch started over the node."},
+      {"name": "pinch", "handler": "on-pinch", "payload": "float", "doc": "The pinch changed: the scale since the start."},
+      {"name": "pinch-end", "handler": "on-pinch", "payload": "float", "doc": "The pinch ended."},
+      {"name": "rotate-start", "handler": "on-rotate", "payload": "float", "doc": "A two finger turn started over the node."},
+      {"name": "rotate", "handler": "on-rotate", "payload": "float", "doc": "The turn changed: degrees since the start."},
+      {"name": "rotate-end", "handler": "on-rotate", "payload": "float", "doc": "The turn ended."},
       {"name": "drop-enter", "handler": "on-drop", "payload": "none", "doc": "A drag from another app or window moved onto the node."},
       {"name": "drop-leave", "handler": "on-drop", "payload": "none", "doc": "That drag moved off the node, left the window or was dropped elsewhere."},
       {"name": "drop", "handler": "on-drop", "payload": "string", "doc": "Dropped on the node: the file paths (one per line), the text, or the name of the decoded image."}

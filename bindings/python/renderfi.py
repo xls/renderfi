@@ -133,6 +133,16 @@ RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC = 55
 RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO = 56
 RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW = 57
 RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO = 58
+RF_STRUCTURE_TYPE_MOTION_INFO = 59
+RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO = 60
+RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT = 61
+RF_STRUCTURE_TYPE_PLUGIN_CONTEXT = 62
+RF_STRUCTURE_TYPE_PLUGIN_INFO = 63
+RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO = 64
+RF_STRUCTURE_TYPE_PLUGIN_STATE = 65
+RF_STRUCTURE_TYPE_FUNCTION_INFO = 66
+RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO = 67
+RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO = 68
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -155,6 +165,9 @@ RF_INPUT_SCROLL_BEGIN = 16
 RF_INPUT_SCROLL_END = 17
 RF_INPUT_MOMENTUM_BEGIN = 18
 RF_INPUT_MOMENTUM_END = 19
+RF_INPUT_PINCH_BEGIN = 20
+RF_INPUT_PINCH = 21
+RF_INPUT_PINCH_END = 22
 
 RfScrollBehavior = ctypes.c_int32
 RF_SCROLL_BEHAVIOR_AUTO = 0
@@ -215,6 +228,34 @@ RF_ACTION_LOAD = 18
 RF_ACTION_ERROR = 19
 RF_ACTION_TIMER = 20
 RF_ACTION_NET = 21
+RF_ACTION_PAN_START = 22
+RF_ACTION_PAN = 23
+RF_ACTION_PAN_END = 24
+RF_ACTION_PAN_CANCEL = 25
+RF_ACTION_SWIPE = 26
+RF_ACTION_TAP = 27
+RF_ACTION_DOUBLE_TAP = 28
+RF_ACTION_LONG_PRESS = 29
+RF_ACTION_PINCH_START = 30
+RF_ACTION_PINCH = 31
+RF_ACTION_PINCH_END = 32
+RF_ACTION_ROTATE_START = 33
+RF_ACTION_ROTATE = 34
+RF_ACTION_ROTATE_END = 35
+RF_ACTION_MOTION_END = 36
+
+RfMotionKind = ctypes.c_int32
+RF_MOTION_KIND_SET = 0
+RF_MOTION_KIND_SPRING = 1
+RF_MOTION_KIND_DECAY = 2
+RF_MOTION_KIND_SNAP = 3
+
+RfMotionChannel = ctypes.c_int32
+RF_MOTION_CHANNEL_TRANSLATE_X = 0
+RF_MOTION_CHANNEL_TRANSLATE_Y = 1
+RF_MOTION_CHANNEL_SCALE = 2
+RF_MOTION_CHANNEL_ROTATE = 3
+RF_MOTION_CHANNEL_OPACITY = 4
 
 RfValueType = ctypes.c_int32
 RF_VALUE_TYPE_NULL = 0
@@ -424,9 +465,35 @@ class RfAction(_Struct):
         ("payload", RfValue),
         ("eventName", ctypes.POINTER(ctypes.c_char)),
         ("eventNameLength", ctypes.c_size_t),
+        ("vx", ctypes.c_float),
+        ("vy", ctypes.c_float),
     ]
     _stype_ = RF_STRUCTURE_TYPE_ACTION
     _strings_ = ("name", "eventName",)
+    __setattr__ = _Struct._set_field
+
+
+class RfMotionInfo(_Struct):
+    """A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26)."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("node", RfNode),
+        ("channel", RfMotionChannel),
+        ("kind", RfMotionKind),
+        ("to", ctypes.c_float),
+        ("velocity", ctypes.c_float),
+        ("stiffness", ctypes.c_float),
+        ("damping", ctypes.c_float),
+        ("hasFrom", RfBool32),
+        ("from", ctypes.c_float),
+        ("pPoints", ctypes.POINTER(ctypes.c_float)),
+        ("pointCount", ctypes.c_uint32),
+        ("actionName", ctypes.POINTER(ctypes.c_char)),
+        ("actionNameLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_MOTION_INFO
+    _strings_ = ("actionName",)
     __setattr__ = _Struct._set_field
 
 
@@ -518,6 +585,18 @@ RF_WIDGET_EVENT_FOCUS_IN = 10
 RF_WIDGET_EVENT_FOCUS_OUT = 11
 RF_WIDGET_EVENT_FRAME = 12
 RF_WIDGET_EVENT_ACCESS_ACTION = 13
+RF_WIDGET_EVENT_COMMAND = 14
+RF_WIDGET_EVENT_DROP_OVER = 15
+RF_WIDGET_EVENT_DROP_LEAVE = 16
+RF_WIDGET_EVENT_DROP = 17
+
+RfEditCommand = ctypes.c_int32
+RF_EDIT_COMMAND_COPY = 0
+RF_EDIT_COMMAND_CUT = 1
+RF_EDIT_COMMAND_PASTE = 2
+RF_EDIT_COMMAND_SELECT_ALL = 3
+RF_EDIT_COMMAND_UNDO = 4
+RF_EDIT_COMMAND_REDO = 5
 
 
 class RfWidgetEvent(_Struct):
@@ -539,6 +618,9 @@ class RfWidgetEvent(_Struct):
         ("textLength", ctypes.c_size_t),
         ("time", ctypes.c_double),
         ("accessId", ctypes.c_uint64),
+        ("command", RfEditCommand),
+        ("pData", ctypes.POINTER(ctypes.c_uint8)),
+        ("dataLength", ctypes.c_size_t),
     ]
     _stype_ = RF_STRUCTURE_TYPE_WIDGET_EVENT
     _strings_ = ("text",)
@@ -561,6 +643,8 @@ class RfWidgetState(_Struct):
         ("fontSize", ctypes.c_float),
         ("bold", RfBool32),
         ("monospace", RfBool32),
+        ("focusVisible", RfBool32),
+        ("disabled", RfBool32),
     ]
     _stype_ = RF_STRUCTURE_TYPE_WIDGET_STATE
 
@@ -645,6 +729,38 @@ class RfNativeWidgetInspectInfo(_Struct):
         ("setRegion", RfWidgetSetRegionFn),
     ]
     _stype_ = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO
+
+RfWidgetSelectKind = ctypes.c_int32
+RF_WIDGET_SELECT_NONE = 0
+RF_WIDGET_SELECT_WHOLE = 1
+RF_WIDGET_SELECT_OWN = 2
+
+
+class RfClipboardContent(_Struct):
+    """What a native widget gives the clipboard (rfWidgetSetClipboard)."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+        ("html", ctypes.POINTER(ctypes.c_char)),
+        ("htmlLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT
+    _strings_ = ("text", "html",)
+    __setattr__ = _Struct._set_field
+
+RfWidgetCopyFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfWidget)
+
+class RfNativeWidgetSelectInfo(_Struct):
+    """Chain it to RfNativeWidgetInfo.pNext to say what the widget offers for selection and copy. Without it nothing of the widget can be selected."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("kind", RfWidgetSelectKind),
+        ("copy", RfWidgetCopyFn),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO
 
 RfRegionStateFlags = ctypes.c_uint32
 RF_REGION_STATE_SELECTED_BIT = 1
@@ -1631,6 +1747,190 @@ class RfScriptDiagnostic(_Struct):
     _strings_ = ("message",)
     __setattr__ = _Struct._set_field
 
+RfGetProcAddressFn = ctypes.CFUNCTYPE(RfVoidFunction, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t)
+
+class RfPluginContext(_Struct):
+    """What the entry of a plugin gets. Valid until the entry returns."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("context", RfContext),
+        ("owner", RfOwner),
+        ("getProcAddress", RfGetProcAddressFn),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("folder", ctypes.POINTER(ctypes.c_char)),
+        ("folderLength", ctypes.c_size_t),
+        ("reload", RfBool32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_PLUGIN_CONTEXT
+    _strings_ = ("name", "folder",)
+    __setattr__ = _Struct._set_field
+
+RfPluginInstallFn = ctypes.CFUNCTYPE(RfResult, ctypes.POINTER(RfPluginContext))
+RfPluginUninstallFn = ctypes.CFUNCTYPE(None, ctypes.POINTER(RfPluginContext))
+
+class RfPluginInfo(_Struct):
+    """A plugin that is linked into the app (static mode). `rf-gen --static-plugins` writes a table of them from the manifests."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("version", ctypes.POINTER(ctypes.c_char)),
+        ("versionLength", ctypes.c_size_t),
+        ("widgets", ctypes.POINTER(ctypes.c_char)),
+        ("widgetsLength", ctypes.c_size_t),
+        ("providers", ctypes.POINTER(ctypes.c_char)),
+        ("providersLength", ctypes.c_size_t),
+        ("install", RfPluginInstallFn),
+        ("uninstall", RfPluginUninstallFn),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_PLUGIN_INFO
+    _strings_ = ("name", "version", "widgets", "providers",)
+    __setattr__ = _Struct._set_field
+
+RfPluginLoadFlags = ctypes.c_uint32
+RF_PLUGIN_LOAD_COPY_BIT = 1
+
+
+class RfPluginLoadInfo(_Struct):
+    """Where rfLoadPlugins finds plugins."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("path", ctypes.POINTER(ctypes.c_char)),
+        ("pathLength", ctypes.c_size_t),
+        ("flags", RfPluginLoadFlags),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO
+    _strings_ = ("path",)
+    __setattr__ = _Struct._set_field
+
+
+class RfPluginState(_Struct):
+    """A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("version", ctypes.POINTER(ctypes.c_char)),
+        ("versionLength", ctypes.c_size_t),
+        ("path", ctypes.POINTER(ctypes.c_char)),
+        ("pathLength", ctypes.c_size_t),
+        ("widgets", ctypes.POINTER(ctypes.c_char)),
+        ("widgetsLength", ctypes.c_size_t),
+        ("providers", ctypes.POINTER(ctypes.c_char)),
+        ("providersLength", ctypes.c_size_t),
+        ("owner", RfOwner),
+        ("dynamic", RfBool32),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_PLUGIN_STATE
+    _strings_ = ("name", "version", "path", "widgets", "providers",)
+    __setattr__ = _Struct._set_field
+
+RfFunctionCallFn = ctypes.CFUNCTYPE(RfResult, RfContext, ctypes.POINTER(RfValue), ctypes.c_uint32, ctypes.POINTER(RfValue))
+
+class RfFunctionInfo(_Struct):
+    """A function that a plugin adds at run time (rfRegisterFunction): what a script host needs to bind it. rf-gen writes these from the plugin's spec."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("doc", ctypes.POINTER(ctypes.c_char)),
+        ("docLength", ctypes.c_size_t),
+        ("pParamTypes", ctypes.POINTER(RfValueType)),
+        ("paramCount", ctypes.c_uint32),
+        ("resultType", RfValueType),
+        ("call", RfFunctionCallFn),
+        ("function", RfVoidFunction),
+        ("owner", RfOwner),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_FUNCTION_INFO
+    _strings_ = ("name", "doc",)
+    __setattr__ = _Struct._set_field
+
+RfTextGlyphFn = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32)
+RfTextAdvanceFn = ctypes.CFUNCTYPE(ctypes.c_float, ctypes.c_void_p, ctypes.c_uint32)
+RfTextKerningFn = ctypes.CFUNCTYPE(ctypes.c_float, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32)
+
+class RfShapedGlyph(_Struct):
+    """One glyph of a shaped run (RfTextShapeFn)."""
+    _fields_ = [
+        ("glyph", ctypes.c_uint32),
+        ("count", ctypes.c_uint32),
+    ]
+
+RfTextShapeFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfShapedGlyph), ctypes.POINTER(ctypes.c_uint32))
+RfTextOutlineFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(RfDrawCommand), ctypes.POINTER(ctypes.c_uint32))
+
+class RfTextProviderInfo(_Struct):
+    """Code that shapes text and gives glyph outlines for a font family, in place of a font file (rfAddTextProvider). Values are in font units, y up. The callbacks run on any thread, also at the same time: they must be thread safe. The built-in text code (rf-text) is the provider of every other face."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("family", ctypes.POINTER(ctypes.c_char)),
+        ("familyLength", ctypes.c_size_t),
+        ("weight", ctypes.c_uint32),
+        ("italic", RfBool32),
+        ("unitsPerEm", ctypes.c_uint32),
+        ("ascender", ctypes.c_float),
+        ("descender", ctypes.c_float),
+        ("lineGap", ctypes.c_float),
+        ("glyphCount", ctypes.c_uint32),
+        ("userData", ctypes.c_void_p),
+        ("glyph", RfTextGlyphFn),
+        ("advance", RfTextAdvanceFn),
+        ("kerning", RfTextKerningFn),
+        ("shape", RfTextShapeFn),
+        ("outline", RfTextOutlineFn),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO
+    _strings_ = ("family",)
+    __setattr__ = _Struct._set_field
+
+
+class RfImageData(_Struct):
+    """An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom."""
+    _fields_ = [
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("pPixels", ctypes.POINTER(ctypes.c_uint32)),
+        ("pixelCount", ctypes.c_size_t),
+    ]
+
+RfImageSniffFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
+RfImageDecodeFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(RfImageData))
+RfImageEncodeFn = ctypes.CFUNCTYPE(RfResult, ctypes.c_void_p, ctypes.POINTER(RfImageData), ctypes.c_uint32, ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)), ctypes.POINTER(ctypes.c_size_t))
+RfImageReleaseFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+RfImageProviderFlags = ctypes.c_uint32
+RF_IMAGE_PROVIDER_FIRST_BIT = 1
+
+
+class RfImageProviderInfo(_Struct):
+    """An image codec of your own: a decoder, an encoder or both (rfAddImageProvider). The callbacks run on any thread (images decode on worker threads), also at the same time: they must be thread safe."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("id", ctypes.POINTER(ctypes.c_char)),
+        ("idLength", ctypes.c_size_t),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("extensions", ctypes.POINTER(ctypes.c_char)),
+        ("extensionsLength", ctypes.c_size_t),
+        ("flags", RfImageProviderFlags),
+        ("userData", ctypes.c_void_p),
+        ("sniff", RfImageSniffFn),
+        ("decode", RfImageDecodeFn),
+        ("encode", RfImageEncodeFn),
+        ("release", RfImageReleaseFn),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO
+    _strings_ = ("id", "name", "extensions",)
+    __setattr__ = _Struct._set_field
+
 
 class RfMeshVertex(_Struct):
     """One vertex of a mesh (rfCreateMesh)."""
@@ -2164,6 +2464,9 @@ _SIGNATURES = {
     "rfWidgetMoveChild": (RfResult, [RfWidget, ctypes.c_uint32, ctypes.POINTER(RfChildPlacement)]),
     "rfWidgetSetChildSpace": (RfResult, [RfWidget, ctypes.POINTER(RfChildSpace)]),
     "rfWidgetFocus": (RfResult, [RfWidget]),
+    "rfWidgetSetClipboard": (RfResult, [RfWidget, ctypes.POINTER(RfClipboardContent)]),
+    "rfWidgetRequestPaste": (RfResult, [RfWidget]),
+    "rfWidgetPaintFocusRing": (RfResult, [RfWidget, RfPainter, ctypes.POINTER(RfRect), ctypes.c_float, ctypes.POINTER(RfBool32)]),
     "rfWidgetEmit": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfWidgetSetProperty": (RfResult, [RfWidget, RfAtom, ctypes.POINTER(RfValue)]),
     "rfWidgetSetImeArea": (RfResult, [RfWidget, ctypes.POINTER(RfRect)]),
@@ -2258,6 +2561,9 @@ _SIGNATURES = {
     "rfScrollTo": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfScrollToInfo)]),
     "rfScrollIntoView": (RfResult, [RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior]),
     "rfFinishTransitions": (RfResult, [RfContext, RfNode]),
+    "rfSetMotion": (RfResult, [RfContext, ctypes.POINTER(RfMotionInfo)]),
+    "rfGetMotionValue": (RfResult, [RfContext, RfNode, RfMotionChannel, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(RfBool32)]),
+    "rfSetPointerCapture": (RfResult, [RfContext, RfNode]),
     "rfAcceptDrop": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfGetImeArea": (RfResult, [RfContext, ctypes.POINTER(RfRect)]),
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
@@ -2411,6 +2717,16 @@ _SIGNATURES = {
     "rfWidgetFail": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, RfBool32]),
     "rfCancelTimer": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfInstallPlugin": (RfResult, [RfContext, ctypes.POINTER(RfPluginInfo)]),
+    "rfLoadPlugins": (RfResult, [RfContext, ctypes.POINTER(RfPluginLoadInfo), ctypes.POINTER(ctypes.c_uint32)]),
+    "rfUnloadPlugin": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfReloadPlugin": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfEnumeratePlugins": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfPluginState)]),
+    "rfRegisterFunction": (RfResult, [RfContext, ctypes.POINTER(RfFunctionInfo)]),
+    "rfEnumerateFunctions": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfFunctionInfo)]),
+    "rfFindFunction": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfFunctionInfo)]),
+    "rfAddTextProvider": (RfResult, [RfContext, ctypes.POINTER(RfTextProviderInfo)]),
+    "rfAddImageProvider": (RfResult, [RfContext, ctypes.POINTER(RfImageProviderInfo)]),
     "rfCreateMesh": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfMeshVertex), ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32]),
     "rfDestroyMesh": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetTargetScene": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfScene3d), ctypes.POINTER(RfDraw3d), ctypes.c_uint32]),
@@ -2663,6 +2979,14 @@ def next_diagnostic(lib, context):
     if _ok(lib, context, lib.rfNextDiagnostic(context, ctypes.byref(pDiagnostic)), "rfNextDiagnostic") == RF_EMPTY:
         return None
     return pDiagnostic
+
+def find_function(lib, context, name):
+    """A function plugins added, by its name. RF_EMPTY when there is none. Returns None for RF_EMPTY."""
+    name_ = utf8(name)
+    pInfo = RfFunctionInfo()
+    if _ok(lib, context, lib.rfFindFunction(context, name_[0], name_[1], ctypes.byref(pInfo)), "rfFindFunction") == RF_EMPTY:
+        return None
+    return pInfo
 
 def socket_next_event(lib, context, socket):
     """Take the next event of a socket that has no callback. RF_EMPTY when there is none. Returns None for RF_EMPTY."""
@@ -3169,6 +3493,17 @@ class NativeWidget:
         Return None when done, or a text that says why it cannot be done."""
         return "the widget does not change parts"
 
+    select = RF_WIDGET_SELECT_NONE
+    """What the widget offers the user to select and copy: a class sets
+    RF_WIDGET_SELECT_WHOLE (selected as a whole, by user-select) or
+    RF_WIDGET_SELECT_OWN (it keeps its own selection). The engine does the
+    rest: the press, the highlight, Ctrl+C, the edit menu."""
+
+    def copy(self, widget):
+        """The content for the clipboard: the text, or (text, html). None:
+        nothing to copy."""
+        return None
+
     def destroy(self):
         """The node was destroyed."""
 
@@ -3280,6 +3615,19 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
         lib.rfWidgetSetRegionError(widget, p, n)
         return RF_ERROR_INVALID_ARGUMENT
 
+    @guard(0)
+    def copy(instance, widget):
+        clip = instances[instance].copy(Widget(lib, widget))
+        if clip is None:
+            return 0
+        text, html = (clip, None) if isinstance(clip, str) else clip
+        content = RfClipboardContent()
+        content.sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT
+        content.text, content.textLength = chars(text)
+        if html:
+            content.html, content.htmlLength = chars(html)
+        return 1 if lib.rfWidgetSetClipboard(widget, ctypes.byref(content)) >= 0 else 0
+
     info = RfNativeWidgetInfo()
     info.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO
     info.create = RfWidgetCreateFn(create)
@@ -3307,8 +3655,16 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
         tools.setRegion = RfWidgetSetRegionFn(set_region)
     if overrides("inspect") or overrides("set_region"):
         info.pNext = ctypes.cast(ctypes.pointer(tools), ctypes.c_void_p)
+    # what the class offers for selection and copy, chained too
+    select = RfNativeWidgetSelectInfo()
+    select.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO
+    select.kind = cls.select
+    select.copy = RfWidgetCopyFn(copy)
+    if cls.select != RF_WIDGET_SELECT_NONE:
+        select.pNext = info.pNext
+        info.pNext = ctypes.cast(ctypes.pointer(select), ctypes.c_void_p)
 
-    keep = [info, tools, instances, create, destroy, measure, paint, event, cursor, props_changed, access, layout, inspect, set_region]
+    keep = [info, tools, select, instances, create, destroy, measure, paint, event, cursor, props_changed, access, layout, inspect, set_region, copy]
 
     def chars(text):
         b = text.encode("utf-8")

@@ -432,6 +432,9 @@ pub enum PseudoClass {
     Checked,
     /// `:drop-target`: a drag from another app or window is over the node, and it takes the drop.
     DropTarget,
+    /// `:dragging`: the node is being dragged (a pan, an `on-drag` drag, or a
+    /// drag of a `draggable` node), or is a sortable item that is lifted.
+    Dragging,
     /// `:valid`, `:invalid`, `:user-invalid`: the `validity` property (form validation).
     Valid,
     Invalid,
@@ -1111,6 +1114,8 @@ pub mod state {
     pub const BROKEN: u32 = 8192;
     /// `:read-write`: a text field the user can change.
     pub const READ_WRITE: u32 = 32768;
+    /// `:dragging`.
+    pub const DRAGGING: u32 = 65536;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).

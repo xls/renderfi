@@ -42,6 +42,8 @@
 
 #[cfg(feature = "basic")]
 pub mod carousel;
+#[cfg(feature = "basic")]
+pub mod sortable;
 #[cfg(feature = "code-editor")]
 pub mod code;
 #[cfg(feature = "data-grid")]

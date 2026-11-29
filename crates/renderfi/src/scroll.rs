@@ -29,7 +29,7 @@
 
 use crate::input::DRAG_THRESHOLD;
 use crate::{Key, Modifiers, NodeId, Ui};
-use rf_core::style::{Overscroll, ScrollStyle, SnapAlign};
+use rf_core::style::{Overscroll, ScrollStyle, SnapAlign, TouchAction};
 use std::collections::VecDeque;
 
 /// What made a scroll ([`crate::Input::Scroll`]).
@@ -601,6 +601,22 @@ impl Ui {
             ScrollSource::Unknown => ScrollSource::Touchpad,
             s => s,
         };
+        // a finger scrolls only the pans the `touch-action` of the nodes under it allow
+        let (dx, dy) = match source {
+            ScrollSource::Touch => {
+                let mut allowed = TouchAction::AUTO;
+                let mut cur = Some(start);
+                while let Some(n) = cur.filter(|_| allowed != TouchAction::NONE) {
+                    allowed = allowed.and(self.touch_action(n));
+                    cur = self.ctx.node(n).and_then(|x| x.parent);
+                }
+                if allowed == TouchAction::NONE {
+                    return;
+                }
+                (if allowed.pan_x { dx } else { 0.0 }, if allowed.pan_y { dy } else { 0.0 })
+            }
+            _ => (dx, dy),
+        };
         let now = self.now();
         if source == ScrollSource::Wheel {
             self.wheel_notch(start, dx, dy, now);
@@ -775,7 +791,7 @@ impl Ui {
         let Some(start) = hit else { return };
         let mut found = false;
         let mut moving = None;
-        for n in self.drag_scrollers(start) {
+        for (n, _) in self.drag_scrollers(start) {
             found = true;
             if self.input.physics.motions.iter().any(|m| m.node == n) {
                 moving = Some(n);
@@ -812,13 +828,14 @@ impl Ui {
                 if dx.hypot(dy) < DRAG_THRESHOLD {
                     return false;
                 }
-                // the innermost container that can scroll along the move, else the innermost one
-                let axis = usize::from(dy.abs() > dx.abs());
-                let can = |n: &NodeId| {
-                    let (mx, my) = self.frame.max_scroll(*n);
-                    [mx, my][axis] > 0.0
-                };
-                let Some(n) = self.drag_scrollers(d.start).find(can).or_else(|| self.drag_scrollers(d.start).next()) else {
+                // a recognizer of the press took the pointer (gesture.rs)
+                if self.gesture_has_pointer() {
+                    self.input.physics.mouse = None;
+                    return false;
+                }
+                // the innermost container that may take this pan and can
+                // scroll along it, else the innermost one that may take it
+                let Some(n) = self.drag_scroll_taker(d.start, dx, dy) else {
                     self.input.physics.mouse = None;
                     return false;
                 };
@@ -869,17 +886,55 @@ impl Ui {
     }
 
     /// The containers with `scroll-drag: mouse` at or above `start`,
-    /// innermost first. The walk stops at a node that takes the drag itself.
-    fn drag_scrollers(&self, start: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-        std::iter::successors(Some(start), |&n| self.ctx.node(n).and_then(|x| x.parent))
-            .take_while(|&n| !self.takes_drag(n))
-            .filter(|&n| self.scroller(n).is_some_and(|l| l.style.scroll.mouse_drag))
+    /// innermost first, each with the pans it may take: those that the
+    /// `touch-action` of every node from `start` up to it allows, and that
+    /// no node inside it takes for itself (a pan recognizer, a native
+    /// widget: `drag_claim` in gesture.rs). The walk stops at a node that
+    /// takes every drag (a text field, `on-drag`). Containers that may
+    /// take no pan are left out.
+    fn drag_scrollers(&self, start: NodeId) -> Vec<(NodeId, TouchAction)> {
+        let mut out = Vec::new();
+        let (mut allowed, mut claimed) = (TouchAction::AUTO, TouchAction::NONE);
+        let mut cur = Some(start);
+        while let Some(n) = cur {
+            if self.takes_every_drag(n) {
+                break;
+            }
+            allowed = allowed.and(self.touch_action(n));
+            if self.scroller(n).is_some_and(|l| l.style.scroll.mouse_drag) {
+                let may = TouchAction { pan_x: allowed.pan_x && !claimed.pan_x, pan_y: allowed.pan_y && !claimed.pan_y };
+                if may != TouchAction::NONE {
+                    out.push((n, may));
+                }
+            }
+            claimed = claimed.or(self.drag_claim(n));
+            cur = self.ctx.node(n).and_then(|x| x.parent);
+        }
+        out
     }
 
-    /// `node` takes a pointer drag itself: a text field, a splitter, an
-    /// `on-drag` handler (a slider) or a native widget.
-    fn takes_drag(&self, node: NodeId) -> bool {
-        self.is_input(node) || self.is_splitter(node) || self.handler_of(node, crate::atoms::ON_DRAG).is_some() || self.native.borrow().has(node)
+    /// The container that a mouse drag from `start` by (dx, dy) scrolls:
+    /// the innermost one that may take this pan and can scroll along it,
+    /// else the innermost one that may take it (for its rubber band).
+    fn drag_scroll_taker(&self, start: NodeId, dx: f32, dy: f32) -> Option<NodeId> {
+        let list = self.drag_scrollers(start);
+        let mut takers = list.iter().filter(|(_, may)| may.allows(dx, dy)).map(|&(n, _)| n);
+        let first = takers.clone().next();
+        takers.find(|&n| self.can_scroll_along(n, dx, dy)).or(first)
+    }
+
+    /// `node` can scroll along the axis of a move by (dx, dy).
+    fn can_scroll_along(&self, node: NodeId, dx: f32, dy: f32) -> bool {
+        let (mx, my) = self.frame.max_scroll(node);
+        if dy.abs() > dx.abs() { my > 0.0 } else { mx > 0.0 }
+    }
+
+    /// True when the press may become a drag scroll of a container inside
+    /// `node` (not `node` itself) that takes a move by (dx, dy): that
+    /// container wins over a recognizer of `node` (gesture.rs).
+    pub(crate) fn drag_scroller_inside(&self, node: NodeId, dx: f32, dy: f32) -> bool {
+        let Some(d) = self.input.physics.mouse else { return false };
+        self.drag_scroll_taker(d.start, dx, dy).is_some_and(|s| s != node && self.ctx.tree().is_ancestor(node, s) && self.can_scroll_along(s, dx, dy))
     }
 
     // ---- frames -----------------------------------------------------------
@@ -975,7 +1030,7 @@ impl Ui {
     // ---- helpers ----------------------------------------------------------
 
     /// The layout of `node` when it is a scroll container.
-    fn scroller(&self, node: NodeId) -> Option<&crate::NodeLayout> {
+    pub(crate) fn scroller(&self, node: NodeId) -> Option<&crate::NodeLayout> {
         self.frame.layout(node).filter(|l| l.style.layout.overflow == rf_layout::Overflow::Scroll)
     }
 
@@ -1213,7 +1268,7 @@ fn align_to(align: ScrollAlign, start: f32, len: f32, view: f32, pad_start: f32,
 }
 
 /// The speed (px/s) of the touchpad (or mouse drag) moves of the last [`SAMPLE_TIME`] before `now`.
-fn velocity(samples: &VecDeque<(f64, f32, f32)>, now: f64) -> (f32, f32) {
+pub(crate) fn velocity(samples: &VecDeque<(f64, f32, f32)>, now: f64) -> (f32, f32) {
     let recent: Vec<_> = samples.iter().filter(|s| now - s.0 <= SAMPLE_TIME).collect();
     let (Some(first), Some(last)) = (recent.first(), recent.last()) else { return (0.0, 0.0) };
     // each move happened over the time since the one before it, so the

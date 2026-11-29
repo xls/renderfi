@@ -103,21 +103,50 @@ impl DrawStyle {
     }
 }
 
-/// A picture that colors a mesh: the base color texture of a draw.
+/// How texture coordinates outside 0..1 are read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Wrap {
+    /// The texture repeats: 1.25 reads the texel of 0.25.
+    #[default]
+    Repeat,
+    /// The texels at the edge go on: 1.25 reads the texel of 1.
+    Clamp,
+    /// The texture repeats, every second copy mirrored: 1.25 reads the
+    /// texel of 0.75.
+    Mirror,
+}
+
+/// A picture on a mesh: the base color texture of a draw, or a map of a
+/// [`Material3d`].
 ///
 /// It is read with the texture coordinates of the mesh (`Mesh::uvs`: 0, 0
-/// is the top left texel, 1, 1 the bottom right), repeats outside 0..1 and
-/// is smoothed between texels (bilinear). It has no mipmaps: a texture
-/// shown much smaller than it is flickers.
+/// is the top left texel, 1, 1 the bottom right). `wrap` says what happens
+/// outside 0..1, and `nearest` whether texels are smoothed (bilinear) or
+/// not. It has no mipmaps: a texture shown much smaller than it is
+/// flickers.
+///
+/// Renderers store the texels with premultiplied alpha. So a map that
+/// holds data and not colors (normals, roughness, occlusion) must have
+/// alpha 255 everywhere.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Texture3d {
     pub width: u32,
     pub height: u32,
     /// Straight alpha 0xAARRGGBB, `width * height` of them, rows top to bottom.
     pub pixels: Vec<u32>,
+    /// How u and v outside 0..1 are read.
+    pub wrap: [Wrap; 2],
+    /// True: no smoothing between texels, each pixel gets the nearest
+    /// texel (glTF `NEAREST`). False: bilinear.
+    pub nearest: bool,
 }
 
 impl Texture3d {
+    /// A texture that repeats and is smoothed between texels.
+    pub fn new(width: u32, height: u32, pixels: Vec<u32>) -> Texture3d {
+        Texture3d { width, height, pixels, wrap: [Wrap::Repeat; 2], nearest: false }
+    }
+
     /// The texels with premultiplied alpha, as the renderers store them
     /// (smoothing between texels is right only with premultiplied colors).
     pub fn premultiplied(&self) -> Vec<u32> {
@@ -129,6 +158,142 @@ impl Texture3d {
     pub fn is_valid(&self) -> bool {
         self.width > 0 && self.height > 0 && self.pixels.len() as u64 == self.width as u64 * self.height as u64
     }
+}
+
+/// How the alpha of a [`Material3d`] is used (glTF `alphaMode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum AlphaMode3d {
+    /// Alpha is ignored: the surface is opaque.
+    #[default]
+    Opaque,
+    /// A pixel with alpha below the cutoff is not drawn (and writes no
+    /// depth). The other pixels are opaque.
+    Mask(f32),
+    /// The surface is blended over what is behind it. The app sets
+    /// `DrawStyle::depth_write` to false and draws such meshes last.
+    Blend,
+}
+
+/// A glTF metallic-roughness material, lit per pixel.
+///
+/// All factors are linear. Every map is read with the mesh's one set of
+/// texture coordinates (`Mesh::uvs`) and is multiplied with its factor. A
+/// map that is `None` counts as white.
+///
+/// The light is the light of [`Shade::Studio`]: the scene's ambient color,
+/// the key light (`Scene3d::light`, `light_in_view`) and the fixed fill
+/// light. The viewer looks along -z in view space. Per pixel, in linear
+/// light (the constants are in `mesh3d.rs` and `shaders/mesh3d.material.frag`):
+///
+/// ```text
+/// base      = base_color * srgb_to_linear(base_map)       (alpha: not decoded)
+/// roughness = roughness * map.g      metallic = metallic * map.b
+/// n         = the mesh normal, bent by the normal map, in view space
+/// key       = max(dot(n, -light), 0)      fill = max(dot(n, FILL), 0)
+/// h         = normalize(-light + (0, 0, 1))
+/// a         = max(roughness^2, MATERIAL_MIN_A)
+/// power     = max(2 / a^2 - 2, 1)
+/// highlight = (power + 2) / 8 * max(dot(n, h), 0)^power * STUDIO_KEY * key
+/// ambient   = srgb_to_linear(Scene3d::ambient) * mix(1, occlusion_map.r, occlusion_strength)
+/// diffuse   = base.rgb * (1 - metallic)
+/// f0        = mix(0.04, base.rgb, metallic)
+/// rgb       = diffuse * (ambient + STUDIO_KEY * key + STUDIO_FILL * fill)
+///           + f0 * (ambient + STUDIO_FILL * fill + highlight)
+///           + emissive * srgb_to_linear(emissive_map)
+/// pixel     = linear_to_srgb(min(rgb, 1)), alpha as `alpha` says
+/// ```
+///
+/// The highlight is a Blinn-Phong lobe whose width follows the roughness.
+/// The normal map is in tangent space (glTF: x along u, y up in the
+/// picture, z out of the surface). The mesh has no tangents: the tangent
+/// frame comes from how the position and the texture coordinates change
+/// from one pixel to the next (a cotangent frame). `srgb_to_linear` and
+/// `linear_to_srgb` are the exact sRGB curves. This is a preview, not a full
+/// physically based renderer: there is no environment light and no shadow.
+///
+/// The CPU (`Soft3d`) and Vulkan draw it with the same maths. Direct3D 12
+/// and Metal do not draw materials yet: they draw the mesh with
+/// `Shade::Studio` in the base color factor ([`Material3d::plain_color`]),
+/// without the maps.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Material3d {
+    /// Linear r g b and alpha.
+    pub base_color: [f32; 4],
+    /// sRGB texels (alpha is linear), multiplied with `base_color`.
+    pub base_map: Option<Arc<Texture3d>>,
+    pub metallic: f32,
+    pub roughness: f32,
+    /// Linear: green is the roughness, blue is the metallic part. Both are
+    /// multiplied with the factors.
+    pub metallic_roughness_map: Option<Arc<Texture3d>>,
+    /// Linear, in tangent space (glTF): r g b 0..1 are x y z -1..1. Its x
+    /// and y are multiplied with `normal_scale`.
+    pub normal_map: Option<Arc<Texture3d>>,
+    pub normal_scale: f32,
+    /// Linear: red is how much of the ambient light reaches a point.
+    pub occlusion_map: Option<Arc<Texture3d>>,
+    /// 0: the occlusion map does nothing, 1: all of it.
+    pub occlusion_strength: f32,
+    /// Light the surface gives off, linear, added after the lighting.
+    pub emissive: [f32; 3],
+    /// sRGB texels, multiplied with `emissive`.
+    pub emissive_map: Option<Arc<Texture3d>>,
+    pub alpha: AlphaMode3d,
+    /// Back faces are lit with the normal turned around. The app also sets
+    /// `DrawStyle::cull` to `Cull::None`, so that back faces are drawn.
+    pub double_sided: bool,
+}
+
+impl Default for Material3d {
+    /// White, not metallic, fully rough, no maps, opaque, one sided: the
+    /// glTF defaults, but with a roughness of 1.
+    fn default() -> Self {
+        Material3d {
+            base_color: [1.0; 4],
+            base_map: None,
+            metallic: 0.0,
+            roughness: 1.0,
+            metallic_roughness_map: None,
+            normal_map: None,
+            normal_scale: 1.0,
+            occlusion_map: None,
+            occlusion_strength: 1.0,
+            emissive: [0.0; 3],
+            emissive_map: None,
+            alpha: AlphaMode3d::Opaque,
+            double_sided: false,
+        }
+    }
+}
+
+impl Material3d {
+    /// The base color factor as straight alpha 0xAARRGGBB with sRGB
+    /// channels. Renderers that do not draw materials draw this color.
+    pub fn plain_color(&self) -> u32 {
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+        let [r, g, b, a] = self.base_color;
+        let a = if self.alpha == AlphaMode3d::Blend { a } else { 1.0 };
+        byte(a) << 24 | byte(linear_to_srgb(r)) << 16 | byte(linear_to_srgb(g)) << 8 | byte(linear_to_srgb(b))
+    }
+
+    /// The maps with texels, in the order of the texture units of the
+    /// renderers: base, metallic-roughness, normal, occlusion, emissive.
+    pub fn maps(&self) -> [Option<&Arc<Texture3d>>; MATERIAL_MAPS] {
+        [&self.base_map, &self.metallic_roughness_map, &self.normal_map, &self.occlusion_map, &self.emissive_map].map(|m| m.as_ref().filter(|t| t.is_valid()))
+    }
+}
+
+/// How many maps a [`Material3d`] has.
+pub const MATERIAL_MAPS: usize = 5;
+
+/// An sRGB value 0..1 as linear light (the exact sRGB curve).
+pub fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+/// Linear light 0..1 as an sRGB value (the exact sRGB curve).
+pub fn linear_to_srgb(c: f32) -> f32 {
+    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
 /// One mesh to draw.
@@ -151,6 +316,12 @@ pub struct Draw3d {
     /// The CPU and Vulkan draw it. Direct3D 12 and Metal do not yet: they
     /// draw the mesh without the texture.
     pub texture: Option<Arc<Texture3d>>,
+    /// A material lit per pixel ([`Material3d`]). For triangles that are
+    /// not inflated it takes the place of `color`, `texture`,
+    /// `DrawStyle::shade` and `DrawStyle::specular`: they are ignored, and
+    /// so are the colors of the mesh's vertices. Lines, points and inflated
+    /// outlines ignore the material. Shared like `texture`.
+    pub material: Option<Arc<Material3d>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -193,12 +364,21 @@ impl Scene3d {
 
     /// Add a mesh with any style.
     pub fn draw(&mut self, mesh: &Arc<Mesh>, model: Mat4, color: u32, style: DrawStyle) {
-        self.draws.push(Draw3d { mesh: mesh.clone(), model, color, style, texture: None });
+        self.draws.push(Draw3d { mesh: mesh.clone(), model, color, style, texture: None, material: None });
     }
 
     /// Add a mesh with a base color texture (see `Draw3d::texture`).
     pub fn draw_textured(&mut self, mesh: &Arc<Mesh>, model: Mat4, color: u32, style: DrawStyle, texture: &Arc<Texture3d>) {
-        self.draws.push(Draw3d { mesh: mesh.clone(), model, color, style, texture: Some(texture.clone()) });
+        self.draws.push(Draw3d { mesh: mesh.clone(), model, color, style, texture: Some(texture.clone()), material: None });
+    }
+
+    /// Add a mesh with a material lit per pixel (see [`Material3d`] and
+    /// `Draw3d::material`). The draw's `color` is the material's
+    /// [`Material3d::plain_color`]. For a double sided material set
+    /// `style.cull` to `Cull::None`; for `AlphaMode3d::Blend` set
+    /// `style.depth_write` to false.
+    pub fn draw_material(&mut self, mesh: &Arc<Mesh>, model: Mat4, style: DrawStyle, material: &Arc<Material3d>) {
+        self.draws.push(Draw3d { mesh: mesh.clone(), model, color: material.plain_color(), style, texture: None, material: Some(material.clone()) });
     }
 
     /// Add a lit mesh: shaded by the scene's light, back faces culled.

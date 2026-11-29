@@ -6,7 +6,7 @@ use std::fmt;
 use crate::cursor::{Cursor, diag};
 use crate::{Generated, AttrMatch, AttrOp, Combinator, Compound, Diagnostic, Element, Nth, Pos, PseudoClass, Relative, Selector, state};
 
-const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :read-only, :read-write, :checked, :placeholder-shown, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :dir(), :lang(), :link, :any-link, :visited, :target, :loading, :broken, :host";
+const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :focus-within, :focus-visible, :disabled, :enabled, :read-only, :read-write, :checked, :placeholder-shown, :drop-target, :dragging, :valid, :invalid, :user-invalid, :first-child, :last-child, :only-child, :first-of-type, :last-of-type, :only-of-type, :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type(), :empty, :root, :not(), :is(), :where(), :has(), :dir(), :lang(), :link, :any-link, :visited, :target, :loading, :broken, :host";
 
 /// The most compound selectors (the parts between combinators) of one selector.
 const MAX_PARTS: usize = 256;
@@ -549,6 +549,7 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "disabled" => PseudoClass::Disabled,
         "checked" => PseudoClass::Checked,
         "drop-target" => PseudoClass::DropTarget,
+        "dragging" => PseudoClass::Dragging,
         "valid" => PseudoClass::Valid,
         "invalid" => PseudoClass::Invalid,
         "user-invalid" => PseudoClass::UserInvalid,
@@ -676,6 +677,7 @@ impl fmt::Display for PseudoClass {
             PseudoClass::Disabled => ":disabled",
             PseudoClass::Checked => ":checked",
             PseudoClass::DropTarget => ":drop-target",
+            PseudoClass::Dragging => ":dragging",
             PseudoClass::Valid => ":valid",
             PseudoClass::Invalid => ":invalid",
             PseudoClass::UserInvalid => ":user-invalid",
@@ -991,6 +993,7 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
                 PseudoClass::Disabled => st & state::DISABLED != 0,
                 PseudoClass::Checked => st & state::CHECKED != 0,
                 PseudoClass::DropTarget => st & state::DROP_TARGET != 0,
+                PseudoClass::Dragging => st & state::DRAGGING != 0,
                 PseudoClass::Valid => st & state::VALID != 0,
                 PseudoClass::Invalid => st & state::INVALID != 0,
                 PseudoClass::UserInvalid => st & state::USER_INVALID != 0,

@@ -79,24 +79,24 @@ The markup of the port is `examples/port/tasks.rfml`. `TaskItem` became a compon
 ```html
 <link rel="preset" href="html">
 <body>
-  <component name="task-item" props="key title done:bool=false" actions="remove" role="listitem">
+  <component name="task-item" props="key title done:bool=false" actions="remove toggle" role="listitem">
     <style scoped>
       label { flex: 1; display: flex; align-items: center; gap: 0.5rem }
       :host(.done) .title { text-decoration: line-through; color: var(--muted, #6b7385) }
     </style>
     <label>
-      <input type="checkbox" checked={done} on-change="task.toggle">
+      <input type="checkbox" checked={done} on-change="@toggle">
       <span class="title">{title}</span>
     </label>
     <button class="remove" aria-label="Remove" on-click="@remove">×</button>
   </component>
   <repeat class="tasks" role="list" each={tasks}>
-    <task-item class={item.class} title={item.title} done={item.done} key={item.id} on-remove={item.remove}/>
+    <task-item class={item.class} title={item.title} done={item.done} key={item.id} on-remove={item.remove} on-toggle={item.toggle}/>
   </repeat>
 </body>
 ```
 
-`onRemove` is an action of the component: the button sends `@remove`, and it comes out as the instance's `on-remove`. The checkbox sends its own action, `task.toggle`, and the app finds the task through the instance (`ui.component_host`) and its prop `key`. The `on-change` of a widget cannot be an `@name` action yet: the name comes out as it is written.
+`onRemove` and `onToggle` are actions of the component: the button sends `@remove` and the checkbox sends `@toggle` (its `on-change`). They come out as the instance's `on-remove` and `on-toggle`. Each row has these action names with its id, so the app needs no lookup through the instance.
 
 A rule from outside stops at a component, as at a shadow root on the web. So the rules of `app.css` that style the inside of a task (`.task label`, `.task.done .title`) are the component's scoped style, with `:host(.done)` for the state. The gaps that this port found are in `examples/port/PORTING_GAPS.md`.
 
@@ -129,6 +129,7 @@ impl Tasks {
                 .with("class", if t.done { "task done" } else { "task" })
                 .with("id", t.id.to_string())
                 .with("remove", format!("task.remove:{}", t.id))
+                .with("toggle", format!("task.toggle:{}", t.id))
         });
         ui.set_list("tasks", rows.collect());
         let done = self.tasks.iter().filter(|t| t.done).count();
@@ -139,10 +140,8 @@ impl Tasks {
     /// actions that `ui.input` returns. True: the state changed.
     pub fn action(&mut self, ui: &mut Ui, a: &Action) -> bool {
         let (name, id) = a.name.split_once(':').unwrap_or((&a.name, ""));
-        // a row's action has the id in its name; the checkbox is inside the
-        // component, so its task is the instance's `key`
-        let key = || ui.component_host(a.node).and_then(|host| ui.get(host, "key").ok()).and_then(|v| v.as_str().map(str::to_string));
-        let id: u32 = if id.is_empty() { key().unwrap_or_default().parse().unwrap_or(0) } else { id.parse().unwrap_or(0) };
+        // a row's action has the id in its name
+        let id: u32 = id.parse().unwrap_or(0);
         match name {
             "task.add" => {
                 let Some(draft) = ui.find("draft") else { return false };

@@ -2,6 +2,15 @@
    fallback, so an app theme that sets --accent, --field, ... restyles it.
    Only positions and opacity animate, so a theme switch shows at once. */
 
+/* The light side of the main theme variables, for a page without a skin.
+   The fallbacks below are the dark side. The class `light` is on the root
+   of a page of the HTML preset, which is light like a browser's page, and
+   `skin::set_scheme` sets it. `:where` gives it no weight, so a skin (which
+   has these values too, in skins/default.css) always wins. */
+:where(.light) {
+  --bg: #e9ebef; --panel: #f6f7f9; --header: #dfe2e8; --line: #c4c8d0; --fg: #20242b; --muted: #5d6470; --accent: #2f6fe0; --accent-fg: #ffffff; --button: #e3e6eb; --button-hover: #d4d8e0; --field: #ffffff; --popup: #ffffff; --selection: #2f6fe040; --selection-fg: #10306a; --ok: #2da44e; --warn: #b08800; --danger: #d73a49;
+}
+
 /* Icon slots. Every icon of a widget is a square box of --icon-size (by
    default 1em: the font size where the icon is). The picture is fitted
    inside it, so a large SVG never makes a control larger and is never cut.
@@ -195,9 +204,9 @@ accordion { gap: 4 }
 accordion-header { height: 24; padding: 0 8; gap: 6; border-radius: 3; background-color: var(--header, #2b2e34); font-weight: bold }
 accordion-header:hover { background-color: var(--button, #383b42) }
 accordion-arrow { color: var(--muted, #9aa0aa); transition: transform 220ms ease-in-out }
-accordion-section.closed accordion-arrow { transform: rotate(-90deg) }
+accordion-section.closed > accordion-header > accordion-arrow { transform: rotate(-90deg) }
 accordion-body { padding: 6 8; gap: 4; transition: height 220ms ease-in-out, padding 220ms ease-in-out, opacity 180ms ease-out }
-accordion-section.closed accordion-body { padding: 0 8; opacity: 0 }
+accordion-section.closed > accordion-body { padding: 0 8; opacity: 0 }
 
 /* radio, radio-group */
 radio-group { gap: 4 }
@@ -476,7 +485,7 @@ tree-row.loading tree-label { color: var(--muted, #9aa0aa) }
    --focus-ring, or restyle these rules (:where() keeps them weak). The ring
    is on the part the user looks at: the box of a checkbox, the track of a
    toggle, the circle of a radio, the thumb of a slider. */
-:where(button, select, combo-box, segment, tab, dialog-button, accordion-header, crumb, carousel-arrow):focus-visible,
+:where(button, select, combo-box, segment, tab, dialog-button, accordion-header, crumb, carousel-arrow, carousel):focus-visible,
 :where(checkbox:focus-visible) check-box,
 :where(toggle:focus-visible) toggle-track,
 :where(radio:focus-visible) radio-circle,

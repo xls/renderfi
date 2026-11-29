@@ -355,6 +355,29 @@ Not done, and why:
   a transition or an animation matches no selector and lays out nothing.
   A hover matches only the nodes that a `:hover` rule can reach. That
   takes 2 to 3 µs in the table above, so nothing was added to it.
+### 7. Gestures, motion values and drag and drop (2026-11-29)
+
+`cargo run --release -p renderfi --example gesture_bench`: a list of rows
+in a scroll container; every row has `on-pan` (axis x) and is a drag
+source, the list is a drop target. The median time of one frame (input,
+update, display list), 200 frames each:
+
+| Rows | Idle | Pointer moves | Pan (motion value) | The same with `transform` as text | Spring | Drag with its picture |
+|---|---|---|---|---|---|---|
+| 1 000 | 0.1 µs | 3.7 µs | 9.8 µs | 10.6 µs | 10.1 µs | 11.3 µs |
+| 10 000 | 0.1 µs | 33.6 µs | 79.8 µs | 82.6 µs | 80.6 µs | 104.2 µs |
+
+- With no gesture and no motion, the recognizers cost nothing per frame
+  (a press walks up the tree once to make its arena).
+- A pan does no hit test per move (it keeps the pointer like a capture):
+  the first version did, and a pan of a list of 10 000 rows cost 109 µs.
+- A motion value costs no style and no layout. Its frame costs about the
+  same as a frame that sets `transform` from code, which restyles one
+  node; the rest of both is the display list. That part grows with the
+  number of children of the moved node's parent: the kept piece of the
+  list is put together again, and it looks at each child (to cull it).
+  Pointer moves without a button grow the same way (the hit test looks
+  at the rows of the list). Both were there before this work.
 
 ### 7. Layout and text follow the change (2026-11-29)
 

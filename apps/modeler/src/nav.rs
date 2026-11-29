@@ -206,6 +206,34 @@ impl ViewCamera {
         self.distance = radius / (self.fov * 0.5).tan() * 1.15;
     }
 
+    /// Show all of `bounds` in a view of this `aspect` (width over
+    /// height) with a small margin, keeping the direction of view. A
+    /// perspective view fits the bounding sphere in both fields of view,
+    /// an orthographic view fits the box in the width and the height.
+    pub fn fit(&mut self, bounds: &Aabb, aspect: f32) {
+        if bounds.is_empty() {
+            return;
+        }
+        const MARGIN: f32 = 1.08;
+        let aspect = aspect.max(0.01);
+        let half = (self.fov * 0.5).tan();
+        self.target = bounds.center();
+        let distance = if self.ortho {
+            let [r, u, _] = self.axes();
+            let e = bounds.size() * 0.5;
+            // the half size of the box along an axis of the screen
+            let along = |a: Vec3| e.x * a.x.abs() + e.y * a.y.abs() + e.z * a.z.abs();
+            let h = along(u).max(along(r) / aspect).max(0.05);
+            h * MARGIN / half
+        } else {
+            let radius = (bounds.size().length() * 0.5).max(0.05);
+            let vertical = (self.fov * 0.5).sin();
+            let horizontal = (half * aspect).atan().sin();
+            radius * MARGIN / vertical.min(horizontal)
+        };
+        self.distance = distance.clamp(0.01, 10_000.0);
+    }
+
     /// Fly mode: look around by (dx, dy) pixels of mouse motion. The eye
     /// stays where it is and the target moves.
     pub fn look(&mut self, dx: f32, dy: f32) {
@@ -258,6 +286,26 @@ mod tests {
             let s = c.project(p.to_array()).unwrap();
             assert!(s[0] > 0.0 && s[0] < 400.0 && s[1] > 0.0 && s[1] < 300.0, "{s:?}");
         }
+    }
+
+    #[test]
+    fn fit_puts_the_box_inside_every_view() {
+        let b = Aabb::from_points(&[Vec3::new(-40.0, 3.0, -2.0), Vec3::new(60.0, 9.0, 30.0)]);
+        for (w, h) in [(400.0, 300.0), (200.0, 600.0), (900.0, 100.0)] {
+            for mut cam in [ViewCamera::perspective(), ViewCamera::axis(AxisView::Top), ViewCamera::axis(AxisView::Front), ViewCamera::axis(AxisView::Right)] {
+                cam.fit(&b, w / h);
+                let c = cam.camera(w, h);
+                for i in 0..8 {
+                    let p = Vec3::new(if i & 1 == 0 { b.min.x } else { b.max.x }, if i & 2 == 0 { b.min.y } else { b.max.y }, if i & 4 == 0 { b.min.z } else { b.max.z });
+                    let s = c.project(p.to_array()).unwrap();
+                    assert!(s[0] >= 0.0 && s[0] <= w && s[1] >= 0.0 && s[1] <= h, "{s:?} in {w}x{h}, ortho {}", cam.ortho);
+                }
+            }
+        }
+        // an empty box leaves the camera alone
+        let mut cam = ViewCamera::perspective();
+        cam.fit(&Aabb::EMPTY, 1.0);
+        assert_eq!(cam, ViewCamera::perspective());
     }
 
     #[test]

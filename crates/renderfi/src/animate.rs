@@ -903,6 +903,11 @@ struct Track {
     end: Val,
     /// `to` is `auto` and still to be measured (see `Animator::resolve`).
     pending: bool,
+    /// The value a turn back goes to: where this transition came from
+    /// (for a transition that turned back: where the one before came from).
+    back: Val,
+    /// The part of the full time this one takes (see [`turn_factor`]).
+    factor: f32,
     start: f64,
     delay: f64,
     duration: f64,
@@ -915,12 +920,44 @@ impl Track {
             // the measuring layout sees the end value
             return (self.end.clone(), false);
         }
-        let t = ((now - self.start - self.delay) / self.duration).clamp(0.0, 1.0) as f32;
+        let t = ((now - self.start - self.delay) / self.duration.max(1e-9)).clamp(0.0, 1.0) as f32;
         if t >= 1.0 {
             return (self.end.clone(), true);
         }
         (lerp(&self.from, &self.to, self.easing.apply(t)), false)
     }
+}
+
+/// The part of the full time that a new transition of a property takes
+/// (0 to 1), when it starts while another one of the property runs.
+///
+/// The new one always starts from the value shown now, so nothing jumps.
+/// When it goes back to where the running one came from (a section that
+/// opens is shut again), it is shorter, as in CSS (the "reversing
+/// shortening factor" of CSS Transitions): it takes the part of the full
+/// time that the running one had done. A slide that turns back after a
+/// quarter of its way takes about a quarter of the time to go back. Without
+/// this rule each click of a quick row starts a new slide of the full time
+/// over a short way: the box crawls and shakes.
+///
+/// `progress` is the output of the running transition's curve now (a
+/// curve may go past 0 and 1) and `factor` the part it had itself.
+fn turn_factor(progress: f32, factor: f32) -> f32 {
+    (progress * factor + 1.0 - factor).abs().clamp(0.0, 1.0)
+}
+
+/// The duration and delay of a transition that takes `factor` of the full
+/// time (see [`turn_factor`]). A negative delay is shortened too, a
+/// positive one is not.
+fn turn_times(spec: &Transition, factor: f32) -> (f64, f64) {
+    let f = factor as f64;
+    (spec.duration * f, if spec.delay < 0.0 { spec.delay * f } else { spec.delay })
+}
+
+/// How far a transition that started at `start` is at `now`: the output of
+/// its curve (0 during the delay).
+fn eased(now: f64, start: f64, delay: f64, duration: f64, easing: Easing) -> f32 {
+    easing.apply(((now - start - delay) / duration.max(1e-9)).clamp(0.0, 1.0) as f32)
 }
 
 // ---- keyframe animations ----------------------------------------------------
@@ -1173,6 +1210,12 @@ struct VarTrack {
     name: Arc<str>,
     from: Typed,
     to: Typed,
+    /// The target value as the cascade gave it.
+    end: Option<String>,
+    /// The value a turn back goes to, and the part of the full time this
+    /// transition takes (see [`turn_factor`]).
+    back: Option<String>,
+    factor: f32,
     start: f64,
     delay: f64,
     duration: f64,
@@ -1182,7 +1225,7 @@ struct VarTrack {
 impl VarTrack {
     /// The value at `now`, and whether the transition is over.
     fn value(&self, now: f64) -> (String, bool) {
-        let t = ((now - self.start - self.delay) / self.duration).clamp(0.0, 1.0) as f32;
+        let t = ((now - self.start - self.delay) / self.duration.max(1e-9)).clamp(0.0, 1.0) as f32;
         (self.from.mix(&self.to, self.easing.apply(t)), t >= 1.0)
     }
 }
@@ -1249,11 +1292,25 @@ impl Animator {
                 }
                 self.started += 1;
                 let tracks = self.tracks.entry(node).or_default();
-                // start from what is on screen now (mid-transition reversal)
-                let mut from = match tracks.iter().position(|t| t.field == f) {
-                    Some(i) => tracks.swap_remove(i).value(now).0,
-                    None => old,
+                // start from what is on screen now; a turn back is shorter (see `turn_factor`)
+                let (mut from, back, factor) = match tracks.iter().position(|t| t.field == f) {
+                    Some(i) => {
+                        let t = tracks.swap_remove(i);
+                        let shown = t.value(now).0;
+                        if t.back == new {
+                            let p = eased(now, t.start, t.delay, t.duration, t.easing);
+                            (shown, t.end, turn_factor(p, t.factor))
+                        } else {
+                            (shown.clone(), shown, 1.0)
+                        }
+                    }
+                    None => (old.clone(), old, 1.0),
                 };
+                let (duration, delay) = turn_times(spec, factor);
+                if duration <= 1e-6 && delay <= 0.0 {
+                    // (turned back at once: it is where it started, the target)
+                    continue;
+                }
                 let auto = Val::D(Dimension::Auto);
                 if is_size(f) && from == auto
                     && let Some((w, h)) = last_size
@@ -1264,7 +1321,7 @@ impl Animator {
                 if pending {
                     self.pending.push(node);
                 }
-                tracks.push(Track { field: f, from, to: new.clone(), end: new, pending, start: now, delay: spec.delay, duration: spec.duration, easing: spec.easing });
+                tracks.push(Track { field: f, from, to: new.clone(), end: new, pending, back, factor, start: now, delay, duration, easing: spec.easing });
             }
         }
         // (a target style is read when a transition starts: it holds its shared values)
@@ -1305,19 +1362,40 @@ impl Animator {
         std::mem::take(&mut self.pending)
     }
 
-    /// The nodes that are moving and the styles they move to (with `auto`
-    /// for a size moving to `auto`). An `auto` end is measured with these:
-    /// a body that slides open while its padding grows must be measured
-    /// with the padding it ends with, or the slide stops short and jumps.
-    pub fn ends(&self) -> impl Iterator<Item = (NodeId, &ComputedStyle)> + '_ {
-        self.tracks.keys().filter_map(|n| Some((*n, self.targets.get(n)?)))
+    /// The nodes with a size that slides to `auto` and was measured. The
+    /// caller measures such a node again when its content changes in the
+    /// slide (see `resolve`).
+    pub fn auto_slides(&self) -> Vec<NodeId> {
+        let auto = Val::D(Dimension::Auto);
+        self.tracks.iter().filter(|(_, ts)| ts.iter().any(|t| !t.pending && t.end == auto && is_size(t.field))).map(|(n, _)| *n).collect()
     }
 
-    /// The measured border-box size of a pending node: its size tracks get
-    /// their end in px, and `cs` gets the values to show now.
+    /// The style a moving node moves to (with `auto` for a size that
+    /// slides to `auto`). An `auto` end is measured with the node's own end
+    /// style: a body that slides open while its padding grows must be
+    /// measured with the padding it ends with, or the slide stops short and
+    /// jumps.
+    pub fn end_style(&self, node: NodeId) -> Option<&ComputedStyle> {
+        self.targets.get(&node).filter(|_| self.tracks.contains_key(&node))
+    }
+
+    /// The measured border-box size of a node that slides to `auto`: its
+    /// size tracks get their end in px, and `cs` gets the values to show
+    /// now. A slide that runs gets its new end and goes on from where it is
+    /// on its curve to there: like `auto` in CSS, which is the size of the
+    /// content at each moment.
     pub fn resolve(&mut self, node: NodeId, size: (f32, f32), cs: &mut ComputedStyle, now: f64) {
         let Some(tracks) = self.tracks.get_mut(&node) else { return };
-        for t in tracks.iter_mut().filter(|t| t.pending) {
+        // `box-sizing: content-box`: the size without the padding and the
+        // border it ends with (else the slide goes too far and jumps back)
+        let mut size = size;
+        if let Some(end) = self.targets.get(&node).filter(|e| e.layout.content_box) {
+            let (p, b) = (edges_px(&end.layout.padding), &end.layout.border);
+            size.0 = (size.0 - p[1] - p[3] - b.right - b.left).max(0.0);
+            size.1 = (size.1 - p[0] - p[2] - b.top - b.bottom).max(0.0);
+        }
+        let auto = Val::D(Dimension::Auto);
+        for t in tracks.iter_mut().filter(|t| is_size(t.field) && t.end == auto) {
             t.pending = false;
             t.to = Val::D(Dimension::Px(if FIELDS[t.field].name == "width" { size.0 } else { size.1 }));
             (FIELDS[t.field].set)(cs, t.value(now).0);
@@ -1427,13 +1505,29 @@ impl Animator {
             for (name, new, spec) in &moving {
                 let old = before.as_ref().and_then(|b| b.iter().find(|(n, _)| n == name)).map(|(_, v)| v);
                 let Some(old) = old.filter(|old| *old != new) else { continue };
-                let shown = tracks.iter().position(|t| t.name == *name).map(|i| tracks.swap_remove(i).value(now).0);
+                // from the value shown now; a turn back is shorter (see `turn_factor`)
+                let running = tracks.iter().position(|t| t.name == *name).map(|i| tracks.swap_remove(i));
+                let (shown, back, factor) = match running {
+                    Some(t) if t.back == *new => {
+                        let p = eased(now, t.start, t.delay, t.duration, t.easing);
+                        (Some(t.value(now).0), t.end, turn_factor(p, t.factor))
+                    }
+                    Some(t) => {
+                        let shown = t.value(now).0;
+                        (Some(shown.clone()), Some(shown), 1.0)
+                    }
+                    None => (None, old.clone(), 1.0),
+                };
+                let (duration, delay) = turn_times(spec, factor);
+                if duration <= 1e-6 && delay <= 0.0 {
+                    continue; // (turned back at once: it is at its target)
+                }
                 let syntax = typed_of(name).expect("a moving name is typed");
                 let read = |v: Option<&String>| v.and_then(|v| Typed::parse(syntax, v, input.env));
                 // (a value that cannot be read jumps)
                 if let (Some(from), Some(to)) = (read(shown.as_ref().or(old.as_ref())), read(new.as_ref())) {
                     self.started += 1;
-                    tracks.push(VarTrack { name: name.clone(), from, to, start: now, delay: spec.delay, duration: spec.duration, easing: spec.easing });
+                    tracks.push(VarTrack { name: name.clone(), from, to, end: new.clone(), back, factor, start: now, delay, duration, easing: spec.easing });
                 }
             }
             tracks.retain(|t| {
@@ -1511,8 +1605,9 @@ impl Animator {
     }
 
     /// Changes when the set of [`Animator::active`] changes.
-    pub fn signature(&self) -> (u64, usize) {
-        (self.started, self.tracks.len() + (self.playing.len() << 20) + (self.var_tracks.len() << 40))
+    pub fn signature(&self) -> (u64, u64) {
+        // (u64: usize has 32 bits on wasm32)
+        (self.started, self.tracks.len() as u64 + ((self.playing.len() as u64) << 20) + ((self.var_tracks.len() as u64) << 40))
     }
 
     pub fn stop_animations(&mut self, node: NodeId) {

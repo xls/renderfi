@@ -51,7 +51,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:focus-visible` | `button:focus-visible` | the node has the focus and the user should see it: the focus came from the keyboard (Tab) or from code, or the node takes text. A press on a button gives `:focus` but not `:focus-visible`. Use it for focus rings |
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
-| `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |
+| `:drop-target` | `.zone:drop-target` | a drag (inside the app, or from another app or window) is over the node and its `on-drop` takes it |
+| `:dragging` | `.card:dragging` | the node is dragged: a pan of its `on-pan`, an `on-drag` drag, a drag of a `draggable` node with `drag-data`, or an item a [sortable](widgets.md#sortable) lifted |
 | `:valid`, `:invalid` | `input:invalid` | `validity` is `valid`, or `invalid` or `user-invalid` (form validation, see [App kit](app-kit.md#form-validation)) |
 | `:user-invalid` | `input:user-invalid` | `validity` is `user-invalid`: wrong after the user changed it, or after a submit |
 | `:focus-within` | `.field:focus-within` | the node or a node inside it has the focus |
@@ -378,6 +379,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
 | `scroll-padding` | edges: 1 to 4 numbers | `0` |
 | `scroll-drag` | `none`, `mouse` (a mouse drag scrolls the container, and it flings on) | `none` |
+| `touch-action` | `auto`, `none`, `pan-x`, `pan-y`, `pan-x pan-y`, `manipulation` (the pans a scroll container may take from a drag that starts on the node: a mouse drag of a `scroll-drag` container, a finger on a touch screen) | `auto` |
 
 They are explained in [Scrolling](scrolling.md).
 
@@ -1041,7 +1043,7 @@ So `pre-wrap` and `pre-line` wrap like `normal`, and `pre` is one line per line 
 **`vertical-align`** on a span takes `sub`, `super`, a length and a percentage of the line height: the span is lowered or raised and its line grows to make room (`sub` by a fifth of the font size, `super` by a third). The font size stays: set a smaller one as browsers' built-in sheets do.
 On a box in text, `text-top` and `text-bottom` put the box at the top or bottom of the letters, worked out from the font size (0.9 em above and 0.25 em below the baseline).
 
-**Selecting text.** As in a browser, the user can select the text of text nodes with the mouse, and copy it with Ctrl+C (Cmd+C on macOS) or the right-click menu. The app reads it with `Ui::selected_text` (the same call that gives the selection of a text field).
+**Selecting text.** As in a browser, the user can select the text of text nodes with the mouse, and copy it with Ctrl+C (Cmd+C on macOS) or the right-click menu. The app reads it with `Ui::selected_text` (the same call that gives the selection of a text field). Native widgets take part by the same rules: a `math` formula is selected as a whole where `user-select` allows it, and a native widget with text of its own is selected like a text node ([native-widgets.md](native-widgets.md#selection-and-copy)).
 A press starts the selection and a drag extends it; a double click selects a word, a third click the whole text node; Shift with a press extends the selection there is.
 
 ```css
@@ -1058,7 +1060,7 @@ How renderfi selects text, and where it differs from browsers:
 - `all`: a press selects the whole box at once (all text nodes in it), and a selection that reaches into the box takes all of it.
 - `contain`: a selection that starts inside the box stays inside it.
 - A drag selects only while the pointer is over text: over a gap or a box without text the selection stays as it was.
-- A press that starts a drag does not select: on a node with `on-drag` or `draggable` (or below one), and in a `scroll-drag: mouse` container. `draggable` is the HTML attribute; the HTML drag-and-drop API is not supported.
+- A press that starts a drag does not select: on a node with `on-drag`, `on-pan`, `on-swipe` or `draggable` (or below one), and in a `scroll-drag: mouse` container. `draggable` is the HTML attribute; with `drag-data` it is a drag source of [drag and drop inside the app](markup.md#drag-and-drop-inside-the-app).
 - Text fields (`input`, `textarea`) keep their own selection and always select, whatever `user-select` says. A press in a field drops the selection of plain text. There is one selection at a time.
 - A `readonly` field works like a browser's readonly input: the user can select and copy its text and use Select All, but not change it, and it shows no caret. A `disabled` field takes no input at all: no focus, no selection, no copy.
 - The copy joins the text nodes with line breaks. Keys (Shift with arrows, Ctrl+A) do not select plain text; the Select All of the right-click menu (rf-widgets) selects all the text of the UI, or of the `contain` box around the click.
@@ -1506,7 +1508,9 @@ A box can change its whole look in one transition. This button becomes a pill wi
          transition: width 300ms ease-in-out, border-radius 300ms ease-in-out, background-image 300ms linear, box-shadow 300ms ease-out }
 .morph.open { width: 220; border-radius: 24; background-image: linear-gradient(#a855f7, #7c3aed); box-shadow: 0 12px 32px #7c3aed80, inset 0 1px 0 #ffffff40 }
 ```
-`px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`. A size that goes to `auto` is measured once, when the transition starts, with the end values of every transition that runs then: a body that slides open while its `padding` grows ends at its full height, without a jump.
+`px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`. A size that goes to `auto` is measured with one extra layout when the transition starts, with the node's own end values: a body that slides open while its `padding` grows ends at its full height, without a jump. It is measured again in each frame in which something inside it gets a new layout (a section inside it that opens or shuts, new content), so the slide follows its content, as `auto` does in CSS. With `box-sizing: content-box` the slide goes without the padding and the border, as `height` does.
+
+A change during a transition starts the new one from the value shown now: nothing jumps. A change that goes back to where the running transition came from (a section that opens is shut again) is shorter, as in CSS (the reversing shortening factor): it takes the part of the time that the running one had done. A slide turned back after a quarter of its way takes about a quarter of the time to go back, so quick clicks on a header stay smooth.
 
 ```css
 .btn { background-color: #383b42; transition: background-color 150ms ease-out }

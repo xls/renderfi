@@ -7,7 +7,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text [1029 10.5 22x15] text="Edit"
       text .ins-title [1067 9.5 63x17] text="Inspector"
       box .ins-crumb-box [1140 7 110x22]
-        text .ins-crumb [1140 11 291x14] text="button.button.wide  53 x 25  modeler.rfml:89"
+        text .ins-crumb [1140 11 291x14] text="button.button.wide  53 x 25  modeler.rfml:91"
       box .ins-btn .ins-dock [1256 7 45x22] label="Dock as a panel of the app" on-click="rf-inspector:dock" role=button
         text [1264 10.5 29x15] text="Dock"
       box .ins-btn .ins-detach [1307 7 56x22] on-click="rf-inspector:detach" role=button
@@ -171,7 +171,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box #ins-r61 .ins-btn [1223 421.4 125x22] label="Redo: Set flex-basis" on-click="rf-inspector:do" role=button
           text [1231 424.9 109x15] text="Redo: Set flex-basis"
       text .ins-head [981 449.4 418x22] text="modeler.rfml"
-      text .ins-diff .note [981 471.4 418x14] text="@@ -87,5 +87,5 @@"
+      text .ins-diff .note [981 471.4 418x14] text="@@ -89,5 +89,5 @@"
       text .ins-diff [981 485.4 418x14] text="   <toolbar class=\"toolbar\" label=\"Tools\" label-key=\"panel.tools\" on-change=\"tool\">"
       text .ins-diff [981 499.4 418x14] text="     <button class=\"button\" group=\"tool\" on-click=\"tool.select\" tooltip=\"Select (W)\" tooltip-key=\"tip.select\"><text text-key=\"tool.select\">Select</text></button>"
       text .ins-diff .del [981 513.4 418x14] text="-    <button class=\"button\" group=\"tool\" checked on-click=\"tool.move\" tooltip=\"Move (G)\" tooltip-key=\"tip.move\"><text text-key=\"tool.move\">Move</text></button>"

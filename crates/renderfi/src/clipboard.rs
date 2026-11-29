@@ -243,7 +243,7 @@ impl Ui {
                 return;
             }
             Some(Seen::Field(e.node, e.caret, e.anchor))
-        } else if let Some(f) = self.input.focused.filter(|&f| self.is_native(f)) {
+        } else if let Some(f) = self.native_selecting() {
             if self.native_buttons_down() {
                 return;
             }
@@ -280,8 +280,11 @@ impl Ui {
             self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
             return out;
         }
-        if let Some(f) = self.input.focused.filter(|&f| self.is_native(f)) {
-            return self.native_command(f, cmd);
+        // (a widget that does not use the command leaves it to the text selection)
+        if let Some(f) = self.input.focused.filter(|&f| self.is_native(f))
+            && let Some(out) = self.native_command(f, cmd)
+        {
+            return out;
         }
         match cmd {
             EditCommand::Copy => self.copy_plain_text(),
@@ -291,10 +294,31 @@ impl Ui {
         Vec::new()
     }
 
-    /// Copy the selected plain text (text that is not in a field).
+    /// What is selected outside text fields, for the clipboard: the
+    /// selection of the focused native widget that keeps one, else the
+    /// selected plain text.
+    pub(crate) fn unedited_clip(&self) -> Option<Clip> {
+        match self.native_selected_clip() {
+            Some(own) => own,
+            None => self.plain_clip(),
+        }
+    }
+
+    /// The selected plain text for the clipboard (text that is not in a
+    /// field, and the native widgets that take part in the selection).
+    fn plain_clip(&self) -> Option<Clip> {
+        match self.text_selection()[..] {
+            // one native widget alone: what it gives, with its richer form
+            // (a formula as MathML next to its source)
+            [(n, a, z)] if self.is_native(n) => self.native_copy(n, a, z),
+            _ => self.selected_plain_text().map(|text| Clip { text, html: None }),
+        }
+    }
+
+    /// Copy the selected plain text.
     pub(crate) fn copy_plain_text(&mut self) {
-        if let Some(text) = self.selected_plain_text() {
-            self.push_clipboard_request(ClipboardRequest::Set { primary: false, clip: Clip { text, html: None } });
+        if let Some(clip) = self.plain_clip() {
+            self.push_clipboard_request(ClipboardRequest::Set { primary: false, clip });
         }
     }
 

@@ -110,6 +110,16 @@ public enum StructureType: Int32 {
     case nodeGraphViewInfo = 56
     case nodeGraphView = 57
     case nodeGraphPointInfo = 58
+    case motionInfo = 59
+    case nativeWidgetSelectInfo = 60
+    case clipboardContent = 61
+    case pluginContext = 62
+    case pluginInfo = 63
+    case pluginLoadInfo = 64
+    case pluginState = 65
+    case functionInfo = 66
+    case textProviderInfo = 67
+    case imageProviderInfo = 68
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -157,6 +167,12 @@ public enum InputType: Int32 {
     case momentumBegin = 18
     /// the system's momentum scroll ended
     case momentumEnd = 19
+    /// x, y: two fingers on a touchpad or a touch screen started a pinch or a turn there
+    case pinchBegin = 20
+    /// x, y; dx = the change of the scale (multiply the scale by it: 1.05 is 5 % bigger); dy = the change of the angle, degrees clockwise
+    case pinch = 21
+    /// the fingers left; a pinch or turn ended
+    case pinchEnd = 22
     /// The C value, for the C functions.
     public var c: RfInputType { RfInputType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -276,10 +292,74 @@ public enum ActionEvent: Int32 {
     case timer = 20
     /// A request of rfFetch or a socket of rfSocketOpen has news (its info's actionName); payload is the RfFetch or RfSocket as an int (rfUpdate queues it)
     case net = 21
+    /// on-pan: a press moved past gesture-threshold along gesture-axis; dx, dy from the press
+    case panStart = 22
+    /// on-pan: the pointer moved; dx, dy from the press, vx, vy the speed
+    case pan = 23
+    /// on-pan: the pointer went up; vx, vy is the speed then
+    case panEnd = 24
+    /// on-pan: Escape, or the system took the pointer
+    case panCancel = 25
+    /// on-swipe: a fast pan was let go; payload left, right, up or down
+    case swipe = 26
+    /// on-tap: a press was let go without moving
+    case tap = 27
+    /// on-double-tap: a second tap within 0.4 s
+    case doubleTap = 28
+    /// on-long-press: a press was held for 0.5 s without moving (rfUpdate queues it)
+    case longPress = 29
+    /// on-pinch: a pinch started; payload the scale (1)
+    case pinchStart = 30
+    /// on-pinch: payload the scale since the start
+    case pinch = 31
+    /// on-pinch: the pinch ended; payload the last scale
+    case pinchEnd = 32
+    /// on-rotate: a two finger turn started; payload the angle (0)
+    case rotateStart = 33
+    /// on-rotate: payload the angle since the start, in degrees
+    case rotate = 34
+    /// on-rotate: the turn ended; payload the last angle
+    case rotateEnd = 35
+    /// A motion of rfSetMotion came to rest; name is its info's actionName, payload the value (rfUpdate queues it)
+    case motionEnd = 36
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfActionEvent) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// How rfSetMotion moves a value.
+public enum MotionKind: Int32 {
+    /// Jump to `to` now (a finger that drags). A running motion stops.
+    case set = 0
+    /// A spring to `to`, from the value now (or `from`), with the start speed `velocity`. stiffness and damping shape it.
+    case spring = 1
+    /// Slow down from the speed `velocity` and rest where it stops (a fling). `to` is not used.
+    case decay = 2
+    /// A fling with `velocity` that comes to rest on the point of pPoints nearest to where a plain decay would rest, by a spring (a carousel, a sheet with stops).
+    case snap = 3
+    /// The C value, for the C functions.
+    public var c: RfMotionKind { RfMotionKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfMotionKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What value of a node rfSetMotion drives. Each is drawn on top of the node's CSS transform and opacity; no style and no layout work is done.
+public enum MotionChannel: Int32 {
+    /// Move right by this many logical pixels.
+    case translateX = 0
+    /// Move down.
+    case translateY = 1
+    /// Scale around the middle of the box (1: no change).
+    case scale = 2
+    /// Turn around the middle of the box, degrees clockwise.
+    case rotate = 3
+    /// Multiply the opacity (1: no change).
+    case opacity = 4
+    /// The C value, for the C functions.
+    public var c: RfMotionChannel { RfMotionChannel(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfMotionChannel) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// Kind of an RfValue.
@@ -501,10 +581,46 @@ public enum WidgetEventType: Int32 {
     case frame = 12
     /// accessId, text + textLength (the action name): an accessibility action on a part of the widget
     case accessAction = 13
+    /// command: an edit command (copy, cut, paste, select all, undo, redo). The engine maps the edit keys of the platform for every widget (Ctrl+C, Cmd+C, Ctrl+Insert ...), and the edit menu and screen readers send the same event: do not map these keys yourself. Copy and cut give the content with rfWidgetSetClipboard, paste asks with rfWidgetRequestPaste. Return true when the command was used; else a key comes as RF_WIDGET_EVENT_KEY_DOWN after it, and for copy the engine asks the copy callback of RfNativeWidgetSelectInfo.
+    case command = 14
+    /// x, y: a drag from outside the window is over the widget and the node takes it (on-drop, drop-accept). Sent for every move, until RF_WIDGET_EVENT_DROP_LEAVE or RF_WIDGET_EVENT_DROP: show where a drop would land.
+    case dropOver = 15
+    /// The drag left, or the node no longer takes it.
+    case dropLeave = 16
+    /// x, y, text + textLength (the MIME type), pData + dataLength: the data was dropped here. The app gets the on-drop action as for any node.
+    case drop = 17
     /// The C value, for the C functions.
     public var c: RfWidgetEventType { RfWidgetEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfWidgetEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// An edit command (RF_WIDGET_EVENT_COMMAND).
+public enum EditCommand: Int32 {
+    case copy = 0
+    case cut = 1
+    case paste = 2
+    case selectAll = 3
+    case undo = 4
+    case redo = 5
+    /// The C value, for the C functions.
+    public var c: RfEditCommand { RfEditCommand(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfEditCommand) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What a native widget offers the user to select and copy (RfNativeWidgetSelectInfo). The engine does the rest for every widget: it reads user-select, starts the selection on a press, paints it and copies it.
+public enum WidgetSelectKind: Int32 {
+    /// Nothing can be selected.
+    case none = 0
+    /// The widget is selected as a whole, like an image in text (a formula, a chip). user-select on the node or above it decides whether the user may select it: a press or a drag over the text around it selects it, the engine paints the selection behind the widget's drawing, and Ctrl+C, the edit menu and Select All use the copy callback.
+    case whole = 1
+    /// The widget keeps a selection of its own, like a text field (an editor, a grid of cells). user-select does not apply. The copy callback gives the selected part: for Ctrl+C when the widget does not use RF_WIDGET_EVENT_COMMAND, for the edit menu and for the primary selection on Linux.
+    case own = 2
+    /// The C value, for the C functions.
+    public var c: RfWidgetSelectKind { RfWidgetSelectKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfWidgetSelectKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// The states of a part (rfInspectSetState).
@@ -1076,6 +1192,20 @@ public enum Severity: Int32 {
     public init?(_ c: RfSeverity) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// Options of rfLoadPlugins.
+public struct PluginLoadFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let bit = PluginLoadFlags(rawValue: 1)
+}
+
+/// Options of an image provider.
+public struct ImageProviderFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let bit = ImageProviderFlags(rawValue: 1)
+}
+
 /// How a draw is lit.
 public enum Shade: Int32 {
     /// The color as it is.
@@ -1619,6 +1749,21 @@ public struct TextStyle {
     }
 }
 
+/// What a native widget gives the clipboard (rfWidgetSetClipboard). (the Swift form of RfClipboardContent: sType is set by the functions that take it)
+public struct ClipboardContent {
+    public var pNext: UnsafeRawPointer?
+    /// The plain text (UTF-8).
+    public var text: String
+    /// A richer form as HTML (text/html next to the text), or NULL.
+    public var html: String?
+
+    public init(pNext: UnsafeRawPointer? = nil, text: String = "", html: String? = nil) {
+        self.pNext = pNext
+        self.text = text
+        self.html = html
+    }
+}
+
 /// Parameters for rfCreateContext. (the Swift form of RfContextCreateInfo: sType is set by the functions that take it)
 public struct ContextCreateInfo {
     /// Extension chain, NULL for now.
@@ -1825,6 +1970,20 @@ public struct ScriptDiagnostic {
         self.column = column
         self.node = node
         self.message = message
+    }
+}
+
+/// Where rfLoadPlugins finds plugins. (the Swift form of RfPluginLoadInfo: sType is set by the functions that take it)
+public struct PluginLoadInfo {
+    public var pNext: UnsafeRawPointer?
+    /// A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file.
+    public var path: String
+    public var flags: PluginLoadFlags
+
+    public init(pNext: UnsafeRawPointer? = nil, path: String = "", flags: PluginLoadFlags = []) {
+        self.pNext = pNext
+        self.path = path
+        self.flags = flags
     }
 }
 
@@ -2355,6 +2514,21 @@ public final class Context {
     /// End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust.
     @discardableResult public func finishTransitions(_ node: Node) throws -> Int32 {
         let res__ = try check(rfFinishTransitions(handle, node.handle), "rfFinishTransitions")
+        return res__
+    }
+
+    /// Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust.
+    @discardableResult public func setMotion(_ pInfo: RfMotionInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_MOTION_INFO
+        let res__ = try check(rfSetMotion(handle, &pInfo_), "rfSetMotion")
+        return res__
+    }
+
+    // rfGetMotionValue: not wrapped by the rules, call the C function.
+    /// Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer.
+    @discardableResult public func setPointerCapture(_ node: Node) throws -> Int32 {
+        let res__ = try check(rfSetPointerCapture(handle, node.handle), "rfSetPointerCapture")
         return res__
     }
 
@@ -3272,6 +3446,83 @@ public final class Context {
     @discardableResult public func cancelTimer(_ name: String) throws -> Int32 {
         let name_ = Array(name.utf8CString)
         let res__ = try check(rfCancelTimer(handle, name_, name_.count - 1), "rfCancelTimer")
+        return res__
+    }
+
+    /// Install a plugin that is linked into the app: make its owner, make it current and call install. RF_ERROR_INVALID_ARGUMENT when a plugin with that name is there already; the result of install when it fails (then nothing of it stays).
+    @discardableResult public func installPlugin(_ pInfo: RfPluginInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_PLUGIN_INFO
+        let res__ = try check(rfInstallPlugin(handle, &pInfo_), "rfInstallPlugin")
+        return res__
+    }
+
+    // rfLoadPlugins: not wrapped by the rules, call the C function.
+    /// Unload a plugin: its uninstall, then its owner is destroyed (its nodes, types, providers and functions go). Its library stays loaded until the process ends: the render thread and the image workers may still run its code for a moment. RF_EMPTY when no plugin has that name.
+    @discardableResult public func unloadPlugin(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfUnloadPlugin(handle, name_, name_.count - 1), "rfUnloadPlugin")
+        return res__
+    }
+
+    /// Hot reload a plugin: open its library file again (a plugin that is linked into the app: the same code) and call install with reload set, between rfBeginOwnerReload and rfEndOwnerReload. What install registers again stays in place, with the new code; the rest goes. The file is opened from a copy, so the new build runs; the old library stays loaded until the process ends. When the new library cannot be opened or install fails, the old code stays and the error is returned. RF_ERROR_INVALID_ARGUMENT when no plugin has that name.
+    @discardableResult public func reloadPlugin(_ name: String) throws -> Int32 {
+        let name_ = Array(name.utf8CString)
+        let res__ = try check(rfReloadPlugin(handle, name_, name_.count - 1), "rfReloadPlugin")
+        return res__
+    }
+
+    /// The plugins that are loaded, in the order they were loaded. Two-call idiom: pass NULL to get the count, then an array.
+    public func enumeratePlugins() throws -> [RfPluginState] {
+        var pCount_: UInt32 = 0
+        _ = try check(rfEnumeratePlugins(handle, &pCount_, nil), "rfEnumeratePlugins")
+        var buf__ = [RfPluginState](repeating: RfPluginState(), count: Int(pCount_))
+        let res__ = try check(rfEnumeratePlugins(handle, &pCount_, &buf__), "rfEnumeratePlugins")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// Add a function for script hosts and other bindings that find functions at run time. It belongs to the current owner: it goes with the plugin, and a hot reload that registers it again replaces it. A function with the same name is replaced. RF_ERROR_INVALID_ARGUMENT for an empty name, a NULL call or a type a script cannot give.
+    @discardableResult public func registerFunction(_ pInfo: RfFunctionInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO
+        let res__ = try check(rfRegisterFunction(handle, &pInfo_), "rfRegisterFunction")
+        return res__
+    }
+
+    /// The functions plugins added, in the order they were added. A script host binds them after it loads plugins, and again after a reload. Two-call idiom: pass NULL to get the count, then an array.
+    public func enumerateFunctions() throws -> [RfFunctionInfo] {
+        var pCount_: UInt32 = 0
+        _ = try check(rfEnumerateFunctions(handle, &pCount_, nil), "rfEnumerateFunctions")
+        var buf__ = [RfFunctionInfo](repeating: RfFunctionInfo(), count: Int(pCount_))
+        let res__ = try check(rfEnumerateFunctions(handle, &pCount_, &buf__), "rfEnumerateFunctions")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// A function plugins added, by its name. RF_EMPTY when there is none.
+    public func findFunction(_ name: String) throws -> RfFunctionInfo? {
+        let name_ = Array(name.utf8CString)
+        var pInfo_ = RfFunctionInfo()
+        pInfo_.sType = RF_STRUCTURE_TYPE_FUNCTION_INFO
+        let res__ = try check(rfFindFunction(handle, name_, name_.count - 1, &pInfo_), "rfFindFunction")
+        if res__ == Int32(RF_EMPTY.rawValue) { return nil }
+        return pInfo_
+    }
+
+    /// Add a text provider as a face of a family. Text with that font-family is laid out and drawn through its callbacks. It belongs to the current owner: unloading the plugin takes the face out, and text falls back to the other faces. RF_ERROR_INVALID_ARGUMENT for an empty family, a NULL glyph, advance or outline callback, or a glyph count above 65535.
+    @discardableResult public func addTextProvider(_ pInfo: RfTextProviderInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_TEXT_PROVIDER_INFO
+        let res__ = try check(rfAddTextProvider(handle, &pInfo_), "rfAddTextProvider")
+        return res__
+    }
+
+    /// Add an image decoder or encoder (or both). Images of its format then load like the built-in ones (src, rfLoadImage), and rfRenderToImage writes its extension. It belongs to the current owner: unloading the plugin takes it out and brings a built-in codec with the same id back. RF_ERROR_INVALID_ARGUMENT for an empty id, no extension, or neither decode nor encode.
+    @discardableResult public func addImageProvider(_ pInfo: RfImageProviderInfo) throws -> Int32 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_IMAGE_PROVIDER_INFO
+        let res__ = try check(rfAddImageProvider(handle, &pInfo_), "rfAddImageProvider")
         return res__
     }
 

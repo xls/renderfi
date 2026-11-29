@@ -84,6 +84,12 @@ pub const SKIP: &[(&str, &str)] = &[
     ("rfGetNodeUserData", "a void* is for native hosts"),
     ("rfRegisterScriptHost", "host-owned: the host is the script host; its callbacks are C functions of the host"),
     ("rfUnregisterScriptHost", "host-owned: a script that took the host out would unload itself while it runs"),
+    ("rfInstallPlugin", "the entry of a plugin that is linked into the app is a C function of the host"),
+    ("rfRegisterFunction", "a function needs a C entry; the host binds the functions of plugins for scripts"),
+    ("rfEnumerateFunctions", "the host binds the functions of plugins as script functions; a script cannot call their C entries"),
+    ("rfFindFunction", "the host binds the functions of plugins as script functions; a script cannot call their C entries"),
+    ("rfAddTextProvider", "its callbacks come on any thread (layout and drawing), where a script must not run"),
+    ("rfAddImageProvider", "its callbacks come on worker threads (images decode there), where a script must not run"),
 ];
 
 /// Functions left out by their marks, and why: the host makes and frees
@@ -665,9 +671,9 @@ fn mirror(spec: &Spec, s: &Struct, o: &mut String, glue: &mut String, regs: &mut
         }
     }
     o.push_str("};\n");
-    let _ = writeln!(o, "inline void toC(const {m}& m, {}& c, Scratch& s) {{\n{}{to_c}}}", s.name, if uses_scratch { "" } else { "    (void)s;\n" });
+    let _ = writeln!(o, "[[maybe_unused]] inline void toC(const {m}& m, {}& c, Scratch& s) {{\n{}{to_c}}}", s.name, if uses_scratch { "" } else { "    (void)s;\n" });
     let used = if from_c.is_empty() { "    (void)c;\n    (void)m;\n" } else { "" };
-    let _ = writeln!(o, "inline void fromC(const {}& c, {m}& m) {{\n{used}{from_c}}}\n", s.name);
+    let _ = writeln!(o, "[[maybe_unused]] inline void fromC(const {}& c, {m}& m) {{\n{used}{from_c}}}\n", s.name);
 
     // registration
     let flags = if pod { format!("asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<{m}>()") } else { format!("asOBJ_VALUE | asGetTypeTraits<{m}>()") };

@@ -213,7 +213,7 @@ fn a_widget_registered_while_the_app_runs_completes() {
 #[test]
 fn colors_have_squares_and_the_picker_edits_them() {
     let (mut t, css, _) = open();
-    start(&mut t, css, ":root { --accent: #4a8cff }\n.card {\n  background: hsl(120 100% 50%);\n  color: var(--accent);\n  border-color: \n}\n");
+    start(&mut t, css, ":root { --test-ink: #4a8cff }\n.card {\n  background: hsl(120 100% 50%);\n  color: var(--test-ink);\n  border-color: \n}\n");
     assert_eq!(code::inlines(&mut t.ui, css, 2).iter().map(|i| i.kind).collect::<Vec<_>>(), [InlineKind::Color(0xFF00_FF00)]);
     // the variable is not a color for the UI yet: the sheet is not loaded
     assert!(code::inlines(&mut t.ui, css, 3).is_empty());

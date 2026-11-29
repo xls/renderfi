@@ -26,8 +26,8 @@ pub struct Modeler {
 
 impl Modeler {
     /// One frame as an app runs it: lay out, then let the widgets and the
-    /// timeline react (ruler ticks, waveforms and film strips are made
-    /// for the sizes on screen). Returns true if something changed.
+    /// timeline react (ruler ticks and curves are made for the sizes on
+    /// screen). Returns true if something changed.
     pub fn frame(&mut self, ui: &mut Ui, width: f32, height: f32) -> bool {
         ui.update(width, height);
         self.widgets.frame(ui) | self.timeline.frame(ui, &self.widgets, &mut self.scene)
@@ -41,9 +41,12 @@ const TIMELINE: shared::Panel = shared::Panel { name: "timeline", style: timelin
 /// "de") and give back its parts, for apps that take input.
 pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     let shared::Modeler { root, widgets } = shared::open_with(ui, theme, lang, Some(&TIMELINE));
-    // the timeline panel shows a demo animation
-    let scene = timeline::demo::timeline();
+    // the timeline shows the scene's active animation (the app fills it,
+    // apps/modeler/src/anim.rs); without the compositing columns of the
+    // demo (blend modes, mattes, parents, audio, shy layers)
+    let scene = Timeline::new(mesh::scene::DEFAULT_FPS as f64, 0.0, 250.0);
     let node = ui.find("timeline").expect("modeler.rfml has a #timeline");
+    ui.set_class(node, "tl-plain", true).expect("timeline");
     let timeline = TimelineView::new(ui, &widgets, node, &scene).unwrap_or_else(|e| panic!("timeline: {e}"));
     Modeler { root, widgets, timeline, scene }
 }

@@ -362,6 +362,15 @@ fn completion_item(i: &Item, n: usize, range: &Json, vscode: bool) -> Json {
 /// to `output` until it sends `exit` or the stream ends. Returns true
 /// when the client sent `shutdown` first (the program's exit code is 0).
 pub fn run(ui: &mut Ui, input: &mut impl BufRead, output: &mut impl Write) -> io::Result<bool> {
+    run_with(ui, |u| u, |_| {}, input, output)
+}
+
+/// [`run`] for a UI that something else owns, and with work before each
+/// message. `ui_of` gives the UI for one message; `before` runs before
+/// each message, while no UI is borrowed. The program
+/// `rfml-language-server` keeps its UI in a C context this way, and
+/// reloads the plugins whose files changed in `before`.
+pub fn run_with<S>(state: &mut S, ui_of: impl Fn(&mut S) -> &mut Ui, mut before: impl FnMut(&mut S), input: &mut impl BufRead, output: &mut impl Write) -> io::Result<bool> {
     let mut server = Server::new();
     while !server.exited() {
         let Some(body) = read_message(input)? else { break };
@@ -370,7 +379,8 @@ pub fn run(ui: &mut Ui, input: &mut impl BufRead, output: &mut impl Write) -> io
             write_message(output, &error.to_string())?;
             continue;
         };
-        if let Some(answer) = server.handle(ui, &message) {
+        before(state);
+        if let Some(answer) = server.handle(ui_of(state), &message) {
             write_message(output, &answer.to_string())?;
         }
     }

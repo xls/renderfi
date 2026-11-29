@@ -213,6 +213,18 @@ impl FontCollection {
         id
     }
 
+    /// Put `font` in the place of the added font `id`, with no family name
+    /// (a provider face that is taken out).
+    pub(crate) fn replace_face(&mut self, id: FontId, font: Font) {
+        let i = id.face().0 as usize;
+        if id.0 & (FontId::SYSTEM | FontId::INSTANCE) == 0 && i < self.fonts.len() {
+            self.fonts[i] = font;
+            self.names[i].clear();
+            self.faces[i] = None;
+            self.forget();
+        }
+    }
+
     /// `base` at a place of its design space ([`Font::with_variations`]),
     /// as an id of its own. The same settings give the same id. A font
     /// without axes, or settings that are all the default, give `base`.
@@ -783,9 +795,10 @@ impl FontCollection {
         let want = Want { weight, italic, ..Want::default() };
         let name = family.to_lowercase();
         // an added font: the wanted slant first, then the nearest weight by the CSS rule
+        // (a provider face wins over a font of the same style: it was added to replace it)
         let own = (0..self.fonts.len()).filter(|&i| self.names[i] == name).min_by_key(|&i| {
             let (it, lo, hi) = self.face_style(i);
-            (it != italic, if (lo..=hi).contains(&weight) { 0 } else { weight_distance(if weight < lo { lo } else { hi }, weight) })
+            (it != italic, if (lo..=hi).contains(&weight) { 0 } else { weight_distance(if weight < lo { lo } else { hi }, weight) }, self.fonts[i].provider().is_none())
         });
         let own = own.map(|i| {
             let (it, lo, hi) = self.face_style(i);

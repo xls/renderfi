@@ -1,6 +1,7 @@
 //! The `math` node in a UI: markup, inline baseline, caching, styles,
 //! selection and copy, accessibility. No test touches the real clipboard:
-//! `copy_selection` only returns what an app would put there.
+//! `Ui::copy_selection` and the clipboard requests only say what a host
+//! would put there.
 
 use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, Ui, Value};
 use rf_math::{Item, MathStats, MathWidget};
@@ -202,41 +203,83 @@ fn a_formula_is_laid_out_once_and_its_drawing_is_kept() {
     assert_eq!(stats(&mut ui, "b").parses, 2);
 }
 
+/// The page of the selection tests, with `style` on the root.
+fn selection_page(style: &str) -> Ui {
+    ui(&format!(
+        r#"<box id="page" style="flex-direction: column; font-size: 20; color: #ffffff; background-color: #000000; {style}">
+        <text id="t">Before <math id="m" tex="\frac{{a}}{{b}}"/> after, and <math id="ml"><msup><mi>x</mi><mn>2</mn></msup></math>.</text>
+        <box id="other" style="width: 50; height: 50"/>
+    </box>"#
+    ))
+}
+
+fn ctrl_c(ui: &mut Ui) -> Vec<renderfi::Clip> {
+    ui.take_clipboard_requests();
+    ui.input(Input::Key { key: Key::Char('c'), pressed: true, mods: Modifiers { ctrl: true, ..Modifiers::default() } });
+    ui.take_clipboard_requests().into_iter().filter_map(|r| if let renderfi::ClipboardRequest::Set { primary: false, clip } = r { Some(clip) } else { None }).collect()
+}
+
+#[test]
+fn user_select_decides_whether_a_press_selects_the_formula() {
+    // nothing set: selection is opt-in, as for text. A press does nothing.
+    for style in ["", "user-select: none"] {
+        let mut ui = selection_page(style);
+        let before = ui.render(600, 400, 1.0).hash();
+        click(&mut ui, "m");
+        ui.update(600.0, 400.0);
+        assert_eq!(ui.copy_selection(), None, "'{style}': nothing is selected");
+        assert!(ui.text_selection().is_empty());
+        assert_eq!(ui.render(600, 400, 1.0).hash(), before, "'{style}': nothing is drawn");
+        assert_eq!(ctrl_c(&mut ui), [], "'{style}': nothing is copied");
+    }
+    // `none` on the formula itself, inside text the user can select
+    let mut ui = selection_page("user-select: text");
+    ui.set_style(node(&ui, "m"), "user-select: none").unwrap();
+    ui.update(600.0, 400.0);
+    click(&mut ui, "m");
+    assert_eq!(ui.copy_selection(), None);
+}
+
 #[test]
 fn a_press_selects_the_formula_and_copy_gives_tex_and_mathml() {
-    let mut ui = ui(r#"<box style="flex-direction: column; font-size: 20; color: #ffffff; background-color: #000000">
-        <text id="t">Before <math id="m" tex="\frac{a}{b}"/> after, and <math id="ml"><msup><mi>x</mi><mn>2</mn></msup></math>.</text>
-        <box id="other" style="width: 50; height: 50"/>
-    </box>"#);
-    assert_eq!(rf_math::copy_selection(&mut ui), None, "nothing is selected");
-    let before = ui.render(600, 400, 1.0).hash();
-    // a press anywhere on the formula selects all of it
-    click(&mut ui, "m");
-    assert_eq!(ui.focused(), Some(node(&ui, "m")));
-    assert_ne!(ui.render(600, 400, 1.0).hash(), before, "the selection is drawn");
-    let clip = rf_math::copy_selection(&mut ui).expect("the formula");
-    assert_eq!(clip.text, r"\frac{a}{b}");
-    assert_eq!(clip.html.as_deref(), Some("<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"));
-    // Ctrl+C sends the app an action with the source
-    let actions = ui.input(Input::Key { key: Key::Char('c'), pressed: true, mods: Modifiers { ctrl: true, ..Modifiers::default() } });
-    let copy: Vec<_> = actions.iter().filter(|a| &*a.name == rf_math::COPY).collect();
-    assert_eq!(copy.len(), 1);
-    assert_eq!(copy[0].payload, Value::from(r"\frac{a}{b}"));
-    // a formula written as MathML copies as MathML
-    click(&mut ui, "ml");
-    let clip = rf_math::copy_selection(&mut ui).unwrap();
-    assert_eq!(clip.text, "<msup><mi>x</mi><mn>2</mn></msup>");
-    assert_eq!(clip.html.as_deref(), Some("<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><msup><mi>x</mi><mn>2</mn></msup></math>"));
-    // Escape, or a press elsewhere, drops the selection
-    ui.input(Input::Key { key: Key::Escape, pressed: true, mods: Modifiers::default() });
-    ui.update(600.0, 400.0);
-    assert_eq!(rf_math::copy_selection(&mut ui), None);
-    assert_eq!(ui.render(600, 400, 1.0).hash(), before);
-    click(&mut ui, "m");
-    click(&mut ui, "other");
-    assert_eq!(rf_math::copy_selection(&mut ui), None);
-    // Tab does not stop at formulas
-    assert!(ui.focus_order(None).is_empty());
+    for style in ["user-select: text", "user-select: all"] {
+        let mut ui = selection_page(style);
+        assert_eq!(ui.copy_selection(), None, "nothing is selected");
+        let before = ui.render(600, 400, 1.0).hash();
+        // a press anywhere on the formula selects all of it
+        click(&mut ui, "m");
+        ui.update(600.0, 400.0);
+        assert_ne!(ui.render(600, 400, 1.0).hash(), before, "{style}: the selection is drawn");
+        if style.ends_with("all") {
+            continue; // (the whole box is selected: the text with the formulas)
+        }
+        assert_eq!(ui.text_selection(), [(node(&ui, "m"), 0, 1)]);
+        let clip = ui.copy_selection().expect("the formula");
+        assert_eq!(clip.text, r"\frac{a}{b}");
+        assert_eq!(clip.html.as_deref(), Some("<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"));
+        // Ctrl+C puts the same on the clipboard: no app code
+        assert_eq!(ctrl_c(&mut ui), std::slice::from_ref(&clip));
+        // the Copy of the edit menu: the same path
+        ui.take_clipboard_requests();
+        ui.edit_command(renderfi::EditCommand::Copy);
+        assert_eq!(ui.take_clipboard_requests().len(), 1);
+        // a formula written as MathML copies as MathML
+        click(&mut ui, "ml");
+        let clip = ui.copy_selection().unwrap();
+        assert_eq!(clip.text, "<msup><mi>x</mi><mn>2</mn></msup>");
+        assert_eq!(clip.html.as_deref(), Some("<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><msup><mi>x</mi><mn>2</mn></msup></math>"));
+        // a press elsewhere drops the selection
+        click(&mut ui, "other");
+        ui.update(600.0, 400.0);
+        assert_eq!(ui.copy_selection(), None);
+        assert_eq!(ui.render(600, 400, 1.0).hash(), before);
+        // Select All takes the text and the formulas in it
+        ui.select_all_text(None);
+        let all = ui.selected_text().unwrap();
+        assert!(all.contains(r"\frac{a}{b}") && all.contains("<msup>") && all.starts_with("Before"), "{all}");
+        // Tab does not stop at formulas
+        assert!(ui.focus_order(None).is_empty());
+    }
 }
 
 #[test]

@@ -3,6 +3,7 @@
 //! OBJ puts UV (0, 0) at the bottom left of the image; this crate uses the
 //! top left. So `v` of every UV is flipped (`1 - v`) on the way in and out.
 
+use crate::material::Material;
 use crate::math::Vec3;
 use crate::polymesh::PolyMesh;
 use crate::scene::{Object, Scene};
@@ -61,7 +62,11 @@ impl Group {
             self.name
         };
         let mut object = Object::with_mesh(name, mesh);
-        object.material.name = self.material;
+        // one scene material per `usemtl` name
+        if !self.material.is_empty() {
+            let found = scene.materials.iter().position(|m| m.name == self.material);
+            object.material = Some(found.unwrap_or_else(|| scene.add_material(Material::named(self.material))));
+        }
         scene.add(object, None);
     }
 }
@@ -171,8 +176,9 @@ pub fn export_obj(scene: &Scene, world_space: bool) -> String {
         };
         let Some(mesh) = &object.mesh else { continue };
         let _ = writeln!(out, "o {}", one_line(&object.name));
-        if !object.material.name.is_empty() {
-            let _ = writeln!(out, "usemtl {}", one_line(&object.material.name));
+        let material = &scene.material(object.material).name;
+        if !material.is_empty() {
+            let _ = writeln!(out, "usemtl {}", one_line(material));
         }
         let mirrored =
             world_space && world.column(0).cross(world.column(1)).dot(world.column(2)) < 0.0;
@@ -251,7 +257,7 @@ f 1 1 2
         assert_eq!(scene.len(), 2);
         let (_, square) = scene.iter().next().unwrap();
         assert_eq!(
-            (square.name.as_str(), square.material.name.as_str()),
+            (square.name.as_str(), scene.material(square.material).name.as_str()),
             ("square", "paint")
         );
         let mesh = mesh_of(&scene, 0);
@@ -264,7 +270,7 @@ f 1 1 2
         );
         let (_, tri) = scene.iter().nth(1).unwrap();
         assert_eq!(
-            (tri.name.as_str(), tri.material.name.as_str()),
+            (tri.name.as_str(), scene.material(tri.material).name.as_str()),
             ("tri group", "metal")
         );
         let mesh = mesh_of(&scene, 1);
@@ -281,7 +287,7 @@ f 1 1 2
     fn export_then_import_gives_the_same_meshes() {
         let mut scene = Scene::new();
         let mut cube = Object::with_mesh("cube one", primitives::cube(2.0));
-        cube.material.name = "paint".into();
+        cube.material = Some(scene.add_material(crate::Material::named("paint")));
         scene.add(cube, None);
         let mut sphere = primitives::uv_sphere(1.5, 12, 6);
         sphere.set_uvs(None);
@@ -302,7 +308,7 @@ f 1 1 2
                 object.mesh.as_deref().unwrap(),
             );
             assert_eq!(object.name, source.name);
-            assert_eq!(object.material.name, source.material.name);
+            assert_eq!(back.material(object.material).name, scene.material(source.material).name);
             assert_eq!(a.positions(), b.positions());
             assert_eq!(a.faces().collect::<Vec<_>>(), b.faces().collect::<Vec<_>>());
             assert_eq!(a.has_uvs(), b.has_uvs());

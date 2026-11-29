@@ -133,9 +133,6 @@ pub(crate) struct OpenDialog {
     closing: Option<f64>,
     /// Where the dialog was when a drag started.
     drag_from: (f32, f32),
-    /// A drawer being swiped: (time, offset) of the move before the last
-    /// one and of the last one, for the speed of the fling.
-    pub(crate) swipe: [(f64, f32); 2],
 }
 
 impl OpenDialog {
@@ -373,7 +370,7 @@ impl Widgets {
             ui.focus(Some(f));
         }
         self.tip.hide(ui);
-        self.dialogs.push(OpenDialog { node: dialog, backdrop, home, kind, modal: None, back, placed: modal || drawer, closing: None, drag_from: (0.0, 0.0), swipe: [(0.0, 0.0); 2] });
+        self.dialogs.push(OpenDialog { node: dialog, backdrop, home, kind, modal: None, back, placed: modal || drawer, closing: None, drag_from: (0.0, 0.0) });
         if drawer {
             self.emit(ui, dialog, self.n.dialog.drawer.on_open, "open");
         }

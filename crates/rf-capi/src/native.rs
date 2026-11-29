@@ -14,9 +14,9 @@
 
 use crate::generated::*;
 use crate::{drawing_from_c, fail, guard, key_to_c, mods_to_c, str_arg, value_from_c, value_to_c};
-use renderfi::native::{AccessBuilder, Children, Event, Handled, InspectBuilder, NativeWidget, Painter, RegionPath, Rect, Size, TextLayout, WidgetCx};
+use renderfi::native::{AccessBuilder, Children, Event, Handled, InspectBuilder, NativeWidget, Painter, RegionPath, Rect, Selectable, Size, TextLayout, WidgetCx};
 use renderfi::style::{FontFamily, TextStyle};
-use renderfi::{Atom, PointerButton, TypeId, Ui, Value};
+use renderfi::{Atom, Clip, EditCommand, PointerButton, TypeId, Ui, Value};
 use std::ffi::{c_char, c_void};
 use std::sync::Arc;
 use std::cell::Cell;
@@ -48,6 +48,8 @@ struct WidgetHandle {
     error: Option<String>,
     /// What rfWidgetFail said.
     failed: Option<String>,
+    /// What rfWidgetSetClipboard gave in a callback that only reads (copy).
+    clip: Option<Clip>,
 }
 
 /// What an `RfTextLayout` handle points at.
@@ -90,9 +92,10 @@ struct InspectHandle {
 
 /// The callback tables of a type. The pointers in them are the app's; it
 /// promised (by registering) that they may be called on the owner thread.
-/// The second is all NULL when the app chained no `RfNativeWidgetInspectInfo`.
+/// The second is all NULL when the app chained no `RfNativeWidgetInspectInfo`,
+/// the third says "nothing to select" when it chained no `RfNativeWidgetSelectInfo`.
 #[derive(Clone, Copy)]
-struct Table(RfNativeWidgetInfo, RfNativeWidgetInspectInfo);
+struct Table(RfNativeWidgetInfo, RfNativeWidgetInspectInfo, RfNativeWidgetSelectInfo);
 unsafe impl Send for Table {}
 unsafe impl Sync for Table {}
 
@@ -175,16 +178,23 @@ impl CWidget {
 
     /// Run `f` with an `RfWidget` handle for `cx`. `what` names the callback in diagnostics.
     fn with_handle<R>(&self, cx: &WidgetCx, writable: bool, what: &str, f: impl FnOnce(RfWidget) -> R) -> R {
-        self.with_handle_error(cx, writable, what, f).0
+        self.with_handle_all(cx, writable, what, f).0
     }
 
     /// Like `with_handle`, and what the callback gave rfWidgetSetRegionError.
+    fn with_handle_error<R>(&self, cx: &WidgetCx, writable: bool, what: &str, f: impl FnOnce(RfWidget) -> R) -> (R, Option<String>) {
+        let (r, error, _) = self.with_handle_all(cx, writable, what, f);
+        (r, error)
+    }
+
+    /// Like `with_handle`, with what the callback gave rfWidgetSetRegionError
+    /// and, in a callback that only reads, rfWidgetSetClipboard.
     /// A failure (rfWidgetFail) and a callback over its owner's time budget
     /// become diagnostics.
-    fn with_handle_error<R>(&self, cx: &WidgetCx, writable: bool, what: &str, f: impl FnOnce(RfWidget) -> R) -> (R, Option<String>) {
+    fn with_handle_all<R>(&self, cx: &WidgetCx, writable: bool, what: &str, f: impl FnOnce(RfWidget) -> R) -> (R, Option<String>, Option<Clip>) {
         let budget = self.cell.budget_us.load(Ordering::Relaxed);
         let start = (budget != 0).then(std::time::Instant::now);
-        let mut h = WidgetHandle { magic: WIDGET_MAGIC, cx: cx as *const WidgetCx as *mut WidgetCx<'static>, writable, context: self.context, kept: Vec::new(), layouts: Vec::new(), error: None, failed: None };
+        let mut h = WidgetHandle { magic: WIDGET_MAGIC, cx: cx as *const WidgetCx as *mut WidgetCx<'static>, writable, context: self.context, kept: Vec::new(), layouts: Vec::new(), error: None, failed: None, clip: None };
         let r = {
             let _busy = Busy::enter(&self.busy);
             f(&mut h as *mut WidgetHandle as RfWidget)
@@ -203,7 +213,7 @@ impl CWidget {
                 p.report(RF_SEVERITY_WARNING, owner, node, ty, format!("{} {what} took {} us (budget {budget} us)", self.cell.name, t.as_micros()));
             }
         }
-        (r, h.error.take())
+        (r, h.error.take(), h.clip.take())
     }
 }
 
@@ -217,7 +227,7 @@ unsafe fn style_arg(p: *const RfTextStyle, base: TextStyle) -> Result<TextStyle,
 }
 
 fn empty_event(ty: RfWidgetEventType) -> RfWidgetEvent {
-    RfWidgetEvent { sType: RF_STRUCTURE_TYPE_WIDGET_EVENT, pNext: std::ptr::null(), r#type: ty, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, buttons: 0, key: RF_KEY_UNKNOWN, character: 0, modifiers: 0, text: std::ptr::null(), textLength: 0, time: 0.0, accessId: 0 }
+    RfWidgetEvent { sType: RF_STRUCTURE_TYPE_WIDGET_EVENT, pNext: std::ptr::null(), r#type: ty, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, buttons: 0, key: RF_KEY_UNKNOWN, character: 0, modifiers: 0, text: std::ptr::null(), textLength: 0, time: 0.0, accessId: 0, command: RF_EDIT_COMMAND_COPY, pData: std::ptr::null(), dataLength: 0 }
 }
 
 fn button_to_c(b: PointerButton) -> RfPointerButton {
@@ -262,6 +272,9 @@ impl NativeWidget for CWidget {
             Event::ImePreedit(t) => text(RF_WIDGET_EVENT_IME_PREEDIT, t),
             Event::FocusIn => empty_event(RF_WIDGET_EVENT_FOCUS_IN),
             Event::FocusOut => empty_event(RF_WIDGET_EVENT_FOCUS_OUT),
+            Event::DropOver { x, y } => RfWidgetEvent { x: *x, y: *y, ..empty_event(RF_WIDGET_EVENT_DROP_OVER) },
+            Event::DropLeave => empty_event(RF_WIDGET_EVENT_DROP_LEAVE),
+            Event::Drop { x, y, mime, data } => RfWidgetEvent { x: *x, y: *y, pData: data.as_ptr(), dataLength: data.len(), ..text(RF_WIDGET_EVENT_DROP, mime) },
             Event::Frame { time } => RfWidgetEvent { time: *time, ..empty_event(RF_WIDGET_EVENT_FRAME) },
             Event::AccessAction { id, action } => RfWidgetEvent { accessId: *id, ..text(RF_WIDGET_EVENT_ACCESS_ACTION, action) },
             // (C widgets cannot describe parts with a number yet: no part has one)
@@ -269,6 +282,37 @@ impl NativeWidget for CWidget {
         };
         let used = self.with_handle(cx, true, "event", |handle| unsafe { f(self.instance, handle, &e) });
         if used != 0 { Handled::Yes } else { Handled::No }
+    }
+
+    /// An edit command is an event for a C widget (RF_WIDGET_EVENT_COMMAND).
+    fn command(&mut self, cx: &mut WidgetCx, command: EditCommand) -> Handled {
+        let Some(f) = self.table().and_then(|t| t.0.event) else { return Handled::No };
+        let command = match command {
+            EditCommand::Copy => RF_EDIT_COMMAND_COPY,
+            EditCommand::Cut => RF_EDIT_COMMAND_CUT,
+            EditCommand::Paste => RF_EDIT_COMMAND_PASTE,
+            EditCommand::SelectAll => RF_EDIT_COMMAND_SELECT_ALL,
+            EditCommand::Undo => RF_EDIT_COMMAND_UNDO,
+            EditCommand::Redo => RF_EDIT_COMMAND_REDO,
+        };
+        let e = RfWidgetEvent { command, ..empty_event(RF_WIDGET_EVENT_COMMAND) };
+        let used = self.with_handle(cx, true, "event", |handle| unsafe { f(self.instance, handle, &e) });
+        if used != 0 { Handled::Yes } else { Handled::No }
+    }
+
+    /// What the type said it offers (`RfNativeWidgetSelectInfo.kind`).
+    fn selectable(&self) -> Selectable<'_> {
+        match self.table.get().2.kind {
+            RF_WIDGET_SELECT_WHOLE => Selectable::Whole,
+            RF_WIDGET_SELECT_OWN => Selectable::Own,
+            _ => Selectable::None,
+        }
+    }
+
+    fn copy(&self, cx: &WidgetCx, _range: std::ops::Range<usize>) -> Option<Clip> {
+        let f = self.table()?.2.copy?;
+        let (has, _, clip) = self.with_handle_all(cx, false, "copy", |handle| unsafe { f(self.instance, handle) });
+        clip.filter(|_| has != 0)
     }
 
     fn cursor(&self, x: f32, y: f32) -> Option<&str> {
@@ -378,7 +422,12 @@ pub(crate) fn make_native(c: &crate::CContext, ui: &mut Ui, ty: TypeId, name: &s
     }
     let none = RfNativeWidgetInspectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO, pNext: std::ptr::null(), inspect: None, setRegion: None };
     let tools = unsafe { find_in_chain::<RfNativeWidgetInspectInfo>(info.pNext, RF_STRUCTURE_TYPE_NATIVE_WIDGET_INSPECT_INFO) }.unwrap_or(none);
-    let table = Table(info, tools);
+    let nothing = RfNativeWidgetSelectInfo { sType: RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO, pNext: std::ptr::null(), kind: RF_WIDGET_SELECT_NONE, copy: None };
+    let select = unsafe { find_in_chain::<RfNativeWidgetSelectInfo>(info.pNext, RF_STRUCTURE_TYPE_NATIVE_WIDGET_SELECT_INFO) }.unwrap_or(nothing);
+    if !matches!(select.kind, RF_WIDGET_SELECT_NONE | RF_WIDGET_SELECT_WHOLE | RF_WIDGET_SELECT_OWN) {
+        return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: RfNativeWidgetSelectInfo.kind must be RF_WIDGET_SELECT_NONE, RF_WIDGET_SELECT_WHOLE or RF_WIDGET_SELECT_OWN");
+    }
+    let table = Table(info, tools, select);
     let plugins = crate::owner::plugins(c);
     let owner = plugins.current();
     let budget = plugins.budget(owner);
@@ -482,6 +531,8 @@ pub unsafe extern "C" fn rfWidgetGetState(widget_: RfWidget, pState: *mut RfWidg
             fontSize: text.font_size,
             bold: text.bold() as RfBool32,
             monospace: (text.family == FontFamily::MONO) as RfBool32,
+            focusVisible: cx.focus_visible() as RfBool32,
+            disabled: cx.is_disabled() as RfBool32,
         };
         RF_SUCCESS
     })
@@ -635,6 +686,56 @@ fn child_space_from_c(s: &RfChildSpace) -> renderfi::native::ChildSpace {
 pub unsafe extern "C" fn rfWidgetFocus(widget_: RfWidget) -> RfResult {
     guard(|| {
         unsafe { request(widget_, |cx| cx.focus()) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetSetClipboard(widget_: RfWidget, pContent: *const RfClipboardContent) -> RfResult {
+    guard(|| {
+        let (h, cx) = match unsafe { widget(widget_, false) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(c) = (unsafe { pContent.as_ref() }) else { return crate::null_arg("pContent") };
+        if c.sType != RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "RfClipboardContent.sType must be RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT");
+        }
+        let Some(text) = (unsafe { str_arg(c.text, c.textLength) }) else { return crate::bad_text("pContent->text") };
+        let html = match c.html.is_null() {
+            true => None,
+            false => match unsafe { str_arg(c.html, c.htmlLength) } {
+                Some(h) => Some(h.to_string()),
+                None => return crate::bad_text("pContent->html"),
+            },
+        };
+        let clip = Clip { text: text.to_string(), html };
+        // in an event the host copies it after the event; in the copy
+        // callback it is the answer
+        if h.writable { cx.copy_clip(clip) } else { h.clip = Some(clip) }
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetRequestPaste(widget_: RfWidget) -> RfResult {
+    guard(|| {
+        unsafe { request(widget_, |cx| cx.request_paste()) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetPaintFocusRing(widget_: RfWidget, painter: RfPainter, pRect: *const RfRect, radius: f32, pDrawn: *mut RfBool32) -> RfResult {
+    guard(|| {
+        let cx = match unsafe { widget(widget_, false) } {
+            Ok((_, cx)) => cx,
+            Err(r) => return r,
+        };
+        let mut drawn = false;
+        let r = unsafe { paint_rect(painter, pRect, |p, r| drawn = cx.focus_ring(p, r, radius)) };
+        if let Some(out) = unsafe { pDrawn.as_mut() } {
+            *out = drawn as RfBool32;
+        }
+        r
     })
 }
 

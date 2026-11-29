@@ -1,0 +1,18 @@
+# The functions of the gauge plugin (gauge.c). The syntax and the marks are
+# those of spec/renderfi.rfspec. `cargo run -p rf-gen` writes gauge.h from it:
+# the prototypes, the calls with values for script hosts and the registration
+# (rfRegisterFunction).
+
+api gauge 0.1.0
+
+fn rfGaugeSetLevel -> RfResult thread=owner "Set the level of a plugin-gauge node: 0 (empty) to 1 (full). Values out of range are clamped."
+  in RfContext context ""
+  in RfNode node ""
+  in float level ""
+end
+
+fn rfGaugeGetLevel -> RfResult thread=owner "The level of a plugin-gauge node."
+  in RfContext context ""
+  in RfNode node ""
+  out float* pLevel ""
+end

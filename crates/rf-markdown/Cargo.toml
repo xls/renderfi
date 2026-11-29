@@ -17,6 +17,8 @@ rf-syntax = { path = "../rf-syntax" }
 rf-math = { path = "../rf-math", optional = true }
 
 [dev-dependencies]
+# The checklist of native widgets (tests/native_contract.rs).
+rf-testkit = { path = "../rf-testkit" }
 # Random Unicode text for the fuzz tests.
 rf-util = { path = "../rf-util" }
 rf-math = { path = "../rf-math" }
