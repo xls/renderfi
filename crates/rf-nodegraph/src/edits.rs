@@ -20,11 +20,20 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+/// A node that was dragged: where it was and where it is now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeMove {
+    /// The id of the node.
+    pub id: String,
+    pub from: (f32, f32),
+    pub to: (f32, f32),
+}
+
 /// One edit of a graph, read from an action ([`changes`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum GraphChange {
-    /// `graph.move`: nodes were dragged: (id, old place, new place).
-    Move(Vec<(String, (f32, f32), (f32, f32))>),
+    /// `graph.move`: nodes were dragged.
+    Move(Vec<NodeMove>),
     /// `graph.resize`: a node got a new size: old (w, h), new (w, h).
     Resize { id: String, from: (f32, f32), to: (f32, f32) },
     /// `graph.select`: the selection now: node ids and edge keys (`a.out->b.in`).
@@ -63,7 +72,7 @@ impl GraphChange {
                     .filter_map(|part| {
                         let (id, rest) = part.trim().split_once(' ')?;
                         let n = nums(rest)?;
-                        (n.len() == 4).then(|| (id.to_string(), (n[0], n[1]), (n[2], n[3])))
+                        (n.len() == 4).then(|| NodeMove { id: id.to_string(), from: (n[0], n[1]), to: (n[2], n[3]) })
                     })
                     .collect(),
             ),
@@ -148,7 +157,7 @@ struct Kept {
 /// One step of the undo history. It names nodes by their ids, so it
 /// holds when a node was removed and made again.
 enum Entry {
-    Move(Vec<(String, (f32, f32), (f32, f32))>),
+    Move(Vec<NodeMove>),
     Resize(String, (f32, f32), (f32, f32)),
     Added(Vec<Kept>),
     Removed(Vec<Kept>),
@@ -222,9 +231,9 @@ fn restore(ui: &mut Ui, graph: NodeId, items: &mut [Kept]) {
 fn run_entry(ui: &mut Ui, n: &Names, graph: NodeId, entry: &mut Entry, back: bool) {
     match entry {
         Entry::Move(nodes) => {
-            for (id, from, to) in nodes.iter() {
-                let (x, y) = if back { *from } else { *to };
-                if let Some(node) = node_by_id(ui, n, graph, id) {
+            for m in nodes.iter() {
+                let (x, y) = if back { m.from } else { m.to };
+                if let Some(node) = node_by_id(ui, n, graph, &m.id) {
                     let _ = ui.set(node, "x", x as f64);
                     let _ = ui.set(node, "y", y as f64);
                 }

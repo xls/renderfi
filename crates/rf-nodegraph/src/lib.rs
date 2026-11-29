@@ -49,7 +49,7 @@ mod edits;
 mod graph;
 mod minimap;
 
-pub use edits::{GraphChange, apply, changes};
+pub use edits::{GraphChange, NodeMove, apply, changes};
 pub use graph::{Connection, EdgePath, NodeGraph};
 pub use renderfi::native::{LinkShape, Side, Viewport};
 

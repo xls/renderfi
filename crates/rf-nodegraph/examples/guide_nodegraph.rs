@@ -48,7 +48,7 @@ pub fn follow(actions: &[Action]) -> Vec<String> {
     let mut log = Vec::new();
     for (_graph, change) in rf_nodegraph::changes(actions) {
         match change {
-            GraphChange::Move(nodes) => nodes.iter().for_each(|(id, _from, to)| log.push(format!("{id} is at {} {}", to.0, to.1))),
+            GraphChange::Move(nodes) => nodes.iter().for_each(|m| log.push(format!("{} is at {} {}", m.id, m.to.0, m.to.1))),
             GraphChange::Connect { from, to } => log.push(format!("{from} feeds {to}")),
             GraphChange::Delete(items) => log.push(format!("{} gone", items.join(", "))),
             _ => {}
@@ -107,10 +107,10 @@ pub fn controlled() -> (f64, usize) {
         match change {
             // (an app writes to its store here; a live query then sets x and y)
             GraphChange::Move(nodes) => {
-                for (id, _from, to) in nodes {
-                    let node = ui.find(&id).unwrap();
-                    ui.set(node, "x", to.0 as f64).unwrap();
-                    ui.set(node, "y", to.1 as f64).unwrap();
+                for m in nodes {
+                    let node = ui.find(&m.id).unwrap();
+                    ui.set(node, "x", m.to.0 as f64).unwrap();
+                    ui.set(node, "y", m.to.1 as f64).unwrap();
                 }
             }
             GraphChange::Connect { from, to } => {
