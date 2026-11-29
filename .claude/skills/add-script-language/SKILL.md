@@ -10,7 +10,7 @@ renderfi has no script language inside. A language is added from outside, in two
 1. **A binding emitter** in `crates/rf-gen`. It reads the spec and writes the glue for the language. Nothing is written per function. This part is the skill `add-language-binding`.
 2. **A host.** A program or a library that embeds the language, compiles the generated glue and loads scripts. No core crate depends on it.
 
-The model is AngelScript: the emitter `crates/rf-gen/src/emit_angelscript.rs`, the glue in `bindings/angelscript`, the host `examples/angelscript/host.cpp` and the scripts in `examples/angelscript/scripts`. Read [scripting.md](../../../docs/guide/scripting.md) and the plan `docs/scripting.md` first. Lua was rejected: do not propose it.
+The model is AngelScript: the emitter `crates/rf-gen/src/emit_angelscript.rs`, the glue in `bindings/angelscript`, the host `examples/angelscript/host.cpp` and the scripts in `examples/angelscript/scripts`. Read [scripting.md](../../../docs/guide/scripting.md) and the plan `docs/scripting.md` first.
 
 ## What is on master, and what is coming
 
@@ -20,11 +20,11 @@ The model is AngelScript: the emitter `crates/rf-gen/src/emit_angelscript.rs`, t
 | the example host with plugins, hot reload, diagnostics and a time limit | on master |
 | owners, reload and diagnostics in the C API (`rfCreateOwner`, `rfBeginOwnerReload`, `rfReportDiagnostic`, `rfWidgetFail`, `rfSetOwnerBudget`) | on master |
 | native widgets written in script | on master |
-| a script host registry in the library (a host registers itself for a language name) | coming: not on master |
-| script sections in markup (`<script>` with a language) | coming: not on master. Today `<script>` in markup is an error |
-| a second small language, then QuickJS | planned (`docs/ROADMAP.md`, part 5) |
+| a script host registry in the library: a host registers itself for MIME types (`rfRegisterScriptHost` with load, unload, reload and call; `Ui::register_script_host` in Rust) | on master |
+| script sections in markup (`<script type="text/angelscript">`, inline or `src=`), each under its own owner, reload from text or file, diagnostics mapped to `.rfml` lines; the live demo `examples/angelscript/live/counter.rfml` | on master |
+| a Lua host, then QuickJS: to show that scripting does not depend on one language | planned (`docs/ROADMAP.md`, part 5) |
 
-Until the registry and the script sections are merged, a host loads script files itself, as the example host does. Do not write code or docs that use the coming parts.
+A new host registers for its MIME type and gets the sections of that type; see [scripting.md](../../../docs/guide/scripting.md) for the host interface and the section rules. Sandboxed documents run no script unless their policy lists the type.
 
 ## Steps for a new host
 

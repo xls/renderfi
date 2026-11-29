@@ -32,8 +32,8 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 50 | 16 | 31 | 3 |
-| 2. DOM and platform APIs | 18 | 18 | 7 | 1 |
+| 1. CSS | 51 | 16 | 31 | 3 |
+| 2. DOM and platform APIs | 18 | 19 | 6 | 1 |
 | 3. Library patterns | 13 | 7 | 4 | 0 |
 
 <!-- end of the summary -->
@@ -44,7 +44,7 @@ The largest missing parts for a port of a React app:
 - **No animation events and no animation handles**: no `animationend` or `transitionend`, no `element.animate()`, no `@starting-style`, no scroll-driven animations, no view transitions.
 - **No touch events**, no `touch-action`, and pinch only on macOS. No pointer capture API (a drag keeps the pointer by itself).
 - **No router and no history.**
-- **No store crate** and no query cache: the state is the app's own struct.
+- **No query cache:** rf-store keeps local data with live queries, but there is no fetch cache like React Query.
 - **No video and no rich text editor** (`contenteditable`).
 - **CSS**: no `contain` and `content-visibility`, no anchor positioning, no `writing-mode`, no `border-image`, no `::first-line` and `::first-letter`, no counters, no `oklch()` and `lab()` colors, no `dvh` units, no single transform properties (`translate`, `rotate`, `scale`).
 
@@ -168,7 +168,8 @@ The largest missing parts for a port of a React app:
 | `width: 2em`, `width: 2rem`, `width: 10vw`, `height: 10vh`, `width: 10vmin`, `width: 2ch`, `width: 2ex`, `width: 50%`, `width: 10cqw` | the same; a plain number is px: [Value forms](guide/css.md#value-forms) | done | `crates/rf-markup/tests/css.rs`, `crates/renderfi/tests/css_parity.rs` |
 | `height: 100dvh`, `height: 100svh`, `height: 100lvh` | `vh`: a window has no bars that come and go | missing | |
 | `color: rgb(0 0 0 / 50%)`, `color: hsl(120 50% 50%)`, `color: hwb(120 10% 10%)`, `color: color-mix(in srgb, red 20%, blue)`, `color: rebeccapurple`, `color: currentColor`, `color: transparent` | the same: [Value forms](guide/css.md#value-forms) | done | `crates/rf-markup/tests/css.rs`, `crates/renderfi/tests/css_parity.rs` |
-| `color: oklch(0.7 0.1 120)`, `color: lab(50 20 20)`, `color: light-dark(black, white)`, `color: rgb(from red r g b)` | `rgb()`, `hsl()`, `hwb()`; theme variables per side; `color-mix()` | missing | |
+| `color: oklch(0.7 0.1 120)`, `color: oklab(0.5 0.1 -0.1)` | the same: [Value forms](guide/css.md#value-forms) | done | `crates/rf-core/src/color.rs` |
+| `color: lab(50 20 20)`, `color: light-dark(black, white)`, `color: rgb(from red r g b)` | `oklab()`, `oklch()`, `rgb()`, `hsl()`; theme variables per side; `color-mix()` | missing | |
 | `.a { --x: 4px; width: var(--x, 8px) }` | custom properties, inherited, with fallbacks. Not in `style="..."`: [Custom properties and var()](guide/css.md#custom-properties-and-var) | done | `crates/rf-markup/tests/cascade.rs`, `crates/renderfi/src/tests.rs` |
 | `width: env(safe-area-inset-left)` | none | missing | |
 | `color: inherit`, `color: initial`, `color: unset`, `color: revert`, `.a { color: red !important }` | the same. `inherit` uses the parent's computed value for text properties and its declared value for others: [inherit, initial, unset, revert](guide/css.md#inherit-initial-unset-revert) | partial | `crates/rf-markup/tests/cascade.rs` |
@@ -208,7 +209,7 @@ The largest missing parts for a port of a React app:
 | WebSocket | `client.websocket(url)`: [WebSockets](guide/networking.md#websockets) | done | `crates/rf-net/tests/mock.rs` (`websocket_messages_ping_and_close`) |
 | EventSource | `client.event_source(url)`: [Server-Sent Events](guide/networking.md#server-sent-events) | done | `crates/rf-net/tests/mock.rs` (`event_source_reconnects_with_the_last_id`) |
 | `localStorage` | `rf_net::Storage`: [Storage](guide/networking.md#storage) | done | `crates/rf-net/tests/mock.rs` (`storage_in_memory`) |
-| `sessionStorage`, IndexedDB, the Cache API | a map or files of the app. A store crate (rf-store) is planned | missing | |
+| `sessionStorage`, IndexedDB, the Cache API | rf-store: typed collections saved in a crash-safe log, SQLite, or IndexedDB on the web (not tried in a browser yet): [Data store](guide/data-store.md) | partial | `examples/store_sync/tests/store_sync.rs` |
 | the Clipboard API | text fields copy and paste by themselves; other formats (HTML, PNG, files) through `window.set_clipboard_data`: [Clipboard](guide/app-loop.md#clipboard) | done | `crates/rf-app/tests/clipboard.rs`, `crates/renderfi/examples/guide_app.rs` |
 | `getBoundingClientRect`, `elementFromPoint` | `ui.layout(node)`, `ui.screen_rect(node)`, `ui.hit_test(x, y)`: [Scrolling from code](guide/scrolling.md#scrolling-from-code) | done | `crates/renderfi/src/tests.rs` (`node_to_screen_follows_scrolling_and_transforms`) |
 | `scrollIntoView`, `scrollTo` | `ui.scroll_into_view`, `ui.scroll_to`: [Scrolling from code](guide/scrolling.md#scrolling-from-code) | done | `crates/renderfi/src/scroll_tests.rs` (`scroll_to_and_into_view`) |
@@ -244,7 +245,7 @@ The largest missing parts for a port of a React app:
 | animation libraries (framer-motion, react-spring, GSAP) | CSS transitions, keyframes, `linear()` easing, layout glides. No spring physics, no exit animations, no end events: [Transitions](guide/css.md#transitions) | partial | `crates/renderfi/src/glide_tests.rs` |
 | routers (react-router) | none. Keep the screen in the app's state and show one screen box | missing | |
 | form libraries (react-hook-form, formik) | rf-app-kit forms: rules, patterns, messages, `:user-invalid`, submit. No schema library: [Form validation](guide/app-kit.md#form-validation) | done | `crates/rf-app-kit/tests/forms.rs` |
-| state stores (redux, zustand, jotai) | the app's own struct, shown with `ui.set_data` and `ui.set_list`; undo with rf-app-kit. No store crate: [Data binding](guide/markup.md#data-binding) | partial | `crates/renderfi/examples/guide_port.rs`, `crates/renderfi/examples/guide_appkit.rs` |
+| state stores (redux, zustand, jotai) | the app's own struct with `ui.set_data` and `ui.set_list`, or rf-store with live queries and undo: [Data binding](guide/markup.md#data-binding), [Data store](guide/data-store.md) | partial | `crates/renderfi/examples/guide_port.rs`, `crates/renderfi/examples/guide_appkit.rs` |
 | data fetching and caching (TanStack Query, SWR) | rf-net fetches; there is no cache, no retry and no dedup of requests | missing | |
 | component kits (Radix, shadcn, MUI) | rf-widgets: dialog, toast, tooltip, menus, tabs, accordion, select, combo-box, slider, checkbox, toggle, radio, segmented, date, time and color pickers, progress, breadcrumbs, toolbar, carousel: [Widgets](guide/widgets.md) | done | `crates/rf-widgets/tests/widgets.rs`, `crates/rf-widgets/tests/overlays.rs`, `crates/rf-widgets/tests/pack2.rs` |
 | tables and grids (TanStack Table, AG Grid) | the data-grid: a million rows, selection, editing, sorting, copy and paste: [Data grid](guide/data-grid.md) | done | `crates/rf-widgets/tests/data_grid.rs` |
