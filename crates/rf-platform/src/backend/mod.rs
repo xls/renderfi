@@ -182,6 +182,11 @@ pub trait BackendImpl {
     /// See `Platform::set_preferred_dark`. Only the Windows backend
     /// takes it.
     fn set_preferred_dark(&mut self, _dark: Option<bool>) {}
+    /// See `Platform::preferred_dark_calls`. Only the headless backend
+    /// records the calls.
+    fn preferred_dark_calls(&self) -> Vec<Option<bool>> {
+        Vec::new()
+    }
     /// See `Platform::inject_appearance`. Only the headless backend
     /// takes it.
     fn inject_appearance(&mut self, _appearance: Appearance) {}
